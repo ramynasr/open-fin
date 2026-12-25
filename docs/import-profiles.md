@@ -1,8 +1,9 @@
 # Import profiles
 
 A profile says how to read the files of one bank. It is kept in `import_profiles`, with its
-`mapping` in the format below and the `answers` described at the end. `importMapping` in `src/shared/imports.ts` checks that format and is
-the final word on it: unknown fields and wrong values are refused.
+`mapping` in the format below and the `answers` described at the end. `importMapping` in
+`src/shared/imports.ts` checks that format and is the final word on it: unknown fields and wrong
+values are refused.
 
 ## Example
 

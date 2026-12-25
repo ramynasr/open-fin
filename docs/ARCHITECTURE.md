@@ -610,8 +610,8 @@ the preview until someone chooses another one.
 - The name of a payee that was merged stays as an alias, so the next file finds the one that is left.
 - A balance from a file never replaces one the owner gave for the same day.
 - A match also gets what the rules decided and the category and tags of the file, by `fillFromDrafts`,
-  as under "A draft that matches a transaction" above. The owner chooses nothing for a single row but whether it is saved, so
-  no draft has `manualFields`.
+  as under "A draft that matches a transaction" above. For a single row, the owner only chooses
+  whether it is saved, so no draft has `manualFields`.
 - A row that the owner deleted stays deleted. One that is gone for good leaves tombstones with the
   bank's ids and its content, one for each time the bank reported it. `import_tombstones.row_id` says
   which are of one transaction, because together they hide one row of a file and no more.
