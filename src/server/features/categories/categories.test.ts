@@ -356,6 +356,15 @@ describe('deleting', () => {
       });
     });
 
+    it('names nothing twice when the replacement is above it', async () => {
+      track(dining);
+      const filter = { categoryIds: [dining] };
+      db.insert(savedFilters).values({ name: 'F', filter }).run();
+      expect((await remove(dining, { replacementId: food })).status).toBe(204);
+      expect(db.select().from(trackers).get()?.itemIds, 'which covers Brunch').toEqual([food]);
+      expect(db.select().from(savedFilters).get()?.filter).toEqual({ categoryIds: [food] });
+    });
+
     it('leaves them what was under it when its own transactions lose their category', async () => {
       track(food);
       expect((await remove(food, { replacementId: null })).status).toBe(204);

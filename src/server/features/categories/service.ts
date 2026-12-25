@@ -171,8 +171,10 @@ export function deleteCategory(db: Db, id: string, replacementId?: string | null
         : undefined;
     const toId = replacementId ?? standIn?.id ?? null;
     const { parentId } = category;
-    const released = idsUnder(tree, id);
-    const order = idsUnder(tree, parentId).flatMap((other) => (other === id ? released : other));
+    const rising = idsUnder(tree, id);
+    const order = idsUnder(tree, parentId).flatMap((other) => (other === id ? rising : other));
+    // Under a replacement that is above it, they stay covered.
+    const released = toId && tree.isWithin(parentId, toId) ? [] : rising;
     return replaceCategory(tx, tree, id, { replacementId: toId, parentId, order, released });
   });
 }
