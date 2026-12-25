@@ -142,6 +142,7 @@ const HEADER_HEIGHT = 36;
 /** Two lines of text. Cards of another height are measured once drawn. */
 const CARD_HEIGHT = 57;
 const PAGE_STEP = 10;
+const FOOTER_HEIGHT = 36;
 const INDENT = 16;
 
 const collator = new Intl.Collator(undefined, { numeric: true });
@@ -232,6 +233,7 @@ export function DataTable<T extends object>({
 
   const sort = controlledSort === undefined ? ownSort : controlledSort;
   const asCards = isNarrow && renderCard !== undefined;
+  const hasTotals = !asCards && visible.some((column) => column.footer !== undefined);
 
   const columnDefs = useMemo(
     () =>
@@ -299,12 +301,22 @@ export function DataTable<T extends object>({
     onSortChange?.(next);
   }
 
+  // The caller can clear the selection too, for example after an action on it.
+  const nothingSelected = selection?.value.kind === 'rows' && selection.value.ids.size === 0;
+  useEffect(() => {
+    if (nothingSelected) rangeStart.current = null;
+  }, [nothingSelected]);
+
+  /** For the header box and the bar, which leave no single row to start a range from. */
+  function replaceSelection(value: RowSelection) {
+    rangeStart.current = null;
+    selection?.onChange(value);
+  }
+
   function toggleSelected(id: string, extend: boolean) {
     if (!selection) return;
     const { value } = selection;
-    // Clearing the selection also forgets where a range would start.
-    const start = value.kind === 'rows' && value.ids.size === 0 ? null : rangeStart.current;
-    const ids = extend ? idRange(selectableIds, start, id) : [id];
+    const ids = extend ? idRange(selectableIds, rangeStart.current, id) : [id];
     selection.onChange(setSelected(value, ids, !isSelected(value, id)));
     rangeStart.current = id;
   }
@@ -315,23 +327,26 @@ export function DataTable<T extends object>({
     gridRef.current?.focus({ preventScroll: true });
   }
 
+  /** From the element itself, because the virtualizer hears of a scroll a moment later. */
+  const scrollTop = () => scrollRef.current?.scrollTop ?? 0;
+
   /** Rows drawn beyond the edge of the frame do not count: nobody can see them. */
   function inView(id: string) {
-    const top = virtualizer.scrollOffset ?? 0;
-    const bottom = top + (virtualizer.scrollRect?.height ?? 0) - HEADER_HEIGHT;
+    const top = scrollTop();
+    const covered = HEADER_HEIGHT + (hasTotals ? FOOTER_HEIGHT : 0);
+    const bottom = top + (scrollRef.current?.clientHeight ?? 0) - covered;
     return virtualItems.some(({ key, start, end }) => key === id && end > top && start < bottom);
   }
 
   /** Makes sure that the table has an active row, without moving what is on screen. */
-  function handleFocus() {
-    const top = virtualizer.scrollOffset ?? 0;
-    const first = virtualItems.find(
-      ({ index, start }) => start >= top && items[index]?.kind === 'row',
-    );
+  function ensureActive() {
+    const top = scrollTop();
+    const atTop = virtualizer.getVirtualItemForOffset(top);
+    const from = atTop ? atTop.index + Number(atTop.start < top) : 0;
+    const first = items.slice(from).find((item) => item.kind === 'row') ?? rowItems.at(-1);
+    // A click sets the active row just before it moves the focus here.
     setActiveId((current) =>
-      rowItems.some(({ key }) => key === current)
-        ? current
-        : ((first && String(first.key)) ?? null),
+      rowItems.some(({ key }) => key === current) ? current : (first?.key ?? null),
     );
   }
 
@@ -359,8 +374,11 @@ export function DataTable<T extends object>({
     };
     const destination = moves[event.key];
     const acts = [' ', 'Enter', 'ArrowLeft', 'ArrowRight'].includes(event.key);
-    if (destination !== undefined) moveTo(destination);
-    else if (!row || !acts) return;
+    if (destination === undefined && !acts) return;
+    // The active row has left the list, so start again from the rows in view.
+    if (!row && event.key !== 'Home' && event.key !== 'End') ensureActive();
+    else if (destination !== undefined) moveTo(destination);
+    else if (!row) return;
     // Show the row first, so that nobody changes one they cannot see.
     else if (!inView(row.id)) moveTo(position);
     else if (event.key === ' ') {
@@ -425,7 +443,7 @@ export function DataTable<T extends object>({
             style={{ minWidth: asCards ? undefined : minWidth }}
             onKeyDown={handleKeyDown}
             onFocus={(event) => {
-              if (event.target === event.currentTarget) handleFocus();
+              if (event.target === event.currentTarget) ensureActive();
             }}
           >
             <colgroup>
@@ -444,7 +462,7 @@ export function DataTable<T extends object>({
                     <SelectAll
                       selection={selection.value}
                       loadedIds={selectableIds}
-                      onChange={selection.onChange}
+                      onChange={replaceSelection}
                     />
                   </HeaderCell>
                 )}
@@ -596,7 +614,7 @@ export function DataTable<T extends object>({
                 </tr>
               )}
             </tbody>
-            {!asCards && visible.some((column) => column.footer !== undefined) && (
+            {hasTotals && (
               <tfoot>
                 <tr>
                   {selection && <FooterCell />}
@@ -612,7 +630,13 @@ export function DataTable<T extends object>({
           </table>
         </div>
         {selection && (
-          <SelectionBar {...selection} loadedIds={selectableIds} total={selection.matchingCount} />
+          <SelectionBar
+            {...selection}
+            onChange={replaceSelection}
+            loadedIds={selectableIds}
+            total={selection.matchingCount}
+            hasMore={more !== undefined}
+          />
         )}
         {footer && <div className="border-t px-3 py-2.5">{footer}</div>}
       </div>
@@ -777,12 +801,14 @@ function SelectionBar({
   onChange,
   loadedIds,
   total,
+  hasMore,
   actions,
 }: {
   value: RowSelection;
   onChange: (selection: RowSelection) => void;
   loadedIds: readonly string[];
   total?: number;
+  hasMore: boolean;
   actions?: ReactNode;
 }) {
   if (value.kind === 'rows' && value.ids.size === 0) return null;
@@ -790,6 +816,8 @@ function SelectionBar({
     value.kind === 'rows' && loadedState(value, loadedIds) === 'all' && total !== undefined
       ? total
       : 0;
+  const allLoaded = total === undefined ? !hasMore : total <= loadedIds.length;
+  const noneLeft = allLoaded && !loadedIds.some((id) => isSelected(value, id));
   return (
     <div className="flex flex-wrap items-center gap-2 border-t bg-secondary px-3 py-2 text-secondary-foreground">
       <span role="status" className="font-medium">
@@ -803,7 +831,9 @@ function SelectionBar({
       <Button variant="ghost" size="sm" onClick={() => onChange(noRows)}>
         Clear selection
       </Button>
-      {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && !(value.kind === 'matching' && noneLeft) && (
+        <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>
+      )}
     </div>
   );
 }

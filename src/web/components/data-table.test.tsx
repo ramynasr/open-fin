@@ -58,6 +58,12 @@ function showSelectable(props: Partial<DataTableProps<Row>> = {}, matchingCount?
   return () => latest;
 }
 
+const many: Row[] = Array.from({ length: 500 }, (_, index) => ({
+  id: `r${index}`,
+  payee: `P${index}`,
+  amount: index,
+}));
+
 const grid = () => screen.getByRole('grid');
 const payees = () =>
   screen
@@ -135,6 +141,38 @@ describe('selection', () => {
     expect(selection()).toEqual({ kind: 'rows', ids: new Set(['c']) });
   });
 
+  it('forgets where a range started once the selection is cleared or replaced', () => {
+    const selection = showSelectable();
+    fireEvent.click(box('Select Corner Bakery'));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+    fireEvent.click(box('Select all loaded rows'));
+    fireEvent.click(box('Select Bright Payroll'), { shiftKey: true });
+    expect(selection()).toEqual({ kind: 'rows', ids: new Set(['a', 'b', 'd']) });
+  });
+
+  it('forgets it as well when the selection is replaced from the header box', () => {
+    const selection = showSelectable();
+    fireEvent.click(box('Select Corner Bakery'));
+    fireEvent.click(box('Select all loaded rows'));
+    fireEvent.click(box('Select Bright Payroll'), { shiftKey: true });
+    expect(selection()).toEqual({ kind: 'rows', ids: new Set(['a', 'b', 'd']) });
+  });
+
+  it('offers no actions when every row there is has been unticked', () => {
+    const value: RowSelection = { kind: 'matching', except: new Set(['a', 'b', 'c', 'd']) };
+    const selection = { value, onChange: vi.fn(), actions: <button type="button">Delete</button> };
+    const deletes = () => screen.queryAllByRole('button', { name: 'Delete' }).length;
+    const view = show({ selection });
+    expect(deletes()).toBe(0);
+    view.rerender(<DataTable {...defaults} selection={selection} more="idle" />);
+    expect(deletes()).toBe(1);
+    view.rerender(<DataTable {...defaults} selection={{ ...selection, matchingCount: 9 }} />);
+    expect(deletes()).toBe(1);
+    const some: RowSelection = { kind: 'matching', except: new Set(['a']) };
+    view.rerender(<DataTable {...defaults} selection={{ ...selection, value: some }} />);
+    expect(deletes()).toBe(1);
+  });
+
   it('says how many selected rows are no longer in the list', () => {
     const value: RowSelection = { kind: 'rows', ids: new Set(['a', 'gone']) };
     show({ selection: { value, onChange: vi.fn() } });
@@ -188,6 +226,48 @@ describe('keyboard', () => {
     fireEvent.focus(grid());
     const active = document.getElementById(grid().getAttribute('aria-activedescendant') ?? '');
     expect(active?.dataset.row).toBe('c');
+  });
+
+  const activeRow = () =>
+    document.getElementById(grid().getAttribute('aria-activedescendant') ?? '')?.dataset.row;
+  const frame = () => grid().parentElement as HTMLElement;
+
+  it('goes on from the rows in view when the active one leaves the list', () => {
+    const view = show({ rows: many });
+    frame().scrollTop = 9000;
+    fireEvent.scroll(frame());
+    fireEvent.click(screen.getByText('P228'));
+    const without = many.filter(({ id }) => id !== 'r228');
+    for (const key of ['ArrowDown', 'ArrowUp', 'PageDown', ' ']) {
+      view.rerender(<DataTable {...defaults} rows={many} />);
+      fireEvent.click(screen.getByText('P228'));
+      view.rerender(<DataTable {...defaults} rows={without} />);
+      press(key);
+      expect(activeRow()).toBe('r225');
+      expect(frame().scrollTop).toBe(9000);
+    }
+  });
+
+  it('does not act on a row that has just been scrolled out of view', () => {
+    const selection = showSelectable({ rows: many });
+    fireEvent.click(screen.getByText('P0'));
+    // The browser reports a scroll a moment after it happened.
+    frame().scrollTop = 9000;
+    press(' ');
+    expect(selection()).toEqual(noRows);
+  });
+
+  it('does not act on a row hidden behind the totals', () => {
+    const withTotals = columns.map((column) => ({ ...column, footer: 'Total' }));
+    const selection = showSelectable({ rows: many, columns: withTotals });
+    fireEvent.click(screen.getByText('P14'));
+    press(' ');
+    expect(selection()).toEqual(noRows);
+    cleanup();
+    const plain = showSelectable({ rows: many });
+    fireEvent.click(screen.getByText('P14'));
+    press(' ');
+    expect(plain()).toEqual({ kind: 'rows', ids: new Set(['r14']) });
   });
 
   it('leaves keys pressed inside a cell to that cell', () => {
@@ -317,14 +397,9 @@ describe('rows', () => {
   });
 
   it('draws only the rows in view', () => {
-    const many = Array.from({ length: 5000 }, (_, i) => ({
-      id: `${i}`,
-      payee: `P${i}`,
-      amount: i,
-    }));
     show({ rows: many });
-    expect(payees()[0]).toBe('0');
+    expect(payees()[0]).toBe('r0');
     expect(payees().length).toBeLessThan(60);
-    expect(grid().getAttribute('aria-rowcount')).toBe('5001');
+    expect(grid().getAttribute('aria-rowcount')).toBe('501');
   });
 });
