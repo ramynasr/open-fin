@@ -166,7 +166,8 @@ describe('the seeded records, against separate SQL', () => {
 
 it('links to a filter that finds the same lines, whatever the figure', async () => {
   const reference = readReference(db, true);
-  const everyone = { categories: reference.categories, accounts: reference.accounts };
+  const { categories, accounts, tags } = reference;
+  const everyone = { categories, accounts, tags };
   const { id: groceries = '', parentId } =
     reference.categories.find(({ name }) => name === 'Groceries') ?? {};
   const food = parentId as string;
@@ -176,8 +177,10 @@ it('links to a filter that finds the same lines, whatever the figure', async () 
     { categoryIds: [food, groceries] },
     { categoryIds: [groceries], exclude: ['categories'] },
     { untagged: true },
+    { tagIds: tags.slice(0, 1).map(({ id }) => id) },
+    { direction: 'out' },
   ];
-  const seen = { exact: 0, wider: 0 };
+  let exact = 0;
   for (const by of reportGroupings) {
     for (const part of filters) {
       const filter: Filter = {
@@ -198,20 +201,24 @@ it('links to a filter that finds the same lines, whatever the figure', async () 
       ];
       for (const drill of drills) {
         const query = new URLSearchParams({ currency, ...clean(drillToParams(drill)) });
-        const { items, total, kinds, range } = await linesOf(`${params}&${query}`);
+        const { items, total, range } = await linesOf(`${params}&${query}`);
         const { type, by, level, bucket, refunds } = found;
         const config = { type, by, level, bucket, refunds };
-        const link = registerFilter({ filter, config, drill, kinds, range, ...everyone });
-        const lines = ledgerLines(db, toLedgerFilter(link.filter, 'reports', today()));
+        const link = registerFilter({ filter, config, drill, range, ...everyone });
+        const lines = ledgerLines(db, toLedgerFilter(link.filter, 'all', today()));
         const ids = lines.map(({ id }) => id);
         const about = JSON.stringify([by, filter, drill, link]);
         expect(ids, about).toEqual(expect.arrayContaining(items.map(({ id }) => id)));
-        if (link.isExact) expect(ids.length, about).toBe(total.count);
-        seen[link.isExact ? 'exact' : 'wider'] += 1;
+        // It is wider only where the filter and the figure have nothing in common.
+        expect(link.isExact || total.count === 0, about).toBe(true);
+        if (link.isExact) {
+          expect(ids.length, about).toBe(total.count);
+          exact += 1;
+        }
       }
     }
   }
-  expect(Math.min(seen.exact, seen.wider)).toBeGreaterThan(20);
+  expect(exact).toBeGreaterThan(100);
 }, 30_000);
 
 it('pages through a quarter in small steps, without losing or repeating a line', async () => {

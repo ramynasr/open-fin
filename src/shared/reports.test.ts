@@ -610,14 +610,13 @@ describe('the filter for the same lines in the register', () => {
     filter: Parameters<typeof registerFilter>[0]['filter'],
     drill: Partial<Drill>,
     config: Partial<ReportConfig> = {},
-    kinds: LedgerLine['kind'][] = ['expense'],
   ) =>
     registerFilter({
       filter,
       config: { ...defaults, ...config },
       drill: { currency: 'CAD', ...drill },
-      kinds,
       categories: records.categories,
+      tags: records.tags,
       accounts: [
         { id: 'chequing', currency: 'CAD' },
         { id: 'card', currency: 'CAD' },
@@ -625,28 +624,34 @@ describe('the filter for the same lines in the register', () => {
     });
   const last = { kind: 'last-full', count: 2, unit: 'month' } as const;
 
-  it('keeps the filter of the report, its date rule and the kinds that were found', () => {
+  it('keeps the filter of the report and its date rule, and says what counts', () => {
     expect(filterFor({ dates: last, text: 'tea' }, {})).toEqual({
       dates: last,
       text: 'tea',
-      kinds: ['expense'],
+      countsAs: 'expense',
     });
+    const income = linkFor({ kinds: ['income'] }, {}, { type: 'income' }).filter;
+    expect(income).toEqual({ kinds: ['income'], countsAs: 'income' });
+    const refunds = linkFor({}, { part: 'refunds' }, { type: 'net' }).filter;
+    expect(refunds).toEqual({ countsAs: 'expense', direction: 'in' });
+    const spent = linkFor({}, { part: 'spending' }, { type: 'net', refunds: 'separate' }).filter;
+    expect(spent).toEqual({ countsAs: 'expense', direction: 'out' });
+    expect(linkFor({}, {}, { type: 'net' }).filter).toEqual({ inReports: true });
   });
 
   it('adds the group', () => {
     const group = (...keys: string[]) => ({ group: { keys } });
     expect(filterFor({}, group('food'))).toMatchObject({ categoryIds: ['food'] });
-    expect(filterFor({}, group('own_food'))).toMatchObject({ categoryIds: ['food'] });
+    expect(filterFor({}, group('own_food'))).toMatchObject({ ownCategoryIds: ['food'] });
     expect(filterFor({ categoryIds: ['food'] }, group('none'))).toEqual({
       uncategorised: true,
-      kinds: ['expense'],
+      countsAs: 'expense',
     });
     expect(filterFor({}, group('trip'), 'tag')).toMatchObject({ tagIds: ['trip'] });
     expect(filterFor({}, group('none'), 'tag')).toMatchObject({ untagged: true });
     expect(filterFor({}, group('p1'), 'payee')).toMatchObject({ payeeIds: ['p1'] });
     expect(filterFor({}, group('card'), 'account')).toMatchObject({ accountIds: ['card'] });
-    // The register cannot look for a missing payee, so it shows more than the group.
-    expect(filterFor({}, group('none'), 'payee')).toEqual({ kinds: ['expense'] });
+    expect(filterFor({}, group('none'), 'payee')).toMatchObject({ noPayee: true });
   });
 
   it('keeps to the accounts in the currency, when there are others', () => {
@@ -665,7 +670,6 @@ describe('the filter for the same lines in the register', () => {
         filter,
         config,
         drill,
-        kinds: [],
         categories: [],
         accounts,
       });
@@ -695,18 +699,23 @@ describe('the filter for the same lines in the register', () => {
   });
 
   it('keeps a group whole when the filter has it, or one above it, beside one inside it', () => {
-    const idsFor = (categoryIds: string[], ...keys: string[]) =>
-      filterFor({ categoryIds }, { group: { keys } }).categoryIds;
+    const idsFor = (categoryIds: string[], ...keys: string[]) => {
+      const { categoryIds: ids, ownCategoryIds: own } = filterFor(
+        { categoryIds },
+        { group: { keys } },
+      );
+      return ids ?? own;
+    };
     expect(idsFor(['food', 'groceries'], 'food')).toEqual(['food']);
     expect(idsFor(['groceries', 'food'], 'own_food')).toEqual(['food']);
     expect(idsFor(['food', 'bakery'], 'groceries')).toEqual(['groceries']);
     expect(idsFor(['food', 'bakery'], 'own_groceries')).toEqual(['groceries']);
     expect(idsFor(['groceries', 'dining', 'home'], 'food')).toEqual(['groceries', 'dining']);
     // Each group by itself.
-    expect(idsFor(['bakery', 'home'], 'food', 'home')).toEqual(['bakery', 'home']);
+    expect(idsFor(['bakery', 'home'], 'food', 'home')).toEqual(['home', 'bakery']);
   });
 
-  it('puts the group in the place of a filter that leaves out others of its sort', () => {
+  it('adds the group to a filter that leaves out others of its sort', () => {
     const food = { group: { keys: ['food'] } };
     const left = {
       categoryIds: ['home'],
@@ -716,38 +725,42 @@ describe('the filter for the same lines in the register', () => {
     };
     const exclude = ['categories', 'tags', 'payees', 'accounts'] as const;
     const filter = { ...left, exclude: [...exclude] };
-    const kinds = ['expense'];
+    const countsAs = 'expense';
     expect(filterFor(filter, food)).toEqual({
       ...left,
       categoryIds: ['food'],
+      except: { categoryIds: ['home'] },
       exclude: ['tags', 'payees', 'accounts'],
-      kinds,
+      countsAs,
     });
     expect(filterFor(filter, { group: { keys: ['none'] } })).toEqual({
       tagIds: ['gift'],
       payeeIds: ['p2'],
       accountIds: ['card'],
       uncategorised: true,
+      except: { categoryIds: ['home'] },
       exclude: ['tags', 'payees', 'accounts'],
-      kinds,
+      countsAs,
     });
     expect(filterFor(filter, { group: { keys: ['trip'] } }, 'tag')).toEqual({
       ...left,
       tagIds: ['trip'],
+      except: { tagIds: ['gift'] },
       exclude: ['categories', 'payees', 'accounts'],
-      kinds,
+      countsAs,
     });
     expect(filterFor(filter, { group: { keys: ['p1'] } }, 'payee')).toEqual({
       ...left,
       payeeIds: ['p1'],
+      except: { payeeIds: ['p2'] },
       exclude: ['categories', 'tags', 'accounts'],
-      kinds,
+      countsAs,
     });
     expect(filterFor(filter, { group: { keys: ['chequing'] } }, 'account')).toEqual({
       ...left,
       accountIds: ['chequing'],
       exclude: ['categories', 'tags', 'payees'],
-      kinds,
+      countsAs,
     });
   });
 
@@ -757,15 +770,15 @@ describe('the filter for the same lines in the register', () => {
       tagIds: ['gift'],
       categoryIds: ['food'],
       exclude: ['tags', 'categories'],
-      kinds: ['expense'],
+      countsAs: 'expense',
     });
-    // Leaving out both cannot be said, so what the filter leaves out stays.
     const both = { categoryIds: ['home'], exclude: ['categories' as const] };
-    expect(filterFor(both, rest)).toEqual({ ...both, kinds: ['expense'] });
+    expect(filterFor(both, rest)).toMatchObject({ ...both, categoryIds: ['home', 'food'] });
     expect(filterFor({ uncategorised: true, exclude: ['categories'] }, rest)).toEqual({
+      categoryIds: ['food'],
       uncategorised: true,
       exclude: ['categories'],
-      kinds: ['expense'],
+      countsAs: 'expense',
     });
   });
 
@@ -775,9 +788,9 @@ describe('the filter for the same lines in the register', () => {
       by: ReportConfig['by'],
       ...keys: string[]
     ) => linkFor(filter, { group: { keys } }, { by });
-    const kinds = ['expense'];
-    const exact = (filter: object) => ({ filter: { ...filter, kinds }, isExact: true });
-    const wider = (filter: object) => ({ filter: { ...filter, kinds }, isExact: false });
+    const countsAs = 'expense';
+    const exact = (filter: object) => ({ filter: { ...filter, countsAs }, isExact: true });
+    const wider = (filter: object) => ({ filter: { ...filter, countsAs }, isExact: false });
 
     expect(link({ payeeIds: ['p1'] }, 'payee', 'p1', 'p2')).toEqual(exact({ payeeIds: ['p1'] }));
     expect(link({ categoryIds: ['food'] }, 'category', 'food', 'none')).toEqual(
@@ -816,30 +829,34 @@ describe('the filter for the same lines in the register', () => {
       linkFor({}, group('p1'), { by: 'payee' }),
       linkFor({}, group('card'), { by: 'account' }),
       linkFor({}, rest('food', 'none')),
-      linkFor({}, { part: 'income' }, { type: 'net' }, ['income']),
-      linkFor({}, {}, { type: 'net', refunds: 'separate' }, ['income', 'expense', 'transfer']),
+      linkFor({}, { part: 'income' }, { type: 'net' }),
+      linkFor({}, {}, { type: 'net', refunds: 'separate' }),
     ];
     expect(exact.map(({ isExact }) => isExact)).toEqual(exact.map(() => true));
-    const wider = [
+    // These were wider while a filter could not say all of this.
+    const nowExact = [
       linkFor({}, group('none'), { by: 'payee' }),
       linkFor({}, group('own_food')),
       linkFor({}, { part: 'refunds' }),
-      // The register cannot leave out refunds either.
       linkFor({}, group('food'), { refunds: 'separate' }),
       linkFor({}, { part: 'spending' }, { type: 'net', refunds: 'separate' }),
-      // It finds transfers whichever way they went.
-      linkFor({}, {}, {}, ['expense', 'transfer']),
       linkFor({}, rest('trip'), { by: 'tag' }),
       linkFor({}, rest('own_food')),
       linkFor({}, rest('none'), { by: 'payee' }),
       linkFor({ payeeIds: ['p1', 'p2'] }, rest('p1'), { by: 'payee' }),
       linkFor({ uncategorised: true, exclude: ['categories'] }, rest('food')),
-      // One place in the filter for two conditions on tags.
-      linkFor({ tagIds: ['gift'] }, group('trip'), { by: 'tag' }),
       linkFor({ tagIds: ['gift'], exclude: ['tags'] }, group('trip'), { by: 'tag' }),
       linkFor({ categoryIds: ['bakery'], exclude: ['categories'] }, group('food')),
-      // Without lines there are no kinds to look for.
-      linkFor({}, {}, {}, []),
+    ];
+    expect(nowExact.map(({ isExact }) => isExact)).toEqual(nowExact.map(() => true));
+    const wider = [
+      // One place in the filter for two conditions on tags.
+      linkFor({ tagIds: ['gift'] }, group('trip'), { by: 'tag' }),
+      linkFor({ tagIds: ['gift', 'trip'] }, rest('trip'), { by: 'tag' }),
+      // No line can be both, so there is no figure to open either.
+      linkFor({ inReports: false }, {}, { type: 'net' }),
+      linkFor({ countsAs: 'income' }, {}),
+      linkFor({ categoryIds: ['home'] }, group('food')),
     ];
     expect(wider.map(({ isExact }) => isExact)).toEqual(wider.map(() => false));
   });
@@ -855,18 +872,25 @@ describe('the filter for the same lines in the register', () => {
       payeeIds: ['p1'],
       exclude: ['payees'],
     });
-    // These cannot be said in the filter of the register, so it shows more.
-    expect(filterFor({}, rest('own_food'))).toEqual({ kinds: ['expense'] });
-    expect(filterFor({}, rest('trip'), 'tag')).toEqual({ kinds: ['expense'] });
+    expect(filterFor({}, rest('own_food'))).toMatchObject({
+      ownCategoryIds: ['food'],
+      exclude: ['categories'],
+    });
+    expect(filterFor({}, rest('trip'), 'tag')).toMatchObject({ tagIds: ['gift'], untagged: true });
+    expect(filterFor({}, rest('gift', 'none'), 'tag')).toEqual({
+      tagIds: ['trip'],
+      countsAs: 'expense',
+    });
     expect(filterFor({ payeeIds: ['p1', 'p2'] }, rest('p1'), 'payee')).toMatchObject({
-      payeeIds: ['p1', 'p2'],
+      payeeIds: ['p2'],
+      except: { payeeIds: ['p1'] },
     });
   });
 
   it('narrows the dates to the period, but not beyond the range', () => {
     const between = (from: string, to: string) => ({
       dates: { kind: 'fixed' as const, from, to },
-      kinds: ['expense'],
+      countsAs: 'expense',
     });
     const fixed = { kind: 'fixed', from: '2026-01-15', to: '2026-03-10' } as const;
     const on = (period: string, dates: typeof fixed | undefined) =>
@@ -874,7 +898,6 @@ describe('the filter for the same lines in the register', () => {
         filter: { dates },
         config: defaults,
         drill: { currency: 'CAD', period },
-        kinds: ['expense'],
         categories: [],
         accounts: [],
         range: { from: dates?.from ?? null, to: dates?.to ?? null },

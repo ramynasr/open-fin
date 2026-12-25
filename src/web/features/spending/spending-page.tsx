@@ -261,7 +261,7 @@ function Callouts({
   const { data: reference } = useReference();
   const config = spendingConfig({ period, by: 'category' });
   if (!reference || uncategorised.count + unreviewed.count === 0) return null;
-  const link = ({ count, kinds }: Unsettled, text: string, own: Filter, drill: Partial<Drill>) =>
+  const link = ({ count }: Unsettled, text: string, own: Filter, drill: Partial<Drill>) =>
     count > 0 && (
       <Link
         to="/transactions"
@@ -272,7 +272,6 @@ function Callouts({
               filter: { ...filter, ...own },
               config,
               drill: { currency, ...drill },
-              kinds,
               categories: reference.categories,
               accounts: reference.accounts,
             }).filter,

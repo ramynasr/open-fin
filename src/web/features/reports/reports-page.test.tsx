@@ -205,7 +205,7 @@ it('opens the lines behind a row, and links to the same ones in the register', a
     account: `${testId(1)}.${testId(2)}`,
     category: groceries,
     date: 'last-1-month',
-    kind: 'expense',
+    counts: 'expense',
   });
   fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -319,14 +319,16 @@ it('has no donut when more came back than was spent in a group, and says why', a
 
 it('says when the register cannot be narrowed to the same lines', async () => {
   serve(base);
-  open(`?by=payee&currency=CAD&group=none`);
-  const panel = await screen.findByRole('dialog', { name: 'Spending: No payee' });
+  open(`?tag=${testId(30)}&by=tag&currency=CAD&group=${testId(31)}`);
+  const panel = await screen.findByRole('dialog', { name: /^Spending: / });
   expect(await within(panel).findByRole('link', { name: 'Open in Transactions' })).toBeTruthy();
   expect(within(panel).getByText(/cannot be narrowed to exactly these lines/)).toBeTruthy();
   cleanup();
-  open(`?currency=CAD&group=${food}`);
-  const other = await screen.findByRole('dialog', { name: 'Spending: Food' });
-  expect(await within(other).findByText(/what you left out of reports/)).toBeTruthy();
+  open('?by=payee&currency=CAD&group=none');
+  const other = await screen.findByRole('dialog', { name: 'Spending: No payee' });
+  expect(await within(other).findByText('That list shows splits whole.')).toBeTruthy();
+  const link = within(other).getByRole('link', { name: 'Open in Transactions' });
+  expect(link.getAttribute('href')).toContain('payee=none');
   expect(within(other).queryByText(/cannot be narrowed/)).toBeNull();
 });
 

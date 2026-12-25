@@ -72,10 +72,10 @@ function Lines({ title, config, filter, drill }: LinesProps) {
       filter,
       config,
       drill,
-      kinds: first.kinds,
       range: first.range,
       categories: reference.categories,
       accounts: reference.accounts,
+      tags: reference.tags,
     });
 
   return (
@@ -124,7 +124,7 @@ function Lines({ title, config, filter, drill }: LinesProps) {
           </Link>
           <p className="text-xs text-muted-foreground">
             {inRegister.isExact
-              ? 'That list shows splits whole, and also has what you left out of reports.'
+              ? 'That list shows splits whole.'
               : 'That list cannot be narrowed to exactly these lines, so it can hold many more.'}
           </p>
         </div>

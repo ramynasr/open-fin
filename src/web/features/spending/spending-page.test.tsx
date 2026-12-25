@@ -459,7 +459,7 @@ it('links what needs sorting or a look to the register', async () => {
     q: 'tea',
     account: `${testId(1)}.${testId(2)}`,
     date: '2026-05-01..2026-05-17',
-    kind: 'expense',
+    counts: 'expense',
   };
   expect(await paramsOf('1 uncategorised line')).toEqual({ ...shared, category: 'none' });
   expect(await paramsOf('1 line to review')).toEqual({ ...shared, reviewed: 'no' });
