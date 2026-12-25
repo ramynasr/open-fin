@@ -35,6 +35,13 @@ describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it('warns with the colour of its button when it removes something', () => {
+    open({ submitLabel: 'Delete tag', destructive: true });
+    const button = (name: string) => screen.getByRole('button', { name }).className;
+    expect(button('Delete tag')).toContain('text-destructive');
+    expect(button('Cancel')).not.toContain('text-destructive');
+  });
+
   it('asks before it drops unsaved changes', async () => {
     const { onOpenChange } = open({ dirty: true });
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
