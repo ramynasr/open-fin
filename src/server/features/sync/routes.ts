@@ -9,8 +9,9 @@ import {
 } from '../../../shared/sync.ts';
 import { registerListener } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
+import { importWaiting, syncAndImportDaily } from './import.ts';
 import { ProviderError } from './provider.ts';
-import { runSync, syncDaily } from './run.ts';
+import { runSync } from './run.ts';
 import {
   connect,
   listAccounts,
@@ -24,7 +25,7 @@ import {
 } from './service.ts';
 import { findConnection, hasBudget, removeConnection } from './store.ts';
 
-registerListener('daily', syncDaily, { name: 'sync', phase: 'fetch' });
+registerListener('daily', syncAndImportDaily, { name: 'sync', phase: 'fetch' });
 
 const param = validate('param', z.object({ id: idSchema }));
 
@@ -53,12 +54,17 @@ export const syncRoutes = new Hono()
   .post('/connections/:id/sync', param, async (c) => {
     const { id } = c.req.valid('param');
     await runSync(c.var.db, id, 'manual');
+    await importWaiting(c.var.db, id);
     return c.json(readConnection(c.var.db, id));
   })
   .put('/links/:id/mapping', param, validate('json', linkMapping), (c) =>
     c.json(mapLink(c.var.db, c.req.valid('param').id, c.req.valid('json'))),
   )
-  .patch('/links/:id', param, validate('json', linkUpdate), (c) =>
-    c.json(updateLink(c.var.db, c.req.valid('param').id, c.req.valid('json'))),
-  )
+  /** What the owner agrees with is imported at once. */
+  .patch('/links/:id', param, validate('json', linkUpdate), async (c) => {
+    const { db } = c.var;
+    const { id } = updateLink(db, c.req.valid('param').id, c.req.valid('json'));
+    await importWaiting(db, id);
+    return c.json(readConnection(db, id));
+  })
   .get('/links/:id/waiting', param, (c) => c.json(readWaiting(c.var.db, c.req.valid('param').id)));

@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { Link2, Plus } from 'lucide-react';
 import type { SyncConnection } from '@/shared/sync';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
@@ -52,8 +53,12 @@ export function ConnectionsPage() {
         connections.length > 0 ? (
           <div className="max-w-4xl space-y-6">
             <p className="max-w-prose text-muted-foreground">
-              What a sync brings waits here. Nothing is added to your accounts yet: importing it
-              comes with a later version of Open Fin.
+              The first rows of each account wait here until you have checked them. After that, what
+              a sync brings is added to your accounts by itself. You can undo each time under{' '}
+              <Link to="/settings/import" className="underline underline-offset-4">
+                Import
+              </Link>
+              .
             </p>
             {connections.map((connection) => (
               <ConnectionCard

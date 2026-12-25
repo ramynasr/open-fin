@@ -6,7 +6,7 @@ import type { SyncConnection, WaitingRows } from '../../../shared/sync.ts';
 import { addAccount, requester, testApp } from '../../lib/testing.ts';
 import { finishHandover, nextHandover } from './handover.ts';
 import { configureSync } from './setup.ts';
-import { accountSet, fakeBridge, setupToken } from './testing.ts';
+import { accountSet, fakeBridge, setupToken, syncOnly, updateOnly } from './testing.ts';
 
 const dayMs = 86_400_000;
 beforeEach(() => {
@@ -92,10 +92,10 @@ it.each(Array.from({ length: 15 }, (_, index) => index))(
           { code: 'act.failed', msg: 'Failed', conn_id: 'C1', account_id: 'A1' },
         ];
       }
-      await call('POST', `/connections/${id}/sync`);
+      await syncOnly(db, id);
       const { needsCheck, reading } = (await call('GET', `/links/${link.id}/waiting`))
         .body as WaitingRows;
-      if (needsCheck) await call('PATCH', `/links/${link.id}`, { checkedFor: reading });
+      if (needsCheck) updateOnly(db, link.id, { checkedFor: reading });
       const handover = chance(0.15) ? nextHandover(db, id) : null;
       if (handover) {
         const values = { source: 'sync', status: 'preview' } as const;

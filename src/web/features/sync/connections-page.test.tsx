@@ -20,7 +20,8 @@ const link = (id: number, name: string, rest: Partial<SyncLink> = {}): SyncLink 
   },
 });
 const run = (id: number, rest: Partial<SyncRun> = {}): SyncRun => ({
-  ...{ id: testId(id), trigger: 'manual', status: 'succeeded', requests: 1, rows: 3, errors: [] },
+  ...{ id: testId(id), trigger: 'manual', status: 'succeeded', requests: 1, errors: [] },
+  ...{ waiting: 3, added: 0, matched: 0 },
   ...{ startedAt: '2026-03-10T15:00:00.000Z', finishedAt: '2026-03-10T15:00:01.000Z', ...rest },
 });
 const everyday = { id: testId(1), name: 'Everyday' };
@@ -37,6 +38,8 @@ const connection = (rest: Partial<SyncConnection> = {}): SyncConnection => ({
 
 const open = (connections: SyncConnection[], answer: Parameters<typeof openPage>[1] = () => null) =>
   openPage('/settings/connections', (request) => {
+    // The rest of the app, such as the bell, asks for things of its own.
+    if (!request.path.startsWith('/api/sync')) return null;
     if (request.method !== 'GET' || request.path !== '/api/sync') return answer(request);
     return { offers: ['mock'], connections };
   });
@@ -136,7 +139,7 @@ describe('a connection', () => {
   it('shows what went wrong and tries again', async () => {
     const message = 'Your provider could not be reached.';
     const failed = run(90, {
-      ...{ status: 'failed', rows: 0, errors: [{ code: 'unreachable', message }] },
+      ...{ status: 'failed', waiting: 0, errors: [{ code: 'unreachable', message }] },
     });
     const changes = open([connection({ lastError: message, runs: [failed] })], () =>
       connection({ runs: [run(91), failed] }),
@@ -144,8 +147,34 @@ describe('a connection', () => {
     const alert = await screen.findByRole('alert');
     within(alert).getByText(message);
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
-    await screen.findByText('3 new rows to look at');
+    await screen.findByText('3 rows waiting');
     expect(changes).toMatchObject([{ path: `/api/sync/connections/${testId(80)}/sync` }]);
+  });
+
+  it.each([
+    [{ added: 12, matched: 3, waiting: 0 }, '12 new transactions, 3 already here'],
+    [{ added: 1, matched: 0, waiting: 2 }, '1 new transaction, 2 rows waiting'],
+    [{ added: 0, matched: 0, waiting: 0 }, 'Nothing new at your bank'],
+  ])('says what became of the rows: %o', async (counts, text) => {
+    const synced = connection({ runs: [run(91, counts)] });
+    const connections = [connection()];
+    open(connections, () => {
+      connections[0] = synced;
+      return synced;
+    });
+    fireEvent.click(await button('Sync now'));
+    await screen.findByText(text);
+    fireEvent.click(screen.getByText('History'));
+    const facts = text.startsWith('Nothing') ? 'Nothing new' : text.replaceAll(', ', ' · ');
+    await screen.findByText(`By hand · ${facts} · 1 request`);
+  });
+
+  it('does not say that all went well when nothing got into the accounts', async () => {
+    const lastError = 'What your bank sent could not be added to your accounts.';
+    open([connection()], () => connection({ lastError, runs: [run(91, { waiting: 7 })] }));
+    fireEvent.click(await button('Sync now'));
+    await screen.findByText(lastError);
+    expect(screen.queryByText('7 rows waiting')).toBeNull();
   });
 
   it('asks for a new token once access was taken away', async () => {

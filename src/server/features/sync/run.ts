@@ -192,7 +192,15 @@ function saveResult(
         earlier = withoutOutdated(earlier, { linkId, host, since, reach, sent });
       const rows = changedRows(sent, knownRows(linkId, handedOver, earlier));
       const { balance } = fetched;
-      waiting.push({ linkId, host, currency, since, until: today(), balance, rows });
+      const isDayComplete = !isAffected && balance !== null && balance.date >= since;
+      const postedThatDay = fetched.rows
+        .filter(({ date, pending }) => date === balance?.date && !pending)
+        .reduce((sum, { amount }) => sum + amount, 0);
+      waiting.push({
+        ...{ linkId, host, currency, since, until: today(), balance, rows },
+        ...(isDayComplete && { postedThatDay }),
+        stillPending: sent.filter((row) => row.pending && !rows.includes(row)),
+      });
       // After a problem some rows may be missing, so the next sync starts from the same day.
       if (isAffected) continue;
       // Not a row that the bank moved to a day that was not asked for: others may be missing there.

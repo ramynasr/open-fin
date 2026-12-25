@@ -4,7 +4,7 @@ import type { SyncConnection, SyncLink, SyncRun } from '@/shared/sync';
 import { Badge } from '@/web/components/ui/badge';
 import { Button } from '@/web/components/ui/button';
 import { RowAction, RowMenu } from '../records/parts';
-import { isRunning, plural, useFindAccounts, useSync } from './queries';
+import { isRunning, outcomeOf, plural, useFindAccounts, useSync } from './queries';
 
 const moment = new Intl.DateTimeFormat('en-CA', { dateStyle: 'medium', timeStyle: 'short' });
 const formatMoment = (time: string) => moment.format(new Date(time));
@@ -239,14 +239,13 @@ const runText: Record<SyncRun['status'], string> = {
 };
 
 function RunItem({ run }: { run: SyncRun }) {
-  const { trigger, status, startedAt, requests, rows, errors } = run;
+  const { trigger, status, startedAt, requests, errors } = run;
+  const outcome = outcomeOf(run);
   const facts = [
     trigger === 'daily' ? 'Daily' : 'By hand',
-    status !== 'running' &&
-      status !== 'failed' &&
-      rows !== null &&
-      `${plural(rows, 'row')} waiting`,
-    rows === null && 'Imported',
+    ...(outcome.length === 0 && (status === 'succeeded' || status === 'partial')
+      ? ['Nothing new']
+      : outcome),
     plural(requests, 'request'),
   ];
   return (

@@ -1,11 +1,14 @@
 import { eq } from 'drizzle-orm';
 import { mockAccounts } from '../../server/features/sync/mock.ts';
-import { fullId, readingOf } from '../../server/features/sync/service.ts';
+import { fullId } from '../../server/features/sync/service.ts';
 import { addDays } from '../../shared/dates.ts';
 import { accounts, syncAccountLinks, syncConnections, syncRuns } from '../schema/index.ts';
 import type { SeedContext } from './index.ts';
 
-/** A connection to a bank that does not exist: one account checked, one to check, two not mapped. */
+/**
+ * A connection to a bank that does not exist: two accounts to check, two not mapped. None is checked,
+ * because the daily work would then import its rows, next to the transactions that the demo data has.
+ */
 export function seedSync({ db, today }: SeedContext) {
   const accountId = (name: string) =>
     db.select().from(accounts).where(eq(accounts.name, name)).get()?.id;
@@ -60,10 +63,9 @@ export function seedSync({ db, today }: SeedContext) {
     .get();
 
   const mapped = links.filter(({ link }) => link.accountId !== null);
-  const [checked] = mapped;
   const state = {
     requests: [],
-    checked: checked ? { [checked.link.id]: readingOf(connection, checked.link) } : {},
+    checked: {},
     sentFrom: Object.fromEntries(mapped.map(({ link }) => [link.id, since])),
     waiting: [
       {
