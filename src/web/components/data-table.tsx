@@ -490,7 +490,8 @@ export function DataTable<T extends object>({
                 )}
               </tr>
             </thead>
-            <tbody>
+            {/* New rows for each layout: only cards carry the index that measuring them needs. */}
+            <tbody key={asCards ? 'cards' : 'rows'}>
               <Spacer height={virtualItems[0]?.start ?? 0} />
               {virtualItems.map(({ index }) => {
                 const item = items[index];
