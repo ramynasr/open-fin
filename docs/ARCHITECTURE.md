@@ -465,6 +465,11 @@ preview showed. `runRules` does the same for a single row, without the pauses an
 - A field the owner set by hand stays as it is, whatever happens to the others, unless
   `overwriteManual` is set. A note is only added where there is none, also then. A side of a linked
   transfer keeps its category.
+- `payeeFromText` takes the payee from what follows the text, so only with `starts_with`, and after the
+  longest of the texts that fits. `payeeAfter` drops references and numbers around the name and writes
+  capitals as an import does. When no name is left, or one with a number like that of a card or an account,
+  the rule names no payee and one below may. `payeeNamed` in `KnownRecords` then finds the payee there is:
+  by its name, by that of one merged into it, or by a name with other accents.
 - An exclusion that a rule names wins over the one a transfer category brings, also when two
   different rules give them. One that is the same as what the category brings is the category's, and
   goes when that does.
