@@ -71,6 +71,17 @@ describe('what an import taught', () => {
     expect(await upload(file(3))).toMatchObject({ mapping: { negate: true }, blockers: [] });
   });
 
+  it('is not what an earlier one had taught, which can be undone', async () => {
+    const first = await save(file(1), true);
+    const { id, blockers } = await upload(file(2));
+    expect(blockers).toEqual([]);
+    await commit(id, { profileName: 'Mine' });
+    await undo(first);
+    const next = await upload(file(3));
+    expect(next).toMatchObject({ mappingFrom: 'profile', profileName: 'Mine' });
+    expect(openIn(next)).toEqual(['sign unproven']);
+  });
+
   it('does not come back when the owner has thrown the profile away', async () => {
     const first = await save(file(1), true);
     const second = await save(file(2), true);

@@ -13,6 +13,7 @@ import {
 } from '../../../db/schema/index.ts';
 import type { ImportPreview, ImportRow, SavedImport } from '../../../shared/imports.ts';
 import type { RuleActions } from '../../../shared/rules.ts';
+import { saveAnchor } from '../../lib/anchors.ts';
 import { registerListener } from '../../lib/hooks.ts';
 import { addAccount, addCategory, addTag, testApp } from '../../lib/testing.ts';
 import { createTransaction, setParts, updateTransactions } from '../../lib/transactions.ts';
@@ -27,9 +28,8 @@ beforeEach(() => {
   accountId = addAccount(db, { name: 'Everyday' }).id;
   other = addAccount(db, { name: 'Other' }).id;
 });
-const { call, upload, commit, undo, confirm, importFile, setUp, rowsOf, planOf } = importCalls(
-  () => ({ app, accountId }),
-);
+const { call, upload, commit, undo, confirm, importFile, setUp, rowsOf, planOf, decide } =
+  importCalls(() => ({ app, accountId }));
 
 const read = (id: string) => ({
   ...(db.select().from(transactions).where(eq(transactions.id, id)).get() ?? expect.fail('gone')),
@@ -103,6 +103,48 @@ describe('a match', () => {
     await changed(() => db.update(accounts).set({ currency: 'USD' }).run());
     expect(new Set(plans).size).toBe(plans.length);
     expect(await planOf(id), 'the same as long as nothing changes').toBe(plans.at(-1));
+  });
+});
+
+describe('what the owner agrees to', () => {
+  it('is another plan with another reading, account or action', async () => {
+    add({ status: 'pending', originalDescription: 'ALPHA MART' });
+    const { id, mapping, routes } = await upload(
+      statement([['P1', '2026-03-04', '-10.00', 'ALPHA MART']]),
+    );
+    const plans = [await planOf(id)];
+    const [row] = await rowsOf(id);
+    expect(row).toMatchObject({ action: 'match', actions: expect.arrayContaining(['add']) });
+    const { plan } = await decide(id, { action: 'add', rows: { lines: [row?.line ?? 0] } });
+    plans.push(plan);
+    // The rows stay the same, but what is remembered for the next file does not.
+    plans.push((await setUp(id, { mapping: { ...mapping, idsUnstable: true } })).plan);
+    plans.push((await setUp(id, { mapping: { ...mapping, memoAsPayee: true } })).plan);
+    const [route] = routes;
+    const left = [{ key: route?.key, currency: route?.currency, accountId: null }];
+    plans.push((await setUp(id, { routes: left })).plan);
+    expect(new Set(plans).size).toBe(plans.length);
+  });
+
+  it('is another plan when they have given a balance for that day since', async () => {
+    const rows: Parameters<typeof statement>[0] = [['P1', '2026-03-04', '-10.00', 'ALPHA MART']];
+    const { id, balances, plan } = await upload(statement(rows, { balance: '90.00' }));
+    expect(balances).toMatchObject([{ kept: false }]);
+    saveAnchor(db, { accountId, date: balances[0]?.date ?? '', balance: 1, source: 'manual' });
+    await call('POST', `/${id}/commit`, { expect: plan }, 409);
+    expect((await call<ImportPreview>('GET', `/${id}`)).balances).toMatchObject([{ kept: true }]);
+  });
+
+  it('adds no tag for a match whose tags they chose', async () => {
+    const mine = add({});
+    updateTransactions(db, [mine], { addTagIds: [addTag(db, 'Trip').id] }, 'manual');
+    const file =
+      'Date,Description,Amount,Tags,Balance\n' +
+      '2026-03-03,ALPHA MART,-10.00,Fresh,90.00\n2026-03-04,BETA CAFE,-4.00,,86.00\n';
+    const { id, newTags } = await upload(file);
+    expect(newTags).toEqual([]);
+    expect((await commit(id)).counts).toMatchObject({ matched: 1, added: 1 });
+    expect(db.select().from(tags).all()).toMatchObject([{ name: 'Trip' }]);
   });
 });
 
