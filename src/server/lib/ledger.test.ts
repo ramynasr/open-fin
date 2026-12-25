@@ -9,6 +9,7 @@ import {
   countsIn,
   type LedgerFilter,
   ledgerLines,
+  matchedTransactions,
   matchingLineIds,
   matchingTransactionIds,
   sumByAccount,
@@ -43,6 +44,26 @@ const spend = (amount: number, values: Partial<Parameters<typeof addTransaction>
   addTransaction(db, { accountId: chequing, amount, ...values });
 const amounts = (filter: Partial<LedgerFilter> = {}) =>
   ledgerLines(db, { scope: 'all', ...filter }).map((line) => line.amount);
+
+describe('matched transactions', () => {
+  it('are found once, with what their matching lines add up to', () => {
+    const [food, home] = [addCategory(db, 'Food').id, addCategory(db, 'Home').id];
+    const parts = [
+      { amount: -700, categoryId: food },
+      { amount: -500, categoryId: home },
+      { amount: 200, categoryId: food },
+    ];
+    const split = spend(-1000, { parts });
+    const plain = spend(-50, { categoryId: food });
+    spend(-60, { categoryId: home });
+    const matched = matchedTransactions(db, { scope: 'all', categoryIds: [food] });
+    const rows = db.select().from(matched).all();
+    expect(rows.toSorted((a, b) => a.matchedAmount - b.matchedAmount)).toEqual([
+      { id: split.id, matchedAmount: -500 },
+      { id: plain.id, matchedAmount: -50 },
+    ]);
+  });
+});
 
 describe('lines', () => {
   it('replace a split transaction by its parts', () => {
@@ -284,6 +305,9 @@ describe('filters', () => {
     expect(amounts({ minAmount: 2000, maxAmount: 2999 })).toEqual([-2000]);
     expect(amounts({ status: 'pending' })).toEqual([-1000]);
     expect(amounts({ kinds: ['income'] })).toEqual([3000]);
+    expect(amounts({ kinds: ['expense'] })).toEqual([-1000, -2000]);
+    expect(amounts({ kinds: ['income', 'expense'] })).toEqual([-1000, -2000, 3000]);
+    expect(amounts({ kinds: ['transfer'] })).toEqual([]);
     expect(amounts({ reviewed: false })).toEqual([-1000, 3000]);
     expect(amounts({ flagged: true })).toEqual([3000]);
   });
