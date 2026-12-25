@@ -1986,6 +1986,11 @@ pnpm build        # vite build
 pnpm e2e          # playwright, against the built app and seeded scratch databases
 ```
 
+- **A new worktree has no `node_modules`**, and neither has one that was made again. Run
+  `pnpm install --frozen-lockfile` before anything else.
+- **Call every tool with `pnpm <script>` or `pnpm exec <tool>`, never with `npx` or `pnpm dlx`.** `pnpm exec`
+  stops when a tool is not installed. The other two download and run whatever package has that name: `biome` on
+  npm is not our linter, which is `@biomejs/biome`.
 - **Before a push**: typecheck, lint, `db:check` if the schema is touched, and only the unit tests and e2e specs of
   what the change touches, once: `pnpm test goals --maxWorkers=2`, `pnpm e2e goals.spec --workers=2`. A spec runs
   against `dist/`, so build first if you run one. No full suite and no fresh clone.
