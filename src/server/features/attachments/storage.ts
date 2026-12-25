@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   linkSync,
@@ -120,6 +121,7 @@ const daysKept = 30;
 export function cleanUp(db: Db) {
   const path = pathOf(db);
   if (!path || !existsSync(filesFolder(path))) return;
+  keepPrivate(filesFolder(path));
   withLock(db, (tx) => {
     const inUse = contentsInUse(tx, path);
     const now = Date.now();
@@ -137,6 +139,25 @@ export function cleanUp(db: Db) {
       }
     }
   });
+}
+
+/** Only the owner's own account can read the files, also those that were copied here by hand. */
+function keepPrivate(folder: string) {
+  const allow = (path: string, mode: number) => {
+    if ((statSync(path).mode & 0o777) !== mode) chmodSync(path, mode);
+  };
+  try {
+    allow(folder, 0o700);
+    for (const { name, parentPath } of readdirSync(folder, { withFileTypes: true }).filter(
+      (entry) => entry.isFile(),
+    )) {
+      allow(join(parentPath, name), 0o600);
+    }
+  } catch (error) {
+    console.warn(
+      `Other accounts on this machine may be able to read the files in ${folder}: ${(error as Error).message}`,
+    );
+  }
 }
 
 /** Whatever goes wrong with a file must not make the change it belongs to look as if it had failed. */

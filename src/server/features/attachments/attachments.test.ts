@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -463,4 +464,43 @@ it('keeps the files while the owner has another database file in place', async (
   cleanUp(back);
   closeDatabase(back);
   expect(stored()).toEqual([contentOf(png())]);
+});
+
+it('counts the files of deleted transactions, and deletes them on request alone', async () => {
+  const { db, attach, stored, files, list } = setup();
+  const usage = async () => (await files('GET', '/usage')).body;
+  expect(await usage()).toMatchObject({ files: 0, bytes: 0, ofDeleted: { files: 0, bytes: 0 } });
+  const accountId = addAccount(db, { name: 'Savings' }).id;
+  const gone = addTransaction(db, { accountId, amount: -700 }).id;
+  await attach(png('kept'));
+  await attach(png('both'));
+  await attach(png('both'), 'same.png', { to: gone });
+  await attach(png('gone'), 'other.png', { to: gone });
+  db.update(transactions)
+    .set({ deletedAt: '2026-03-11T00:00:00.000Z' })
+    .where(eq(transactions.id, gone))
+    .run();
+  const size = png('kept').length;
+  expect(await usage()).toEqual({
+    ...{ files: 4, bytes: 4 * size, maxBytes: 2 * 1024 ** 3 },
+    ofDeleted: { files: 2, bytes: 2 * size },
+  });
+  expect(stored()).toHaveLength(3);
+
+  expect((await files('DELETE', '/of-deleted')).status).toBe(204);
+  expect(await usage()).toMatchObject({ files: 2, ofDeleted: { files: 0 } });
+  // One of them has the same contents as a file that is still needed.
+  expect(stored()).toEqual([contentOf(png('kept')), contentOf(png('both'))].sort());
+  expect(await list()).toHaveLength(2);
+});
+
+it('takes access to the files away from other accounts at the start', async () => {
+  const { db, path, attach } = setup();
+  await attach(png('photo'));
+  const folder = `${path}.files`;
+  const file = join(folder, contentOf(png('photo')));
+  chmodSync(folder, 0o755);
+  chmodSync(file, 0o644);
+  cleanUp(db);
+  expect([folder, file].map((name) => statSync(name).mode & 0o777)).toEqual([0o700, 0o600]);
 });

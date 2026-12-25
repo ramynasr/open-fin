@@ -3,20 +3,27 @@ import { RouterProvider } from '@tanstack/react-router';
 import { useState } from 'react';
 import { Messages } from '@/web/components/messages';
 import { TooltipProvider } from '@/web/components/ui/tooltip';
+import { LoginPage } from '@/web/features/access/login-page';
 import { createQueryClient } from '@/web/lib/api';
 import { useReplacements } from '@/web/lib/data-version';
 import { PreferencesProvider } from '@/web/lib/preferences';
+import { useSignedOut } from '@/web/lib/sign-in';
 import type { AppRouter } from '@/web/router';
 
 export function App({ router }: { router: AppRouter }) {
   const [queryClient] = useState(createQueryClient);
   const replacements = useReplacements(queryClient);
+  const isSignedOut = useSignedOut(queryClient);
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider delay={300}>
-        <PreferencesProvider key={replacements}>
-          <RouterProvider router={router} />
-        </PreferencesProvider>
+        {isSignedOut ? (
+          <LoginPage />
+        ) : (
+          <PreferencesProvider key={replacements}>
+            <RouterProvider router={router} />
+          </PreferencesProvider>
+        )}
         <Messages />
       </TooltipProvider>
     </QueryClientProvider>
