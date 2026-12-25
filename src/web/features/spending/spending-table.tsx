@@ -1,12 +1,12 @@
 import { changeFrom } from '@/shared/comparison';
 import type { Currency } from '@/shared/money';
 import { formatMoney } from '@/shared/money';
+import { shareOf } from '@/shared/rounding';
 import type { SpendingGroup, SpendingSection } from '@/shared/spending';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { DeltaBadge, type DeltaBadgeProps } from '@/web/components/delta-badge';
 import { Money, useAmountsHidden } from '@/web/components/money';
-import { shareText } from '@/web/features/reports/report-table';
-import { shareOf } from './spending-flow';
+import { shareOrder, shareText } from '@/web/features/reports/report-table';
 
 /**
  * What `DeltaBadge` needs for a figure and the one it is compared with. More spending is bad news. With
@@ -59,7 +59,7 @@ export function SpendingTable({
   const change = useChange(currency, isPartly);
   const money = (amount: number) => <Money amount={amount} currency={currency} />;
   const shareIn = ({ amount, share }: SpendingGroup) =>
-    income === undefined ? share : shareOf(amount, income);
+    income === undefined ? share : income > 0 ? shareOf(amount, income) : null;
   const columns: DataColumn<SpendingGroup>[] = [
     { id: 'name', header: heading, value: ({ name }) => name, width: 220, footer: 'Total' },
     {
@@ -74,7 +74,7 @@ export function SpendingTable({
       id: 'share',
       header: income === undefined ? 'Share of total' : 'Share of income',
       numeric: true,
-      value: shareIn,
+      value: (group) => shareOrder({ amount: group.amount, share: shareIn(group) }),
       cell: (group) => shareText(shareIn(group)),
     },
   ];
