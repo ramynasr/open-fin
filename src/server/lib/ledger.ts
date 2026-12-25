@@ -6,7 +6,6 @@ import {
   gte,
   isNotNull,
   isNull,
-  lt,
   lte,
   or,
   type SQL,
@@ -119,7 +118,7 @@ export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
 
   return rows.map((row): LedgerLine => {
     const category = row.categoryId ? tree.get(row.categoryId) : undefined;
-    const kind = category?.kind ?? (row.amount < 0 ? 'expense' : 'income');
+    const kind = category?.kind ?? (row.amount <= 0 ? 'expense' : 'income');
     return {
       ...row,
       transactionId: row.parentId ?? row.id,
@@ -220,12 +219,12 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
 
 type RecordList = NonNullable<LedgerFilter['exclude']>[number];
 
-/** Without a category, the sign says which kind a line is. */
+/** Without a category, the sign says which kind a line is. An amount of zero is spending. */
 function isOfKind(kind: CategoryKind, tree: CategoryTree): SQL | undefined {
   const ids = [...tree].filter(([, category]) => category.kind === kind).map(([id]) => id);
   const { categoryId, amount } = transactions;
   if (kind === 'transfer') return inIds(categoryId, ids);
-  const hasSign = kind === 'expense' ? lt(amount, 0) : gte(amount, 0);
+  const hasSign = kind === 'expense' ? lte(amount, 0) : gt(amount, 0);
   return or(inIds(categoryId, ids), and(isNull(categoryId), hasSign));
 }
 

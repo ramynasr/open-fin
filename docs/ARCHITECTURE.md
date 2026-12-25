@@ -101,7 +101,7 @@ Requests for any other host name are refused, and so are changes sent by another
   reviewed state, flag and recurring link are the parent's; tags and exclusions of the parent
   apply to every row as well.
 - **Category kind**: `income`, `expense` or `transfer`; children inherit from the root.
-  Uncategorized lines take their kind from their sign.
+  Uncategorized lines take their kind from their sign, and one of zero is spending.
 - **Inclusion flags**: accounts and lines each carry `exclude_from_plan` and
   `exclude_from_reports`. A line counts in reports when neither its own nor its account's
   reports flag is set; same for the plan. A line gets both flags with a transfer category, whether

@@ -31,7 +31,7 @@ const lines = `
       a.name as account, coalesce(w.date, t.date) as date, coalesce(w.status, t.status) as status,
       coalesce(w.reviewed, t.reviewed) as reviewed, p.name as payee, t.notes,
       coalesce(tree.path, '') as path,
-      coalesce(tree.kind, case when t.amount < 0 then 'expense' else 'income' end) as kind,
+      coalesce(tree.kind, case when t.amount <= 0 then 'expense' else 'income' end) as kind,
       (select group_concat(g.name) from transaction_tags tt join tags g on g.id = tt.tag_id
         where tt.transaction_id = t.id) as tags
     from transactions t

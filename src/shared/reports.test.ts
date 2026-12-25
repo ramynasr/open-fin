@@ -55,7 +55,7 @@ function line(category: string | null, amount: number, rest: Partial<LedgerLine>
       ? 'income'
       : category === 'transfers'
         ? 'transfer'
-        : category || amount < 0
+        : category || amount <= 0
           ? 'expense'
           : 'income';
   const categoryPath = category ? (paths[category] ?? []) : [];

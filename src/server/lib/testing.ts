@@ -94,7 +94,7 @@ const countedLines = `
   signed as (
     select whole.*, a.currency, a.name as account, tree.top,
       case when tree.kind in ('income', 'expense') then tree.kind
-        when whole.amount < 0 or (whole.amount = 0 and tree.kind = 'transfer') then 'expense'
+        when whole.amount <= 0 then 'expense'
         else 'income' end as side
     from whole join accounts a on a.id = whole.account_id
       left join tree on tree.id = whole.category_id
