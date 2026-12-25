@@ -516,6 +516,14 @@ describe('a balance in the file that is not kept', () => {
     expect(held).toMatchObject({ balances: [{ balance: 495_000 }], balancesLeftOut: [] });
   });
 
+  it('is none of an OFX file, which says what it is', async () => {
+    const card = addAccount(db, { name: 'Card', type: 'credit_card' }).id;
+    const text = statement([['1', '2026-03-02', '30.00', 'REFUND']], { balance: '25.00' });
+    expect(await upload(text, card)).toMatchObject({
+      ...{ balances: [{ balance: 2500 }], balancesLeftOut: [] },
+    });
+  });
+
   it('is named when the only one is what is available, and still checks the amounts', async () => {
     expect(await upload(both)).toMatchObject({
       ...{ balances: [{ date: '2026-01-03', balance: 96_500 }], balancesLeftOut: [] },
