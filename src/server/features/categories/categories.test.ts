@@ -368,7 +368,12 @@ describe('deleting', () => {
     it('leaves them what was under it when its own transactions lose their category', async () => {
       track(food);
       expect((await remove(food, { replacementId: null })).status).toBe(204);
-      expect(db.select().from(trackers).get()?.itemIds).toEqual([dining, groceries]);
+      const ids = db.select().from(trackers).get()?.itemIds;
+      expect(ids, 'with the deleted one, to say that it is missing').toEqual([
+        food,
+        dining,
+        groceries,
+      ]);
       expect(tracked()).toBe(1500);
     });
 
