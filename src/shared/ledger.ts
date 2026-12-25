@@ -84,6 +84,8 @@ export interface LedgerFilter {
   countsAs?: 'income' | 'expense';
   reviewed?: boolean;
   flagged?: boolean;
+  /** What is not reviewed, or has no category. */
+  toReview?: boolean;
 }
 
 export interface Totals {

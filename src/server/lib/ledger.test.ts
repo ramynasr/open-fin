@@ -312,6 +312,17 @@ describe('filters', () => {
     expect(amounts({ flagged: true })).toEqual([3000]);
   });
 
+  it('find what is left to review: lines not reviewed, or without a category', () => {
+    const categoryId = addCategory(db, 'Food').id;
+    spend(-1, { reviewed: true, categoryId });
+    spend(-2, { reviewed: false, categoryId });
+    spend(-3, { reviewed: true });
+    const parts = [{ amount: -4, categoryId }, { amount: -5 }];
+    spend(-9, { reviewed: true, parts });
+    expect(amounts({ toReview: true })).toEqual([-2, -3, -5]);
+    expect(amounts({ toReview: false })).toEqual([-1, -2, -3, -4, -5]);
+  });
+
   it('match nothing for an unknown id', () => {
     spend(-1);
     spend(-2, { categoryId: addCategory(db, 'Food').id });

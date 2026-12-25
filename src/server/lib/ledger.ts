@@ -209,6 +209,7 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
     filter.status && eq(status, filter.status),
     filter.reviewed === undefined ? undefined : eq(reviewed, Number(filter.reviewed)),
     filter.flagged === undefined ? undefined : (filter.flagged ? isNotNull : isNull)(flag),
+    filter.toReview ? or(eq(reviewed, 0), isNull(transactions.categoryId)) : undefined,
   ];
 }
 
