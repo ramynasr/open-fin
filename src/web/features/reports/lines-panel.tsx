@@ -234,5 +234,6 @@ const payeeCell = (line: LedgerLine) => (
   </>
 );
 
-const payeeOf = ({ payeeName, originalDescription, notes }: LedgerLine) =>
+/** Who a line was paid to or came from, or the next best text there is. */
+export const payeeOf = ({ payeeName, originalDescription, notes }: LedgerLine) =>
   payeeName ?? originalDescription ?? notes ?? 'No payee';
