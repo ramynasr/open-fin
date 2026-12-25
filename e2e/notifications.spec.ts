@@ -109,6 +109,7 @@ test('a lower amount leads to a notice, reading it clears it, and a pause stops 
 test('a notice opens its transaction, and says so once that is deleted', async ({
   page,
   freshApp,
+  consoleErrors,
 }) => {
   await page.goto(`${freshApp.url}/notifications`);
   await expect(notices(page).first()).toBeVisible();
@@ -119,12 +120,13 @@ test('a notice opens its transaction, and says so once that is deleted', async (
   await expect(editor(page).getByLabel('Payee')).toHaveValue('Juniper Boat Yard');
   await expect(page).toHaveURL(`${freshApp.url}/transactions`);
   await editor(page).getByRole('button', { name: 'Delete' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
   await expect(editor(page)).toHaveCount(0);
 
   await page.goBack();
   await cause.click();
   await expect(page.getByRole('alert')).toContainText('It was deleted.');
+  // The browser logs the answer that it is gone, and nothing else.
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 404')]);
   await expect(editor(page)).toHaveCount(0);
   await page.getByRole('button', { name: 'Dismiss' }).click();
   await expect(page.getByRole('alert')).toHaveCount(0);
@@ -172,9 +174,8 @@ test('the list works with the keyboard, and long words stay on the page', async 
 test('the settings keep the focus and the place on the page', async ({ page, freshApp }) => {
   await page.goto(`${freshApp.url}/settings/notifications`);
   const opener = page.getByRole('button', { name: 'Change Low balance' });
-  await opener.scrollIntoViewIfNeeded();
-  const place = await page.evaluate(() => window.scrollY);
   await tabTo(page, opener);
+  const place = await page.evaluate(() => window.scrollY);
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Low balance' });
   await expectNoSidewaysScroll(page, dialog);
@@ -183,7 +184,7 @@ test('the settings keep the focus and the place on the page', async ({ page, fre
   await page.getByRole('button', { name: 'Discard changes' }).press('Enter');
   await expect(dialog).toHaveCount(0);
   await expect(opener).toBeFocused();
-  expect(Math.abs((await page.evaluate(() => window.scrollY)) - place)).toBeLessThan(200);
+  expect(Math.abs((await page.evaluate(() => window.scrollY)) - place)).toBeLessThan(2);
 
   const toggle = page.getByRole('switch', { name: 'Low balance' });
   await toggle.focus();
