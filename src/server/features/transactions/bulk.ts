@@ -136,27 +136,37 @@ export function changeInBulk(
     update(transactionIds, { payeeId, reviewed, flag }, whole);
     update(notes === null ? everyLevel : highest, { notes });
 
-    // What a split holds, its parts have already.
-    const lacking = (holders: Set<string>) => {
-      const having = new Set(partly.flatMap(({ id, parts }) => (holders.has(id) ? parts : [])));
-      return highest.filter((id) => !having.has(id));
+    // What a split holds, its parts have already, and what each part holds, the split has.
+    const havingAlready = (holders: Set<string>) => {
+      const having = splits.flatMap(({ id, parts, otherParts }) => {
+        if (otherParts.length > 0) return holders.has(id) ? parts : [];
+        return parts.every((part) => holders.has(part)) ? [id] : [];
+      });
+      return new Set(having);
     };
-    const partlyIds = partly.map(({ id }) => id);
-    const holdersOf = new Map(addTagIds.map((id) => [id, tagged(tx, partlyIds, id)]));
-    const held = [...holdersOf].filter(([, holders]) => holders.size > 0);
-    const unheld = addTagIds.filter((id) => !holdersOf.get(id)?.size);
-    if (unheld.length > 0) update(highest, { addTagIds: unheld });
-    for (const [tagId, holders] of held) update(lacking(holders), { addTagIds: [tagId] });
+    const inSplits = [...splitIds, ...meant];
+    const addToAll: string[] = [];
+    for (const tagId of addTagIds) {
+      const having = havingAlready(tagged(tx, inSplits, tagId));
+      if (having.size === 0) addToAll.push(tagId);
+      else update(without(highest, having), { addTagIds: [tagId] });
+    }
     for (const field of exclusionFields) {
-      if (changes[field]) update(lacking(excluded(tx, partlyIds, field)), { [field]: true });
+      if (!changes[field]) continue;
+      const having = havingAlready(excluded(tx, inSplits, field));
+      update(without(highest, having), { [field]: true });
     }
 
+    const partlyIds = partly.map(({ id }) => id);
     const cleared = exclusionFields.filter((field) => changes[field] === false);
     takeFromSplits(tx, partly, removeTagIds, cleared, by, inLines);
-    update(everyLevel, {
+    const taken: TransactionChanges = {
       ...(removeTagIds.length > 0 && { removeTagIds }),
       ...Object.fromEntries(cleared.map((field) => [field, false])),
-    });
+    };
+    // Tags that come and go together are one change, because each reads and writes every row.
+    update(highest, { ...taken, ...(addToAll.length > 0 && { addTagIds: addToAll }) });
+    update(without(everyLevel, new Set(highest)), taken);
 
     const changedIds = [...new Set([...whole, ...inLines])];
     const keepsCategory = categoryId === undefined ? new Set() : picked;
@@ -172,6 +182,8 @@ export function changeInBulk(
     };
   });
 }
+
+const without = (ids: string[], some: Set<string>) => ids.filter((id) => !some.has(id));
 
 /** Which of these transactions have a tag themselves. */
 function tagged(db: Db, ids: string[], tagId: string): Set<string> {

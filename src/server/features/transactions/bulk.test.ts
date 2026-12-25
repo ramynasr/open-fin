@@ -362,6 +362,20 @@ describe('what a split holds for its parts', () => {
     ]);
   });
 
+  it('is not given to a split when each of its parts has it, which would change nothing', async () => {
+    const [all, some] = [addSplit(), addSplit()];
+    const partsOf = async (id: string) => (await read(id)).parts.map((part) => part.id);
+    const [parts, [first]] = [await partsOf(all), await partsOf(some)];
+    const having = [...parts, first as string];
+    updateTransactions(db, having, { excludeFromPlan: true, addTagIds: [trip] }, 'manual');
+    for (const changes of [{ excludeFromPlan: true }, { addTagIds: [trip] }]) {
+      expect(await change(rows(...parts), changes)).toEqual(result(0, { unchanged: 1 }));
+      expect(await change(rows(all, some), changes)).toEqual(result(1, { unchanged: 1 }));
+    }
+    expect(await read(all)).toMatchObject({ excludeFromPlan: false, tagIds: [] });
+    expect(await read(some)).toMatchObject({ excludeFromPlan: true, tagIds: [trip] });
+  });
+
   it('is left alone when it is not what is taken away', async () => {
     const split = addSplit({ tagIds: [work], excludeFromReports: true });
     const changes = { removeTagIds: [trip], excludeFromPlan: false };
