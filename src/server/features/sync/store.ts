@@ -4,6 +4,7 @@ import { settings, syncAccountLinks, syncConnections, syncRuns } from '../../../
 import { addDays, today, toIsoDate } from '../../../shared/dates.ts';
 import type { SyncBudget, SyncProviderId, SyncRow } from '../../../shared/sync.ts';
 import { fail } from '../../lib/errors.ts';
+import type { Posted } from './posted.ts';
 import { type Access, guarded, ProviderError } from './provider.ts';
 import { providerOf, sendRequest } from './setup.ts';
 
@@ -56,8 +57,11 @@ export interface WaitingAccount {
    * Missing when some of them may not have come.
    */
   postedThatDay?: number;
-  /** Rows that are as they were, and pending. Another purchase must not be taken for one of them. */
-  stillPending?: SyncRow[];
+  /**
+   * Rows that are as they were. Another purchase must not be taken for one of them. Those that posted
+   * are only here beside rows that are new.
+   */
+  stillThere?: SyncRow[];
   /** Only for a complete answer with rows. See `Seen` in vanished.ts. */
   seen?: { reach: string; present: string[] };
 }
@@ -106,6 +110,8 @@ type ConnectionState = {
   invertAmounts: Record<string, Record<string, boolean>>;
   /** For each link, the imports from before the owner changed that. */
   importedOtherwise: Record<string, string[]>;
+  /** What posted for pending transactions that the owner had deleted, until they decide. */
+  posted: Posted;
 };
 
 // Rows of a connection are read without the secret, so that it cannot get anywhere by accident.
@@ -237,7 +243,7 @@ export function stateOf({ state }: Pick<Connection, 'state'>): ConnectionState {
   const empty = {
     ...{ requests: [], checked: {}, moved: [], waiting: [] },
     ...{ sentFrom: {}, rowsAt: {}, replacedBy: {}, handedOver: {}, imported: {}, missing: {} },
-    ...{ invertAmounts: {}, importedOtherwise: {} },
+    ...{ posted: {}, invertAmounts: {}, importedOtherwise: {} },
   };
   return { ...empty, ...(state as Partial<ConnectionState> | null) };
 }

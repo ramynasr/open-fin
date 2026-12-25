@@ -26,3 +26,13 @@ export interface Attachment {
   /** The records have it, but the file itself is not there. */
   isMissing: boolean;
 }
+
+/** `GET /api/attachments/usage` */
+export interface AttachmentUsage {
+  files: number;
+  bytes: number;
+  /** The part of it that belongs to deleted transactions. */
+  ofDeleted: { files: number; bytes: number };
+  /** What all files together can have. */
+  maxBytes: number;
+}

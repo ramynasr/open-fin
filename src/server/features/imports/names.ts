@@ -42,8 +42,11 @@ function withoutReference(name: string): string {
   return start < lastDigit ? name.slice(0, start) : name;
 }
 
-/** Finds the payee of a name, or of the bank's text, by its own name first and then by the others. */
-export function payeeFinder(db: Db) {
+/**
+ * Finds the payee of a name, or of the bank's text, by its own name first and then by the others.
+ * `isExact` is for names that the owner gave, which no other name stands for.
+ */
+export function payeeFinder(db: Db, { isExact = false } = {}) {
   const { id, name, nameKey: key, defaultCategoryId } = payees;
   const all = db.select({ id, name, key, defaultCategoryId }).from(payees).all();
   const byKey = new Map(all.map((payee) => [payee.key, payee]));
@@ -55,7 +58,7 @@ export function payeeFinder(db: Db) {
     .map((alias) => ({ ...alias, pattern: nameKey(alias.pattern) }));
   return (name: string | null, text: string | null) => {
     const own = name === null ? undefined : byKey.get(nameKey(name));
-    if (own) return own;
+    if (own || isExact) return own;
     const keys = [name, text].flatMap((value) => (value ? [nameKey(value)] : []));
     const alias = (['exact', 'starts_with', 'contains'] as const)
       .flatMap((match) => aliases.filter((alias) => alias.match === match))
@@ -72,8 +75,29 @@ export function payeeFinder(db: Db) {
   };
 }
 
+/** The names between the marks. One in quotation marks can hold the mark, and two of them are one. */
+export function splitNames(text: string, mark: ';' | '>'): string[] {
+  const names: string[] = [];
+  let [name, isQuoted] = ['', false];
+  for (let i = 0; i < text.length; i++) {
+    const char = text.charAt(i);
+    if (char === '"' && isQuoted && text.charAt(i + 1) === '"') {
+      name += char;
+      i++;
+    } else if (char === '"' && (isQuoted || name.trim() === '')) isQuoted = !isQuoted;
+    else if (char === mark && !isQuoted) {
+      names.push(name);
+      name = '';
+    } else name += char;
+  }
+  // One that never closes is part of a name.
+  const all = isQuoted ? text.split(mark) : [...names, name];
+  return all.flatMap((name) => name.trim() || []);
+}
+
 /** The names of a category path. A slash and a colon only separate where " > " does not. */
 export function splitPath(path: string): string[] {
+  if (/(?:^|> ?)"/.test(path)) return splitNames(path, '>');
   const mark = path.includes('>') ? '>' : path.includes(':') ? ':' : ' / ';
   return path.split(mark).flatMap((name) => name.trim() || []);
 }

@@ -64,7 +64,11 @@ function readAdded(db: Db, batch: Batch) {
     ...linksToLose(db, ids).keys(),
   ]);
   const given = new Map((batch.changes as BatchChanges).given.map((row) => [row.id, row]));
+  const made = new Map((batch.changes as BatchChanges).made?.map(({ id, work }) => [id, work]));
+  const work = readWork(db, [...made.keys()]);
   const isEdited = (row: Row) => {
+    // One that came with parts, a flag or a transfer is as it was added, or it is not.
+    if (made.has(row.id)) return named.has(row.id) || work.get(row.id) !== made.get(row.id);
     const { status, clearedAt, checkNumber } = given.get(row.id) ?? usual;
     return (
       hasMore.has(row.id) ||

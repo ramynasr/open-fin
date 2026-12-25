@@ -252,7 +252,8 @@ one go what `updateTransactions` does for one change. They keep these rules:
 `src/server/features/transfers/link.ts`, which checks the two sides, drops what is left of older
 links and gives both a transfer category: "Card payment" when the money goes into a credit account,
 else "Transfers", unless they have one. `transferLine` is for what the owner enters in a form, and
-can add the other side too. Never insert into `transfers` directly.
+can add the other side too. `linkAdded` is only for lines that the same database transaction has just
+added, and leaves their categories as they are. Never insert into `transfers` directly.
 
 - `updateTransactions` and `setParts` know nothing of links. A feature that lets the owner change the
   amount, date or parts of a transaction calls `changeTransaction` from
@@ -692,7 +693,7 @@ app never asks for a bank password and never signs in to a bank by itself.
 - **Providers** implement `SyncProvider` (`provider.ts`): `connect`, `listAccounts` and `fetchSince`.
   A new one goes in `setup.ts` and in `syncProviderIds`. It sends every request through the
   `access.http` it is given, which counts it, and throws a `ProviderError`, whose messages are
-  fixed. Amounts leave it as minor units with the bank-native sign.
+  fixed. Amounts leave it as minor units with the sign that the bank sent.
 - **The network** is reachable only in production. Everywhere else `configureSync({ http: null })`
   leaves just the `mock` provider, so no test and no development server can contact a bank. Its
   tokens are in `mock.ts`. `http.ts` calls public `https` hosts only, and follows no redirect.
@@ -742,9 +743,19 @@ app never asks for a bank password and never signs in to a bank by itself.
   currency and switches. Whatever changes any of them calls `dropCheck`, and the owner is asked again.
   An account whose currency at the bank differs from the one here gets nothing until it is mapped
   again.
+- **How the bank writes money out** (`signs.ts`): some write it above zero, and nothing that they send proves it. So the
+  owner is asked with the first rows of each account, and until then nothing is imported (`sign_unknown`). It is never
+  guessed. The answer is kept in `invertAmounts` for each link and host, since a new host can do it the other way.
+  State (`waiting`, `handedOver`, `posted`) has each amount as the bank sent it. `asHere` gives it as Open Fin has it, and every
+  place that shows an amount, imports it or compares it with one of another host or of a transaction must use it.
+- **When the owner changes that answer**, it holds for what comes next, and the next rows are checked again. No transaction is
+  turned round. The imports from before are in `importedOtherwise`, and the Amounts dialog leads to them, to be undone. After
+  that, the next sync asks for all days again and brings the rows back the right way round (`readUndoneAgain`). A correction
+  of a row from before is read as that row was. A pending one from before posts the new way, and the run says so.
 - **Ids** of transactions are stored as `host/account at the bank/id`, because a provider's id is
   unique within one account only. Their `source` is `provider:host` (`idSourceOf`). So for the import each
-  host is another source, and it knows a purchase that an earlier host sent by its day and amount. When
+  host is another source, and it knows a purchase that an earlier host sent by its day and amount. It then gets the
+  id of the new host as well (`noteIds`), or the next equal purchase would be taken for it and never be added. When
   the account at the bank is mapped to another account here, its ids go along (`moveIds`): what was
   imported stays where it is and does not come again.
 - **The hand-over**: `nextHandover(db, connectionId)` gives the oldest waiting result as parsed rows
@@ -756,9 +767,19 @@ app never asks for a bank password and never signs in to a bank by itself.
 - **A row that comes again under its id** is skipped by the import, even with another amount. `correctRows`
   changes the transaction first, but only when it still has the amount that the bank sent before and is
   not split or linked, and gives it the content key of the new amount. Otherwise it stays as the owner left it, and the run says so (`changed`).
-- **Rows that are pending still** go along at the end of the hand-over (`stillPending`), although nothing about
-  them changed. The import gives one transaction to one row, so another purchase at the same shop is not taken
-  for one of them.
+  With another text too it changes nothing, because the bank can have used the id for another purchase, and the run
+  says that. The correction belongs to no import: undoing the one of that sync leaves the new amount, and the run says
+  so. Undoing the import that added the transaction removes it, without asking about the amount.
+- **An amount that the owner gave a pending transaction** stays when it posts with the amount that the bank had before
+  (`settleAmounts`). When the bank posts a new amount, that one counts. The run says so in both cases.
+- **Rows that the bank still has** go along at the end of the hand-over (`knownBeside`), although nothing about
+  them changed: what is pending, and what a new row looks the same as. The import gives one transaction to
+  one row, so another purchase at the same shop, or a second equal one of the same day, is not taken for one of
+  them.
+- **One that posts with another amount while it is split or linked** keeps its amount and gets the id, but is
+  no longer pending (`postBlocked`). Otherwise the next purchase at that shop would be taken for it.
+- **Two ids of one transaction in one answer** are two purchases (`tellApart`). That comes about when an answer
+  lacked a pending row, and one that posted with the same amount was taken for it. The first is new again then.
 - **The balance** of a bank is from the middle of a day, and `account_balance_anchors` holds the end of one. So
   the hand-over takes off what posted on that day and gives the balance of the day before. It gives none when
   some rows of that day may be missing, and never replaces one that the owner entered. A balance that is
@@ -771,10 +792,16 @@ app never asks for a bank password and never signs in to a bank by itself.
 - **Never by itself** goes one that the owner changed, flagged, reviewed, split, linked, gave a file or entered by hand,
   nor one that only an earlier host knows. The owner is asked on the Connections page (`SyncLink.vanished`), and
   `POST /api/sync/links/:id/vanished` removes or keeps it.
-- **Not done yet**: a bank that
-  gives amounts with the opposite sign cannot be used. When purchases of nearly the same amount at one shop are
-  pending just while the owner moves to another host, one can be taken for the other. A transaction that the owner
-  deleted comes again when another host sends it with another text.
+- **A pending transaction that the owner deleted** stays deleted when it posts under its own id. Under another id, nothing
+  says for sure that it is the same purchase. So a row that the import would take for it, if it were not deleted, is
+  held back in `posted` (`posted.ts`): it is in no account and in no figure, and the owner is asked beside the ones above
+  (`SyncLink.posted`). `POST /api/sync/links/:id/posted` brings the transaction back as it posted, or leaves it deleted
+  and has it known by the new id and content. Nobody is asked while the bank still has the deleted one, because then
+  the row is another purchase.
+- **Not done yet**: a bank that writes some purchases above zero and others below it cannot be read. When purchases of nearly the same amount at one shop are
+  pending just while the owner moves to another host, one can be taken for the other, and then one can be there twice. A transaction that the owner
+  deleted comes again when another host sends it with another text. A bank that moves a row to another day under the
+  same id does not move the transaction.
 
 ## Adding a kind of notice
 
@@ -1044,10 +1071,36 @@ the preview until someone chooses another one.
   of which nobody wrote that down counts as 90 days. Dismissing the reminder keeps the last day imported
   in `settings` (`imports.dismissedReminders`), and it stays away until an import covers a later day.
   So undoing an import, or one of older days, does not bring it back.
-- An import links no transfers. No file names both sides of one, and two amounts that fit are a
-  suggestion for the owner, which the page for transfers makes.
+- An import of a bank's file links no transfers. No such file names both sides of one, and two amounts that
+  fit are a suggestion for the owner, which the page for transfers makes. The app's own export does name
+  them: `linkSides` (`own-transfers.ts`) links two lines with the same `Transfer ID` that were both added by
+  that import, and they count as untouched for undo until the owner changes something.
 - Restoring and deleting one side of a transfer go through
   `src/server/features/transactions/links.ts`, as everywhere else.
+
+**The app's own export is a format of its own** (`own.ts`, `{ "format": "open-fin" }`), known by the names of
+its columns. The app wrote all of it, so there are no questions, no profile and nothing to change about the
+reading. `docs/transaction-export.md` says what comes back and what does not. It differs from the file of a
+bank in this:
+
+- The lines of a split are one row with `parts`, whose id is the `Split ID`.
+- `compareOwn` goes by the ids first: the row is the transaction with that id, or the one that an import made
+  of it (`transaction_external_ids`, source `open-fin`), whatever was changed since and in any account. All
+  others go through `compareRows`. A row with another day, amount or account has the note `differs`, and
+  adding it makes a new transaction, so no file can bring back a deleted one that it does not describe.
+- A split of which the file has only some parts has the note `split_part`, and `splitParts` counts those that
+  come in.
+- An account is found by its id, then by an earlier import, then as the only one with that name and
+  currency, here and in the file.
+- Categories that are missing are added unless the owner says otherwise. Rules (`import.normalise`), the
+  usual category of a payee and `cleanPayee` are left out, because the file has what became of each
+  transaction.
+- It does not move `accounts.imported_through`: a filter made the file, so it says nothing about what a bank
+  has.
+- `BatchChanges.made` keeps `readWork` of rows that came with parts or a flag. For the rows of a bank, having
+  those means that the owner has worked on them, and undo asks; here it only does when they have changed.
+- In the folder it always waits for the owner, because no profile or bank stands for it.
+- It may have 100,000 lines and 25 MB, where any other file has 50,000 and 10 MB.
 
 **Undo asks before it removes edited rows, and refuses when a later import builds on this one.** An
 import can be undone long after it was made. By then the owner may have split, linked or annotated
@@ -1883,10 +1936,10 @@ transactions that are not saved yet have none. They are added and deleted at onc
   sandbox, because a file that opens under the app's own address could act for the owner. Do not
   show one in a page.
 - **Deleting.** Whatever deletes transactions for good takes the contents of their files first and calls
-  `deleteUnused` after its database transaction, as undoing an import does. A transaction in the bin keeps
-  its files. `deleteUnused` and `cleanUp` leave a file alone when these records or any that a restore
+  `deleteUnused` after its database transaction, as undoing an import does. A deleted transaction keeps
+  its files, which count towards the 2 GB for all. Settings → Data says how much that is, and deletes them on request. `deleteUnused` and `cleanUp` leave a file alone when these records or any that a restore
   replaced refer to it, and do nothing when one of those cannot be read.
-- **`cleanUp`** runs at the start and once a day. It renames a file that nothing refers to, to
+- **`cleanUp`** runs at the start and once a day. It takes access to the files away from other accounts. It renames a file that nothing refers to, to
   `<sha256>.unused`, deletes it thirty days later, and gives it its name back when it is needed again. So an owner
   who puts another database in place by hand does not lose every file at once.
 - **In lists.** Each transaction of the API has `files`, how many it has, which the register shows as a
@@ -1906,6 +1959,10 @@ transactions that are not saved yet have none. They are added and deleted at onc
   written last can still be in the `-wal` file. It is a `.tar.gz` with a manifest, the database and the
   attached files, which are given a second name (a hard link) first, so that none goes during the download.
   A new kind of file raises the version of the format, which older versions of the app refuse.
+- **The text of a waiting import stays here.** It has whole account numbers, so `leaveOutWaiting` in the import
+  feature takes it out of the copy that the backup and the JSON export are made from. It writes the copy anew
+  (`vacuum`), or text of earlier imports could be in its unused parts. The import comes back as `failed`, which
+  means that the file is needed again: uploading it, or finding it in the watched folder, replaces that import.
 - **A restore has two steps.** The upload is unpacked and checked in a folder beside the database:
   whether it is sound, has the tables, indexes and triggers that this app's own migrations make, and is
   not from a newer version. An older one is brought up to date there. An attached file has to match its name. The second step waits up to ten
@@ -1917,6 +1974,31 @@ transactions that are not saved yet have none. They are added and deleted at onc
   seen it yet is refused with a 409 and the code `data_replaced`.
 - **A new table** needs nothing for the backup. The JSON export has every table by itself; leave out what is secret in
   `export.ts`, and add the table to the list in `docs/data-export.md`.
+
+## Password
+
+Optional, and off until the owner sets one. `features/access` has it all, apart from two checks for every request in
+`app.ts`: `onlySameOrigin` and `guard`.
+
+- **Closed by default.** `guard` refuses everything with 401 `login_needed`, apart from the short list `open` in
+  `access/service.ts` and the files of the web app, which `app.ts` serves before it. A new endpoint needs nothing, and
+  must not go on that list. It belongs under `/api`: the cookie goes nowhere else. A test asks for every route there is. No other answer may have the status 401: the web app shows the login page for it. The built
+  web app itself is public, so never put records in it.
+- **The file.** `<database>.access.json` (mode 600, put right at each start) holds the scrypt hash (N = 2^17, r = 8, p = 1, 16 bytes of salt) and
+  the SHA-256 of each session token. It is not in the settings table, because a backup would then carry the hash
+  along, and restoring an old one would bring back an old password or none. No file means no password. A file
+  that cannot be read keeps everyone out. It is looked at for each request, so `pnpm reset-password` works at once.
+- **The cookie** is `HttpOnly`, `SameSite=Strict` and for `/api` only, and `Secure` when the browser came by HTTPS. Its name
+  has an id from the file, as browsers share cookies between the ports of a machine.
+- **How long.** A browser stays signed in for 30 days after it was last used, and 90 days after signing in at most.
+- **Guessing.** `attempts.ts` counts wrong passwords for each address, and for all together at most 100 an hour. An
+  attempt counts from when it begins. `X-Forwarded-For` is not used, since anyone can send it. Hashes are made one
+  at a time, for the memory they take.
+- **Never** put what someone typed as a password in a message, an error or the log.
+
+In the web app, `fetchData` sees a 401 and `lib/sign-in.ts` tells `App`, which forgets everything loaded and shows the
+login page in place of the app. A mutation that takes a password goes through `usePasswordMutation`, which does not
+keep it.
 
 ## Overview
 

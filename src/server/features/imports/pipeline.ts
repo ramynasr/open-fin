@@ -32,12 +32,13 @@ import { type DraftTransaction, emit } from '../../lib/hooks.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import type { AccountKinds, Answer } from './answers.ts';
 import type { BankReading } from './banks.ts';
-import { compareRows, contentKey, type Incoming, type Verdict } from './dedupe.ts';
+import { compareOwn, compareRows, contentKey, type Incoming, type Verdict } from './dedupe.ts';
 import type { Examined } from './examine.ts';
 import { routeKey } from './keys.ts';
 import { loadKnown } from './known.ts';
 import { categoryFinder, cleanPayee, payeeFinder, splitPath } from './names.ts';
-import type { ParsedSource } from './parsed.ts';
+import { ownSource } from './own.ts';
+import type { Counted, OwnDetails, ParsedSource } from './parsed.ts';
 
 /*
  * What happens to rows from a file or a sync, whatever they came from: `prepare` turns them into
@@ -64,6 +65,25 @@ export interface DraftRow {
   newCategory: string | null;
   /** Tags the file names. Those that rules add are in the draft. */
   tags: string[];
+  /** Only in the app's own export. */
+  flag?: OwnDetails['flag'];
+  /** The same on both sides of a transfer. */
+  transferId?: string;
+  /** Only some parts of a split are in the file. */
+  isPartial?: true;
+  /** Of a split in the app's own export. */
+  parts?: DraftPart[];
+}
+
+export interface DraftPart {
+  amount: number;
+  notes: string | null;
+  categoryId: string | null;
+  newCategory: string | null;
+  tags: string[];
+  excludeFromPlan?: boolean;
+  excludeFromReports?: boolean;
+  transferId?: string;
 }
 
 /**
@@ -106,6 +126,8 @@ export interface PreviewState {
   accounts: AccountKinds;
   /** The account the owner started from. */
   startAccountId: string | null;
+  /** The account of the last file like this one. Missing in a preview from before it was kept. */
+  suggestedAccountId?: string | null;
   routes: ImportRoute[];
   choices: { path: string; categoryId: string | null; create: boolean }[];
   decisions: Decision[];
@@ -140,9 +162,11 @@ export async function prepare(
     routes: chosen,
     choices,
     startAccountId,
-  }: Pick<PreviewState, 'routes' | 'choices' | 'startAccountId'>,
+    suggestedAccountId,
+  }: Pick<PreviewState, 'routes' | 'choices' | 'startAccountId' | 'suggestedAccountId'>,
 ): Promise<Prepared> {
   const currencyOf = mainCurrencies(source);
+  const isOwn = source.rows.some(({ own }) => own);
   const nameOf = (row: { accountKey: string; currency: string | null }) =>
     JSON.stringify([row.accountKey, row.currency ?? currencyOf.get(row.accountKey) ?? null]);
   const found = new Map<string, Pick<ImportRoute, 'name' | 'rows'>>();
@@ -155,14 +179,14 @@ export async function prepare(
     if (!found.has(nameOf(balance))) found.set(nameOf(balance), { name: null, rows: 0 });
   }
   const routes = new Map(
-    findRoutes(db, found, chosen, startAccountId).map((route) => [
+    findRoutes(db, found, chosen, { startAccountId, suggestedAccountId }, isOwn).map((route) => [
       JSON.stringify([route.key, route.currency]),
       route,
     ]),
   );
   const accountOf = (row: Parameters<typeof nameOf>[0]) => routes.get(nameOf(row))?.accountId;
 
-  const findPayee = payeeFinder(db);
+  const findPayee = payeeFinder(db, { isExact: isOwn });
   const suggestions = new Map<string, string | null>();
   const suggest = (name: string | null, text: string | null) => {
     const id = JSON.stringify([name, text]);
@@ -188,7 +212,7 @@ export async function prepare(
     const choice = choices.find((choice) => choice.path === path);
     const canCreate = splitPath(path).length <= maxDepth;
     const category: ImportCategory = {
-      ...{ path, rows: 0, canCreate, create: (choice?.create ?? false) && canCreate },
+      ...{ path, rows: 0, canCreate, create: (choice?.create ?? isOwn) && canCreate },
       categoryId: choice ? choice.categoryId : findCategory(path),
     };
     if (category.categoryId && !exists.has(category.categoryId)) category.categoryId = null;
@@ -196,40 +220,74 @@ export async function prepare(
     return category;
   };
 
+  const categorise = (path: string | null) => {
+    const category = path && (isOwn || !isNoCategory(path)) ? readPath(path) : null;
+    if (category) category.rows++;
+    const categoryId = category?.categoryId ?? null;
+    return { categoryId, newCategory: category?.create && !categoryId ? category.path : null };
+  };
+  const left = new Map(
+    db
+      .select()
+      .from(accounts)
+      .all()
+      .map((account) => [account.id, account]),
+  );
+
   const rows = source.rows.flatMap((row): DraftRow[] => {
     const accountId = accountOf(row);
     if (!accountId) return [];
+    const { own } = row;
+    const isLeftOut = left.get(accountId);
+    /** What counts nowhere because its account does not, says nothing about itself. */
+    const exclusionsOf = ({ inPlan, inReports }: Counted) => ({
+      ...((inPlan || !isLeftOut?.excludeFromPlan) && { excludeFromPlan: !inPlan }),
+      ...((inReports || !isLeftOut?.excludeFromReports) && { excludeFromReports: !inReports }),
+    });
     const { line, date, amount, description, pending, externalId, checkNumber, notes } = row;
     const problem = date === null ? 'date' : amount === null ? 'amount' : null;
-    const category = row.category && !isNoCategory(row.category) ? readPath(row.category) : null;
-    if (category) category.rows++;
-    const categoryId = category?.categoryId ?? null;
+    const { categoryId, newCategory } = categorise(row.category);
+    const parts = own?.parts.map(
+      ({ amount, notes, tags, category, transferId, ...counted }): DraftPart => ({
+        ...{ amount, notes, tags, ...categorise(category), ...exclusionsOf(counted) },
+        ...(transferId && { transferId }),
+      }),
+    );
     return [
       {
         ...{ line, accountId, date, amount, description, pending, problem, externalId },
         clearedAt: row.clearedAt ?? date,
         key: date && amount !== null ? contentKey({ accountId, date, amount, description }) : null,
-        newCategory: category?.create && !categoryId ? category.path : null,
+        newCategory,
         tags: row.tags,
+        ...(own?.flag && { flag: own.flag }),
+        ...(own?.transferId && { transferId: own.transferId }),
+        ...(parts?.length && { parts }),
+        ...(own?.isPartial && { isPartial: true as const }),
         draft:
           date === null || amount === null
             ? null
             : {
                 ...{ accountId, date, amount, externalId, checkNumber, notes, tagIds: [] },
                 originalDescription: description,
-                payeeName: suggest(row.name, description),
+                payeeName: own ? row.name : suggest(row.name, description),
                 status: pending ? 'pending' : 'cleared',
                 categoryId,
                 categorySource: categoryId ? 'import' : null,
+                ...(own && { reviewed: own.reviewed }),
+                // Those of a split are in its parts.
+                ...(own && !parts?.length && exclusionsOf(own)),
               },
       },
     ];
   });
 
-  const drafts = rows.flatMap(({ draft }) => draft ?? []);
+  // The app's own export has what became of each transaction. Rules and habits would change that.
+  const others = isOwn ? [] : rows;
+  const drafts = others.flatMap(({ draft }) => draft ?? []);
   const slowRuleIds: string[] = [];
   await emit('import.normalise', { db, drafts, slowRuleIds });
-  for (const row of rows) {
+  for (const row of others) {
     const { draft } = row;
     // What a rule chose takes the place of what the file said.
     if (draft?.categoryId) row.newCategory = null;
@@ -265,16 +323,37 @@ function mainCurrencies({ rows }: ParsedSource): Map<string, string> {
 
 /**
  * The account of each number: the one that the owner chose, or else the one that had it before. When
- * two had it, only the owner can say which one it is.
+ * two had it, only the owner can say which one it is. A number that is new here is another account
+ * until the owner says otherwise. Where the file names none, the last one like it is a suggestion.
  */
 function findRoutes(
   db: Db,
   found: Map<string, Pick<ImportRoute, 'name' | 'rows'>>,
   chosen: ImportRoute[],
-  startAccountId: string | null,
+  {
+    startAccountId,
+    suggestedAccountId,
+  }: Pick<PreviewState, 'startAccountId' | 'suggestedAccountId'>,
+  isOwn: boolean,
 ): ImportRoute[] {
   const known = db.select().from(accounts).all();
   const isOne = found.size === 1;
+  const inFile = [...found].map(([text, { name }]) => {
+    const [key, currency] = JSON.parse(text) as [string, string | null];
+    return { key, currency, name: nameKey(name ?? '') };
+  });
+  /**
+   * The app's own export from another database: there the accounts have other ids, and one with the
+   * same name and currency is the same one. Two in the file with one name are not, nor is one here
+   * that the file has by its id.
+   */
+  const twinOf = (name: string | null, currency: string | null) => {
+    const isIt = (one: { name: string; currency: string | null }) =>
+      nameKey(one.name) === nameKey(name ?? '') && one.currency === currency;
+    const free = known.filter(({ id }) => !inFile.some(({ key }) => key === id));
+    const [twin, ...others] = free.filter(isIt);
+    return inFile.filter(isIt).length === 1 && others.length === 0 ? twin : undefined;
+  };
   return [...found].map(([id, { name, rows }]) => {
     const [key, currency] = JSON.parse(id) as [string, string | null];
     const route = { key, name, currency, rows };
@@ -289,13 +368,19 @@ function findRoutes(
       const isThere = known.some((account) => fits(account) && account.id === choice.accountId);
       return isThere ? { ...route, accountId: choice.accountId } : route;
     }
+    // The app's own export names an account by its id.
+    const same = known.find((account) => fits(account) && account.id === key);
+    if (same) return { ...route, accountId: same.id };
     const own = known.filter(
       (account) => fits(account) && key && account.importKeys.map(routeKey).includes(routeKey(key)),
     );
     const account =
       (own.length === 1 ? own[0] : undefined) ??
-      known.find((account) => fits(account) && isOne && account.id === startAccountId);
-    return account ? { ...route, accountId: account.id } : route;
+      known.find((account) => fits(account) && isOne && account.id === startAccountId) ??
+      (isOwn ? twinOf(name, currency) : undefined);
+    if (account) return { ...route, accountId: account.id };
+    const last = known.find(({ id }) => id === suggestedAccountId);
+    return last && fits(last) && isOne && !key ? { ...route, suggestedId: last.id } : route;
   });
 }
 
@@ -329,11 +414,14 @@ const actionsFor: Record<Exclude<Proposal, 'match'>, ImportAction[]> = {
 
 /** Compares the rows with what is known now. The first action is what happens unless told otherwise. */
 export function review(db: Db, state: PreviewState): ReviewedRow[] {
-  const idsUnstable = state.mapping?.idsUnstable ?? false;
+  const { mapping } = state;
+  const isOwn = state.idSource === ownSource;
+  const idsUnstable = !!mapping && mapping.format !== 'open-fin' && mapping.idsUnstable;
   const incoming = state.rows.flatMap((row): Incoming[] => {
     const { line, accountId, date, amount, externalId, pending, description: text, key } = row;
     if (!key || date === null || amount === null) return [];
-    return [{ line, accountId, date, amount, externalId, pending, text, key }];
+    const { isPartial } = row;
+    return [{ line, accountId, date, amount, externalId, pending, text, key, isPartial }];
   });
   const periods = new Map(
     [...Map.groupBy(state.periods, ({ accountId }) => accountId)].map(([accountId, own]) => {
@@ -342,7 +430,8 @@ export function review(db: Db, state: PreviewState): ReviewedRow[] {
     }),
   );
   const known = loadKnown(db, incoming, state.idSource);
-  const verdicts = compareRows(incoming, { ...known, periods, idsUnstable });
+  const compare = isOwn ? compareOwn : compareRows;
+  const verdicts = compare(incoming, { ...known, periods, idsUnstable });
   const byLine = new Map(incoming.map((row, index) => [row.line, verdicts[index]]));
   const decisions = new Map(state.decisions.map((decision) => [decision.line, decision]));
   return state.rows.map((row) => {
@@ -377,7 +466,8 @@ export function planOf(db: Db, state: PreviewState, rows: ReviewedRow[]): string
   for (const { row, action, verdict } of rows) {
     const { id = null, amount = null } = verdict?.existing ?? {};
     write([row.line, action, id]);
-    if (action !== 'skip') write([amount, row.draft, row.newCategory, row.tags]);
+    if (action !== 'skip')
+      write([amount, row.draft, row.newCategory, row.tags, row.flag, row.parts]);
   }
   const ids = state.routes.flatMap(({ accountId }) => accountId ?? []);
   const used = db.select().from(accounts).where(inIds(accounts.id, ids)).orderBy(accounts.id).all();
@@ -435,6 +525,9 @@ export function summarise(db: Db, state: PreviewState, rows: ReviewedRow[]) {
     reusedIds: rows.filter(
       ({ action, verdict }) => action === 'skip' && verdict?.notes.includes('id_reused'),
     ).length,
+    splitParts: rows.filter(
+      ({ action, verdict }) => action === 'add' && verdict?.notes.includes('split_part'),
+    ).length,
     notedRows: rows.filter(({ verdict }) => verdict?.notes.length).length,
   };
 }
@@ -471,7 +564,11 @@ export function newTags(db: Db, rows: ReviewedRow[]): string[] {
   );
   return rows
     .filter(takesTags)
-    .flatMap(({ row }) => row.tags)
+    .flatMap(({ row, action }) => [
+      ...row.tags,
+      // Only a new transaction gets the parts.
+      ...(action === 'add' ? (row.parts ?? []).flatMap((part) => part.tags) : []),
+    ])
     .filter((name) => !known.has(nameKey(name)) && known.add(nameKey(name)));
 }
 
@@ -498,6 +595,7 @@ export function viewRow(
     categoryId: draft?.categoryId ?? null,
     tags: [...row.tags, ...(draft?.tagIds ?? []).flatMap((id) => tagNames.get(id) ?? [])],
     notes: draft?.notes ?? null,
+    parts: row.parts?.length ?? 0,
     existing: existing
       ? {
           id: existing.id,

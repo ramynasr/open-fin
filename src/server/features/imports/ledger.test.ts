@@ -20,7 +20,7 @@ import { saveAnchor } from '../../lib/anchors.ts';
 import { addAccount, addCategory, addPayee, addTag, testApp } from '../../lib/testing.ts';
 import { createTransaction, setParts, updateTransactions } from '../../lib/transactions.ts';
 import { createRule } from '../rules/service.ts';
-import { importCalls, statement } from './testing.ts';
+import { importCalls, negates, statement } from './testing.ts';
 
 /** All that an import can touch. */
 const tables: Table[] = [
@@ -136,7 +136,7 @@ async function tryLedger(seed: string) {
     }));
     preview = await setUp(preview.id, { routes, categories });
     if (preview.mapping && chance(0.3)) {
-      const negate = !preview.mapping.negate;
+      const negate = !negates(preview.mapping);
       preview = await setUp(preview.id, { mapping: { ...preview.mapping, negate } });
     }
     preview = await confirm(preview.id);

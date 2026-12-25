@@ -1,4 +1,5 @@
 import { toIsoDate } from '@/shared/dates';
+import { idSchema } from '@/shared/ids';
 import type {
   BalanceLeftOut,
   DateOrder,
@@ -53,6 +54,10 @@ export const noteLabels: Record<Exclude<RowNote, 'amount_changed'>, string> = {
   id_repeated: 'The bank gave its id to another row too, so the id is not used.',
   id_reused:
     'It has the id of a transaction that is already here, but not all else is the same. Add it if it is another one.',
+  differs:
+    'The transaction it was exported from has another day, amount or account here now. Adding this row makes a new one of it.',
+  split_part:
+    'The file has only a part of this split, so the amount is not all of it. The rest does not come in.',
 };
 
 /** What the owner is asked about the file, by subject and reason. */
@@ -136,9 +141,16 @@ export function taskText(blocker: ImportBlocker, routes: ImportRoute[]) {
 /** A number is kept as its last four digits, "#" and three letters. */
 const endingText = (key: string) => key.replace(/^(\d{4})#.*$/, 'ending in $1');
 
+/** The app's own export names an account by its id, which says nothing to anybody. */
+const isId = (key: string) => idSchema.safeParse(key).success;
+
 /** What the file says about an account: "Chequing ending in 4567", or the name it has there. */
 export const routeName = ({ key, name }: Pick<ImportRoute, 'key' | 'name'>) =>
-  key || name ? `${name ?? 'Account'} ${endingText(key)}`.trim() : 'This file';
+  isId(key) && name
+    ? name
+    : key || name
+      ? `${name ?? 'Account'} ${endingText(key)}`.trim()
+      : 'This file';
 
 /** How the file is read, unless the owner saved that before. */
 export function sourceText({
@@ -149,6 +161,9 @@ export function sourceText({
   if (bank) {
     const checked = bank.isVerified ? '' : ' That was not checked with a real file yet.';
     return `It looks like a file from ${bank.name}, so it is read the way that bank writes them.${checked}`;
+  }
+  if (mapping?.format === 'open-fin') {
+    return 'This is an export of Open Fin, so nothing has to be guessed. Payees, categories, tags, notes and splits come in as they were, and your rules do not change them.';
   }
   if (mappingFrom === 'owner') return 'The file is read the way you chose.';
   return mapping?.format === 'ofx'
@@ -195,7 +210,7 @@ export const statusLabels: Record<ImportBatch['status'], string> = {
   preview: 'Waiting for you',
   committed: 'Imported',
   undone: 'Undone',
-  failed: 'Failed',
+  failed: 'Upload it again',
   discarded: 'Thrown away',
 };
 

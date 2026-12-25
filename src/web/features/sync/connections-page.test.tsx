@@ -18,6 +18,7 @@ const link = (id: number, name: string, rest: Partial<SyncLink> = {}): SyncLink 
     vanished: [],
     invertAmounts: null,
     importedOtherwise: [],
+    posted: [],
     lastSyncedAt: null,
     ...rest,
   },
@@ -180,25 +181,30 @@ describe('a connection', () => {
     expect(screen.queryByText('7 rows waiting')).toBeNull();
   });
 
-  it.each(['Remove', 'Keep'])(
-    'lets the owner say %s to one that is no longer at the bank',
-    async (name) => {
-      const vanished = [{ id: testId(95), date: '2026-03-08', name: 'Hotel', amount: -9000 }];
+  it.each([
+    ['Remove', 'remove', 'vanished', 'No longer at the bank'],
+    ['Keep', 'keep', 'vanished', 'No longer at the bank'],
+    ['Add', 'add', 'posted', 'Posted after you deleted it'],
+    ['Leave deleted', 'leave', 'posted', 'Posted after you deleted it'],
+  ] as const)(
+    'lets the owner say %s (%s) to one that is %s',
+    async (label, action, list, title) => {
+      const rows = [{ id: testId(95), date: '2026-03-08', name: 'Hotel', amount: -9000 }];
       const connections = [
-        connection({ links: [link(81, 'Day to Day', { account: everyday, vanished })] }),
+        connection({ links: [link(81, 'Day to Day', { account: everyday, [list]: rows })] }),
       ];
       const changes = open(connections, () => {
         connections[0] = connection();
         return connection();
       });
-      const section = within(await screen.findByRole('region', { name: 'No longer at the bank' }));
+      const section = within(await screen.findByRole('region', { name: title }));
       section.getByText(/90\.00/);
-      fireEvent.click(section.getByRole('button', { name: `${name} Hotel of Mar 8, 2026` }));
+      fireEvent.click(section.getByRole('button', { name: `${label}: Hotel of Mar 8, 2026` }));
       await waitFor(() => expect(screen.queryByText('Hotel')).toBeNull());
       expect(changes).toEqual([
         {
-          ...{ method: 'POST', path: `/api/sync/links/${testId(81)}/vanished` },
-          body: { transactionId: testId(95), action: name.toLowerCase() },
+          ...{ method: 'POST', path: `/api/sync/links/${testId(81)}/${list}` },
+          body: { transactionId: testId(95), action },
         },
       ]);
     },
@@ -511,6 +517,21 @@ describe('a connection', () => {
     expect(isLocked(field)).toBe(false);
     await waitFor(() => expect(document.activeElement).toBe(field));
   });
+
+  it.each(['Sync now', 'Try again'])(
+    'sends one request for a double press on “%s”',
+    async (name) => {
+      const lastError = name === 'Try again' ? 'Your bank could not be reached' : null;
+      const changes = open([connection({ lastError })], () => connection());
+      const sync = await button(name);
+      // Both before the page is drawn anew.
+      sync.click();
+      sync.click();
+      await waitFor(() => expect(changes).not.toHaveLength(0));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(changes).toHaveLength(1);
+    },
+  );
 
   it('keeps the focus on “Sync now” while it syncs', async () => {
     const held = Promise.withResolvers<SyncConnection>();

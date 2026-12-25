@@ -7,7 +7,7 @@ take them elsewhere.
 |---|---|---|
 | `open-fin-backup-<date>.tar.gz` | Everything, attached files too | Yes |
 | `open-fin-export-<date>.json` | Every record as text, without the keys to your bank connections | No |
-| `transactions-<date>.csv` | Every transaction, for a spreadsheet; see `docs/transaction-export.md` | No |
+| `transactions-<date>.csv` | Every transaction, for a spreadsheet; see `docs/transaction-export.md` | No, but it can be imported |
 
 Hiding amounts (Settings → Preferences) changes what is on the screen. The files always have the amounts.
 
@@ -23,6 +23,10 @@ A gzipped tar file, with these files in this order. `tar xzf` opens it.
 restore those. In the table `attachments`, `storage_key` begins with the name of the file, and
 `file_name` is the name it had. Two attachments with the same contents share one file. A file that was missing on
 the server is missing in the backup too, and the restore says how many are.
+
+**The text of a file whose import still waits for you is in neither the backup nor the JSON file**, because it has
+whole account and card numbers. After a restore the import says "Upload it again". A file that is still in the
+watched folder is read again by itself, and then waits for you. What a sync brought and waits is in both.
 
 A reader refuses a `version` above the ones it knows, and any file it does not know. The backup is not
 encrypted. **The secret of each bank connection is in it as plain text**, and whoever has that can read

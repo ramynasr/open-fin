@@ -134,7 +134,7 @@ export function AttachmentsField({ transactionId }: { transactionId: string }) {
         // Its own button is gone with the file.
         finalFocus={() => (isDeleted ? button.current : null)}
         title="Delete this file?"
-        description={`${toDelete?.fileName} is deleted at once and for good, also when you do not save the transaction.`}
+        description={`${toDelete?.fileName} is deleted at once, also when you do not save the transaction. You cannot undo this. Only records that a restore replaced, and backups, still have it if it was in them.`}
         confirmLabel="Delete file"
         destructive
         pending={remove.isPending}

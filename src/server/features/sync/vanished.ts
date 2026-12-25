@@ -209,7 +209,7 @@ const readPending = (db: Db, ids: string[]) =>
     .orderBy(transactions.date, transactions.id)
     .all();
 
-function namesOf(db: Db, rows: Transaction[]): string[] {
+export function namesOf(db: Db, rows: Transaction[]): string[] {
   const ids = rows.flatMap(({ payeeId }) => payeeId ?? []);
   const known = db.select().from(payees).where(inArray(payees.id, ids)).all();
   const nameOf = new Map(known.map(({ id, name }) => [id, name]));

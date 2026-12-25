@@ -24,6 +24,7 @@ import type {
 import { fail } from '../../lib/errors.ts';
 import { accountBalance } from '../../lib/ledger.ts';
 import { createAccount } from '../accounts/service.ts';
+import { readPosted } from './posted.ts';
 import { guarded, ProviderError } from './provider.ts';
 import { offeredProviders, providerOf, sendRequest } from './setup.ts';
 import { answerSign, asHere, invertsAmounts, readOtherwise, signed } from './signs.ts';
@@ -162,6 +163,7 @@ function viewLink(db: Db, link: Link, connection: Connection): SyncLink {
     vanished: readVanished(db, connection, id),
     invertAmounts: invertsAmounts(connection, id, connection.name) ?? null,
     importedOtherwise: readOtherwise(db, connection, id),
+    posted: readPosted(db, connection, id),
   };
 }
 
@@ -328,7 +330,7 @@ function accountFor(db: Db, link: Link, mapping: LinkMapping): string | null {
  */
 const forgetRows = (db: Db, link: Link, isWaitingToo: boolean) => {
   const { name } = findConnection(db, link.connectionId);
-  changeState(db, link.connectionId, ({ waiting, sentFrom, missing, ...state }) => ({
+  changeState(db, link.connectionId, ({ waiting, sentFrom, missing, posted, ...state }) => ({
     sentFrom: Object.fromEntries(Object.entries(sentFrom).filter(([id]) => id !== link.id)),
     invertAmounts: { ...state.invertAmounts, [link.id]: {} },
     importedOtherwise: { ...state.importedOtherwise, [link.id]: [] },
@@ -336,6 +338,9 @@ const forgetRows = (db: Db, link: Link, isWaitingToo: boolean) => {
     handedOver: { ...state.handedOver, [link.id]: [] },
     missing: Object.fromEntries(
       Object.entries(missing).filter(([, { linkId }]) => linkId !== link.id),
+    ),
+    posted: Object.fromEntries(
+      Object.entries(posted).filter(([, { linkId }]) => linkId !== link.id),
     ),
     waiting: waiting.map(({ runId, accounts }) => ({
       runId,

@@ -161,7 +161,7 @@ function useSlowRules({ slowRuleIds }: { slowRuleIds: string[] }): string | null
 /** What the owner should know about the file as a whole. */
 function Remarks({ preview }: { preview: ImportPreview }) {
   const { importedBefore, linesLeftOut, hasInvestments, balanceDisagrees, newTags } = preview;
-  const { balancesLeftOut, reusedIds } = preview;
+  const { balancesLeftOut, reusedIds, splitParts } = preview;
   const accounts = useReference().data?.accounts;
   const { duplicate, deleted, match } = preview.proposed;
   const known = duplicate + deleted + match;
@@ -190,6 +190,8 @@ function Remarks({ preview }: { preview: ImportPreview }) {
     }),
     reusedIds > 0 &&
       `${plural(reusedIds, 'row')} ${reusedIds === 1 ? 'has' : 'have'} the bank id of a transaction that differs, and ${reusedIds === 1 ? 'is' : 'are'} left out. Look at ${reusedIds === 1 ? 'it' : 'them'} below.`,
+    splitParts > 0 &&
+      `The file has only some parts of ${plural(splitParts, 'split')}, so ${splitParts === 1 ? 'its amount is' : 'their amounts are'} not all of what was paid. Export the days without a filter to get them whole.`,
     slow,
     newTags.length > 0 && `These tags will be added: ${newTags.join(', ')}.`,
   ].filter((remark) => typeof remark === 'string');
@@ -290,7 +292,7 @@ function Commit({
         );
       })}
       <form className="space-y-3" noValidate onSubmit={submit}>
-        {mapping && mappingFrom !== 'profile' && (
+        {mapping && mapping.format !== 'open-fin' && mappingFrom !== 'profile' && (
           <div className="space-y-2">
             <span className="flex min-h-8 items-center gap-2">
               <Checkbox id={checkId} checked={isKept} onCheckedChange={setIsKept} />
@@ -399,13 +401,14 @@ const Total = ({
   </div>
 );
 
-/** An import that is saved, or was undone. */
+/** An import that is saved, was undone, or lost its file in a restore. */
 function Finished({ batch }: { batch: SavedImport }) {
   const { status, counts, accountIds, firstDate, lastDate, committedAt, undoneAt, kept } = batch;
   const slow = useSlowRules(batch);
   const accounts = useReference().data?.accounts;
   const { ask, isAsking, dialog } = useUndo();
   const isIn = status === 'committed';
+  const isLost = status === 'failed';
   const dates =
     firstDate && lastDate ? { kind: 'fixed' as const, from: firstDate, to: lastDate } : null;
   const on = (time: string | null) => (time ? ` on ${formatMoment(time)}` : '');
@@ -415,11 +418,17 @@ function Finished({ batch }: { batch: SavedImport }) {
       description={describeDays(firstDate, lastDate) ?? undefined}
       actions={<AllImports />}
     >
-      <Panel title={isIn ? `Imported${on(committedAt)}` : `Undone${on(undoneAt)}`}>
+      <Panel
+        title={
+          isLost ? 'Upload it again' : isIn ? `Imported${on(committedAt)}` : `Undone${on(undoneAt)}`
+        }
+      >
         <p>
-          {isIn
-            ? counts && `${describeCounts(counts)}.`
-            : `What it added is gone${kept > 0 ? `, apart from ${plural(kept, 'transaction')} you had changed and chose to keep` : ''}. You can import the file again.`}
+          {isLost
+            ? 'This import was waiting for you when the backup was made. A backup leaves out files that wait, because they have whole account numbers in them. Nothing from it was saved.'
+            : isIn
+              ? counts && `${describeCounts(counts)}.`
+              : `What it added is gone${kept > 0 ? `, apart from ${plural(kept, 'transaction')} you had changed and chose to keep` : ''}. You can import the file again.`}
         </p>
         {isIn && slow && <p>{slow}</p>}
         <div className="flex flex-wrap gap-2">

@@ -145,6 +145,8 @@ export interface SyncLink {
   invertAmounts: boolean | null;
   /** Imports still in place from before the owner changed that, newest first. */
   importedOtherwise: OtherwiseImport[];
+  /** What posted after the owner had deleted it as pending. It is in no figure until they decide. */
+  posted: PostedRow[];
   lastSyncedAt: string | null;
 }
 
@@ -166,6 +168,13 @@ export const vanishedUpdate = z.object({
   action: z.enum(['remove', 'keep']),
 });
 export type VanishedUpdate = z.infer<typeof vanishedUpdate>;
+
+/** `id` is that of the deleted transaction. All else is what the bank posted. */
+export type PostedRow = VanishedRow;
+
+/** `POST /api/sync/links/:id/posted`: whether one comes back, or stays deleted. */
+export const postedUpdate = z.object({ transactionId: idSchema, action: z.enum(['add', 'leave']) });
+export type PostedUpdate = z.infer<typeof postedUpdate>;
 
 export interface SyncBudget {
   /** Requests that syncs by hand may use in 24 hours. */

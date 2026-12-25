@@ -69,6 +69,7 @@ function readingOf({ about, account }: Asked, { mapping, columns, signs }: Readi
   // Always with the same fields in the same order.
   if (about === 'bank') return JSON.stringify(importMapping.parse(mapping));
   if (mapping.format === 'ofx') return JSON.stringify([mapping.negate]);
+  if (mapping.format === 'open-fin') return '';
   const { delimiter, skipRows, hasHeader, date, dateOrder, amount, decimal, negate } = mapping;
   const parts = {
     date: () => [date],

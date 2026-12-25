@@ -4,6 +4,7 @@ import { openDatabase } from '../db/client.ts';
 import { addDefaultCategories } from '../db/default-categories.ts';
 import { createApp } from './app.ts';
 import { apiUrl, readEnv } from './env.ts';
+import { Access } from './features/access/service.ts';
 import { cleanUp } from './features/attachments/storage.ts';
 import { removeLeftovers } from './features/data/files.ts';
 import { startFolderWatch } from './features/imports/folder.ts';
@@ -22,7 +23,8 @@ const webRoot =
 configureSync({ http: env.demoBanks ? null : createHttpClient() });
 
 const db = open(env.databasePath);
-const app = createApp({ db, webRoot, allowedHosts: env.allowedHosts });
+const access = new Access(db.path);
+const app = createApp({ db, webRoot, access, allowedHosts: env.allowedHosts });
 const options = {
   fetch: app.fetch,
   hostname: env.host,
@@ -33,6 +35,7 @@ const options = {
 let stopFolderWatch = () => {};
 const server = serve(options, () => {
   console.log(`Open Fin is listening on ${apiUrl(env)}`);
+  warnAboutAccess();
   startDailyTimer((work) => db.use(work));
   stopFolderWatch = startFolderWatch((work) => db.use(work));
 });
@@ -60,6 +63,18 @@ function open(path: string) {
     return live;
   } catch (error) {
     return stopWith(error as Error);
+  }
+}
+
+/** For what the owner should know about the password. The app says it as well. */
+function warnAboutAccess() {
+  const isOnlyHere = /^(127\.|localhost$|::1$)/.test(env.host);
+  try {
+    if (!access.hasPassword && !isOnlyHere) {
+      console.warn('Anyone on your network can open it. Set a password under Settings, Password.');
+    }
+  } catch (error) {
+    console.warn((error as Error).message);
   }
 }
 

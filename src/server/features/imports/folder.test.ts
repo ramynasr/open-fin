@@ -28,6 +28,8 @@ import { registerListener } from '../../lib/hooks.ts';
 import { addAccount, addTransaction, testApp } from '../../lib/testing.ts';
 import { isClear, maxFolderFiles, scanFolder, startFolderWatch } from './folder.ts';
 import { routeKey } from './keys.ts';
+import { leaveOutWaiting } from './leave-out.ts';
+import { tooLargeText } from './service.ts';
 import { fixture, importCalls, simpleMapping, statement } from './testing.ts';
 
 let { app, db } = testApp();
@@ -345,7 +347,7 @@ describe('a file in the folder', () => {
       ['a broken.ofx', 'failed'],
       ['b huge.csv', 'failed'],
     ]);
-    expect(files[1]?.message).toBe('This file is too large. Files can have 10 MB.');
+    expect(files[1]?.message).toBe(tooLargeText);
     expect(await imports()).toHaveLength(1);
     expect(log).not.toHaveBeenCalled();
 
@@ -580,6 +582,30 @@ describe('saving by itself', () => {
     drop('once.ofx', file('c'));
     await settle();
     expect((await imports())[0]).toMatchObject({ fileName: 'once.ofx', status: 'committed' });
+  });
+
+  it('does not happen to an export of this app, which waits also when it is large', async () => {
+    await watch({ autoSave: true });
+    const response = await app.request('/api/transactions/export');
+    drop('export.csv', `${await response.text()}${' '.repeat(maxFileBytes)}`);
+    await settle();
+    expect(await imports()).toMatchObject([{ status: 'preview', fileName: 'export.csv' }]);
+  });
+
+  it('does not happen to what waited when the backup was made, which is read again', async () => {
+    await teach();
+    await watch();
+    drop('next.ofx', next);
+    await settle();
+    await watch({ autoSave: true });
+    const [before] = await imports();
+    leaveOutWaiting(db.$client);
+    expect(await imports()).toMatchObject([{ status: 'failed' }, { status: 'committed' }]);
+    await settle();
+    const [after, ...others] = await imports();
+    expect(after).toMatchObject({ status: 'preview', fileName: 'next.ofx' });
+    expect(after?.id).not.toBe(before?.id);
+    expect(others).toMatchObject([{ status: 'committed' }]);
   });
 
   it('never does so again with what the owner undid', async () => {

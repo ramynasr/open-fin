@@ -10,9 +10,11 @@ import { formatDate } from '@/web/lib/date-text';
 import { fileSize } from '@/web/lib/file-size';
 import { plural } from '@/web/lib/plural';
 import {
+  attachmentUsageQuery,
   giveUpRestore,
   replacedQuery,
   useCheckBackup,
+  useDeleteFilesOfDeleted,
   useDeleteReplaced,
   useRestore,
 } from './queries';
@@ -130,6 +132,8 @@ export function DataPage() {
           </section>
         )}
 
+        <AttachedFiles />
+
         <Section
           title="Export"
           text="Your records as text, to read or to take elsewhere. These files cannot be restored, and what you attached is only in the backup. They always have the amounts, also while amounts are hidden on the screen."
@@ -168,6 +172,49 @@ export function DataPage() {
         onConfirm={() => toDelete && remove.mutate(toDelete.id)}
       />
     </PageShell>
+  );
+}
+
+/** Says what attached files take, and lets go of those that no page shows. */
+function AttachedFiles() {
+  const { data: usage } = useQuery(attachmentUsageQuery);
+  const [isAsking, setIsAsking] = useState(false);
+  const remove = useDeleteFilesOfDeleted(() => setIsAsking(false));
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Without any there is nothing to say.
+  if (!usage?.files) return null;
+  const { files, bytes, ofDeleted, maxBytes } = usage;
+  return (
+    <section className="space-y-3 rounded-xl border bg-card p-4 sm:p-5">
+      <div className="space-y-1">
+        <h2 ref={heading} tabIndex={-1} className="text-base outline-none">
+          Attached files
+        </h2>
+        <p className="max-w-prose text-muted-foreground">
+          {plural(files, 'file')} with {fileSize(bytes)}, of the {fileSize(maxBytes)} there is room
+          for.
+          {ofDeleted.files > 0 &&
+            ` ${plural(ofDeleted.files, 'of them belongs', 'of them belong')} to transactions you deleted, with ${fileSize(ofDeleted.bytes)}.`}
+        </p>
+      </div>
+      {ofDeleted.files > 0 && (
+        <Button variant="outline" onClick={() => setIsAsking(true)}>
+          Delete the files of deleted transactions…
+        </Button>
+      )}
+      <ConfirmDialog
+        open={isAsking}
+        onOpenChange={setIsAsking}
+        // The button goes with the last of them.
+        finalFocus={() => (remove.isSuccess ? heading.current : null)}
+        title="Delete the files of deleted transactions?"
+        description={`${plural(ofDeleted.files, 'file')} with ${fileSize(ofDeleted.bytes)}. You cannot undo this. Only records that a restore replaced, and backups, still have those that were in them.`}
+        confirmLabel="Delete them"
+        destructive
+        pending={remove.isPending}
+        onConfirm={() => remove.mutate()}
+      />
+    </section>
   );
 }
 

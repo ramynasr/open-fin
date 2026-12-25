@@ -14,17 +14,18 @@ import { emit } from '../../lib/hooks.ts';
 import { checkNotices } from '../../lib/notices.ts';
 import { type TransactionChanges, updateEach } from '../../lib/transactions.ts';
 import { commitBatch } from '../imports/commit.ts';
-import { contentKey, keyOf, occurrenceOf } from '../imports/dedupe.ts';
-import { contentSource, hasContent } from '../imports/known.ts';
-import { ownerBalance } from '../imports/pipeline.ts';
-import { createFromSource, discard } from '../imports/service.ts';
+import { contentKey, keyOf } from '../imports/dedupe.ts';
+import { contentSource } from '../imports/known.ts';
+import { ownerBalance, type ReviewedRow, review } from '../imports/pipeline.ts';
+import { createFromSource, discard, findPreview } from '../imports/service.ts';
 import { readLinked } from '../transactions/links.ts';
 import { finishHandover, type Handover, nextHandover } from './handover.ts';
 import { syncFailure } from './notices.ts';
+import { hasParts, holdPosted, nextPrint, settleRestored } from './posted.ts';
 import { syncDaily } from './run.ts';
-import { asHere } from './signs.ts';
+import { asHere, signed } from './signs.ts';
 import { changeState, findConnection, inOneStep, readConnections, stateOf } from './store.ts';
-import { noteVanished } from './vanished.ts';
+import { namesOf, noteVanished } from './vanished.ts';
 
 /*
  * Brings what waits into the ledger, through the same import that a file takes: once the owner has
@@ -52,6 +53,10 @@ export async function importWaiting(db: Db, connectionId: string): Promise<void>
   dropLeftovers(db);
   for (let failures = 0; ; ) {
     try {
+      const transactionIds = settleRestored(db, connectionId);
+      if (transactionIds.length > 0) {
+        await emit('transactions.changed', { db, transactionIds, source: 'sync' });
+      }
       const handover = nextHandover(db, connectionId);
       if (!handover) return;
       await importOne(db, connectionId, handover);
@@ -67,9 +72,9 @@ export async function importWaiting(db: Db, connectionId: string): Promise<void>
 }
 
 async function importOne(db: Db, connectionId: string, handover: Handover) {
-  const { runId, idSource, routes, parsed, stillPending } = handover;
+  const { runId, idSource, routes, parsed, known } = handover;
   // An import without any rows would only fill the list of imports, once a day.
-  if (parsed.rows.length === stillPending) {
+  if (parsed.rows.length === known.rows) {
     inOneStep(db, (tx) => {
       saveBalances(tx, handover);
       finishHandover(tx, connectionId, handover, null);
@@ -83,21 +88,37 @@ async function importOne(db: Db, connectionId: string, handover: Handover) {
   });
   let corrected: string[] = [];
   let leftOut = 0;
+  let notes: string[] = [];
   try {
+    const held = holdPosted(db, connectionId, handover, batchId);
+    if (held > 0) {
+      dropPreview(db, batchId);
+      const [what, them] = held === 1 ? ['a transaction', 'it'] : [`${held} transactions`, 'them'];
+      const message = `Your bank posted ${what} that you had deleted while pending. Say above whether to add ${them}.`;
+      // What is left goes on without them.
+      addProblem(db, runId, { code: 'notice', message });
+      return;
+    }
     const counts = await commitBatch(db, batchId, {
       // This runs in the transaction that saves the import, so both are saved or neither is.
       check: () => {
-        const result = correctRows(db, connectionId, handover);
-        corrected = result.changed;
+        const reviewed = review(db, findPreview(db, batchId).state);
+        noteIds(db, reviewed, idSource);
+        const posted = postBlocked(db, reviewed, idSource);
+        const result = correctRows(db, connectionId, handover, reviewed);
+        const settled = settleAmounts(db, connectionId, handover, reviewed);
+        corrected = [...posted, ...result.changed, ...settled.changed];
         leftOut = result.leftOut;
+        notes = [...result.notes, ...settled.notes];
         finishHandover(db, connectionId, handover, batchId);
       },
     });
     // The import skips one that posts with another amount when it is split or linked.
     noteLeftOut(db, runId, leftOut + counts.skipped);
+    for (const message of notes) addProblem(db, runId, { code: 'notice', message });
     countImported(db, connectionId, runId, {
       ...{ added: counts.added, removed: 0 },
-      matched: counts.matched + counts.duplicate - stillPending,
+      matched: counts.matched + counts.duplicate - known.live,
     });
   } catch (error) {
     dropPreview(db, batchId);
@@ -141,9 +162,7 @@ async function clearVanished(db: Db, connectionId: string, { runId, seen }: Hand
   }
   if (removedIds.length === 0) return;
   countImported(db, connectionId, runId, { added: 0, matched: 0, removed: names.length });
-  const some = names.slice(0, NAMES_SAID).join(', ');
-  const more = names.length > NAMES_SAID ? ` and ${names.length - NAMES_SAID} more` : '';
-  const message = `Removed, because your bank no longer has ${names.length === 1 ? 'it' : 'them'} as pending: ${some}${more}.`;
+  const message = `Removed, because your bank no longer has ${names.length === 1 ? 'it' : 'them'} as pending: ${sayNames(names)}.`;
   addProblem(db, runId, { code: 'notice', message });
   await emit('transactions.changed', { db, transactionIds: removedIds, source: 'sync' });
 }
@@ -163,14 +182,24 @@ function saveBalances(db: Db, { parsed, routes }: Handover) {
  * a bank corrects its own rows, under the same id. The transaction follows, unless it no longer is
  * what the bank sent before, or is part of something larger. Then the owner has to decide.
  */
-function correctRows(db: Db, connectionId: string, { parsed, routes, idSource }: Handover) {
+function correctRows(
+  db: Db,
+  connectionId: string,
+  { parsed, routes, idSource }: Handover,
+  reviewed: ReviewedRow[],
+) {
   const connection = findConnection(db, connectionId);
-  const { handedOver } = stateOf(connection);
+  const { handedOver, importedOtherwise } = stateOf(connection);
   const accountOf = new Map(routes.map(({ key, accountId }) => [key, accountId]));
+  // With nothing alike but the id, the import adds it as another purchase by itself.
+  const isAdded = new Set(
+    reviewed.flatMap(({ row, action }) => (action === 'add' ? [row.externalId] : [])),
+  );
   const once = [...Map.groupBy(parsed.rows, ({ externalId }) => externalId).values()].flatMap(
     (same) => (same.length === 1 ? same : []),
   );
   const changedRows = once.flatMap((row) => {
+    if (isAdded.has(row.externalId)) return [];
     const sent = only(handedOver[row.accountKey]?.filter((one) => isSameId(one, row)) ?? []);
     const was = sent && asHere(connection, row.accountKey, sent);
     if (!was || (was.amount === row.amount && was.date === row.date)) return [];
@@ -178,7 +207,9 @@ function correctRows(db: Db, connectionId: string, { parsed, routes, idSource }:
     return was.pending === row.pending ? [{ row, was }] : [];
   });
   const wanted: { id: string; changes: TransactionChanges }[] = [];
+  const correctedRows: Transaction[] = [];
   let leftOut = 0;
+  let renamed = 0;
   for (const { row, was } of changedRows) {
     const known = transactionExternalIds;
     const found = db
@@ -196,22 +227,98 @@ function correctRows(db: Db, connectionId: string, { parsed, routes, idSource }:
       .get()?.row;
     if (!found) continue;
     const { id, amount, date } = found;
-    if (amount === row.amount || was.amount === row.amount) continue;
-    // With another text too, the bank may have used the id again for something else.
-    const isWhole =
-      row.description === was.description &&
-      amount === was.amount &&
-      !readLinked(db, [id]).has(id) &&
-      !hasParts(db, id);
+    // From before the owner changed how amounts are read, and it stays as it was read then.
+    const isOtherwise = importedOtherwise[row.accountKey]?.includes(found.importBatchId ?? '');
+    const [before, after] = [was.amount, row.amount].map((one) => signed(one, isOtherwise));
+    if (before === undefined || after === undefined) continue;
+    if (amount === after || before === after) continue;
+    const isWhole = amount === before && !readLinked(db, [id]).has(id) && !hasParts(db, id);
     if (!isWhole) leftOut += 1;
+    // With another text too, the bank may have used the id again for something else.
+    else if (row.description !== was.description) renamed += 1;
     else {
       const moves = date === was.date && row.date !== was.date;
-      const changes = { amount: row.amount, ...(moves && { date: row.date }) };
+      const changes = { amount: after, ...(moves && { date: row.date }) };
+      correctedRows.push(found);
       wanted.push({ id, changes: { ...changes, ...printOf(db, found, changes) } });
     }
   }
-  return { changed: updateEach(db, wanted, 'import'), leftOut };
+  const notes: string[] = [];
+  if (correctedRows.length > 0) {
+    const isOne = correctedRows.length === 1;
+    notes.push(
+      `Your bank corrected the amount of ${sayNames(namesOf(db, correctedRows))}. ${isOne ? 'It has' : 'They have'} the new amount here too, and ${isOne ? 'keeps' : 'keep'} it when you undo the import of this sync.`,
+    );
+  }
+  if (renamed > 0) {
+    const isOne = renamed === 1;
+    notes.push(
+      `Your bank changed both the amount and the text of ${isOne ? 'a transaction' : `${renamed} transactions`}. ${isOne ? 'It' : 'They'} may stand for another purchase now, so nothing was changed here. Check ${isOne ? 'it' : 'them'} at your bank.`,
+    );
+  }
+  return { changed: updateEach(db, wanted, 'import'), leftOut, notes };
 }
+
+/**
+ * The import gives a pending transaction the amount of the row that posts for it. When the owner had
+ * given it another one, the bank only has a say if it changed its own. The sync says so either way.
+ */
+function settleAmounts(
+  db: Db,
+  connectionId: string,
+  { routes }: Handover,
+  reviewed: ReviewedRow[],
+): { changed: string[]; notes: string[] } {
+  const connection = findConnection(db, connectionId);
+  const { handedOver, importedOtherwise } = stateOf(connection);
+  const linkOf = new Map(routes.map(({ key, accountId }) => [accountId, key]));
+  const notes: string[] = [];
+  const kept: { id: string; changes: TransactionChanges }[] = [];
+  for (const { row, verdict, action } of reviewed) {
+    const existing = verdict?.existing;
+    if (action !== 'match' || !existing?.pending || row.pending) continue;
+    const { accountId, amount, clearedAt } = row;
+    if (!accountId || amount === null || existing.amount === amount) continue;
+    const found = db.select().from(transactions).where(eq(transactions.id, existing.id)).get();
+    if (!found) continue;
+    const ids = new Set(existing.externalIds.map((id) => id.slice(id.indexOf('|') + 1)));
+    const linkId = linkOf.get(accountId) ?? '';
+    const last = handedOver[linkId]?.findLast(
+      ({ externalId, pending }) => pending && ids.has(externalId),
+    );
+    const sent = last && asHere(connection, linkId, last).amount;
+    // After some days only the content that the import stored tells what the bank sent.
+    const contents = new Set(existing.fingerprints.map(keyOf));
+    const wasSent = (amount: number) =>
+      sent === undefined
+        ? contents.has(contentKey({ ...found, amount, description: found.originalDescription }))
+        : sent === amount;
+    const [name] = namesOf(db, [found]);
+    const isOtherwise = importedOtherwise[linkId]?.includes(found.importBatchId ?? '');
+    if (isOtherwise && (existing.amount === -amount || wasSent(-existing.amount))) {
+      notes.push(`Your bank posted ${name}. Its amount is read the way you chose since.`);
+      continue;
+    }
+    if (wasSent(existing.amount)) continue;
+    if (wasSent(amount)) {
+      // One that is no longer pending keeps its amount in the import.
+      kept.push({ id: existing.id, changes: { status: 'cleared', clearedAt } });
+      notes.push(
+        `Your bank posted ${name} with the amount it had while pending. You had given it another one, and yours stays.`,
+      );
+    } else {
+      notes.push(
+        `Your bank posted ${name} with a new amount. It takes the place of the one you had given it.`,
+      );
+    }
+  }
+  return { changed: updateEach(db, kept, 'import'), notes };
+}
+
+const sayNames = (names: string[]) => {
+  const more = names.length - NAMES_SAID;
+  return `${names.slice(0, NAMES_SAID).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+};
 
 /**
  * The import knows a transaction by its content, too. Without the new one, it would look as if the owner
@@ -229,32 +336,55 @@ function printOf(
   const known = transactionExternalIds;
   const old = { accountId, source: contentSource, externalId: fingerprint, transactionId };
   db.insert(known).values(old).onConflictDoNothing().run();
-  const key = keyFor({ ...was, ...changes });
-  const same = [
-    ...db
-      .select({ print: transactions.fingerprint })
-      .from(transactions)
-      .where(hasContent(transactions.fingerprint, [key]))
-      .all(),
-    ...db
-      .select({ print: known.externalId })
-      .from(known)
-      .where(and(eq(known.source, contentSource), hasContent(known.externalId, [key])))
-      .all(),
-  ];
-  const next = Math.max(-1, ...same.map(({ print }) => occurrenceOf(print ?? ''))) + 1;
-  return { fingerprint: `${key}:${next}` };
+  return { fingerprint: nextPrint(db, keyFor({ ...was, ...changes })) };
+}
+
+/**
+ * The import leaves one alone that it knows by its content, and does not note its id. After a move to
+ * another host that is so for all that both sent. Without the id of the new one, the next purchase with
+ * the same amount would be taken for it, some days later, and never be added.
+ */
+function noteIds(db: Db, reviewed: ReviewedRow[], source: string) {
+  for (const { row, verdict, proposal } of reviewed) {
+    const { accountId, externalId } = row;
+    const existing = verdict?.existing;
+    if (proposal !== 'duplicate' || !existing || !accountId || !externalId) continue;
+    if (existing.externalIds.length > 0) continue;
+    db.insert(transactionExternalIds)
+      .values({ accountId, source, externalId, transactionId: existing.id })
+      .onConflictDoNothing()
+      .run();
+  }
+}
+
+/**
+ * The import leaves one alone that posts with another amount when it is split or linked. It keeps its
+ * amount, but it is no longer pending: otherwise the next purchase at the same shop would be taken for
+ * it, and never be added.
+ */
+function postBlocked(db: Db, reviewed: ReviewedRow[], source: string): string[] {
+  const blocked = reviewed.flatMap(({ row, verdict, proposal, action }) => {
+    const existing = verdict?.existing;
+    const isPosting = proposal === 'match' && action === 'skip' && !row.pending;
+    return isPosting && existing?.pending ? [{ row, id: existing.id }] : [];
+  });
+  for (const { row, id: transactionId } of blocked) {
+    const { accountId, externalId } = row;
+    if (!externalId) continue;
+    db.insert(transactionExternalIds)
+      .values({ accountId, source, externalId, transactionId })
+      .onConflictDoNothing()
+      .run();
+  }
+  const changes = blocked.map(({ row, id }) => ({
+    ...{ id, changes: { status: 'cleared' as const, clearedAt: row.clearedAt } },
+  }));
+  return updateEach(db, changes, 'import');
 }
 
 const only = <T>(list: T[]) => (list.length === 1 ? list[0] : undefined);
 const isSameId = (one: SyncRow, { externalId }: { externalId: string }) =>
   one.externalId === externalId;
-const hasParts = (db: Db, id: string) =>
-  db
-    .select({ id: transactions.id })
-    .from(transactions)
-    .where(and(eq(transactions.parentId, id), isNull(transactions.deletedAt)))
-    .get() !== undefined;
 
 function noteLeftOut(db: Db, runId: string, leftOut: number) {
   if (leftOut === 0) return;

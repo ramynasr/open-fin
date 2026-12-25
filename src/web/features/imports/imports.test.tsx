@@ -45,7 +45,14 @@ const column = (index: number, name: string, sample: string, words: string[] = [
 const preview: ImportPreview = {
   ...{ ...batch, status: 'preview', committedAt: null, mapping, blockers: [], plan: 'plan 0' },
   ...{ mappingFrom: 'detected', profileName: null, profileAccountId: null, lapsed: 0 },
-  ...{ categories: [], newTags: [], balancesLeftOut: [], reusedIds: 0, notedRows: 0 },
+  ...{
+    categories: [],
+    newTags: [],
+    balancesLeftOut: [],
+    reusedIds: 0,
+    splitParts: 0,
+    notedRows: 0,
+  },
   bank: null,
   columns: [
     column(0, 'Date', '2026-03-02'),
@@ -69,7 +76,14 @@ const blocker = (
 const row = (line: number, payeeName: string, rest: Partial<ImportRow> = {}): ImportRow => ({
   ...{ line, payeeName, accountId: testId(1), date: '2026-03-05', amount: -475 },
   ...{ description: payeeName.toUpperCase(), categoryId: null, newCategory: null, tags: [] },
-  ...{ notes: null, pending: false, proposal: 'new', action: 'add', actions: ['add', 'skip'] },
+  ...{
+    notes: null,
+    parts: 0,
+    pending: false,
+    proposal: 'new',
+    action: 'add',
+    actions: ['add', 'skip'],
+  },
   ...{ problem: null, rowNotes: [], existing: null, ...rest },
 });
 const existing = {
@@ -213,6 +227,31 @@ describe('a waiting import', () => {
     );
   });
 
+  it('says to upload the file again when a restore could not bring it back', async () => {
+    open({ ...batch, status: 'failed', counts: null, committedAt: null });
+    expect(await screen.findByRole('heading', { name: 'Upload it again' })).toBeTruthy();
+    expect(screen.getByText(/A backup leaves out files that wait/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Import another file' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Undo/ })).toBeNull();
+  });
+
+  it('suggests the account of the last file like it, which one press agrees to', async () => {
+    const { accountId: _, ...route } = preview.routes[0] ?? expect.fail('no route');
+    const routes = [{ ...route, suggestedId: testId(1) }];
+    const start = { ...preview, routes, blockers: [blocker('account', 'missing', [])] };
+    const changes = open(start, ({ method }) => (method === 'PUT' ? preview : undefined));
+    const use = await screen.findByRole('button', { name: 'Use Everyday' });
+    expect(screen.getByText(/last file like this one went to Everyday/)).toBeTruthy();
+    expect(await isHeld()).toBe(true);
+    use.focus();
+    fireEvent.click(use);
+    const chosen = { key: '', currency: null, accountId: testId(1) };
+    await waitFor(() => expect(body(changes)).toEqual({ ...seen, routes: [chosen] }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Use Everyday' })).toBeNull());
+    const picker = screen.getByRole('combobox', { name: /^Account for This file/ });
+    await waitFor(() => expect(document.activeElement).toBe(picker));
+  });
+
   it('finds, chooses and adds categories', async () => {
     const other = { rows: 1, categoryId: null, create: false, canCreate: true };
     const categories = [
@@ -238,6 +277,22 @@ describe('a waiting import', () => {
         categories: [{}, { path: 'Kites', categoryId: testId(14), create: false }, {}],
       }),
     );
+  });
+
+  it('of an export of this app has nothing to set up, and says which rows are split', async () => {
+    const accountId = testId(1);
+    const routes = [{ key: testId(70), name: 'Everyday', currency: 'CAD', rows: 1, accountId }];
+    open({ ...preview, mapping: { format: 'open-fin' }, columns: [], routes }, (request) =>
+      isRows(request)
+        ? { items: [row(2, 'Big Shop', { parts: 3 })], nextCursor: null, plan: 'plan 0' }
+        : undefined,
+    );
+    expect(await screen.findByText('Split into 3.')).toBeTruthy();
+    expect(screen.getByText(/^This is an export of Open Fin/)).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: /^Account for Everyday/ })).toBeTruthy();
+    expect(document.body.textContent).not.toContain(testId(70));
+    expect(screen.queryByRole('button', { name: 'Change this' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /Give this way to read a file/ })).toBeNull();
   });
 
   it('is saved as it is on screen, and once, however often the button is pressed', async () => {
@@ -319,6 +374,15 @@ describe('a waiting import', () => {
     expect(await screen.findByText(/can be what is left to spend/)).toBeTruthy();
     expect(screen.getByText(/^1 row has the bank id of a transaction that differs/)).toBeTruthy();
     expect(await screen.findByText(/^It has the id of a transaction/)).toBeTruthy();
+  });
+
+  it('says which splits are not whole', async () => {
+    const items = [{ ...row(4, 'Big Shop'), rowNotes: ['split_part'] }];
+    open({ ...preview, splitParts: 2 }, (request) =>
+      isRows(request) ? { items, nextCursor: null, plan: preview.plan } : undefined,
+    );
+    expect(await screen.findByText(/^The file has only some parts of 2 splits/)).toBeTruthy();
+    expect(await screen.findByText(/^The file has only a part of this split/)).toBeTruthy();
   });
 
   it('is worked out again, once, when somebody comes back to it, as rules can be new', async () => {
@@ -1129,7 +1193,7 @@ describe('the list of imports', () => {
   it('refuses a file that is too large without sending it', async () => {
     const changes = openList({ items: [], nextCursor: null });
     const file = new File(['x'], 'big.csv');
-    Object.defineProperty(file, 'size', { value: 11 * 1024 * 1024 });
+    Object.defineProperty(file, 'size', { value: 26 * 1024 * 1024 });
     fireEvent.change(await screen.findByLabelText('Statement file'), { target: { files: [file] } });
     expect((await screen.findByRole('alert')).textContent).toContain('too large');
     expect(changes).toEqual([]);

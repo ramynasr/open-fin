@@ -5,6 +5,7 @@ import { accountBalanceAnchors, transactions } from '../../../db/schema/index.ts
 import type { UndoPlan } from '../../../shared/imports.ts';
 import type { LinkUpdate, SyncConnection, WaitingRows } from '../../../shared/sync.ts';
 import { addAccount, createTestDb, requester, testApp } from '../../lib/testing.ts';
+import { updateTransactions } from '../../lib/transactions.ts';
 import { removeTransaction } from '../transactions/write.ts';
 import { configureSync } from './setup.ts';
 import { accessUrl, answerSigns, fakeBridge, seconds, setupToken } from './testing.ts';
@@ -190,6 +191,24 @@ describe('the question', () => {
       'a host that sent nothing',
     ).toMatchObject({ status: 409, body: { error: { code: 'link_changed' } } });
   });
+
+  it('finds the same purchase of two hosts by the amount that each meant', async () => {
+    const { connection } = await connect();
+    sends(posted('T1', '2026-01-02', '12.00'));
+    await sync(connection);
+    await moveTo(connection, 'other.example');
+    // Only a part of an answer has it, so nothing but its day and amount tells.
+    bridge.set.errlist = [{ code: 'act.failed', msg: 'F', conn_id: 'C1', account_id: 'A1' }];
+    sends(posted('N1', '2026-01-02', '-12.00'));
+    await sync(connection);
+    days(57);
+    bridge.set.errlist = [];
+    sends(posted('N2', '2026-05-05', '-5.00', 'BAKERY'));
+    await sync(connection);
+    await answer(connection, true);
+    await answer(connection, false, 'other.example');
+    expect(await waitingOf(connection)).toMatchObject({ replaced: 1, rows: { length: 3 } });
+  });
 });
 
 describe('a bank that writes money out above zero', () => {
@@ -217,7 +236,37 @@ describe('a bank that writes money out above zero', () => {
       [-1200, 'cleared'],
       [-475, 'cleared'],
     ]);
-    expect(runs[0]?.errors).toEqual([]);
+    expect(runs[0]?.errors.map(({ message }) => message)).toEqual([
+      expect.stringMatching(/corrected the amount of Shop/),
+    ]);
+  });
+
+  it('asks about a deleted pending one that posts, and brings it back as it is here', async () => {
+    const { connection } = await started(true, pending('P1', '2026-03-10', '4.50'));
+    const id = live()[0]?.id ?? '';
+    removeTransaction(db, id);
+    days(1);
+    sends(posted('N1', '2026-03-11', '4.75'));
+    expect(linkOf(await sync(connection)).posted).toMatchObject([{ id, amount: -475 }]);
+    await ok('POST', `${pathOf(connection)}/posted`, { transactionId: id, action: 'add' });
+    expect(amounts()).toEqual([-475]);
+  });
+
+  it('keeps the owner’s amount on a pending row that posts as it was', async () => {
+    const { connection } = await started(true, pending('P1', '2026-03-10', '4.50'));
+    updateTransactions(db, [live()[0]?.id ?? ''], { amount: -500 }, 'manual');
+    days(1);
+    sends(posted('P1', '2026-03-11', '4.50'));
+    await sync(connection);
+    expect(live()).toMatchObject([{ amount: -500, status: 'cleared' }]);
+  });
+
+  it('adds an equal purchase of the same day that comes in a later sync', async () => {
+    const first = posted('T1', '2026-03-10', '4.50');
+    const { connection } = await started(true, first);
+    sends(first, posted('T2', '2026-03-10', '4.50'));
+    await sync(connection);
+    expect(amounts()).toEqual([-450, -450]);
   });
 
   it('matches what is in the account from the same purchase at another host', async () => {
@@ -337,24 +386,35 @@ describe('a later change', () => {
     expect(importedOtherwise.map(({ id }) => id)).toEqual([wrong?.importBatchId]);
   });
 
-  it('leaves the amount alone when the bank corrects one from before it, and says so', async () => {
+  it('has a correction of one from before it read as that was, and says so', async () => {
     const { connection } = await started(false, ...first);
     await answer(connection, true);
     days(1);
     sends(first[0] ?? {}, posted('T2', '2026-03-09', '31.00'));
     await sync(connection);
     const { runs } = await agree(connection);
-    expect(amounts()).toEqual([1200, 3000]);
-    expect(runs[0]?.errors).toMatchObject([{ code: 'changed' }]);
+    expect(amounts()).toEqual([1200, 3100]);
+    expect(runs[0]?.errors).toMatchObject([
+      { code: 'notice', message: expect.stringMatching(/corrected the amount of Cafe/) },
+    ]);
   });
 
-  it('lets a pending row from before it post the right way round, once', async () => {
-    const { connection } = await started(false, pending('P1', '2026-03-10', '4.50'));
-    await answer(connection, true);
-    days(1);
-    sends(posted('P1', '2026-03-10', '4.50'));
-    await sync(connection);
-    await agree(connection);
-    expect(live().map(({ amount, status }) => [amount, status])).toEqual([[-450, 'cleared']]);
-  });
+  it.each([
+    ['4.50', -450],
+    ['4.75', -475],
+  ])(
+    'lets a pending row from before it post the right way round as %s, once',
+    async (sent, amount) => {
+      const { connection } = await started(false, pending('P1', '2026-03-10', '4.50'));
+      await answer(connection, true);
+      days(1);
+      sends(posted('P1', '2026-03-10', sent));
+      await sync(connection);
+      const { runs } = await agree(connection);
+      expect(live().map((row) => [row.amount, row.status])).toEqual([[amount, 'cleared']]);
+      expect(runs[0]?.errors.map(({ message }) => message)).toEqual([
+        'Your bank posted Cafe. Its amount is read the way you chose since.',
+      ]);
+    },
+  );
 });

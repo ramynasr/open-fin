@@ -216,7 +216,7 @@ describe('what is in the accounts already', () => {
     ]);
     // They keep the day they were made on, and count in a balance of the bank from the day they posted.
     expect(ledger().map(({ clearedAt }) => clearedAt)).toEqual([null, '2026-03-11', '2026-03-11']);
-    expect(latest(after)?.errors).toEqual([]);
+    expect(latest(after)?.errors).toMatchObject([{ code: 'notice' }]);
   });
 
   it.each([
@@ -257,6 +257,75 @@ describe('what is in the accounts already', () => {
     ).toEqual([
       [-450, 'cleared'],
       [-475, 'cleared'],
+    ]);
+  });
+
+  const twin = (id: string, day = '2026-03-10') => posted(id, day, '-3.35', 'TRANSIT');
+  it.each([
+    ['posted', twin('T2')],
+    ['pending', pending('T2', '2026-03-10', '-3.35', 'TRANSIT')],
+  ])(
+    'adds the second of two equal purchases of one day in a later sync (%s)',
+    async (_, second) => {
+      const { connection } = await started(twin('T1'));
+      sends(twin('T1'), second);
+      expect(latest(await sync(connection))).toMatchObject({ added: 1, matched: 0 });
+      expect(amounts()).toEqual([-335, -335]);
+      sends(twin('T1'), second, twin('T3'));
+      expect(latest(await sync(connection))).toMatchObject({ added: 1, matched: 0 });
+      expect(amounts()).toEqual([-335, -335, -335]);
+    },
+  );
+
+  it('adds a purchase that looks as another did before that was corrected or deleted', async () => {
+    const { connection } = await started(twin('T1'), posted('T2', '2026-03-09', '-10.00'));
+    const { id = '' } = ledger().find(({ amount }) => amount === -335) ?? {};
+    removeTransaction(db, id);
+    const now = [twin('T1'), posted('T2', '2026-03-09', '-12.50')];
+    sends(...now);
+    await sync(connection);
+    sends(...now, twin('T3'), posted('T4', '2026-03-09', '-10.00'));
+    expect(latest(await sync(connection))).toMatchObject({ added: 2, matched: 0 });
+    expect(amounts()).toEqual([-1250, -1000, -335]);
+  });
+
+  it.each(['T1', 'T2'])(
+    'takes no other purchase for a split one that posted with a tip (as %s)',
+    async (id) => {
+      const { connection } = await started(pending('T1', '2026-03-09', '-10.00', 'BISTRO'));
+      splitUp(ledger()[0]?.id ?? '');
+      days(1);
+      const withTip = posted(id, '2026-03-11', '-12.00', 'BISTRO');
+      sends(withTip);
+      const [error] = latest(await sync(connection))?.errors ?? [];
+      expect(error).toMatchObject({ message: expect.stringContaining('It stays as you left it') });
+      expect(ledger()[0]).toMatchObject({
+        ...{ amount: -1000, status: 'cleared', clearedAt: '2026-03-11' },
+      });
+      days(2);
+      sends(withTip, posted('T3', '2026-03-13', '-25.00', 'BISTRO'));
+      const after = latest(await sync(connection));
+      expect(after).toMatchObject({ added: 1, errors: [] });
+      expect(amounts()).toContain(-2500);
+    },
+  );
+
+  it('tells two purchases apart once an answer has both, after one that lacked the first', async () => {
+    const { connection } = await started(pending('T1', '2026-03-10', '-3.35', 'TRANSIT'));
+    days(1);
+    sends(twin('T2', '2026-03-11'));
+    bridge.set.errlist = [{ code: 'act.failed', msg: 'F', conn_id: 'C1', account_id: 'A1' }];
+    await sync(connection);
+    expect(amounts(), 'it can be the first one that posted').toEqual([-335]);
+    bridge.set.errlist = [];
+    sends(pending('T1', '2026-03-10', '-3.35', 'TRANSIT'), twin('T2', '2026-03-11'));
+    await sync(connection);
+    days(1);
+    sends(twin('T1', '2026-03-12'), twin('T2', '2026-03-11'));
+    await sync(connection);
+    expect(ledger().map(({ amount, status }) => [amount, status])).toEqual([
+      [-335, 'cleared'],
+      [-335, 'cleared'],
     ]);
   });
 
@@ -328,6 +397,19 @@ describe('another host', () => {
     await sync(connection);
     await agree(connection);
     expect(amounts()).toEqual([-1000, -2000, -2000, -500]);
+  });
+
+  it('hides no equal purchase that comes after the move', async () => {
+    const first = posted('T1', '2026-03-10', '-10.00');
+    const { connection } = await started(first);
+    await moveTo(connection, 'other.example');
+    sends(first);
+    await sync(connection);
+    await agree(connection);
+    days(2);
+    sends(first, posted('T2', '2026-03-12', '-10.00'));
+    expect(latest(await sync(connection))).toMatchObject({ added: 1 });
+    expect(ledger().map(({ date }) => date)).toEqual(['2026-03-10', '2026-03-12']);
   });
 
   it('adds no pending row of the first one beside the posted one, after an answer without rows', async () => {

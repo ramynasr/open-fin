@@ -33,8 +33,11 @@ import { keyOf, occurrenceOf, type Stored } from './dedupe.ts';
 import { routeKey } from './keys.ts';
 import { contentSource, hasContent, removedRow } from './known.ts';
 import { payeeFinder, splitPath } from './names.ts';
+import { ownSource } from './own.ts';
+import { linkSides } from './own-transfers.ts';
 import {
   countRows,
+  type DraftPart,
   type DraftRow,
   isRestored,
   newTags,
@@ -64,6 +67,11 @@ export interface BatchChanges {
   externalIds: (ExternalId & { transactionId: string })[];
   /** What the bank said of added rows, where it is not the usual, to tell the owner's changes. */
   given: (typeof usual & { id: string })[];
+  /**
+   * Added rows that came with parts, a flag or a transfer, as in the app's own export, as `readWork`
+   * had them then. Missing in an import from before that was possible.
+   */
+  made?: { id: string; work: string }[];
   /** What was known of rows that were gone for good, with the ones that were added for them. */
   unburied: { transactionId: string; tombstones: Tombstone[] }[];
   balances: {
@@ -148,11 +156,13 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
   const { created, payeeIdOf, categoryIdOf, tagIdsOf } = addRecords(
     db,
     [
-      ...rows.filter(({ action }) => action === 'add').map(({ row }) => row),
+      ...rows
+        .filter(({ action }) => action === 'add')
+        .flatMap(({ row }) => [row, ...(row.parts ?? [])]),
       ...matches.filter((match) => canFill(match, 'category')).map(({ row }) => row),
     ],
     rows,
-    committedAt,
+    { createdAt: committedAt, isOwn: state.idSource === ownSource },
   );
 
   const changes: BatchChanges = {
@@ -163,6 +173,8 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
     keys: saveKeys(db, state),
     profile: saveProfile(db, state, { name: profileName, fileName: batch.fileName }),
   };
+  const categoryOf = ({ draft, newCategory }: DraftRow) =>
+    categoryIdOf({ categoryId: draft?.categoryId ?? null, newCategory });
   const isNewId = newIds(db, state, rows);
   const nextOccurrence = occurrences(db, rows);
 
@@ -173,7 +185,7 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
       if (!row.draft) return [];
       const { categorySource = null, tagIds } = row.draft;
       const own = {
-        categoryId: categoryIdOf(row),
+        categoryId: categoryOf(row),
         categorySource: row.draft.categoryId ? categorySource : ('import' as const),
         tagIds: [...tagIds, ...tagIdsOf(row)],
       };
@@ -210,6 +222,8 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
 
   const back = new Set<string>();
   const added: NewTransaction[] = [];
+  /** By the place in `added`, the row it is for. */
+  const addedFor: DraftRow[] = [];
   /** By the place in `added`, the row that was gone. */
   const goneRows = new Map<number, string>();
   for (const reviewed of rows) {
@@ -232,9 +246,16 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
       ...values
     } = draft;
     ruleIds.push(...own);
+    addedFor.push(row);
     added.push({
       ...values,
-      ...{ payeeId: payeeIdOf(row), categoryId: categoryIdOf(row) },
+      ...{ payeeId: payeeIdOf(row), categoryId: categoryOf(row) },
+      flag: row.flag ?? null,
+      parts: row.parts?.map(({ newCategory, categoryId, tags, transferId: _, ...part }) => ({
+        ...part,
+        categoryId: categoryIdOf({ newCategory, categoryId }),
+        tagIds: tagIdsOf({ tags }),
+      })),
       // The bank's balance only has it from this day on.
       clearedAt:
         draft.status === 'cleared' && clearedAt && clearedAt > draft.date ? clearedAt : null,
@@ -256,6 +277,19 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
   );
 
   const addedRows = createTransactions(db, added, 'import');
+  const linked = linkSides(
+    db,
+    rows.map(({ row }) => row),
+    new Map(addedFor.map((row, place) => [row, addedRows[place] as Row])),
+  );
+  const made = addedRows.filter(
+    (row, place) => row.flag || added[place]?.parts || linked.has(row.id),
+  );
+  const madeWork = readWork(
+    db,
+    made.map(({ id }) => id),
+  );
+  changes.made = made.map(({ id }) => ({ id, work: madeWork.get(id) ?? '' }));
   const isUnburied = inIds(removedRow, goneRows.values());
   const tombstones = db.delete(importTombstones).where(isUnburied).returning().all();
   const byRow = Map.groupBy(tombstones, ({ id, rowId }) => rowId ?? id);
@@ -304,6 +338,7 @@ const hasKey = ({ fingerprints }: Stored, key: string) =>
 /** Whether a row brings an id that can be kept: one to rely on, that no transaction has yet. */
 function newIds(db: Db, { mapping, idSource }: PreviewState, rows: ReviewedRow[]) {
   const { accountId, source, externalId } = transactionExternalIds;
+  const isUnstable = !!mapping && mapping.format !== 'open-fin' && mapping.idsUnstable;
   const ids = rows.flatMap(({ row }) => row.externalId ?? []);
   const nameOf = (id: { accountId: string; externalId: string | null }) =>
     JSON.stringify([id.accountId, id.externalId]);
@@ -316,7 +351,7 @@ function newIds(db: Db, { mapping, idSource }: PreviewState, rows: ReviewedRow[]
       .map(nameOf),
   );
   return ({ row, verdict }: ReviewedRow) =>
-    !mapping?.idsUnstable && !verdict?.notes.includes('id_repeated') && !taken.has(nameOf(row));
+    !isUnstable && !verdict?.notes.includes('id_repeated') && !taken.has(nameOf(row));
 }
 
 /** Numbers equal rows on from those that are stored already, or were and are remembered. */
@@ -420,10 +455,15 @@ function compare(
  * Adds the payees, categories and tags that are needed, and says which one each row gets. Payees
  * are added when a row asks for one.
  */
-function addRecords(db: Db, categorised: DraftRow[], rows: ReviewedRow[], createdAt: string) {
+function addRecords(
+  db: Db,
+  categorised: { newCategory: string | null; amount: number | null }[],
+  rows: ReviewedRow[],
+  { createdAt, isOwn }: { createdAt: string; isOwn: boolean },
+) {
   const created: BatchChanges['created'] = { payees: [], categories: [], tags: [] };
 
-  const find = payeeFinder(db);
+  const find = payeeFinder(db, { isExact: isOwn });
   const payeeIds = new Map<string, string>();
   const payeeIdOf = ({ draft }: DraftRow): string | null => {
     const name = draft?.payeeName?.trim();
@@ -446,8 +486,11 @@ function addRecords(db: Db, categorised: DraftRow[], rows: ReviewedRow[], create
     const total = same.reduce((sum, { amount }) => sum + (amount ?? 0), 0);
     categoryIds.set(path, addCategory(db, path, total, createdAt, created.categories));
   }
-  const categoryIdOf = ({ draft, newCategory }: DraftRow) =>
-    draft?.categoryId ?? categoryIds.get(newCategory) ?? null;
+  const categoryIdOf = ({
+    categoryId,
+    newCategory,
+  }: Pick<DraftPart, 'categoryId' | 'newCategory'>) =>
+    categoryId ?? categoryIds.get(newCategory) ?? null;
 
   for (const name of newTags(db, rows)) {
     const values = { ...named(name), createdAt, updatedAt: createdAt };
@@ -460,7 +503,8 @@ function addRecords(db: Db, categorised: DraftRow[], rows: ReviewedRow[], create
       .all()
       .map((tag) => [tag.nameKey, tag.id]),
   );
-  const tagIdsOf = ({ tags }: DraftRow) => tags.flatMap((tag) => tagIds.get(nameKey(tag)) ?? []);
+  const tagIdsOf = ({ tags }: Pick<DraftRow, 'tags'>) =>
+    tags.flatMap((tag) => tagIds.get(nameKey(tag)) ?? []);
   return { created, payeeIdOf, categoryIdOf, tagIdsOf };
 }
 
@@ -501,8 +545,12 @@ function saveBalances(db: Db, state: PreviewState, source: 'import' | 'sync') {
   });
 }
 
-/** Notes how far each account is imported, and says how far this source goes. */
+/**
+ * Notes how far each account is imported, and says how far this source goes. The app's own export
+ * holds what a filter found, so it does not say that a bank has nothing else up to its last day.
+ */
 function saveProgress(db: Db, state: PreviewState): BatchChanges['reached'] {
+  if (state.idSource === ownSource) return [];
   const days = [
     ...state.rows.flatMap(({ accountId, date }) => (date ? [{ accountId, date }] : [])),
     ...state.periods.map(({ accountId, to }) => ({ accountId, date: to })),
@@ -522,10 +570,10 @@ function saveProgress(db: Db, state: PreviewState): BatchChanges['reached'] {
   });
 }
 
-/** Remembers the number the source has for each account. */
+/** Remembers the number the source has for each account. The own id of one needs no remembering. */
 function saveKeys(db: Db, { routes }: PreviewState): BatchChanges['keys'] {
   const keys = routes.flatMap(({ key, accountId }) =>
-    accountId && routeKey(key) ? [{ key: routeKey(key), accountId }] : [],
+    accountId && key !== accountId && routeKey(key) ? [{ key: routeKey(key), accountId }] : [],
   );
   for (const { key, accountId } of keys) giveKey(db, key, accountId);
   return keys;

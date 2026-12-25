@@ -16,12 +16,12 @@ import {
   type ImportPreview,
   type ImportRoute,
   importFolder,
-  maxFileBytes,
+  maxOwnFileBytes,
 } from '../../../shared/imports.ts';
 import { fail } from '../../lib/errors.ts';
 import { commitBatch } from './commit.ts';
 import { maskNumbers, routeKey } from './keys.ts';
-import { createFromFile, discard, findBatch, viewPreview } from './service.ts';
+import { createFromFile, discard, findBatch, tooLargeText, viewPreview } from './service.ts';
 
 /*
  * Reads new files from a folder that the owner chose, as if they had uploaded them. It looks every
@@ -226,11 +226,22 @@ export async function scanFolder(db: Db, now = Date.now()) {
   known.error = null;
   const before = new Map(known.files.map((file) => [file.id, file]));
   const gone = new Map(known.gone?.map((file) => [file.id, file]));
+  // A backup leaves out the text of what waits, so after a restore those files are read again.
+  const lost = new Set(
+    db
+      .select({ id: importBatches.id })
+      .from(importBatches)
+      .where(eq(importBatches.status, 'failed'))
+      .all()
+      .map(({ id }) => id),
+  );
   known.files = found.map((file) => {
     const own = gone.get(file.id);
     // One that comes back as it was is no new file. Any other one only has the same name.
     const isBack = own?.size === file.size && own.modified === file.modified;
-    return follow(file, before.get(file.id) ?? (isBack ? own : undefined), now);
+    const last = before.get(file.id) ?? (isBack ? own : undefined);
+    const isLost = last?.since === null && lost.has(last.batchId ?? '');
+    return follow(file, isLost ? { ...last, since: now, batchId: null } : last, now);
   });
   const isThere = new Set(found.map(({ id }) => id));
   known.gone = [...gone.values(), ...before.values()]
@@ -285,8 +296,9 @@ async function take(
 ): Promise<boolean> {
   // An empty one is only there for what will be written.
   if (file.size === 0) return false;
-  if (file.size > maxFileBytes) {
-    Object.assign(file, { since: null, problem: 'This file is too large. Files can have 10 MB.' });
+  // Which of the two limits is its own shows when it is read.
+  if (file.size > maxOwnFileBytes) {
+    Object.assign(file, { since: null, problem: tooLargeText });
     return false;
   }
   let bytes: Uint8Array | null;
@@ -366,7 +378,10 @@ const findTwin = (db: Db, fileHash: string) =>
     .orderBy(desc(importBatches.id))
     .get();
 
-/** Whether the owner undid or threw away a file with the same bytes. It is theirs to save then. */
+/**
+ * Whether the owner undid or threw away a file with the same bytes, or it waited for them before a
+ * restore. It is theirs to save then.
+ */
 const wasRefused = (db: Db, fileHash: string) =>
   db
     .select({ id: importBatches.id })
@@ -374,7 +389,7 @@ const wasRefused = (db: Db, fileHash: string) =>
     .where(
       and(
         eq(importBatches.fileHash, fileHash),
-        inArray(importBatches.status, ['undone', 'discarded']),
+        inArray(importBatches.status, ['undone', 'discarded', 'failed']),
       ),
     )
     .get() !== undefined;
@@ -413,7 +428,7 @@ export function isClear(db: Db, preview: ImportPreview): boolean {
   const { mapping, mappingFrom, bank, routes, categories, proposed } = preview;
   const isConfirmed = mappingFrom === 'profile' || bank?.isVerified;
   // Without names, a file is only known by what its rows look like, and another can look the same.
-  const hasNames = mapping?.format === 'ofx' || mapping?.hasHeader;
+  const hasNames = mapping && (mapping.format !== 'csv' || mapping.hasHeader);
   const keys = new Map(
     db
       .select()

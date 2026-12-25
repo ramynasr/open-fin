@@ -25,6 +25,8 @@ import {
   type ImportSetup,
   type ImportStatus,
   importMapping,
+  maxFileBytes,
+  maxOwnFileBytes,
   type Proposal,
   type SavedImport,
 } from '../../../shared/imports.ts';
@@ -51,6 +53,7 @@ import { detectCsv } from './detect.ts';
 import { type Examined, examine, type Kinds } from './examine.ts';
 import { hideNumbers, routeKey } from './keys.ts';
 import { parseOfx } from './ofx.ts';
+import { isOwnExport, ownSource, parseOwn, refuseChangedExport } from './own.ts';
 import type { ParsedSource } from './parsed.ts';
 import {
   type PreviewState,
@@ -80,6 +83,10 @@ const plainName = (name: string) =>
     .slice(0, 200)
     .toWellFormed();
 
+export const tooLargeText =
+  'This file is too large. Files can have 10 MB, and an export of Open Fin 25 MB.';
+export const tooLarge = () => fail(413, tooLargeText, { code: 'file_too_large' });
+
 /** Reads a file and keeps it as a preview. Nothing else is changed. */
 export async function createFromFile(
   db: Db,
@@ -87,15 +94,27 @@ export async function createFromFile(
   source: Extract<Source, 'file' | 'folder'> = 'file',
 ): Promise<string> {
   const kind = accountId ? findAccount(db, accountId).kind : undefined;
-  const { text, format } = decode(bytes);
+  const isOwn = isOwnExport(new TextDecoder().decode(bytes.subarray(0, 1000)));
+  if (bytes.length > (isOwn ? maxOwnFileBytes : maxFileBytes)) tooLarge();
+  const { text, format: found } = decode(bytes);
+  if (!isOwn) refuseChangedExport(text);
+  const format = isOwn ? 'open-fin' : found;
   const detected = detectMapping(db, text, format, accountId ? [accountId] : [], kind);
-  const startAccountId = accountId ?? detected.profileAccountId;
-  const state = { ...emptyState('file'), content: text, startAccountId, ...detected };
+  const state = {
+    ...emptyState(isOwn ? ownSource : 'file'),
+    content: text,
+    startAccountId: accountId,
+    suggestedAccountId: detected.profileAccountId,
+    ...detected,
+  };
   let filled = await fill(db, state);
   const isAsRead = accountId !== null && onlyAccount(filled) === accountId;
   if (!isAsRead) filled = await followAccounts(db, filled);
   const fileHash = createHash('sha256').update(bytes).digest('hex');
   const keys = filled.routes.map(({ key }) => key);
+  // The import that a restore could not bring back, for want of this file.
+  const isLost = and(eq(importBatches.fileHash, fileHash), eq(importBatches.status, 'failed'));
+  db.delete(importBatches).where(isLost).run();
   return saveNew(db, source, filled, { fileName: hideNumbers(plainName(name), keys), fileHash });
 }
 
@@ -138,10 +157,14 @@ type Detected = Pick<
 function detectMapping(
   db: Db,
   text: string,
-  format: 'csv' | 'ofx',
+  format: ImportMapping['format'],
   accountIds: ImportRoute['accountId'][],
   kinds: Kinds,
 ): Detected {
+  if (format === 'open-fin') {
+    const none = { profileName: null, profileAccountId: null, signature: null, bank: null };
+    return { mapping: { format }, mappingFrom: 'detected', ...none, known: [] };
+  }
   const institutions = accountIds.flatMap((id) => (id ? findAccount(db, id).institution : []));
   const {
     mapping,
@@ -193,7 +216,7 @@ function detectOfx(text: string, institutions: (string | null)[]) {
 
 /** Whether the file has all the columns that the mapping names. */
 function hasColumns(text: string, mapping: ImportMapping) {
-  if (mapping.format === 'ofx') return true;
+  if (mapping.format !== 'csv') return true;
   const lines = readTable(text, mapping.delimiter).slice(mapping.skipRows);
   const width = lines.reduce((most, { length }) => Math.max(most, length), 0);
   return columnsOf(mapping).every((column) => column < width);
@@ -211,6 +234,11 @@ function readFile(
   source: ParsedSource;
   look: (kinds: Kinds, isSettled: Parameters<typeof examine>[5]) => Examined;
 } {
+  if (mapping.format === 'open-fin') {
+    // The app wrote all of it, the signs too.
+    const nothing = { questions: [], columns: [], proven: [], signs: [] };
+    return { source: parseOwn(content), look: () => nothing };
+  }
   if (mapping.format === 'ofx') {
     const { questions, ...source } = parseOfx(content, mapping);
     // There is no balance after each row, so nothing in the file proves a sign or goes against it.
@@ -262,7 +290,7 @@ async function fill(
     isAvailable,
   }: (typeof next.balances)[number]): BalanceLeftOut['reason'] | null => {
     if (isAvailable) return 'available';
-    if (mapping.format === 'ofx') return null;
+    if (mapping.format !== 'csv') return null;
     // A card says what is left to spend in the same column where others say what is owed.
     return accounts[accountId] === 'cash' || balance <= 0 ? null : 'left';
   };
@@ -325,6 +353,7 @@ const kindsOf =
 async function followAccounts(db: Db, state: PreviewState): Promise<PreviewState> {
   const { content, mapping, mappingFrom, routes, accounts } = state;
   if (content === null || !mapping || mappingFrom === 'owner') return state;
+  if (mapping.format === 'open-fin') return state;
   if (routes.every(({ accountId }) => !accountId)) return state;
   const accountIds = routes.map(({ accountId }) => accountId);
   const kinds = kindsOf(routes, accounts);
@@ -417,15 +446,17 @@ function readState(db: Db, batch: Batch): PreviewState {
   const unfit = new Set(state.routes.flatMap((route) => (isFit(route) ? [] : route.accountId)));
   const isHere = ({ accountId }: { accountId: string }) => !unfit.has(accountId);
   const routes = state.routes.map((route): ImportRoute => {
-    const { accountId: _, ...open } = route;
+    const { accountId: _, suggestedId, ...open } = route;
+    if (!isFit({ ...route, accountId: suggestedId })) return open;
     return isFit(route) ? route : open;
   });
   const rows = unfit.size > 0 ? state.rows.filter(isHere) : state.rows;
 
-  // Only the signs in a file depend on the kind. Whoever syncs gives them as they are.
+  // Only the signs in the file of a bank depend on the kind. A sync and the app give them as they are.
+  const isOfBank = state.content !== null && state.mapping?.format !== 'open-fin';
   const changed = routes.filter(({ accountId }) => {
     const account = known.get(accountId ?? '');
-    return state.content !== null && account && kindOf(account.type) !== state.accounts[account.id];
+    return isOfBank && account && kindOf(account.type) !== state.accounts[account.id];
   });
   const again = changed.flatMap((route): ImportQuestion[] => {
     const isIt = ({ account }: ImportQuestion) => account && routeOf(routes, account) === route;
@@ -456,7 +487,10 @@ function withoutCategories(db: Db, state: PreviewState): PreviewState {
   const isGone = (id: string | null | undefined) => id === undefined || (!!id && !known.has(id));
   if (
     !state.categories.some(({ categoryId }) => isGone(categoryId)) &&
-    !state.rows.some(({ draft }) => draft && isGone(draft.categoryId))
+    !state.rows.some(
+      ({ draft, parts }) =>
+        (draft && isGone(draft.categoryId)) || parts?.some((part) => isGone(part.categoryId)),
+    )
   ) {
     return state;
   }
@@ -465,11 +499,18 @@ function withoutCategories(db: Db, state: PreviewState): PreviewState {
     categories: state.categories.map((category) =>
       isGone(category.categoryId) ? { ...category, categoryId: null } : category,
     ),
-    rows: state.rows.map((row) =>
-      row.draft && isGone(row.draft.categoryId)
-        ? { ...row, draft: { ...row.draft, categoryId: null, categorySource: null } }
-        : row,
-    ),
+    rows: state.rows.map((row) => ({
+      ...row,
+      ...(row.draft &&
+        isGone(row.draft.categoryId) && {
+          draft: { ...row.draft, categoryId: null, categorySource: null },
+        }),
+      ...(row.parts && {
+        parts: row.parts.map((part) =>
+          isGone(part.categoryId) ? { ...part, categoryId: null } : part,
+        ),
+      }),
+    })),
   };
 }
 
@@ -517,6 +558,9 @@ export async function setUp(
       });
     }
     next.routes = routes.map((route) => ({ ...route, name: null, rows: 0 }));
+    // Read again for that account, the file may name it in another way, or not at all.
+    const chosen = state.routes.length === 1 ? onlyAccount({ routes: next.routes }) : null;
+    if (chosen) next.startAccountId = chosen;
   }
   if (categories) next.choices = categories;
   next = await fill(db, next, answers);
