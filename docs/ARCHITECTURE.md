@@ -28,6 +28,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   money.ts dates.ts    integer minor units, ISO date helpers and date ranges
   ledger.ts            the line and filter types, and the totals over lines
   lists.ts             fixed choices (account types, flags, colours) for server and web
+  reference.ts         the lists of accounts, categories, tags and payees behind the pickers
   names.ts             the keys that keep names unique, and accent-free text for searching
   <feature>.ts         request/response schemas and types for one feature
 src/db/
@@ -227,7 +228,16 @@ change their amounts, dates or categories, because the other modules rely on the
 ## Web conventions
 
 - Data fetching through TanStack Query; query keys are `[feature, ...]`; mutations invalidate
-  their own feature key plus the keys listed in `src/web/lib/invalidation.ts`.
+  their own feature key plus the keys listed in `src/web/lib/invalidation.ts`. Both happen with
+  `onSuccess: () => invalidate(queryClient, 'tags')`. A feature adds its own line to that file, and
+  its key to the lines of the features whose records it shows.
+- Requests go through the typed client in `src/web/lib/api.ts`: `send(api.reference.$get({ query }))`
+  gives the JSON of a success. Every failure is an `ApiError` with a `message` fit to show, a `code`,
+  the `details` and the `status`, which is 0 (`unreachable`) when the server did not answer. Queries
+  try again by themselves, except after a 4xx.
+- Accounts, categories, tags and payees for pickers and names come from `useReference()`, one query
+  for the whole app; never fetch these lists again. It includes closed and hidden records, so that
+  an old transaction can name them: leave those out wherever something new is chosen.
 - Forms: `react-hook-form` + zod resolver using the shared schema.
 - Every page renders inside `PageShell` (title, actions, content) and must work at 390 px width.
 - Empty states, loading states and error states are required for every list and chart.
@@ -251,12 +261,27 @@ invented data in all its states.
 | `SegmentedControl` | Switching between two to five views of the same thing |
 | `InlineEdit` | Editing one piece of text in place, for example in a table cell |
 | `ColorSwatchPicker`, `IconPicker` | The colour and icon of a category or tag. Store the keys they return |
+| `Money` | Every amount on a page. `tone="direction"` colours money in |
+| `MoneyInput` | Typing an amount, with a button for in or out. `signed={false}` for sizes such as a limit |
+| `DatePicker` | One date, typed or taken from a calendar |
+| `MonthSwitcher` | The month a page is about, within `min` and `max` |
+| `DateRangePicker` | The dates a report or filter covers: presets, two dates, or a range that moves |
 | `charts/`: `BarSeries`, `StackedBars`, `LineSeries`, `Donut` | One figure over time; its make-up over time; movement; shares of one total |
 | `charts/`: `Heatgrid`, `Sparkline` | Groups against periods; a trend inside a card or table row |
 
 - Charts take plain numbers and a `formatValue` callback. Colours come from
   `src/web/lib/chart-colors.ts` only. Pass a record's stored colour with its series, so that it looks
   the same in every chart; a series without one gets a colour from its key.
+- `GET /api/reference` lists what pickers offer, in display order: accounts by kind, the category
+  tree depth first, tags by name, payees by use. A category comes with the kind of its root, its
+  inherited colour, and `hidden` when one above it is. Closed and hidden records need
+  `?include=hidden`. The contract is `src/shared/reference.ts`.
+- `MoneyInput` and `DatePicker` give null for an empty field and for text they cannot read. In the
+  second case the browser also refuses to submit the form around them, so do not set `noValidate`.
+- The value of `DateRangePicker` is a rule (`DateRangeSpec`), such as "the last 3 full quarters". Store
+  the rule, and call `resolveRange(rule, today())` each time it is used. `describeRange` names it.
+- Amounts are hidden under a `PrivacyProvider`. An amount that `Money` cannot show, for example in a
+  chart, asks `useAmountsHidden()`.
 - `DataTable` selection is a `RowSelection`: either row ids, or `matching`, which means every row of
   the current query except some. Send the query and the exceptions to the server for the second kind.
   Reset the selection when the query changes, and call `pruneSelection` when a complete list
