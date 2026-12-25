@@ -83,7 +83,6 @@ export function Question({ blocker, changes }: { blocker: ImportBlocker; changes
             {text ?? `This page does not know a question about this file (${about}, ${reason}).`}
           </h3>
           <p className="text-xs text-muted-foreground">{aboutText(blocker, isRouted)}</p>
-          {wait && <p>{wait}</p>}
         </div>
         {isRouted && lines.length > 0 && (
           <ul aria-label="Examples" aria-busy={!isShown} className="space-y-1">
@@ -100,6 +99,7 @@ export function Question({ blocker, changes }: { blocker: ImportBlocker; changes
           </p>
         )}
         <div className="flex flex-wrap items-end gap-3">
+          {wait && <p>{wait}</p>}
           {text !== null && !wait && (
             <Control
               blocker={blocker}
