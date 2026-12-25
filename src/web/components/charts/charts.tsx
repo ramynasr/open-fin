@@ -48,15 +48,18 @@ function toTable(
   groups: readonly ChartGroup[],
   formatValue: (value: number) => string,
   onSelect?: (selection: ChartSelection) => void,
+  canSelect: (selection: ChartSelection) => boolean = () => true,
 ) {
   return periods.map((period, index) => ({
     ...period,
     cells: groups.map((group) => {
       const value = group.values[index] ?? null;
+      const selection = { period, group };
+      const isOpen = onSelect && value !== null && canSelect(selection);
       return {
         key: group.key,
         text: value === null ? NO_DATA : formatValue(value),
-        onSelect: onSelect && value !== null ? () => onSelect({ period, group }) : undefined,
+        onSelect: isOpen ? () => onSelect(selection) : undefined,
       };
     }),
   }));
@@ -98,7 +101,7 @@ const cursor = { fill: 'var(--muted)', stroke: 'none', opacity: 0.6 };
 export interface BarSeriesProps extends ChartProps {
   /**
    * Give bars their stored colour when they stand for categories or tags. Once one has a colour, the
-   * others get one from their key.
+   * others get one from their key. A bar for "Everything else", under `OTHER_KEY`, is grey.
    */
   data: readonly (ChartPeriod & { value: number | null; color?: SwatchKey })[];
   /** For all bars, when none has a colour of its own. */
@@ -124,8 +127,12 @@ export function BarSeries({
   const select = onSelect && ((index: number) => data[index] && onSelect(data[index]));
   // Bars that stand for categories are told apart by colour, stored or not. They also get a legend,
   // because the axis drops names that do not fit.
-  const ownColors = data.some((bar) => bar.color) ? seriesColors(data) : undefined;
-  const colors = data.map(({ key }) => ownColors?.get(key) ?? seriesColor(color));
+  const ownColors = data.some((bar) => bar.color)
+    ? seriesColors(data.filter(({ key }) => key !== OTHER_KEY))
+    : undefined;
+  const colors = data.map(({ key }) =>
+    key === OTHER_KEY ? neutralColor : (ownColors?.get(key) ?? seriesColor(color)),
+  );
   const legend = ownColors
     ? data.map(({ key, label: name }, index) => ({ key, label: name, color: colors[index] ?? '' }))
     : undefined;
@@ -268,11 +275,21 @@ export interface LineSeriesProps extends ChartProps {
   lines: readonly ChartGroup[];
   /** Drawn dashed and in grey, so that it reads as background to the others. */
   comparison?: ChartGroup;
-  onSelect?: (period: ChartPeriod) => void;
+  /** A figure in the table also says which line it is of. A click on the drawing is on none. */
+  onSelect?: (period: ChartPeriod, line?: ChartGroup) => void;
+  /** Leaves out the button of a figure in the table with nothing behind it. */
+  canSelect?: (period: ChartPeriod, line: ChartGroup) => boolean;
 }
 
 /** Movement over time, for example a balance, or spending so far against last month. */
-export function LineSeries({ periods, lines, comparison, onSelect, ...props }: LineSeriesProps) {
+export function LineSeries({
+  periods,
+  lines,
+  comparison,
+  onSelect,
+  canSelect,
+  ...props
+}: LineSeriesProps) {
   const { formatValue, formatTick = formatValue } = props;
   const all = comparison ? [...lines, comparison] : lines;
   const colors = seriesColors(lines);
@@ -287,7 +304,13 @@ export function LineSeries({ periods, lines, comparison, onSelect, ...props }: L
       isEmpty={isBlank(all)}
       legend={all.length > 1 ? looks : []}
       headings={['Period', ...all.map(({ label }) => label)]}
-      rows={toTable(periods, all, formatValue, onSelect && (({ period }) => onSelect(period)))}
+      rows={toTable(
+        periods,
+        all,
+        formatValue,
+        onSelect && (({ period, group }) => onSelect(period, group)),
+        canSelect && (({ period, group }) => canSelect(period, group)),
+      )}
       chart={
         <LineChart
           data={toChartData(periods, all)}

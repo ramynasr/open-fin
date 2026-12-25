@@ -1,0 +1,162 @@
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { ArrowUpRight } from 'lucide-react';
+import { useMemo, useRef } from 'react';
+import { type Filter, filterToParams } from '@/shared/filters';
+import type { LedgerLine } from '@/shared/ledger';
+import { type Drill, type ReportConfig, registerFilter } from '@/shared/reports';
+import { type DataColumn, DataTable } from '@/web/components/data-table';
+import { Money } from '@/web/components/money';
+import { ErrorState } from '@/web/components/states';
+import { buttonVariants } from '@/web/components/ui/button';
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/web/components/ui/sheet';
+import { describeRange, formatDate } from '@/web/lib/date-text';
+import { useReference } from '@/web/lib/reference';
+import { reportLinesOptions } from './queries';
+import { periodLabel } from './report-search';
+
+interface LinesPanelProps {
+  /** What the figure is of, for example the name of a category. */
+  title: string;
+  config: ReportConfig;
+  filter: Filter;
+  /** The figure whose lines to show. The panel is closed while it is null. */
+  drill: Drill | null;
+  onClose: () => void;
+}
+
+/** The exact lines behind one figure of a report, in a panel at the side. */
+export function LinesPanel({ drill, onClose, ...props }: LinesPanelProps) {
+  // What was open stays in the panel while it slides out.
+  const last = useRef<LinesProps | null>(null);
+  if (drill) last.current = { ...props, drill };
+  return (
+    <Sheet open={drill !== null} onOpenChange={(open) => !open && onClose()}>
+      <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
+        {last.current && <Lines {...last.current} />}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+interface LinesProps extends Omit<LinesPanelProps, 'onClose'> {
+  drill: Drill;
+}
+
+function Lines({ title, config, filter, drill }: LinesProps) {
+  const lines = useInfiniteQuery(reportLinesOptions(config, filter, drill));
+  const { data: reference } = useReference();
+  const { currency, period } = drill;
+  const first = lines.data?.pages[0];
+  const rows = useMemo(() => lines.data?.pages.flatMap(({ items }) => items) ?? [], [lines.data]);
+
+  const names = new Map(reference?.categories.map(({ id, name }) => [id, name]));
+  const columns: DataColumn<LedgerLine>[] = [
+    { id: 'date', header: 'Date', width: 110, cell: ({ date }) => formatDate(date) },
+    { id: 'payee', header: 'Payee', cell: payeeOf },
+    {
+      id: 'category',
+      header: 'Category',
+      cell: ({ categoryId }) => names.get(categoryId ?? '') ?? 'Uncategorised',
+    },
+    {
+      id: 'amount',
+      header: 'Amount',
+      width: 120,
+      numeric: true,
+      cell: ({ amount }) => <Money amount={amount} currency={currency} tone="direction" />,
+    },
+  ];
+
+  const inRegister =
+    first &&
+    reference &&
+    registerFilter({
+      filter,
+      config,
+      drill,
+      kinds: first.kinds,
+      range: first.range,
+      categories: reference.categories,
+      accounts: reference.accounts,
+    });
+
+  return (
+    <>
+      <div className="space-y-1 border-b px-5 py-4 pr-12">
+        <SheetTitle>{title}</SheetTitle>
+        <SheetDescription>
+          {period ? periodLabel(period) : describeRange(filter.dates ?? { kind: 'all' })}
+        </SheetDescription>
+        {first && (
+          <p className="flex items-baseline gap-2">
+            <Money
+              amount={first.total.amount}
+              currency={currency}
+              className="text-xl font-semibold"
+            />
+            <span className="text-muted-foreground">
+              {first.total.count === 1 ? '1 line' : `${first.total.count.toLocaleString()} lines`}
+            </span>
+          </p>
+        )}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        <DataTable
+          label={`Lines of ${title}`}
+          rows={rows}
+          columns={columns}
+          getRowId={({ id }) => id}
+          getRowLabel={payeeOf}
+          loading={lines.isPending}
+          error={
+            lines.isError &&
+            rows.length === 0 && (
+              <ErrorState title="The lines could not load" onRetry={() => void lines.refetch()} />
+            )
+          }
+          more={
+            lines.isFetchingNextPage
+              ? 'loading'
+              : lines.isFetchNextPageError
+                ? 'error'
+                : lines.hasNextPage
+                  ? 'idle'
+                  : undefined
+          }
+          onEndReached={() => void lines.fetchNextPage()}
+          renderCard={(line) => (
+            <div className="flex justify-between gap-3">
+              <div className="min-w-0">
+                <div className="truncate">{payeeOf(line)}</div>
+                <div className="text-xs text-muted-foreground">{formatDate(line.date)}</div>
+              </div>
+              <Money amount={line.amount} currency={currency} tone="direction" />
+            </div>
+          )}
+          className="max-h-[calc(100dvh-14rem)]"
+        />
+      </div>
+      {inRegister && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t bg-muted/50 px-5 py-3">
+          <Link
+            to="/transactions"
+            // The register keeps its filter under the same names.
+            search={filterToParams(inRegister.filter) as never}
+            className={buttonVariants({ variant: 'outline' })}
+          >
+            Open in Transactions <ArrowUpRight aria-hidden />
+          </Link>
+          <p className="text-xs text-muted-foreground">
+            {inRegister.isExact
+              ? 'That list shows splits whole, and also has what you left out of reports.'
+              : 'That list cannot be narrowed to exactly these lines, so it can hold many more.'}
+          </p>
+        </div>
+      )}
+    </>
+  );
+}
+
+const payeeOf = ({ payeeName, originalDescription, notes }: LedgerLine) =>
+  payeeName ?? originalDescription ?? notes ?? 'No payee';

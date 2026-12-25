@@ -1,0 +1,148 @@
+import type { ReactNode } from 'react';
+import type { DateRangeSpec } from '@/shared/dates';
+import type { Filter } from '@/shared/filters';
+import { reportBuckets, reportGroupings, reportTypes } from '@/shared/reports';
+import { DateRangePicker } from '@/web/components/date-range-picker';
+import { FilterBar } from '@/web/components/filter-bar';
+import { SegmentedControl } from '@/web/components/segmented-control';
+import { categoriesAbove } from '@/web/lib/category-path';
+import { filterTypes } from '@/web/lib/filter-chips';
+import { useReference } from '@/web/lib/reference';
+import type { FilterChange, OwnParams } from '@/web/lib/url-filter';
+import { type ChartKind, groupingLabels, type readSearch, typeLabels } from './report-search';
+
+/** The report has a control of its own for the dates, and its type stands for the kind. */
+const offeredFilters = filterTypes.filter((type) => type !== 'date' && type !== 'kind');
+
+const bucketLabels = { month: 'Month', quarter: 'Quarter', year: 'Year' } as const;
+const chartLabels: Record<ChartKind, string> = {
+  bars: 'Bars',
+  donut: 'Donut',
+  time: 'Over time',
+};
+const levelLabels = ['Main', 'Sub-categories'];
+
+const optionsOf = <V extends string>(values: readonly V[], labels: Record<V, string>) =>
+  values.map((value) => ({ value, label: labels[value] }));
+
+interface ReportControlsProps {
+  state: ReturnType<typeof readSearch>;
+  /** Changes the filter, some of the page's own search params, or both in one step. */
+  onChange: (change: FilterChange, own?: OwnParams) => void;
+}
+
+/** Everything that decides what a report shows. Controls that would change nothing are left out. */
+export function ReportControls({ state, onChange }: ReportControlsProps) {
+  const { data: reference } = useReference();
+  const { config, filter, charts, chart, isOneMonth } = state;
+  const { type, by, level, bucket, refunds } = config;
+  const set = (own: OwnParams) => onChange((previous) => previous, own);
+
+  const byId = new Map(reference?.categories.map((category) => [category.id, category]));
+  const depth = Math.max(2, ...[...byId.values()].map((c) => categoriesAbove(c, byId).length + 1));
+  const levels = Array.from({ length: Math.min(depth, 9) }, (_, index) => ({
+    value: String(index + 1),
+    label: levelLabels[index] ?? `Level ${index + 1}`,
+  }));
+
+  const { dates, ...others } = filter;
+  const setOthers = (change: FilterChange, own: OwnParams) =>
+    onChange((previous) => {
+      const { dates: kept, ...rest } = previous;
+      const next = typeof change === 'function' ? change(rest) : change;
+      return { ...next, ...(kept && { dates: kept }) };
+    }, own);
+
+  return (
+    <section aria-label="Report settings" className="mb-6 space-y-4">
+      <div className="flex flex-wrap items-end gap-x-6 gap-y-3 *:min-w-0">
+        <Setting label="Report">
+          <SegmentedControl
+            label="Report"
+            options={optionsOf(reportTypes, typeLabels)}
+            value={type}
+            onChange={(type) => set({ type })}
+          />
+        </Setting>
+        <Setting label="Dates">
+          <div className="w-60 max-w-full">
+            <DateRangePicker
+              label="Dates"
+              allowAny={false}
+              value={dates}
+              onChange={(dates: DateRangeSpec | null) =>
+                onChange((previous: Filter) => ({ ...previous, dates: dates ?? undefined }))
+              }
+            />
+          </div>
+        </Setting>
+        {type !== 'net' && (
+          <Setting label="Group by">
+            <SegmentedControl
+              label="Group by"
+              options={optionsOf(reportGroupings, groupingLabels)}
+              value={by}
+              onChange={(by) => set({ by })}
+            />
+          </Setting>
+        )}
+        {type !== 'net' && by === 'category' && (
+          <Setting label="Categories">
+            <SegmentedControl
+              label="Categories"
+              options={levels}
+              value={String(level)}
+              onChange={(level) => set({ level })}
+            />
+          </Setting>
+        )}
+        {type !== 'net' && (
+          <Setting label="Chart">
+            <SegmentedControl
+              label="Chart"
+              options={optionsOf(charts, chartLabels)}
+              value={chart}
+              onChange={(chart) => set({ chart })}
+            />
+          </Setting>
+        )}
+        {(type === 'net' || (chart === 'time' && !isOneMonth)) && (
+          <Setting label="Per">
+            <SegmentedControl
+              label="Per"
+              options={optionsOf(reportBuckets, bucketLabels)}
+              value={bucket}
+              onChange={(bucket) => set({ bucket })}
+            />
+          </Setting>
+        )}
+        {type !== 'income' && (
+          <Setting label="Refunds">
+            <SegmentedControl
+              label="Refunds"
+              options={[
+                { value: 'net', label: 'Taken off' },
+                { value: 'separate', label: 'Shown apart' },
+              ]}
+              value={refunds}
+              onChange={(refunds) => set({ refunds })}
+            />
+          </Setting>
+        )}
+      </div>
+      <FilterBar value={others} onChange={setOthers} types={offeredFilters} />
+    </section>
+  );
+}
+
+/** The controls name themselves for screen readers. */
+function Setting({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="max-w-full space-y-1">
+      <div aria-hidden className="text-xs text-muted-foreground">
+        {label}
+      </div>
+      {children}
+    </div>
+  );
+}

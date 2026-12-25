@@ -1,0 +1,730 @@
+import { describe, expect, it } from 'vitest';
+import type { LedgerLine } from './ledger.ts';
+import {
+  buildReport,
+  type Drill,
+  type Report,
+  type ReportConfig,
+  type ReportGroup,
+  type ReportRecords,
+  registerFilter,
+  reportLines,
+  reportQuery,
+  sumLines,
+} from './reports.ts';
+
+const records: ReportRecords = {
+  accounts: [
+    { id: 'chequing', name: 'Chequing' },
+    { id: 'card', name: 'Card' },
+  ],
+  categories: [
+    { id: 'food', name: 'Food', parentId: null, colour: 'green' },
+    { id: 'groceries', name: 'Groceries', parentId: 'food', colour: 'green' },
+    { id: 'bakery', name: 'Bakery', parentId: 'groceries', colour: 'green' },
+    { id: 'dining', name: 'Dining', parentId: 'food', colour: 'rose' },
+    { id: 'home', name: 'Home', parentId: null, colour: 'blue' },
+    { id: 'pay', name: 'Pay', parentId: null, colour: 'olive' },
+    { id: 'transfers', name: 'Transfers', parentId: null, colour: 'teal' },
+  ],
+  tags: [
+    { id: 'trip', name: 'Trip', colour: 'teal' },
+    { id: 'gift', name: 'Gift', colour: null },
+  ],
+};
+const paths: Record<string, string[]> = {
+  food: ['food'],
+  groceries: ['food', 'groceries'],
+  bakery: ['food', 'groceries', 'bakery'],
+  dining: ['food', 'dining'],
+  home: ['home'],
+  pay: ['pay'],
+  transfers: ['transfers'],
+};
+
+let made = 0;
+/** A line as the ledger gives it. The kind follows from the category, as it does there. */
+function line(category: string | null, amount: number, rest: Partial<LedgerLine> = {}): LedgerLine {
+  made += 1;
+  const id = `line-${String(made).padStart(4, '0')}`;
+  const kind =
+    category === 'pay'
+      ? 'income'
+      : category === 'transfers'
+        ? 'transfer'
+        : category || amount < 0
+          ? 'expense'
+          : 'income';
+  const categoryPath = category ? (paths[category] ?? []) : [];
+  return {
+    id,
+    transactionId: id,
+    parentId: null,
+    accountId: 'chequing',
+    currency: 'CAD',
+    date: '2026-03-10',
+    amount,
+    payeeId: null,
+    payeeName: null,
+    categoryId: category,
+    rootCategoryId: categoryPath[0] ?? null,
+    categoryPath,
+    kind,
+    countsAs: kind === 'transfer' ? (amount < 0 ? 'expense' : 'income') : kind,
+    tagIds: [],
+    notes: null,
+    originalDescription: null,
+    status: 'cleared',
+    reviewed: true,
+    flag: null,
+    recurringOccurrenceId: null,
+    planSection: null,
+    inPlan: true,
+    inReports: true,
+    ...rest,
+  };
+}
+
+const defaults: ReportConfig = {
+  type: 'spending',
+  by: 'category',
+  level: 1,
+  bucket: 'month',
+  refunds: 'net',
+};
+const march = { from: '2026-03-01', to: '2026-03-31' };
+const build = (
+  lines: LedgerLine[],
+  config: Partial<ReportConfig> = {},
+  range: { from?: string | null; to?: string | null } = march,
+) => buildReport(lines, { ...defaults, ...config }, records, range);
+
+const only = (report: Report) => {
+  expect(report.currencies).toHaveLength(1);
+  return report.currencies[0] as Report['currencies'][number];
+};
+/** "Food 1200" for each group, with what is under it in brackets. */
+const outline = (groups: ReportGroup[]): string =>
+  groups
+    .map(({ name, amount, children }) =>
+      children.length > 0 ? `${name} ${amount} (${outline(children)})` : `${name} ${amount}`,
+    )
+    .join(', ');
+
+describe('grouping by category', () => {
+  const lines = [
+    line('groceries', -500),
+    line('bakery', -200),
+    line('dining', -400),
+    line('food', -100),
+    line('home', -3000),
+    line(null, -50),
+  ];
+
+  it('rolls up to the top, and opens down to the lines directly in a category', () => {
+    expect(outline(only(build(lines)).groups)).toBe(
+      'Home 3000, Food 1200 (Groceries 700 (Groceries, no sub-category 500, Bakery 200), Dining 400, Food, no sub-category 100), Uncategorised 50',
+    );
+  });
+
+  it('starts at a deeper level when asked to', () => {
+    expect(outline(only(build(lines, { level: 2 })).groups)).toBe(
+      'Home 3000, Groceries 700 (Groceries, no sub-category 500, Bakery 200), Dining 400, Food, no sub-category 100, Uncategorised 50',
+    );
+    expect(outline(only(build(lines, { level: 9 })).groups)).toBe(
+      'Home 3000, Groceries, no sub-category 500, Dining 400, Bakery 200, Food, no sub-category 100, Uncategorised 50',
+    );
+  });
+
+  it('leaves out a part that would only repeat its category', () => {
+    expect(outline(only(build([line('food', -100)])).groups)).toBe('Food 100');
+  });
+
+  it('follows a category that was moved under another one', () => {
+    const moved = [line('dining', -400, { categoryPath: ['home', 'dining'] }), line('home', -10)];
+    const categories = records.categories.map((category) =>
+      category.id === 'dining' ? { ...category, parentId: 'home' } : category,
+    );
+    const report = buildReport(moved, defaults, { ...records, categories }, march);
+    expect(outline(only(report).groups)).toBe('Home 410 (Dining 400, Home, no sub-category 10)');
+  });
+
+  it('gives a colour only where the category has one of its own', () => {
+    const colours = (level: number) =>
+      only(build(lines, { level })).groups.map(({ name, colour }) => `${name}: ${colour}`);
+    expect(colours(1)).toEqual(['Home: blue', 'Food: green', 'Uncategorised: null']);
+    expect(colours(2)).toContain('Groceries: null');
+    expect(colours(2)).toContain('Dining: rose');
+  });
+
+  it('puts the parts of a split each under their own category', () => {
+    const split = { parentId: 'receipt', transactionId: 'receipt' };
+    const report = build([line('groceries', -800, split), line('home', -200, split)]);
+    expect(outline(only(report).groups)).toBe('Food 800 (Groceries 800), Home 200');
+  });
+});
+
+describe('grouping by payee, tag and account', () => {
+  it('names lines without a payee', () => {
+    const report = build(
+      [line('food', -30, { payeeId: 'p1', payeeName: 'Tin Mitten' }), line('food', -20)],
+      { by: 'payee' },
+    );
+    expect(outline(only(report).groups)).toBe('Tin Mitten 30, No payee 20');
+  });
+
+  it('counts a line once under each of its tags, and once in the total', () => {
+    const { groups, total } = only(
+      build(
+        [
+          line('food', -100, { tagIds: ['trip', 'gift'] }),
+          line('food', -40, { tagIds: ['trip'] }),
+          line('food', -7),
+        ],
+        { by: 'tag' },
+      ),
+    );
+    expect(outline(groups)).toBe('Trip 140, Gift 100, Untagged 7');
+    expect(total).toMatchObject({ amount: 147, count: 3 });
+  });
+
+  it('groups by account', () => {
+    const report = build([line('food', -5), line('food', -9, { accountId: 'card' })], {
+      by: 'account',
+    });
+    expect(outline(only(report).groups)).toBe('Card 9, Chequing 5');
+  });
+});
+
+describe('what counts', () => {
+  const lines = [line('food', -1000), line('food', 300), line('home', 50), line('pay', 5000)];
+
+  it('takes refunds off the group they belong to', () => {
+    const { groups, total } = only(build(lines));
+    expect(outline(groups)).toBe('Food 700, Home -50');
+    expect(groups[0]).toMatchObject({ refunds: 300, count: 2 });
+    expect(total).toMatchObject({ amount: 650, refunds: 350, count: 3 });
+  });
+
+  it('shows refunds apart, and leaves them out of the amounts', () => {
+    const { groups, total } = only(build(lines, { refunds: 'separate' }));
+    expect(outline(groups)).toBe('Food 1000, Home 0');
+    expect(groups[1]).toMatchObject({ refunds: 50, count: 0 });
+    expect(total).toMatchObject({ amount: 1000, refunds: 350, count: 1 });
+  });
+
+  it('nets what was paid back of an income against that income', () => {
+    const report = build([...lines, line('pay', -200)], { type: 'income' });
+    expect(outline(only(report).groups)).toBe('Pay 4800');
+  });
+
+  it('has income, spending and what is left for net income, whichever way refunds are shown', () => {
+    expect(only(build(lines, { type: 'net' })).total).toEqual({
+      amount: 4350,
+      income: 5000,
+      spending: 650,
+      refunds: 350,
+      count: 4,
+    });
+    expect(only(build(lines, { type: 'net', refunds: 'separate' })).total).toEqual({
+      amount: 4350,
+      income: 5000,
+      spending: 1000,
+      refunds: 350,
+      count: 4,
+    });
+  });
+
+  it('counts an included transfer by its direction, and no excluded line', () => {
+    const others = [
+      line('transfers', -70),
+      line('transfers', 90),
+      line('food', -999, { countsAs: null, inReports: false }),
+    ];
+    expect(outline(only(build(others)).groups)).toBe('Transfers 70');
+    expect(outline(only(build(others, { type: 'income' })).groups)).toBe('Transfers 90');
+    expect(only(build(others, { type: 'net' })).total).toMatchObject({ amount: 20, count: 2 });
+  });
+});
+
+describe('currencies', () => {
+  it('are kept apart, the default one first', () => {
+    const { currencies } = build([
+      line('food', -9000, { currency: 'USD' }),
+      line('food', -10),
+      line('home', -30),
+    ]);
+    expect(currencies.map(({ currency, total }) => [currency, total.amount])).toEqual([
+      ['CAD', 40],
+      ['USD', 9000],
+    ]);
+    expect(currencies[1]?.groups[0]).toMatchObject({ amount: 9000, share: 10_000 });
+  });
+
+  it('are left out when they have nothing of this type', () => {
+    const report = build([line('food', -10), line('pay', 500, { currency: 'USD' })]);
+    expect(only(report).currency).toBe('CAD');
+    expect(build([]).currencies).toEqual([]);
+  });
+});
+
+describe('order and shares', () => {
+  it('sorts by amount, then by name whatever the accents and capitals', () => {
+    const payee = (payeeName: string, amount: number) =>
+      line('food', amount, { payeeId: payeeName, payeeName });
+    const lines = [payee('zebra', -5), payee('Étoile', -5), payee('Fern', -5), payee('Oak', -6)];
+    const names = (given: LedgerLine[]) =>
+      only(build(given, { by: 'payee' })).groups.map(({ name }) => name);
+    expect(names(lines)).toEqual(['Oak', 'Étoile', 'Fern', 'zebra']);
+    expect(names(lines.toReversed())).toEqual(['Oak', 'Étoile', 'Fern', 'zebra']);
+  });
+
+  it('gives shares in hundredths of a percent of the total', () => {
+    const lines = [line('food', -1), line('home', -2)];
+    expect(only(build(lines)).groups.map(({ share }) => share)).toEqual([6667, 3333]);
+  });
+
+  it('gives no share of a total that is zero or less', () => {
+    expect(only(build([line('food', 10)])).groups[0]?.share).toBeNull();
+  });
+});
+
+describe('periods', () => {
+  const lines = [
+    line('food', -1, { date: '2026-01-31' }),
+    line('food', -2, { date: '2026-02-01' }),
+    line('home', -4, { date: '2026-04-30' }),
+  ];
+  const range = { from: '2026-01-01', to: '2026-04-30' };
+
+  it('puts each line in its own month, first and last days included', () => {
+    const report = build(lines, {}, range);
+    expect(report.periods).toEqual(['2026-01', '2026-02', '2026-03', '2026-04']);
+    const { groups, periods } = only(report);
+    expect(periods.map(({ amount }) => amount)).toEqual([1, 2, 0, 4]);
+    // A month without lines has no figure in a group, but the total of the month is zero.
+    expect(groups.map(({ name, periods }) => [name, ...periods.map((p) => p?.amount)])).toEqual([
+      ['Home', undefined, undefined, undefined, 4],
+      ['Food', 1, 2, undefined, undefined],
+    ]);
+  });
+
+  it('groups them by quarter and year', () => {
+    const quarters = build(lines, { bucket: 'quarter' }, range);
+    expect(quarters.periods).toEqual(['2026-Q1', '2026-Q2']);
+    expect(only(quarters).periods.map(({ amount }) => amount)).toEqual([3, 4]);
+    expect(build(lines, { bucket: 'year' }, range).periods).toEqual(['2026']);
+  });
+
+  it('covers the lines there are when the range has no beginning or end', () => {
+    expect(build(lines, {}, { from: null, to: '2026-05-10' }).periods.at(0)).toBe('2026-01');
+    expect(build(lines, {}, { from: null, to: '2026-05-10' }).periods.at(-1)).toBe('2026-05');
+    expect(build(lines, {}, {}).periods).toHaveLength(4);
+    expect(build([], {}, {}).periods).toEqual([]);
+  });
+
+  it('does not list thousands of empty months before the first line or after the last', () => {
+    const count = (from: string | null, to: string, given = lines) =>
+      build(given, {}, { from, to }).periods.length;
+    expect(count('0001-01-01', '2026-04-30')).toBe(4);
+    expect(count('2026-01-01', '9999-12-31')).toBe(4);
+    expect(count('0001-01-01', '9999-12-31')).toBe(4);
+    expect(count(null, '9999-11-30')).toBe(4);
+    expect(count('0001-01-01', '9999-12-31', [])).toBe(0);
+    // Twenty years are still shown whole.
+    expect(count('2010-01-01', '2029-12-31')).toBe(240);
+    expect(count('2010-01-01', '2030-01-31')).toBe(4);
+  });
+
+  it('counts only the lines in the range, so that one read can serve several reports', () => {
+    const all = [
+      line('food', -1000, { date: '2026-10-31' }),
+      line('food', -2000, { date: '2026-11-01' }),
+      line('home', -30, { date: '2026-11-30' }),
+      line('food', -400, { date: '2026-12-01' }),
+    ];
+    const november = { from: '2026-11-01', to: '2026-11-30' };
+    const { total, periods, groups } = only(build(all, {}, november));
+    expect([total.amount, total.count]).toEqual([2030, 2]);
+    expect(periods.map(({ amount }) => amount)).toEqual([2030]);
+    expect(outline(groups)).toBe('Food 2000, Home 30');
+    const found = (range?: { from?: string; to?: string }) =>
+      reportLines(all, defaults, records, { currency: 'CAD' }, range).map(({ amount }) => amount);
+    expect(found(november)).toEqual([-2000, -30]);
+    expect(found({ from: '2026-11-30' })).toEqual([-30, -400]);
+    expect(found({ to: '2026-10-31' })).toEqual([-1000]);
+    expect(found()).toHaveLength(4);
+    expect(only(build(all, {}, { from: '2026-12-01' })).total.amount).toBe(400);
+  });
+});
+
+describe('the lines behind a figure', () => {
+  const lines = [
+    line('groceries', -500, { tagIds: ['trip', 'gift'], payeeId: 'p1', payeeName: 'Tin Mitten' }),
+    line('bakery', -200, { date: '2026-02-28', tagIds: ['gift'] }),
+    line('food', -100, { accountId: 'card' }),
+    line('dining', 40, { payeeId: 'p2', payeeName: 'Fern' }),
+    line('home', -900, { currency: 'USD' }),
+    line('pay', 5000, { date: '2026-02-01' }),
+    line('transfers', -70),
+    line(null, -9, { tagIds: ['trip'] }),
+    line('home', -1, { countsAs: null, inReports: false }),
+  ];
+  const range = { from: '2025-11-01', to: '2026-03-31' };
+  /** In five months, three quarters of which one is empty in some groups, and two years. */
+  const spread = [
+    ...lines,
+    line('dining', -30, { date: '2025-12-15', tagIds: ['gift'] }),
+    line('pay', 700, { date: '2025-11-30' }),
+    line('home', -60, { date: '2026-01-05', payeeId: 'p1', payeeName: 'Tin Mitten' }),
+  ];
+
+  const configs = (['spending', 'income', 'net'] as const).flatMap((type) =>
+    (['category', 'payee', 'tag', 'account'] as const).flatMap((by) =>
+      (['net', 'separate'] as const).flatMap((refunds) =>
+        [1, 2].flatMap((level) =>
+          (['month', 'quarter', 'year'] as const).map(
+            (bucket): ReportConfig => ({ type, by, refunds, level, bucket }),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  it.each(configs)(
+    'add up to it: $type by $by at level $level per $bucket, refunds $refunds',
+    (config) => {
+      const lines = spread;
+      const report = buildReport(lines, config, records, range);
+      const check = (figure: ReportGroup['periods'][number], drill: Drill) => {
+        const found = reportLines(lines, config, records, drill);
+        const { amount, count } = figure ?? { amount: 0, count: 0 };
+        expect([sumLines(found, config), found.length], JSON.stringify(drill)).toEqual([
+          amount,
+          count,
+        ]);
+        if (config.type === 'income') return;
+        const refunds = reportLines(lines, config, records, { ...drill, part: 'refunds' });
+        expect(sumLines(refunds, config, 'refunds')).toBe(figure?.refunds ?? 0);
+      };
+      const checkGroup = (group: ReportGroup, currency: Drill['currency']) => {
+        const drill = { currency, group: { keys: [group.key] } };
+        check(group, drill);
+        group.periods.forEach((cell, index) => {
+          check(cell, { ...drill, period: report.periods[index] });
+        });
+        for (const child of group.children) checkGroup(child, currency);
+      };
+      for (const { currency, total, periods, groups } of report.currencies) {
+        check(total, { currency });
+        periods.forEach((figure, index) => {
+          check(figure, { currency, period: report.periods[index] });
+        });
+        for (const group of groups) checkGroup(group, currency);
+
+        // Everything but one group is the rest of the total, except by tag, where a line can be in both.
+        const all = reportLines(lines, config, records, { currency });
+        for (const { key, amount, count } of groups) {
+          const rest = reportLines(lines, config, records, {
+            currency,
+            group: { keys: [key], except: true },
+          });
+          if (config.by === 'tag') {
+            const others = all.filter(({ tagIds }) =>
+              (tagIds.length > 0 ? tagIds : ['none']).some((id) => id !== key),
+            );
+            expect(rest, key).toEqual(others);
+          } else {
+            expect([sumLines(rest, config), rest.length], key).toEqual([
+              total.amount - amount,
+              total.count - count,
+            ]);
+          }
+        }
+      }
+    },
+  );
+
+  it('can be the income or the spending inside net income', () => {
+    const config: ReportConfig = { ...defaults, type: 'net' };
+    const sum = (part: Drill['part']) =>
+      sumLines(reportLines(lines, config, records, { currency: 'CAD', part }), config, part);
+    expect([sum('income'), sum('spending'), sum('refunds')]).toEqual([5000, 839, 40]);
+  });
+
+  it('can be everything but some groups', () => {
+    const amounts = (by: ReportConfig['by'], ...keys: string[]) =>
+      reportLines(lines, { ...defaults, by }, records, {
+        currency: 'CAD',
+        group: { keys, except: true },
+      }).map(({ amount }) => amount);
+    expect(amounts('category', 'food')).toEqual([-70, -9]);
+    // The first line has another tag as well, which counts among the others.
+    expect(amounts('tag', 'trip', 'none')).toEqual([-500, -200]);
+  });
+});
+
+describe('the filter for the same lines in the register', () => {
+  const filterFor = (
+    filter: Parameters<typeof registerFilter>[0]['filter'],
+    drill: Partial<Drill>,
+    by: ReportConfig['by'] = 'category',
+  ) => linkFor(filter, drill, { by }).filter;
+  const linkFor = (
+    filter: Parameters<typeof registerFilter>[0]['filter'],
+    drill: Partial<Drill>,
+    config: Partial<ReportConfig> = {},
+    kinds: LedgerLine['kind'][] = ['expense'],
+  ) =>
+    registerFilter({
+      filter,
+      config: { ...defaults, ...config },
+      drill: { currency: 'CAD', ...drill },
+      kinds,
+      categories: records.categories,
+      accounts: [
+        { id: 'chequing', currency: 'CAD' },
+        { id: 'card', currency: 'CAD' },
+      ],
+    });
+  const last = { kind: 'last-full', count: 2, unit: 'month' } as const;
+
+  it('keeps the filter of the report, its date rule and the kinds that were found', () => {
+    expect(filterFor({ dates: last, text: 'tea' }, {})).toEqual({
+      dates: last,
+      text: 'tea',
+      kinds: ['expense'],
+    });
+  });
+
+  it('adds the group', () => {
+    const group = (...keys: string[]) => ({ group: { keys } });
+    expect(filterFor({}, group('food'))).toMatchObject({ categoryIds: ['food'] });
+    expect(filterFor({}, group('own_food'))).toMatchObject({ categoryIds: ['food'] });
+    expect(filterFor({ categoryIds: ['food'] }, group('none'))).toEqual({
+      uncategorised: true,
+      kinds: ['expense'],
+    });
+    expect(filterFor({}, group('trip'), 'tag')).toMatchObject({ tagIds: ['trip'] });
+    expect(filterFor({}, group('none'), 'tag')).toMatchObject({ untagged: true });
+    expect(filterFor({}, group('p1'), 'payee')).toMatchObject({ payeeIds: ['p1'] });
+    expect(filterFor({}, group('card'), 'account')).toMatchObject({ accountIds: ['card'] });
+    // The register cannot look for a missing payee, so it shows more than the group.
+    expect(filterFor({}, group('none'), 'payee')).toEqual({ kinds: ['expense'] });
+  });
+
+  it('keeps to the accounts in the currency, when there are others', () => {
+    const accounts = [
+      { id: 'chequing', currency: 'CAD' as const },
+      { id: 'card', currency: 'CAD' as const },
+      { id: 'dollars', currency: 'USD' as const },
+    ];
+    const accountsFor = (
+      filter: { accountIds?: string[]; exclude?: ['accounts'] },
+      drill: Drill,
+      by: ReportConfig['by'] = 'category',
+    ) => {
+      const config = { ...defaults, by };
+      const { filter: found } = registerFilter({
+        filter,
+        config,
+        drill,
+        kinds: [],
+        categories: [],
+        accounts,
+      });
+      expect(found.exclude).toBeUndefined();
+      return found.accountIds;
+    };
+    expect(accountsFor({}, { currency: 'CAD' })).toEqual(['chequing', 'card']);
+    expect(accountsFor({}, { currency: 'USD' })).toEqual(['dollars']);
+    expect(accountsFor({ accountIds: ['card', 'dollars'] }, { currency: 'CAD' })).toEqual(['card']);
+    expect(
+      accountsFor({ accountIds: ['card'], exclude: ['accounts'] }, { currency: 'CAD' }),
+    ).toEqual(['chequing']);
+    const rest = { currency: 'CAD', group: { keys: ['card'], except: true } } as const;
+    expect(
+      accountsFor({}, { ...rest, group: { ...rest.group, keys: ['card'] } }, 'account'),
+    ).toEqual(['chequing']);
+  });
+
+  it('narrows a filter by category to the part inside the group', () => {
+    const food = { group: { keys: ['food'] } };
+    expect(filterFor({ categoryIds: ['bakery', 'home'] }, food)).toMatchObject({
+      categoryIds: ['bakery'],
+    });
+    expect(filterFor({ categoryIds: ['food'] }, { group: { keys: ['groceries'] } })).toMatchObject({
+      categoryIds: ['groceries'],
+    });
+  });
+
+  it('keeps a group whole when the filter has it, or one above it, beside one inside it', () => {
+    const idsFor = (categoryIds: string[], ...keys: string[]) =>
+      filterFor({ categoryIds }, { group: { keys } }).categoryIds;
+    expect(idsFor(['food', 'groceries'], 'food')).toEqual(['food']);
+    expect(idsFor(['groceries', 'food'], 'own_food')).toEqual(['food']);
+    expect(idsFor(['food', 'bakery'], 'groceries')).toEqual(['groceries']);
+    expect(idsFor(['food', 'bakery'], 'own_groceries')).toEqual(['groceries']);
+    expect(idsFor(['groceries', 'dining', 'home'], 'food')).toEqual(['groceries', 'dining']);
+    // Each group by itself.
+    expect(idsFor(['bakery', 'home'], 'food', 'home')).toEqual(['bakery', 'home']);
+  });
+
+  it('puts the group in the place of a filter that leaves out others of its sort', () => {
+    const food = { group: { keys: ['food'] } };
+    const left = {
+      categoryIds: ['home'],
+      tagIds: ['gift'],
+      payeeIds: ['p2'],
+      accountIds: ['card'],
+    };
+    const exclude = ['categories', 'tags', 'payees', 'accounts'] as const;
+    const filter = { ...left, exclude: [...exclude] };
+    const kinds = ['expense'];
+    expect(filterFor(filter, food)).toEqual({
+      ...left,
+      categoryIds: ['food'],
+      exclude: ['tags', 'payees', 'accounts'],
+      kinds,
+    });
+    expect(filterFor(filter, { group: { keys: ['none'] } })).toEqual({
+      tagIds: ['gift'],
+      payeeIds: ['p2'],
+      accountIds: ['card'],
+      uncategorised: true,
+      exclude: ['tags', 'payees', 'accounts'],
+      kinds,
+    });
+    expect(filterFor(filter, { group: { keys: ['trip'] } }, 'tag')).toEqual({
+      ...left,
+      tagIds: ['trip'],
+      exclude: ['categories', 'payees', 'accounts'],
+      kinds,
+    });
+    expect(filterFor(filter, { group: { keys: ['p1'] } }, 'payee')).toEqual({
+      ...left,
+      payeeIds: ['p1'],
+      exclude: ['categories', 'tags', 'accounts'],
+      kinds,
+    });
+    expect(filterFor(filter, { group: { keys: ['chequing'] } }, 'account')).toEqual({
+      ...left,
+      accountIds: ['chequing'],
+      exclude: ['categories', 'tags', 'payees'],
+      kinds,
+    });
+  });
+
+  it('adds "everything but some groups" to what the filter leaves out already', () => {
+    const rest = { group: { keys: ['food'], except: true } };
+    expect(filterFor({ tagIds: ['gift'], exclude: ['tags'] }, rest)).toEqual({
+      tagIds: ['gift'],
+      categoryIds: ['food'],
+      exclude: ['tags', 'categories'],
+      kinds: ['expense'],
+    });
+    // Leaving out both cannot be said, so what the filter leaves out stays.
+    const both = { categoryIds: ['home'], exclude: ['categories' as const] };
+    expect(filterFor(both, rest)).toEqual({ ...both, kinds: ['expense'] });
+    expect(filterFor({ uncategorised: true, exclude: ['categories'] }, rest)).toEqual({
+      uncategorised: true,
+      exclude: ['categories'],
+      kinds: ['expense'],
+    });
+  });
+
+  it('says when it finds more than the lines of the figure', () => {
+    const group = (...keys: string[]) => ({ group: { keys } });
+    const rest = (...keys: string[]) => ({ group: { keys, except: true } });
+    const exact = [
+      linkFor({}, {}),
+      linkFor({}, group('food')),
+      linkFor({ categoryIds: ['bakery'] }, group('food')),
+      linkFor({}, group('none')),
+      linkFor({}, group('none'), { by: 'tag' }),
+      linkFor({ tagIds: ['trip', 'gift'] }, group('trip'), { by: 'tag' }),
+      linkFor({}, group('p1'), { by: 'payee' }),
+      linkFor({}, group('card'), { by: 'account' }),
+      linkFor({}, rest('food', 'none')),
+      linkFor({}, { part: 'income' }, { type: 'net' }, ['income']),
+      linkFor({}, {}, { type: 'net', refunds: 'separate' }, ['income', 'expense', 'transfer']),
+    ];
+    expect(exact.map(({ isExact }) => isExact)).toEqual(exact.map(() => true));
+    const wider = [
+      linkFor({}, group('none'), { by: 'payee' }),
+      linkFor({}, group('own_food')),
+      linkFor({}, { part: 'refunds' }),
+      // The register cannot leave out refunds either.
+      linkFor({}, group('food'), { refunds: 'separate' }),
+      linkFor({}, { part: 'spending' }, { type: 'net', refunds: 'separate' }),
+      // It finds transfers whichever way they went.
+      linkFor({}, {}, {}, ['expense', 'transfer']),
+      linkFor({}, rest('trip'), { by: 'tag' }),
+      linkFor({}, rest('own_food')),
+      linkFor({}, rest('none'), { by: 'payee' }),
+      linkFor({ payeeIds: ['p1', 'p2'] }, rest('p1'), { by: 'payee' }),
+      linkFor({ uncategorised: true, exclude: ['categories'] }, rest('food')),
+      // One place in the filter for two conditions on tags.
+      linkFor({ tagIds: ['gift'] }, group('trip'), { by: 'tag' }),
+      linkFor({ tagIds: ['gift'], exclude: ['tags'] }, group('trip'), { by: 'tag' }),
+      linkFor({ categoryIds: ['bakery'], exclude: ['categories'] }, group('food')),
+      // Without lines there are no kinds to look for.
+      linkFor({}, {}, {}, []),
+    ];
+    expect(wider.map(({ isExact }) => isExact)).toEqual(wider.map(() => false));
+  });
+
+  it('turns everything but some groups into an exclusion', () => {
+    const rest = (...keys: string[]) => ({ group: { keys, except: true } });
+    expect(filterFor({}, rest('food', 'none'))).toMatchObject({
+      categoryIds: ['food'],
+      uncategorised: true,
+      exclude: ['categories'],
+    });
+    expect(filterFor({}, rest('p1'), 'payee')).toMatchObject({
+      payeeIds: ['p1'],
+      exclude: ['payees'],
+    });
+    // These cannot be said in the filter of the register, so it shows more.
+    expect(filterFor({}, rest('own_food'))).toEqual({ kinds: ['expense'] });
+    expect(filterFor({}, rest('trip'), 'tag')).toEqual({ kinds: ['expense'] });
+    expect(filterFor({ payeeIds: ['p1', 'p2'] }, rest('p1'), 'payee')).toMatchObject({
+      payeeIds: ['p1', 'p2'],
+    });
+  });
+
+  it('narrows the dates to the period, but not beyond the range', () => {
+    const between = (from: string, to: string) => ({
+      dates: { kind: 'fixed' as const, from, to },
+      kinds: ['expense'],
+    });
+    const fixed = { kind: 'fixed', from: '2026-01-15', to: '2026-03-10' } as const;
+    const on = (period: string, dates: typeof fixed | undefined) =>
+      registerFilter({
+        filter: { dates },
+        config: defaults,
+        drill: { currency: 'CAD', period },
+        kinds: ['expense'],
+        categories: [],
+        accounts: [],
+        range: { from: dates?.from ?? null, to: dates?.to ?? null },
+      }).filter;
+    expect(on('2026-01', fixed)).toEqual(between('2026-01-15', '2026-01-31'));
+    expect(on('2026-03', fixed)).toEqual(between('2026-03-01', '2026-03-10'));
+    expect(on('2026-Q1', undefined)).toEqual(between('2026-01-01', '2026-03-31'));
+  });
+});
+
+describe('reportQuery', () => {
+  it('fills in what is left out, and reads the level as a number', () => {
+    expect(reportQuery.parse({})).toEqual(defaults);
+    expect(reportQuery.parse({ level: '2', by: 'tag' })).toMatchObject({ level: 2, by: 'tag' });
+  });
+
+  it.each([{ type: 'profit' }, { level: '0' }, { level: 'x' }, { bucket: 'week' }])(
+    'refuses %o',
+    (query) => {
+      expect(reportQuery.safeParse(query).success).toBe(false);
+    },
+  );
+});

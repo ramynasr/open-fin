@@ -1,0 +1,42 @@
+import { infiniteQueryOptions, keepPreviousData, useQuery } from '@tanstack/react-query';
+import { today } from '@/shared/dates';
+import { type Filter, filterToParams } from '@/shared/filters';
+import { type Drill, drillToParams, type ReportConfig } from '@/shared/reports';
+import { api, send } from '@/web/lib/api';
+import { featureQuery } from '@/web/lib/invalidation';
+
+const dependsOn = ['transactions', 'accounts', 'categories', 'tags', 'payees'] as const;
+
+const toParams = ({ level, ...config }: Partial<ReportConfig>, filter: Filter) => ({
+  ...filterToParams(filter),
+  ...config,
+  level: level?.toString(),
+});
+
+/** One report. What `config` leaves out has the default of `reportQuery`. */
+export const reportQueryOptions = (config: Partial<ReportConfig>, filter: Filter) => {
+  const query = toParams(config, filter);
+  return featureQuery({
+    // The date rule moves with the day, so a page left open overnight asks again.
+    queryKey: ['reports', 'summary', query, today()],
+    dependsOn,
+    queryFn: () => send(api.reports.$get({ query })),
+  });
+};
+
+/** A report for a page or card. The last one stays while the next is loading. */
+export const useReport = (config: Partial<ReportConfig>, filter: Filter) =>
+  useQuery({ ...reportQueryOptions(config, filter), placeholderData: keepPreviousData });
+
+/** The lines behind one figure of a report, page by page. */
+export const reportLinesOptions = (config: Partial<ReportConfig>, filter: Filter, drill: Drill) => {
+  const query = { ...toParams(config, filter), ...drillToParams(drill) };
+  return infiniteQueryOptions({
+    queryKey: ['reports', 'lines', query, today()],
+    meta: { dependsOn },
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      send(api.reports.lines.$get({ query: { ...query, cursor: pageParam } })),
+    getNextPageParam: ({ nextCursor }) => nextCursor ?? undefined,
+  });
+};

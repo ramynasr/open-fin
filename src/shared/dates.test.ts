@@ -3,6 +3,7 @@ import {
   addDays,
   addMonths,
   addPeriods,
+  countPeriods,
   type DateRangeSpec,
   dateRangePresets,
   dateRangeSpec,
@@ -78,6 +79,32 @@ describe('periods', () => {
     const range = { from: '2025-11-20', to: '2026-02-03' };
     expect(periodsIn(range, 'month')).toEqual(['2025-11', '2025-12', '2026-01', '2026-02']);
     expect(periodsIn(range, 'quarter')).toEqual(['2025-Q4', '2026-Q1']);
+    expect(periodsIn(range, 'year')).toEqual(['2025', '2026']);
+    expect(periodsIn({ from: range.to, to: range.from }, 'month')).toEqual([]);
+  });
+
+  it('lists periods up to the last date there is, and those of the first years', () => {
+    expect(periodsIn({ from: '9999-11-05', to: '9999-12-31' }, 'month')).toEqual([
+      '9999-11',
+      '9999-12',
+    ]);
+    expect(periodsIn({ from: '9999-08-01', to: '9999-12-31' }, 'quarter')).toEqual([
+      '9999-Q3',
+      '9999-Q4',
+    ]);
+    expect(periodsIn({ from: '9998-01-01', to: '9999-12-31' }, 'year')).toEqual(['9998', '9999']);
+    expect(periodsIn({ from: '0001-12-01', to: '0002-01-31' }, 'month')).toEqual([
+      '0001-12',
+      '0002-01',
+    ]);
+  });
+
+  it('counts periods without listing them', () => {
+    const range = { from: '2025-11-20', to: '2026-02-03' };
+    expect(countPeriods(range, 'month')).toBe(4);
+    expect(countPeriods(range, 'quarter')).toBe(2);
+    expect(countPeriods({ from: '0001-01-01', to: '9999-12-31' }, 'month')).toBe(9999 * 12);
+    expect(countPeriods({ from: range.to, to: range.from }, 'month')).toBe(0);
   });
 
   it('counts the days left, including today', () => {

@@ -1,6 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { PlaceholderPage } from '@/web/components/placeholder-page';
+import { reportSearch } from '@/web/features/reports/report-search';
+import { ReportsPage } from '@/web/features/reports/reports-page';
 
 export const Route = createFileRoute('/reports')({
-  component: () => <PlaceholderPage section="/reports" />,
+  validateSearch: reportSearch,
+  component: ReportsPage,
 });

@@ -30,6 +30,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   lists.ts             fixed choices (account types, flags, colours) for server and web
   filters.ts           the filter of a page: its schema, URL format and `toLedgerFilter`
   reference.ts         the lists of accounts, categories, tags and payees behind the pickers
+  reports.ts           report data from ledger lines; see "Reports"
   names.ts             the keys that keep names unique, and accent-free text for searching
   <feature>.ts         request/response schemas and types for one feature
 src/db/
@@ -138,19 +139,24 @@ Requests for any other host name are refused, and so are changes sent by another
 
 ```ts
 const lines = ledgerLines(db, { scope: 'reports', from, to, categoryIds: [food], untagged: true });
-const { groups, totals } = sumByCategory(lines); // also sumByTag, sumByPayee, sumByAccount, sumByPeriod
+const totals = totalsOf(lines); // per currency: income, spending, refunds, net and count
 ```
 
 - `scope` is required: `reports` and `plan` leave out what the owner excluded, `all` does not.
   A tracker uses `reports`.
-- Rows and totals are per currency. `totals` counts each line once, while `groups` repeats a line
-  under each of its tags and under each level of its category.
+- Figures per category, payee, tag, account or period come from `buildReport`, described under
+  Reports. It also has the lines behind each figure, so what a page shows and what it opens agree.
+- `totalsOf` is for a plain total without groups. `sumByCategory`, `sumByTag`, `sumByPayee`,
+  `sumByAccount` and `sumByPeriod` are for sums that are no report: those of the plan, and those of
+  lines read with scope `all`. Their `totals` count each line once, while `groups` repeats a line under
+  each of its tags and under each level of its category.
+- Rows and totals are per currency.
 - `line.countsAs` says which total a line adds to, and is null when it is excluded. `line.kind` is
   only the category's kind, so filter by `countsAs` to list what a spending total is made of.
   With scope `all` it is judged for the reports; call `countsIn(line, 'plan')` for the plan.
 - Totals over lines are pure and live in `src/shared/ledger.ts`, so the web app can use them.
-- Date filters scan the whole table. Read one range and group it in memory with `sumByPeriod`;
-  never send one query per month or per card.
+- Date filters scan the whole table. Read one range and group it in memory with `buildReport`; never
+  send one query per month or per card.
 - `matchingLineIds(db, filter)` gives the lines a filter finds, and `matchingTransactionIds` the
   transactions behind them. Bulk edits take lines for what each part of a split has of its own
   (category, notes, tags, exclusions), and transactions for what it shares (account, date, payee,
@@ -429,6 +435,52 @@ validate('query', ownQuery.and(filterQuery));
 
 `onChange` of `FilterBar` gets a filter or a function that makes one from the filter there is by then,
 like the setter of `useState`. The changed values of `extra` are its second argument.
+
+## Reports
+
+`src/shared/reports.ts` turns ledger lines into report data. It is pure, so any feature can use it, on
+the server or in the web app. Every report, and every card about spending or income, takes its groups
+and periods from here: these figures and the lines behind them always agree.
+
+```ts
+// server: one read of the whole range, grouped in memory
+const lines = ledgerLines(db, toLedgerFilter(filter, 'reports', today()));
+const report = buildReport(lines, config, reference, { from, to });
+reportLines(lines, config, reference, { currency: 'CAD', period: '2026-03', group: { keys: [id] } });
+// web
+const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
+<LinesPanel title="Groceries" config={config} filter={filter} drill={drill} onClose={close} />
+```
+
+- A `ReportConfig` has a `type` (`spending`, `income`, `net`), a grouping `by` (`category`, `payee`, `tag`,
+  `account`), a category `level` (1 is the top), a `bucket` (`month`, `quarter`, `year`) and a policy for
+  `refunds`: `net` takes them off their group, `separate` leaves them out of the amounts and gives them
+  as a figure of their own. For net income only `spending` changes with it: `amount` is what was left,
+  refunds included, either way. Money paid back out of an income always nets against that income.
+- Lines outside the range are left out, so several reports can come from one read of a longer range.
+  Give `reportLines` the same range then, as its last argument.
+- A range of more than 240 periods is shown from its first line to its last.
+- A `Report` has a section per currency, the default one first and none for a currency without lines.
+  Each has a `total`, one figure per period, and `groups` with a figure per period and their
+  sub-categories as `children`. `groups × periods` is a matrix; a null in it is a period without lines.
+- The key of a group is the id of its record, or `none`. `own_<id>` is the lines directly in a category
+  that has others under it.
+- A line with several tags is in several groups, and once in the totals. So tags are no shares of a
+  whole: do not stack them or draw them as a donut. A group below zero, with more money back than
+  spent, has no share either. `canBeDonut(report)` checks both, and `ReportChart` then draws bars.
+- A sub-category has a colour in a report only when it has one of its own. In the colour it takes from
+  the category above, it could not be told apart from its neighbours.
+- A `Drill` names one figure. `reportLines` gives exactly its lines and `sumLines` their amount.
+  `registerFilter` makes the `filter` that shows them in the register. The register always lists
+  excluded rows as well, and splits whole. `isExact` is false when the filter finds still more, because
+  it cannot say what the figure is of, such as "no payee" or refunds only.
+- `GET /api/reports` takes the config and the shared filter as its query and gives a `Report`.
+  `GET /api/reports/lines` takes a drill-down as well (`currency`, `period`, `part`, `group`), with
+  `cursor` and `limit`. Both read the ledger once. Without a `date` they cover every date; the page
+  fills in last month, or the last 12 for net income.
+- `/reports` keeps all of this in its URL under the same names, with `chart` for the drawing.
+  `src/web/features/reports/` has `useReport` and `reportLinesOptions` in `queries.ts`, `LinesPanel` in
+  `lines-panel.tsx`, and `ReportChart`, `GroupTable` and `NetTable`, which draw one currency of a report.
 
 ## Testing and gates
 
