@@ -69,8 +69,8 @@ Settings → Import reads this file as what it is, without questions.
 - Rows that are the same in every column count once, so two exports with some of the same days can be put
   together. When the rows of one transaction differ, the file is refused and the message names them. That
   includes a split whose parts are from two different times.
-- The name of a payee is taken as it is written, whatever other names the payees here go by. So a payee that
-  was merged into another one since the export is added again.
+- The name of a payee is taken as it is written, also when it only looks like another name of a payee here. A
+  payee that was merged or renamed here since does not come back: its transactions get the one there is now.
 
 **Transfers are linked again** when both sides are in the file and both come in with the same import. They
 have the same `Transfer ID`, no third line has it, and they are opposite amounts in one currency on two

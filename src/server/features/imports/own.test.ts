@@ -25,6 +25,7 @@ import {
   testApp,
 } from '../../lib/testing.ts';
 import { updateTransactions } from '../../lib/transactions.ts';
+import { replacePayees, updatePayee } from '../payees/service.ts';
 import { createRule } from '../rules/service.ts';
 import { isOwnExport, parseOwn } from './own.ts';
 import { importCalls, nothing, openIn } from './testing.ts';
@@ -449,25 +450,64 @@ describe('two transactions that are alike', () => {
   });
 });
 
-it('keeps the names of payees, whatever other names the payees here go by', async () => {
-  addTransaction(here.db, {
-    ...{ accountId: ids.dollars, amount: -100, payeeId: addPayee(here.db, 'Mill & Co').id },
+describe('the name of a payee', () => {
+  let there: Server;
+  beforeEach(() => {
+    there = server();
+    addAccount(there.db, { name: 'Dollars', currency: 'USD' });
   });
-  const there = server();
-  addAccount(there.db, { name: 'Dollars', currency: 'USD' });
-  const payeeId = addPayee(there.db, 'Mills').id;
-  for (const [pattern, match] of [
-    ['mill &', 'contains'],
-    ['mill & co', 'exact'],
-  ] as const) {
-    there.db.insert(payeeAliases).values({ payeeId, pattern, match }).run();
-  }
-  const { id } = await send(there, await download(here, `?account=${ids.dollars}`));
-  const rows = await there.calls.rowsOf(id);
-  expect(rows.map(({ payeeName }) => payeeName)).toContain('Mill & Co');
-  await there.calls.commit(id);
-  const names = there.db.select().from(payees).all();
-  expect(names.map(({ name }) => name).sort()).toEqual(['Mill & Co', 'Mills']);
+  /** Brings in one transaction of this payee, and gives the name in the preview and those saved. */
+  const bringIn = async (name: string) => {
+    const account = addAccount(here.db, { name: 'Dollars', currency: 'USD' }).id;
+    const payeeId = addPayee(here.db, name).id;
+    addTransaction(here.db, { accountId: account, amount: -100, payeeId });
+    const { id } = await send(there, await download(here, `?account=${account}`));
+    const [row] = await there.calls.rowsOf(id);
+    await there.calls.commit(id);
+    const saved = there.db.select().from(transactions).all();
+    const all = there.db.select().from(payees).all();
+    return {
+      shown: row?.payeeName,
+      saved: saved.map(({ payeeId }) => all.find(({ id }) => id === payeeId)?.name),
+      all: all.map(({ name }) => name).sort(),
+    };
+  };
+
+  it('stays as it is written, though it looks like another name of a payee here', async () => {
+    const payeeId = addPayee(there.db, 'Mills').id;
+    for (const [pattern, match] of [
+      ['mill & co', 'contains'],
+      ['mill &', 'starts_with'],
+    ] as const) {
+      there.db.insert(payeeAliases).values({ payeeId, pattern, match }).run();
+    }
+    expect(await bringIn('Mill & Co')).toEqual({
+      ...{ shown: 'Mill & Co', saved: ['Mill & Co'], all: ['Mill & Co', 'Mills'] },
+    });
+  });
+
+  it('is the new one when the payee was merged into another since', async () => {
+    const old = addPayee(there.db, 'Old Name').id;
+    replacePayees(there.db, [old], addPayee(there.db, 'New Name').id);
+    expect(await bringIn('Old name')).toEqual({
+      ...{ shown: 'New Name', saved: ['New Name'], all: ['New Name'] },
+    });
+  });
+
+  it('is the new one when the payee was renamed since', async () => {
+    updatePayee(there.db, addPayee(there.db, 'Old Name').id, { name: 'New Name' });
+    expect(await bringIn('Old Name')).toEqual({
+      ...{ shown: 'New Name', saved: ['New Name'], all: ['New Name'] },
+    });
+  });
+
+  it('is that of the payee who has it now, before one who had it once', async () => {
+    updatePayee(there.db, addPayee(there.db, 'Old Name').id, { name: 'New Name' });
+    addPayee(there.db, 'Old Name');
+    expect(await bringIn('Old Name')).toEqual({
+      ...{ shown: 'Old Name', saved: ['Old Name'], all: ['New Name', 'Old Name'] },
+    });
+  });
 });
 
 describe('the file', () => {
