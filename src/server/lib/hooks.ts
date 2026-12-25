@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { Db } from '../../db/client.ts';
 import { settings } from '../../db/schema/index.ts';
 import { today } from '../../shared/dates.ts';
-import type { ManualField } from '../../shared/lists.ts';
+import type { ExclusionField, ManualField } from '../../shared/lists.ts';
 
 /** A row on its way in from a file or a bank. `import.normalise` listeners change it in place. */
 export interface DraftTransaction {
@@ -26,6 +26,8 @@ export interface DraftTransaction {
   checkNumber?: string | null;
   /** The rules that decided something about the row. Pass them on in `transactions.changed`. */
   ruleIds?: string[];
+  /** The exclusions that a rule names itself, apart from what a category brings. */
+  ruleExclusions?: Partial<Record<ExclusionField, boolean>>;
   /** What the owner chose in the preview. Rules leave it alone, and it is saved as set by hand. */
   manualFields?: ManualField[];
 }
@@ -46,7 +48,10 @@ export interface HookEvents {
     source: 'manual' | 'import' | 'sync' | 'rule' | 'recurring';
     /** The owner has just entered them. Rules for entries by hand run now, and never on an edit. */
     isNew?: boolean;
-    /** The `ruleIds` of all drafts that were saved, one after another, to count them. */
+    /**
+     * The rules to count, one after another with repeats: `ruleIds` of each draft that became a new
+     * row, and what `fillFromDraft` returned for each that matched one.
+     */
     ruleIds?: string[];
   };
   /** Once a day. `date` is today. */

@@ -267,16 +267,19 @@ when the server starts and then once a day. One that fails, is cut short or take
 runs again within the hour, so it must be safe to repeat.
 
 **Rules.** A rule says what to look for and what to change. `src/shared/rules.ts` has their form and
-the engine, `runRules`: given rules and one row it says what changes, and which rule decided on each
-field. It is pure and never throws. Imports, new entries by hand, previews and runs over what is there
-already (`src/server/features/rules/run.ts`) all use it, so a run does exactly what its preview showed.
+the engine, which is pure and never throws: `prepareRules` makes stored rules ready, each then has
+`matches` for one row, and `decide` takes the rules that match and says what changes, and which rule
+decided on each field. Imports, new entries by hand, previews and runs over what is there already all go
+through `findRules` and `decide` in `src/server/features/rules/run.ts`, so a run does exactly what its
+preview showed. `runRules` does the same for a single row, without the pauses and limits below.
 
 - From the top down, the first rule to name a field decides on it, and tags add up. A rule with
   `stopProcessing` that matches ends the run for that row. Every rule sees the row as it was before
   any of them, so a rule never matches the payee that another one has just given. For the same reason
   a second run can find more to do: a rule that looks for that payee only matches from then on.
 - Asked for one rule only, a run writes what that rule decides. The rules above it still go first.
-- Text is compared without case, accents and repeated spaces (`matchText`). The words of a group must
+- Text is compared without case, accents and repeated spaces (`matchText`), and only its first 1,000
+  characters. The samples of a preview show no more of it either. The words of a group must
   all be there in their order, and any one group will do. "Bank text" is `original_description`. An
   entry by hand has none, so the payee stands in for it. An entry by hand is a transaction with
   neither a bank text nor an import.
@@ -299,7 +302,8 @@ already (`src/server/features/rules/run.ts`) all use it, so a run does exactly w
   token and the same `ruleId` and `overwriteManual`. It answers 409 `preview_outdated` when it would
   make other changes, or replace other values than the preview showed. A token of a draft also works
   for the rule it is saved as. There is no undo: the owner agrees to the counts first.
-- `match_count` counts the transactions a rule decided something about, in real runs only.
+- `match_count` counts the transactions a rule decided something about, in real runs only, never in a
+  preview. The demo data makes these counts up, like everything else in it.
 
 In the browser, `src/web/features/rules/` has the page, the form and the preview. `useRuleFrom` opens
 the form for a rule like a transaction, and `offerRule(client, saved)` offers one after the owner has
@@ -310,15 +314,18 @@ and its button states the count; there is no undo.
 
 - What a rule costs is counted in steps (`Work`), not in time, so it does not depend on how busy the
   machine is. After every slice of about 20 ms other requests get their turn.
-- One rule may take about a second and all of them together a few. Beyond that a preview or a run answers
-  422 `rule_too_slow` and names the rule in `details.ruleId`. An import leaves that rule out for all
-  of its rows, not only for those that were left, and goes on.
+- One rule may take a second or two and all of them together some ten. Beyond that a preview or a run
+  answers 422 `rule_too_slow` and names the rule in `details.ruleId`. An import leaves that rule out for
+  all of its rows, not only for those that were left, and goes on.
+- A preview stops when whoever asked for it has left. Give `previewRules` the signal of the request.
 - A rule is refused when it is saved with patterns that are too large, by themselves or together. There
-  is room for 300 rules, and the lists in a rule have limits too.
+  is room for 300 rules, and the lists in a rule have limits too. It adds at most 10 tags, because each
+  of them makes the write below longer.
 - A run works out its changes while others may write, and saves them in one database transaction, only
   if nothing was written in between. Otherwise it starts over. That one write cannot be cut into
   slices, so it is made of few statements, however many rules and rows there are. It is the longest
-  that others wait: under a second for 30,000 rows, and more when each of them gets many tags.
+  that others wait: under a second for 30,000 rows, and one to three when each of them gets 10 tags.
+  Tags of several rules add up, and so does that time.
 
 **Rules on an import or a sync.** *Before saving*, emit `import.normalise` with `{ db, drafts, slowRuleIds: [] }`. That runs the rules,
 in the phase `rules`, over the drafts as earlier phases left them.
@@ -334,7 +341,10 @@ in the phase `rules`, over the drafts as earlier phases left them.
 - Nothing is saved or counted, so a preview can be made as often as needed, each time from fresh
   drafts. A rule that changes in the meantime only counts once the preview is made again.
 - `slowRuleIds` has the rules that were left out because they took too long. Show the owner their
-  names in the preview.
+  names: in the preview, in the result of the import once it is saved, and for a sync, which has no
+  preview, with its result.
+- `ruleExclusions` has the exclusions that rules name themselves, apart from what a category brings. It
+  is for `fillFromDraft` below. Leave it as it is.
 - A listener that fails makes the emit fail. Let it: the preview is not made, nothing is saved, and
   the owner sees the error and can try again. Never go on without the rules, because rows without
   their categories look just like rows that no rule is for. A sync does the same and leaves its cursor
@@ -356,6 +366,7 @@ draft as `values` except:
 | `payeeName` | `payeeId`: from `payeeIdFor(db, name)`, or null without a name |
 | `externalId` | `externalIds: [{ source, externalId }]` |
 | `ruleIds` | nothing; keep them for `transactions.changed` |
+| `ruleExclusions` | nothing; a new row takes the exclusions of the draft |
 | nothing | `importBatchId`: the batch. A sync has one for each run |
 
 A row with neither a batch nor a bank text counts as entered by hand. Most rules then skip it.
@@ -364,16 +375,25 @@ A row with neither a batch nor a bank text counts as entered by hand. Most rules
 or one the owner entered, never replaces what that has. In the database transaction of the import, in
 this order:
 
-1. `const ruleIds = fillFromRules(db, id, draft)` from `src/server/lib/drafts.ts`. It writes as `rule`:
-   the category, if there is none and it came from a rule, so `category_source` becomes `rule`; the
-   tags, added to those there are (`addTagIds`; `tagIds` would replace them) unless the owner has
-   changed the tags; `reviewed`; and the exclusions, which win over those the category brings. It
-   leaves alone what is set by hand.
-2. `updateTransactions(db, [id], …, 'import')` with the bank's own facts, and with a payee, category and
-   note where there is none.
-3. If the owner chose something for this row in the preview, `updateTransactions(db, [id], …, 'manual')`.
+1. What the owner chose for it in the preview, if anything, as `manual`:
+   `updateEach(db, [{ id, changes, exclusions, manualFields: draft.manualFields }], 'manual')`, with only
+   the chosen fields in `changes` and `exclusions`. `manualFields` marks them as set by hand also when
+   the transaction has that value already, so no rule changes them later.
+   A split has its categories on its parts and answers 422 `split_category`, so leave the category out
+   for one, and do not offer it in the preview.
+2. `const ruleIds = fillFromDraft(db, id, draft)` from `src/server/lib/drafts.ts`, also without any
+   rules. It writes the category if there is none, as `import` or as `rule`, whichever it came from; the
+   tags, added to those there are; `reviewed`; and the exclusions. Those that the draft has because of
+   its category only come along with that category, and one that a rule names always does. It leaves
+   alone what is set by hand, on the transaction or in the draft, and everything on a split or a part.
+   So an empty transaction ends up just like a new row from the same draft.
+3. `updateTransactions(db, [id], …, 'import')` with the bank's own facts, and with a payee and a note
+   where there is none.
+4. The bank's id: insert `{ source, externalId, accountId, transactionId: id }` into
+   `transaction_external_ids`, so that the next sync knows the row. `createTransaction` does this for a
+   new row, and nothing else does it for a matched one.
 
-The row counts as a match for the rules that step 1 returns, which are none when nothing changed. To
+The row counts as a match for the rules that step 2 returns, which are none when nothing changed. To
 undo it later, keep the columns and the tags as they were before step 1. A draft that is a duplicate
 changes nothing and counts for nothing.
 
@@ -381,8 +401,9 @@ So rules do run again when a pending row clears, on the text the bank posts, but
 chose the first time stays.
 
 *After saving*, outside the database transaction, emit `transactions.changed` once for the batch, with
-`source: 'import'` or `'sync'`, never with `isNew`, and with `ruleIds`: those of every new row and every
-match, one after another with repeats, which is how they are counted. Rules do not run on this event,
+`source: 'import'` or `'sync'`, never with `isNew`, and with `ruleIds`: those on the draft of every new
+row and those that `fillFromDraft` returned for every match, one after another with repeats, which is
+how they are counted. Rules do not run on this event,
 except for what the owner has just entered (`isNew`), and then only those with `applyToManual`. An edit
 never runs them: it would bring back a tag that the owner has just taken off.
 
@@ -781,6 +802,15 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
 - Unit, API and e2e tests all run in the time zone `America/Toronto` (`vite.config.ts` and
   `playwright.config.ts`), so that a date that shifts by a time zone fails on every machine. In UTC,
   as in CI, it would not show.
+- Tests pass on any date. The seeded records end today, so what a month has, how many there are and
+  how many are pending all change from day to day. Compare with what the database has, or with records
+  the test adds, and find a row by a filter instead of its place in the whole register. To run a suite
+  on another date, with the clock of Node and the browser moved to noon of that day:
+  `OPENFIN_TEST_DATE=2028-02-29 pnpm test`, or `pnpm e2e`. Try the first and last day of a month and
+  year, and 29 February.
+- A test in `src/web` waits up to 15 s for what it looks for (`src/web/test-setup.ts`) and any Vitest
+  test may take 30 s, as a machine that runs several checkouts can be very slow. Do not set shorter
+  times in a test, except to show that something does not appear.
 - Test data is synthetic. Real financial data never enters the repository.
 
 ## Schema changes
