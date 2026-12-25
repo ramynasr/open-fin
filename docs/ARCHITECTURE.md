@@ -1223,8 +1223,9 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
 - **Detection** is `detectSeries(db, today)`, worked out anew for each `GET /api/recurring/detected` and
   stored nowhere. It looks at the last 37 months of transactions without a link, by payee, account and
   direction. The rules are in `patterns.ts`, which is pure; they prefer missing something over nonsense.
-  Nothing is proposed that a series is about, ended ones too, or that was dismissed, for amounts as far off
-  as `auto` matching allows. `recurring_dismissals` keeps `payeeId:accountId:in|out:amount`, or `any` for
+  Nothing is proposed that a series is about, ended ones too, or that was dismissed: one payment as near to
+  that amount as `auto` matching allows is enough, so a new price brings nothing back. The side of a
+  linked transfer that arrives is left out, whatever its category. `recurring_dismissals` keeps `payeeId:accountId:in|out:amount`, or `any` for
   an amount that varies. `reassignPayee` moves those along.
 - Totals per month and year count occurrences by due date, with the real amount once paid.
   `totalRanges` says which: this month, and the 12 full months after it.

@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, isNotNull, isNull, lte, ne } from 'drizzle-orm';
+import { and, asc, eq, gte, isNotNull, isNull, lte, ne, notInArray } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
@@ -7,6 +7,7 @@ import {
   payees,
   recurringSeries as series,
   transactions,
+  transfers,
 } from '../../../db/schema/index.ts';
 import { addMonths } from '../../../shared/dates.ts';
 import { nextOccurrences } from '../../../shared/recurrence.ts';
@@ -54,6 +55,8 @@ const readUnlinked = (db: Db, today: string) =>
         isNull(transactions.deletedAt),
         isNull(accounts.closedAt),
         ne(accounts.kind, 'loan'),
+        // The side that arrives, also when the owner gave it another category.
+        notInArray(transactions.id, db.select({ id: transfers.inTransactionId }).from(transfers)),
       ),
     )
     .orderBy(asc(transactions.date), asc(transactions.id))
@@ -74,7 +77,8 @@ const { compare } = new Intl.Collator('en-CA', { numeric: true });
 
 /**
  * What seems to repeat, less what a series is about, also one that has ended, and what was dismissed.
- * Either covers amounts as far off as matching allows, so a slightly higher price brings nothing back.
+ * Either covers amounts as far off as matching allows. One payment that is covered is enough: a price
+ * that has gone up a lot since, or varies by now, brings nothing back.
  */
 export function detectSeries(db: Db, today: string): DetectedSeries[] {
   const covered = Map.groupBy(readCovered(db), ({ origin }) => origin);
@@ -84,8 +88,12 @@ export function detectSeries(db: Db, today: string): DetectedSeries[] {
       const known = covered.get(origin) ?? [];
       return findPatterns(payments, today)
         .filter(
-          ({ amount }) =>
-            !known.some((each) => each.amount === null || amountFits('auto', each.amount, amount)),
+          (pattern) =>
+            !known.some(
+              ({ amount }) =>
+                amount === null ||
+                pattern.payments.some((each) => amountFits('auto', amount, each.amount)),
+            ),
         )
         .flatMap((pattern) => describe(pattern, payments, today) ?? []);
     })

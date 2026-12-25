@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../../db/client.ts';
+import { transfers } from '../../../db/schema/index.ts';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import { seedRecurring } from '../../../db/seed/recurring.ts';
@@ -90,6 +91,23 @@ it('stays dismissed when the price changes a little, and comes back when that is
   expect(await list()).toMatchObject([{ amount: -1299, count: 6 }]);
 });
 
+it.each([
+  ['goes up a lot', [-1499, -1499, -1499, -1499, -1499, -1499, -1499, -1499]],
+  ['varies by now', [-1300, -1700, -2200, -1500, -2600, -1900, -2900, -2100]],
+])('stays dismissed when the price %s', async (_, later) => {
+  addMonthly(5, -1199);
+  const [found] = await list();
+  await call('POST', '/detected/dismiss', { key: found?.key });
+  later.forEach((amount, index) => {
+    addTransaction(db, { accountId, payeeId, amount, date: `2027-0${index + 1}-04` });
+  });
+  vi.setSystemTime(new Date('2027-08-05T12:00:00'));
+  expect(await list()).toEqual([]);
+  // It would be found if it was not for that.
+  await call('POST', '/detected/restore', { key: found?.key });
+  expect(await list()).toHaveLength(1);
+});
+
 it('proposes another bill of the same payee beside the one that was dismissed', async () => {
   addMonthly(5, -1199);
   const [found] = await list();
@@ -105,15 +123,34 @@ it('refuses a key that is none', async () => {
 });
 
 it('leaves out what is deleted, a loan, a closed account and money from another account', async () => {
-  const transfers = addCategory(db, 'Transfer', { kind: 'transfer' }).id;
+  const moves = addCategory(db, 'Transfer', { kind: 'transfer' }).id;
   addMonthly(5, -1000, { deletedAt: '2026-12-05T00:00:00Z' });
   addMonthly(5, -1100, { accountId: addAccount(db, { name: 'Loan', type: 'loan' }).id });
   const closedAt = '2026-12-05T00:00:00Z';
   addMonthly(5, -1200, { accountId: addAccount(db, { name: 'Old', closedAt }).id });
-  addMonthly(5, 1300, { categoryId: transfers });
+  addMonthly(5, 1300, { categoryId: moves });
   expect(await list()).toEqual([]);
-  addMonthly(5, -1300, { categoryId: transfers });
+  addMonthly(5, -1300, { categoryId: moves });
   expect(await list()).toMatchObject([{ kind: 'transfer', amount: -1300 }]);
+});
+
+it('leaves out the side of a transfer that arrives, whatever its category', async () => {
+  const categoryId = addCategory(db, 'Side work', { kind: 'income' }).id;
+  const savings = addAccount(db, { name: 'Savings' }).id;
+  for (const month of ['08', '09', '10', '11', '12']) {
+    const values = { payeeId, date: `2026-${month}-04` };
+    const from = addTransaction(db, {
+      ...values,
+      accountId: savings,
+      amount: -5000,
+      payeeId: null,
+    });
+    const into = addTransaction(db, { ...values, accountId, amount: 5000, categoryId });
+    db.insert(transfers).values({ outTransactionId: from.id, inTransactionId: into.id }).run();
+  }
+  expect(await list()).toEqual([]);
+  db.delete(transfers).run();
+  expect(await list()).toMatchObject([{ kind: 'income', amount: 5000 }]);
 });
 
 describe('in the demo data', () => {
