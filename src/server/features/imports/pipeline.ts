@@ -7,8 +7,10 @@ import {
   categories,
   tags,
 } from '../../../db/schema/index.ts';
+import { kindOf } from '../../../shared/accounts.ts';
 import { addDays, type DateRange, today } from '../../../shared/dates.ts';
 import type {
+  FileAccount,
   ImportAction,
   ImportBalance,
   ImportCategory,
@@ -25,8 +27,10 @@ import type {
 import { currencies } from '../../../shared/money.ts';
 import { nameKey } from '../../../shared/names.ts';
 import { type DraftTransaction, emit } from '../../lib/hooks.ts';
+import { inIds } from '../../lib/in-ids.ts';
 import type { AccountKinds, Answer } from './answers.ts';
 import { compareRows, contentKey, type Incoming, type Verdict } from './dedupe.ts';
+import type { Examined } from './examine.ts';
 import { loadKnown } from './known.ts';
 import { categoryFinder, cleanPayee, payeeFinder, splitPath } from './names.ts';
 import type { ParsedSource } from './parsed.ts';
@@ -85,9 +89,12 @@ export interface PreviewState {
   signature: string | null;
   /** Those that are open. */
   questions: ImportQuestion[];
-  /** Those that the owner answered, for this file or for an earlier one. */
+  /** Those that the owner answered for this file. */
   answers: Answer[];
-  isOpposed: boolean;
+  /** What the profile says is settled, from earlier files. */
+  known: Answer[];
+  proven: Examined['proven'];
+  signs: Examined['signs'];
   columns: ImportColumn[];
   /** The accounts as they were when the file was read. */
   accounts: AccountKinds;
@@ -254,13 +261,28 @@ function findRoutes(
     const fits = (account: (typeof known)[number]) => !currency || account.currency === currency;
     const choice = chosen.find((other) => other.key === key && other.currency === currency);
     if (choice?.accountId === null) return { ...route, accountId: null };
+    if (choice?.accountId) {
+      // The account can be gone by now, or have another currency. Then someone has to choose again.
+      const isThere = known.some((account) => fits(account) && account.id === choice.accountId);
+      return isThere ? { ...route, accountId: choice.accountId } : route;
+    }
     const account =
-      known.find((account) => account.id === choice?.accountId) ??
       known.find((account) => fits(account) && key && account.importKeys.includes(routeKey(key))) ??
       known.find((account) => fits(account) && isOne && account.id === startAccountId);
     return account ? { ...route, accountId: account.id } : route;
   });
 }
+
+/**
+ * The route of an account in the file. Rows whose currency cannot be read go with the first one that
+ * has the key.
+ */
+export const routeOf = (
+  routes: ImportRoute[],
+  { accountKey, currency }: FileAccount,
+): ImportRoute | undefined =>
+  routes.find((route) => route.key === accountKey && route.currency === currency) ??
+  (currency === null ? routes.find((route) => route.key === accountKey) : undefined);
 
 export interface ReviewedRow {
   row: DraftRow;
@@ -319,8 +341,9 @@ export function review(db: Db, state: PreviewState): ReviewedRow[] {
 }
 
 /**
- * Stands for all that saving these rows would do. The owner agrees to one plan, and any other needs
- * to be seen first: counts alone would not tell when a row takes over another transaction.
+ * Stands for how the file is read and for all that saving these rows would do. The owner agrees to
+ * one plan, and any other needs to be seen first: counts alone would not tell when a row takes over
+ * another transaction, or when a card has become a bank account.
  */
 export function planOf(db: Db, state: PreviewState, rows: ReviewedRow[]): string {
   const hash = createHash('sha256');
@@ -330,6 +353,10 @@ export function planOf(db: Db, state: PreviewState, rows: ReviewedRow[]): string
     write([row.line, action, id]);
     if (action !== 'skip') write([amount, row.draft, row.newCategory, row.tags]);
   }
+  const ids = state.routes.flatMap(({ accountId }) => accountId ?? []);
+  const used = db.select().from(accounts).where(inIds(accounts.id, ids)).orderBy(accounts.id).all();
+  write([state.mapping, state.routes, state.questions]);
+  write(used.map(({ id, type, currency }) => [id, kindOf(type), currency]));
   write(readBalances(db, state));
   return hash.digest('hex');
 }

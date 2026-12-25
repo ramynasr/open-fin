@@ -2,11 +2,14 @@ import { readFileSync } from 'node:fs';
 import { expect } from 'vitest';
 import type {
   CsvMapping,
+  ImportAction,
   ImportBatch,
   ImportBlocker,
   ImportCounts,
   ImportPreview,
   ImportRow,
+  UndoneImport,
+  UndoPlan,
 } from '../../../shared/imports.ts';
 import type { testApp } from '../../lib/testing.ts';
 
@@ -48,8 +51,8 @@ export const nothing: ImportCounts = {
 };
 
 const questionsOf = (blockers: ImportBlocker[]) =>
-  blockers.flatMap(({ about, reason }) =>
-    about === 'account' || about === 'rows' ? [] : [{ about, reason }],
+  blockers.flatMap(({ about, reason, account }) =>
+    about === 'account' || reason === 'missing' ? [] : [{ about, reason, account }],
   );
 
 /** What is still open, as `<about> <reason>`. */
@@ -96,12 +99,29 @@ export function importCalls(
   /** Saves what the preview says now. */
   const commit = async (id: string, options = {}) =>
     call<ImportBatch>('POST', `/${id}/commit`, { expect: await planOf(id), ...options });
-  const undo = (id: string, options = {}) => call<ImportBatch>('POST', `/${id}/undo`, options);
-  const setUp = (id: string, setup: object) => call<ImportPreview>('PUT', `/${id}/setup`, setup);
-  /** Changes how the file is read, if at all, and agrees to all that is asked about that. */
+  /** Undoes an import, and does with edited transactions what it says, as they are now. */
+  const undo = async (id: string, edited?: 'keep' | 'remove') => {
+    const { editedPlan } = await call<UndoPlan>('GET', `/${id}/undo`);
+    const choice = edited ? { edited, expect: editedPlan } : {};
+    return call<UndoneImport>('POST', `/${id}/undo`, choice);
+  };
+  /** The change that somebody makes who sees the preview as it is now. */
+  const seen = async (id: string, change: object) => ({ expect: await planOf(id), ...change });
+  const setUp = async (id: string, setup: object) =>
+    call<ImportPreview>('PUT', `/${id}/setup`, await seen(id, setup));
+  const decide = async (id: string, action: ImportAction, rows: object) =>
+    call<ImportPreview>('PATCH', `/${id}/rows`, await seen(id, { action, rows }));
+  /**
+   * Changes how the file is read, if at all, and agrees to all that is asked about that. The signs
+   * are looked at once more when the rest is settled.
+   */
   const confirm = async (id: string, setup = {}) => {
-    const { blockers } = await setUp(id, setup);
-    return setUp(id, { answers: questionsOf(blockers) });
+    let preview = await setUp(id, setup);
+    for (let round = 0; round < 2; round++) {
+      const answers = questionsOf(preview.blockers);
+      if (answers.length > 0) preview = await setUp(id, { answers });
+    }
+    return preview;
   };
   const importFile = async (file: string, account?: string | null) => {
     const { id, blockers } = await upload(file, account);
@@ -110,7 +130,10 @@ export function importCalls(
   };
   const refused = (method: string, path: string, json = {}, status = 422) =>
     call<Refusal>(method, path, json, status).then(({ error }) => error);
-  return { call, send, upload, rowsOf, planOf, setUp, commit, undo, confirm, importFile, refused };
+  return {
+    ...{ call, send, upload, rowsOf, planOf, seen, setUp, decide, commit, undo, confirm },
+    ...{ importFile, refused },
+  };
 }
 
 /** An OFX statement: rows of id, day, amount and name, and the balance on 31 March 2026. */
@@ -125,4 +148,16 @@ export function statement(
   );
   const known = balance ? `<LEDGERBAL><BALAMT>${balance}<DTASOF>20260331</LEDGERBAL>` : '';
   return `<OFX><STMTRS><CURDEF>CAD<BANKACCTFROM><ACCTID>${account}</BANKACCTFROM><BANKTRANLIST><DTSTART>20260301<DTEND>20260331${list.join('')}</BANKTRANLIST>${known}</STMTRS></OFX>`;
+}
+
+/**
+ * Runs something and expects it to take less than so many milliseconds of work. Counts the time of
+ * this thread only, so that a busy machine does not fail the test.
+ */
+export function withinTime<T>(limit: number, run: () => T): T {
+  const start = process.threadCpuUsage();
+  const result = run();
+  const { user, system } = process.threadCpuUsage(start);
+  expect((user + system) / 1000).toBeLessThan(limit);
+  return result;
 }

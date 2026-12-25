@@ -3,6 +3,7 @@ import type { Db } from '../../../db/client.ts';
 import { payeeAliases } from '../../../db/schema/index.ts';
 import { addCategory, addPayee, createTestDb } from '../../lib/testing.ts';
 import { categoryFinder, cleanPayee, payeeFinder } from './names.ts';
+import { withinTime } from './testing.ts';
 
 let db: Db;
 beforeEach(() => {
@@ -32,9 +33,9 @@ it('cleans a crafted name quickly', () => {
   // Marks and then digits, with an end that does not fit: a pattern would try every split.
   const crafted = `A${'#'.repeat(70)}${'1'.repeat(120)}!`;
   expect(cleanPayee(crafted)).toBe(crafted);
-  const start = performance.now();
-  for (let i = 0; i < 10_000; i++) cleanPayee(crafted);
-  expect(performance.now() - start).toBeLessThan(2000);
+  withinTime(2000, () => {
+    for (let i = 0; i < 10_000; i++) cleanPayee(crafted);
+  });
 });
 
 it('finds a payee by its name and by its other spellings', () => {

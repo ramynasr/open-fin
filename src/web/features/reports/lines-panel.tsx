@@ -4,13 +4,17 @@ import {
   useInfiniteQuery,
 } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ArrowUpRight } from 'lucide-react';
+import { cn } from 'cn';
+import { ArrowUpRight, EyeOff } from 'lucide-react';
 import { useMemo, useRef } from 'react';
+import { countPeriods, periodRange } from '@/shared/dates';
 import { type Filter, filterToParams } from '@/shared/filters';
 import type { LedgerLine } from '@/shared/ledger';
 import type { Currency } from '@/shared/money';
+import { perPeriod } from '@/shared/report-table';
 import {
   type Drill,
+  periodEnds,
   type ReportConfig,
   type ReportLinesPage,
   registerFilter,
@@ -23,7 +27,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/web/compone
 import { describeRange, formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { reportLinesOptions } from './queries';
-import { periodLabel } from './report-search';
+import { spanLabel } from './report-search';
 
 interface LinesPanelProps {
   /** What the figure is of, for example the name of a category. */
@@ -42,7 +46,8 @@ export function LinesPanel({ drill, onClose, ...props }: LinesPanelProps) {
   if (drill) last.current = { ...props, drill };
   return (
     <Sheet open={drill !== null} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
+      {/* It only draws the lines in sight, which on paper would pass for all of them. */}
+      <SheetContent className="gap-0 print:hidden data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
         {last.current && <Lines {...last.current} />}
       </SheetContent>
     </Sheet>
@@ -57,6 +62,7 @@ function Lines({ title, config, filter, drill }: LinesProps) {
   const lines = useInfiniteQuery(reportLinesOptions(config, filter, drill));
   const { data: reference } = useReference();
   const { currency, period } = drill;
+  const count = period ? periodsIn(period, config.bucket) : 0;
   const first = lines.data?.pages[0];
 
   const inRegister =
@@ -77,7 +83,7 @@ function Lines({ title, config, filter, drill }: LinesProps) {
       <div className="space-y-1 border-b px-5 py-4 pr-12">
         <SheetTitle>{title}</SheetTitle>
         <SheetDescription>
-          {period ? periodLabel(period) : describeRange(filter.dates ?? { kind: 'all' })}
+          {period ? spanLabel(period) : describeRange(filter.dates ?? { kind: 'all' })}
         </SheetDescription>
         {first && (
           <p className="flex items-baseline gap-2">
@@ -89,6 +95,12 @@ function Lines({ title, config, filter, drill }: LinesProps) {
             <span className="text-muted-foreground">
               {first.total.count === 1 ? '1 line' : `${first.total.count.toLocaleString()} lines`}
             </span>
+          </p>
+        )}
+        {first && count > 1 && (
+          <p className="text-muted-foreground">
+            <Money amount={perPeriod(first.total.amount, count)} currency={currency} /> on average
+            over {count} {config.bucket}s
           </p>
         )}
       </div>
@@ -106,7 +118,7 @@ function Lines({ title, config, filter, drill }: LinesProps) {
             to="/transactions"
             // The register keeps its filter under the same names.
             search={filterToParams(inRegister.filter) as never}
-            className={buttonVariants({ variant: 'outline' })}
+            className={cn(buttonVariants({ variant: 'outline' }))}
           >
             Open in Transactions <ArrowUpRight aria-hidden />
           </Link>
@@ -138,7 +150,7 @@ export function LinesTable({ label, currency, lines, className }: LinesTableProp
   const names = new Map(reference?.categories.map(({ id, name }) => [id, name]));
   const columns: DataColumn<LedgerLine>[] = [
     { id: 'date', header: 'Date', width: 110, cell: ({ date }) => formatDate(date) },
-    { id: 'payee', header: 'Payee', cell: payeeOf },
+    { id: 'payee', header: 'Payee', cell: payeeCell },
     {
       id: 'category',
       header: 'Category',
@@ -180,7 +192,7 @@ export function LinesTable({ label, currency, lines, className }: LinesTableProp
       renderCard={(line) => (
         <div className="flex justify-between gap-3">
           <div className="min-w-0">
-            <div className="truncate">{payeeOf(line)}</div>
+            <div className="truncate">{payeeCell(line)}</div>
             <div className="text-xs text-muted-foreground">{formatDate(line.date)}</div>
           </div>
           <Money amount={line.amount} currency={currency} tone="direction" />
@@ -190,6 +202,25 @@ export function LinesTable({ label, currency, lines, className }: LinesTableProp
     />
   );
 }
+
+/** How many periods a drill-down is about. Several are those behind an average. */
+function periodsIn(period: string, bucket: ReportConfig['bucket']): number {
+  const [first, last] = periodEnds(period);
+  return countPeriods({ from: periodRange(first).from, to: periodRange(last).to }, bucket);
+}
+
+/** The payee, and a mark on a line that only counts because the report shows what is left out. */
+const payeeCell = (line: LedgerLine) => (
+  <>
+    {payeeOf(line)}
+    {!line.inReports && (
+      <span className="ml-1.5 text-xs text-muted-foreground">
+        <EyeOff aria-hidden className="mr-1 inline size-3.5" />
+        Normally left out
+      </span>
+    )}
+  </>
+);
 
 const payeeOf = ({ payeeName, originalDescription, notes }: LedgerLine) =>
   payeeName ?? originalDescription ?? notes ?? 'No payee';

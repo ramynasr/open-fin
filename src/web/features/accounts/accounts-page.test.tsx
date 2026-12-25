@@ -66,8 +66,7 @@ const row = async (name: string) =>
 
 it('groups accounts, with a subtotal for each currency', async () => {
   open(() => list);
-  // The first test here loads the whole app, which takes long on a busy machine.
-  const cash = (await screen.findByText('Cash', {}, { timeout: 15_000 })).closest('td');
+  const cash = (await screen.findByText('Cash')).closest('td');
   expect(cash?.textContent).toBe('Cash$1,200.00US$70.00');
   expect(screen.getByText('Credit').closest('td')?.textContent).toBe('Credit-$305.00');
   expect(names()).toEqual(['Everyday', 'Dollars', 'Card', 'Store card']);
@@ -75,7 +74,7 @@ it('groups accounts, with a subtotal for each currency', async () => {
   expect(everyday.getByText('Chequing · Copper Loon Bank')).toBeTruthy();
   expect(everyday.getByText('$1,200.00')).toBeTruthy();
   expect(everyday.getByRole('img', { name: 'Balance over the last 90 days' })).toBeTruthy();
-}, 20_000);
+});
 
 it('shows what is left of a limit, where one is set', async () => {
   open(() => list);

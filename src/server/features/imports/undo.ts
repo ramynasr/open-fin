@@ -1,4 +1,4 @@
-import { isDeepStrictEqual } from 'node:util';
+import { createHash } from 'node:crypto';
 import { and, eq, gt, isNotNull, isNull, or, type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
@@ -7,26 +7,27 @@ import {
   attachments,
   categories,
   importBatches,
-  importProfiles,
   importTombstones,
+  payeeAliases,
   payees,
   tags,
   transactionExternalIds,
   transactions,
   transactionTags,
 } from '../../../db/schema/index.ts';
-import type { UndoPlan } from '../../../shared/imports.ts';
+import type { ImportUndo, UndoPlan } from '../../../shared/imports.ts';
 import { saveAnchor } from '../../lib/anchors.ts';
 import { fail } from '../../lib/errors.ts';
 import { emit } from '../../lib/hooks.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { type TransactionChanges, updateEach } from '../../lib/transactions.ts';
 import { readUsage } from '../../lib/usage.ts';
-import { readTransfers, rememberLinks } from '../transactions/links.ts';
+import { readLinked, rememberLinks } from '../transactions/links.ts';
 import { type BatchChanges, giveKey, inGroups, usual } from './commit.ts';
 import { contentKey, keyOf } from './dedupe.ts';
 import { contentSource } from './known.ts';
-import { findBatch } from './service.ts';
+import { findBatch, readLessons, relearnProfile } from './service.ts';
+import { readWork } from './work.ts';
 
 type Batch = typeof importBatches.$inferSelect;
 type Row = typeof transactions.$inferSelect;
@@ -50,7 +51,7 @@ function readAdded(db: Db, batch: Batch) {
   const isOfBatch = eq(transactions.importBatchId, batch.id);
   const rows = db.select().from(transactions).where(isOfBatch).all();
   const hasMore = idsOf(db, and(isOfBatch, or(hasParts, hasFile)));
-  const links = readTransfers(
+  const links = readLinked(
     db,
     rows.map((row) => row.id),
   );
@@ -79,6 +80,19 @@ function readAdded(db: Db, batch: Batch) {
   };
 }
 type Added = ReturnType<typeof readAdded>;
+
+/** The rows that the batch brought back and that are still here, and whether they are as they were. */
+function readRestored(db: Db, { restored }: BatchChanges) {
+  const ids = restored.map((row) => row.id);
+  const live = idsOf(db, and(inIds(id, ids), isNull(transactions.deletedAt)));
+  const work = readWork(db, ids);
+  const here = restored.filter((row) => live.has(row.id));
+  return {
+    edited: here.filter((row) => work.get(row.id) !== row.work),
+    untouched: here.filter((row) => work.get(row.id) === row.work),
+  };
+}
+type Restored = ReturnType<typeof readRestored>;
 
 /**
  * Later imports that build on this one: they changed a transaction that this one added or changed,
@@ -109,7 +123,7 @@ function findLater(db: Db, batch: Batch, ids: Set<string>): UndoPlan['blockedBy'
     .map(({ id, fileName, committedAt }) => ({ id, fileName, committedAt }));
 }
 
-function examine(db: Db, batch: Batch): { plan: UndoPlan; added: Added } {
+function examine(db: Db, batch: Batch): { plan: UndoPlan; added: Added; back: Restored } {
   if (batch.status !== 'committed') {
     fail(422, 'This import is not in place, so there is nothing to undo', {
       code: 'not_committed',
@@ -117,58 +131,70 @@ function examine(db: Db, batch: Batch): { plan: UndoPlan; added: Added } {
   }
   const { matched, restored, balances } = batch.changes as BatchChanges;
   const added = readAdded(db, batch);
+  const back = readRestored(db, batch.changes as BatchChanges);
+  const edited = [...added.edited, ...back.edited].map((row) => row.id);
+  const work = [...readWork(db, edited)].sort(([a], [b]) => (a < b ? -1 : 1));
   const own = new Set([...added.rows, ...matched, ...restored].map((row) => row.id));
   const plan = {
     removed: added.untouched.length,
-    edited: added.edited.length,
+    edited: edited.length,
+    editedPlan: createHash('sha256').update(JSON.stringify(work)).digest('hex'),
     restored: matched.length,
-    deletedAgain: restored.length,
+    deletedAgain: back.untouched.length,
     balances: balances.length,
     blockedBy: findLater(db, batch, own),
   };
-  return { plan, added };
+  return { plan, added, back };
 }
 
 export const planUndo = (db: Db, batch: Batch): UndoPlan => examine(db, batch).plan;
 
 /**
  * Takes an import back: what it added goes, and what it matched gets its earlier values back, except
- * where they were changed again since. Added transactions that the owner has worked on need a
- * decision. Rows the owner had deleted are remembered, so that the next import leaves them out.
+ * where they were changed again since. Transactions that it added or brought back and that the owner
+ * has worked on need a decision, which is about them as the owner saw them. Rows the owner had
+ * deleted are remembered, so that the next import leaves them out. Says how many edited ones stay.
  */
-export async function undoBatch(db: Db, batchId: string, editedToo?: 'keep' | 'remove') {
-  const { transactionIds, source } = db.transaction((tx) => {
+export async function undoBatch(db: Db, batchId: string, choice: ImportUndo = {}): Promise<number> {
+  const { transactionIds, source, kept } = db.transaction((tx) => {
     const batch = findBatch(tx, batchId);
-    const { plan, added } = examine(tx, batch);
+    const { plan, added, back } = examine(tx, batch);
     if (plan.blockedBy.length > 0) {
       fail(409, 'A later import builds on this one. Undo that one first.', {
         ...{ code: 'later_import', details: plan.blockedBy },
       });
     }
-    if (plan.edited > 0 && !editedToo) {
+    const [isChosen, wantsRemoved] = [
+      'edited' in choice && choice.expect === plan.editedPlan,
+      'edited' in choice && choice.edited === 'remove',
+    ];
+    if (plan.edited > 0 && !isChosen) {
       fail(409, `You have changed ${plan.edited} of these transactions since`, {
         ...{ code: 'edited_since', details: plan },
       });
     }
     return {
-      transactionIds: takeBack(tx, batch, added, editedToo === 'remove'),
+      transactionIds: takeBack(tx, batch, added, back, wantsRemoved),
+      kept: wantsRemoved ? 0 : plan.edited,
       source: batch.source === 'sync' ? ('sync' as const) : ('import' as const),
     };
   });
   if (transactionIds.length > 0) {
     await emit('transactions.changed', { db, transactionIds, source });
   }
+  return kept;
 }
 
 function takeBack(
   db: Db,
   batch: Batch,
   { deleted, edited, untouched }: Added,
+  back: Restored,
   withEdited: boolean,
 ): string[] {
   const changes = batch.changes as BatchChanges;
   const removed = [...untouched, ...deleted, ...(withEdited ? edited : [])].map((row) => row.id);
-  bury(db, deleted, changes);
+  bury(db, deleted, changes, new Set(withEdited ? [] : edited.map((row) => row.id)));
   const leftovers = readLeftovers(db, removed, changes);
   db.delete(transactions).where(inIds(transactions.id, removed)).run();
   const known = transactionExternalIds;
@@ -180,43 +206,30 @@ function takeBack(
     .run();
   restoreRows(db, changes.matched);
 
-  const isBack = inIds(
-    transactions.id,
-    changes.restored.map((row) => row.id),
-  );
-  const live = idsOf(db, and(isBack, isNull(transactions.deletedAt)));
-  const deletedAgain = changes.restored.filter((row) => live.has(row.id));
+  const deletedAgain = [...back.untouched, ...(withEdited ? back.edited : [])];
   rememberLinks(
     db,
     deletedAgain.map((row) => row.id),
   );
   updateEach(db, new Map(deletedAgain.map(({ id, deletedAt }) => [id, { deletedAt }])), 'import');
-  const accountIds = new Set(
-    db
-      .select({ id: accounts.id })
-      .from(accounts)
-      .all()
-      .map((account) => account.id),
-  );
-  inGroups(
-    changes.tombstones.filter(({ accountId }) => accountIds.has(accountId)),
-    (some) => db.insert(importTombstones).values(some).onConflictDoNothing().run(),
-  );
-
-  for (const { accountId, date, balance, before } of changes.balances) {
+  // Two statements can have had one for the same day. What was there before is that of the first.
+  for (const { accountId, date, balance, before } of changes.balances.toReversed()) {
     const isDay = and(eq(anchors.accountId, accountId), eq(anchors.date, date));
     const now = db.select().from(anchors).where(isDay).get();
     if (now?.balance !== balance || now.includesPending) continue;
     if (before) saveAnchor(db, { accountId, date, ...before });
     else db.delete(anchors).where(isDay).run();
   }
-  if (changes.profile) restoreProfile(db, changes.profile);
   removeUnused(db, changes.created, batch.committedAt ?? '');
   for (const { created, committedAt } of leftovers) removeUnused(db, created, committedAt ?? '');
   db.update(importBatches)
     .set({ status: 'undone', undoneAt: new Date().toISOString() })
     .where(eq(importBatches.id, batch.id))
     .run();
+  if (changes.profile) {
+    const { id } = changes.profile;
+    relearnProfile(db, id, readLessons(db, id));
+  }
   followOthers(db, changes);
   const touched = [...changes.matched, ...changes.restored].map((row) => row.id);
   return [...new Set([...removed, ...touched])];
@@ -269,9 +282,15 @@ function followOthers(db: Db, { reached, keys }: BatchChanges) {
 
 /**
  * Remembers what the owner deleted, before what an import knows it by goes: added rows that go for
- * good, and matched ones that lose what this import gave them.
+ * good, and matched ones that lose what this import gave them. A row that was gone before, and was
+ * added again by this import, is one with what was known of it then, unless it stays.
  */
-function bury(db: Db, deleted: Row[], { matched, externalIds }: BatchChanges) {
+function bury(
+  db: Db,
+  deleted: Row[],
+  { matched, externalIds, unburied }: BatchChanges,
+  staying: Set<string>,
+) {
   const matchedIds = matched.map((row) => row.id);
   const isGone = and(inIds(transactions.id, matchedIds), isNotNull(transactions.deletedAt));
   const alsoDeleted = db.select().from(transactions).where(isGone).all();
@@ -282,6 +301,22 @@ function bury(db: Db, deleted: Row[], { matched, externalIds }: BatchChanges) {
   const isKnown = inIds(known.transactionId, ids);
   const stored = db.select().from(known).where(isKnown).orderBy(known.createdAt).all();
   const byRow = Map.groupBy([...stored, ...externalIds], ({ transactionId }) => transactionId);
+  const accountIds = new Set(
+    db
+      .select({ id: accounts.id })
+      .from(accounts)
+      .all()
+      .map((account) => account.id),
+  );
+  const gone = new Set(ids);
+  const earlier = unburied
+    .filter(({ transactionId }) => !staying.has(transactionId))
+    .flatMap(({ transactionId, tombstones }) =>
+      tombstones.map((tombstone) =>
+        gone.has(transactionId) ? { ...tombstone, rowId: transactionId } : tombstone,
+      ),
+    )
+    .filter(({ accountId }) => accountIds.has(accountId));
 
   const tombstones = [
     ...deleted.map((row) => ({ row, fingerprint: row.fingerprint })),
@@ -299,14 +334,17 @@ function bury(db: Db, deleted: Row[], { matched, externalIds }: BatchChanges) {
       ...(fingerprint ? [fingerprint] : []),
       ...content.map(({ externalId }) => externalId),
     ];
-    // One for each time the bank reported it, with all that says so. As two, one deleted row would
-    // hide two equal purchases.
+    // One for each time the bank reported it, all of one row, which hides one purchase and no more.
     return Array.from({ length: Math.max(prints.length, bankIds.length) }, (_, index) => {
-      const { accountId = row.accountId, source, externalId } = bankIds[index] ?? {};
-      return { accountId, source, externalId, fingerprint: prints[index] };
+      const { accountId = '', source, externalId } = bankIds[index] ?? {};
+      return {
+        // It can have come from an account that is gone.
+        accountId: accountIds.has(accountId) ? accountId : row.accountId,
+        ...{ rowId: row.id, source, externalId, fingerprint: prints[index] },
+      };
     });
   });
-  inGroups(tombstones, (some) => db.insert(importTombstones).values(some).run());
+  inGroups([...earlier, ...tombstones], (some) => db.insert(importTombstones).values(some).run());
 }
 
 /** Fields that come back through the write helper, which sees to all that follows from them. */
@@ -327,7 +365,7 @@ function restoreRows(db: Db, matched: BatchChanges['matched']) {
       .all()
       .map((row) => [row.id, row]),
   );
-  const linked = readTransfers(db, ids);
+  const linked = readLinked(db, ids);
   const split = idsOf(db, and(isOne, hasParts));
   const changes = new Map<string, TransactionChanges>();
   const uncategorised: string[] = [];
@@ -342,8 +380,11 @@ function restoreRows(db: Db, matched: BatchChanges['matched']) {
     const kept = new Set<string>([
       ...(linked.has(id) || split.has(id) ? ['amount'] : []),
       ...(linked.has(id) ? ['date'] : []),
-      // Someone chose it again.
+      // The owner chose it again. The import only filled in what nobody had chosen.
       ...(isSame('categorySource') ? [] : ['categoryId']),
+      ...Object.entries({ payeeId: 'payee', categoryId: 'category', notes: 'notes' } as const)
+        .filter(([, field]) => row.manualFields.includes(field))
+        .map(([column]) => column),
     ]);
     const back = fields.filter((field) => !kept.has(field));
     changes.set(id, Object.fromEntries(back.map((field) => [field, before[field] ?? null])));
@@ -365,16 +406,6 @@ function restoreRows(db: Db, matched: BatchChanges['matched']) {
     .set({ categorySource: null })
     .where(and(inIds(transactions.id, uncategorised), isNull(transactions.categoryId)))
     .run();
-}
-
-/** A wrong mapping is a good reason to undo, so the next file must not be read with it unasked. */
-function restoreProfile(db: Db, { id, saved, before }: NonNullable<BatchChanges['profile']>) {
-  const isIt = eq(importProfiles.id, id);
-  const now = db.select().from(importProfiles).where(isIt).get();
-  if (!now || !isDeepStrictEqual([now.mapping, now.answers], [saved.mapping, saved.answers]))
-    return;
-  if (before) db.update(importProfiles).set(before).where(isIt).run();
-  else db.delete(importProfiles).where(isIt).run();
 }
 
 /**
@@ -422,7 +453,10 @@ function readLeftovers(db: Db, removed: string[], { matched }: BatchChanges) {
     }));
 }
 
-/** Deletes the payees, categories and tags that the import added and nothing uses now. */
+/**
+ * Deletes the payees, categories and tags that the import added and nothing uses now, except those
+ * that the owner has worked on since.
+ */
 function removeUnused(db: Db, created: BatchChanges['created'], createdAt: string) {
   const remove = (
     kind: Parameters<typeof readUsage>[1],
@@ -431,7 +465,9 @@ function removeUnused(db: Db, created: BatchChanges['created'], createdAt: strin
   ) => {
     for (const id of ids) {
       // After a merge, the list can have the id of a record that the import did not add.
-      const isIt = and(eq(table.id, id), eq(table.createdAt, createdAt));
+      const isIt = and(
+        ...[eq(table.id, id), eq(table.createdAt, createdAt), eq(table.updatedAt, createdAt)],
+      );
       if (Object.values(readUsage(db, kind, id)).some((count) => count > 0)) continue;
       try {
         db.delete(table).where(isIt).run();
@@ -441,7 +477,21 @@ function removeUnused(db: Db, created: BatchChanges['created'], createdAt: strin
       }
     }
   };
-  remove('payee', payees, created.payees);
+  // Another payee that was merged into one is work too.
+  const isMerged = inIds(payeeAliases.payeeId, created.payees);
+  const merged = new Set(
+    db
+      .select()
+      .from(payeeAliases)
+      .where(isMerged)
+      .all()
+      .map(({ payeeId }) => payeeId),
+  );
+  remove(
+    'payee',
+    payees,
+    created.payees.filter((id) => !merged.has(id)),
+  );
   // The deepest level was added last.
   remove('category', categories, created.categories.toReversed());
   remove('tag', tags, created.tags);

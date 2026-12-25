@@ -11,11 +11,13 @@ import {
   importUndo,
   importUpload,
   maxFileBytes,
+  type UndoneImport,
 } from '../../../shared/imports.ts';
 import { fail } from '../../lib/errors.ts';
 import { validate } from '../../lib/validate.ts';
 import { commitBatch } from './commit.ts';
 import {
+  checkSeen,
   createFromFile,
   decide,
   deleteProfile,
@@ -84,12 +86,7 @@ export const importsRoutes = new Hono()
     const { db } = c.var;
     const { id } = c.req.valid('param');
     const { expect, profileName } = c.req.valid('json');
-    const check = (plan: string) => {
-      if (plan === expect) return;
-      fail(409, 'Your transactions have changed since. Look at the preview again.', {
-        ...{ code: 'preview_changed', details: viewPreview(db, findBatch(db, id)) },
-      });
-    };
+    const check = (plan: string) => checkSeen(db, id, plan, expect);
     await commitBatch(db, id, { check, profileName });
     return c.json(viewBatch(db, findBatch(db, id)));
   })
@@ -99,6 +96,6 @@ export const importsRoutes = new Hono()
   .post('/:id/undo', param, validate('json', importUndo), async (c) => {
     const { db } = c.var;
     const { id } = c.req.valid('param');
-    await undoBatch(db, id, c.req.valid('json').edited);
-    return c.json(viewBatch(db, findBatch(db, id)));
+    const kept = await undoBatch(db, id, c.req.valid('json'));
+    return c.json({ ...viewBatch(db, findBatch(db, id)), kept } satisfies UndoneImport);
   });

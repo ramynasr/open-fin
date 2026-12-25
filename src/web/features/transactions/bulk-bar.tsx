@@ -1,5 +1,7 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, Ellipsis, FlagOff, Shapes, Tags, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { none } from '@/shared/filters';
 import { transactionFlags } from '@/shared/lists';
 import type { BulkChanges } from '@/shared/transactions';
@@ -21,8 +23,15 @@ import {
 } from '@/web/components/ui/dropdown-menu';
 import { Textarea } from '@/web/components/ui/textarea';
 import { useCreateTag } from '../tags/api';
+import { useLinkLines } from '../transfers/api';
 import { FlagMark, flagColours } from './cells';
-import { countRows, useBulkChange, useBulkDelete } from './queries';
+import {
+  countRows,
+  deletionCheckQuery,
+  describeLeftSides,
+  useBulkChange,
+  useBulkDelete,
+} from './queries';
 import type { Selected } from './use-selection';
 
 type FormName = 'category' | 'tags' | 'payee' | 'notes';
@@ -45,11 +54,12 @@ function describe({ target, count }: Selected): string {
 }
 
 /** What the owner may not expect of a deletion. */
-function describeDeletion({ partly, isLoaded }: Selected): string {
+function describeDeletion({ partly, isLoaded }: Selected, transferSides: number): string {
   const splits = partly === 1 ? '1 split goes' : `${partly.toLocaleString('en-CA')} splits go`;
   const sentences = [
     !isLoaded && 'This includes rows further down the list that are not loaded yet.',
     partly > 0 && `${splits} with all parts, also those that the filter does not show.`,
+    describeLeftSides(transferSides),
     'You can undo it right after.',
   ];
   return sentences.filter(Boolean).join(' ');
@@ -57,20 +67,35 @@ function describeDeletion({ partly, isLoaded }: Selected): string {
 
 /** The buttons beside the count of selected rows. They act on the server, loaded or not. */
 export function BulkBar({ selected, onDone }: BulkBarProps) {
-  const { target, partly } = selected;
+  const client = useQueryClient();
+  const { target, partly, pair, leavesSides } = selected;
   const isEverything = target.kind === 'matching';
   // Rows picked by hand stay selected while they are in the list.
   const onSaved = isEverything ? onDone : undefined;
   const change = useBulkChange();
   const remove = useBulkDelete();
+  const link = useLinkLines();
   const [form, setForm] = useState<FormName | null>(null);
   const [isConfirming, setConfirming] = useState(false);
-  const isBusy = change.isPending || remove.isPending;
+  const [transferSides, setTransferSides] = useState(0);
+  const isBusy = change.isPending || remove.isPending || link.isPending;
   const rows = describe(selected);
 
   const apply = (changes: BulkChanges) => change.mutate({ target, changes, onSaved });
   const deleteRows = () =>
     remove.mutate({ target, onSaved }, { onSettled: () => setConfirming(false) });
+  async function askOrDelete() {
+    // Rows picked by hand can be seen, and Undo brings them back.
+    if (!isEverything && partly === 0 && !leavesSides) return deleteRows();
+    try {
+      // Counted by the server, because not all of them may be loaded.
+      const check = await client.fetchQuery(deletionCheckQuery(target));
+      setTransferSides(check.transferSides);
+      setConfirming(true);
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
+  }
   function openForm(name: FormName) {
     // Or it would open with what went wrong before.
     change.reset();
@@ -106,6 +131,11 @@ export function BulkBar({ selected, onDone }: BulkBarProps) {
           <DropdownMenuItem onClick={() => apply({ reviewed: false })}>
             Mark not reviewed
           </DropdownMenuItem>
+          {pair && (
+            <DropdownMenuItem onClick={() => link.mutate({ lineIds: pair })}>
+              Link as transfer
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuGroup className="flex justify-between">
             <DropdownMenuLabel className="sr-only">Flag</DropdownMenuLabel>
@@ -138,11 +168,7 @@ export function BulkBar({ selected, onDone }: BulkBarProps) {
             Count in reports
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem
-            variant="destructive"
-            // Rows picked by hand can be seen, and Undo brings them back.
-            onClick={() => (isEverything || partly > 0 ? setConfirming(true) : deleteRows())}
-          >
+          <DropdownMenuItem variant="destructive" onClick={() => void askOrDelete()}>
             <Trash2 aria-hidden /> Delete
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -168,7 +194,7 @@ export function BulkBar({ selected, onDone }: BulkBarProps) {
         open={isConfirming}
         onOpenChange={setConfirming}
         title={`Delete ${rows}?`}
-        description={describeDeletion(selected)}
+        description={describeDeletion(selected, transferSides)}
         confirmLabel="Delete"
         destructive
         pending={remove.isPending}

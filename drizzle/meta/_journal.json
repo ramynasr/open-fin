@@ -19,8 +19,15 @@
     {
       "idx": 2,
       "version": "6",
-      "when": 1798190844331,
-      "tag": "0002_import-answers",
+      "when": 1798186288907,
+      "tag": "0002_transfer-currencies",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1798200288237,
+      "tag": "0003_import-answers",
       "breakpoints": true
     }
   ]

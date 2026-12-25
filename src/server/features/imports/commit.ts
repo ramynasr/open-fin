@@ -26,7 +26,7 @@ import {
 } from '../../lib/transactions.ts';
 import { dropStaleLinks } from '../transactions/links.ts';
 import { keyOf, occurrenceOf, type Stored } from './dedupe.ts';
-import { contentSource, hasContent } from './known.ts';
+import { contentSource, hasContent, removedRow } from './known.ts';
 import { payeeFinder, splitPath } from './names.ts';
 import {
   countRows,
@@ -40,7 +40,8 @@ import {
   review,
   routeKey,
 } from './pipeline.ts';
-import { checkReady, findPreview, type SavedProfile, saveProfile } from './service.ts';
+import { checkReady, findPreview, type Lesson, saveProfile } from './service.ts';
+import { readWork } from './work.ts';
 
 type Row = typeof transactions.$inferSelect;
 type ExternalId = Pick<
@@ -53,13 +54,14 @@ type Tombstone = typeof importTombstones.$inferSelect;
 export interface BatchChanges {
   /** Existing rows, with the columns the import changed. */
   matched: { id: string; before: Partial<Row>; after: Partial<Row> }[];
-  /** Rows brought back, with the time they had been deleted at. */
-  restored: { id: string; deletedAt: string }[];
+  /** Rows brought back, with the time they had been deleted at, and how they were then. */
+  restored: { id: string; deletedAt: string; work: string }[];
   /** Ids given to matched rows. */
   externalIds: (ExternalId & { transactionId: string })[];
   /** What the bank said of added rows, where it is not the usual, to tell the owner's changes. */
   given: (typeof usual & { id: string })[];
-  tombstones: Tombstone[];
+  /** What was known of rows that were gone for good, with the ones that were added for them. */
+  unburied: { transactionId: string; tombstones: Tombstone[] }[];
   balances: {
     accountId: string;
     date: string;
@@ -70,9 +72,9 @@ export interface BatchChanges {
   reached: { accountId: string; date: string }[];
   /** The numbers the source has for the accounts. */
   keys: { key: string; accountId: string }[];
-  /** The mapping that was saved for files like this one. */
-  profile: { id: string; saved: SavedProfile; before: SavedProfile | null } | null;
-  /** Records that were added for the rows. All have the time of the batch as `createdAt`. */
+  /** What this import taught about files like this one. */
+  profile: { id: string; lesson: Lesson } | null;
+  /** Records that were added for the rows. All have the time of the batch in both columns. */
   created: { payees: string[]; categories: string[]; tags: string[] };
 }
 
@@ -138,7 +140,7 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
   );
 
   const changes: BatchChanges = {
-    ...{ matched: [], restored: [], externalIds: [], given: [], tombstones: [], created },
+    ...{ matched: [], restored: [], externalIds: [], given: [], unburied: [], created },
     balances: saveBalances(db, state, source),
     reached: saveProgress(db, state),
     keys: saveKeys(db, state),
@@ -178,8 +180,9 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
   changes.matched = compare(earlier, readRows(db, matches));
 
   const back = new Set<string>();
-  const unburied = new Set<string>();
   const added: NewTransaction[] = [];
+  /** By the place in `added`, the row that was gone. */
+  const goneRows = new Map<number, string>();
   for (const reviewed of rows) {
     const { row, verdict, proposal, action } = reviewed;
     const { draft, key, externalId, clearedAt } = row;
@@ -188,7 +191,7 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
       back.add(verdict.existing.id);
       continue;
     }
-    if (verdict?.tombstone?.id) unburied.add(verdict.tombstone.id);
+    if (verdict?.tombstone) goneRows.set(added.length, verdict.tombstone.id);
     const { payeeName: _, externalId: __, tagIds, ...values } = draft;
     added.push({
       ...values,
@@ -201,18 +204,26 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
       externalIds: externalId && isNewId(reviewed) ? [{ source: state.idSource, externalId }] : [],
     });
   }
-  changes.restored = db
+  const deleted = db
     .select({ id: transactions.id, deletedAt: transactions.deletedAt })
     .from(transactions)
     .where(inIds(transactions.id, back))
-    .all()
-    .flatMap(({ id, deletedAt }) => (deletedAt ? [{ id, deletedAt }] : []));
+    .all();
   dropStaleLinks(db, [...back]);
   updateTransactions(db, [...back], { deletedAt: null }, 'import');
-  const isUnburied = inIds(importTombstones.id, unburied);
-  changes.tombstones = db.delete(importTombstones).where(isUnburied).returning().all();
+  const work = readWork(db, [...back]);
+  changes.restored = deleted.flatMap(({ id, deletedAt }) =>
+    deletedAt ? [{ id, deletedAt, work: work.get(id) ?? '' }] : [],
+  );
 
   const addedRows = createTransactions(db, added, 'import');
+  const isUnburied = inIds(removedRow, goneRows.values());
+  const tombstones = db.delete(importTombstones).where(isUnburied).returning().all();
+  const byRow = Map.groupBy(tombstones, ({ id, rowId }) => rowId ?? id);
+  changes.unburied = [...goneRows].flatMap(([place, rowId]) => {
+    const [row, own] = [addedRows[place], byRow.get(rowId)];
+    return row && own ? [{ transactionId: row.id, tombstones: own }] : [];
+  });
   changes.given = addedRows.flatMap(({ id, status, clearedAt, checkNumber }) =>
     status !== usual.status || clearedAt || checkNumber
       ? [{ id, status, clearedAt, checkNumber }]
@@ -362,7 +373,7 @@ function addRecords(db: Db, categorised: DraftRow[], added: ReviewedRow[], creat
     if (known) return known;
     const { id } = db
       .insert(payees)
-      .values({ ...named(name), createdAt })
+      .values({ ...named(name), createdAt, updatedAt: createdAt })
       .returning()
       .get();
     payeeIds.set(nameKey(name), id);
@@ -380,7 +391,7 @@ function addRecords(db: Db, categorised: DraftRow[], added: ReviewedRow[], creat
     draft?.categoryId ?? categoryIds.get(newCategory) ?? null;
 
   for (const name of newTags(db, added)) {
-    const values = { ...named(name), createdAt };
+    const values = { ...named(name), createdAt, updatedAt: createdAt };
     created.tags.push(db.insert(tags).values(values).returning().get().id);
   }
   const tagIds = new Map(
@@ -408,7 +419,8 @@ function addCategory(db: Db, path: string, total: number, createdAt: string, cre
       .where(isUnder);
     const kind = parent?.kind ?? (total > 0 ? 'income' : 'expense');
     const sortOrder = (last.get()?.order ?? -1) + 1;
-    const values = { ...named(name), parentId, kind, sortOrder, createdAt };
+    const times = { createdAt, updatedAt: createdAt };
+    const values = { ...named(name), parentId, kind, sortOrder, ...times };
     parent = known ?? db.insert(categories).values(values).returning().get();
     if (!known) created.push(parent.id);
   }

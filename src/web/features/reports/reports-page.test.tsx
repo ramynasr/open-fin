@@ -1,7 +1,7 @@
 import { createMemoryHistory } from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { addPeriods, periodOf, resolveRange, today } from '@/shared/dates';
+import { addPeriods, periodOf, periodRange, resolveRange, today } from '@/shared/dates';
 import { filterQuery } from '@/shared/filters';
 import type { LedgerLine } from '@/shared/ledger';
 import {
@@ -15,6 +15,7 @@ import {
 import { App } from '@/web/app';
 import { testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
+import { periodLabel } from './report-search';
 
 const food = testId(10);
 const groceries = testId(11);
@@ -65,6 +66,7 @@ function serve(lines: LedgerLine[]) {
     const url = new URL(input, 'http://localhost');
     asked.push(url.pathname + url.search);
     if (url.pathname === '/api/reference') return Response.json(testReference);
+    if (url.pathname === '/api/reports/saved') return Response.json([]);
     const query = Object.fromEntries(url.searchParams);
     const config = reportQuery.parse(query);
     const { dates } = filterQuery.parse(query);
@@ -134,6 +136,35 @@ it('starts with last month by category, and opens a category into its parts', as
   ]);
   expect(screen.getByRole('figure', { name: 'Spending by category' })).toBeTruthy();
 }, 30_000);
+
+it('rounds a share once, from the exact one', async () => {
+  // 92.447%, which would be 92.5% by way of 92.45%.
+  serve([line(101, -92447, [food]), line(102, -7553, [car])]);
+  open();
+  expect(texts(await table('Spending by category, CAD'))).toEqual([
+    'Food | $924.47 | 92.4% | 1',
+    'Car | $75.53 | 7.6% | 1',
+    'Total | $1,000.00 | 2',
+  ]);
+});
+
+it('sorts shares that look the same by what is behind them', async () => {
+  // 47.15%, 26.44% and 26.41%.
+  serve([line(101, -4715, []), line(102, -2644, [food]), line(103, -2641, [car])]);
+  open();
+  const grid = await table('Spending by category, CAD');
+  const inOrder = (direction: string) => {
+    fireEvent.click(within(grid).getByRole('button', { name: 'Share of total' }));
+    const head = within(grid).getByRole('columnheader', { name: 'Share of total' });
+    expect(head.getAttribute('aria-sort')).toBe(direction);
+    return texts(grid)
+      .slice(0, 3)
+      .map((row) => row.split(' | ').slice(0, 3).join(' '));
+  };
+  const largestFirst = ['Uncategorised $47.15 47.2%', 'Food $26.44 26.4%', 'Car $26.41 26.4%'];
+  expect(inOrder('descending')).toEqual(largestFirst);
+  expect(inOrder('ascending')).toEqual(largestFirst.toReversed());
+});
 
 it('keeps every setting in the URL, and leaves out the ones that change nothing', async () => {
   serve(base);
@@ -377,4 +408,212 @@ it('says when there is nothing to report, and when it could not be read', async 
   vi.stubGlobal('fetch', async () => Response.json(refusal, { status: 400 }));
   open();
   expect(await screen.findByRole('heading', { name: 'The report could not load' })).toBeTruthy();
+});
+
+/** Two months of lines, and one today, in the month that is still going on. */
+const twoMonthsAgo = periodRange(addPeriods(lastMonth, -1)).from;
+const overTime = [
+  ...base,
+  line(130, -3000, [food, groceries], { date: twoMonthsAgo }),
+  line(131, -1100, [food], { date: today() }),
+];
+/** The rows of a table on the sheet for paper, names included. */
+const paperRows = (table: HTMLElement) =>
+  [...table.querySelectorAll('tbody tr')].map((row) =>
+    [...row.children]
+      .map((cell) => cell.textContent)
+      .filter(Boolean)
+      .join(' | '),
+  );
+const focused = () => document.activeElement?.getAttribute('aria-label') ?? '';
+
+it('has a table with a column per period, where every figure opens its lines', async () => {
+  serve(overTime);
+  const search = open('?view=matrix&date=recent-3-month');
+  const grid = await table('Spending by category per month, CAD');
+  const [before, last, now] = [-2, -1, 0].map((by) =>
+    periodLabel(addPeriods(periodOf(today(), 'month'), by)),
+  );
+  const heads = within(grid).getAllByRole('columnheader');
+  expect(heads.map(({ textContent }) => textContent)).toEqual([
+    'Category',
+    'Total',
+    'Average',
+    'Trend',
+    before,
+    last,
+    now,
+  ]);
+  // The average leaves out the month in progress: (30.00 + 65.00) / 2, not 106.00 / 3.
+  expect(texts(grid)).toEqual([
+    `$106.00 | $47.50 | Highest in ${last} | $30.00 | $65.00 | $11.00`,
+    `$25.00 | $12.50 | Highest in ${last} | – | $25.00 | –`,
+    `$131.00 | $60.00 | Highest in ${last} | $30.00 | $90.00 | $11.00`,
+  ]);
+  expect(screen.getByText(/^Averages are over 2 full months: .* still in progress/)).toBeTruthy();
+  expect(within(grid).getByRole('rowheader', { name: 'Car' })).toBeTruthy();
+
+  fireEvent.click(within(grid).getByRole('button', { name: 'Food, average: $47.50' }));
+  const panel = await screen.findByRole('dialog', { name: 'Spending: Food' });
+  expect(await within(panel).findByText('4 lines')).toBeTruthy();
+  expect(within(panel).getByText(/on average over 2 months/).textContent).toContain('$47.50');
+  expect(search().period).toBe(`${addPeriods(lastMonth, -1)}..${lastMonth}`);
+  fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  fireEvent.click(within(grid).getByRole('button', { name: `Total, ${last}: $90.00` }));
+  const total = await screen.findByRole('dialog', { name: 'Spending' });
+  expect(await within(total).findByText('4 lines')).toBeTruthy();
+});
+
+it('moves through that table with the arrow keys, from one stop for Tab', async () => {
+  serve(overTime);
+  open('?view=matrix&date=recent-3-month');
+  const grid = await table('Spending by category per month, CAD');
+  expect(grid.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
+  const key = (name: string, more = {}) =>
+    fireEvent.keyDown(document.activeElement as Element, { key: name, ...more });
+  const name = within(grid).getByRole('button', { name: 'Food' });
+  name.focus();
+  fireEvent.click(name);
+  expect(name.getAttribute('aria-expanded')).toBe('true');
+  key('ArrowDown');
+  key('ArrowRight');
+  expect(focused()).toBe('Groceries, total: $90.00');
+  key('End', { ctrlKey: true });
+  expect(focused()).toMatch(/^Total, .*: \$11\.00$/);
+  key('ArrowDown');
+  key('ArrowRight');
+  expect(focused()).toMatch(/^Total, .*: \$11\.00$/);
+  key('Home', { ctrlKey: true });
+  expect(document.activeElement).toBe(name);
+  expect(grid.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
+});
+
+it('has the refunds as a row of their own, and says how tags add up', async () => {
+  serve(overTime);
+  open('?view=matrix&date=recent-3-month&refunds=separate&by=tag');
+  const grid = await table('Spending by tag per month, CAD');
+  const rows = [...grid.querySelectorAll('tfoot tr')].map((row) => row.textContent);
+  expect(rows[0]).toMatch(/^Refunds\$5\.00\$2\.50/);
+  expect(rows[1]).toMatch(/^Total\$136\.00/);
+  expect(screen.getByText(/counts once in the total/)).toBeTruthy();
+  fireEvent.click(within(grid).getByRole('button', { name: 'Refunds, total: $5.00' }));
+  expect(await screen.findByRole('dialog', { name: 'Refunds' })).toBeTruthy();
+});
+
+it('says so when it counts what is normally left out, and marks where', async () => {
+  const hidden = { inReports: false, countsAs: null };
+  serve([...base, line(140, -4000, [car], hidden), line(141, 533, [pay], hidden)]);
+  const search = open();
+  await table('Spending by category, CAD');
+  expect(screen.queryByRole('note')).toBeNull();
+  fireEvent.click(screen.getByRole('switch', { name: 'Count what is left out of reports' }));
+  const note = await screen.findByRole('note');
+  expect(note.textContent).toMatch(
+    /^Counts what you leave out of reports\. 1 line here is normally .* transfer/,
+  );
+  expect(search().excluded).toBe('show');
+  const grid = await table('Spending by category, CAD');
+  const marked = within(grid).getByText('Has 1 line normally left out').closest('tr');
+  expect(marked?.textContent).toMatch(/^Car/);
+});
+
+it('counts a refund that is normally left out where refunds are shown apart', async () => {
+  serve([line(142, 533, [food], { inReports: false, countsAs: null })]);
+  open('?excluded=show&refunds=separate&view=matrix&date=recent-3-month');
+  const grid = await table('Spending by category per month, CAD');
+  expect(screen.getByRole('note').textContent).toContain('1 line here is normally not');
+  const marks = within(grid).getAllByText('Has 1 line normally left out');
+  expect(marks.map((mark) => mark.closest('tr')?.textContent)).toEqual([
+    expect.stringMatching(/^Refunds.*\$5\.33/),
+  ]);
+  choose('Totals');
+  const totals = await table('Spending by category, CAD');
+  expect(
+    within(totals).getByText('Has 1 line normally left out').closest('tr')?.textContent,
+  ).toMatch(/^Food/);
+});
+
+it('has a way past the chart, and is not a table with rows missing on paper', async () => {
+  serve(overTime);
+  open('?view=matrix&date=recent-3-month');
+  const grid = await table('Spending by category per month, CAD');
+  fireEvent.click(screen.getByRole('button', { name: 'Skip to the table' }));
+  expect(document.activeElement).toBe(within(grid).getByRole('button', { name: 'Food' }));
+  expect(grid.closest('.print\\:hidden')).toBeTruthy();
+  expect(
+    screen.getByText(/months: .* to .*\. No filters\. .* choose Export, then Print view/),
+  ).toBeTruthy();
+  choose('Totals');
+  const totals = await table('Spending by category, CAD');
+  fireEvent.click(screen.getByRole('button', { name: 'Skip to the table' }));
+  expect(document.activeElement).toBe(totals);
+});
+
+it('says on paper what it is narrowed to, and prints no panel and no note on the chart', async () => {
+  serve([...base, line(107, 6000, [car])]);
+  open(`?category=${food}&q=line&chart=donut&currency=CAD`);
+  const panel = await screen.findByRole('dialog', { name: 'Spending' });
+  expect(panel.className).toContain('print:hidden');
+  const overlay = document.querySelector('[data-slot=sheet-overlay]');
+  expect(overlay?.className).toContain('print:hidden');
+  const link = await within(panel).findByRole('link', { name: 'Open in Transactions' });
+  // Two classes for one border: the later one in the style sheet would win, and hide it.
+  expect(link.className).not.toContain('border-transparent');
+  const scope = await screen.findByText(/^Spending by category\./);
+  await waitFor(() => expect(scope.textContent).toMatch(/month: .+ to .+\. Text: “line”/));
+  expect(scope.textContent).toContain('“line”. Category: Food. This page has totals only');
+  expect(screen.getByText(/^No donut here:/).className).toContain('print:hidden');
+});
+
+it('prints the whole table, with every sub-category open', async () => {
+  serve(overTime);
+  open('/print?view=matrix&date=recent-3-month&q=line&refunds=separate');
+  const totals = await table('Spending by category, per month, CAD');
+  expect(texts(totals)).toEqual([]);
+  expect(paperRows(totals)).toEqual([
+    'Food | $111.00 | $50.00 | 4',
+    'Groceries | $90.00 | $45.00 | 2',
+    'Food, no sub-category | $21.00 | $5.00 | 2',
+    'Car | $25.00 | $12.50 | 1',
+    'Refunds | $5.00 | $2.50',
+    'Total | $136.00 | $62.50 | 5',
+  ]);
+  const first = periodLabel(addPeriods(lastMonth, -1));
+  const months = await table(`Spending by category, per month, CAD, from ${first}`);
+  expect(within(months).getAllByRole('columnheader')).toHaveLength(4);
+  expect(paperRows(months)).toEqual([
+    'Food | $30.00 | $70.00 | $11.00',
+    'Groceries | $30.00 | $60.00 | –',
+    'Food, no sub-category | – | $10.00 | $11.00',
+    'Car | – | $25.00 | –',
+    'Refunds | $0.00 | $5.00 | $0.00',
+    'Total | $30.00 | $95.00 | $11.00',
+  ]);
+  const sheet = screen.getByRole('article');
+  expect(sheet.textContent).toMatch(/Recent 3 months: .* to .*Text: “line”/);
+  expect(within(sheet).queryAllByRole('link')).toEqual([]);
+  expect(screen.getByRole('link', { name: 'Back to the report' }).getAttribute('href')).toContain(
+    'view=matrix',
+  );
+  const print = vi.fn();
+  vi.stubGlobal('print', print);
+  fireEvent.click(screen.getByRole('button', { name: 'Print or save as PDF' }));
+  expect(print).toHaveBeenCalledOnce();
+});
+
+it('prints refunds as a column beside totals, and names the periods of its averages', async () => {
+  serve(overTime);
+  open('/print?date=recent-3-month&refunds=separate');
+  const totals = await table('Spending by category, CAD');
+  expect(paperRows(totals)[0]).toBe('Food | $111.00 | 81.6% | $5.00 | 4');
+  expect(paperRows(totals).at(-1)).toBe('Total | $136.00 | – | $5.00 | 5');
+  cleanup();
+  open('/print?type=net&date=recent-3-month');
+  const net = await table('Net income, per month, CAD');
+  expect(paperRows(net).slice(-2)).toEqual([
+    'Total | $900.00 | $131.00 | $769.00',
+    'Average per full month | $450.00 | $60.00 | $390.00',
+  ]);
+  expect(screen.getByText(/^Averages are over 2 full months: /)).toBeTruthy();
 });

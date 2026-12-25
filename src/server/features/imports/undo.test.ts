@@ -30,10 +30,12 @@ beforeEach(() => {
   ({ app, db } = testApp());
   accountId = addAccount(db, { name: 'Everyday' }).id;
 });
-const { call, upload, commit, undo, confirm, importFile, refused } = importCalls(() => ({
-  app,
-  accountId,
-}));
+const { call, upload, commit, undo, confirm, importFile, refused, setUp, decide } = importCalls(
+  () => ({
+    app,
+    accountId,
+  }),
+);
 
 const all = () => db.select().from(transactions).orderBy(transactions.date).all();
 const read = (id = '') =>
@@ -100,7 +102,7 @@ describe('undoing', () => {
       .run();
     expect(await call('GET', `/${id}/undo`)).toMatchObject({ removed: 3, edited: 4 });
     expect((await refused('POST', `/${id}/undo`, {}, 409)).code).toBe('edited_since');
-    await undo(id, { edited: 'keep' });
+    await undo(id, 'keep');
     const kept = all().filter((row) => row.accountId === accountId && !row.parentId);
     expect(kept.map((row) => row.id).toSorted()).toEqual([grocer, cafe, books, hydro].toSorted());
     expect((await upload('signed.csv')).counts).toMatchObject({ duplicate: 4, added: 3 });
@@ -109,7 +111,7 @@ describe('undoing', () => {
   it('removes edited ones too when told to', async () => {
     const { id } = await importFile('signed.csv');
     updateTransactions(db, [all()[1]?.id ?? ''], { notes: 'Mine' }, 'manual');
-    await undo(id, { edited: 'remove' });
+    await undo(id, 'remove');
     expect(all()).toEqual([]);
   });
 
@@ -134,7 +136,7 @@ describe('undoing', () => {
   it('keeps payees, categories and tags that are in use by now', async () => {
     const { id, categories: paths } = await upload('decimal-comma.csv');
     const create = paths.map(({ path }) => ({ path, categoryId: null, create: true }));
-    await call('PUT', `/${id}/setup`, { categories: create });
+    await setUp(id, { categories: create });
     await commit(id);
     const [payee, other] = db.select().from(payees).all();
     const category = db.select().from(categories).all().at(-1);
@@ -156,7 +158,7 @@ describe('undoing', () => {
     expect(all()).toEqual([]);
     const next = await upload('bank-sgml.ofx');
     expect(next.counts).toEqual({ ...nothing, added: 3, deleted: 1 });
-    await call('PATCH', `/${next.id}/rows`, {
+    await decide(next.id, {
       action: 'add',
       rows: { proposal: 'deleted', except: [] },
     });
@@ -268,7 +270,7 @@ describe('undoing brings everything back', () => {
   const importIt = async () => {
     const { id, categories: paths } = await upload(file);
     const create = paths.map(({ path }) => ({ path, categoryId: null, create: true }));
-    await call('PUT', `/${id}/setup`, { categories: create });
+    await setUp(id, { categories: create });
     expect((await commit(id)).counts).toMatchObject({ matched: 1, added: 3 });
     return id;
   };
@@ -291,7 +293,7 @@ describe('undoing brings everything back', () => {
     const id = await importIt();
     change(mine, { notes: 'Mine' });
     change(all().find(({ amount }) => amount === 10_000)?.id, { notes: 'Pay' });
-    await undo(id, { edited: 'remove' });
+    await undo(id, 'remove');
     const after = dump();
     const [row] = after.transactions ?? [];
     expect(row).toMatchObject({ id: mine, notes: 'Mine', manualFields: ['notes'] });
@@ -445,7 +447,7 @@ describe('a side of a transfer that was deleted', () => {
   const addBack = async () => {
     const { id } = await upload('signed.csv');
     const rows = { proposal: 'deleted', except: [] };
-    await call('PATCH', `/${id}/rows`, { action: 'add', rows });
+    await decide(id, { action: 'add', rows });
     expect((await commit(id)).counts).toMatchObject({ restored: 1 });
     return id;
   };
@@ -514,7 +516,7 @@ describe('deleted rows', () => {
     const next = await upload(file);
     if (next.blockers.length > 0) await confirm(next.id);
     const everything = { action: 'add', rows: { proposal: 'deleted', except: [] } };
-    await call('PATCH', `/${next.id}/rows`, everything);
+    await decide(next.id, everything);
     expect((await commit(next.id)).counts).toMatchObject({ added: 6000 });
     expect(db.select().from(importTombstones).all()).toEqual([]);
     await undo(next.id);
@@ -539,7 +541,7 @@ describe('deleted rows', () => {
     await undo(first);
     const second = await start();
     const everything = { action: 'add', rows: { except: [] } };
-    await call('PATCH', `/${second}/rows`, everything);
+    await decide(second, everything);
     await commit(second);
     deleteAccount(db, other, 'Other');
     expect(await undo(second)).toMatchObject({ status: 'undone' });
@@ -565,7 +567,7 @@ describe('the number of an account', () => {
     const { id, routes } = await upload(file('2026-03-05', 'W2'));
     const [route] = routes;
     const moved = { key: route?.key, currency: route?.currency, accountId: wrong };
-    await call('PUT', `/${id}/setup`, { routes: [moved] });
+    await setUp(id, { routes: [moved] });
     await commit(id);
     expect([account()?.importKeys, account(wrong)?.importKeys]).toEqual([[], ['001']]);
     await undo(id);

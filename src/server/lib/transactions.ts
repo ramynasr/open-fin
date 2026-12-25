@@ -360,6 +360,29 @@ export function updateEach(
   });
 }
 
+export interface OccurrenceLink {
+  transactionId: string;
+  /** Null takes the link away. */
+  occurrenceId: string | null;
+}
+
+/**
+ * Says which recurring occurrence each transaction pays. It is one statement for all of them, where
+ * `updateTransactions` needs one for every different value. A link is nothing the owner fills in, so
+ * it leaves `manual_fields` alone. A part of a split never has one and is skipped.
+ *
+ * The `+` keeps SQLite from the index on the parent, which is null for nearly every row: it would then
+ * go through all links for each of them instead of finding each transaction by its id.
+ */
+export function linkOccurrences(db: Db, links: OccurrenceLink[]) {
+  if (links.length === 0) return;
+  const { id, parentId } = transactions;
+  const pairs = sql`(select value ->> 'transactionId' as id, value ->> 'occurrenceId' as occurrence_id from json_each(${JSON.stringify(links)}))`;
+  db.run(
+    sql`update ${transactions} set recurring_occurrence_id = link.occurrence_id, updated_at = ${new Date().toISOString()} from ${pairs} as link where ${id} = link.id and +${parentId} is null`,
+  );
+}
+
 interface ChangeOptions {
   /** Null leaves the record of who set what as it is. */
   by: ChangedBy | null;
@@ -404,7 +427,8 @@ function planChange(
 
   let derived = row.derivedExclusions;
   if (given.categoryId !== undefined) {
-    if (by) next.categorySource = by;
+    // Nobody but the owner chooses to have none.
+    if (by) next.categorySource = given.categoryId || by === 'manual' ? by : null;
     const wasTransfer = isTransfer(tree, row.categoryId);
     if (!wasTransfer && isTransfer(tree, given.categoryId)) {
       derived = exclusionFields.filter((field) => !row[field] && !isLocked(field));

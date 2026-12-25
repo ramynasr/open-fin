@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../../db/client.ts';
 import {
@@ -7,6 +7,7 @@ import {
   payeeAliases,
   payees,
   plannedItems,
+  recurringOccurrences,
   recurringSeries,
   rules,
   savedFilters,
@@ -235,6 +236,28 @@ it('keeps the name of a merged payee as another spelling of the one that stays',
   ]);
 });
 
+it.each([
+  ['category', addCategory, reassignCategory],
+  ['payee', addPayee, reassignPayee],
+  ['tag', addTag, reassignTag],
+])('moves and drops a %s that a report with broken JSON still names', (_, add, reassign) => {
+  const [old, next] = [add(db, 'Old').id, add(db, 'Next').id];
+  const broken = (id: string) => `{"filter":{"ids":["${id}"`;
+  const names = (id: string) => [
+    { name: 'Broken', config: sql.raw(`'${broken(id)}'`) },
+    { name: 'Whole', config: { ids: [id] } },
+  ];
+  const stored = () =>
+    db.select({ config: sql`config` }).from(savedReports).orderBy(savedReports.name).all();
+  db.insert(savedReports).values(names(old)).run();
+  reassign(db, old, next);
+  expect(stored().map(({ config }) => config)).toEqual([broken(old), `{"ids":["${next}"]}`]);
+  db.delete(savedReports).run();
+  db.insert(savedReports).values(names(next)).run();
+  reassign(db, next, null);
+  expect(stored()[0]?.config).toBe(broken(next));
+});
+
 it('moves a tag, also where both were present', () => {
   const [old, next] = [addTag(db, 'Trip').id, addTag(db, 'Travel').id];
   const one = addTransaction(db, { accountId, amount: -1, tagIds: [old] }).id;
@@ -249,4 +272,29 @@ it('moves a tag, also where both were present', () => {
   expect(reassignTag(db, next, null).toSorted()).toEqual([one, both].toSorted());
   expect(db.select().from(rules).get()?.actions).toEqual({ addTagIds: [] });
   db.delete(tags).run();
+});
+
+it('names what can now pay the series that came to a payee, and nothing else of it', () => {
+  const [from, to] = [addPayee(db, 'Brick Parsnip').id, addPayee(db, 'Brick Parsnip Inc').id];
+  const series = db
+    .insert(recurringSeries)
+    .values({
+      ...{ name: 'Rent', kind: 'bill', amount: -1, accountId, payeeId: from },
+      ...{ schedule: { every: 'once' }, startDate: '2026-03-10' },
+    })
+    .returning()
+    .get();
+  const dates = { scheduledDate: '2026-03-10', dueDate: '2026-03-10' };
+  db.insert(recurringOccurrences)
+    .values({ seriesId: series.id, ...dates })
+    .run();
+  const add = (date: string, more = {}) =>
+    addTransaction(db, { accountId, amount: -1, payeeId: to, date, ...more }).id;
+  const near = [add('2026-02-28'), add('2026-03-20')];
+  add('2026-02-27');
+  add('2026-03-21');
+  add('2026-03-10', { payeeId: null });
+  add('2026-03-10', { deletedAt: '2026-03-10T00:00:00Z' });
+  expect(reassignPayee(db, from, to).toSorted()).toEqual(near.toSorted());
+  expect(reassignPayee(db, to, null)).toHaveLength(5);
 });
