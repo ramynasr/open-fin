@@ -488,9 +488,13 @@ form, and no message says "always".
 - A rule there is only gets another category, and only when it is on, looks for a text alone, does not
   stop the others and does nothing else than give a category, or a name to the payee, which the message
   then says. Otherwise there is a new rule above all others. "Always" never turns a rule on or moves one.
-- The new rule also wins over an older one for some amounts or accounts. The message says that it goes to
-  the top, and names those rules (`over`), also one that gave no category but stopped the others. Where a
-  rule looks for a pattern in the payee that fits no name known by now, the message says "may".
+- The new rule also wins over older ones. The message says that it goes to the top, and names those
+  rules (`over`). `findOverruled` tries the amounts and accounts where the limits of a rule begin and end,
+  so it only names one that decides on some of these now: it gives another category, or keeps the rules
+  below from giving any. The rule that gave the transaction its category is not named, as changing that is
+  the point. After an entry by hand, one that is only for imports is named too.
+- Where a rule looks for a pattern in the payee that fits no name known by now, the message says "may". It
+  is only named when the pattern has to do with the bank text: it fits some of the words, or shares one.
 - A rule with a pattern is never changed, because a large import may leave it out. One that looks for a
   pattern in the payee is taken to fit, because the import can give a name that no one knows yet.
 - With a bank text the rule looks for that. One for the payee is only made where there is no text.
@@ -1089,6 +1093,9 @@ account goes from them with `forgetAccount`. A merge can make a filter ask for w
 takes one of the two out, also where a category above or below is the cause. It is what the filter leaves
 out, unless the filter asks for all around that as well: then it would find more than it should. The answer
 to the merge names these filters and reports in `adjusted`, and the app tells the owner to look at them.
+What was under a part that goes stays left out by its own name: "Food but not Chips". Only lines that are now
+directly in the target can come back. Moving a category changes no filter, because the owner can move it
+back; the answer names in `emptied` those that find nothing any more, and the app says so.
 The page of one account does not offer them, because they are for all
 accounts. `NameDialog` in `src/web/components/` asks for the name of a filter or a report.
 
@@ -1291,7 +1298,11 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   deleted or given another schedule. A start or end date that cannot be read has the same effect. A new
   schedule alone does not repair it; send the date as well.
 - **A transfer** that repeats needs two accounts in the same currency (422 `other_currency`). Marking one as
-  paid creates only the side it leaves.
+  paid also links the side that arrives (`other-side.ts`): one that is there already, at most five days
+  away, or else a new one. It is linked with `rule`, which counts for none of the owner's rules, and a
+  refusal leaves the payment alone. What it adds is announced in `newIds`, like any entry by hand. In a
+  closed account nothing is added. The answer says in `undo` what to take back besides the payment.
+  Matching links no other side, which is left to the suggestions.
 - **Matching** is `settle(db)`, in the phase `match` of `transactions.changed` and `daily`. It looks at
   all open occurrences, so it needs no list of what changed and may run at any time. Rules are in
   `matching.ts` and in `amountFits` of `src/shared/recurring.ts`: same payee, same account, 10 days, the
@@ -1304,6 +1315,13 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   it lets go of a transaction that was moved to an account in another currency. On a deleted transaction
   the link stays only if it was made by hand, so that restoring it brings the link back.
 - A linked transaction changes in nothing else: its category and exclusions stay what they were.
+- **Detection** is `detectSeries(db, today)`, worked out anew for each `GET /api/recurring/detected` and
+  stored nowhere. It looks at the last 37 months of transactions without a link, by payee, account and
+  direction. The rules are in `patterns.ts`, which is pure; they prefer missing something over nonsense.
+  Nothing is proposed that a series is about, ended ones too, or that was dismissed: one payment as near to
+  that amount as `auto` matching allows is enough, so a new price brings nothing back. The side of a
+  linked transfer that arrives is left out, whatever its category. `recurring_dismissals` keeps `payeeId:accountId:in|out:amount`, or `any` for
+  an amount that varies. `reassignPayee` moves those along.
 - Totals per month and year count occurrences by due date, with the real amount once paid.
   `totalRanges` says which: this month, and the 12 full months after it.
 - Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&settledFrom&status&seriesId`.

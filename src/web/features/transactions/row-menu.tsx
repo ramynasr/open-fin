@@ -13,16 +13,20 @@ import { payeeText } from './cells';
 interface TransactionMenuProps {
   row: TransactionRow;
   onCreateRule: (row: TransactionRow) => void;
+  onLinkSeries: (row: TransactionRow) => void;
 }
 
 /** What can be done with a transaction besides opening it and changing its cells. */
-export function TransactionMenu({ row, onCreateRule }: TransactionMenuProps) {
+export function TransactionMenu({ row, onCreateRule, onLinkSeries }: TransactionMenuProps) {
   const button = useRef<HTMLButtonElement>(null);
   const opensDialog = useRef(false);
   // Rules pass over a split, and one without any text says nothing to look for.
-  if (row.parts.length > 0 || !(row.originalDescription?.trim() || row.payeeName)) {
-    return <span className="block size-7 max-sm:size-10" />;
-  }
+  const canHaveRule =
+    row.parts.length === 0 && Boolean(row.originalDescription?.trim() || row.payeeName);
+  const ask = (open: (row: TransactionRow) => void) => () => {
+    opensDialog.current = true;
+    open(row);
+  };
   return (
     <DropdownMenu
       onOpenChange={(isOpen) => {
@@ -53,13 +57,15 @@ export function TransactionMenu({ row, onCreateRule }: TransactionMenuProps) {
         finalFocus={() => (opensDialog.current ? false : button.current?.closest('table'))}
         className="w-64 max-md:[&_[role=menuitem]]:min-h-10"
       >
-        <DropdownMenuItem
-          onClick={() => {
-            opensDialog.current = true;
-            onCreateRule(row);
-          }}
-        >
-          Create rule from this transaction…
+        {canHaveRule && (
+          <DropdownMenuItem onClick={ask(onCreateRule)}>
+            Create rule from this transaction…
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onClick={ask(onLinkSeries)}>
+          {row.recurringOccurrenceId
+            ? 'Linked to a recurring series…'
+            : 'Link to a recurring series…'}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
