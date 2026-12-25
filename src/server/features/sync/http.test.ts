@@ -1,5 +1,5 @@
 import { createServer, type RequestListener, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, createServer as createSocketServer, type Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createHttpClient, isPublicAddress, isPublicHost } from './http.ts';
 
@@ -84,6 +84,63 @@ describe('the client', () => {
     server?.close();
     const slow = await serve((_, response) => void response.write('x'));
     await expect(get(slow, { timeoutMs: 100 })).rejects.toMatchObject({ code: 'timeout' });
+  });
+
+  describe('ends in time when a server', () => {
+    const headers = (status: string) => `HTTP/1.1 ${status}\r\n`;
+    const drip = (socket: Socket, start: string, piece: string) => {
+      socket.write(start);
+      const timer = setInterval(() => socket.write(piece), 20);
+      socket.on('close', () => clearInterval(timer));
+    };
+    it.each<[string, string, (socket: Socket) => void]>([
+      [
+        'switches to another protocol',
+        'unavailable',
+        (socket) =>
+          socket.write(
+            `${headers('101 Switching Protocols')}Connection: Upgrade\r\nUpgrade: other\r\n\r\n`,
+          ),
+      ],
+      ['hangs up without a word', 'unreachable', (socket) => socket.end()],
+      ['says nothing', 'timeout', () => {}],
+      [
+        'only says that it is busy',
+        'timeout',
+        (socket) => drip(socket, '', `${headers('102 Processing')}\r\n`),
+      ],
+      [
+        'sends its headers bit by bit',
+        'timeout',
+        (socket) => drip(socket, headers('200 OK'), 'X-More: 1\r\n'),
+      ],
+      [
+        'sends its text bit by bit',
+        'timeout',
+        (socket) => drip(socket, `${headers('200 OK')}Content-Length: 100000\r\n\r\n`, 'x'),
+      ],
+      [
+        'hangs up in the middle',
+        'unreachable',
+        (socket) => socket.end(`${headers('200 OK')}Content-Length: 100\r\n\r\nhalf`),
+      ],
+    ])('%s (%s)', { timeout: 3000 }, async (_name, code, answer) => {
+      const sockets: Socket[] = [];
+      const raw = createSocketServer((socket) => {
+        sockets.push(socket);
+        socket.on('error', () => {});
+        socket.once('data', () => answer(socket));
+      });
+      await new Promise<void>((resolve) => raw.listen(0, '127.0.0.1', resolve));
+      const url = new URL(`http://127.0.0.1:${(raw.address() as AddressInfo).port}/accounts`);
+      try {
+        await expect(get(url, { timeoutMs: 300 })).rejects.toMatchObject({ code });
+        await expect.poll(() => sockets.every(({ destroyed }) => destroyed)).toBe(true);
+      } finally {
+        for (const socket of sockets) socket.destroy();
+        raw.close();
+      }
+    });
   });
 
   it('says when nobody answers', async () => {

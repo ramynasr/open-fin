@@ -84,18 +84,22 @@ export function createHttpClient({
         reject(new ProviderError('address'));
         return;
       }
-      const signal = AbortSignal.timeout(timeoutMs);
-      const failed = (error: Error) =>
-        reject(
-          error instanceof ProviderError
-            ? error
-            : new ProviderError(signal.aborted ? 'timeout' : 'unreachable'),
+      let isOver = false;
+      const finish = (settle: () => void) => {
+        if (isOver) return;
+        isOver = true;
+        clearTimeout(deadline);
+        settle();
+        request.destroy();
+      };
+      const fail = (error: Error) =>
+        finish(() =>
+          reject(error instanceof ProviderError ? error : new ProviderError('unreachable')),
         );
       const request = (isPlain ? httpRequest : httpsRequest)(
         url,
         {
           method,
-          signal,
           lookup: lookupPublic,
           // A connection of its own, so that each one goes through the check above.
           agent: false,
@@ -112,20 +116,25 @@ export function createHttpClient({
           let size = 0;
           response.on('data', (chunk: Buffer) => {
             size += chunk.length;
-            if (size <= maxBytes) return void chunks.push(chunk);
-            failed(new ProviderError('too_large'));
-            request.destroy();
+            if (size > maxBytes) fail(new ProviderError('too_large'));
+            else chunks.push(chunk);
           });
-          response.on('error', failed);
-          response.on('end', () =>
-            resolve({
-              status: response.statusCode ?? 0,
-              body: Buffer.concat(chunks).toString('utf8'),
-            }),
-          );
+          response.on('error', fail);
+          response.on('end', () => {
+            const body = Buffer.concat(chunks).toString('utf8');
+            finish(() => resolve({ status: response.statusCode ?? 0, body }));
+          });
         },
       );
-      request.on('error', failed);
+      // One limit for all of it, whatever the server sends in the meantime and however slowly.
+      const deadline = setTimeout(() => fail(new ProviderError('timeout')), timeoutMs);
+      request.on('error', fail);
+      // An answer with status 101 is no error and no response. Nobody asked for another protocol.
+      request.on('upgrade', (_response, socket) => {
+        socket.destroy();
+        fail(new ProviderError('unavailable'));
+      });
+      request.on('close', () => fail(new ProviderError('unreachable')));
       request.end();
     });
 }
