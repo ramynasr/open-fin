@@ -123,8 +123,10 @@ Requests for any other host name are refused, and so are changes sent by another
 
 ## Shared components
 
-In `src/web/components/`. Use these before building another one, and extend them when something is
-missing. In development, `/dev/components` shows each of them with invented data in all its states.
+In `src/web/components/`. Use these before building another one. They are a shared hotspot: a feature
+that needs a change makes it in its own PR, as a small, backwards-compatible commit with its own
+tests, and lists it in the PR body. In development, `/dev/components` shows each of them with
+invented data in all its states.
 
 | Component | Use it for |
 |---|---|
@@ -143,8 +145,11 @@ missing. In development, `/dev/components` shows each of them with invented data
   `src/web/lib/chart-colors.ts` only. Pass a record's stored colour with its series, so that it looks
   the same in every chart; a series without one gets a colour from its key.
 - `DataTable` selection is a `RowSelection`: either row ids, or `matching`, which means every row of
-  the current query except some. Send the query and the exceptions to the server for the second kind,
-  and reset the selection when the query changes.
+  the current query except some. Send the query and the exceptions to the server for the second kind.
+  Reset the selection when the query changes, and call `pruneSelection` when a complete list
+  refreshes without some of its rows.
+- Category and tag icons are stored under their lucide name. `src/web/lib/category-icons.ts` lists
+  the ones the app can draw, which must include every icon of the default category tree.
 - A development-only route returns `notFound()` unless `import.meta.env.DEV`, and loads its page with
   a dynamic import behind the same check, which keeps the page out of the build.
 

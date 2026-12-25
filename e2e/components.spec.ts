@@ -1,3 +1,4 @@
+import { readdir, readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { expect, test } from './test';
 
@@ -6,13 +7,36 @@ import { expect, test } from './test';
 const table = (page: Page) => page.getByRole('treegrid', { name: 'Demo transactions' });
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 640;
 
+const tableState = (page: Page, name: string) =>
+  page.getByRole('group', { name: 'Table state' }).getByRole('radio', { name }).check();
+
+/** The table scrolls inside the element around it. */
+const frame = (page: Page) => table(page).locator('..');
+const scrollTop = (page: Page) => frame(page).evaluate((element) => element.scrollTop);
+
+async function scrollTo(page: Page, top: number) {
+  await frame(page).evaluate((element, to) => element.scrollTo(0, to), top);
+  await expect.poll(() => rowInView(page, 0)).not.toBeUndefined();
+}
+
+/** The id of a row that is fully in view, counted from the top of the frame. */
+const rowInView = (page: Page, position: number) =>
+  frame(page).evaluate((element, at) => {
+    const { top, bottom } = element.getBoundingClientRect();
+    const rows = [...element.querySelectorAll<HTMLElement>('tr[data-row]')].filter((row) => {
+      const box = row.getBoundingClientRect();
+      return box.top >= top + 40 && box.bottom <= bottom;
+    });
+    return rows[at]?.dataset.row;
+  }, position);
+
 test.beforeEach(async ({ page, devUrl }) => {
   await page.goto(`${devUrl}/dev/components`);
   await expect(page.getByRole('heading', { level: 1, name: 'Components' })).toBeVisible();
 });
 
 test('the gallery shows every component within the width of the page', async ({ page }) => {
-  await expect(page.getByRole('figure')).toHaveCount(4);
+  await expect(page.getByRole('figure')).toHaveCount(6);
   await expect(page.getByRole('progressbar')).toHaveCount(4);
   await expect(page.getByRole('table', { name: 'Spending by category and month' })).toBeVisible();
   const overflow = await page.evaluate(
@@ -24,7 +48,7 @@ test('the gallery shows every component within the width of the page', async ({ 
       await page.getByRole('group', { name: group }).getByRole('radio', { name: state }).check();
     }
   }
-  await expect(page.getByRole('alert')).toHaveCount(5);
+  await expect(page.getByRole('alert')).toHaveCount(8);
 });
 
 test('table rows can be selected with the pointer, up to the whole query', async ({ page }) => {
@@ -32,19 +56,57 @@ test('table rows can be selected with the pointer, up to the whole query', async
   await boxes.nth(0).click();
   await boxes.nth(3).click({ modifiers: ['Shift'] });
   await expect(page.getByText('4 rows selected')).toBeVisible();
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe('');
   await table(page).getByRole('checkbox', { name: 'Select all loaded rows' }).click();
   await page.getByRole('button', { name: 'Select all 5,000 matching rows' }).click();
   await boxes.nth(1).click();
-  await expect(page.getByText('4,999 rows selected')).toBeVisible();
+  await expect(page.getByText('All matching rows selected, except 1')).toBeVisible();
+  await table(page).getByRole('checkbox', { name: 'Select all loaded rows' }).click();
+  await expect(page.getByText('All 5,000 matching rows selected')).toBeVisible();
   await page.getByRole('button', { name: 'Clear selection' }).click();
   await expect(page.getByText('rows selected')).toHaveCount(0);
 });
 
+test('a click in a scrolled table leaves the rows where they are', async ({ page }) => {
+  await tableState(page, 'All 5,000');
+  await table(page).scrollIntoViewIfNeeded();
+  await scrollTo(page, 4000);
+  const clicked = table(page).locator(`tr[data-row="${await rowInView(page, 3)}"]`);
+  await clicked.click({ position: { x: 100, y: 12 } });
+  await expect(clicked).toHaveAttribute('data-active');
+  expect(await scrollTop(page)).toBe(4000);
+  const ticked = table(page).locator(`tr[data-row="${await rowInView(page, 5)}"]`);
+  await ticked.getByRole('checkbox').click();
+  await expect(page.getByText('1 row selected')).toBeVisible();
+  expect(await scrollTop(page)).toBe(4000);
+});
+
+test('a key press on an active row out of view shows the row before it acts', async ({ page }) => {
+  await tableState(page, 'All 5,000');
+  await table(page).focus();
+  await page.keyboard.press('ArrowDown');
+  await scrollTo(page, 9000);
+  await page.keyboard.press('Space');
+  await expect(table(page).locator('tr[data-active]')).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('row selected')).toHaveCount(0);
+  await page.keyboard.press('Space');
+  await expect(page.getByText('1 row selected')).toBeVisible();
+});
+
+test('a note is saved when its row scrolls away while it is typed', async ({ page }) => {
+  test.skip(isPhone(page), 'cards have no notes');
+  await tableState(page, 'All 5,000');
+  const row = table(page).locator('tr[data-row="t0"]');
+  await row.getByRole('button', { name: /^Edit Note/ }).click();
+  await page.keyboard.type('Birthday cake');
+  await scrollTo(page, 9000);
+  await expect(row).toHaveCount(0);
+  await scrollTo(page, 0);
+  await expect(row.getByRole('button', { name: 'Edit Note: Birthday cake' })).toBeVisible();
+});
+
 test('the table works from the keyboard and keeps the active row in view', async ({ page }) => {
-  await page
-    .getByRole('group', { name: 'Table state' })
-    .getByRole('radio', { name: 'All 5,000' })
-    .check();
+  await tableState(page, 'All 5,000');
   await table(page).focus();
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Space');
@@ -64,11 +126,16 @@ test('the table works from the keyboard and keeps the active row in view', async
 });
 
 test('scrolling to the end of a batch loads the next one', async ({ page }) => {
-  const count = async () => Number(await table(page).getAttribute('aria-rowcount'));
-  const before = await count();
+  await expect(table(page)).toHaveAttribute('aria-rowcount', '-1');
   await table(page).focus();
   await page.keyboard.press('End');
-  await expect.poll(count).toBeGreaterThan(before + 100);
+  const active = table(page).locator('tr[data-active]');
+  const lastRow = async () => {
+    await page.keyboard.press('End');
+    return Number((await active.getAttribute('data-row'))?.slice(1));
+  };
+  await expect(active).toHaveAttribute('data-row', 't199');
+  await expect.poll(lastRow).toBeGreaterThan(300);
 });
 
 test('columns sort, hide and stay hidden after a reload', async ({ page }) => {
@@ -101,6 +168,7 @@ test('a form guards unsaved changes, as a dialog and as a side panel', async ({ 
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await page.getByRole('button', { name: 'Discard changes' }).click();
     await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('button', { name: opener })).toBeFocused();
   }
 });
 
@@ -112,6 +180,7 @@ test('a destructive action can be cancelled, and needs the name typed', async ({
   await expect(dialog.getByRole('button', { name: 'Delete account' })).toBeEnabled();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Delete account' })).toBeFocused();
 });
 
 test('charts open their figures by click and from the keyboard', async ({ page }) => {
@@ -130,9 +199,18 @@ test('charts open their figures by click and from the keyboard', async ({ page }
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
   await expect(opened).toContainText('Home, Jan');
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await expect(opened).toContainText('Groceries, all year');
 });
 
 test('the built app has no gallery', async ({ page }) => {
   await page.goto('/dev/components');
   await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
+  const assets = new URL('../dist/assets/', import.meta.url);
+  const scripts = (await readdir(assets)).filter((name) => name.endsWith('.js'));
+  const code = (
+    await Promise.all(scripts.map((name) => readFile(new URL(name, assets), 'utf8')))
+  ).join();
+  expect(code).toContain('Page not found');
+  expect(code).not.toContain('Fernhill Studio');
 });

@@ -7,7 +7,7 @@ import {
   LineSeries,
   StackedBars,
 } from '@/web/components/charts/charts';
-import { Heatgrid } from '@/web/components/charts/heatgrid';
+import { Heatgrid, type HeatgridColumn } from '@/web/components/charts/heatgrid';
 import { Sparkline } from '@/web/components/charts/sparkline';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { DeltaBadge } from '@/web/components/delta-badge';
@@ -178,7 +178,7 @@ function DialogDemo() {
         Delete account
       </Button>
       <FormDialog {...form} open={open === 'dialog'} />
-      <FormDialog {...form} open={open === 'sheet'} variant="sheet" />
+      <FormDialog {...form} open={open === 'sheet'} variant="sheet" size="lg" />
       <ConfirmDialog
         open={open === 'confirm'}
         onOpenChange={close}
@@ -207,6 +207,23 @@ const chartStates = [
   { value: 'empty', label: 'Empty' },
   { value: 'error', label: 'Error' },
 ] as const;
+
+const heatgridColumns: HeatgridColumn[] = [
+  {
+    key: 'year',
+    heading: 'Year',
+    cell: ({ values }) => formatCentsShort(values.reduce<number>((sum, v) => sum + (v ?? 0), 0)),
+  },
+  {
+    key: 'trend',
+    heading: 'Trend',
+    cell: ({ label, color, values }) => (
+      <div className="ml-auto h-6 w-20">
+        <Sparkline label={`${label} over the year`} color={color} values={values} />
+      </div>
+    ),
+  },
+];
 
 function ChartDemo() {
   const [state, setState] = useState<(typeof chartStates)[number]['value']>('ready');
@@ -245,6 +262,7 @@ function ChartDemo() {
             {...shared}
             label="Spending by month"
             data={periods.map((period, index) => ({ ...period, value: demoTotals[index] ?? 0 }))}
+            target={{ label: 'Target', value: 360_000 }}
             onSelect={({ label }) => setOpened(label)}
           />
         </div>
@@ -300,17 +318,40 @@ function ChartDemo() {
             onSelect={({ label }) => setOpened(label)}
           />
         </div>
+        <div>
+          <h3 className="mb-3">January by category</h3>
+          <BarSeries
+            {...shared}
+            label="January by category"
+            heading="Category"
+            data={groups.map(({ values, ...group }) => ({ ...group, value: values[0] ?? 0 }))}
+            onSelect={({ label }) => setOpened(label)}
+          />
+        </div>
+        <div>
+          <h3 className="mb-3">Two categories compared</h3>
+          <StackedBars
+            {...shared}
+            label="Two categories compared"
+            layout="grouped"
+            periods={periods.slice(0, 6)}
+            groups={groups.slice(1, 3)}
+            onSelect={openCell}
+          />
+        </div>
       </div>
-      {state === 'ready' && (
-        <Heatgrid
-          label="Spending by category and month"
-          groupHeading="Category"
-          periods={periods}
-          groups={groups}
-          formatValue={formatCentsShort}
-          onSelect={openCell}
-        />
-      )}
+      <Heatgrid
+        {...shared}
+        label="Spending by category and month"
+        groupHeading="Category"
+        periods={periods}
+        groups={groups}
+        totals={{ key: 'total', label: 'Total', values: demoTotals }}
+        extraColumns={heatgridColumns}
+        formatValue={formatCentsShort}
+        onSelect={openCell}
+        onSelectGroup={({ label }) => setOpened(`${label}, all year`)}
+      />
     </>
   );
 }
