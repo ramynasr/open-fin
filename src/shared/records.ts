@@ -19,6 +19,16 @@ export const mergeRequest = z
   .refine(({ fromIds, toId }) => !fromIds.includes(toId), 'A record cannot be merged into itself');
 export type MergeRequest = z.infer<typeof mergeRequest>;
 
+/**
+ * A saved filter or report that left out what a merge put into what it asks for, and lost that part.
+ * The answer to a merge, and to a deletion with a replacement, names them for the owner to look at. It
+ * is a 204 when there are none.
+ */
+export interface AdjustedFilter {
+  use: 'savedFilters' | 'savedReports';
+  name: string;
+}
+
 /** How many records of each sort refer to one directly, not through what is under it. */
 export interface Usage {
   /** A split counts once, and deleted ones not at all. */

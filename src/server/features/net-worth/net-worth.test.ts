@@ -214,6 +214,21 @@ describe('net worth', () => {
     expect(await expectNetSql(on), 'open again').toEqual([1025_00]);
   });
 
+  it('counts all that an account holds, also what goals have set aside in it', async () => {
+    setOpeningBalance(db, chequing, '2026-01-01', 1000_00);
+    const { status, body } = await call('POST', '/goals', {
+      ...{ name: 'Canoe', targetAmount: 900_00, startDate: '2026-05-01', accountId: chequing },
+      ...{ contributionMode: 'manual', monthlyAmount: 50_00, targetDate: null },
+      ...{ includeInPlan: true, notes: null },
+      opening: [{ accountId: chequing, amount: 400_00 }],
+    });
+    expect(status, JSON.stringify(body)).toBe(201);
+    expect((await call('GET', `/accounts/${chequing}`)).body.account).toMatchObject({
+      ...{ balance: 1000_00, available: 600_00 },
+    });
+    expect(await expectNetSql(on)).toEqual([1000_00]);
+  });
+
   it('says that records are missing also when their account was closed since', async () => {
     const old = addAccount(db, { name: 'Old Savings', type: 'savings' }).id;
     setOpeningBalance(db, chequing, '2024-01-01', 1000_00);

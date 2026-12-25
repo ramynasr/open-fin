@@ -10,10 +10,12 @@ import {
   trackers,
   transactions,
 } from '../../../db/schema/index.ts';
+import { randomFor } from '../../../db/seed/index.ts';
 import type { CategoryItem } from '../../../shared/categories.ts';
 import { totalsOf } from '../../../shared/ledger.ts';
 import type { CategoryKind } from '../../../shared/lists.ts';
 import type { Usage } from '../../../shared/records.ts';
+import type { RegisterFilter } from '../../../shared/transactions.ts';
 import { ledgerLines } from '../../lib/ledger.ts';
 import {
   addAccount,
@@ -401,6 +403,138 @@ describe('deleting', () => {
 
 describe('merging', () => {
   const merge = (id: string, toId: string) => call('POST', `/${id}/merge`, { toId });
+
+  describe('what a filter asks for and leaves out', () => {
+    const save = (filter: RegisterFilter) => {
+      db.delete(savedFilters).run();
+      db.insert(savedFilters).values({ name: 'Mine', filter }).run();
+    };
+    const saved = () => db.select().from(savedFilters).get()?.filter;
+    const told = { status: 200, body: { adjusted: [{ use: 'savedFilters', name: 'Mine' }] } };
+
+    it('tells the owner which filters and reports lost a part, once each', async () => {
+      const [food, snacks] = [addCategory(db, 'Food').id, addCategory(db, 'Snacks').id];
+      const filter = { categoryIds: [food], except: { categoryIds: [snacks] } };
+      save(filter);
+      db.insert(savedFilters)
+        .values({ name: 'Other', filter: { categoryIds: [snacks] } })
+        .run();
+      const config = { type: 'spending', filter };
+      db.insert(savedReports).values({ name: 'Year', config }).run();
+      expect(await merge(snacks, food)).toEqual({
+        status: 200,
+        body: {
+          adjusted: [
+            { use: 'savedFilters', name: 'Mine' },
+            { use: 'savedReports', name: 'Year' },
+          ],
+        },
+      });
+      expect(saved()).toEqual({ categoryIds: [food] });
+    });
+
+    it('does so for a category deleted with another in its place', async () => {
+      const [food, snacks] = [addCategory(db, 'Food').id, addCategory(db, 'Snacks').id];
+      save({ categoryIds: [food], except: { categoryIds: [snacks] } });
+      expect(await call('DELETE', `/${snacks}`, { replacementId: food })).toEqual(told);
+      expect(saved()).toEqual({ categoryIds: [food] });
+    });
+
+    it('counts what is above a category, before the merge and after it', async () => {
+      const [food, fuel] = [addCategory(db, 'Food').id, addCategory(db, 'Fuel').id];
+      const [groceries, dining] = [under(food, 'Groceries').id, under(food, 'Dining').id];
+      const diesel = under(fuel, 'Diesel').id;
+      // Leaving out Fuel would become leaving out all of Food.
+      save({ categoryIds: [groceries], except: { categoryIds: [fuel] } });
+      expect(await merge(fuel, food)).toEqual(told);
+      expect(saved()).toEqual({ categoryIds: [groceries] });
+      // What is wanted comes under what is left out.
+      save({ categoryIds: [diesel], except: { categoryIds: [dining] } });
+      expect(await merge(diesel, dining)).toEqual(told);
+      expect(saved()).toEqual({ categoryIds: [dining] });
+    });
+
+    it('counts a category that moves with the one above it, which the filter does not name', async () => {
+      const [food, car] = [addCategory(db, 'Food').id, addCategory(db, 'Car').id];
+      const fuel = under(car, 'Fuel').id;
+      save({ categoryIds: [fuel], except: { categoryIds: [food] } });
+      expect(await merge(car, food)).toEqual(told);
+      expect(saved()).toEqual({ categoryIds: [fuel] });
+    });
+
+    it('does not find more where all around it is asked for as well', async () => {
+      const [food, car] = [addCategory(db, 'Food').id, addCategory(db, 'Car').id];
+      const groceries = under(food, 'Groceries').id;
+      save({ categoryIds: [food, car], except: { categoryIds: [groceries] } });
+      expect(await merge(car, groceries)).toEqual(told);
+      expect(saved()).toEqual({ categoryIds: [food], except: { categoryIds: [groceries] } });
+    });
+
+    it('leaves alone what still finds something, or found nothing before', async () => {
+      const [food, car] = [addCategory(db, 'Food').id, addCategory(db, 'Car').id];
+      const [groceries, snacks] = [under(food, 'Groceries').id, under(food, 'Snacks').id];
+      save({ categoryIds: [food], except: { categoryIds: [snacks] } });
+      expect((await merge(snacks, groceries)).status).toBe(204);
+      const rest = { categoryIds: [food], except: { categoryIds: [groceries] } };
+      expect(saved()).toEqual(rest);
+      save({ categoryIds: [groceries], except: { categoryIds: [food] } });
+      expect((await merge(car, food)).status).toBe(204);
+      expect(saved()).toEqual({ categoryIds: [groceries], except: { categoryIds: [food] } });
+    });
+
+    it('never makes a filter find nothing, or lines it left out, without saying so', async () => {
+      const random = randomFor('merged filters');
+      const pick = <T>(items: T[]): T => items[Math.floor(random() * items.length)] as T;
+      const some = <T>(items: T[], most: number) => [
+        ...new Set(Array.from({ length: 1 + Math.floor(random() * most) }, () => pick(items))),
+      ];
+      const found = () => {
+        const filter = saved() as RegisterFilter;
+        return new Set(ledgerLines(db, { scope: 'all', ...filter }).map(({ id }) => id));
+      };
+      let adjusted = 0;
+      for (let round = 0; round < 150; round += 1) {
+        db.delete(transactions).run();
+        db.delete(savedFilters).run();
+        db.delete(categories).run();
+        const ids: string[] = [];
+        const parentOf = new Map<string, string>();
+        for (let index = 0; index < 9; index += 1) {
+          const above =
+            index < 3 ? undefined : pick(ids.filter((id) => !parentOf.has(parentOf.get(id) ?? '')));
+          const { id } = above
+            ? under(above, `C${round}-${index}`)
+            : addCategory(db, `C${round}-${index}`);
+          if (above) parentOf.set(id, above);
+          ids.push(id);
+          spend(id);
+        }
+        const parts = () => ({
+          ...(random() < 0.8 && { categoryIds: some(ids, 3) }),
+          ...(random() < 0.3 && { ownCategoryIds: some(ids, 2) }),
+        });
+        save({ ...parts(), except: { categoryIds: some(ids, 2), ...parts() } });
+        const filter = JSON.stringify(saved());
+        const before = found();
+        const [from, to] = [pick(ids), pick(ids)];
+        const { status } = await merge(from, to);
+        // Into itself, under itself, or too deep.
+        if (status >= 400) continue;
+        const after = found();
+        const what = `${filter}, ${from} into ${to}: ${JSON.stringify(saved())}`;
+        if (before.size > 0) expect(after.size, what).toBeGreaterThan(0);
+        if (status === 200) adjusted += 1;
+        else {
+          // Only lines of these two can be found now and not before.
+          const touched = new Set(
+            ledgerLines(db, { scope: 'all', categoryIds: [to] }).map(({ id }) => id),
+          );
+          for (const id of after) if (!touched.has(id)) expect(before.has(id), what).toBe(true);
+        }
+      }
+      expect(adjusted).toBeGreaterThan(5);
+    });
+  });
 
   it('moves everything to the target, with what is under it', async () => {
     const food = addCategory(db, 'Food', { sortOrder: 0 }).id;
