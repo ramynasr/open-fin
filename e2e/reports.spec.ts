@@ -190,10 +190,13 @@ test('a view is the same again from its URL, after a reload and with Back', asyn
   await page.getByRole('spinbutton', { name: 'How many' }).fill('5');
   await page.getByRole('button', { name: 'Use this range' }).press('Enter');
   await expect(page).toHaveURL(/date=last-5-month/);
+  // While it fades out, the list of dates has a choice of quarters too.
+  await expect(page.getByRole('button', { name: 'Use this range' })).toHaveCount(0);
   await page.getByRole('radio', { name: 'Sub-categories' }).press('Space');
-  await page.getByRole('radio', { name: 'Quarter' }).press('Space');
+  await page.getByRole('radio', { name: 'Quarter', exact: true }).press('Space');
   await page.getByRole('radio', { name: 'Shown apart' }).press('Space');
-  await expect(page.getByText('Refunds', { exact: true }).last()).toBeVisible();
+  // Only the new report has a figure for them.
+  await expect(section(page, 'CAD').getByText('Refunds', { exact: true }).first()).toBeVisible();
   await expect(page).toHaveURL(/refunds=separate/);
   await settled(page);
   const view = await content(page);
@@ -201,11 +204,11 @@ test('a view is the same again from its URL, after a reload and with Back', asyn
 
   await page.reload();
   await settled(page);
-  expect(await content(page)).toBe(view);
+  await expect.poll(() => content(page)).toBe(view);
   const copy = await context.newPage();
   await copy.goto(page.url());
   await settled(copy);
-  expect(await content(copy)).toBe(view);
+  await expect.poll(() => content(copy)).toBe(view);
   await copy.close();
 
   for (const left of [/bucket=quarter/, /level=2/, /date=last-5/]) {
@@ -214,8 +217,7 @@ test('a view is the same again from its URL, after a reload and with Back', asyn
   }
   await page.goBack();
   await expect(page).toHaveURL('/reports');
-  await settled(page);
-  expect(await content(page)).toBe(start);
+  await expect.poll(() => content(page)).toBe(start);
 });
 
 test('filters narrow a report, and leave its dates alone', async ({ page, app }) => {
