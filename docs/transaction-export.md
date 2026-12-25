@@ -72,9 +72,14 @@ Settings → Import reads this file as what it is, without questions.
 - The name of a payee is taken as it is written, whatever other names the payees here go by. So a payee that
   was merged into another one since the export is added again.
 
-What the file does not hold cannot come back:
+**Transfers are linked again** when both sides are in the file and both come in with the same import. They
+have the same `Transfer ID`, no third line has it, and they are opposite amounts in one currency on two
+accounts. Each side keeps the category it has in the file.
 
-- Links between transfers. The page for transfers suggests them again.
+What the file does not hold cannot come back, or not for certain:
+
+- Any other link between transfers, such as when one side was here already. The page for transfers suggests
+  it again, unless it is between two currencies.
 - Which part of a split a filter left out. The split then has only the parts in the file, and a single one
   becomes a plain transaction with both notes. The import says so before it saves; in a file without
   `Split amount` it can only tell that of a single part.

@@ -167,6 +167,7 @@ function readLine(cells: string[], line: number, keyOf: (key: string) => string)
   const splitId = text('Split ID');
   const accountId = text('Account ID') ?? '';
   const accountName = text('Account');
+  const transferId = idSchema.safeParse(text('Transfer ID'));
   return {
     line,
     id: text('ID'),
@@ -189,6 +190,7 @@ function readLine(cells: string[], line: number, keyOf: (key: string) => string)
     splitNotes: text('Split notes'),
     reviewed: is('Reviewed', 'yes'),
     flag: transactionFlags.find((flag) => is('Flag', flag)) ?? null,
+    transferId: transferId.success ? transferId.data : null,
     inPlan: !is('In plan', 'no'),
     inReports: !is('In reports', 'no'),
   };
@@ -208,6 +210,7 @@ function join(lines: Line[]): ParsedRow {
     splitNotes,
     reviewed,
     flag,
+    transferId,
     inPlan,
     inReports,
     ...row
@@ -216,10 +219,10 @@ function join(lines: Line[]): ParsedRow {
   if (lines.length === 1) {
     // A filter can leave one part of a split, which is a transaction like any other here.
     const notes = [row.notes, splitNotes].filter(Boolean).join('\n') || null;
-    return { ...row, notes, own: { ...own, parts: [], isPartial: splitId !== null } };
+    return { ...row, notes, own: { ...own, transferId, parts: [], isPartial: splitId !== null } };
   }
-  const parts = lines.flatMap(({ amount, category, tags, notes, inPlan, inReports }) =>
-    amount === null ? [] : [{ amount, category, tags, notes, inPlan, inReports }],
+  const parts = lines.flatMap(({ amount, category, tags, notes, transferId, inPlan, inReports }) =>
+    amount === null ? [] : [{ amount, category, tags, notes, transferId, inPlan, inReports }],
   );
   const isRead = parts.length === lines.length;
   const amount = parts.reduce((sum, { amount }) => sum + amount, 0);
@@ -228,6 +231,11 @@ function join(lines: Line[]): ParsedRow {
     amount: isRead ? amount : null,
     // All parts have the day of the split, unless somebody changed some of them in the file.
     date: lines.every(({ date }) => date === row.date) ? row.date : null,
-    own: { ...own, parts, isPartial: splitAmount !== null && splitAmount !== amount },
+    own: {
+      ...own,
+      transferId: null,
+      parts,
+      isPartial: splitAmount !== null && splitAmount !== amount,
+    },
   };
 }
