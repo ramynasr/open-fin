@@ -1,0 +1,257 @@
+import { useQuery } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { Plus, Wallet } from 'lucide-react';
+import { useId, useMemo, useState } from 'react';
+import {
+  type Account,
+  type AccountGroup,
+  availableCredit,
+  type ListedAccount,
+} from '@/shared/accounts';
+import { Sparkline } from '@/web/components/charts/sparkline';
+import { type DataColumn, DataTable } from '@/web/components/data-table';
+import { Money } from '@/web/components/money';
+import { PageShell } from '@/web/components/page-shell';
+import { EmptyState, ErrorState } from '@/web/components/states';
+import { Badge } from '@/web/components/ui/badge';
+import { Button } from '@/web/components/ui/button';
+import { Label } from '@/web/components/ui/label';
+import { Switch } from '@/web/components/ui/switch';
+import { AccountFormDialog } from './account-form';
+import { AccountMenu } from './account-menu';
+import { describeAccount, kindLabels, typeLabels } from './labels';
+import { MoveHandle } from './move-handle';
+import { accountsQuery, useReorder } from './queries';
+
+const noGroups: AccountGroup[] = [];
+
+export function AccountsPage() {
+  const [showHidden, setShowHidden] = useState(false);
+  const { data, error, isPending, refetch } = useQuery(accountsQuery(showHidden));
+  const [form, setForm] = useState({ key: 0, open: false });
+  const [announcement, setAnnouncement] = useState('');
+  const { place, save } = useReorder(showHidden);
+  const navigate = useNavigate();
+  const switchId = useId();
+
+  const groups = data?.groups ?? noGroups;
+  const hiddenCount = data?.hiddenCount ?? 0;
+  const rows = useMemo(() => groups.flatMap(({ accounts }) => accounts), [groups]);
+
+  function renderActions(account: ListedAccount) {
+    const group = groups.find(({ kind }) => kind === account.kind)?.accounts ?? [];
+    const position = group.indexOf(account);
+    const placeAt = (to: number) => {
+      // A row of another group is not found in this one.
+      if (to === -1 || to === position) return;
+      place(account.kind, account.id, to);
+      setAnnouncement(
+        `${account.name} is now ${to + 1} of ${group.length} in ${kindLabels[account.kind]}`,
+      );
+    };
+    return (
+      <span className="flex justify-end max-md:w-22">
+        {group.length > 1 && (
+          <MoveHandle
+            name={account.name}
+            position={position}
+            count={group.length}
+            onPlace={placeAt}
+            onPlaceAt={(rowId) => placeAt(group.findIndex(({ id }) => id === rowId))}
+            onSave={() => save(account.kind)}
+          />
+        )}
+        <AccountMenu account={account} />
+      </span>
+    );
+  }
+
+  // The actions know the place of each account, so the columns change with the groups.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  const columns = useMemo(
+    (): DataColumn<ListedAccount>[] => [
+      { id: 'name', header: 'Account', cell: (account) => <NameCell account={account} /> },
+      { id: 'type', header: 'Type', width: 130, cell: ({ type }) => typeLabels[type] },
+      {
+        id: 'credit',
+        header: 'Credit left',
+        width: 210,
+        align: 'end',
+        cell: (account) => <CreditLeft account={account} />,
+      },
+      {
+        id: 'trend',
+        header: 'Last 90 days',
+        width: 130,
+        cell: ({ trend }) => <Trend values={trend} />,
+      },
+      {
+        id: 'balance',
+        header: 'Balance',
+        width: 150,
+        numeric: true,
+        cell: ({ balance, currency }) => (
+          <Money amount={balance} currency={currency} className="font-semibold" />
+        ),
+      },
+      { id: 'actions', header: 'Actions', width: 90, align: 'end', cell: renderActions },
+    ],
+    [groups],
+  );
+
+  const addButton = (
+    <Button onClick={() => setForm({ key: form.key + 1, open: true })}>
+      <Plus />
+      Add account
+    </Button>
+  );
+
+  return (
+    <PageShell
+      title="Accounts"
+      description="What you hold and what you owe, account by account."
+      actions={rows.length > 0 && addButton}
+    >
+      <DataTable
+        label="Accounts"
+        rows={rows}
+        columns={columns}
+        getRowId={({ id }) => id}
+        getRowLabel={({ name }) => name}
+        density="comfortable"
+        // Every account shows at once, so the page scrolls and not the table.
+        className="max-h-none overscroll-auto"
+        loading={isPending}
+        error={
+          error &&
+          !data && (
+            <ErrorState
+              title="Your accounts could not load"
+              description={error.message}
+              onRetry={() => void refetch()}
+            />
+          )
+        }
+        empty={
+          <EmptyState
+            icon={Wallet}
+            title={hiddenCount > 0 ? 'Every account is closed or hidden' : 'No accounts yet'}
+            description={
+              hiddenCount > 0
+                ? 'Turn on the switch above to see them, or add another one.'
+                : 'Add your chequing account first, then your cards, savings and loans.'
+            }
+            action={addButton}
+          />
+        }
+        getSection={({ kind }) => ({
+          key: kind,
+          label: <GroupHeading group={groups.find((group) => group.kind === kind)} />,
+        })}
+        onRowActivate={({ id: accountId }) =>
+          void navigate({ to: '/accounts/$accountId', params: { accountId } })
+        }
+        renderCard={(account) => <AccountCard account={account} actions={renderActions(account)} />}
+        toolbar={
+          (hiddenCount > 0 || showHidden) && (
+            <div className="flex min-h-8 items-center gap-2">
+              <Switch id={switchId} checked={showHidden} onCheckedChange={setShowHidden} />
+              <Label htmlFor={switchId}>Show closed and hidden ({hiddenCount})</Label>
+            </div>
+          )
+        }
+      />
+      <output className="sr-only">{announcement}</output>
+      <AccountFormDialog
+        key={form.key}
+        open={form.open}
+        onOpenChange={(open) => setForm({ ...form, open })}
+      />
+    </PageShell>
+  );
+}
+
+function GroupHeading({ group }: { group?: AccountGroup }) {
+  if (!group) return null;
+  return (
+    <span className="flex flex-wrap items-center gap-x-4 py-1">
+      <span className="mr-auto">{kindLabels[group.kind]}</span>
+      {group.subtotals.map(({ currency, balance }) => (
+        <Money key={currency} amount={balance} currency={currency} className="text-foreground" />
+      ))}
+    </span>
+  );
+}
+
+function NameLink({ account: { id, name, closed, hidden } }: { account: Account }) {
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <Link
+        to="/accounts/$accountId"
+        params={{ accountId: id }}
+        className="truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        {name}
+      </Link>
+      {closed && <Badge variant="secondary">Closed</Badge>}
+      {hidden && <Badge variant="outline">Hidden</Badge>}
+    </span>
+  );
+}
+
+function NameCell({ account }: { account: Account }) {
+  return (
+    <>
+      <NameLink account={account} />
+      {account.institution && (
+        <span className="block truncate text-xs text-muted-foreground">{account.institution}</span>
+      )}
+    </>
+  );
+}
+
+function CreditLeft({ account }: { account: Account }) {
+  const { creditLimit, currency } = account;
+  const left = availableCredit(account);
+  if (creditLimit === null || left === null) return null;
+  return (
+    <span className="whitespace-nowrap text-muted-foreground">
+      <Money amount={left} currency={currency} className="text-foreground" /> of{' '}
+      <Money amount={creditLimit} currency={currency} />
+    </span>
+  );
+}
+
+function Trend({ values }: { values: readonly (number | null)[] }) {
+  return (
+    <span className="block h-7">
+      <Sparkline label="Balance over the last 90 days" values={values} />
+    </span>
+  );
+}
+
+function AccountCard({ account, actions }: { account: ListedAccount; actions: React.ReactNode }) {
+  const { balance, currency, trend, creditLimit } = account;
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center gap-3">
+        <NameLink account={account} />
+        <Money amount={balance} currency={currency} className="ml-auto font-semibold" />
+      </div>
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1 text-xs text-muted-foreground">
+          <p className="truncate">{describeAccount(account)}</p>
+          {creditLimit !== null && (
+            <p>
+              <CreditLeft account={account} /> left
+            </p>
+          )}
+        </div>
+        <span className="w-16 shrink-0">
+          <Trend values={trend} />
+        </span>
+        {actions}
+      </div>
+    </div>
+  );
+}

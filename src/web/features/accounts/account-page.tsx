@@ -1,0 +1,225 @@
+import { useQuery } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { ArrowLeft, SearchX, Trash2 } from 'lucide-react';
+import { type ReactNode, useMemo, useState } from 'react';
+import { type Account, type AccountDetail, availableCredit } from '@/shared/accounts';
+import { type DateRangeSpec, dateRangePresets, resolveRange, today } from '@/shared/dates';
+import { formatMoney } from '@/shared/money';
+import { LineSeries } from '@/web/components/charts/charts';
+import { DateRangePicker } from '@/web/components/date-range-picker';
+import { Money, useAmountsHidden } from '@/web/components/money';
+import { PageShell } from '@/web/components/page-shell';
+import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { Badge } from '@/web/components/ui/badge';
+import { Button, buttonVariants } from '@/web/components/ui/button';
+import { ApiError } from '@/web/lib/api';
+import { formatDate } from '@/web/lib/date-text';
+import { AccountMenu } from './account-menu';
+import { AccountRegister } from './account-register';
+import { describeAccount } from './labels';
+import { accountQuery, useRemoveCorrection } from './queries';
+
+/** Give it the account as its `key`. */
+export function AccountPage({ accountId }: { accountId: string }) {
+  const [spec, setSpec] = useState<DateRangeSpec>(dateRangePresets['recent-3-months']);
+  const { from, to } = resolveRange(spec, today());
+  const range = { to, ...(from && { from }) };
+  const { data, error, isPlaceholderData, refetch } = useQuery(accountQuery(accountId, range));
+  const navigate = useNavigate();
+
+  if (!data) {
+    // An id that is not one gets a 400, which to the owner is the same.
+    const isMissing = error instanceof ApiError && [400, 404].includes(error.status);
+    return (
+      <PageShell title="Account">
+        {isMissing ? (
+          <EmptyState
+            icon={SearchX}
+            title="No such account"
+            description="It may have been deleted."
+            action={
+              <Link to="/accounts" className={buttonVariants()}>
+                See your accounts
+              </Link>
+            }
+          />
+        ) : error ? (
+          <ErrorState description={error.message} onRetry={() => void refetch()} />
+        ) : (
+          <LoadingState label="Loading the account" />
+        )}
+      </PageShell>
+    );
+  }
+
+  const { account, series, corrections } = data;
+  return (
+    <PageShell
+      title={account.name}
+      description={describeAccount(account)}
+      actions={
+        <>
+          <Link to="/accounts" className={buttonVariants({ variant: 'ghost' })}>
+            <ArrowLeft />
+            All accounts
+          </Link>
+          <AccountMenu account={account} onDeleted={() => navigate({ to: '/accounts' })} />
+        </>
+      }
+    >
+      <div className="grid gap-4 lg:grid-cols-[1fr_20rem] lg:items-start">
+        <div className="min-w-0 space-y-4">
+          <section
+            aria-label="Balance"
+            aria-busy={isPlaceholderData}
+            className="space-y-4 rounded-xl border bg-card p-4 sm:p-5"
+          >
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-normal text-muted-foreground">Balance today</h2>
+                <Money
+                  amount={account.balance}
+                  currency={account.currency}
+                  className="text-3xl font-semibold font-stretch-[108%]"
+                />
+              </div>
+              <div className="w-48">
+                <DateRangePicker
+                  label="Period"
+                  value={spec}
+                  onChange={(next) => next && setSpec(next)}
+                  allowAny={false}
+                />
+              </div>
+            </div>
+            {error ? (
+              <ErrorState
+                title="This period could not load"
+                description={error.message}
+                onRetry={() => void refetch()}
+              />
+            ) : (
+              <BalanceChart account={account} series={series} />
+            )}
+          </section>
+          <AccountRegister account={account} />
+        </div>
+        <div className="min-w-0 space-y-4">
+          <KeyFacts account={account} />
+          <Corrections account={account} corrections={corrections} />
+        </div>
+      </div>
+    </PageShell>
+  );
+}
+
+function BalanceChart({ account, series }: Pick<AccountDetail, 'account' | 'series'>) {
+  const isHidden = useAmountsHidden();
+  const periods = useMemo(
+    () => series.map(({ date }) => ({ key: date, label: formatDate(date) })),
+    [series],
+  );
+  const lines = [
+    { key: 'balance', label: 'Balance', color: 'blue', values: series.map((day) => day.balance) },
+  ] as const;
+  const format = (cents: boolean) => (value: number) =>
+    isHidden ? '••••' : formatMoney(value, account.currency, { cents });
+  return (
+    <LineSeries
+      label="Balance over time"
+      periods={periods}
+      lines={lines}
+      formatValue={format(true)}
+      formatTick={format(false)}
+      emptyText="This account has no records in this period."
+      className="h-64"
+    />
+  );
+}
+
+const exclusions = [
+  ['excludeFromPlan', 'the plan'],
+  ['excludeFromReports', 'reports'],
+  ['excludeFromNetWorth', 'net worth'],
+] as const;
+const listOf = new Intl.ListFormat('en-CA', { type: 'conjunction' });
+
+function KeyFacts({ account }: { account: Account }) {
+  const { currency, creditLimit, interestRateBps, openingBalance, openingDate } = account;
+  const left = availableCredit(account);
+  const leftOut = exclusions.filter(([key]) => account[key]).map(([, label]) => label);
+  return (
+    <section aria-label="Details" className="space-y-3 rounded-xl border bg-card p-4 sm:p-5">
+      <div className="flex items-center gap-2">
+        <h2 className="text-base">Details</h2>
+        {account.closed && <Badge variant="secondary">Closed</Badge>}
+        {account.hidden && <Badge variant="outline">Hidden</Badge>}
+      </div>
+      <dl className="space-y-1.5">
+        <Fact label="Currency">{currency}</Fact>
+        {left !== null && (
+          <Fact label="Credit left">
+            <Money amount={left} currency={currency} />
+          </Fact>
+        )}
+        {creditLimit !== null && (
+          <Fact label="Credit limit">
+            <Money amount={creditLimit} currency={currency} />
+          </Fact>
+        )}
+        {interestRateBps !== null && <Fact label="Interest">{interestRateBps / 100}% a year</Fact>}
+        {openingBalance !== null && openingDate && (
+          <Fact label={`Opened with, ${formatDate(openingDate)}`}>
+            <Money amount={openingBalance} currency={currency} />
+          </Fact>
+        )}
+        {leftOut.length > 0 && <Fact label="Left out of">{listOf.format(leftOut)}</Fact>}
+      </dl>
+    </section>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex justify-between gap-4">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="text-right">{children}</dd>
+    </div>
+  );
+}
+
+function Corrections({ account, corrections }: Pick<AccountDetail, 'account' | 'corrections'>) {
+  const remove = useRemoveCorrection(account.id);
+  return (
+    <section
+      aria-label="Balance corrections"
+      className="space-y-3 rounded-xl border bg-card p-4 sm:p-5"
+    >
+      <h2 className="text-base">Balance corrections</h2>
+      {corrections.length === 0 ? (
+        <p className="text-muted-foreground">
+          None. When your bank shows another balance, correct it from the menu above.
+        </p>
+      ) : (
+        <ul className="max-h-72 space-y-1 overflow-y-auto">
+          {corrections.map(({ id, date, balance }) => (
+            <li key={id} className="flex items-center gap-2">
+              <span className="mr-auto text-muted-foreground">{formatDate(date)}</span>
+              <Money amount={balance} currency={account.currency} />
+              <Button
+                variant="ghost"
+                size="icon"
+                className="max-md:size-11"
+                disabled={remove.isPending}
+                aria-label={`Remove the correction of ${formatDate(date)}`}
+                onClick={() => remove.mutate(id)}
+              >
+                <Trash2 />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
