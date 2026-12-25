@@ -107,7 +107,8 @@ export const questionSubjects = [
 ] as const;
 /**
  * Why the owner has to say it. `missing`: no column looks like it. `several`: more than one does.
- * `unproven`: nothing in the file can check it. `contradicted`: the file also says otherwise.
+ * `unproven`: nothing in the file can check it. `contradicted`: the file also says otherwise, or
+ * its rows are not laid out alike.
  * `reversal`: single rows go against the rest of their column. `unread`: rows with money in them have
  * no day or no amount that can be read, so they are left out.
  */

@@ -414,7 +414,7 @@ describe('every line with money is read or named', () => {
     const mapping = { ...detect(torn).mapping, skipRows: 1 };
     expect(examine(readTable(torn, ','), mapping, today, 'cash').questions).toMatchObject([
       { about: 'rows', lines: [2, 4] },
-      { about: 'amount', reason: 'several', lines: [3] },
+      { about: 'amount', reason: 'contradicted', lines: [3] },
       { about: 'sign' },
     ]);
   });

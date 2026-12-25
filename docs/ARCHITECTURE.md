@@ -319,7 +319,7 @@ Names of columns, words such as "Debit", the share of minus signs and the kind o
 proposal. They never prove a sign and never take a question away. What else can be wrong:
 
 - `amount`: another column holds money too, whatever it is called, and no balance moves by the chosen
-  one.
+  one. Rows with more or fewer cells than the others are a question of their own.
 - `date`: another column has other dates, and the chosen one is not the only one called posted.
 - `dateOrder`, `decimal`: another way reads the column just as well.
 - `words`: a type column has a word that nobody placed. Its rows cannot be read until then.

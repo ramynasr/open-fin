@@ -258,20 +258,26 @@ function examineAmounts({ table, mapping, reading, columns }: File, rivals: Riva
           .slice(1)
           .some((part) => isMoneyText(part.replaceAll('"', ''))),
       );
-      const isRivalled = isJoined || isRival(rivals, cells);
+      const isMoved = isJoined || trace.shape !== null;
+      const isRivalled = isRival(rivals, cells);
       const isSeen = trace.shape === null && seen.has(trace.column);
-      if (isSeen && (row.amount !== 0 || !isRivalled)) return [];
+      if (isSeen && (row.amount !== 0 || !(isMoved || isRivalled))) return [];
       // Two columns without names are only a pair if the balance goes with both.
-      return { line: row.line, isDoubtful: trace.shape !== null || isPair || isRivalled };
+      return { line: row.line, isMoved, isDoubtful: isPair || isRivalled };
     });
   });
+  const inOrder = (some: typeof unsure) => linesOf(some).toSorted((a, b) => a - b);
   const doubtful = unsure.filter(({ isDoubtful }) => isDoubtful);
+  const moved = unsure.filter(({ isMoved }) => isMoved);
   if (own.some((index) => columns[index]?.isDate || columns[index]?.isCode)) {
     // A day without dashes reads as an amount too, and so does the number of a cheque.
     found.push({ about: 'amount', reason: 'contradicted', lines: linesOf(rows) });
-  } else if (doubtful.length > 0) {
+  } else if (moved.length > 0) {
+    // Single rows, whichever column is the right one, so this is not the question below.
+    found.push({ about: 'amount', reason: 'contradicted', lines: inOrder(moved) });
+  }
+  if (doubtful.length > 0 && found.every(({ lines }) => lines.length < rows.length)) {
     // If another column can hold the money of one row, it can hold that of all.
-    const inOrder = (some: typeof unsure) => linesOf(some).toSorted((a, b) => a - b);
     const shown = inOrder(doubtful);
     found.push({ about: 'amount', reason: 'several', lines: inOrder(unsure), shown });
   }

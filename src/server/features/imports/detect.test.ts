@@ -494,7 +494,10 @@ describe('the column with the money is a question', () => {
     const rows = ['2026-01-02,A,-20.00,80.00,', '2026-01-03,B,-30.00,50.00,'];
     const text = (last: string) => file('Date,Description,Amount,Balance,Fee', ...rows, last);
     // The name is missing, and what follows moved to the left.
-    expect(read(text('2026-01-04,40,10'), 'cash').asked).toContain('amount several: 4 of 1');
+    // That is no reason to ask about the column, whose answer would go for the next file too.
+    const moved = read(text('2026-01-04,40,10'), 'cash').asked;
+    expect(moved).toContain('amount contradicted: 4 of 1');
+    expect(moved.join()).not.toContain('amount several');
     expect(read(text('2026-01-04,CAFE,0.00,,1.50'), 'cash').asked).toContain(
       'amount several: 4 of 1',
     );
