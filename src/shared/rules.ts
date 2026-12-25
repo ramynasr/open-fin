@@ -460,12 +460,20 @@ function textMatcher({ match, groups }: NonNullable<RuleConditions['payee']>): F
       });
   }
   const starts = wanted.map(([text = '']) => text);
-  return ({ value }, work) => {
-    work.done += 5 * starts.length;
-    return match === 'exact'
-      ? starts.includes(value)
-      : starts.some((start) => value.startsWith(start));
-  };
+  if (match === 'exact') {
+    return ({ value }, work) => {
+      work.done += 5 * starts.length;
+      return starts.includes(value);
+    };
+  }
+  return ({ value }, work) =>
+    starts.some((start) => {
+      work.done += 5;
+      if (value.length < start.length || value[0] !== start[0]) return false;
+      // It is compared letter by letter, and may differ only in the last one.
+      work.done += start.length;
+      return value.startsWith(start);
+    });
 }
 
 function fitsAmount(

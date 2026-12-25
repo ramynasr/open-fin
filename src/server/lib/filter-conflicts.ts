@@ -43,10 +43,48 @@ const without = (parts: Parts, gone: Named[]): Parts =>
   );
 
 /**
+ * What a left out category covered besides what the filter asks for, once the category itself is no
+ * longer left out. Only what the filter would find otherwise.
+ */
+function restOf(outer: Named, wanted: Named[], live: Named[], { from, to, before, after }: Merge) {
+  const rest: Named[] = [];
+  const isFound = (part: Named) => wanted.some((other) => covers(after, other, part));
+  function visit(id: string) {
+    const own = { field: ownCategories, id };
+    if (id !== to && isFound(own)) rest.push(own);
+    for (const [child, { path }] of after) {
+      const whole = { field: 'categoryIds', id: child };
+      if (path.at(-2) !== id || child === from || !covers(before, outer, whole)) continue;
+      if (live.some((part) => covers(after, whole, part))) visit(child);
+      else if (isFound(whole) || wanted.some((part) => covers(after, whole, part)))
+        rest.push(whole);
+    }
+  }
+  visit(outer.id === from ? to : outer.id);
+  return rest;
+}
+
+/** Whether a filter leaves out every category that it asks for, wherever it is inside `value`. */
+export function findsNothing(value: unknown, tree: CategoryTree): boolean {
+  if (value === null || typeof value !== 'object') return false;
+  const { exclude, except, uncategorised, ...parts } = value as Parts;
+  const isTurned = Array.isArray(exclude) && exclude.includes('categories');
+  const fields = ['categoryIds', ownCategories];
+  const wanted = isTurned || uncategorised ? [] : namedIn(parts, fields);
+  const leftOut = namedIn(except, fields);
+  if (wanted.length > 0 && wanted.every((part) => leftOut.some((out) => covers(tree, out, part)))) {
+    return true;
+  }
+  return Object.values(parts).some((part) => findsNothing(part, tree));
+}
+
+/**
  * "Food but not Snacks" becomes "Food but not Food" when Snacks goes into Food, and that finds nothing.
  * So the filter then leaves nothing out that it asks for. Where it also asks for more around that, as
  * in "all of Food, and Snacks, but not Groceries" with Snacks going into Groceries, what it asks for
  * goes instead, so that it never finds what it still leaves out. What contradicted itself before stays.
+ * What was under a part that goes was left out with it, and stays so by its own name: "Food but not
+ * Chips", when Chips was under Snacks. Only the lines directly in `to` can no longer be told apart.
  *
  * Gives null when there is nothing to change. `stored` is the filter as it was, and `next` the same with
  * the new id in place of the old one.
@@ -59,20 +97,24 @@ export function withoutConflicts(next: Parts, stored: Parts, merge: Merge): Part
   const turned = Array.isArray(next.exclude) ? next.exclude : [];
   const goneWanted: Named[] = [];
   const goneLeftOut: Named[] = [];
+  const stillLeftOut: Named[] = [];
   for (const [list, names] of Object.entries(recordFields)) {
     if (turned.includes(list)) continue;
     const fields = Object.values(names).filter((name) => name.endsWith('Ids'));
     const wanted = namedIn(stored, fields);
     const leftOut = namedIn(stored.except, fields);
     const wasDead = (inner: Named) => leftOut.some((outer) => covers(before, outer, inner));
+    const isLeftOut = (a: Named) => leftOut.some((b) => isSame(a, b));
     // "Food, but not what is directly in it" can be meant, so that only goes when nobody said it.
+    // Said of what goes into Food, it was not said of Food, which the filter found until now.
     const isUnsaid = (a: Named, b: Named) =>
       moved(a).id === moved(b).id &&
-      !leftOut.some((x) =>
-        wanted.some(
-          (y) => x.id === y.id && isSame(moved(x), moved(a)) && isSame(moved(y), moved(b)),
-        ),
-      );
+      ((a.id === from && b.id === to && !wasDead(b) && !isLeftOut({ ...a, id: to })) ||
+        !leftOut.some((x) =>
+          wanted.some(
+            (y) => x.id === y.id && isSame(moved(x), moved(a)) && isSame(moved(y), moved(b)),
+          ),
+        ));
     for (const outer of leftOut) {
       const hit = wanted.filter((inner) =>
         covers(after, moved(outer), moved(inner)) ? !wasDead(inner) : isUnsaid(outer, inner),
@@ -85,11 +127,21 @@ export function withoutConflicts(next: Parts, stored: Parts, merge: Merge): Part
           covers(after, moved(around), moved(outer)),
       );
       if (isInMore) goneWanted.push(...hit.map(moved));
-      else goneLeftOut.push(moved(outer));
+      else {
+        goneLeftOut.push(moved(outer));
+        if (outer.field === 'categoryIds') {
+          const live = wanted.filter((inner) => !wasDead(inner)).map(moved);
+          stillLeftOut.push(...restOf(outer, wanted.map(moved), live, merge));
+        }
+      }
     }
   }
   if (goneWanted.length + goneLeftOut.length === 0) return null;
   const { except, ...asked } = next;
   const rest = without(except as Parts, goneLeftOut);
+  for (const { field, id } of stillLeftOut) {
+    const ids = (rest[field] ?? []) as string[];
+    if (!ids.includes(id)) rest[field] = [...ids, id];
+  }
   return { ...without(asked, goneWanted), ...(Object.keys(rest).length > 0 && { except: rest }) };
 }
