@@ -112,7 +112,7 @@ export function MonthGrid({ data: { days, month, today }, onOpenDay, onGoTo }: M
       .join(', ');
 
   return (
-    <div className="overflow-x-auto rounded-xl border bg-card">
+    <div className="relative overflow-x-auto rounded-xl border bg-card">
       <p id={helpId} className="sr-only">
         {keyHelp}
       </p>

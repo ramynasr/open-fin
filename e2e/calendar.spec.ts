@@ -324,6 +324,8 @@ test('no amount is cut in the narrowest grid, a long name is', async ({ page, fr
     [`${month}-10`, 1_234_567],
     [`${month}-11`, -12_345_678],
     [`${month}-12`, -8_697],
+    // What a screen reader hears about these must not widen the page.
+    ...[17, 18, 19, 20, 21, 22, 23].map((day) => [`${month}-${day}`, -5_432_109_876] as const),
     // Money in on each day of a week, in the thousands: the sign makes it wider than money out.
     ...[17, 18, 19, 20, 21, 22, 23].map((day) => [`${ordinary}-${day}`, 888_888] as const),
   ] as const) {
