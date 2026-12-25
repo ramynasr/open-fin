@@ -3,7 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, ArrowRight, SearchX } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react';
 import { filterToParams } from '@/shared/filters';
-import { type ImportBatch, type ImportPreview, importCommit } from '@/shared/imports';
+import { type ImportPreview, importCommit, type SavedImport } from '@/shared/imports';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { Field } from '@/web/components/field';
 import { Money } from '@/web/components/money';
@@ -17,8 +17,24 @@ import { ApiError } from '@/web/lib/api';
 import { formatDate } from '@/web/lib/date-text';
 import { plural } from '@/web/lib/plural';
 import { useReference } from '@/web/lib/reference';
-import { describeCounts, describeDays, formatMoment, nameOf, roleLabels, taskText } from './labels';
-import { batchQuery, isPreview, useCommit, useDiscard, useRefresh, useRows } from './queries';
+import {
+  describeCounts,
+  describeDays,
+  formatMoment,
+  listOf,
+  nameOf,
+  roleLabels,
+  taskText,
+} from './labels';
+import {
+  batchQuery,
+  isPreview,
+  rulesQuery,
+  useCommit,
+  useDiscard,
+  useRefresh,
+  useRows,
+} from './queries';
 import { blockerId } from './question';
 import { Rows, type Shown } from './rows';
 import { Categories, halfId, Panel, Reading, Routes } from './setup';
@@ -112,11 +128,29 @@ function Preview({ preview, error }: { preview: ImportPreview; error: Error | nu
   );
 }
 
+/** Names the rules that were left out because they took too long. */
+function useSlowRules({ slowRuleIds }: { slowRuleIds: string[] }): string | null {
+  const { data } = useQuery({ ...rulesQuery, enabled: slowRuleIds.length > 0 });
+  if (slowRuleIds.length === 0) return null;
+  const names = slowRuleIds.flatMap((id) => {
+    const rule = data?.find((one) => one.id === id);
+    return rule ? `“${rule.name}”` : [];
+  });
+  const isOne = slowRuleIds.length === 1;
+  // One that was deleted since has no name any more.
+  const which =
+    names.length < slowRuleIds.length
+      ? plural(slowRuleIds.length, 'rule')
+      : `The ${isOne ? 'rule' : 'rules'} ${listOf(names)}`;
+  return `${which} took too long, so ${isOne ? 'it was' : 'they were'} not used for this file.`;
+}
+
 /** What the owner should know about the file as a whole. */
 function Remarks({ preview }: { preview: ImportPreview }) {
   const { importedBefore, linesLeftOut, hasInvestments, balanceDisagrees, newTags } = preview;
   const { duplicate, deleted, match } = preview.proposed;
   const known = duplicate + deleted + match;
+  const slow = useSlowRules(preview);
   const isCompared = preview.counts !== null && known + preview.proposed.new > 0;
   const before = `${plural(known, 'row')} of it ${known === 1 ? 'was' : 'were'} recognised.`;
   const remarks = [
@@ -133,6 +167,7 @@ function Remarks({ preview }: { preview: ImportPreview }) {
       `${plural(linesLeftOut, 'line')} without a date ${linesLeftOut === 1 ? 'was' : 'were'} left out, such as a total.`,
     balanceDisagrees &&
       'The balances in the file do not agree with its amounts, so they are not used.',
+    slow,
     newTags.length > 0 && `These tags will be added: ${newTags.join(', ')}.`,
   ].filter((remark) => typeof remark === 'string');
   if (remarks.length === 0) return null;
@@ -181,7 +216,7 @@ function Commit({
   const isLoading = isChanging || (!rows.isCurrent && rows.isFetching);
   const isStale = !isLoading && (!rows.isCurrent || error !== null);
   const open = [
-    ...blockers.map((blocker) => ({ id: blockerId(blocker), text: taskText(blocker) })),
+    ...blockers.map((blocker) => ({ id: blockerId(blocker), text: taskText(blocker, routes) })),
     ...(half ? [{ id: halfId, text: `Choose the column for “${roleLabels[half]}”` }] : []),
   ];
   const isHeld = open.length > 0 || isLoading || isStale;
@@ -342,8 +377,9 @@ const Total = ({
 );
 
 /** An import that is saved, or was undone. */
-function Finished({ batch }: { batch: ImportBatch }) {
-  const { status, counts, accountIds, firstDate, lastDate, committedAt, undoneAt } = batch;
+function Finished({ batch }: { batch: SavedImport }) {
+  const { status, counts, accountIds, firstDate, lastDate, committedAt, undoneAt, kept } = batch;
+  const slow = useSlowRules(batch);
   const accounts = useReference().data?.accounts;
   const { ask, isAsking, dialog } = useUndo();
   const isIn = status === 'committed';
@@ -360,8 +396,9 @@ function Finished({ batch }: { batch: ImportBatch }) {
         <p>
           {isIn
             ? counts && `${describeCounts(counts)}.`
-            : 'What it added is gone, apart from transactions you had changed and chose to keep. You can import the file again.'}
+            : `What it added is gone${kept > 0 ? `, apart from ${plural(kept, 'transaction')} you had changed and chose to keep` : ''}. You can import the file again.`}
         </p>
+        {isIn && slow && <p>{slow}</p>}
         <div className="flex flex-wrap gap-2">
           {isIn &&
             accounts

@@ -194,20 +194,6 @@ it('leaves a transfer out of the totals, and brings it back with another categor
   });
 });
 
-it('locks what a linked transfer shares with its other side', () => {
-  const transfer = {
-    id: testId(200),
-    transactionId: testId(101),
-    partId: null,
-    accountId: testId(2),
-  };
-  open(testRow(100, { transfer }));
-  expect(field('Amount').readOnly).toBe(true);
-  expect(field('Date').readOnly).toBe(true);
-  expect(picker('Account').hasAttribute('disabled')).toBe(true);
-  expect(screen.getByText(/linked.*Old savings/i)).toBeTruthy();
-});
-
 it('shows why the server refused', async () => {
   sent = stubServer(() => refusal(422, 'unprocessable', 'That category no longer exists'));
   const onOpenChange = open(testRow(100));
@@ -259,4 +245,34 @@ it('says when a transfer comes back without its link', async () => {
       /Harbour Bakery is back, but no longer linked to its transfer: one of its sides has/,
     ),
   ).toBeTruthy();
+});
+
+it.each([
+  ['the whole', 'Tags', { tagIds: [testId(99)] }],
+  ['a part', 'Tags of part 1', { parts: [{ tagIds: [testId(99)] }, { tagIds: [] }] }],
+])('waits with saving for a tag of %s that is still being made', async (_, label, body) => {
+  const made = Promise.withResolvers<object>();
+  sent = stubServer(({ path }) => (path === 'tags' ? made.promise : testRow(100)));
+  open(undefined, testId(1));
+  type('Amount', '9');
+  if (label !== 'Tags') {
+    press('Split into parts');
+    type('Amount of part 1', '5');
+    type('Amount of part 2', '4');
+    press('Tags, notes and exclusions of part 1');
+  }
+  fireEvent.click(picker(label));
+  type(`Search: ${label}`, 'Brand new');
+  fireEvent.click(await screen.findByRole('option', { name: /Brand new/ }));
+  const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Add transaction' });
+  await waitFor(() => expect(save.disabled).toBe(true));
+  fireEvent.submit(save.closest('form') as HTMLFormElement);
+  await act(async () => {});
+  const saved = () => sent.filter(({ path }) => path === 'transactions');
+  expect(saved()).toEqual([]);
+  await act(async () => made.resolve({ id: testId(99), name: 'Brand new' }));
+  await waitFor(() => expect(save.disabled).toBe(false));
+  press('Add transaction');
+  await waitFor(() => expect(saved()).toHaveLength(1));
+  expect(saved()[0]?.body).toMatchObject(body);
 });

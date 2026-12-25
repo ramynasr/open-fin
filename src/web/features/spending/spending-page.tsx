@@ -7,8 +7,10 @@ import { type Filter, filterToParams } from '@/shared/filters';
 import type { Currency } from '@/shared/money';
 import { type Drill, type Report, registerFilter } from '@/shared/reports';
 import {
+  incomeConfig,
   type Spending,
   type SpendingSection,
+  shownPeriods,
   spendingConfig,
   type Unsettled,
 } from '@/shared/spending';
@@ -22,6 +24,7 @@ import { reportLinesOptions } from '@/web/features/reports/queries';
 import { ReportChart } from '@/web/features/reports/report-chart';
 import {
   canBeDonut,
+  currencyNames,
   drillTitle,
   groupingLabels,
   periodLabel,
@@ -32,6 +35,8 @@ import { type OwnParams, useUrlFilter } from '@/web/lib/url-filter';
 import { useSpending } from './queries';
 import { RunningChart } from './running-chart';
 import { SpendingControls } from './spending-controls';
+import { canFlow, IncomeSummary, SpendingFlow } from './spending-flow';
+import { SpendingGrid } from './spending-grid';
 import {
   comparedDates,
   compareLabel,
@@ -45,8 +50,6 @@ import {
 } from './spending-search';
 import { SpendingTable, useChange } from './spending-table';
 
-const currencyNames: Record<Currency, string> = { CAD: 'Canadian dollars', USD: 'US dollars' };
-
 export function SpendingPage() {
   const on = today();
   const state = readSearch(useSearch({ from: '/spending' }), on);
@@ -54,6 +57,7 @@ export function SpendingPage() {
   const { query, filter, open } = state;
   const spending = useSpending(query, filter);
   const { data } = spending;
+  const shown = data && state.view !== 'flow' ? withoutIncomeAlone(data) : data;
   const show = (params: OwnParams) => change((previous) => previous, params);
 
   return (
@@ -64,23 +68,23 @@ export function SpendingPage() {
         since={data?.since ?? null}
         onChange={(filter, own) => change(filter, { ...own, ...nothingOpen })}
       />
-      {data ? (
+      {shown ? (
         <div
           // What is still shown belongs to the settings from before.
           inert={spending.isPlaceholderData}
           aria-busy={spending.isPlaceholderData}
           className={cn('space-y-10', spending.isPlaceholderData && 'opacity-60')}
         >
-          {data.current.currencies.map((section) => (
+          {shown.current.currencies.map((section) => (
             <CurrencySection
               key={section.currency}
               state={state}
-              spending={data}
+              spending={shown}
               section={section}
               show={show}
             />
           ))}
-          {data.current.currencies.length === 0 && (
+          {shown.current.currencies.length === 0 && (
             <EmptyState
               icon={ShoppingBasket}
               title="Nothing spent"
@@ -95,7 +99,7 @@ export function SpendingPage() {
       )}
       <LinesPanel
         title={open ? titleOf(open.drill, data) : ''}
-        config={spendingConfig(query)}
+        config={open?.drill.part ? incomeConfig(query) : spendingConfig(query)}
         filter={open ? withDates(filter, open.dates) : filter}
         drill={open?.drill ?? null}
         onClose={() => show(nothingOpen)}
@@ -104,12 +108,22 @@ export function SpendingPage() {
   );
 }
 
+/** Leaves out currencies in which nothing was spent. They have only income, which the flow shows. */
+function withoutIncomeAlone(spending: Spending): Spending {
+  const { current, history } = spending;
+  const isSpentIn = ({ currency, groups, running }: SpendingSection) =>
+    groups.length > 0 ||
+    history.currencies.some((section) => section.currency === currency) ||
+    // In the rest of a month before, which only the line of the comparison has.
+    running.compared?.some((amount) => amount !== 0);
+  return { ...spending, current: { ...current, currencies: current.currencies.filter(isSpentIn) } };
+}
+
 /** The groups of the period have parts that the twelve periods can be without, and the other way round. */
 function titleOf(drill: Drill, spending: Spending | undefined): string {
   const unnamed = drillTitle({ ...drill, group: undefined }, undefined, 'Spending');
-  const titles = [spending?.current, spending?.history].map((report) =>
-    drillTitle(drill, report, 'Spending'),
-  );
+  const reports = drill.part ? [spending?.income] : [spending?.current, spending?.history];
+  const titles = reports.map((report) => drillTitle(drill, report, 'Spending'));
   return titles.find((title) => title !== unnamed) ?? unnamed;
 }
 
@@ -174,10 +188,13 @@ function CurrencySection({ state, spending, section, show }: SectionProps) {
       </div>
       {view === 'list' ? (
         <SpendingList state={state} spending={spending} currency={currency} />
+      ) : view === 'grid' ? (
+        <SpendingHistory state={state} spending={spending} section={section} show={show} />
       ) : (
         <>
           <GroupChart state={state} spending={spending} section={section} show={show} />
           <SpendingTable
+            income={view === 'flow' ? (incomeIn(spending, currency)?.total.amount ?? 0) : undefined}
             section={section}
             label={`Spending by ${query.by}, ${currency}`}
             heading={groupingLabels[query.by]}
@@ -192,15 +209,22 @@ function CurrencySection({ state, spending, section, show }: SectionProps) {
   );
 }
 
-/** The groups over the last twelve periods, or their shares of this one. */
+const incomeIn = ({ income }: Spending, currency: Currency) =>
+  income.currencies.find((section) => section.currency === currency);
+
+/** The groups over the last twelve periods, their shares of this one, or the flow into them. */
 function GroupChart({ state, spending, section, show }: SectionProps) {
   const { currency } = section;
-  const isShares = state.view === 'shares';
+  const isOverTime = state.view === 'bars';
+  const isFlow = state.view === 'flow';
   const { history } = spending;
   // Without the groups that only the comparison has.
   const now = { ...section, groups: section.groups.filter(({ count }) => count > 0) };
-  const report: Report = isShares ? spending.current : history;
-  const drawn = isShares ? now : history.currencies.find((other) => other.currency === currency);
+  const report: Report = isOverTime ? history : spending.current;
+  const drawn = isOverTime ? history.currencies.find((other) => other.currency === currency) : now;
+  const income = incomeIn(spending, currency);
+  const isWhole = canBeDonut({ ...report, currencies: [now] });
+  const hasFlow = isWhole && canFlow(now.groups, income?.groups ?? []);
   const onDrill = (drill: Drill) => {
     const [key, ...others] = drill.group?.keys ?? [];
     const isGroup = key && others.length === 0 && !drill.group?.except && !drill.period;
@@ -208,24 +232,66 @@ function GroupChart({ state, spending, section, show }: SectionProps) {
   };
   return (
     <div className="space-y-3 rounded-xl border bg-card p-4">
-      {isShares && !canBeDonut({ ...report, currencies: [now] }) && (
+      {isFlow && <IncomeSummary section={section} income={income} />}
+      {!isOverTime && !(isFlow ? hasFlow : isWhole) && (
         <p className="text-xs text-muted-foreground">
           {state.query.by === 'tag'
             ? 'Drawn as bars: a line with several tags is part of more than one group.'
-            : 'Drawn as bars: a group below zero has no share of the whole.'}
+            : `Drawn as bars: a ${isWhole ? 'source of income' : 'group'} below zero has no share of the whole.`}
         </p>
       )}
-      {drawn ? (
+      {isFlow && hasFlow ? (
+        <SpendingFlow
+          label={`From income to spending by ${state.query.by}${spending.current.currencies.length > 1 ? `, ${currency}` : ''}`}
+          section={now}
+          income={income}
+          onSelect={(keys, { isIncome, isRest }) => {
+            const part = isIncome ? 'income' : undefined;
+            const [key = ''] = keys;
+            show(
+              isRest
+                ? openFigure({ currency, part, group: { keys, except: true } })
+                : groupTarget(currency, key, { part }),
+            );
+          }}
+        />
+      ) : drawn ? (
         <ReportChart
           report={report}
           section={drawn}
-          chart={isShares ? 'donut' : 'time'}
+          chart={isOverTime ? 'time' : isFlow ? 'bars' : 'donut'}
           onDrill={onDrill}
         />
       ) : (
         <p className="py-8 text-center text-muted-foreground">Nothing spent in these periods.</p>
       )}
     </div>
+  );
+}
+
+/** The groups against the last twelve periods. */
+function SpendingHistory({ state, spending, section, show }: SectionProps) {
+  const { query, unit } = state;
+  const { history } = spending;
+  const { currency } = section;
+  const past = history.currencies.find((other) => other.currency === currency);
+  if (!past && section.groups.length === 0) {
+    return (
+      <p className="py-8 text-center text-muted-foreground">Nothing spent in these periods.</p>
+    );
+  }
+  return (
+    <SpendingGrid
+      label={`Last ${shownPeriods} ${unit}s by ${query.by}, ${currency}`}
+      heading={groupingLabels[query.by]}
+      periods={history.periods}
+      history={past ?? { periods: history.periods.map(() => section.total), groups: [] }}
+      section={section}
+      comparedWith={query.compare === 'none' ? null : compareLabel(query.compare, unit)}
+      isPartly={spending.comparison.partlySince !== null}
+      onDrill={(drill) => show(openFigure(drill))}
+      onOpenGroup={(key) => show(groupTarget(currency, key, { isAllPeriods: true }))}
+    />
   );
 }
 

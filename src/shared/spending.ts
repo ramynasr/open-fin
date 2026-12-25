@@ -66,8 +66,10 @@ export interface Spending {
   comparison: PeriodComparison;
   /** The day the records begin. Null without any. */
   since: string | null;
-  /** The spending report of the period. */
+  /** The spending report of the period, with a section for each currency in any of the reports. */
   current: Omit<Report, 'currencies'> & { currencies: SpendingSection[] };
+  /** The income report of the period. See `incomeConfig`. */
+  income: Report;
   /** The spending report of the last twelve periods, of which this is the last. */
   history: Report;
 }
@@ -89,6 +91,16 @@ export const spendingConfig = ({
   level: 1,
   bucket: periodUnit(period),
   refunds: 'net',
+});
+
+/**
+ * How it asks for the income beside it: in the same groups, but by the categories under the top one,
+ * because all income is often under a single one.
+ */
+export const incomeConfig = (query: Pick<SpendingQuery, 'period' | 'by'>): ReportConfig => ({
+  ...spendingConfig(query),
+  type: 'income',
+  level: 2,
 });
 
 /** The dates of all the lines that `buildSpending` needs, so that one read is enough. */
@@ -157,6 +169,7 @@ export function buildSpending(
   const { spans } = comparison;
   const current = buildReport(lines, config, records, range);
   const history = buildReport(lines, config, records, historyRange(period, on));
+  const income = buildReport(lines, incomeConfig(query), records, range);
   const before = spans.map((span) => buildReport(lines, config, records, span));
 
   // By account, which are few, because only the totals of the days are used.
@@ -167,8 +180,11 @@ export function buildSpending(
 
   const sectionOf = (report: Pick<Report, 'currencies'>, currency: Currency) =>
     report.currencies.find((section) => section.currency === currency);
+  // The months before count as a whole: a line in the rest of the oldest one is in no other report.
   const present = currencies
-    .filter((currency) => [history, ...before].some((report) => sectionOf(report, currency)))
+    .filter((currency) =>
+      [history, income, ...before, ...daysBefore].some((report) => sectionOf(report, currency)),
+    )
     .sort((a, b) => Number(b === defaultCurrency) - Number(a === defaultCurrency));
 
   return {
@@ -176,6 +192,7 @@ export function buildSpending(
     isInProgress: isInProgress(period, on),
     comparison,
     since,
+    income,
     history,
     current: {
       ...current,

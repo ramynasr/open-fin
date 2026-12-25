@@ -1,19 +1,34 @@
 import { type CsvMapping, maxWords } from '../../../shared/imports.ts';
 import { foldText } from '../../../shared/names.ts';
-import { isBlank, textOf } from './csv.ts';
+import { findShapes, isBlank, textOf, usualWidth } from './csv.ts';
 import { detectDateOrder, parseAmount } from './values.ts';
 
 /* What the columns are called. Such names shape the proposal and never prove a direction. */
 export const postedNames = /post|inscription|comptab/;
 export const dayNames = /date|jour|day/;
-export const balanceNames = /balance|solde/;
+const balanceWords =
+  'account|acct|running|current|closing|available|new|ledger|book|end|ending|final|posted|daily|' +
+  'after|transaction|cad|usd|compte|courant|nouveau|disponible|comptable|apres|cloture|du|de|la|l';
+/** The balance after a row, and nothing else: "Balance change" is not one. */
+export const balanceNames = new RegExp(
+  `^(?:(?:${balanceWords}) )*(?:balance|solde)(?: (?:${balanceWords}))*$`,
+);
+/** The balance before a row, which says nothing about that row. */
+const earlierNames =
+  /\b(?:open\w*|start\w*|begin\w*|prior|previous|before|initial\w*|ouverture|avant|precedent|depart|debut)\b/;
+export const isBalanceName = (header: string) =>
+  balanceNames.test(header) || (/\b(?:balance|solde)\b/.test(header) && earlierNames.test(header));
+/** Names of columns with numbers that are not amounts, as long as they look like it. */
+const codeNames =
+  /\b(?:id|no|number|numero|ref|reference|code|card|carte|account|acct|compte|cheque|check|branch|transit|sequence|fitid)\b/;
 export const amountNames = /amount|montant|^amt$|^value$|^sum$/;
 /** Other names with such a word can be of a fee, or of the amount in another currency. */
 export const plainAmountNames =
   /^(?:transaction )?(?:amount|montant)(?: cad| usd)?$|^amt$|^value$|^sum$/;
-export const debitNames = /debit|withdraw|retrait|(?:paid|money|funds) out/;
+export const debitNames =
+  /debit|withdraw|retrait|^(?:cheques|checks)\b(?! (?:no|number))|(?:paid|money|funds) out/;
 export const creditNames = /credit|deposit|depot|(?:paid|money|funds) in/;
-export const currencyNames = { CAD: /^cad$|\bcad$/, USD: /^usd?$|\busd$/ };
+export const currencyNames = { CAD: /\bcad$/, USD: /^us$|\busd$/ };
 const directionNames =
   /^(?:(?:transaction |entry )?type|direction|sens|debit credit|credit debit|dr cr|cr dr|d c|c d)$/;
 const outWords =
@@ -45,8 +60,8 @@ export interface Column {
   hasNumbers: boolean;
   /** One of all its numbers is not zero. */
   hasAmounts: boolean;
-  /** At least one has cents. */
-  hasCents: boolean;
+  /** Its name and its cells say that it holds numbers of cheques, cards and such. */
+  isCode: boolean;
   /** Most have cents, unlike numbers of accounts and cheques. */
   isMoney: boolean;
 }
@@ -56,12 +71,19 @@ type Layout = Pick<CsvMapping, 'skipRows' | 'hasHeader'>;
 /** The rows of a file and what its columns hold. */
 export function layOut(table: string[][], { skipRows, hasHeader }: Layout, today: string) {
   const header = hasHeader ? (table[skipRows] ?? []) : [];
-  const body = table.slice(skipRows + (hasHeader ? 1 : 0)).filter((cells) => !isBlank(cells));
+  const filled = table.slice(skipRows + (hasHeader ? 1 : 0)).filter((cells) => !isBlank(cells));
+  // What stands in a row of another width says little about the column it ended up in.
+  const shapeOf = findShapes(hasHeader ? header : null, filled);
+  const body =
+    ([null, 'uneven'] as const)
+      .map((shape) => filled.filter((cells) => shapeOf(cells) === shape))
+      .find((rows) => rows.length > 0) ?? filled;
   return { header, body, columns: readColumns(header, body, today) };
 }
 
 function readColumns(header: string[], body: string[][], today: string): Column[] {
-  const width = Math.min(200, Math.max(header.length, usualWidth(body.slice(0, sampleSize)).width));
+  // What stands beyond the names belongs to a row that cannot be read.
+  const width = Math.min(200, header.length || usualWidth(body).width);
   return Array.from({ length: width }, (_, index) => {
     const filled: string[] = [];
     for (const cells of body) {
@@ -80,7 +102,9 @@ function readColumns(header: string[], body: string[][], today: string): Column[
       ...{ index, filled, isDate, hasNumbers, header: clean(header[index] ?? '') },
       hasDates: isDate || (!hasNumbers && days.some((text) => readsAsDate(text, today))),
       hasAmounts: numbers > 0 && body.some((cells) => isAmount(cells[index] ?? '')),
-      hasCents: cents > 0,
+      isCode:
+        codeNames.test(clean(header[index] ?? '')) &&
+        filled.every((text) => /^[#*x\d][#*x\d\s-]*$/i.test(text)),
       isMoney: hasNumbers && cents >= 0.5,
     };
   });
@@ -91,16 +115,13 @@ export const clean = (header: string) =>
     .replaceAll(/[^a-z\d]+/g, ' ')
     .trim();
 
-export function usualWidth(table: string[][]) {
-  const widths = [...Map.groupBy(table, (cells) => cells.length)];
-  const [usual] = widths.sort(([a, x], [b, y]) => y.length - x.length || b - a);
-  return { width: usual?.[0] ?? 0, count: usual?.[1].length ?? 0 };
-}
-
 export const readsAsNumber = (text: string) =>
   parseAmount(text, '.') !== null || parseAmount(text, ',') !== null;
 /** Whether it is a number other than zero. */
 export const isAmount = (text: string) => /[1-9]/.test(text) && readsAsNumber(text);
+/** The same with cents or a sign, which numbers of other things do not have. */
+export const isMoneyText = (text: string) =>
+  /[.,]\d{2}\D*$|^\W*[-(]|-$/.test(text) && isAmount(text);
 export const readsAsDate = (text: string, today: string) => detectDateOrder([text], today) !== null;
 
 /** The different texts of a column and how often it has each, or none when there are too many. */
@@ -110,7 +131,7 @@ export function countWords(body: string[][], index: number): Map<string, number>
     const word = textOf(cells, index);
     if (word === null) continue;
     words.set(word, (words.get(word) ?? 0) + 1);
-    if (words.size > 2 * maxWords || word.length > 80) return new Map();
+    if (words.size > 2 * maxWords) return new Map();
   }
   return words;
 }

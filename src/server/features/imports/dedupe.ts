@@ -36,11 +36,13 @@ export interface Stored {
   fingerprints: string[];
 }
 
+/** All that is known of one transaction that is gone. */
 export interface Tombstone {
-  id?: string;
-  accountId: string;
-  externalId?: string | null;
-  fingerprint?: string | null;
+  /** That of the transaction. */
+  id: string;
+  /** `<account>|<id>`, of the source the rows come from. */
+  externalIds: string[];
+  fingerprints: string[];
 }
 
 export interface Known {
@@ -136,7 +138,7 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
   );
   const stored = known.stored.toSorted((a, b) => order(a.date, b.date) || order(a.id, b.id));
   const tombstones = known.tombstones.toSorted(
-    (a, b) => order(a.fingerprint ?? '', b.fingerprint ?? '') || order(a.id ?? '', b.id ?? ''),
+    (a, b) => order(a.fingerprints[0] ?? '', b.fingerprints[0] ?? '') || order(a.id, b.id),
   );
 
   const settle = (row: Incoming, existing: Stored) => {
@@ -172,8 +174,8 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
   if (!known.idsUnstable) {
     const byId = new Map(stored.flatMap((item) => item.externalIds.map((id) => [id, item])));
     const buried = Map.groupBy(
-      tombstones.filter((item) => item.externalId),
-      (item) => `${item.accountId}|${item.externalId}`,
+      tombstones.flatMap((item) => item.externalIds.map((id) => ({ id, item }))),
+      ({ id }) => id,
     );
     const withId = sorted.filter((row) => row.externalId !== null);
     const groups = Map.groupBy(withId, (row) => `${row.accountId}|${row.externalId}`);
@@ -185,9 +187,10 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
         (daysBetween(item.date, row.date) > matchDays || saysOther(row, item));
       if (!row) continue;
       // Several removed rows can have had the id. The one with the same content is this one.
-      const gone = buried.get(id) ?? [];
+      const gone = (buried.get(id) ?? []).map(({ item }) => item);
       const tombstone =
-        gone.find(({ fingerprint }) => fingerprint && keyOf(fingerprint) === row.key) ?? gone[0];
+        gone.find(({ fingerprints }) => fingerprints.some((print) => keyOf(print) === row.key)) ??
+        gone[0];
       if (same.length > 1 || (existing && isOther(row, existing)))
         for (const each of same) distrusted.add(each);
       else if (existing && !claimed.has(existing)) settle(row, existing);
@@ -202,7 +205,7 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
       item.fingerprints.map((print) => ({ print, item, tombstone: null })),
     ),
     ...tombstones.flatMap((tombstone) =>
-      tombstone.fingerprint ? [{ print: tombstone.fingerprint, item: null, tombstone }] : [],
+      tombstone.fingerprints.map((print) => ({ print, item: null, tombstone })),
     ),
   ].sort((a, b) => occurrenceOf(a.print) - occurrenceOf(b.print));
   const byKey = Map.groupBy(prints, ({ print }) => keyOf(print));

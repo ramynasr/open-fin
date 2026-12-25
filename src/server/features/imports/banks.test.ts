@@ -1,9 +1,11 @@
 import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { accounts, importBatches, payees, transactions } from '../../../db/schema/index.ts';
+import type { AccountKind } from '../../../shared/accounts.ts';
 import type { ImportPreview, ImportQuestion, ImportRoute } from '../../../shared/imports.ts';
 import { addAccount, testApp } from '../../lib/testing.ts';
 import { askAboutBank, csvProfiles, ofxProfiles, readOfxAsBank } from './banks.ts';
+import { readCsv, readTable } from './csv.ts';
 import { decode } from './decode.ts';
 import { detectCsv } from './detect.ts';
 import { fixture, importCalls, nothing, openIn, statement } from './testing.ts';
@@ -35,6 +37,11 @@ const lines = (name: string) => text(name).trimEnd().split('\n');
 const inOrder = () => ['0001', '0002', '0003', '4242', '5151'].map((ending) => own[ending]);
 const chosen = (routes: ImportRoute[], ids = own) =>
   routes.map(({ key, currency }) => ({ key, currency, accountId: ids[key.slice(0, 4)] ?? null }));
+/** What is asked about which account, by its last four digits, with the lines that show it. */
+const askedOf = ({ blockers }: Pick<ImportPreview, 'blockers'>) =>
+  blockers.map(({ about, account, lines, rows }) => [
+    ...[about, account?.accountKey.slice(0, 4), lines, rows],
+  ]);
 /** Chooses the accounts and agrees to what is asked, as the owner does the first time. */
 async function importAll(file: string) {
   const { id, routes } = await upload(file, null);
@@ -64,9 +71,14 @@ describe('the CSV file of RBC', () => {
     ]);
 
     const preview = await setUp(id, { routes: chosen(routes) });
-    // A row of each account, and money out where there is any.
-    expect(preview.blockers).toEqual([
-      { about: 'sign', reason: 'unproven', lines: [3, 11, 13, 14, 17], rows: 16 },
+    // Each account by itself, with a row of each way where there are both.
+    expect(new Set(openIn(preview))).toEqual(new Set(['sign unproven']));
+    expect(askedOf(preview)).toEqual([
+      ['sign', '0001', [2, 3], 9],
+      ['sign', '0002', [11], 1],
+      ['sign', '0003', [12, 13], 2],
+      ['sign', '4242', [14, 15], 3],
+      ['sign', '5151', [17], 1],
     ]);
     expect(preview.sums).toEqual([
       { currency: 'CAD', moneyIn: 292_350, moneyOut: -85_967 },
@@ -115,7 +127,13 @@ describe('the CSV file of RBC', () => {
       bank: { name: 'RBC' },
       mapping: { idsUnstable: true, memoAsPayee: true, negate: false },
     });
-    expect(openIn(statements)).toEqual(['bank unproven']);
+    expect(askedOf(statements)).toEqual([
+      ['bank', '0001', [1, 2], 9],
+      ['bank', '0002', [10], 1],
+      ['bank', '0003', [11, 12], 2],
+      ['bank', '4242', [13, 14], 3],
+      ['bank', '5151', [16], 1],
+    ]);
     await confirm(statements.id);
     const { counts } = await commit(statements.id);
     expect(counts).toMatchObject({ added: 0, restored: 0, skipped: 0, invalid: 0 });
@@ -147,14 +165,15 @@ describe('the CSV file of RBC', () => {
     ]);
     const next = await setUp(preview.id, { routes: chosen(preview.routes) });
     expect(next).toMatchObject({ bank: { name: 'RBC' }, firstDate: '2026-04-01' });
-    expect(openIn(next)).toEqual(['dateOrder unproven', 'sign unproven']);
+    expect(openIn(next)).toEqual(['dateOrder unproven', 'sign unproven', 'sign unproven']);
   });
 
   it('is known without names by what the rows look like', async () => {
     const preview = await upload('ca/rbc-no-names.csv', null);
     expect(preview).toMatchObject({ bank: { name: 'RBC' }, mapping: { hasHeader: false } });
     const next = await setUp(preview.id, { routes: chosen(preview.routes) });
-    expect(openIn(next)).toEqual(['sign unproven']);
+    // Without names, the numbers of cards and cheques can be amounts too.
+    expect(openIn(next)).toEqual(['amount several', ...Array(5).fill('sign unproven')]);
     await confirm(preview.id);
     expect((await commit(preview.id)).counts).toMatchObject({ added: 16 });
     // Without any dollars it is still a file of the same kind.
@@ -295,7 +314,7 @@ describe('an account in the file', () => {
 
     const { id, routes } = await upload(file(day(a, '4/17/2026'), day(b, '4/18/2026')), null);
     const next = await setUp(id, { routes: chosen(routes) });
-    expect(next.blockers).toEqual([{ about: 'sign', reason: 'unproven', lines: [3], rows: 1 }]);
+    expect(askedOf(next)).toEqual([['sign', '0002', [3], 1]]);
     await confirm(id);
     await commit(id);
 
@@ -322,18 +341,20 @@ describe('an account in the file', () => {
       const { blockers } = await setUp(id, { routes: chosen(routes) });
       await confirm(id);
       await commit(id);
-      return blockers.flatMap(({ about, lines }) => (about === 'sign' ? lines.length : about));
+      return askedOf({ blockers }).map(([about, account]) => `${about} ${account}`);
     };
-    expect([await next('a'), await next('b'), await next('a', 'b')]).toEqual([[1], [1], []]);
+    expect(await next('a')).toEqual(['sign 0001']);
+    expect(await next('b')).toEqual(['sign 0002']);
+    expect(await next('a', 'b')).toEqual([]);
     // An import for several accounts has its own profile now, which does not know the card.
-    expect([await next('c'), await next('a', 'c')]).toEqual([[1], []]);
+    expect(await next('c')).toEqual(['sign 4242']);
+    expect(await next('a', 'c')).toEqual([]);
   });
 
   it('is asked about again when it is another kind of account by now', async () => {
     await importAll('ca/rbc.csv');
     db.update(accounts).set({ type: 'line_of_credit' }).where(eq(accounts.name, 'Everyday')).run();
-    const { blockers } = await upload('ca/rbc.csv', null);
-    expect(blockers).toEqual([{ about: 'sign', reason: 'unproven', lines: [3], rows: 9 }]);
+    expect(askedOf(await upload('ca/rbc.csv', null))).toEqual([['sign', '0001', [2, 3], 9]]);
   });
 
   it('is known by a whole number from an earlier version, which goes with the next import', async () => {
@@ -420,7 +441,7 @@ describe('an OFX file of a bank that Open Fin knows', () => {
 
   it('is asked about for each account, and not once the owner reads it in another way', async () => {
     const preview = await upload(file('00-1'));
-    expect(preview.blockers).toEqual([{ about: 'bank', reason: 'unproven', lines: [1], rows: 1 }]);
+    expect(askedOf(preview)).toEqual([['bank', '00-1', [1], 1]]);
     const mapping = { ...preview.mapping, idsUnstable: false };
     const changed = await setUp(preview.id, { mapping });
     expect(changed).toMatchObject({ blockers: [], bank: null, mappingFrom: 'owner' });
@@ -436,8 +457,8 @@ describe('an OFX file of a bank that Open Fin knows', () => {
     const { id, routes } = await upload(both.replaceAll('</OFX><OFX>', ''), null);
     const second = { key: routes[1]?.key, currency: 'CAD', accountId: own['0002'] };
     const first = { key: routes[0]?.key, currency: 'CAD', accountId: accountId() };
-    expect((await setUp(id, { routes: [first, second] })).blockers).toEqual([
-      { about: 'bank', reason: 'unproven', lines: [2], rows: 1 },
+    expect(askedOf(await setUp(id, { routes: [first, second] }))).toEqual([
+      ['bank', '00-2', [2], 1],
     ]);
   });
 });
@@ -454,22 +475,44 @@ describe('a verified profile', () => {
 
   it('answers what the file leaves open, for the kinds of account it speaks for', () => {
     const [names] = lines('rbc.csv');
-    const row = (day: string) => `Visa,0000000000004242,${day},,CAFE,,-4.75,`;
-    const read = (days: string[]) =>
-      detectCsv([names, ...days.map(row)].join('\n'), today, 'credit', verified);
-    const { mapping, bank, questions } = read(['4/3/2026', '4/5/2026']);
-    const ask = (accounts: Parameters<typeof askAboutBank>[4], asked = questions, now = mapping) =>
-      askAboutBank(asked, bank, now, [], accounts).map(({ about, reason }) => `${about} ${reason}`);
-    const open = ['dateOrder unproven', 'sign unproven'];
-    expect(ask({ a: 'credit', b: 'cash' })).toEqual([]);
-    expect(ask({ a: 'credit', b: 'loan' }), 'it does not speak for loans').toEqual(open);
-    expect(ask({}), 'the account is not known yet').toEqual(open);
-    expect(ask({ a: 'credit' }, questions, { ...mapping, negate: true })).toEqual(open);
+    const rows = ['4242,4/3/2026', '5151,4/5/2026'].map((row) => `Visa,${row},,CAFE,,-4.75,`);
+    const { mapping, bank, questions } = detectCsv(
+      [names, ...rows].join('\n'),
+      ...[today, undefined, verified],
+    );
+    const ask = (
+      kinds: Record<string, AccountKind>,
+      { asked = questions, now = mapping, from = bank } = {},
+    ) =>
+      askAboutBank(asked, from, now, parsed, ({ accountKey }) => kinds[accountKey]).map(
+        ({ about, reason, account }) => [about, reason, account?.accountKey].join(' ').trim(),
+      );
+    const parsed = readCsv(readTable([names, ...rows].join('\n'), ','), mapping).source.rows;
+    const open = ['dateOrder unproven', 'sign unproven 4242', 'sign unproven 5151'];
+    const cards = { 4242: 'credit', 5151: 'cash' } as const;
+    expect(ask(cards)).toEqual([]);
+    // It does not speak for loans, and the days are written alike in the whole file.
+    expect(ask({ ...cards, 5151: 'loan' })).toEqual(['dateOrder unproven', 'sign unproven 5151']);
+    expect(ask({}), 'the accounts are not known yet').toEqual(open);
+    expect(ask(cards, { now: { ...mapping, negate: true } })).toEqual(open);
+    const account = { accountKey: '4242', currency: 'CAD' };
     const others: ImportQuestion[] = [
-      { about: 'sign', reason: 'contradicted', lines: [2], rows: 1 },
+      { about: 'sign', reason: 'contradicted', account, lines: [2], rows: 1 },
       { about: 'words', reason: 'unproven', lines: [2], rows: 1 },
     ];
-    expect(ask({ a: 'credit' }, others)).toEqual(['sign contradicted', 'words unproven']);
+    const left = ['sign contradicted 4242', 'words unproven'];
+    expect(ask(cards, { asked: others })).toEqual(left);
+    // One that is not verified asks about each account that has no question about all its signs.
+    const unverified = bank && { ...bank, provenKinds: [] };
+    expect(ask(cards, { from: unverified })).toEqual(open);
+    expect(ask(cards, { from: unverified, asked: questions.slice(0, 2) })).toEqual([
+      ...open.slice(0, 2),
+      'bank unproven 5151',
+    ]);
+    expect(ask(cards, { from: unverified, asked: others })).toEqual([
+      ...left,
+      ...['bank unproven 4242', 'bank unproven 5151'],
+    ]);
   });
 
   it('proves nothing for a file that was only recognised by what its rows look like', () => {

@@ -19,8 +19,13 @@ import {
 import type { ImportProfile, UndoPlan } from '../../../shared/imports.ts';
 import { saveAnchor } from '../../lib/anchors.ts';
 import { accountBalance } from '../../lib/ledger.ts';
-import { addAccount, addCategory, addPayee, testApp } from '../../lib/testing.ts';
-import { createTransaction, setParts, updateTransactions } from '../../lib/transactions.ts';
+import { addAccount, addCategory, addPayee, addTag, testApp } from '../../lib/testing.ts';
+import {
+  createTransaction,
+  setParts,
+  updateEach,
+  updateTransactions,
+} from '../../lib/transactions.ts';
 import { deleteAccount } from '../accounts/service.ts';
 import { importCalls, nothing, statement } from './testing.ts';
 
@@ -30,10 +35,12 @@ beforeEach(() => {
   ({ app, db } = testApp());
   accountId = addAccount(db, { name: 'Everyday' }).id;
 });
-const { call, upload, commit, undo, confirm, importFile, refused } = importCalls(() => ({
-  app,
-  accountId,
-}));
+const { call, upload, commit, undo, confirm, importFile, refused, setUp, decide } = importCalls(
+  () => ({
+    app,
+    accountId,
+  }),
+);
 
 const all = () => db.select().from(transactions).orderBy(transactions.date).all();
 const read = (id = '') =>
@@ -76,7 +83,15 @@ describe('undoing', () => {
     const before = db.select().from(payees).all();
     const { id } = await importFile('signed.csv');
     expect(await call<UndoPlan>('GET', `/${id}/undo`)).toEqual({
-      ...{ removed: 7, edited: 0, restored: 0, deletedAgain: 0, balances: 1, blockedBy: [] },
+      ...{
+        editedPlan: expect.any(String),
+        removed: 7,
+        edited: 0,
+        restored: 0,
+        deletedAgain: 0,
+        balances: 1,
+        blockedBy: [],
+      },
     });
     expect(await undo(id)).toMatchObject({ status: 'undone' });
     expect(all()).toEqual([]);
@@ -100,7 +115,7 @@ describe('undoing', () => {
       .run();
     expect(await call('GET', `/${id}/undo`)).toMatchObject({ removed: 3, edited: 4 });
     expect((await refused('POST', `/${id}/undo`, {}, 409)).code).toBe('edited_since');
-    await undo(id, { edited: 'keep' });
+    await undo(id, 'keep');
     const kept = all().filter((row) => row.accountId === accountId && !row.parentId);
     expect(kept.map((row) => row.id).toSorted()).toEqual([grocer, cafe, books, hydro].toSorted());
     expect((await upload('signed.csv')).counts).toMatchObject({ duplicate: 4, added: 3 });
@@ -109,7 +124,7 @@ describe('undoing', () => {
   it('removes edited ones too when told to', async () => {
     const { id } = await importFile('signed.csv');
     updateTransactions(db, [all()[1]?.id ?? ''], { notes: 'Mine' }, 'manual');
-    await undo(id, { edited: 'remove' });
+    await undo(id, 'remove');
     expect(all()).toEqual([]);
   });
 
@@ -134,7 +149,7 @@ describe('undoing', () => {
   it('keeps payees, categories and tags that are in use by now', async () => {
     const { id, categories: paths } = await upload('decimal-comma.csv');
     const create = paths.map(({ path }) => ({ path, categoryId: null, create: true }));
-    await call('PUT', `/${id}/setup`, { categories: create });
+    await setUp(id, { categories: create });
     await commit(id);
     const [payee, other] = db.select().from(payees).all();
     const category = db.select().from(categories).all().at(-1);
@@ -156,7 +171,7 @@ describe('undoing', () => {
     expect(all()).toEqual([]);
     const next = await upload('bank-sgml.ofx');
     expect(next.counts).toEqual({ ...nothing, added: 3, deleted: 1 });
-    await call('PATCH', `/${next.id}/rows`, {
+    await decide(next.id, {
       action: 'add',
       rows: { proposal: 'deleted', except: [] },
     });
@@ -268,7 +283,7 @@ describe('undoing brings everything back', () => {
   const importIt = async () => {
     const { id, categories: paths } = await upload(file);
     const create = paths.map(({ path }) => ({ path, categoryId: null, create: true }));
-    await call('PUT', `/${id}/setup`, { categories: create });
+    await setUp(id, { categories: create });
     expect((await commit(id)).counts).toMatchObject({ matched: 1, added: 3 });
     return id;
   };
@@ -291,7 +306,7 @@ describe('undoing brings everything back', () => {
     const id = await importIt();
     change(mine, { notes: 'Mine' });
     change(all().find(({ amount }) => amount === 10_000)?.id, { notes: 'Pay' });
-    await undo(id, { edited: 'remove' });
+    await undo(id, 'remove');
     const after = dump();
     const [row] = after.transactions ?? [];
     expect(row).toMatchObject({ id: mine, notes: 'Mine', manualFields: ['notes'] });
@@ -387,6 +402,27 @@ describe('undoing a transfer category that came with the file', () => {
   });
 });
 
+it('leaves the exclusions that a rule set since on a matched row', async () => {
+  addCategory(db, 'Move', { kind: 'transfer' });
+  const mine = add({ date: '2026-03-02', amount: -1000 }).id;
+  const byRule = (exclusions: { excludeFromPlan: boolean }) =>
+    updateEach(db, [{ id: mine, changes: {}, exclusions }], 'rule');
+  byRule({ excludeFromPlan: true });
+  const { id } = await importFile(
+    'Date,Description,Amount,Category,Balance\n2026-03-02,A,-10.00,Move,90.00\n2026-03-05,G,1.00,,91.00\n',
+  );
+  expect(read(mine)).toMatchObject({
+    ...{ excludeFromPlan: true, excludeFromReports: true },
+    derivedExclusions: ['excludeFromReports'],
+  });
+  byRule({ excludeFromPlan: false });
+  await undo(id);
+  const { categoryId, excludeFromPlan, excludeFromReports, derivedExclusions } = read(mine);
+  expect([categoryId, excludeFromPlan, excludeFromReports, derivedExclusions]).toEqual([
+    ...[null, false, false, []],
+  ]);
+});
+
 describe('undoing notices', () => {
   it.each([
     ['the plan section', { planSection: 'bill' }],
@@ -445,7 +481,7 @@ describe('a side of a transfer that was deleted', () => {
   const addBack = async () => {
     const { id } = await upload('signed.csv');
     const rows = { proposal: 'deleted', except: [] };
-    await call('PATCH', `/${id}/rows`, { action: 'add', rows });
+    await decide(id, { action: 'add', rows });
     expect((await commit(id)).counts).toMatchObject({ restored: 1 });
     return id;
   };
@@ -483,6 +519,18 @@ describe('deleted rows', () => {
     expect(all()).toHaveLength(1);
   });
 
+  it('are no longer remembered when they are back and the owner keeps them', async () => {
+    const { id } = await importFile(statement(twice.slice(0, 1)));
+    remove(all()[0]?.id);
+    await undo(id);
+    const next = await upload(statement(twice.slice(0, 1)));
+    await decide(next.id, { action: 'add', rows: { proposal: 'deleted', except: [] } });
+    await commit(next.id);
+    change(all()[0]?.id, { notes: 'Mine' });
+    expect(await undo(next.id, 'keep')).toMatchObject({ kept: 1 });
+    expect(db.select().from(importTombstones).all()).toEqual([]);
+  });
+
   it('are remembered by what they say when they have no id', async () => {
     const { id } = await importFile('signed.csv');
     remove(all()[2]?.id);
@@ -513,8 +561,8 @@ describe('deleted rows', () => {
     await undo(id);
     const next = await upload(file);
     if (next.blockers.length > 0) await confirm(next.id);
-    const everything = { action: 'add', rows: { proposal: 'deleted', except: [] } };
-    await call('PATCH', `/${next.id}/rows`, everything);
+    const everything = { action: 'add' as const, rows: { proposal: 'deleted', except: [] } };
+    await decide(next.id, everything);
     expect((await commit(next.id)).counts).toMatchObject({ added: 6000 });
     expect(db.select().from(importTombstones).all()).toEqual([]);
     await undo(next.id);
@@ -538,8 +586,8 @@ describe('deleted rows', () => {
     for (const { id } of all()) remove(id);
     await undo(first);
     const second = await start();
-    const everything = { action: 'add', rows: { except: [] } };
-    await call('PATCH', `/${second}/rows`, everything);
+    const everything = { action: 'add' as const, rows: { except: [] } };
+    await decide(second, everything);
     await commit(second);
     deleteAccount(db, other, 'Other');
     expect(await undo(second)).toMatchObject({ status: 'undone' });
@@ -565,7 +613,7 @@ describe('the number of an account', () => {
     const { id, routes } = await upload(file('2026-03-05', 'W2'));
     const [route] = routes;
     const moved = { key: route?.key, currency: route?.currency, accountId: wrong };
-    await call('PUT', `/${id}/setup`, { routes: [moved] });
+    await setUp(id, { routes: [moved] });
     await commit(id);
     expect([account()?.importKeys, account(wrong)?.importKeys]).toEqual([[], ['001']]);
     await undo(id);
@@ -601,4 +649,207 @@ it('forgets the mapping an import had saved, or brings back the one before', asy
   expect(await names()).toEqual([['Right', false]]);
   await undo(one);
   expect(await names()).toEqual([]);
+});
+
+it('puts back the balance from before two statements for one account and day', async () => {
+  const day = '2026-03-31';
+  const two = (balances: string[]) =>
+    balances
+      .map((balance, index) => statement([], { account: `00-${index}`, balance }))
+      .join('')
+      .replaceAll('</OFX><OFX>', '');
+  const importBoth = async () => {
+    const { id, routes } = await upload(two(['10.00', '20.00']), null);
+    await setUp(id, { routes: routes.map(({ key, currency }) => ({ key, currency, accountId })) });
+    await commit(id);
+    return id;
+  };
+  await undo(await importBoth());
+  expect(balances()).toEqual([]);
+  saveAnchor(db, { accountId, date: day, balance: 5, source: 'import' });
+  await undo(await importBoth());
+  expect(balances()).toEqual([[day, 5]]);
+  // One that the owner gave since is theirs, also when it says the same.
+  const id = await importBoth();
+  const imported = balances()[0]?.[1] as number;
+  saveAnchor(db, { accountId, date: day, balance: imported, source: 'manual' });
+  await undo(id);
+  expect(balances()).toEqual([[day, imported]]);
+});
+
+describe('a payee, category or tag that an import added', () => {
+  const file =
+    'Date,Description,Amount,Category,Tags\n2026-03-02,ALPHA MART,-10.00,New,Fresh\n2026-03-03,BETA CAFE,-4.00,New,Fresh\n';
+  const importIt = async () => {
+    const { id, categories: paths } = await upload(file);
+    await setUp(id, {
+      categories: paths.map(({ path }) => ({ path, categoryId: null, create: true })),
+    });
+    await commit(id);
+    return id;
+  };
+  const later = () => new Promise((resolve) => setTimeout(resolve, 2));
+
+  it('stays when the owner has worked on it, also when it looks as before', async () => {
+    const id = await importIt();
+    const [first, second] = db.select().from(payees).orderBy(payees.name).all();
+    await later();
+    const rename = (table: typeof payees | typeof tags, own: string, name: string) =>
+      db.update(table).set({ name }).where(eq(table.id, own)).run();
+    // Changed and set back by hand.
+    rename(payees, first?.id ?? '', 'Something else');
+    rename(payees, first?.id ?? '', first?.name ?? '');
+    const [tag] = db.select().from(tags).all();
+    rename(tags, tag?.id ?? '', 'My tag');
+    db.update(categories).set({ colour: 'teal' }).run();
+    await undo(id);
+    expect(all()).toEqual([]);
+    expect(db.select().from(payees).all()).toMatchObject([{ id: first?.id }]);
+    expect(second).toBeDefined();
+    expect(db.select().from(tags).all()).toMatchObject([{ name: 'My tag' }]);
+    expect(db.select().from(categories).all()).toMatchObject([{ colour: 'teal' }]);
+  });
+
+  it('stays when another payee was merged into it', async () => {
+    const id = await importIt();
+    const [first] = db.select().from(payees).orderBy(payees.name).all();
+    db.insert(payeeAliases)
+      .values({ payeeId: first?.id ?? '', match: 'exact', pattern: 'Alpha' })
+      .run();
+    await undo(id);
+    expect(db.select().from(payees).all()).toMatchObject([{ id: first?.id }]);
+  });
+});
+
+describe('an import whose account is gone', () => {
+  it('remembers a deleted match under the account it is in now', async () => {
+    const gone = addAccount(db, { name: 'Gone' }).id;
+    const mine = add({ accountId: gone, date: '2026-03-03', amount: -500 }).id;
+    const own = (account: string, index: number) =>
+      statement([[`K${index}`, `2026-03-0${index}`, '-5.00', 'CAFE']], { account });
+    const text = `${own('00-1', 3)}${own('00-2', 4)}`.replace('</OFX><OFX>', '');
+    const { id, routes } = await upload(text, null);
+    const chosen = routes.map(({ key, currency }, index) => ({
+      ...{ key, currency, accountId: index === 0 ? gone : accountId },
+    }));
+    await setUp(id, { routes: chosen });
+    expect((await commit(id)).counts).toMatchObject({ matched: 1, added: 1 });
+    change(mine, { accountId });
+    remove(mine);
+    deleteAccount(db, gone, 'Gone');
+    await undo(id);
+    expect(db.select().from(importTombstones).all()).toMatchObject([
+      { rowId: mine, accountId, externalId: 'K3' },
+    ]);
+  });
+
+  it('can be undone, and remembers rows under the account they are in now', async () => {
+    const gone = addAccount(db, { name: 'Gone' }).id;
+    const own = (account: string, index: number) =>
+      statement([[`K${index}`, `2026-03-0${index}`, '-5.00', 'CAFE']], { account });
+    const text = `${own('00-1', 3)}${own('00-2', 4)}`.replace('</OFX><OFX>', '');
+    const { id, routes } = await upload(text, null);
+    const chosen = routes.map(({ key, currency }, index) => ({
+      ...{ key, currency, accountId: index === 0 ? gone : accountId },
+    }));
+    await setUp(id, { routes: chosen });
+    await commit(id);
+    const [first] = all();
+    change(first?.id, { accountId });
+    remove(first?.id);
+    deleteAccount(db, gone, 'Gone');
+    expect(await undo(id, 'remove')).toMatchObject({ status: 'undone', kept: 0 });
+    expect(all()).toEqual([]);
+    const facts = db.select().from(importTombstones).all();
+    expect(facts.every((fact) => fact.accountId === accountId)).toBe(true);
+    expect(facts).toMatchObject([{ rowId: first?.id }]);
+  });
+});
+
+describe('what the owner chose to do with edited rows', () => {
+  it('is about them as they were shown, and not about what was edited after that', async () => {
+    const { id } = await importFile('signed.csv');
+    const [pay, grocer] = all();
+    change(pay?.id, { notes: 'Mine' });
+    const shown = await call<UndoPlan>('GET', `/${id}/undo`);
+    expect(shown).toMatchObject({ edited: 1, removed: 6 });
+    const choose = (edited: string, expect: string) =>
+      refused('POST', `/${id}/undo`, { edited, expect }, 409);
+    // One more that was edited, and then more work on the same one.
+    change(grocer?.id, { notes: 'Also mine' });
+    expect(await choose('remove', shown.editedPlan)).toMatchObject({
+      ...{ code: 'edited_since', details: { edited: 2 } },
+    });
+    const both = await call<UndoPlan>('GET', `/${id}/undo`);
+    change(pay?.id, { notes: 'More' });
+    expect((await choose('remove', both.editedPlan)).code).toBe('edited_since');
+    expect((await choose('keep', both.editedPlan)).code).toBe('edited_since');
+    expect(all()).toHaveLength(7);
+    await call('POST', `/${id}/undo`, { edited: 'remove' }, 400);
+    expect(await undo(id, 'keep')).toMatchObject({ kept: 2 });
+    expect(await call('GET', `/${id}`), 'also later').toMatchObject({ status: 'undone', kept: 2 });
+    expect(all()).toHaveLength(2);
+  });
+
+  it.each<[string, (transactionId: string) => void]>([
+    [
+      'a receipt',
+      (transactionId) => {
+        const file = { fileName: 'a.pdf', mimeType: 'application/pdf', size: 1, storageKey: 'a' };
+        db.insert(attachments)
+          .values({ transactionId, ...file })
+          .run();
+      },
+    ],
+    [
+      'a tag',
+      (transactionId) => {
+        const tagId = addTag(db, 'Trip').id;
+        db.insert(transactionTags).values({ transactionId, tagId }).run();
+      },
+    ],
+    [
+      'a transfer',
+      (outTransactionId) => {
+        const other = addAccount(db, { name: 'Other' }).id;
+        const inTransactionId = add({ accountId: other }).id;
+        db.insert(transfers).values({ outTransactionId, inTransactionId }).run();
+      },
+    ],
+  ])('is asked again when %s was added after that', async (_, work) => {
+    const { id } = await importFile('signed.csv');
+    const [pay] = all();
+    change(pay?.id, { notes: 'Mine' });
+    const { editedPlan } = await call<UndoPlan>('GET', `/${id}/undo`);
+    work(pay?.id ?? '');
+    const choice = { edited: 'remove', expect: editedPlan };
+    expect((await refused('POST', `/${id}/undo`, choice, 409)).code).toBe('edited_since');
+  });
+
+  it('is asked for a row that came back and that the owner has edited since', async () => {
+    await importFile('signed.csv');
+    const [pay, grocer] = all();
+    for (const row of [pay, grocer]) remove(row?.id);
+    const bringBack = async () => {
+      const { id } = await upload('signed.csv');
+      await decide(id, { action: 'add', rows: { proposal: 'deleted', except: [] } });
+      expect((await commit(id)).counts).toMatchObject({ restored: 2 });
+      return id;
+    };
+    const first = await bringBack();
+    change(grocer?.id, { reviewed: true });
+    expect(await call('GET', `/${first}/undo`), 'no work that is lost').toMatchObject({
+      ...{ edited: 0, deletedAgain: 2 },
+    });
+    await undo(first);
+    const second = await bringBack();
+    change(pay?.id, { notes: 'Mine' });
+    expect(await call('GET', `/${second}/undo`)).toMatchObject({ edited: 1, deletedAgain: 1 });
+    expect((await refused('POST', `/${second}/undo`, {}, 409)).code).toBe('edited_since');
+    expect(await undo(second, 'keep')).toMatchObject({ kept: 1 });
+    expect([read(pay?.id).deletedAt, read(grocer?.id).deletedAt]).toEqual([
+      null,
+      expect.any(String),
+    ]);
+  });
 });

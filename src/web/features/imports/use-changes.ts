@@ -1,13 +1,7 @@
 import { useState } from 'react';
-import type {
-  CsvMapping,
-  ImportDecision,
-  ImportMapping,
-  ImportPreview,
-  ImportSetup,
-} from '@/shared/imports';
+import type { CsvMapping, ImportMapping, ImportPreview, ImportSetup } from '@/shared/imports';
 import { missingHalf } from './column-roles';
-import { type SetupChange, useChangePreview } from './queries';
+import { type Decision, type SetupChange, useChangePreview } from './queries';
 
 type Edit = (mapping: ImportMapping) => ImportMapping;
 
@@ -26,11 +20,12 @@ export interface Changes {
   /** Reads the file another way. `answers` are the questions that are settled by that. */
   read: (edit: Edit, answers?: ImportSetup['answers']) => void;
   setUp: (setup: SetupChange) => void;
-  decide: (decision: ImportDecision) => void;
+  /** `seen` is the plan of the rows on screen, which the decision is about. */
+  decide: (decision: Decision, seen: string) => void;
 }
 
 export function useChanges(preview: ImportPreview): Changes {
-  const { change, shown: sent, isPending } = useChangePreview(preview);
+  const { setUp, decide, shown: sent, isPending } = useChangePreview(preview);
   const [halfMade, setHalfMade] = useState<Edit[]>([]);
   const mapping = withEdits(sent.mapping, halfMade);
   return {
@@ -45,15 +40,12 @@ export function useChanges(preview: ImportPreview): Changes {
         return;
       }
       setHalfMade([]);
-      change({
-        setup: (latest) => ({
-          ...{ mapping: withEdits(latest.mapping, edits) ?? undefined },
-          ...(answers && { answers }),
-        }),
-      });
+      setUp((latest) => ({
+        ...{ mapping: withEdits(latest.mapping, edits) ?? undefined },
+        ...(answers && { answers }),
+      }));
     },
-    setUp: (setup) => change({ setup }),
-    decide: (decision) => change({ decision }),
+    ...{ setUp, decide },
   };
 }
 

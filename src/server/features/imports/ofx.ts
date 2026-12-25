@@ -1,7 +1,8 @@
 import { type ImportMapping, type ImportQuestion, maxFileRows } from '../../../shared/imports.ts';
 import { refuseFile } from './decode.ts';
+import { keyShower } from './keys.ts';
 import type { ParsedRow, ParsedSource } from './parsed.ts';
-import { detectDecimal, parseAmount, parseDate } from './values.ts';
+import { parseDate, parseOfxAmount } from './values.ts';
 
 const entities: Record<string, string> = {
   amp: '&',
@@ -67,7 +68,8 @@ const readDay = (value: string | undefined) => parseDate(value?.slice(0, 8) ?? '
 /**
  * Reads bank and card statements from OFX and QFX files, in the SGML and the XML form. Investment
  * statements are left out. The specification defines the sign of an amount, so it is taken as it is,
- * and is a question only when the type of the transaction says otherwise.
+ * and is a question only when the type of the transaction says otherwise, or when the mapping turns it
+ * round.
  */
 export function parseOfx(
   text: string,
@@ -97,13 +99,15 @@ export function parseOfx(
       fields = new Map();
       found.push({ fields, statement });
       if (found.length > maxFileRows) refuseFile('This file has too many transactions');
-    } else if (name === '/STMTTRN') fields = null;
-    else if (fields) {
+    } else if (/^(?:\/STMTTRN|\/BANKTRANLIST|LEDGERBAL)$/.test(name)) {
+      // Whether or not the last transaction was closed, what follows is not part of it.
+      fields = null;
+      section = name === 'LEDGERBAL' ? name : '';
+    } else if (fields) {
       if (/CURRENCY$/.test(name)) part = name;
       const key = name === 'CURSYM' ? `${part}.${name}` : name;
       if (value && !fields.has(key)) fields.set(key, value);
-    } else if (/^(?:BANKACCTFROM|CCACCTFROM|LEDGERBAL|AVAILBAL|BALLIST)$/.test(name))
-      section = name;
+    } else if (/^(?:BANKACCTFROM|CCACCTFROM|AVAILBAL|BALLIST)$/.test(name)) section = name;
     else if (name === `/${section}`) section = '';
     else if (name === 'CURDEF') statement.currency = value.toUpperCase() || null;
     else if (name === 'ACCTID' && section.endsWith('ACCTFROM')) statement.accountKey = value;
@@ -119,11 +123,12 @@ export function parseOfx(
     refuseFile(hasInvestments ? only : 'There are no transactions in this file');
   }
 
-  const { decimal } = detectDecimal(found.map(({ fields }) => fields.get('TRNAMT') ?? ''));
   const readMoney = (value: string | undefined) => {
-    const amount = parseAmount(value ?? '', decimal);
+    const amount = parseOfxAmount(value ?? '');
     return amount && negate ? -amount : amount;
   };
+  const keyOf = keyShower();
+  for (const own of statements) own.accountKey = keyOf(own.accountKey);
   const rows = found.map(({ fields, statement }, index): ParsedRow => {
     const [name, memo] = [fields.get('NAME') ?? null, fields.get('MEMO') ?? null];
     const texts = [name, memo !== name && memo].filter(Boolean);
@@ -144,16 +149,32 @@ export function parseOfx(
       notes: null,
     };
   });
-  const against = rows.filter(({ amount }, index) => {
-    const way = typeWays[found[index]?.fields.get('TRNTYPE')?.toUpperCase() ?? ''];
-    return amount && way && Math.sign(amount) !== way;
-  });
-  const lines = against.slice(0, 2).map(({ line }) => line);
+  const questions: ImportQuestion[] = [];
+  const unread = rows.filter(({ date, amount }) => date === null || amount === null);
+  if (unread.length > 0) {
+    const lines = unread.slice(0, 50).map(({ line }) => line);
+    questions.push({ about: 'rows', reason: 'unread', lines, rows: unread.length });
+  }
+  const wayOf = ({ line }: ParsedRow) =>
+    typeWays[found[line - 1]?.fields.get('TRNTYPE')?.toUpperCase() ?? ''];
+  const isAgainst = (row: ParsedRow) => {
+    const way = wayOf(row);
+    return !!row.amount && way !== undefined && Math.sign(row.amount) !== way;
+  };
+  const accounts = Map.groupBy(rows, (row) => JSON.stringify([row.accountKey, row.currency]));
+  for (const own of accounts.values()) {
+    const [{ accountKey, currency }] = own as [ParsedRow];
+    const against = own.filter(isAgainst);
+    // The format says what a sign means, so only a mapping that turns it round has to be asked for.
+    const moved = negate ? own.filter(({ amount }) => amount) : against;
+    if (moved.length === 0) continue;
+    const lines = (against.length > 0 ? against : moved).slice(0, 2).map(({ line }) => line);
+    const reason = against.length > 0 ? 'contradicted' : 'unproven';
+    const account = { accountKey, currency };
+    questions.push({ about: 'sign', reason, account, lines, rows: moved.length });
+  }
   return {
-    questions:
-      against.length > 0
-        ? [{ about: 'sign', reason: 'contradicted', lines, rows: against.length }]
-        : [],
+    questions,
     rows,
     balances: statements.flatMap(({ accountKey, currency, values }) => {
       const date = readDay(values.get('DTASOF'));

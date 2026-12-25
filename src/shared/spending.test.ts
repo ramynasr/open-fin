@@ -302,6 +302,26 @@ describe('currencies', () => {
     ]);
     expect(currencies[1]).toMatchObject({ total: { amount: 0, count: 0 } });
   });
+
+  it.each(['2026-06-10', '2026-06-19', '2026-06-20'])(
+    'are there on %s for a bill later in the oldest month of the average',
+    (today) => {
+      const yearly = [spent('2025-06-20', 120_000, ['home'])];
+      const query = { period: '2026-06', compare: 'average-12' } as const;
+      const section = cad(build(yearly, query, { on: today }));
+      expect(section.total).toMatchObject({ amount: 0, count: 0 });
+      expect(section.compared).toBe(today === '2026-06-20' ? 10_000 : 0);
+      expect(section.running.compared?.at(-1)).toBe(10_000);
+    },
+  );
+
+  it('are there for a line in the rest of the same month last year, and not for an older one', () => {
+    const query = { compare: 'last-year' } as const;
+    const section = cad(build([spent('2025-05-30', 500, ['home'])], query));
+    expect(section.compared).toBe(0);
+    expect(section.running.compared?.slice(28, 30)).toEqual([0, 500]);
+    expect(build([spent('2025-04-30', 500, ['home'])], query).current.currencies).toEqual([]);
+  });
 });
 
 it('counts the lines that need sorting or a look', () => {
@@ -329,4 +349,53 @@ it('refuses a period that is none, or absurd', () => {
     false,
     false,
   ]);
+});
+
+describe('the income beside it', () => {
+  const earned = (date: string, amount: number, rest: Partial<LedgerLine> = {}) =>
+    spent(date, -amount, ['home'], { kind: 'income', countsAs: 'income', ...rest });
+  const withIncome = [
+    ...lines,
+    earned('2026-04-30', 9000),
+    earned('2026-05-01', 5000),
+    earned('2026-05-15', 700, { payeeId: 'studio', payeeName: 'Kite Studio' }),
+    earned('2026-05-18', 400),
+  ];
+
+  it('is the income report of the same days, and changes no figure of the spending', () => {
+    const { income, current } = build(withIncome);
+    expect(income).toMatchObject({ type: 'income', by: 'category', range: { to: on } });
+    expect(income.currencies[0]?.total.amount).toBe(5700);
+    expect(current.currencies).toEqual(build(lines).current.currencies);
+  });
+
+  it('is there for a currency in which nothing was spent', () => {
+    const { current, income } = build([...lines, earned('2026-05-03', 900, { currency: 'USD' })]);
+    expect(income.currencies.map(({ currency }) => currency)).toContain('USD');
+    expect(current.currencies.at(-1)).toMatchObject({
+      currency: 'USD',
+      total: { amount: 0, count: 0 },
+      groups: [],
+      compared: 0,
+    });
+  });
+
+  it('is by the categories under the top one, which is often the same for all of it', () => {
+    const { income } = build([
+      earned('2026-05-02', 300, { categoryId: 'groceries', categoryPath: ['food', 'groceries'] }),
+      earned('2026-05-02', 50, { categoryId: 'food', categoryPath: ['food'] }),
+    ]);
+    expect(income.currencies[0]?.groups.map(({ name, amount }) => [name, amount])).toEqual([
+      ['Groceries', 300],
+      [expect.stringContaining('Food'), 50],
+    ]);
+  });
+
+  it('is grouped like the spending', () => {
+    const { income } = build(withIncome, { by: 'payee' });
+    expect(income.currencies[0]?.groups.map(({ key, amount }) => [key, amount])).toEqual([
+      ['none', 5000],
+      ['studio', 700],
+    ]);
+  });
 });

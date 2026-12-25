@@ -28,6 +28,19 @@ async function pick(page: Page, menu: Locator, option: string) {
   await expect(page.getByRole('option')).toHaveCount(0);
 }
 
+/** Agrees to all that is asked, one after another. */
+async function agreeToAll(page: Page) {
+  const agree = page.getByRole('button', { name: 'This is right' });
+  await expect(agree.first()).toBeVisible();
+  while ((await agree.count()) > 0) {
+    await expect(agree.first()).toBeEnabled();
+    const before = await agree.count();
+    await agree.first().click();
+    await expect(agree).not.toHaveCount(before);
+  }
+  await expect(page.getByRole('list', { name: 'Still open' })).toHaveCount(0);
+}
+
 async function openAccount(page: Page, name: string) {
   await page.getByRole('link', { name, exact: true }).click();
   // The page before it has a link to the import too.
@@ -72,6 +85,11 @@ test('a CSV is mapped, flags the two rows that are already here, and can be undo
   await expect(page.getByText('$4,300.00 in, $221.27 out')).toBeVisible();
   expect(await overflowOf(page)).toBe(0);
 
+  // No balance comes before the oldest row, so only the owner can say which way that money went.
+  const oldest = page.getByRole('region', { name: 'Nothing in this file proves which way' });
+  await expect(oldest.getByRole('listitem')).toHaveCount(1);
+  await expect(oldest).toContainText('$2,150.00 came in');
+  await agreeToAll(page);
   await page.getByRole('checkbox', { name: 'Give this way to read a file a name' }).click();
   await page.getByRole('textbox', { name: 'Name' }).fill('Otter download');
   await page.getByRole('button', { name: 'Import 7 transactions' }).click();
@@ -147,12 +165,15 @@ test('one file of RBC fills accounts in two currencies, and its QFX file adds no
   for (const [file, name] of accounts) {
     await pick(page, page.getByRole('combobox', { name: `Account for ${file}` }), name);
   }
-  const ways = page.getByRole('region', { name: 'Nothing in this file proves which way' });
-  for (const [, name] of accounts) await expect(ways).toContainText(`in ${name}`);
-  await expect(ways).toContainText('Copper Kite Cinema Toronto On$23.50 went out');
+  for (const [file] of accounts) {
+    const ways = page.getByRole('region', { name: `${file}: Nothing in this file proves` });
+    await expect(ways).toBeVisible();
+  }
+  const card = page.getByRole('region', { name: 'Visa ending in 4242' });
+  await expect(card).toContainText('Copper Kite Cinema Toronto On$23.50 went out');
   expect(await overflowOf(page)).toBe(0);
   await expect(page.getByRole('button', { name: /^Import 16/ })).toBeDisabled();
-  await ways.getByRole('button', { name: 'This is right' }).click();
+  await agreeToAll(page);
   await page.getByRole('button', { name: 'Import 16 transactions' }).click();
   await expect(page.getByText('16 added.')).toBeVisible();
   await balanceIs(page, url, 'Teal Everyday', '$1,313.83');
@@ -167,7 +188,8 @@ test('one file of RBC fills accounts in two currencies, and its QFX file adds no
   await upload('rbc.qfx', 'It looks like a file from RBC');
   await expect(total(page, 'Added')).toHaveText('0');
   const check = page.getByRole('region', { name: 'never seen a real file from this bank' });
-  await check.getByRole('button', { name: 'This is right' }).click();
+  await expect(check).toHaveCount(5);
+  await agreeToAll(page);
   await page.getByRole('button', { name: /^(Import \d|Finish)/ }).click();
   await expect(page.getByText(/already here/)).toBeVisible();
   await expect(page.getByText(/added/)).toHaveCount(0);
@@ -224,6 +246,37 @@ test('what a file does not say is asked, and nothing is saved before', async ({
   await expect(page).toHaveURL(/transactions\?account=[\w-]+&date=2026-04-03\.\.2026-04-06/);
   await expect(page.getByText('Granite Gym')).toBeVisible();
   await expect(page.getByText('3 transactions')).toBeVisible();
+});
+
+test('a file of two accounts is asked about for each, and names what cannot be read', async ({
+  page,
+  freshApp: { url },
+}) => {
+  for (const name of ['Dunlin Chequing', 'Dunlin Savings']) await addAccount(page, url, name);
+  await page.goto(`${url}/settings/import`);
+  const lines = ['Account,Date,Description,Amount', '00-11,2026-04-03,LANTERN BOOKS,12.50'];
+  lines.push('00-22,2026-04-05,MACAREUX PAY,900.00', '00-22,2026-04-06,GRANITE GYM,4 5 each');
+  await page.getByLabel('Statement file').setInputFiles({
+    ...{ name: 'two.csv', mimeType: 'text/csv', buffer: Buffer.from(lines.join('\n')) },
+  });
+  const to = (key: string) => page.getByRole('combobox', { name: `Account for Account ${key}` });
+  await pick(page, to('00-11'), 'Dunlin Chequing');
+  await pick(page, to('00-22'), 'Dunlin Savings');
+
+  const card = (text: string) => page.getByRole('region', { name: text });
+  await expect(card('Account 00-11: Nothing in this file')).toContainText('$12.50 came in');
+  const second = card('Account 00-22: Nothing in this file');
+  await expect(second).toContainText('Macareux Pay$900.00 came in');
+  const unread = card('These rows have money in them but cannot be read');
+  await expect(unread).toContainText('Line 4Apr 6, 2026GRANITE GYM');
+  await second.getByRole('button', { name: 'This is right' }).click();
+  await expect(second).toHaveCount(0);
+  await expect(card('Account 00-11: Nothing in this file')).toBeVisible();
+  await unread.getByRole('button', { name: 'Leave these rows out' }).click();
+  await expect(unread).toHaveCount(0);
+  await agreeToAll(page);
+  await page.getByRole('button', { name: 'Import 2 transactions' }).click();
+  await expect(page.getByText('2 added, 1 not readable.')).toBeVisible();
 });
 
 test('the rows of a long file come as they are scrolled to, and follow a change', async ({
@@ -290,6 +343,9 @@ test('an import can be made and undone with the keyboard alone', async ({
   await expect(page.getByRole('heading', { name: 'decimal-comma.csv', level: 1 })).toBeVisible();
   await expect(page.getByRole('main').last()).toBeFocused();
 
+  await expect(page.getByRole('button', { name: 'This is right' })).toBeEnabled();
+  await press('button', 'This is right');
+  await expect(page.getByRole('heading', { name: 'How the file is read' })).toBeFocused();
   await press('button', 'Add Sorties > Cafés as a new category');
   await expect(page.getByRole('button', { name: 'Do not add Sorties > Cafés' })).toBeFocused();
   await press('combobox', 'What to do with Dépôt Paie Macareux');
@@ -315,13 +371,7 @@ test('an earlier import leads to the later one that has to be undone first', asy
   const name = 'Teal Chequing';
   await addAccount(page, url, name);
   await importInto(page, url, name, 'pending.csv');
-  const agree = page.getByRole('button', { name: 'This is right' });
-  while ((await agree.count()) > 0) {
-    await expect(agree.first()).toBeEnabled();
-    const before = await agree.count();
-    await agree.first().click();
-    await expect(agree).toHaveCount(before - 1);
-  }
+  await agreeToAll(page);
   await page.getByRole('button', { name: /^Import 3/ }).click();
   await expect(page.getByText('3 added.')).toBeVisible();
   await importInto(page, url, name, 'pending-posted.csv');

@@ -8,7 +8,7 @@ import {
 } from '../../../db/schema/index.ts';
 import { addDays } from '../../../shared/dates.ts';
 import { inIds } from '../../lib/in-ids.ts';
-import { readTransfers } from '../transactions/links.ts';
+import { readLinked } from '../transactions/links.ts';
 import { type Incoming, keyLength, matchDays, type Stored, type Tombstone } from './dedupe.ts';
 
 /**
@@ -20,6 +20,9 @@ export const contentSource = 'content';
 /** Whether a column holds a stored content key of one of these contents. */
 export const hasContent = (column: SQLWrapper, keys: Iterable<string>) =>
   inIds(sql`substr(${column}, 1, ${keyLength})`, keys);
+
+/** The transaction that a tombstone is about. */
+export const removedRow = sql<string>`coalesce(${importTombstones.rowId}, ${importTombstones.id})`;
 
 const parseList = (text: string): string[] => JSON.parse(text);
 
@@ -81,29 +84,35 @@ export function loadKnown(
     )
     .orderBy(date, id)
     .all();
-  const links = readTransfers(
+  const linked = readLinked(
     db,
     found.map((row) => row.id),
   );
   const stored = found.map(
     ({ status, deletedAt, importBatchId, fingerprint, hasIds, fingerprints, ...row }): Stored => ({
       ...row,
-      isLinked: links.has(row.id),
+      isLinked: linked.has(row.id),
       pending: status === 'pending',
       deleted: deletedAt !== null,
       byHand: !importBatchId && !hasIds && !fingerprint,
       fingerprints: fingerprint ? [fingerprint, ...fingerprints] : fingerprints,
     }),
   );
-  const tombstones = db
-    .select()
+  // A row that had moved to another account by the time it went still has its content.
+  const isFound = db
+    .select({ id: removedRow })
     .from(importTombstones)
-    // A row that had moved to another account by the time it went still has its content.
-    .where(or(inIds(importTombstones.accountId, accountIds), hasKey(importTombstones.fingerprint)))
-    .all()
-    .map(({ source, externalId, ...tombstone }) => ({
-      ...tombstone,
-      externalId: source === idSource ? externalId : null,
-    }));
+    .where(or(inIds(importTombstones.accountId, accountIds), hasKey(importTombstones.fingerprint)));
+  const facts = db.select().from(importTombstones).where(sql`${removedRow} in ${isFound}`).all();
+  const byRow = Map.groupBy(facts, ({ id, rowId }) => rowId ?? id);
+  const tombstones = [...byRow].map(
+    ([id, own]): Tombstone => ({
+      id,
+      externalIds: own.flatMap(({ accountId, source, externalId }) =>
+        source === idSource && externalId ? [`${accountId}|${externalId}`] : [],
+      ),
+      fingerprints: own.flatMap(({ fingerprint }) => fingerprint ?? []),
+    }),
+  );
   return { stored, tombstones };
 }

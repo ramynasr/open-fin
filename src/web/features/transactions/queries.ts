@@ -88,8 +88,11 @@ function updateRows(client: QueryClient, update: (rows: TransactionRow[]) => Tra
   );
 }
 
-/** Adds a transaction, or changes the one with this id. */
-export function useSaveTransaction(id: string | undefined) {
+/**
+ * Adds a transaction, or changes the one with this id. `onError` also runs when the form has gone
+ * meanwhile.
+ */
+export function useSaveTransaction(id: string | undefined, onError: (error: Error) => void) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (json: TransactionCreate | TransactionUpdate) =>
@@ -102,6 +105,7 @@ export function useSaveTransaction(id: string | undefined) {
       );
       void refresh(client);
     },
+    onError,
   });
 }
 
@@ -185,7 +189,7 @@ export const nameOf = ({ payeeName, originalDescription }: Transaction): string 
   payeeName ?? originalDescription ?? 'The transaction';
 
 /** How long a message with a way back stays, in milliseconds. */
-const undoTime = 10_000;
+export const undoTime = 10_000;
 
 /**
  * Undoes a deletion. `restore` gives what the owner should know about it, if anything. Nothing else in
@@ -204,10 +208,23 @@ async function undo(client: QueryClient, restore: () => Promise<string | false>)
   await refresh(client);
 }
 
+interface Deletion {
+  transaction: Transaction;
+  /** The transactions with the other sides of its transfers, if they go too. */
+  alsoIds?: string[];
+  /** What the owner should know about what stays. */
+  note?: string;
+}
+
 export function useDeleteTransaction() {
   const client = useQueryClient();
 
-  async function restore(transaction: Transaction) {
+  async function restore({ transaction, alsoIds = [] }: Deletion) {
+    if (alsoIds.length > 0) {
+      const ids = [transaction.id, ...alsoIds];
+      await send(api.transactions.bulk.restore.$post({ json: { ids } }));
+      return false;
+    }
     const param = { id: transaction.id };
     const { unlinked } = await send(api.transactions[':id'].restore.$post({ param }));
     return (
@@ -217,13 +234,25 @@ export function useDeleteTransaction() {
   }
 
   return useMutation({
-    mutationFn: ({ id }: Transaction) => send(api.transactions[':id'].$delete({ param: { id } })),
-    onSuccess: (_, transaction) => {
-      toast(`${nameOf(transaction)} is deleted`, {
+    // In one request, so that never only one of them goes.
+    async mutationFn({ transaction: { id }, alsoIds = [] }: Deletion) {
+      if (alsoIds.length === 0) {
+        await send(api.transactions[':id'].$delete({ param: { id } }));
+        return;
+      }
+      const json = { target: { kind: 'rows' as const, ids: [id, ...alsoIds] } };
+      await send(api.transactions.bulk.delete.$post({ json }));
+    },
+    onSuccess: (_, deletion) => {
+      const { transaction, alsoIds = [], note } = deletion;
+      const isAlone = alsoIds.length === 0;
+      toast(isAlone ? `${nameOf(transaction)} is deleted` : 'The whole transfer is deleted', {
+        description: note,
         duration: undoTime,
-        action: { label: 'Undo', onClick: () => void undo(client, () => restore(transaction)) },
+        action: { label: 'Undo', onClick: () => void undo(client, () => restore(deletion)) },
       });
-      updateRows(client, (rows) => rows.filter(({ id }) => id !== transaction.id));
+      const gone = new Set([transaction.id, ...alsoIds]);
+      updateRows(client, (rows) => rows.filter(({ id }) => !gone.has(id)));
       void refresh(client);
     },
   });
@@ -232,6 +261,14 @@ export function useDeleteTransaction() {
 const count = (number: number, one: string, more: string) =>
   `${number.toLocaleString('en-CA')} ${number === 1 ? one : more}`;
 export const countRows = (number: number) => count(number, 'transaction', 'transactions');
+
+/** What a deletion does to transfers, of which `number` lose one side. */
+export function describeLeftSides(number: number): string | undefined {
+  if (number === 0) return undefined;
+  return number === 1
+    ? '1 is a side of a transfer; its other side stays.'
+    : `${number.toLocaleString('en-CA')} are sides of transfers; their other sides stay.`;
+}
 
 /** Says what happened to the rows that were selected, and why some stayed as they were. */
 function report({ changed, partly, skipped: { split, unchanged, missing } }: BulkResult) {
@@ -277,6 +314,15 @@ export function useBulkChange() {
   });
 }
 
+/** What deleting the selected rows would leave behind. */
+export const deletionCheckQuery = (target: BulkTarget) =>
+  featureQuery({
+    queryKey: ['transactions', 'deletion', target],
+    dependsOn,
+    queryFn: ({ signal }) =>
+      send(api.transactions.bulk.delete.check.$post({ json: { target } }, { init: { signal } })),
+  });
+
 /** Deletes the selected rows and offers to bring them back; see `useBulkChange`. */
 export function useBulkDelete() {
   const client = useQueryClient();
@@ -292,10 +338,11 @@ export function useBulkDelete() {
   return useMutation({
     mutationFn: ({ target }: BulkCallbacks & { target: BulkTarget }) =>
       send(api.transactions.bulk.delete.$post({ json: { target } })),
-    async onSuccess({ ids }, { onSaved }) {
+    async onSuccess({ ids, transferSides }, { onSaved }) {
       if (ids.length === 0) toast('Nothing was left to delete');
       else {
         toast(`${countRows(ids.length)} deleted`, {
+          description: describeLeftSides(transferSides),
           duration: undoTime,
           action: { label: 'Undo', onClick: () => void undo(client, () => restore(ids)) },
         });

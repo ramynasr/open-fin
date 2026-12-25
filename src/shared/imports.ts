@@ -95,9 +95,17 @@ export const ofxMapping = z.strictObject({ format: z.literal('ofx'), ...quirks }
 export const importMapping = z.discriminatedUnion('format', [csvMapping, ofxMapping]);
 export type ImportMapping = z.infer<typeof importMapping>;
 
+/** An account as the file names it. */
+export interface FileAccount {
+  /** Empty when the file does not say, and never the whole number. */
+  accountKey: string;
+  currency: string | null;
+}
+
 /**
  * What can be wrong about the way a file is read. `words`: what a word in the type column means.
- * `bank`: whether the bank's files are really written the way its built-in profile says.
+ * `rows`: single rows that the rest is fine without. `bank`: whether the bank's files are really
+ * written the way its built-in profile says.
  */
 export const questionSubjects = [
   'date',
@@ -106,12 +114,15 @@ export const questionSubjects = [
   'decimal',
   'sign',
   'words',
+  'rows',
   'bank',
 ] as const;
 /**
  * Why the owner has to say it. `missing`: no column looks like it. `several`: more than one does.
- * `unproven`: nothing in the file can check it. `contradicted`: the file also says otherwise.
- * `reversal`: single rows go against the rest of their column.
+ * `unproven`: nothing in the file can check it. `contradicted`: the file also says otherwise, or
+ * its rows are not laid out alike.
+ * `reversal`: single rows go against the rest of their column. `unread`: rows with money in them have
+ * no day or no amount that can be read, so they are left out.
  */
 export const questionReasons = [
   'missing',
@@ -119,22 +130,28 @@ export const questionReasons = [
   'unproven',
   'contradicted',
   'reversal',
+  'unread',
 ] as const;
 export interface ImportQuestion {
   about: (typeof questionSubjects)[number];
   reason: (typeof questionReasons)[number];
-  /** Rows that show it: one or two, or one of each account when there are several. */
+  /** The account it is about, for `sign` and `bank`, as each account needs its own answer. */
+  account?: FileAccount;
+  /** One or two rows that show it, and the first fifty of those that cannot be read. */
   lines: number[];
   /** How many rows it is about. The file proves the others. */
   rows: number;
 }
 
 /**
- * What keeps an import from being saved: an open question, an `account` to choose, or no `rows` to
- * save. Whoever shows one it does not know can still name its lines.
+ * What keeps an import from being saved: an open question, an `account` to choose, or no rows to
+ * save, which is `rows` with the reason `missing`. Whoever shows one it does not know can still name
+ * its lines.
  */
 export interface ImportBlocker extends Omit<ImportQuestion, 'about'> {
-  about: ImportQuestion['about'] | 'account' | 'rows';
+  about: ImportQuestion['about'] | 'account';
+  /** What has to be settled first. Until then, an answer to this one is not taken. */
+  waitsFor: ImportBlocker['about'][];
 }
 
 export const proposals = ['new', 'duplicate', 'match', 'deleted', 'invalid'] as const;
@@ -285,9 +302,14 @@ export interface ImportPreview extends ImportBatch {
   hasInvestments: boolean;
   /** The balance column does not agree with the amounts, so it is not used. */
   balanceDisagrees: boolean;
+  /** Rules that took too long, so they were left out for all rows. */
+  slowRuleIds: string[];
   /** The same file was imported before, then. */
   importedBefore: string | null;
-  /** Stands for what will happen to each row. A commit has to name it; see `importCommit`. */
+  /**
+   * Stands for how the file is read, for which kinds of account, and for what will happen to each
+   * row. Every change names the one that the owner had in view.
+   */
   plan: string;
   /** Decisions on rows that no longer count, because the row became something else. */
   lapsed: number;
@@ -300,19 +322,37 @@ export const importUpload = z.object({
 });
 
 /**
+ * The `plan` of the preview that the owner had in view. When that is no longer what the import would
+ * do, nothing is changed, and the answer is 409 `preview_changed` with the preview as it is.
+ */
+const expect = z.string().min(1).max(100);
+
+/**
  * Send only what changes. A list replaces the whole one sent before: a category or an account that
  * is left out goes back to what is found without the owner.
  */
 export const importSetup = z.strictObject({
+  expect,
   mapping: importMapping.optional(),
   /**
    * Questions that the owner says are right as the file is read with this change. One counts for its
-   * reason only, and for as long as what it is about stays the same. What is `missing` has to be
-   * chosen instead.
+   * reason and its account only, and for as long as what it is about stays the same. What is
+   * `missing` has to be chosen instead.
    */
   answers: z
-    .array(z.strictObject({ about: z.enum(questionSubjects), reason: z.enum(questionReasons) }))
-    .max(questionSubjects.length * questionReasons.length)
+    .array(
+      z.strictObject({
+        about: z.enum(questionSubjects),
+        reason: z.enum(questionReasons),
+        account: z
+          .strictObject({
+            accountKey: z.string().max(200),
+            currency: z.string().max(200).nullable(),
+          })
+          .optional(),
+      }),
+    )
+    .max(1000)
     .optional(),
   routes: z
     .array(
@@ -340,6 +380,7 @@ export type ImportSetup = z.infer<typeof importSetup>;
 const lines = z.array(z.int().min(1)).max(maxFileRows);
 /** Rows by line, or all with a proposal but some. */
 export const importDecision = z.strictObject({
+  expect,
   action: z.enum(importActions),
   rows: z.union([
     z.strictObject({ lines }),
@@ -355,13 +396,9 @@ export const importRowsQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(1000).default(200),
 });
 
-/**
- * Saves the import as the owner saw it. When any row would get something else by now, nothing is
- * saved, and the answer is 409 `preview_changed` with the preview as it is.
- */
+/** Saves the import as the owner saw it. */
 export const importCommit = z.strictObject({
-  /** The `plan` of the preview that the owner agreed to. */
-  expect: z.string().min(1).max(100),
+  expect,
   /**
    * Remembers the mapping under this name, for the next file like it. One that the owner checked is
    * remembered without a name too, so that no question comes twice.
@@ -375,15 +412,22 @@ export const importListQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
-/** `edited` says what happens to added transactions the owner has worked on since. */
-export const importUndo = z.strictObject({ edited: z.enum(['keep', 'remove']).optional() });
+/** `edited` says what happens to transactions the owner has worked on since. */
+export const importUndo = z.union([
+  z.strictObject({}),
+  /** `expect` is the `editedPlan` of the `UndoPlan` that the owner had in view. */
+  z.strictObject({ edited: z.enum(['keep', 'remove']), expect }),
+]);
+export type ImportUndo = z.infer<typeof importUndo>;
 
 /** What undoing would do. */
 export interface UndoPlan {
   /** Transactions that go, without the edited ones. */
   removed: number;
-  /** Added ones the owner has changed, split or linked since. */
+  /** Added ones, and ones brought back, that the owner has changed, split or linked since. */
   edited: number;
+  /** Stands for those as they are. Whoever says what happens to them names it. */
+  editedPlan: string;
   /** Existing ones that lose what the import gave them. */
   restored: number;
   /** Deleted ones that are deleted again. */
@@ -391,6 +435,17 @@ export interface UndoPlan {
   balances: number;
   /** Later imports that build on this one, and have to be undone first. */
   blockedBy: { id: string; fileName: string | null; committedAt: string | null }[];
+}
+
+/** One import that is no longer waiting. */
+export interface SavedImport extends ImportBatch {
+  /** Rules that took too long, so they were left out for all rows. */
+  slowRuleIds: string[];
+  /**
+   * How many of its transactions stayed when it was undone, because the owner has worked on them and
+   * wanted that. 0 while it is in place.
+   */
+  kept: number;
 }
 
 export interface ImportProfile {

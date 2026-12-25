@@ -28,7 +28,7 @@ import {
   routeName,
   sourceText,
 } from './labels';
-import { blockerId, Question, Words } from './question';
+import { blockerId, isEmpty, Question, Words } from './question';
 import { type Changes, editCsv } from './use-changes';
 
 /** `id` is for the heading, which can take the focus. */
@@ -141,7 +141,7 @@ export function Reading({ changes }: { changes: Changes }) {
   const [isOpen, setIsOpen] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const questions = blockers.filter(({ about }) => about !== 'account' && about !== 'rows');
+  const questions = blockers.filter((blocker) => blocker.about !== 'account' && !isEmpty(blocker));
   // An answered question goes away with its button. The next one is what comes after it.
   const parts = useMemo(() => [blockers, half], [blockers, half]);
   const keepsFocus = useKeptFocus(

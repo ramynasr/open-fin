@@ -6,9 +6,12 @@ import {
   accountBalanceAnchors as anchors,
   categories,
   tags,
+  transactions,
 } from '../../../db/schema/index.ts';
+import { kindOf } from '../../../shared/accounts.ts';
 import { addDays, type DateRange, today } from '../../../shared/dates.ts';
 import type {
+  FileAccount,
   ImportAction,
   ImportBalance,
   ImportCategory,
@@ -25,10 +28,12 @@ import type {
 import { currencies } from '../../../shared/money.ts';
 import { nameKey } from '../../../shared/names.ts';
 import { type DraftTransaction, emit } from '../../lib/hooks.ts';
+import { inIds } from '../../lib/in-ids.ts';
 import type { AccountKinds, Answer } from './answers.ts';
 import type { BankReading } from './banks.ts';
 import { compareRows, contentKey, type Incoming, type Verdict } from './dedupe.ts';
-import { routeKey, shownKey } from './keys.ts';
+import type { Examined } from './examine.ts';
+import { routeKey } from './keys.ts';
 import { loadKnown } from './known.ts';
 import { categoryFinder, cleanPayee, payeeFinder, splitPath } from './names.ts';
 import type { ParsedSource } from './parsed.ts';
@@ -89,9 +94,12 @@ export interface PreviewState {
   bank: BankReading | null;
   /** Those that are open. */
   questions: ImportQuestion[];
-  /** Those that the owner answered, for this file or for an earlier one. */
+  /** Those that the owner answered for this file. */
   answers: Answer[];
-  isOpposed: boolean;
+  /** What the profile says is settled, from earlier files. */
+  known: Answer[];
+  proven: Examined['proven'];
+  signs: Examined['signs'];
   columns: ImportColumn[];
   /** The accounts as they were when the file was read. */
   accounts: AccountKinds;
@@ -107,11 +115,16 @@ export interface PreviewState {
   linesLeftOut: number;
   hasInvestments: boolean;
   balanceDisagrees: boolean;
+  /** Rules that were left out because they took too long. */
+  slowRuleIds: string[];
 }
 
 const maxDepth = 3;
 
-type Prepared = Pick<PreviewState, 'routes' | 'rows' | 'categories' | 'balances' | 'periods'>;
+type Prepared = Pick<
+  PreviewState,
+  'routes' | 'rows' | 'categories' | 'balances' | 'periods' | 'slowRuleIds'
+>;
 
 /**
  * Finds the account of each row, suggests payees and categories, and lets the listeners of
@@ -127,14 +140,8 @@ export async function prepare(
   }: Pick<PreviewState, 'routes' | 'choices' | 'startAccountId'>,
 ): Promise<Prepared> {
   const currencyOf = mainCurrencies(source);
-  const keys = new Map<string, string>();
-  const keyOf = (accountKey: string) => {
-    const key = keys.get(accountKey) ?? shownKey(accountKey);
-    keys.set(accountKey, key);
-    return key;
-  };
   const nameOf = (row: { accountKey: string; currency: string | null }) =>
-    JSON.stringify([keyOf(row.accountKey), row.currency ?? currencyOf.get(row.accountKey) ?? null]);
+    JSON.stringify([row.accountKey, row.currency ?? currencyOf.get(row.accountKey) ?? null]);
   const found = new Map<string, Pick<ImportRoute, 'name' | 'rows'>>();
   for (const row of source.rows) {
     const { name = null, rows = 0 } = found.get(nameOf(row)) ?? {};
@@ -217,15 +224,19 @@ export async function prepare(
   });
 
   const drafts = rows.flatMap(({ draft }) => draft ?? []);
-  await emit('import.normalise', { db, drafts });
-  for (const { draft, newCategory } of rows) {
-    if (!draft || draft.categoryId || newCategory || !draft.payeeName) continue;
+  const slowRuleIds: string[] = [];
+  await emit('import.normalise', { db, drafts, slowRuleIds });
+  for (const row of rows) {
+    const { draft } = row;
+    // What a rule chose takes the place of what the file said.
+    if (draft?.categoryId) row.newCategory = null;
+    if (!draft || draft.categoryId || row.newCategory || !draft.payeeName) continue;
     const usual = findPayee(draft.payeeName, null)?.defaultCategoryId;
     if (usual) Object.assign(draft, { categoryId: usual, categorySource: 'import' });
   }
   return {
     routes: [...routes.values()],
-    rows,
+    ...{ rows, slowRuleIds },
     categories: [...paths.values()],
     balances: source.balances.flatMap(({ accountKey, currency, date, balance }) => {
       const accountId = accountOf({ accountKey, currency });
@@ -268,20 +279,33 @@ function findRoutes(
       return { ...route, accountId: null };
     }
     const fits = (account: (typeof known)[number]) => !currency || account.currency === currency;
-    const choice = chosen.find(
-      (other) => shownKey(other.key) === key && other.currency === currency,
-    );
+    const choice = chosen.find((other) => other.key === key && other.currency === currency);
     if (choice?.accountId === null) return { ...route, accountId: null };
+    if (choice?.accountId) {
+      // The account can be gone by now, or have another currency. Then someone has to choose again.
+      const isThere = known.some((account) => fits(account) && account.id === choice.accountId);
+      return isThere ? { ...route, accountId: choice.accountId } : route;
+    }
     const own = known.filter(
       (account) => fits(account) && key && account.importKeys.map(routeKey).includes(routeKey(key)),
     );
     const account =
-      known.find((account) => account.id === choice?.accountId) ??
       (own.length === 1 ? own[0] : undefined) ??
       known.find((account) => fits(account) && isOne && account.id === startAccountId);
     return account ? { ...route, accountId: account.id } : route;
   });
 }
+
+/**
+ * The route of an account in the file. Rows whose currency cannot be read go with the first one that
+ * has the key.
+ */
+export const routeOf = (
+  routes: ImportRoute[],
+  { accountKey, currency }: FileAccount,
+): ImportRoute | undefined =>
+  routes.find((route) => route.key === accountKey && route.currency === currency) ??
+  (currency === null ? routes.find((route) => route.key === accountKey) : undefined);
 
 export interface ReviewedRow {
   row: DraftRow;
@@ -340,8 +364,9 @@ export function review(db: Db, state: PreviewState): ReviewedRow[] {
 }
 
 /**
- * Stands for all that saving these rows would do. The owner agrees to one plan, and any other needs
- * to be seen first: counts alone would not tell when a row takes over another transaction.
+ * Stands for how the file is read and for all that saving these rows would do. The owner agrees to
+ * one plan, and any other needs to be seen first: counts alone would not tell when a row takes over
+ * another transaction, or when a card has become a bank account.
  */
 export function planOf(db: Db, state: PreviewState, rows: ReviewedRow[]): string {
   const hash = createHash('sha256');
@@ -351,6 +376,10 @@ export function planOf(db: Db, state: PreviewState, rows: ReviewedRow[]): string
     write([row.line, action, id]);
     if (action !== 'skip') write([amount, row.draft, row.newCategory, row.tags]);
   }
+  const ids = state.routes.flatMap(({ accountId }) => accountId ?? []);
+  const used = db.select().from(accounts).where(inIds(accounts.id, ids)).orderBy(accounts.id).all();
+  write([state.mapping, state.routes, state.questions]);
+  write(used.map(({ id, type, currency }) => [id, kindOf(type), currency]));
   write(readBalances(db, state));
   return hash.digest('hex');
 }
@@ -397,7 +426,7 @@ export function summarise(db: Db, state: PreviewState, rows: ReviewedRow[]) {
   return {
     ...{ counts: countRows(rows), proposed, sums, plan: planOf(db, state, rows) },
     lapsed: state.decisions.length - rows.filter(({ isDecided }) => isDecided).length,
-    newTags: newTags(db, added),
+    newTags: newTags(db, rows),
     balances: readBalances(db, state),
   };
 }
@@ -407,8 +436,24 @@ const readBalances = (db: Db, { balances }: PreviewState): ImportBalance[] =>
     ...{ accountId, date, balance, kept: ownerBalance(db, accountId, date) },
   }));
 
-/** Tags the rows name that do not exist, each once. */
+/** Tags that are to be added: rows that are saved name them, and there are none yet. Each once. */
 export function newTags(db: Db, rows: ReviewedRow[]): string[] {
+  const matched = rows.flatMap(({ action, verdict }) =>
+    action === 'match' && verdict?.existing ? verdict.existing.id : [],
+  );
+  // What the owner did with the tags of a transaction stays as it is, and so does a split.
+  const closed = new Set(
+    db
+      .select()
+      .from(transactions)
+      .where(inIds(transactions.id, matched))
+      .all()
+      .flatMap(({ id, manualFields }) => (manualFields.includes('tags') ? id : [])),
+  );
+  const takesTags = ({ action, verdict }: ReviewedRow) => {
+    if (action !== 'match') return action === 'add';
+    return !!verdict?.existing && !verdict.existing.hasParts && !closed.has(verdict.existing.id);
+  };
   const known = new Set(
     db
       .select()
@@ -417,6 +462,7 @@ export function newTags(db: Db, rows: ReviewedRow[]): string[] {
       .map((tag) => tag.nameKey),
   );
   return rows
+    .filter(takesTags)
     .flatMap(({ row }) => row.tags)
     .filter((name) => !known.has(nameKey(name)) && known.add(nameKey(name)));
 }

@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seriesColors } from '@/web/lib/chart-colors';
 import { type ChartGroup, OTHER_KEY } from '@/web/lib/chart-groups';
 import { BarSeries, Donut, LineSeries, StackedBars } from './charts';
@@ -119,6 +119,9 @@ it.each([400, 430])('leaves room for the label of a target of %i, above every ba
   const label = [...container.querySelectorAll('svg text')].find((text) =>
     text.textContent?.startsWith('Target'),
   );
+  // Outlined in the colour behind it, to stay readable where it crosses a bar.
+  expect(label?.getAttribute('stroke')).toBe('var(--card)');
+  expect(label?.getAttribute('paint-order')).toBe('stroke');
   // The text stands on this line and is 12 px high.
   expect(Number(label?.getAttribute('y'))).toBeGreaterThanOrEqual(12);
 });
@@ -315,6 +318,124 @@ describe('Heatgrid extras', () => {
     render(<Heatgrid label="Grid" {...{ formatValue, periods, groups, onSelectGroup }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Home' }));
     expect(onSelectGroup).toHaveBeenCalledWith(groups[1]);
+  });
+
+  it('gives a cut name in full, and opens nothing for a group without any figure', () => {
+    const gone = { key: 'gone', label: 'Boats and other things that float', values: [null, null] };
+    const props = {
+      formatValue,
+      periods,
+      groups: [...groups, gone],
+      totals,
+      onSelectGroup: vi.fn(),
+    };
+    render(<Heatgrid label="Grid" {...props} />);
+    expect(screen.queryByRole('button', { name: gone.label })).toBeNull();
+    const titles = screen.getAllByRole('rowheader').map((name) => name.getAttribute('title'));
+    expect(titles).toEqual(['Food', 'Home', 'Fun', gone.label, 'All']);
+  });
+
+  describe('where it starts', () => {
+    let resize = () => {};
+    beforeEach(() => {
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(callback: () => void) {
+            resize = callback;
+          }
+          observe() {}
+          disconnect() {}
+        },
+      );
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+    /** A frame of `width` around 100 px of names and columns of 80 px, which is all this DOM knows. */
+    const giveWidths = (width: number) => {
+      const define = (name: string, get: (this: HTMLElement) => number) =>
+        vi.spyOn(HTMLElement.prototype, name as 'offsetLeft', 'get').mockImplementation(get);
+      const indexOf = (cell: HTMLElement) => (cell as HTMLTableCellElement).cellIndex;
+      define('clientWidth', () => width);
+      define('offsetWidth', function () {
+        return indexOf(this) === 0 ? 100 : 80;
+      });
+      define('offsetLeft', function () {
+        return indexOf(this) === 0 ? 0 : 100 + (indexOf(this) - 1) * 80;
+      });
+      vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(
+        () => 100 + (screen.queryAllByRole('columnheader').length - 1) * 80,
+      );
+    };
+    const many = Array.from({ length: 12 }, (_, index) => ({
+      key: `${index}`,
+      label: `P${index}`,
+    }));
+    const wide = [{ key: 'food', label: 'Food', values: many.map(() => 1) }];
+    const columns = ['Total', 'Trend', 'Change'].map((heading) => ({
+      key: heading,
+      heading,
+      cell: () => heading,
+    }));
+    const grid = (extra: number, status?: 'loading' | 'error') => (
+      <Heatgrid
+        label="Grid"
+        status={status}
+        {...{ formatValue, periods: many, groups: wide }}
+        extraColumns={columns.slice(0, extra)}
+      />
+    );
+    const frame = () => screen.getByRole('table').parentElement as HTMLElement;
+    const scrolled = () => frame().scrollLeft;
+
+    it('is its end, also after a column is added', () => {
+      giveWidths(600);
+      const view = render(grid(1));
+      expect(scrolled()).toBe(1140 - 600);
+      view.rerender(grid(3));
+      resize();
+      expect(scrolled()).toBe(1300 - 600);
+    });
+
+    it('stays where someone scrolled to when a column comes or goes', () => {
+      giveWidths(600);
+      const view = render(grid(2));
+      frame().scrollLeft = 20;
+      for (const extra of [3, 1]) {
+        view.rerender(grid(extra));
+        resize();
+        expect(scrolled()).toBe(20);
+      }
+    });
+
+    it.each(['loading', 'error'] as const)('is the same after %s', (status) => {
+      giveWidths(600);
+      const view = render(grid(3, status));
+      expect(screen.queryByRole('table')).toBeNull();
+      view.rerender(grid(3));
+      expect(scrolled()).toBe(1300 - 600);
+    });
+
+    it('is the latest period beside the names where the end would leave no period in view', () => {
+      giveWidths(300);
+      render(grid(3));
+      // 11 periods to the left of the last one.
+      expect(scrolled()).toBe(11 * 80);
+    });
+
+    it('stays right when the sizes change, as when a font arrives, until someone scrolls', () => {
+      giveWidths(600);
+      render(grid(3));
+      expect(scrolled()).toBe(1300 - 600);
+      giveWidths(300);
+      resize();
+      expect(scrolled()).toBe(11 * 80);
+      frame().scrollLeft = 20;
+      giveWidths(600);
+      resize();
+      expect(scrolled()).toBe(20);
+    });
   });
 
   it('has the same states as the other charts', () => {

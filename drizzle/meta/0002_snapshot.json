@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "5fd00d28-0218-4350-8832-10a597f555ad",
+  "id": "46009d7e-d4cc-47e4-8ce2-9d9b1793ee5d",
   "prevId": "dacbc53e-9f4c-4dfd-bd6d-5302174f9aec",
   "tables": {
     "account_balance_anchors": {
@@ -1027,13 +1027,6 @@
         },
         "mapping": {
           "name": "mapping",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "answers": {
-          "name": "answers",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -3750,6 +3743,20 @@
         "in_amount": {
           "name": "in_amount",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "out_currency": {
+          "name": "out_currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "in_currency": {
+          "name": "in_currency",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

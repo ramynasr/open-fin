@@ -2,11 +2,11 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   CsvMapping,
-  ImportBatch,
   ImportBlocker,
   ImportPreview,
   ImportRow,
   ImportSetup,
+  SavedImport,
   UndoPlan,
 } from '@/shared/imports';
 import { PrivacyProvider } from '@/web/components/money';
@@ -23,11 +23,11 @@ afterEach(() => {
 const counts = {
   ...{ added: 1, restored: 0, matched: 1, duplicate: 1, deleted: 0, skipped: 0, invalid: 0 },
 };
-const batch: ImportBatch = {
+const batch: SavedImport = {
   ...{ id: testId(90), status: 'committed', source: 'file', fileName: 'march.csv', counts },
   ...{ accountIds: [testId(1)], firstDate: '2026-03-02', lastDate: '2026-03-16' },
   ...{ createdAt: '2026-03-20T15:00:00.000Z', committedAt: '2026-03-20T15:01:00.000Z' },
-  undoneAt: null,
+  ...{ undoneAt: null, slowRuleIds: [], kept: 0 },
 };
 const mapping: CsvMapping = {
   ...{ format: 'csv', delimiter: ',', skipRows: 0, hasHeader: true, date: 0, dateOrder: 'YMD' },
@@ -60,7 +60,7 @@ const blocker = (
   about: ImportBlocker['about'],
   reason: ImportBlocker['reason'],
   lines = [2],
-): ImportBlocker => ({ about, reason, lines, rows: 3 });
+): ImportBlocker => ({ about, reason, lines, rows: 3, waitsFor: [] });
 
 const row = (line: number, payeeName: string, rest: Partial<ImportRow> = {}): ImportRow => ({
   ...{ line, payeeName, accountId: testId(1), date: '2026-03-05', amount: -475 },
@@ -81,7 +81,7 @@ const rows = [
   row(4, 'Grocer', { proposal: 'duplicate', action: 'skip', actions: ['skip', 'add'], existing }),
 ];
 
-type Shown = ImportPreview | ImportBatch;
+type Shown = ImportPreview | SavedImport;
 type Request = Parameters<Parameters<typeof openPage>[1]>[0];
 
 /**
@@ -96,7 +96,11 @@ function open(start: Shown, answer: (request: Request, now: Shown) => unknown = 
     if (method === 'GET') {
       if (own !== undefined || path.endsWith('/undo')) return own;
       if (!path.endsWith('/rows')) return now;
-      const after = rows.filter(({ line }) => line > Number(query.get('cursor') ?? 0));
+      const wanted = query.get('proposal');
+      const after = rows.filter(
+        ({ line, proposal }) =>
+          line > Number(query.get('cursor') ?? 0) && (!wanted || proposal === wanted),
+      );
       return { items: after, nextCursor: null, plan: 'plan' in now ? now.plan : '' };
     }
     if (own instanceof Response) return own;
@@ -134,6 +138,8 @@ const option = async (menu: string | RegExp, name: string | RegExp) => {
   fireEvent.click(item);
 };
 const body = (changes: { body: unknown }[]) => changes.at(-1)?.body;
+/** What every change says that is made from the first preview. */
+const seen = { expect: 'plan 0' };
 
 describe('a waiting import', () => {
   it('says what will happen, to every row and in all', async () => {
@@ -153,12 +159,18 @@ describe('a waiting import', () => {
   it('changes one row, or all of a kind', async () => {
     const changes = open(preview);
     await option('What to do with Tiny Kettle, line 2', 'Leave out');
-    await waitFor(() => expect(body(changes)).toEqual({ action: 'skip', rows: { lines: [2] } }));
+    await waitFor(() =>
+      expect(body(changes)).toEqual({ ...seen, action: 'skip', rows: { lines: [2] } }),
+    );
     fireEvent.click(screen.getByRole('radio', { name: 'New 1' }));
     const all = await screen.findByText('For all of these:');
     fireEvent.click(within(all.parentElement as HTMLElement).getByRole('button', { name: 'Add' }));
     await waitFor(() =>
-      expect(body(changes)).toEqual({ action: 'add', rows: { proposal: 'new', except: [] } }),
+      expect(body(changes)).toEqual({
+        ...seen,
+        action: 'add',
+        rows: { proposal: 'new', except: [] },
+      }),
     );
   });
 
@@ -175,11 +187,13 @@ describe('a waiting import', () => {
     fireEvent.click(screen.getByRole('option', { name: /Travel card/ }));
     const usd = { key: '00-2', currency: 'USD' };
     await waitFor(() =>
-      expect(body(changes)).toEqual({ routes: [{ ...usd, accountId: testId(3) }] }),
+      expect(body(changes)).toEqual({ ...seen, routes: [{ ...usd, accountId: testId(3) }] }),
     );
     await waitFor(() => expect(changes).toHaveLength(1));
     press('Leave out Account 00-2');
-    await waitFor(() => expect(body(changes)).toEqual({ routes: [{ ...usd, accountId: null }] }));
+    await waitFor(() =>
+      expect(body(changes)).toEqual({ ...seen, routes: [{ ...usd, accountId: null }] }),
+    );
   });
 
   it('finds, chooses and adds categories', async () => {
@@ -193,6 +207,7 @@ describe('a waiting import', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add the 2 missing ones' }));
     await waitFor(() =>
       expect(body(changes)).toEqual({
+        ...seen,
         categories: [
           { path: 'Food', categoryId: testId(10), create: false },
           { path: 'Kites', categoryId: null, create: true },
@@ -224,7 +239,7 @@ describe('a waiting import', () => {
     });
     release();
     expect(await screen.findByRole('heading', { name: 'Imported on Mar 20, 2026' })).toBeTruthy();
-    expect(changes.map(({ body }) => body)).toEqual([{ expect: 'plan 0' }]);
+    expect(changes.map(({ body }) => body)).toEqual([seen]);
     const link = screen.getByRole('link', { name: 'See them in Everyday' });
     expect(link.getAttribute('href')).toBe(
       `/transactions?account=${testId(1)}&date=2026-03-02..2026-03-16`,
@@ -243,9 +258,7 @@ describe('a waiting import', () => {
     expect(changes).toEqual([]);
     fireEvent.change(name, { target: { value: ' Chequing ' } });
     press('Import 2 transactions');
-    await waitFor(() =>
-      expect(body(changes)).toEqual({ expect: 'plan 0', profileName: 'Chequing' }),
-    );
+    await waitFor(() => expect(body(changes)).toEqual({ ...seen, profileName: 'Chequing' }));
   });
 
   it('shows what is true now when that is something else by the time it is saved', async () => {
@@ -305,6 +318,27 @@ describe('a waiting import', () => {
     ).toBeTruthy();
   });
 
+  it.each([
+    ['a waiting one', preview],
+    ['a saved one', batch],
+  ])('names the rules that were too slow for %s', async (_, start) => {
+    const names = [
+      { id: testId(70), name: 'Coffee' },
+      { id: testId(71), name: 'Rent' },
+    ];
+    const answer = ({ path }: Request) => (path.endsWith('/rules') ? names : undefined);
+    const slow = (...ids: number[]) => ({ ...start, slowRuleIds: ids.map(testId) });
+    open(slow(70), answer);
+    const text = 'took too long, so it was not used for this file.';
+    expect(await screen.findByText(`The rule “Coffee” ${text}`)).toBeTruthy();
+    cleanup();
+    open(slow(70, 71), answer);
+    expect(await screen.findByText(/^The rules “Coffee” and “Rent” took too long/)).toBeTruthy();
+    cleanup();
+    open(slow(79), answer);
+    expect(await screen.findByText(`1 rule ${text}`)).toBeTruthy();
+  });
+
   it('names the account that a saved way of reading is for', async () => {
     const saved = { mappingFrom: 'profile' as const, profileName: 'Mine' };
     open({ ...preview, ...saved, profileAccountId: testId(1) });
@@ -319,7 +353,13 @@ describe('what the file does not say itself', () => {
   const settle = ({ method, body }: Request, now: Shown) => {
     if (method !== 'PUT' || !('blockers' in now)) return;
     const { answers = [], mapping = now.mapping } = body as ImportSetup;
-    const isAnswered = ({ about }: ImportBlocker) => answers.some((given) => given.about === about);
+    const isAnswered = ({ about, account }: ImportBlocker) =>
+      answers.some(
+        (given) =>
+          given.about === about &&
+          given.account?.accountKey === account?.accountKey &&
+          given.account?.currency === account?.currency,
+      );
     return { ...now, mapping, blockers: now.blockers.filter((open) => !isAnswered(open)) };
   };
 
@@ -338,7 +378,9 @@ describe('what the file does not say itself', () => {
     agree.focus();
     fireEvent.click(agree);
     await waitFor(() => expect(stillOpen()).toEqual(['Check which way the money went']));
-    expect(body(changes)).toEqual({ answers: [{ about: 'dateOrder', reason: 'unproven' }] });
+    expect(body(changes)).toEqual({
+      ...{ ...seen, answers: [{ about: 'dateOrder', reason: 'unproven' }] },
+    });
     expect(document.activeElement?.textContent, 'the next question').toMatch(
       /^Nothing in this file/,
     );
@@ -347,10 +389,8 @@ describe('what the file does not say itself', () => {
     fireEvent.click(ways.getByRole('button', { name: 'It went the other way' }));
     await canImport();
     expect(body(changes)).toEqual({
-      ...{
-        mapping: { ...mapping, negate: true },
-        answers: [{ about: 'sign', reason: 'unproven' }],
-      },
+      ...{ ...seen, mapping: { ...mapping, negate: true } },
+      answers: [{ about: 'sign', reason: 'unproven' }],
     });
     expect(screen.queryByRole('list', { name: 'Still open' })).toBeNull();
   });
@@ -375,6 +415,83 @@ describe('what the file does not say itself', () => {
     });
   });
 
+  it('is asked for each account in the file, and answered for that one', async () => {
+    const routes = [
+      { key: '00 1', name: null, currency: 'CAD', rows: 2, accountId: testId(1) },
+      { key: '00 1', name: null, currency: 'USD', rows: 2, accountId: testId(3) },
+      { key: 'B-2', name: null, currency: 'CAD', rows: 1, accountId: testId(1) },
+    ];
+    const of = (accountKey: string, currency: string) => ({
+      ...blocker('sign', 'unproven'),
+      account: { accountKey, currency },
+    });
+    const blockers = [of('00 1', 'CAD'), of('00 1', 'USD'), of('B-2', 'CAD')];
+    const changes = open({ ...preview, routes, blockers }, settle);
+    await question(/^Account 00 1 in USD: Nothing in this file/);
+    const way = 'Check which way the money went in account';
+    expect(stillOpen()).toEqual([`${way} 00 1 in CAD`, `${way} 00 1 in USD`, `${way} B-2`]);
+    press(`${way} B-2`);
+    expect(document.activeElement?.textContent).toMatch(/^Account B-2: /);
+    const card = await question(/^Account B-2: /);
+    const agree = card.getByRole('button', { name: 'This is right' });
+    await waitFor(() => expect(agree.getAttribute('aria-disabled')).not.toBe('true'));
+    fireEvent.click(agree);
+    await waitFor(() => expect(stillOpen()).toHaveLength(2));
+    const account = { accountKey: 'B-2', currency: 'CAD' };
+    expect(body(changes)).toEqual({
+      ...{ ...seen, answers: [{ about: 'sign', reason: 'unproven', account }] },
+    });
+    expect(card.queryByRole('button', { name: 'It went the other way' })).toBeNull();
+  });
+
+  it('is not settled by rows that are read another way by now', async () => {
+    open({ ...preview, blockers: [blocker('rows', 'unread', [4])] }, (request) =>
+      request.query.has('proposal') ? { items: [], nextCursor: null, plan: 'older' } : undefined,
+    );
+    const card = await question(/cannot be read/);
+    await card.findByText(/does not read as a row/);
+    const leave = card.getByRole('button', { name: 'Leave these rows out' });
+    expect(leave.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('waits for another one that it depends on', async () => {
+    const waiting = { ...signs, waitsFor: ['date' as const, 'dateOrder' as const] };
+    open({ ...preview, blockers: [dates, waiting] });
+    const card = await question(/Nothing in this file proves/);
+    expect(await card.findByText('Bistro')).toBeTruthy();
+    expect(card.getByText(/^Settle the column with the date and the days first/)).toBeTruthy();
+    expect(card.queryByRole('button')).toBeNull();
+    expect(stillOpen()).toHaveLength(2);
+  });
+
+  it('names the rows that cannot be read, which can be left out', async () => {
+    const lost = row(7, 'Lost Mart', {
+      ...{ proposal: 'invalid', problem: 'amount', amount: null, action: 'skip' },
+      actions: ['skip'],
+    });
+    const asked: string[] = [];
+    const unread = { ...blocker('rows', 'unread', [7, 9]), rows: 60 };
+    const changes = open({ ...preview, blockers: [unread] }, (request, now) => {
+      if (isRows(request) && request.query.get('proposal') === 'invalid') {
+        asked.push(request.query.get('limit') ?? '');
+        return { items: [lost], nextCursor: null, plan: 'plan 0' };
+      }
+      return settle(request, now);
+    });
+    const card = await question(/^These rows have money in them but cannot be read/);
+    await card.findByText('Lost Mart');
+    expect(card.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Line 7Mar 5, 2026Lost MartThe amount cannot be read',
+      'Line 9, which does not read as a row',
+    ]);
+    expect(card.getByText('This is about 60 rows, such as:')).toBeTruthy();
+    expect(asked, 'all in one go').toEqual(['1000']);
+    expect(stillOpen()).toEqual(['Look at the rows that cannot be read']);
+    fireEvent.click(card.getByRole('button', { name: 'Leave these rows out' }));
+    await canImport();
+    expect(body(changes)).toEqual({ ...seen, answers: [{ about: 'rows', reason: 'unread' }] });
+  });
+
   it('is chosen, not agreed to, when it is missing', async () => {
     const changes = open(
       { ...preview, mapping: { ...mapping, date: null }, blockers: [blocker('date', 'missing')] },
@@ -383,7 +500,9 @@ describe('what the file does not say itself', () => {
     const card = await question(/No column looks like the date/);
     expect(card.queryByRole('button', { name: 'This is right' })).toBeNull();
     await option('Column with the date', 'Other');
-    await waitFor(() => expect(body(changes)).toEqual({ mapping: { ...mapping, date: 3 } }));
+    await waitFor(() =>
+      expect(body(changes)).toEqual({ ...seen, mapping: { ...mapping, date: 3 } }),
+    );
     expect(await isHeld(), 'the server has not said that all is well').toBe(true);
   });
 
@@ -421,41 +540,40 @@ describe('what the file does not say itself', () => {
     expect(await isHeld()).toBe(true);
   });
 
-  it('names the bank it looks like, and shows a row of each account to agree to', async () => {
+  it('names the bank it looks like, and asks about each account by a name to read', async () => {
     const routes = [
       { key: '4567#ABC', name: 'Chequing', currency: 'CAD', rows: 2, accountId: testId(1) },
       { key: '4242#ABD', name: null, currency: 'USD', rows: 1, accountId: testId(3) },
     ];
-    const bank = { name: 'Puffin Bank', isVerified: false };
-    const start = { ...preview, routes, bank, blockers: [blocker('bank', 'unproven', [2, 3])] };
-    const other = rows.map((row) => (row.line === 3 ? { ...row, accountId: testId(3) } : row));
-    const changes = open(start, (request, now) => {
-      if (isRows(request)) {
-        const after = other.filter(({ line }) => line > Number(request.query.get('cursor') ?? 0));
-        return { items: after, nextCursor: null, plan: 'plan 0' };
-      }
-      return request.method === 'PUT' ? { ...now, blockers: [] } : undefined;
+    const of = (accountKey: string, currency: string, lines: number[]) => ({
+      ...blocker('bank', 'unproven', lines),
+      account: { accountKey, currency },
     });
+    const blockers = [of('4567#ABC', 'CAD', [2]), of('4242#ABD', 'USD', [3])];
+    const bank = { name: 'Puffin Bank', isVerified: false };
+    const changes = open({ ...preview, routes, bank, blockers }, settle);
     expect(
       await screen.findByText(/a file from Puffin Bank.*not checked with a real file yet/),
     ).toBeTruthy();
-    expect(
-      await screen.findByRole('combobox', { name: /^Account for Chequing ending in 4567/ }),
-    ).toBeTruthy();
-    expect(
-      screen.getByRole('combobox', { name: /^Account for Account ending in 4242/ }),
-    ).toBeTruthy();
-    expect(stillOpen()).toEqual(['Check that the bank’s file is read the right way']);
-    const card = await question(/never seen a real file from this bank/);
-    expect((await card.findByText('in Everyday')).parentElement?.textContent).toContain('Line 2');
-    expect(card.getByText('in Travel card').parentElement?.textContent).toContain('Line 3');
+    for (const name of ['Chequing ending in 4567', 'Account ending in 4242']) {
+      const choice = await screen.findByRole('combobox', { name: RegExp(`^Account for ${name}`) });
+      expect(choice).toBeTruthy();
+    }
+    const task = 'Check that the bank’s file is read the right way in';
+    expect(stillOpen()).toEqual([
+      `${task} Chequing ending in 4567`,
+      `${task} account ending in 4242`,
+    ]);
+    const card = await question(/^Account ending in 4242: .*never seen a real file/);
+    expect(await question(/^Chequing ending in 4567: /)).toBeTruthy();
     const agree = card.getByRole('button', { name: 'This is right' });
     await waitFor(() => expect(agree.getAttribute('aria-disabled')).not.toBe('true'));
     fireEvent.click(agree);
-    await waitFor(() =>
-      expect(body(changes)).toEqual({ answers: [{ about: 'bank', reason: 'unproven' }] }),
-    );
-    await canImport();
+    await waitFor(() => expect(stillOpen()).toHaveLength(1));
+    const account = { accountKey: '4242#ABD', currency: 'USD' };
+    expect(body(changes)).toEqual({
+      ...{ ...seen, answers: [{ about: 'bank', reason: 'unproven', account }] },
+    });
   });
 
   it('is asked again when another account makes it a question', async () => {
@@ -482,6 +600,7 @@ describe('what the file does not say itself', () => {
     await option('What Achat means', 'Money out');
     await waitFor(() =>
       expect(body(changes)).toEqual({
+        ...seen,
         mapping: { ...mapping, amount: { ...typed, out: ['Achat'] } },
       }),
     );
@@ -508,7 +627,9 @@ describe('a change to how the file is read', () => {
     await option('What Amount holds', 'Money out');
     await option('What Other holds', 'Money in');
     const amount = { kind: 'debitCredit', debit: 2, credit: 3 };
-    await waitFor(() => expect(body(changes)).toEqual({ mapping: { ...mapping, amount } }));
+    await waitFor(() =>
+      expect(body(changes)).toEqual({ ...seen, mapping: { ...mapping, amount } }),
+    );
     await canImport();
     expect(changes).toHaveLength(1);
   });
@@ -530,7 +651,7 @@ describe('a change to how the file is read', () => {
     );
     await option('Between the columns', 'Semicolons');
     const all = { ...mapping, skipRows: 3, hasHeader: false, delimiter: ';' };
-    await waitFor(() => expect(body(changes)).toEqual({ mapping: all }));
+    await waitFor(() => expect(body(changes)).toEqual({ ...seen, mapping: all }));
   });
 
   it('is built on the one before it, however quick they follow', async () => {
@@ -538,7 +659,7 @@ describe('a change to how the file is read', () => {
     const changes = open(preview, async ({ method, body }, now) => {
       if (method !== 'PUT') return;
       await opened;
-      return { ...now, ...(body as object) };
+      return { ...now, mapping: (body as ImportSetup).mapping, plan: 'plan 1' };
     });
     fireEvent.click(await screen.findByRole('button', { name: 'Change this' }));
     fireEvent.click(screen.getByRole('switch', { name: 'Swap money in and money out' }));
@@ -552,7 +673,9 @@ describe('a change to how the file is read', () => {
     expect(changes, 'one at a time').toHaveLength(1);
     release();
     await waitFor(() => expect(changes).toHaveLength(2));
-    expect(body(changes)).toEqual({ mapping: { ...mapping, negate: true, memoAsPayee: true } });
+    expect(body(changes), 'the first one is no surprise').toEqual({
+      ...{ expect: 'plan 1', mapping: { ...mapping, negate: true, memoAsPayee: true } },
+    });
   });
 
   it('holds the import back while it is on its way, and until its rows are here', async () => {
@@ -618,6 +741,92 @@ describe('a change to how the file is read', () => {
     await canImport();
   });
 
+  it('is no surprise to the next choice for a row', async () => {
+    const { opened, release } = gate();
+    const changes = open(preview, async (request, now) => {
+      if (request.method === 'PATCH') {
+        await opened;
+        const { expect: plan } = request.body as { expect: string };
+        return { ...now, plan: `${plan}+` };
+      }
+    });
+    await option('What to do with Tiny Kettle, line 2', 'Leave out');
+    await option('What to do with Bistro, line 3', 'Leave out');
+    release();
+    await waitFor(() => expect(changes).toHaveLength(2));
+    const expected = () => changes.map((change) => (change.body as { expect: string }).expect);
+    expect(expected(), 'the second counts on what the first one did').toEqual([
+      'plan 0',
+      'plan 0+',
+    ]);
+    await canImport();
+  });
+
+  it('makes a choice for a row one about the rows on screen', async () => {
+    const { opened, release } = gate();
+    const changes = open(preview, async ({ method }, now) => {
+      if (method !== 'PUT') return;
+      await opened;
+      return { ...now, plan: 'plan 1' };
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Change this' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Swap money in and money out' }));
+    // These rows are still those from before the swap.
+    await option('What to do with Tiny Kettle, line 2', 'Leave out');
+    release();
+    await waitFor(() => expect(changes).toHaveLength(2));
+    expect(body(changes), 'so the server can refuse it').toMatchObject(seen);
+  });
+
+  it('names the rows on screen, also when the import has changed elsewhere', async () => {
+    const theirs = { ...preview, plan: 'theirs' };
+    const { opened, release } = gate();
+    let hasChanged = false;
+    const changes = open(preview, async (request) => {
+      if (request.method === 'PUT') {
+        hasChanged = true;
+        return refusal(409, 'preview_changed', 'Look at the preview again.', theirs);
+      }
+      if (hasChanged && isRows(request)) {
+        await opened;
+        return { items: rows, nextCursor: null, plan: 'theirs' };
+      }
+      return hasChanged && request.method === 'GET' ? theirs : undefined;
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Change this' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Swap money in and money out' }));
+    await screen.findByText('Look at the preview again.');
+    await option('What to do with Tiny Kettle, line 2', 'Leave out');
+    release();
+    await waitFor(() => expect(changes).toHaveLength(2));
+    expect(body(changes)).toMatchObject(seen);
+  });
+
+  it('starts from what is on screen when the import is back at an earlier plan', async () => {
+    let isBack = false;
+    const changes = open(preview, ({ method, path }, now) => {
+      if (method === 'PUT') return { ...now, plan: 'plan 1' };
+      if (method === 'PATCH') {
+        isBack = true;
+        return refusal(422, 'too_late', 'That is not possible now');
+      }
+      if (!isBack) return;
+      if (path.endsWith('/rows')) return { items: rows, nextCursor: null, plan: 'plan 0' };
+      return path.endsWith(batch.id) ? preview : undefined;
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Change this' }));
+    const swap = screen.getByRole('switch', { name: 'Swap money in and money out' });
+    fireEvent.click(swap);
+    await waitFor(() => expect(changes).toHaveLength(1));
+    await canImport();
+    await option('What to do with Tiny Kettle, line 2', 'Leave out');
+    await screen.findByText('That is not possible now');
+    await canImport();
+    fireEvent.click(swap);
+    await waitFor(() => expect(changes).toHaveLength(3));
+    expect(body(changes)).toMatchObject(seen);
+  });
+
   it('is not followed by more of the old rows', async () => {
     const { opened, release } = gate();
     const asked: string[] = [];
@@ -664,7 +873,15 @@ describe('the settings of a file', () => {
 
 describe('undoing', () => {
   const plan: UndoPlan = {
-    ...{ removed: 5, edited: 2, restored: 1, deletedAgain: 0, balances: 1, blockedBy: [] },
+    ...{
+      editedPlan: 'edited 0',
+      removed: 5,
+      edited: 2,
+      restored: 1,
+      deletedAgain: 0,
+      balances: 1,
+      blockedBy: [],
+    },
   };
 
   it('says what goes, and asks about what was changed since', async () => {
@@ -678,7 +895,38 @@ describe('undoing', () => {
     fireEvent.click(within(dialog).getByRole('radio', { name: 'Remove them too' }));
     expect(dialog.textContent).toContain('7 transactions will be removed.');
     press('Undo import');
-    await waitFor(() => expect(body(changes)).toEqual({ edited: 'remove' }));
+    await waitFor(() => expect(body(changes)).toEqual({ edited: 'remove', expect: 'edited 0' }));
+  });
+
+  it('asks again when more was changed since it asked', async () => {
+    let work = 0;
+    const changes = open(batch, ({ path, method }) => {
+      if (!path.endsWith('/undo')) return;
+      if (method === 'GET') return { ...plan, edited: 2 + work, editedPlan: `edited ${work}` };
+      if (work > 0) return { ...batch, status: 'undone', undoneAt: batch.committedAt, kept: 3 };
+      work++;
+      return refusal(409, 'edited_since', 'You have changed 3 of these transactions since');
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo…' }));
+    await screen.findByText(/You have changed 2 transactions/);
+    press('Undo import');
+    expect(await screen.findByText(/You have changed 3 transactions/)).toBeTruthy();
+    press('Undo import');
+    expect(await screen.findByText(/apart from 3 transactions you had changed/)).toBeTruthy();
+    expect(changes.map((change) => change.body)).toEqual([
+      { edited: 'keep', expect: 'edited 0' },
+      { edited: 'keep', expect: 'edited 1' },
+    ]);
+  });
+
+  it('asks nothing when nothing was changed', async () => {
+    const changes = open(batch, ({ path, method }) =>
+      path.endsWith('/undo') && method === 'GET' ? { ...plan, edited: 0 } : undefined,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo…' }));
+    await screen.findByRole('alertdialog');
+    press('Undo import');
+    await waitFor(() => expect(body(changes)).toEqual({}));
   });
 
   it('leads to the later import that has to go first', async () => {

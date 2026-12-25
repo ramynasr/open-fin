@@ -75,6 +75,19 @@ export function parseAmount(input: string, decimal: '.' | ','): number | null {
 }
 
 /**
+ * Reads an amount of OFX in cents. The format has no marks between thousands, so a comma or a point
+ * is always the decimal mark: "-20,000" is twenty. Null when it is no amount, or not one in cents.
+ */
+export function parseOfxAmount(input: string): number | null {
+  const [, sign, whole = '', cents = ''] = /^([+-]?)(\d*)(?:[.,](\d*))?$/.exec(input.trim()) ?? [];
+  const kept = cents.replace(/0+$/, '');
+  if (whole + cents === '' || kept.length > 2) return null;
+  const minor = Number(whole + kept.padEnd(2, '0'));
+  if (!Number.isSafeInteger(minor)) return null;
+  return sign === '-' && minor !== 0 ? -minor : minor;
+}
+
+/**
  * The mark that most amounts can be read with. `sure` is false when both read as many, and some of
  * them differently: "1.000" can be one or a thousand.
  */

@@ -25,6 +25,16 @@ export function routeKey(key: string): string {
 /** The same to show it, with a name as the file writes it. */
 export const shownKey = (key: string) => (digitsOf(key).length <= 4 ? key.trim() : routeKey(key));
 
+/** The same for many rows, of which most have the same number. */
+export function keyShower(): (key: string) => string {
+  const keys = new Map<string, string>();
+  return (key) => {
+    const known = keys.get(key) ?? shownKey(key);
+    keys.set(key, known);
+    return known;
+  };
+}
+
 /** Leaves the last four digits of these accounts in a text, such as the name of a file. */
 export function hideNumbers(text: string, keys: string[]): string {
   // Every second part is digits. A number can be several of them, with dashes or spaces between.

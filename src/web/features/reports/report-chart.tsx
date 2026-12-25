@@ -6,16 +6,11 @@ import {
   type ReportGroup,
   reportParts,
 } from '@/shared/reports';
+import type { ChartKind } from '@/shared/saved-reports';
 import { BarSeries, Donut, LineSeries, StackedBars } from '@/web/components/charts/charts';
 import { useAmountsHidden } from '@/web/components/money';
 import { type ChartGroup, type FoldedGroup, foldGroups } from '@/web/lib/chart-groups';
-import {
-  type ChartKind,
-  canBeDonut,
-  groupingLabels,
-  periodLabel,
-  typeLabels,
-} from './report-search';
+import { canBeDonut, groupingLabels, periodLabel, typeLabels } from './report-search';
 
 /** As many as have a colour of their own beside "Everything else". */
 const shownGroups = 7;
@@ -141,7 +136,11 @@ export function ReportChart({
   );
 }
 
-const toSeries = ({ key, name, colour }: ReportGroup, values: ChartGroup['values']) => ({
+/** A group of a report as a chart draws it. */
+export const toSeries = (
+  { key, name, colour }: ReportGroup,
+  values: ChartGroup['values'],
+): ChartGroup => ({
   key,
   label: name,
   color: colour ?? undefined,

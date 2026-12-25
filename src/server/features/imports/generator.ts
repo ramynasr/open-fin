@@ -1,8 +1,9 @@
 import type { AccountKind } from '../../../shared/accounts.ts';
-import type { CsvMapping, ImportQuestion } from '../../../shared/imports.ts';
+import type { CsvMapping, FileAccount } from '../../../shared/imports.ts';
 import { parseCsv, readTable } from './csv.ts';
 import { detectCsv } from './detect.ts';
-import { examine } from './examine.ts';
+import { findDoubts } from './examine.ts';
+import { shownKey } from './keys.ts';
 
 /*
  * For tests only. Writes bank files of which the truth is known, in all the ways banks do, and
@@ -40,6 +41,28 @@ const layouts = [
 ] as const;
 type Layout = (typeof layouts)[number];
 
+/** What makes a file hard to read. Each was once read wrongly without a question. */
+const twists = [
+  /** What is not posted yet has no sign, whatever the others have. */
+  'plain pending',
+  /** The balance before each row, or a total of what was spent, with or without the balance. */
+  ...(['earlier balance', 'running total'] as const),
+  /** Cheques as money out, or a column with their numbers. */
+  ...(['cheques', 'cheque numbers'] as const),
+  ...(['blank words', 'constant word', 'strange words'] as const),
+  /** Marks that belong in quotes, in a text, in an amount, or quotes where none belong. */
+  ...(['shifted', 'bare decimals', 'stray quote'] as const),
+  /** The same in another currency or with something added, often in whole dollars. */
+  ...(['second amount', 'both currencies', 'zeros'] as const),
+  ...(['misnamed', 'two posted dates'] as const),
+  /** All on one day, or the days one way and the rows of a day the other. */
+  ...(['one day', 'mixed order'] as const),
+  /** A row that undoes one of an earlier file. */
+  'undoes the past',
+  ...(['accounts differ', 'gaps'] as const),
+] as const;
+export type Twist = (typeof twists)[number];
+
 interface TrueRow {
   line: number;
   account: string;
@@ -52,14 +75,16 @@ interface TrueRow {
 
 export interface WrittenFile {
   text: string;
-  kind: AccountKind | undefined;
+  kinds: AccountKind | undefined | ((account: FileAccount) => AccountKind | undefined);
   layout: Layout;
+  twists: Set<Twist>;
+  names: 'usual' | 'strange' | 'none';
   rows: TrueRow[];
   /** Lines that are neither rows nor names of columns: titles, totals. */
   remarks: number;
   /** What each account holds after its newest row, when the file shows it. */
   closing: Map<string, number>;
-  /** The balance checks every row, or another row that is written in the same way. */
+  /** The balance checks every row, or another row whose column, word or mark says the same. */
   isProvable: boolean;
 }
 
@@ -91,14 +116,35 @@ const strangeNames: Record<keyof typeof usualNames, string[]> = {
 
 export function writeFile(random: Random): WrittenFile {
   const { chance, int, pick } = random;
+  const twisted = new Set([0.5, 0.2].flatMap((share) => (chance(share) ? pick(twists) : [])));
+  const has = (twist: Twist) => twisted.has(twist);
   const kind = pick(['cash', 'cash', 'cash', 'credit', 'loan', undefined] as const);
-  const layout = pick(layouts);
+  const layout: Layout = has('cheques')
+    ? pick(['debit first', 'credit first'])
+    : has('blank words') || has('strange words')
+      ? 'typed'
+      : has('both currencies')
+        ? 'per currency'
+        : pick(layouts);
   const names = pick([usualNames, usualNames, usualNames, strangeNames, null]);
-  const balance = chance(0.55) ? (kind === 'cash' || chance(0.5) ? 'held' : 'owed') : null;
-  const accounts = chance(0.1) && names === usualNames ? ['00000-111', '00000-222'] : [''];
-  const decimal = chance(0.2) ? ',' : '.';
-  const delimiter =
-    decimal === ',' ? pick([';', ';', '\t', ',']) : pick([',', ',', ',', ';', '\t', '|']);
+  const hasBalance = chance(0.6);
+  const isMany = (chance(0.1) || has('accounts differ')) && names === usualNames;
+  const accounts = isMany ? ['00000-111', '00000-222'] : [''];
+  const isOwed = chance(0.5);
+  const otherKind = has('accounts differ') ? pick(['cash', 'credit', undefined] as const) : kind;
+  /** What the balance says in each account. Money that is there is never shown as owed. */
+  const balanceOf = (account: string) =>
+    !hasBalance
+      ? null
+      : isOwed && (account === accounts[1] ? otherKind : kind) !== 'cash'
+        ? 'owed'
+        : 'held';
+  const decimal = has('bare decimals') || chance(0.2) ? ',' : '.';
+  const delimiter = has('bare decimals')
+    ? ','
+    : decimal === ','
+      ? pick([';', ';', '\t', ','])
+      : pick([',', ',', ',', ';', '\t', '|']);
   const filler = pick(['', '', '-', '0', '\u2014']);
   const hasCents = chance(0.93);
   const writeDate = pick(dateStyles);
@@ -124,7 +170,7 @@ export function writeFile(random: Random): WrittenFile {
   const isNew = chance(0.25);
   let day = Date.UTC(2024, int(0, 11), int(1, 28));
   const events = Array.from({ length: count }, (_, i) => {
-    day += int(0, 2) * 86_400_000;
+    day += has('one day') ? 0 : int(0, 2) * 86_400_000;
     const size = pick([...sizes, hasCents ? int(1, 90_000) : 100 * int(1, 900)]);
     const isIn =
       layout !== 'only debits' && (isNew && i < accounts.length ? true : chance(shareIn));
@@ -132,6 +178,13 @@ export function writeFile(random: Random): WrittenFile {
     return { account, day: new Date(day), amount: isIn ? size : -size, isReversal: false };
   });
   for (const [i, event] of events.entries()) {
+    if (has('undoes the past') && chance(0.3)) {
+      Object.assign(event, {
+        amount: chance(0.5) ? -event.amount : event.amount,
+        isReversal: true,
+      });
+      continue;
+    }
     const undone = events[int(0, Math.max(0, i - 1))];
     if (hasReversals && i > 0 && undone && !undone.isReversal && chance(0.15)) {
       Object.assign(event, { amount: -undone.amount, isReversal: true });
@@ -150,8 +203,16 @@ export function writeFile(random: Random): WrittenFile {
       ['Achat', 'D\u00e9p\u00f4t'],
     ] as const),
   ]);
-  const strangeWords = pick([null, null, ['Zelle', 'Wire'], ['Levy', 'Bonus']]);
-  const words = events.map(() => (strangeWords && chance(0.2) ? strangeWords : typeWords));
+  const strangeWords = pick([null, null, ['Etransfer', 'Wire'], ['Levy', 'Bonus']]);
+  const words = events.map((): readonly string[] =>
+    has('blank words') && chance(0.3)
+      ? ['', '']
+      : has('strange words')
+        ? ['Levy', 'Bonus']
+        : strangeWords && chance(0.2)
+          ? strangeWords
+          : typeWords,
+  );
   // With a minus on every amount and no word that is known, the file says that all is money out.
   const isTelling = words.includes(typeWords);
   const typeSigns = pick(['none', 'none', isTelling ? 'all' : 'out', 'out', 'in'] as const);
@@ -187,9 +248,12 @@ export function writeFile(random: Random): WrittenFile {
       case 'only debits':
         return { cells: [placed], notation: 'turned' };
       case 'per currency':
-        return { cells: [money(amount), empty()], notation: '' };
+        return {
+          cells: [money(amount), has('both currencies') ? money(amount * 0.75) : empty()],
+          notation: '',
+        };
       case 'typed': {
-        const word = (words[index] ?? typeWords)[isPlacedOut ? 0 : 1];
+        const word = (words[index] ?? typeWords)[isPlacedOut ? 0 : 1] ?? '';
         const isMinus = typeSigns === 'all' || typeSigns === (isPlacedOut ? 'out' : 'in');
         const cell = money(isMinus !== isReversal ? -size : size);
         return { cells: [word, cell], notation: `${word}${cell.startsWith('-')}` };
@@ -201,10 +265,23 @@ export function writeFile(random: Random): WrittenFile {
     ...{ 'debit first': ['debit', 'credit'], 'credit first': ['credit', 'debit'] },
     ...{ typed: ['type', 'amount'], 'only debits': ['debit'] },
   };
-  const headOf = (name: keyof typeof usualNames) => (names ? pick(names[name]) : '');
+  const headOf = (name: keyof typeof usualNames) =>
+    !names
+      ? ''
+      : name === 'debit' && has('cheques')
+        ? 'Cheques'
+        : has('misnamed') && name === 'amount'
+          ? pick(hasCents ? ['Balance change', 'Moved', 'Cheque', 'Reference'] : ['Balance change'])
+          : has('misnamed') && name === 'balance'
+            ? pick(['Amount', 'Value', 'Total'])
+            : pick(names[name]);
   const amountHeads =
     layout === 'per currency'
-      ? ['CAD$', 'USD$']
+      ? pick([
+          ['CAD$', 'USD$'],
+          ['CAD', 'USD'],
+          ['Amount (CAD)', 'Amount (USD)'],
+        ])
       : (heads[layout] ?? ['amount' as const]).map(headOf);
 
   /** Columns that are not needed, and can be taken for something else. */
@@ -217,30 +294,89 @@ export function writeFile(random: Random): WrittenFile {
     { name: 'Payment Method', write: () => 'Debit' },
     { name: 'Card', write: () => '4242' },
     { name: 'Category', write: () => pick(['Income', 'Groceries', 'Return', 'Rent']) },
+    { name: 'Notes', write: () => '' },
   ].flatMap((extra) => (chance(0.1) ? [{ ...extra, isFirst: chance(0.5) }] : []));
-  const hasSecondDate = chance(0.1);
-  const secondDate = pick(['Value Date', 'Transaction Date']);
-  const hasStatus = chance(0.15);
+  const numbersName = pick(['Cheque', 'Cheque number', 'Check #']);
+  const constant = pick(['Credit', 'Debit']);
+  if (has('cheque numbers')) {
+    const write = () => (chance(0.3) ? String(int(1, 999)) : '');
+    extras.push({ name: numbersName, write, isFirst: chance(0.5) });
+  }
+  if (has('constant word')) {
+    extras.push({ name: pick(['Type', 'Way']), write: () => constant, isFirst: chance(0.5) });
+  }
+  if (has('zeros')) extras.push({ name: 'Tax', write: () => money(0), isFirst: chance(0.5) });
+
+  /** Columns that hold money that did not move, or the same money in another way. */
+  const seconds: {
+    name: string;
+    write: (amount: number, before: number, account: string) => string;
+  }[] = [];
+  if (has('second amount')) {
+    const [share, isWhole] = [pick([0.75, 1.13, 1.35]), chance(0.7)];
+    seconds.push({
+      name: pick(['CAD equivalent', 'Total', 'Balance change', 'Converted', 'Amount USD']),
+      write: (amount) => {
+        const cents = Math.round(amount * share);
+        return isWhole ? String(Math.round(cents / 100)) : money(cents);
+      },
+    });
+  }
+  if (has('earlier balance')) {
+    const name = pick(['Opening Balance', 'Previous balance', 'Solde pr\u00e9c\u00e9dent']);
+    seconds.push({
+      name,
+      write: (_, before, account) => money(balanceOf(account) === 'owed' ? -before : before),
+    });
+  }
+  if (has('running total')) {
+    let spent = 0;
+    seconds.push({
+      name: pick(['Spent so far', 'Total to date', 'Cumulative']),
+      write: (amount) => {
+        spent -= amount;
+        return money(spent);
+      },
+    });
+  }
+  const isBalanceFirst = chance(0.5);
+  const hasSecondDate = chance(0.1) || has('two posted dates');
+  const secondDate =
+    has('two posted dates') && names === usualNames
+      ? 'Date posted'
+      : pick(['Value Date', 'Transaction Date']);
+  const hasPending = has('plain pending');
+  const hasStatus = chance(0.15) || (hasPending && chance(0.7));
   const showsAllBalances = chance(0.9);
 
   const isNewestFirst = chance(0.5);
+  const payees = events.map(() =>
+    has('shifted') && chance(0.3)
+      ? `SHOP${delimiter} INC`
+      : pick(['TINY KETTLE', 'HOLLOW OAK', 'MOSSY PINE, LOWER', 'PUFFIN 12']),
+  );
   // A column of which most cells cannot be read is not that column to anybody.
   let unreadable = Math.floor(count / 3);
   const written = events.map((event, i) => {
-    const isPending = hasStatus && i >= count - 2 && chance(0.5);
+    const isPending = (hasStatus || hasPending) && i >= count - 2 && chance(0.5);
     const hasProblem = hasNoise && unreadable > 0 && chance(0.15);
     if (hasProblem) unreadable--;
     const problem = hasProblem ? pick(['amount', 'day', 'no day'] as const) : null;
     // The bank has not posted a row without a day either.
     const isWaiting = isPending || problem === 'no day';
-    if (!isWaiting) held.set(event.account, (held.get(event.account) ?? 0) + event.amount);
+    const before = held.get(event.account) ?? 0;
+    if (!isWaiting) held.set(event.account, before + event.amount);
     const now = held.get(event.account) ?? 0;
     const ymd: Day = [
       event.day.getUTCFullYear(),
       event.day.getUTCMonth() + 1,
       event.day.getUTCDate(),
     ];
-    const { cells, notation } = writeAmount(event, i);
+    const isPlain = isPending && hasPending && !/first|typed/.test(layout);
+    const { cells, notation } = isPlain
+      ? { cells: [money(Math.abs(event.amount))], notation: '?' }
+      : writeAmount(event, i);
+    if (isPlain && layout === 'per currency') cells.push(empty());
     const later: Day = [ymd[0], ymd[1], Math.max(1, ymd[2] - 1)];
     const dayCell =
       problem === 'day'
@@ -248,36 +384,60 @@ export function writeFile(random: Random): WrittenFile {
         : problem === 'no day'
           ? 'Pending'
           : writeDate(ymd);
-    const showsBalance = !isWaiting && (showsAllBalances || chance(0.5));
+    const showsBalance =
+      !isWaiting &&
+      (showsAllBalances || chance(0.5)) &&
+      !(has('gaps') && (accounts.length > 1 ? event.account === accounts[1] : chance(0.4)));
+    const balance = balanceOf(event.account);
+    const balanceCells = balance
+      ? [showsBalance ? money(balance === 'held' ? now : -now) : '']
+      : [];
+    const secondCells = seconds.map(({ write }) => write(event.amount, before, event.account));
     const row = [
       ...extras.flatMap(({ isFirst, write }) => (isFirst ? [write()] : [])),
       ...(accounts.length > 1 ? [event.account] : []),
-      ...[dayCell, pick(['TINY KETTLE', 'HOLLOW OAK', 'MOSSY PINE, LOWER', 'PUFFIN 12'])],
+      ...[dayCell, payees[i] ?? ''],
       ...(hasSecondDate ? [writeDate(later)] : []),
       ...(hasStatus ? [isPending ? 'Pending' : 'Posted'] : []),
       ...(problem === 'amount' ? cells.map((cell) => (/\d/.test(cell) ? 'tbd' : cell)) : cells),
+      ...(isBalanceFirst ? balanceCells : []),
       ...extras.flatMap(({ isFirst, write }) => (isFirst ? [] : [write()])),
-      ...(balance ? [showsBalance ? money(balance === 'held' ? now : -now) : ''] : []),
+      ...secondCells,
+      ...(isBalanceFirst ? [] : balanceCells),
     ];
     return { event, row, notation, isPending: isWaiting, problem, now, showsBalance };
   });
 
+  const postedName = has('two posted dates') ? 'Posting Date' : 'Posted Date';
+  const balanceHead = hasBalance ? [headOf('balance')] : [];
   const header = [
     ...extras.flatMap(({ isFirst, name }) => (isFirst ? [name] : [])),
     ...(accounts.length > 1 ? ['Account Number'] : []),
-    ...[hasSecondDate && names === usualNames ? 'Posted Date' : headOf('date'), headOf('text')],
+    ...[hasSecondDate && names === usualNames ? postedName : headOf('date'), headOf('text')],
     ...(hasSecondDate ? [secondDate] : []),
     ...(hasStatus ? ['Status'] : []),
     ...amountHeads,
+    ...(isBalanceFirst ? balanceHead : []),
     ...extras.flatMap(({ isFirst, name }) => (isFirst ? [] : [name])),
-    ...(balance ? [headOf('balance')] : []),
+    ...seconds.map(({ name }) => name),
+    ...(isBalanceFirst ? [] : balanceHead),
   ];
-  const quote = (cell: string) => (cell.includes(delimiter) || chance(0.02) ? `"${cell}"` : cell);
+  const quote = (cell: string) =>
+    (cell.includes(delimiter) && !has(/^\D*$/.test(cell) ? 'shifted' : 'bare decimals')) ||
+    chance(0.02)
+      ? `"${cell}"`
+      : has('stray quote') && cell.startsWith('HOLLOW')
+        ? `"${cell}`
+        : cell;
   const join = (cells: string[]) => cells.map(quote).join(delimiter);
   const titles = chance(0.15)
     ? ['Statement of transactions', 'Prepared for the owner', ''].slice(0, int(1, 3))
     : [];
   const inFile = isNewestFirst ? written.toReversed() : written;
+  if (has('mixed order')) {
+    // A stable sort by day of a list that goes the other way.
+    inFile.reverse().sort((a, b) => (+a.event.day - +b.event.day) * (isNewestFirst ? -1 : 1));
+  }
   const lines = [...titles, ...(names ? [join(header)] : [])];
   const rows = inFile.map(({ event, row, isPending, problem }): TrueRow => {
     if (hasNoise && chance(0.05)) lines.push('');
@@ -304,29 +464,32 @@ export function writeFile(random: Random): WrittenFile {
   for (const { event, now } of posted) closing.set(event.account, now);
   const oldest = accounts.map((account) => posted.find(({ event }) => event.account === account));
   const others = written.filter((row) => !oldest.includes(row) && !row.isPending);
-  const isPlain = ['minus', 'brackets', 'marks'].includes(layout);
-  const isSeen = ({ notation }: { notation: string }) =>
-    notation === ''
-      ? others.some(
-          ({ event }) =>
-            event.amount < 0 && !written.some((row) => row.event.amount === -event.amount),
-        )
-      : others.some((other) => other.notation === notation);
+  // The way has to be in the notation, and money both ways has to be seen where words say it.
+  const days = new Set(posted.map(({ event }) => `${event.account} ${+event.day}`));
   const isProvable =
     kind === 'cash' &&
-    balance === 'held' &&
+    hasBalance &&
     names === usualNames &&
-    (isPlain || ['debit first', 'credit first', 'typed'].includes(layout)) &&
+    twisted.size === 0 &&
+    accounts.length === 1 &&
+    !hasSecondDate &&
+    ['debit first', 'credit first', 'typed'].includes(layout) &&
+    days.size > 1 &&
+    others.some(({ event }) => event.amount < 0) &&
+    others.some(({ event }) => event.amount > 0) &&
     written.every(
       ({ problem, isPending, showsBalance }) => !problem && (isPending || showsBalance),
     ) &&
-    written.filter((row) => !others.includes(row)).every(isSeen);
+    written.every((row) => others.some(({ notation }) => notation === row.notation));
   const ending = pick(['\n', '\n', '\r\n']);
   return {
     ...{
       text: lines.join(ending) + (chance(0.8) ? '\n' : ''),
-      kind,
+      kinds: ({ accountKey }: FileAccount) =>
+        accountKey === shownKey(accounts[1] ?? '') ? otherKind : kind,
       layout,
+      twists: twisted,
+      names: names === usualNames ? 'usual' : names ? 'strange' : 'none',
       rows,
       closing,
       isProvable,
@@ -335,66 +498,103 @@ export function writeFile(random: Random): WrittenFile {
   };
 }
 
+/** The mapping that is detected for a file, with one thing changed in each way an owner could. */
+export function changeMapping(
+  random: Random,
+  file: WrittenFile,
+): Record<string, Partial<CsvMapping>> {
+  const { amount, decimal, delimiter, negate, skipRows } = detectCsv(file.text, today).mapping;
+  const width = Math.max(...readTable(file.text, delimiter).map((cells) => cells.length));
+  const [one, other] = [random.int(0, width - 1), random.int(0, width - 1)];
+  const typed = amount?.kind === 'typed' ? amount : null;
+  const pair = amount?.kind === 'debitCredit' ? amount : null;
+  return {
+    turned: { negate: !negate },
+    'no balance': { balance: null },
+    'other balance': { balance: one },
+    'other day': { date: one },
+    'other order': { dateOrder: random.pick(['YMD', 'DMY', 'MDY'] as const) },
+    'other mark': { decimal: decimal === '.' ? ',' : '.' },
+    'one column': { amount: { kind: 'signed', column: one } },
+    'two columns': { amount: { kind: 'debitCredit', debit: one, credit: other } },
+    'a line too many': { skipRows: skipRows + 1 },
+    ...(pair && { swapped: { amount: { ...pair, debit: pair.credit, credit: pair.debit } } }),
+    ...(typed && {
+      swapped: { amount: { ...typed, out: typed.in, in: typed.out } },
+      'no words': { amount: { kind: 'signed', column: typed.column } },
+    }),
+  };
+}
+
 export interface Judgement {
-  questions: ImportQuestion[];
-  /** What was read wrongly without a question about it. There should be none. */
+  /** `<about> <reason>` of each question. */
+  asked: string[];
+  /** Rows with the wrong sign that no question about the sign covers. There may be none. */
+  proven: string[];
+  /** What else was read wrongly without the question about it. There may be none. */
   silent: string[];
   /** What was read wrongly, whether it was asked or not. */
-  wrong: Set<'sign' | 'size' | 'date'>;
+  wrong: Set<'sign' | 'size' | 'date' | 'unread'>;
 }
 
 /** Compares how a file is read with what is true, as detected or with a change to that. */
 export function judge(file: WrittenFile, change: Partial<CsvMapping> = {}): Judgement {
-  const detected = detectCsv(file.text, today, file.kind).mapping;
-  const mapping = { ...detected, ...change };
+  const isOne = file.rows.every(({ account }) => account === '');
+  const kinds = isOne && typeof file.kinds === 'function' ? file.kinds(noAccount) : file.kinds;
+  const mapping = { ...detectCsv(file.text, today, kinds).mapping, ...change };
   const table = readTable(file.text, mapping.delimiter);
-  const { questions } = examine(table, mapping, today, file.kind);
+  const doubts = findDoubts(table, mapping, today, kinds);
   const parsed = parseCsv(table, mapping);
   const byLine = new Map(parsed.rows.map((row) => [row.line, row]));
-  const about = (...subjects: ImportQuestion['about'][]) =>
-    questions.filter((question) => subjects.includes(question.about));
-  const silent: string[] = [];
-  const wrong: Judgement['wrong'] = new Set();
-  const turned: number[] = [];
-  let missing = 0;
+  const covers = (line: number, ...subjects: (typeof doubts)[number]['about'][]) =>
+    covered.get(line)?.some((about) => subjects.includes(about)) ?? false;
+  const covered = new Map<number, (typeof doubts)[number]['about'][]>();
+  for (const { about, lines } of doubts) {
+    for (const line of lines) covered.set(line, [...(covered.get(line) ?? []), about]);
+  }
+  const found: Judgement = {
+    ...{ asked: doubts.map(({ about, reason }) => `${about} ${reason}`), proven: [], silent: [] },
+    wrong: new Set(),
+  };
+  const report = (what: 'size' | 'date' | 'unread', line: number, isAsked: boolean) => {
+    found.wrong.add(what);
+    if (!isAsked) found.silent.push(`line ${line} ${what}`);
+  };
   for (const row of file.rows) {
-    const read = byLine.get(row.line);
-    if (!read) {
-      missing++;
-      continue;
+    const { line } = row;
+    const read = byLine.get(line);
+    const isMoney = row.amount !== null && row.amount !== 0;
+    if (!read || (read.amount === null && row.amount !== null) || (!read.date && row.date)) {
+      // Without a column for the days or the money, nothing of the file is read.
+      const isAsked =
+        covers(line, 'rows', 'words') || doubts.some(({ reason }) => reason === 'missing');
+      if (isMoney || read) report('unread', line, isAsked);
+      if (!read) continue;
     }
-    if (row.amount !== null) {
-      if (read.amount === null) {
-        if (about('amount', 'decimal', 'words').length === 0)
-          silent.push(`line ${row.line} unread`);
-      } else if (Math.abs(read.amount) !== Math.abs(row.amount)) {
-        wrong.add('size');
-        if (about('amount', 'decimal').length === 0) silent.push(`line ${row.line} size`);
-      } else if (read.amount !== row.amount) turned.push(row.line);
-    } else if (read.amount !== null && about('amount').length === 0) {
-      silent.push(`line ${row.line} made up`);
+    if (read.amount !== null && Math.abs(read.amount) !== Math.abs(row.amount ?? Number.NaN)) {
+      report(
+        'size',
+        line,
+        covers(line, 'amount', 'decimal') || (!read.date && covers(line, 'rows')),
+      );
+    } else if (read.amount !== null && read.amount !== row.amount) {
+      found.wrong.add('sign');
+      if (!covers(line, 'sign')) found.proven.push(`line ${line} sign`);
     }
-    if (read.date !== row.date && row.date !== null) {
-      wrong.add('date');
-      if (about('date', 'dateOrder').length === 0) silent.push(`line ${row.line} date`);
+    // A row without an amount is not imported, whatever its day.
+    const isUsed = read.amount !== null && read.date !== null;
+    if (isUsed && read.date !== row.date && row.date !== null) {
+      report('date', line, covers(line, 'date', 'dateOrder', 'rows'));
     }
   }
-  if (missing > parsed.linesLeftOut) silent.push(`${missing} rows lost`);
-
-  if (turned.length > 0) {
-    wrong.add('sign');
-    // The questions have to cover each of these rows, and name them when they are few.
-    const signs = about('sign');
-    const covered = signs.reduce((sum, { rows }) => sum + rows, 0);
-    const named = new Set(signs.flatMap(({ lines }) => lines));
-    const isNamed = covered > named.size || turned.every((line) => named.has(line));
-    if (turned.length > covered || !isNamed) silent.push(`lines ${turned} sign`);
-  }
-  if (questions.length === 0) {
+  if (doubts.length === 0) {
+    const closing = new Map([...file.closing].map(([key, balance]) => [shownKey(key), balance]));
     for (const { accountKey, balance } of parsed.balances) {
-      const isOnly = file.rows.every(({ account }) => account === '');
-      if (balance !== file.closing.get(isOnly ? '' : accountKey)) silent.push(`balance ${balance}`);
+      const isRight = balance === closing.get(isOne ? '' : accountKey);
+      if (!isRight) found.silent.push(`balance ${balance}`);
     }
   }
-  return { questions, silent, wrong };
+  return found;
 }
+
+const noAccount: FileAccount = { accountKey: '', currency: null };

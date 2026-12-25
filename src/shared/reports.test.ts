@@ -3,6 +3,8 @@ import type { LedgerLine } from './ledger.ts';
 import {
   buildReport,
   type Drill,
+  drillQuery,
+  periodsShown,
   type Report,
   type ReportConfig,
   type ReportGroup,
@@ -247,6 +249,15 @@ describe('what counts', () => {
   });
 });
 
+it('rounds the share of a group once, to the tenth of a percent that is shown', () => {
+  const sharesOf = (...amounts: number[]) =>
+    only(build(amounts.map((amount, index) => line(index ? 'home' : 'food', -amount)))).groups.map(
+      ({ share }) => share,
+    );
+  expect(sharesOf(92_447, 7553)).toEqual([9240, 760]);
+  expect(sharesOf(7355, 2645)).toEqual([7360, 2650]);
+});
+
 describe('currencies', () => {
   it('are kept apart, the default one first', () => {
     const { currencies } = build([
@@ -279,9 +290,9 @@ describe('order and shares', () => {
     expect(names(lines.toReversed())).toEqual(['Oak', 'Étoile', 'Fern', 'zebra']);
   });
 
-  it('gives shares in hundredths of a percent of the total', () => {
+  it('gives shares of the total, to the tenth of a percent', () => {
     const lines = [line('food', -1), line('home', -2)];
-    expect(only(build(lines)).groups.map(({ share }) => share)).toEqual([6667, 3333]);
+    expect(only(build(lines)).groups.map(({ share }) => share)).toEqual([6670, 3330]);
   });
 
   it('gives no share of a total that is zero or less', () => {
@@ -334,6 +345,16 @@ describe('periods', () => {
     // Twenty years are still shown whole.
     expect(count('2010-01-01', '2029-12-31')).toBe(240);
     expect(count('2010-01-01', '2030-01-31')).toBe(4);
+  });
+
+  it('can have periods that are given, or none', () => {
+    const range = { from: '2026-01-01', to: '2026-04-30' };
+    const report = buildReport(lines, defaults, records, range, ['2025-12', '2026-01']);
+    expect(report.periods).toEqual(['2025-12', '2026-01']);
+    expect(only(report).periods).toHaveLength(2);
+    const bare = buildReport(lines, defaults, records, range, []);
+    expect(bare.currencies[0]?.total).toEqual(only(build(lines, {}, range)).total);
+    expect(bare.currencies[0]?.groups[0]?.periods).toEqual([]);
   });
 
   it('lists every period between the first line and the last, however many there are', () => {
@@ -392,6 +413,104 @@ describe('days', () => {
 
   it('are not offered by the API, which gives every group a figure for each period', () => {
     expect(reportQuery.safeParse({ bucket: 'day' }).success).toBe(false);
+  });
+});
+
+describe('what is normally left out', () => {
+  const hidden = { countsAs: null, inReports: false } as const;
+  const lines = [
+    line('food', -1000),
+    line('food', -200, hidden),
+    line('food', 50, hidden),
+    line('transfers', -4000, hidden),
+    line('transfers', 4000, hidden),
+    line('pay', 9000, hidden),
+  ];
+  const show = { excluded: 'show' } as const;
+
+  it('stays out, and is not mentioned, unless it is asked for', () => {
+    const { total, groups } = only(build(lines));
+    expect(total).toEqual({ amount: 1000, income: 0, spending: 1000, refunds: 0, count: 1 });
+    expect(outline(groups)).toBe('Food 1000');
+  });
+
+  it('counts like any other line when asked for, and says how many there are', () => {
+    const { total, groups, periods } = only(build(lines, show));
+    expect(outline(groups)).toBe('Transfers 4000, Food 1150');
+    expect(groups.map(({ count, leftOut }) => [count, leftOut])).toEqual([
+      [1, 1],
+      [3, 2],
+    ]);
+    expect(total).toMatchObject({ amount: 5150, count: 4, leftOut: 3 });
+    expect(periods[0]).toMatchObject({ amount: 5150, leftOut: 3 });
+    // A transfer counts by its direction.
+    expect(outline(only(build(lines, { ...show, type: 'income' })).groups)).toBe(
+      'Pay 9000, Transfers 4000',
+    );
+    const apart = only(build(lines, { ...show, refunds: 'separate' }));
+    expect(apart.total).toMatchObject({ amount: 5200, refunds: 50, leftOut: 2, leftOutRefunds: 1 });
+    expect(apart.groups.map(({ leftOut, leftOutRefunds }) => [leftOut, leftOutRefunds])).toEqual([
+      [1, undefined],
+      [1, 1],
+    ]);
+    // A day with nothing but a refund that is normally left out.
+    const refund = only(build([line('food', 533, hidden)], { ...show, refunds: 'separate' }));
+    expect(refund.total).toMatchObject({ amount: 0, refunds: 533, leftOut: 0, leftOutRefunds: 1 });
+    // Taken off its group it is one of the lines of the amount, as it always is of net income.
+    expect(only(build(lines, { ...show, type: 'net', refunds: 'separate' })).total).toMatchObject({
+      leftOut: 5,
+    });
+    expect(only(build(lines.slice(0, 1), show)).total.leftOut).toBe(0);
+  });
+
+  it('is among the lines behind a figure as well', () => {
+    const drill: Drill = { currency: 'CAD', group: { keys: ['food'] } };
+    const found = (config: Partial<ReportConfig>) =>
+      reportLines(lines, { ...defaults, ...config }, records, drill).map(({ amount }) => amount);
+    expect(found({})).toEqual([-1000]);
+    expect(found(show)).toEqual([-1000, -200, 50]);
+  });
+});
+
+describe('a drill-down over several periods', () => {
+  const lines = ['2026-01-31', '2026-02-10', '2026-03-31', '2026-04-01'].map((date, index) =>
+    line('food', -(10 ** index), { date }),
+  );
+  const found = (period: string, bucket: ReportConfig['bucket'] = 'month') =>
+    reportLines(lines, { ...defaults, bucket }, records, { currency: 'CAD', period }).length;
+
+  it('has the lines from the first to the last', () => {
+    expect(found('2026-01..2026-03')).toBe(3);
+    expect(found('2026-02..2026-02')).toBe(1);
+    expect(found('2026-Q1..2026-Q2', 'quarter')).toBe(4);
+  });
+
+  it('is written like one period, and refused backwards or with two kinds', () => {
+    const read = (period: string) => drillQuery.safeParse({ currency: 'CAD', period }).success;
+    expect(['2026-01..2026-03', '2025-Q4..2026-Q1', '2025..2026'].map(read)).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(['2026-03..2026-01', '2026..2026-03', '2026-01..', '..2026-01'].map(read)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it('opens the same dates in the register, within those of the report', () => {
+    const { filter } = registerFilter({
+      filter: {},
+      config: defaults,
+      drill: { currency: 'CAD', period: '2026-01..2026-03' },
+      kinds: ['expense'],
+      categories: [],
+      accounts: [],
+      range: { from: '2026-01-15', to: '2026-04-30' },
+    });
+    expect(filter.dates).toEqual({ kind: 'fixed', from: '2026-01-15', to: '2026-03-31' });
   });
 });
 
@@ -798,4 +917,44 @@ describe('reportQuery', () => {
       expect(reportQuery.safeParse(query).success).toBe(false);
     },
   );
+});
+
+describe('the periods of the records', () => {
+  const on = '2026-05-17';
+  const few = [line('food', -1, { date: '2026-03-05' }), line('food', -1, { date: '2026-04-05' })];
+  const shown = (
+    from: string | null,
+    to: string | null,
+    since: string | null,
+    { given = few, bucket = 'month' as const } = {},
+  ) => {
+    const keys = periodsShown(given, bucket, { from, to }, { on, since });
+    return [keys[0], keys.at(-1), keys.length];
+  };
+
+  it('are those of the dates', () => {
+    expect(shown('2025-01-10', '2026-12-31', '2026-02-01')).toEqual(['2025-01', '2026-12', 24]);
+    expect(shown('2006-06-01', '2026-05-17', null)).toEqual(['2006-06', '2026-05', 240]);
+  });
+
+  it('begin with the records and go on until today when the dates have no limit', () => {
+    expect(shown(null, on, '2025-01-20')).toEqual(['2025-01', '2026-05', 17]);
+    expect(shown(null, null, '2025-01-20')).toEqual(['2025-01', '2026-05', 17]);
+    expect(shown(null, '2025-12-31', '2025-01-20')).toEqual(['2025-01', '2025-12', 12]);
+    expect(shown('2026-02-01', null, '2025-01-20')).toEqual(['2026-02', '2026-05', 4]);
+    // What is left out of reports can be older, and a line can be of a day to come.
+    const given = [
+      line('food', -1, { date: '2024-12-31' }),
+      line('food', -1, { date: '2026-07-01' }),
+    ];
+    expect(shown(null, null, '2025-01-20', { given })).toEqual(['2024-12', '2026-07', 20]);
+    expect(shown(null, null, '1990-01-05')).toEqual(['1990-01', '2026-05', 437]);
+  });
+
+  it('are none without records, and those with records when the dates have too many', () => {
+    expect(shown(null, on, null, { given: [] })).toEqual([undefined, undefined, 0]);
+    expect(shown('0001-01-01', '9999-12-31', '2025-01-20')).toEqual(['2025-01', '2026-05', 17]);
+    expect(shown('1990-01-01', '2026-04-30', '2025-01-20')).toEqual(['2025-01', '2026-04', 16]);
+    expect(shown('1900-01-01', '1950-12-31', '2025-01-20')).toEqual([undefined, undefined, 0]);
+  });
 });
