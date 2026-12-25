@@ -36,6 +36,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   rules.ts             what a rule is, and the engine that runs rules; see "Rules"
   text-pattern.ts      regular expressions that somebody typed, matched in linear time
   exclusions.ts        what a new category does to the exclusions of a line
+  data.ts              the preferences, and what a backup and a restore say; see "Backup and restore"
   recurrence.ts        the dates on which something that repeats falls due; see "Recurring"
   <feature>.ts         request/response schemas and types for one feature
 src/db/
@@ -47,8 +48,8 @@ drizzle/               generated SQL migrations
 src/server/
   app.ts               mounts every feature router (pre-mounted; do not edit per feature)
   features/<feature>/  routes.ts, service.ts, *.test.ts
-  lib/                 ledger queries, transaction writes, merges, anchors, hooks, fail(),
-                       validate(), test helpers
+  lib/                 the live database, ledger queries, transaction writes, merges, anchors,
+                       preferences, hooks, fail(), validate(), test helpers
 src/web/
   routes/              TanStack file routes; thin, import from features
   features/<feature>/  components, queries, tests
@@ -140,7 +141,8 @@ Requests for any other host name are refused, and so are changes sent by another
   422 (business rule). Use the `fail()` helper.
   `fail(404, 'No such account')` ends the request; pass `{ code, details }` when the web app must
   tell the error from others with that status.
-- Handlers read the database from `c.var.db`. There is no global connection.
+- Handlers read the database from `c.var.db`. There is no global connection, and no handler keeps
+  this one after its answer: a restore replaces it. See "Backup and restore".
 - Lists that can grow (transactions) are cursor-paginated: `{ items, nextCursor }`.
 - Money crosses the wire as integer minor units; formatting happens in the web layer with
   `formatMoney()`.
@@ -518,6 +520,10 @@ change their amounts, dates or categories, because the other modules rely on the
 - Accounts, categories, tags and payees for pickers and names come from `useReference()`, one query
   for the whole app; never fetch these lists again. It includes closed and hidden records, so that
   an old transaction can name them: leave those out wherever something new is chosen.
+- What the owner chose under Settings → Preferences is on the server, for every browser. The web app
+  reads it with `useDefaultCurrency()` for the currency of something new and `useAmountsHidden()`; the
+  calendars know the first day of the week themselves. On the server it is `readPreferences(db)`. In an
+  answer with several currencies the default one comes first: sort with `byCurrency`.
 - Forms: `react-hook-form` + zod resolver using the shared schema.
 - Search params are text: `?page=2` gives `'2'`, and nothing is taken for JSON. Keep them as text in
   `validateSearch` too, and convert them in the page: after a conversion there, a `Link` to the same
@@ -590,8 +596,10 @@ invented data in all its states.
   its `currency`.
 - The value of `DateRangePicker` is a rule (`DateRangeSpec`), such as "the last 3 full quarters". Store
   the rule, and call `resolveRange(rule, today())` each time it is used. `describeRange` names it.
-- Amounts are hidden under a `PrivacyProvider`. An amount that `Money` cannot show, for example in a
-  chart, asks `useAmountsHidden()`.
+- Amounts are hidden under a `PrivacyProvider`, and until the preferences are known. An amount that
+  `Money` cannot show, for example in a chart, a label or a field, asks `useAmountsHidden()` and gives
+  `hiddenAmount` instead. Files that are downloaded always have the amounts. `e2e/privacy.spec.ts` opens
+  every page there is a route for, and `privacy.test.ts` finds code that writes an amount without asking.
 - `DataTable` selection is a `RowSelection`: either row ids, or `matching`, which means every row of
   the current query except some. Send the query and the exceptions to the server for the second kind.
   Give `matchingCount` once the total is known: the header box then selects `matching` as soon as all
@@ -893,6 +901,29 @@ uncategorised or not reviewed.
 
 `/spending` keeps its settings in its URL. Without `period` a link moves with today. Pressing a group
 goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in.
+
+## Backup and restore
+
+`docs/data-export.md` describes the files for the owner. The code is in `src/server/features/data/`.
+
+- **The live database.** `LiveDatabase` in `src/server/lib/live-db.ts` holds the open database, and each
+  request borrows it through `use`. Work outside a request borrows it the same way, as the daily timer
+  does. Never keep a `Db` between two pieces of work, nor anything in memory that was read from it, unless
+  a `WeakMap` has the database as its key.
+- **A backup** is a copy that SQLite makes with its online backup, never a copy of the file: what was
+  written last can still be in the `-wal` file. It is a `.tar.gz` with a manifest, so that files can go
+  with it. A new kind of file raises the version of the format, which older versions of the app refuse.
+- **A restore has two steps.** The upload is unpacked and checked in a folder beside the database:
+  whether it is sound, has the tables, indexes and triggers that this app's own migrations make, and is
+  not from a newer version. An older one is brought up to date there. The second step waits up to ten
+  seconds for other work to end, keeps the current file under `<database>.replaced/` and renames the
+  checked one into its place. A server that is cut off at any moment starts with either the old records or the new ones.
+- **No name from an upload is ever used as a path**, and an id in a request is only looked up in a list.
+- **Open pages.** Every answer has the header `Open-Fin-Data`, which changes with a restore. A page that
+  sees another value forgets everything it loaded and starts again. A change sent by a page that has not
+  seen it yet is refused with a 409 and the code `data_replaced`.
+- **A new table** needs nothing for the backup. The JSON export has every table by itself; leave out what is secret in
+  `export.ts`, and add the table to the list in `docs/data-export.md`.
 
 ## Testing and gates
 

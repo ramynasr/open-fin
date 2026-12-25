@@ -1,13 +1,12 @@
 # The full export and the backup
 
-Settings → Data offers three files. Use the backup to keep your records safe, and the exports to read
-them or take them elsewhere.
+Settings → Data offers two files. Use the backup to keep your records safe, and the export to read them or
+take them elsewhere.
 
 | File | Holds | Can be restored |
 |---|---|---|
 | `open-fin-backup-<date>.tar.gz` | Everything | Yes |
 | `open-fin-export-<date>.json` | Every record as text, without the keys to your bank connections | No |
-| `transactions-<date>.csv` | Transactions as a table for a spreadsheet | Through an import |
 
 Hiding amounts (Settings → Preferences) changes what is on the screen. The files always have the amounts.
 
