@@ -169,7 +169,10 @@ function findRivals({ body, mapping, columns }: File) {
     const isSame = isNamed ? isAmount : readsAsNumber;
     const isOther = isDate || isCode || (texts.has(index) && !hasNumbers);
     const holdsMoney = isOther ? isMoneyText : isSame;
-    return body.some((cells) => holdsMoney(cells[index] ?? '')) ? [{ index, holdsMoney }] : [];
+    if (!body.some((cells) => holdsMoney(cells[index] ?? ''))) return [];
+    // In a column of numbers, anything else stands for one that is not known yet.
+    const isUnclear = (text: string) => hasNumbers && isFilled(text) && !readsAsNumber(text);
+    return [{ index, holdsMoney: (text: string) => holdsMoney(text) || isUnclear(text) }];
   });
 }
 type Rivals = ReturnType<typeof findRivals>;
@@ -178,6 +181,17 @@ const isRival = (rivals: Rivals, cells: string[]) =>
   rivals.some(({ index, holdsMoney }) => holdsMoney(cells[index] ?? ''));
 
 const isFilled = (text: string) => textOf([text], 0) !== null;
+
+/** Half of a number in brackets, whose cents went into the next cell. */
+const isTorn = (text: string) =>
+  /^[\s($\d.,)-]*\d[\s\d.,)-]*$/.test(text) && text.includes('(') !== text.includes(')');
+
+/** Whether a quote in the wrong place made one cell of a text and the number after it. */
+const isJoined = (text: string, delimiter: string) =>
+  text
+    .split(delimiter)
+    .slice(1)
+    .some((part) => /^\s*"\W*\d/.test(part) || isMoneyText(part.replaceAll('"', '')));
 
 const totalWords =
   /^(?:(?:sub ?|grand )?totals?(?: (?:debits?|credits?|withdrawals|deposits|amount|general))?|(?:(?:opening|closing|starting|ending|previous|current|new|final) )?balance|solde(?: (?:initial|final|precedent|d ouverture|de cloture))?)$/;
@@ -192,6 +206,9 @@ function examineRows({ table, mapping, reading, columns }: File, rivals: Rivals)
   const holdsMoney = (cells: string[]) =>
     own.some((column) => isFilled(cells[column] ?? '')) ||
     isRival(rivals, cells) ||
+    cells.some(isTorn) ||
+    // With another column for the days, the one that was chosen can hold it.
+    isMoneyText(cells[date] ?? '') ||
     // The number of a cheque can be what it was for, when nothing else is.
     columns.some(({ index, isCode }) => isCode && isAmount(cells[index] ?? '')) ||
     // A quote in the wrong place makes one cell of an amount and the text before it.
@@ -251,14 +268,9 @@ function examineAmounts({ table, mapping, reading, columns }: File, rivals: Riva
       const [row, trace] = [rows[place], reading.traces[place]];
       if (!row || !trace || row.amount === null || followed.has(place)) return [];
       const cells = table[row.line - 1] ?? [];
-      // A quote in the wrong place moves all that follows to the left.
-      const isJoined = cells.some((text) =>
-        text
-          .split(mapping.delimiter)
-          .slice(1)
-          .some((part) => isMoneyText(part.replaceAll('"', ''))),
-      );
-      const isMoved = isJoined || trace.shape !== null;
+      const isMoved =
+        trace.shape !== null ||
+        cells.some((text) => isTorn(text) || isJoined(text, mapping.delimiter));
       const isRivalled = isRival(rivals, cells);
       const isSeen = trace.shape === null && seen.has(trace.column);
       if (isSeen && (row.amount !== 0 || !(isMoved || isRivalled))) return [];

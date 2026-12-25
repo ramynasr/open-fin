@@ -188,9 +188,9 @@ export const looksLikeRow = (cells: Cells) => {
 /** The same, also with a day that does not exist or is still to come, and a number that is torn. */
 const couldBeRow = (cells: Cells) => {
   const isDay = (text: string) =>
-    /^(?:\d{8}|\d{1,4}([-/. ])[^\s\d]*\d*\1\d{1,4})$/.test(text.trim()) ||
-    pendingWords.test(foldText(text));
-  return cells.some(isDay) && cells.some((text) => /\d/.test(text) && !isDay(text));
+    /^(?:\d{8}|\d{1,4}([-/. ])[^\s\d]*\d*\1\d{1,4})$/.test(text.trim());
+  const day = cells.findIndex((text) => isDay(text) || pendingWords.test(foldText(text)));
+  return day >= 0 && cells.some((text, i) => i !== day && /\d/.test(text) && !isDay(text));
 };
 
 /**

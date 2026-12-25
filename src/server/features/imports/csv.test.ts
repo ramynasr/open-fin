@@ -419,6 +419,67 @@ describe('every line with money is read or named', () => {
     ]);
   });
 
+  it('when a decimal comma tears a number in brackets', () => {
+    const rows = ['02/01/2026,OTTER 12,(12,00),,x', '03/01/2026,PUFFIN,(642,91),"3.170,32",x'];
+    const text = file('Date,Name,Size,Then,Way', ...rows);
+    const read = simpleMapping({
+      ...{ skipRows: 1, hasHeader: false, dateOrder: 'DMY', decimal: ',' },
+      amount: { kind: 'signed', column: 4 },
+    });
+    const { questions } = examine(readTable(text, ','), read, today, 'cash');
+    expect(questions).toContainEqual({ about: 'rows', reason: 'unread', lines: [2], rows: 1 });
+    expect(questions).toContainEqual({
+      ...{ about: 'amount', reason: 'contradicted', lines: [3], rows: 1 },
+    });
+  });
+
+  it('when a quote joins a name with a number that has a decimal comma', () => {
+    const { mapping, questions } = detect(',"15/12/2024","HOLLOW OAK,"277,60 CR","695,40"\n');
+    expect(mapping.amount).toEqual({ kind: 'signed', column: 3 });
+    expect(questions).toContainEqual(
+      expect.objectContaining({ about: 'amount', reason: 'contradicted', lines: [1] }),
+    );
+    // Not for a name that only has quotes in it.
+    const named = file('Date,Name,Amount', '2026-01-02,"5 ""PIPE"", INC",-5.00');
+    expect(detect(named).questions.map(({ about }) => about)).toEqual(['sign']);
+  });
+
+  it('when it was taken for a title, whatever else is in the cell', () => {
+    const rows = [
+      '2024-02-10,"OAK,Pending,20.00,"0.00",,',
+      '2024-02-08,ELM,Posted,1.00,0.00,1.00,',
+    ];
+    expect(detect(file(...rows)).mapping.skipRows).toBe(1);
+    expect(unread(file(...rows))).toMatchObject({ lines: [1] });
+  });
+
+  it('when its amount is a word, or stands where the day is looked for', () => {
+    const rows = ['2026-01-02,A,,12.00', '2026-01-03,B,1.50,13.00', '2026-01-04,C,1.50,tbd'];
+    const table = readTable(file('Date,Name,Fee,Came', ...rows), ',');
+    const ask = (changes: object) => {
+      const mapping = simpleMapping({ amount: { kind: 'signed', column: 3 }, ...changes });
+      return examine(table, mapping, today, 'cash').questions;
+    };
+    const fee = ask({ amount: { kind: 'signed', column: 2 } });
+    expect(fee).toContainEqual({ about: 'rows', reason: 'unread', lines: [2], rows: 1 });
+    expect(fee).toContainEqual({ about: 'amount', reason: 'several', lines: [3, 4], rows: 2 });
+    const late = file('Date,Name,Fee,Came', ...rows)
+      .replace('12.00', 'x')
+      .replace('tbd', '9.00');
+    const { questions } = examine(
+      readTable(late, ','),
+      {
+        ...simpleMapping({ amount: { kind: 'signed', column: 2 } }),
+      },
+      today,
+      'cash',
+    );
+    expect(questions).toContainEqual({ about: 'rows', reason: 'unread', lines: [2], rows: 1 });
+    expect(ask({ date: 3, amount: { kind: 'signed', column: 2 } })).toContainEqual(
+      expect.objectContaining({ about: 'rows', lines: [2, 3, 4] }),
+    );
+  });
+
   it('when another column holds it', () => {
     // Cheques as numbers, a type that is not given, and a word for an amount.
     const cheques = ['2026-01-02,A,20,,80', '2026-01-03,B,,30,110', '2026-01-04,C,,5,115'];
