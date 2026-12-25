@@ -17,10 +17,24 @@ it.each([
   ['Mossy Pine Hydro', 'Mossy Pine Hydro'],
   ['E-TRANSFER R PUFFIN C1A2B3C4D5', 'E-Transfer R Puffin'],
   ['4111', '4111'],
+  ['TINY KETTLE 12 # 34-A5 *', 'Tiny Kettle 12 # 34-A5 *'],
+  ['TINY KETTLE - #12 * 34-A5', 'Tiny Kettle'],
+  ['KETTLE#118', 'Kettle'],
+  ['CAFÉ-7', 'Café'],
+  ['7-CORNERS', '7-Corners'],
   ['  ', null],
   [null, null],
 ])('cleans %j to %j', (text, expected) => {
   expect(cleanPayee(text)).toBe(expected);
+});
+
+it('cleans a crafted name quickly', () => {
+  // Marks and then digits, with an end that does not fit: a pattern would try every split.
+  const crafted = `A${'#'.repeat(70)}${'1'.repeat(120)}!`;
+  expect(cleanPayee(crafted)).toBe(crafted);
+  const start = performance.now();
+  for (let i = 0; i < 10_000; i++) cleanPayee(crafted);
+  expect(performance.now() - start).toBeLessThan(2000);
 });
 
 it('finds a payee by its name and by its other spellings', () => {

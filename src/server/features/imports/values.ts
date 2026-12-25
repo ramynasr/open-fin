@@ -36,7 +36,9 @@ export function parseDate(input: string, order: DateOrder): string | null {
 
   const [, first, second, third] = /^(\d{1,4})[-/. ](\d{1,2})[-/. ](\d{1,4})$/.exec(text) ?? [];
   if (first && second && third) {
-    if (order === 'YMD') return first.length === 4 ? toIso(+first, +second, +third) : null;
+    if (order === 'YMD') {
+      return first.length % 2 === 0 && third.length <= 2 ? toIso(+first, +second, +third) : null;
+    }
     if (first.length > 2 || third.length % 2 === 1) return null;
     return order === 'DMY' ? toIso(+third, +second, +first) : toIso(+third, +first, +second);
   }

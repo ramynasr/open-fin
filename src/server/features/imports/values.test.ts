@@ -10,6 +10,8 @@ it.each([
   ['3/5/2026', 'DMY', '2026-05-03'],
   ['05.03.26', 'DMY', '2026-03-05'],
   ['05/03/98', 'DMY', '1998-03-05'],
+  ['26-01-14', 'YMD', '2026-01-14'],
+  ['2026-01-2014', 'YMD', null],
   ['24 Dec 2026', 'YMD', '2026-12-24'],
   ['Dec 24, 2026', 'DMY', '2026-12-24'],
   ['24-DEC-26 18:05', 'MDY', '2026-12-24'],
@@ -78,6 +80,11 @@ it('says so when both orders are possible, and guesses the likelier one', () => 
   expect(detectDateOrder(daily, on)).toEqual({ order: 'DMY', sure: false });
   expect(detectDateOrder(['04/03/2026', '04/04/2026', '04/06/2026'], on)).toEqual({
     order: 'MDY',
+    sure: false,
+  });
+  // With two digits, the year could come first too.
+  expect(detectDateOrder(['26-01-14', '26-01-15', '26-01-17'], on)).toEqual({
+    order: 'YMD',
     sure: false,
   });
   // The other order would lie in the future.

@@ -11,7 +11,7 @@ export function cleanPayee(text: string | null): string | null {
   let name = plain.replace(/^[A-Z]{2,4} ?\* ?/, '');
   // Store numbers and references, one after another.
   for (let shorter = name; ; name = shorter) {
-    shorter = name.replace(/[ #*-]+[\w#*-]*\d[\w#*-]*$/, '').trimEnd();
+    shorter = withoutReference(name).trimEnd();
     if (shorter === name || !/\p{L}/u.test(shorter)) break;
   }
   if (/\p{Ll}/u.test(name)) return name;
@@ -22,6 +22,24 @@ export function cleanPayee(text: string | null): string | null {
       (start) => start.charAt(0).toUpperCase() + start.slice(1),
     ) || null
   );
+}
+
+/**
+ * Takes off the last word if it holds a digit, from the first mark before one: "#118", "- 0042" or
+ * the "-7" of "CAFE-7". Reads each character a few times at most, as the text comes from a file.
+ */
+function withoutReference(name: string): string {
+  const isMark = (index: number) => ' #*-'.includes(name.charAt(index) || 'x');
+  let start = name.length;
+  let lastDigit = -1;
+  while (start > 0 && /[\w#*-]/.test(name.charAt(start - 1))) {
+    start--;
+    if (lastDigit < 0 && /\d/.test(name.charAt(start))) lastDigit = start;
+  }
+  if (lastDigit < 0) return name;
+  while (start > 0 && isMark(start - 1)) start--;
+  while (start < lastDigit && !isMark(start)) start++;
+  return start < lastDigit ? name.slice(0, start) : name;
 }
 
 /** Finds the payee of a name, or of the bank's text, by its own name first and then by the others. */
