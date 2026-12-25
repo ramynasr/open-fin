@@ -26,6 +26,7 @@ const everything: Required<Filter> = {
   payeeIds: [a, b],
   noPayee: true,
   exclude: ['accounts', 'tags'],
+  except: { categoryIds: [b], ownCategoryIds: [a], uncategorised: true, payeeIds: [b] },
   dates: { kind: 'last-full', count: 3, unit: 'quarter' },
   minAmount: 1000,
   maxAmount: 250_050,
@@ -67,6 +68,14 @@ describe('a filter in the URL', () => {
     [`category=${b}.own_${a}.none`, { categoryIds: [b], ownCategoryIds: [a], uncategorised: true }],
     [`category=not.own_${a}`, { ownCategoryIds: [a], exclude: ['categories'] }],
     [`payee=not.${a}.none`, { payeeIds: [a], noPayee: true, exclude: ['payees'] }],
+    [
+      `category=${a}.${b}.not.own_${a}.none`,
+      { categoryIds: [a, b], except: { ownCategoryIds: [a], uncategorised: true } },
+    ],
+    [
+      `account=${a}.not.${b}&payee=${b}.not.none`,
+      { accountIds: [a], payeeIds: [b], except: { accountIds: [b], noPayee: true } },
+    ],
     ['reviewed=yes&flagged=no', { reviewed: true, flagged: false }],
     ['kind=income', { kinds: ['income'] }],
     ['counts=income', { countsAs: 'income' }],
@@ -81,12 +90,19 @@ describe('a filter in the URL', () => {
     expect(filterToParams(mixed)).toEqual({ q: 'tea', category: `${a}.${b}` });
     // Leaving out nothing is no filter.
     expect(tidyFilter({ exclude: ['payees'], payeeIds: [], untagged: false })).toEqual({});
+    // Three ways to leave out the same two.
+    const left = { payeeIds: [a, b], exclude: ['payees' as const] };
+    expect(tidyFilter({ except: { payeeIds: [b, a] } })).toEqual(left);
+    expect(tidyFilter({ ...left, payeeIds: [b], except: { payeeIds: [a] } })).toEqual(left);
   });
 
   it.each([
     'account=everyday',
     `account=own_${a}`,
     'category=own_',
+    'category=not',
+    `category=${a}.not`,
+    `category=not.${a}.not.${b}`,
     `category=none.${a}`,
     'date=2026-02-30..',
     'date=2026-02-01..2026-01-01',
@@ -120,6 +136,7 @@ describe('filterSchema', () => {
     expect(filterSchema.parse(everything)).toEqual(everything);
     // A misspelt filter that was ignored would match every record.
     expect(filterSchema.safeParse({ accountId: [a] }).success).toBe(false);
+    expect(filterSchema.safeParse({ except: { accountId: [a] } }).success).toBe(false);
     expect(filterSchema.safeParse({ minAmount: 2, maxAmount: 1 }).success).toBe(false);
   });
 });

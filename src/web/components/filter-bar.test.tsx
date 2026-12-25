@@ -124,6 +124,16 @@ describe('FilterBar', () => {
     expect(onChange).toHaveBeenCalledWith({ categoryIds: [testId(14)] });
   });
 
+  it('shows what is left out of a choice, and takes it off', async () => {
+    const except = { categoryIds: [testId(11)] };
+    const onChange = setUp({ categoryIds: [testId(10)], except: { ...except, noPayee: true } });
+    press(/^Filters/);
+    await panel();
+    press('Take off: But not No payee');
+    press('Apply');
+    expect(onChange).toHaveBeenCalledWith({ categoryIds: [testId(10)], except });
+  });
+
   it('picks categories with those under them, or none at all, and can turn that around', async () => {
     const onChange = setUp({ categoryIds: [testId(10)] });
     press(/^Filters/);

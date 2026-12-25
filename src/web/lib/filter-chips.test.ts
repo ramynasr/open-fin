@@ -17,6 +17,14 @@ describe('filter chips', () => {
       { tagIds: [testId(31)], untagged: true, exclude: ['tags'] },
     ],
     ['Payee: Unknown', { payeeIds: [testId(99)] }],
+    ['Payee: all except No payee', { except: { noPayee: true } }],
+    [
+      'Category: Food, but not Groceries or Food itself',
+      {
+        categoryIds: [testId(10)],
+        except: { categoryIds: [testId(11)], ownCategoryIds: [testId(10)] },
+      },
+    ],
     ['Payee: all except No payee', { noPayee: true, exclude: ['payees'] }],
     ['Date: Last quarter', { dates: { kind: 'last-full', count: 1, unit: 'quarter' } }],
     ['Amount: 10.00 to 1,250.00', { minAmount: 1000, maxAmount: 125_000 }],
@@ -67,6 +75,7 @@ describe('filter chips', () => {
       uncategorised: true,
       tagIds: [testId(30)],
       exclude: ['categories', 'tags'],
+      except: { categoryIds: [testId(11)] },
     };
     expect(withoutFilter(filter, 'category')).toEqual({ tagIds: [testId(30)], exclude: ['tags'] });
   });

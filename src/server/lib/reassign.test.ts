@@ -172,6 +172,19 @@ describe('a category', () => {
     ]);
   });
 
+  it('is followed in what a filter leaves out', () => {
+    const filter = { text: 'x', except: { categoryIds: [old] } };
+    db.insert(savedFilters).values({ name: 'F', filter }).run();
+    const saved = () => db.select().from(savedFilters).get()?.filter;
+    reassignCategory(db, old, next);
+    expect(saved()).toEqual({ text: 'x', except: { categoryIds: [next] } });
+    reassignCategory(db, next, null);
+    expect(saved(), 'and then leaves out nothing').toEqual({
+      text: 'x',
+      except: { categoryIds: [next] },
+    });
+  });
+
   it('leaves nothing behind that would stop a rule from choosing another', () => {
     const values = { accountId, amount: -1, categoryId: old, notes: 'Mine' };
     const { id } = addTransaction(db, values, 'manual');

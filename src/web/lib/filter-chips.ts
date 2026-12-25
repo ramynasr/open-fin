@@ -1,4 +1,11 @@
-import type { Filter } from '@/shared/filters';
+import {
+  type Filter,
+  hasRecords,
+  noRecords,
+  type Picked,
+  pickedIn,
+  withPicked,
+} from '@/shared/filters';
 import { formatMoney } from '@/shared/money';
 import { nameKey } from '@/shared/names';
 import type { CategoryRef, Reference } from '@/shared/reference';
@@ -8,7 +15,7 @@ import { kindLabels } from './kind-labels';
 
 /**
  * The type of filter each field belongs to, in the order they are shown. A field that is missing
- * here is a type error. `exclude` belongs to several, see `excludeNames`.
+ * here is a type error. `exclude` and `except` belong to several, see `excludeNames`.
  */
 const typeOf = {
   text: 'text',
@@ -30,7 +37,7 @@ const typeOf = {
   flagged: 'flagged',
   countsAs: 'counted',
   inReports: 'reports',
-} as const satisfies Record<Exclude<keyof Filter, 'exclude'>, string>;
+} as const satisfies Record<Exclude<keyof Filter, 'exclude' | 'except'>, string>;
 
 type Field = keyof typeof typeOf;
 export type FilterType = (typeof typeOf)[Field];
@@ -48,6 +55,9 @@ export const excludeNames = {
   payee: 'payees',
 } as const;
 
+type RecordType = keyof typeof excludeNames;
+const isRecordType = (type: FilterType): type is RecordType => type in excludeNames;
+
 /** Turns one list of ids around, or back: everything but these. */
 export function setExcluded(
   { exclude = [], ...filter }: Filter,
@@ -61,10 +71,9 @@ export function setExcluded(
 
 /** The filter without one of its parts. */
 export function withoutFilter(filter: Filter, type: FilterType): Filter {
-  const rest =
-    type in excludeNames
-      ? setExcluded(filter, excludeNames[type as keyof typeof excludeNames], false)
-      : { ...filter };
+  const rest = isRecordType(type)
+    ? withPicked(filter, excludeNames[type], { wanted: noRecords, left: noRecords })
+    : { ...filter };
   for (const field of Object.keys(typeOf) as Field[]) {
     if (typeOf[field] === type) delete rest[field];
   }
@@ -90,31 +99,58 @@ function categoryName(id: string, categories: CategoryRef[]): string | undefined
   return [...categoriesAbove(category, byId), category].map(({ name }) => name).join(' › ');
 }
 
-/** Names the categories a filter has without what is under them, which no picker shows. */
-export const ownCategories = ({ ownCategoryIds = [] }: Filter, reference?: Reference): string[] =>
-  ownCategoryIds.map(
-    (id) => `${categoryName(id, reference?.categories ?? []) ?? 'Unknown'} itself`,
-  );
+const noneLabels = { account: '', category: 'Uncategorised', tag: 'Untagged', payee: 'No payee' };
 
-/** Each active part of a filter in words. Records that are gone, or not loaded yet, are unknown. */
+/** Records that are gone, or not loaded yet, are unknown. */
+function namesOf(
+  type: RecordType,
+  { ids, own, none }: Picked,
+  reference: Reference | undefined,
+): string[] {
+  const nameOf = (id: string) =>
+    (type === 'category'
+      ? categoryName(id, reference?.categories ?? [])
+      : reference?.[excludeNames[type]].find((record) => record.id === id)?.name) ?? 'Unknown';
+  return [
+    ...ids.map(nameOf),
+    ...own.map((id) => `${nameOf(id)} itself`),
+    ...(none ? [noneLabels[type]] : []),
+  ];
+}
+
+/** The records in a filter that a picker does not show, each with the filter without them. */
+export function unpickedParts(
+  filter: Filter,
+  type: FilterType,
+  reference: Reference | undefined,
+): { label: string; without: Filter }[] {
+  if (!isRecordType(type)) return [];
+  const list = excludeNames[type];
+  const { except = {}, ...rest } = filter;
+  const { wanted: left } = pickedIn(except, list);
+  const kept = withPicked(except, list, { wanted: noRecords, left: noRecords });
+  const own = type === 'category' ? (filter.ownCategoryIds ?? []) : [];
+  const say = (start: string, records: Picked, without: Filter) =>
+    hasRecords(records)
+      ? [{ label: `${start} ${namesOf(type, records, reference).join(', ')}`, without }]
+      : [];
+  return [
+    ...say('Also', { ...noRecords, own }, { ...filter, ownCategoryIds: undefined }),
+    ...say('But not', left, Object.keys(kept).length > 0 ? { ...rest, except: kept } : rest),
+  ];
+}
+
+/** Each active part of a filter in words. */
 export function filterChips(
   filter: Filter,
   reference: Reference | undefined,
 ): { type: FilterType; label: string }[] {
-  const picked = (
-    type: keyof typeof excludeNames,
-    ids: string[] = [],
-    noneLabel?: string | false,
-  ) => {
-    const nameOf = (id: string) =>
-      type === 'category'
-        ? categoryName(id, reference?.categories ?? [])
-        : reference?.[excludeNames[type]].find((record) => record.id === id)?.name;
-    const names = ids.map((id) => nameOf(id) ?? 'Unknown');
-    if (type === 'category') names.push(...ownCategories(filter, reference));
-    if (noneLabel) names.push(noneLabel);
-    const isExcluded = filter.exclude?.includes(excludeNames[type]);
-    return names.length > 0 && `${isExcluded ? 'all except ' : ''}${listOf(names)}`;
+  const picked = (type: RecordType) => {
+    const { wanted, left } = pickedIn(filter, excludeNames[type]);
+    const [names, others] = [wanted, left].map((records) =>
+      listOf(namesOf(type, records, reference)),
+    );
+    return names ? names + (others ? `, but not ${others}` : '') : others && `all except ${others}`;
   };
   const {
     text,
@@ -132,13 +168,10 @@ export function filterChips(
 
   const texts: Record<FilterType, string | false | undefined> = {
     text: text?.trim() && `Text: “${text.trim()}”`,
-    account: prefixed('Account', picked('account', filter.accountIds)),
-    category: prefixed(
-      'Category',
-      picked('category', filter.categoryIds, filter.uncategorised && 'Uncategorised'),
-    ),
-    tag: prefixed('Tag', picked('tag', filter.tagIds, filter.untagged && 'Untagged')),
-    payee: prefixed('Payee', picked('payee', filter.payeeIds, filter.noPayee && 'No payee')),
+    account: prefixed('Account', picked('account')),
+    category: prefixed('Category', picked('category')),
+    tag: prefixed('Tag', picked('tag')),
+    payee: prefixed('Payee', picked('payee')),
     date: dates && `Date: ${describeRange(dates)}`,
     amount: prefixed(
       'Amount',
@@ -162,4 +195,4 @@ export function filterChips(
   });
 }
 
-const prefixed = (name: string, text: string | false) => text && `${name}: ${text}`;
+const prefixed = (name: string, text: string | false | undefined) => text && `${name}: ${text}`;

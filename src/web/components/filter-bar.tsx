@@ -13,8 +13,8 @@ import {
   type FilterType,
   filterChips,
   filterTypes,
-  ownCategories,
   setExcluded,
+  unpickedParts,
   withoutFilter,
 } from '@/web/lib/filter-chips';
 import { kindLabels } from '@/web/lib/kind-labels';
@@ -405,12 +405,9 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
           return (
             <FilterField key={type} label={label}>
               {control}
-              {type === 'category' && !!draft.ownCategoryIds?.length && (
-                <Extra
-                  text={`Also ${ownCategories(draft, data).join(', ')}`}
-                  onRemove={() => set({ ownCategoryIds: undefined })}
-                />
-              )}
+              {unpickedParts(draft, type, data).map(({ label, without }) => (
+                <Extra key={label} text={label} onRemove={() => onChange(without)} />
+              ))}
               {name && isActive.has(type) && (
                 <CheckField
                   label="All except these"

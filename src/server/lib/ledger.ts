@@ -22,7 +22,12 @@ import {
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
-import { countsIn, type LedgerFilter, type LedgerLine } from '../../shared/ledger.ts';
+import {
+  countsIn,
+  type LedgerFilter,
+  type LedgerLine,
+  type RecordFilter,
+} from '../../shared/ledger.ts';
 import type { CategoryKind } from '../../shared/lists.ts';
 import { foldText } from '../../shared/names.ts';
 import { type CategoryTree, readCategoryTree } from './category-tree.ts';
@@ -156,14 +161,32 @@ export const matchedTransactions = (db: Db, filter: LedgerFilter) =>
 function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)[] {
   const { scope, from, to, minAmount, maxAmount, text, transactionIds } = filter;
   const size = sql`abs(${transactions.amount})`;
-  const pick = (
-    name: NonNullable<LedgerFilter['exclude']>[number],
-    ...matches: (SQL | false | undefined)[]
-  ) => {
-    const match = or(...matches.filter((item) => item !== false));
-    if (!match || !filter.exclude?.includes(name)) return match;
-    // A comparison with a missing value is null, which NOT would leave null.
-    return sql`not coalesce(${match}, 0)`;
+  const isIn = (name: RecordList, records: RecordFilter): SQL | undefined => {
+    const matches: Record<RecordList, (SQL | false | undefined)[]> = {
+      accounts: [anyOf(accounts.id, records.accountIds)],
+      categories: [
+        anyOf(transactions.categoryId, withDescendants(tree, records.categoryIds)),
+        anyOf(transactions.categoryId, records.ownCategoryIds),
+        records.uncategorised && isNull(transactions.categoryId),
+      ],
+      tags: [
+        records.tagIds?.length
+          ? sql`exists (select 1 ${ownTags} and ${inIds(transactionTags.tagId, records.tagIds)})`
+          : undefined,
+        records.untagged && sql`not exists (select 1 ${ownTags})`,
+      ],
+      payees: [anyOf(payeeId, records.payeeIds), records.noPayee && isNull(payeeId)],
+    };
+    return or(...matches[name].filter((item) => item !== false));
+  };
+  // A comparison with a missing value is null, which NOT would leave null.
+  const not = (match: SQL | undefined) => match && sql`not coalesce(${match}, 0)`;
+  const pick = (name: RecordList) => {
+    const match = isIn(name, filter);
+    return and(
+      filter.exclude?.includes(name) ? not(match) : match,
+      filter.except && not(isIn(name, filter.except)),
+    );
   };
 
   return [
@@ -176,21 +199,10 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
           ),
         )
       : undefined,
-    pick('accounts', anyOf(accounts.id, filter.accountIds)),
-    pick(
-      'categories',
-      anyOf(transactions.categoryId, withDescendants(tree, filter.categoryIds)),
-      anyOf(transactions.categoryId, filter.ownCategoryIds),
-      filter.uncategorised && isNull(transactions.categoryId),
-    ),
-    pick(
-      'tags',
-      filter.tagIds?.length
-        ? sql`exists (select 1 ${ownTags} and ${inIds(transactionTags.tagId, filter.tagIds)})`
-        : undefined,
-      filter.untagged && sql`not exists (select 1 ${ownTags})`,
-    ),
-    pick('payees', anyOf(payeeId, filter.payeeIds), filter.noPayee && isNull(payeeId)),
+    pick('accounts'),
+    pick('categories'),
+    pick('tags'),
+    pick('payees'),
     from ? gte(date, from) : undefined,
     to ? lte(date, to) : undefined,
     minAmount === undefined ? undefined : gte(size, minAmount),
@@ -205,6 +217,8 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
     filter.toReview ? or(eq(reviewed, 0), isNull(transactions.categoryId)) : undefined,
   ];
 }
+
+type RecordList = NonNullable<LedgerFilter['exclude']>[number];
 
 /** Without a category, the sign says which kind a line is. */
 function isOfKind(kind: CategoryKind, tree: CategoryTree): SQL | undefined {

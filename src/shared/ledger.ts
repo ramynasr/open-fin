@@ -53,14 +53,8 @@ export function countsIn(
   return line.amount < 0 ? 'expense' : 'income';
 }
 
-/** Filters combine with AND; the values inside one combine with OR. An empty list is no filter. */
-export interface LedgerFilter {
-  /** `reports` and `plan` leave out what the owner excluded from them. */
-  scope: 'reports' | 'plan' | 'all';
-  /** Exactly these transactions, with all their parts. Unlike elsewhere, an empty list is none. */
-  transactionIds?: string[];
-  /** Found in the payee, the notes or the bank's text, whatever the case. */
-  text?: string;
+/** The records a filter names. An empty list is no filter. */
+export interface RecordFilter {
   accountIds?: string[];
   /** Each category includes everything under it. */
   categoryIds?: string[];
@@ -74,8 +68,20 @@ export interface LedgerFilter {
   payeeIds?: string[];
   /** Adds lines without a payee to the ones `payeeIds` finds. */
   noPayee?: boolean;
+}
+
+/** Filters combine with AND; the values inside one combine with OR. An empty list is no filter. */
+export interface LedgerFilter extends RecordFilter {
+  /** `reports` and `plan` leave out what the owner excluded from them. */
+  scope: 'reports' | 'plan' | 'all';
+  /** Exactly these transactions, with all their parts. Unlike elsewhere, an empty list is none. */
+  transactionIds?: string[];
+  /** Found in the payee, the notes or the bank's text, whatever the case. */
+  text?: string;
   /** Turns these filters around, to keep everything they do not match. */
   exclude?: ('accounts' | 'categories' | 'tags' | 'payees')[];
+  /** Leaves lines with any of these out of what the others find. */
+  except?: RecordFilter;
   from?: string | null;
   to?: string | null;
   /** Sizes in minor units, whichever way the money went. */
