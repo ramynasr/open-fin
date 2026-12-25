@@ -23,25 +23,38 @@ export interface OwnSide {
   date: string | null;
 }
 
+/** Nothing is asked while something is missing: then nothing could be the other side. */
+const isComplete = ({ accountId, amount, date }: OwnSide, otherId: string | null) =>
+  !!otherId && !!accountId && !!amount && !!date && otherId !== accountId;
+
+const queryOf = ({ lineId, accountId, amount, date }: OwnSide, otherId: string | null) => ({
+  accountId: otherId ?? '',
+  ownAccountId: accountId ?? '',
+  amount: String(amount ?? 0),
+  date: date ?? '',
+  ...(lineId && { lineId }),
+});
+const askCandidates = (own: OwnSide, otherId: string | null, signal?: AbortSignal) =>
+  send(api.transfers.candidates.$get({ query: queryOf(own, otherId) }, { init: { signal } }));
+
 /** What is there already in another account that could be the other side. */
-export const candidatesQuery = (
-  { lineId, accountId, amount, date }: OwnSide,
-  otherId: string | null,
-) => {
-  const query = {
-    accountId: otherId ?? '',
-    ownAccountId: accountId ?? '',
-    amount: String(amount ?? 0),
-    date: date ?? '',
-    ...(lineId && { lineId }),
-  };
-  return featureQuery({
-    queryKey: ['transfers', 'candidates', query],
+export const candidatesQuery = (own: OwnSide, otherId: string | null) =>
+  featureQuery({
+    queryKey: ['transfers', 'candidates', queryOf(own, otherId)],
     dependsOn,
-    enabled: !!otherId && !!accountId && !!amount && !!date && otherId !== accountId,
-    queryFn: ({ signal }) => send(api.transfers.candidates.$get({ query }, { init: { signal } })),
+    enabled: isComplete(own, otherId),
+    queryFn: ({ signal }) => askCandidates(own, otherId, signal),
   });
-};
+
+/**
+ * Asks again, because what the form shows may be of a moment before the last change, and shows the
+ * answer. Not through the query, whose request ends when the form moves on to another question.
+ */
+export async function readCandidates(client: QueryClient, own: OwnSide, otherId: string | null) {
+  if (!isComplete(own, otherId)) return;
+  const found = await askCandidates(own, otherId);
+  client.setQueryData(candidatesQuery(own, otherId).queryKey, found);
+}
 
 const refresh = (client: QueryClient) => invalidate(client, 'transfers', 'transactions');
 
@@ -50,21 +63,27 @@ const offerUndo = (
   client: QueryClient,
   onUndo: (() => void) | undefined,
   undo: () => Promise<unknown>,
-) => ({
-  duration: undoTime,
-  action: {
-    label: 'Undo',
-    async onClick() {
-      onUndo?.();
-      try {
-        await undo();
-      } catch (error) {
-        toast.error((error as Error).message);
-      }
-      await refresh(client);
+) => {
+  // The button can still be pressed while the message goes away.
+  let isDone = false;
+  return {
+    duration: undoTime,
+    action: {
+      label: 'Undo',
+      async onClick() {
+        if (isDone) return;
+        isDone = true;
+        onUndo?.();
+        try {
+          await undo();
+        } catch (error) {
+          toast.error((error as Error).message);
+        }
+        await refresh(client);
+      },
     },
-  },
-});
+  };
+};
 
 interface PairCallbacks {
   /** Names the pair in the message, for where several can be meant. */

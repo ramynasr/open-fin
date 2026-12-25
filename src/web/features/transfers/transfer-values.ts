@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { daysInRange } from '@/shared/dates';
 import type { AccountRef, CategoryRef } from '@/shared/reference';
 import { suggestedWithin, type TransferCandidate, type TransferInput } from '@/shared/transfers';
-import { candidatesQuery, type OwnSide } from './api';
+import { candidatesQuery, type OwnSide, readCandidates } from './api';
 
 /** The other side of a transfer in a form. */
 export interface TransferValues {
@@ -19,57 +19,80 @@ export const noTransfer: TransferValues = { accountId: null, amount: null };
 const gapBetween = (a: string, b: string) =>
   daysInRange(a < b ? { from: a, to: b } : { from: b, to: a }) - 1;
 
-/**
- * The line that will be linked, or null to add one. Until the owner chooses, it is the same amount a
- * few days away at most, so that a payment both banks reported is not entered twice. One that the owner
- * unlinked from this line, or turned down, has to be chosen.
- */
-export function chosenLine(
-  { lineId }: TransferValues,
-  candidates: TransferCandidate[],
-  own: OwnSide,
-): string | null {
-  if (lineId === null) return null;
-  const chosen = candidates.find(({ id }) => id === lineId);
-  if (chosen) return chosen.id;
-  const nearest = candidates.find(({ isRejected }) => !isRejected);
-  const isLikely =
-    nearest &&
-    own.date &&
-    nearest.amount === -(own.amount ?? 0) &&
-    gapBetween(nearest.date, own.date) <= suggestedWithin;
-  return isLikely ? nearest.id : null;
+/** One side of a transfer in a form: the line itself, and what the owner chose for the other side. */
+export interface FormSide {
+  own: OwnSide;
+  value: TransferValues;
 }
 
-/** The line that the form says it will link, as far as the server has answered. */
-export const shownLine = (client: QueryClient, own: OwnSide, value: TransferValues) =>
-  chosenLine(value, client.getQueryData(candidatesQuery(own, value.accountId).queryKey) ?? [], own);
+/**
+ * The line that each side will be linked to, or null where one is added. `candidatesOf` gives what is
+ * in the other account. Until the owner chooses, it is the same amount in the same currency, a few days
+ * away at most, so that a payment both banks reported is not entered twice. One that the owner unlinked
+ * from this line, or turned down, has to be chosen. Two parts of a split never get the same line: what
+ * was chosen goes first, and then the order of the parts counts.
+ */
+export function chosenLines(
+  sides: FormSide[],
+  candidatesOf: (side: FormSide) => TransferCandidate[] | undefined,
+  accounts: AccountRef[],
+): (string | null)[] {
+  const currencyOf = (id: string | null) => accounts.find((one) => one.id === id)?.currency;
+  const taken = new Set<string>();
+  const take = (line: TransferCandidate | undefined) => {
+    if (line) taken.add(line.id);
+    return line?.id ?? null;
+  };
+  const chosen = sides.map((side) =>
+    take(candidatesOf(side)?.find(({ id }) => id === side.value.lineId && !taken.has(id))),
+  );
+  return sides.map((side, index) => {
+    const { own, value } = side;
+    if (chosen[index] || value.lineId === null) return chosen[index] ?? null;
+    if (currencyOf(own.accountId) !== currencyOf(value.accountId)) return null;
+    const nearest = candidatesOf(side)?.find(({ id, isRejected }) => !isRejected && !taken.has(id));
+    const isLikely =
+      nearest &&
+      own.date &&
+      nearest.amount === -(own.amount ?? 0) &&
+      gapBetween(nearest.date, own.date) <= suggestedWithin;
+    return take(isLikely ? nearest : undefined);
+  });
+}
+
+/** The lines that the form says it will link, as far as the server has answered. */
+export const shownLines = (client: QueryClient, sides: FormSide[], accounts: AccountRef[]) =>
+  chosenLines(
+    sides,
+    ({ own, value }) => client.getQueryData(candidatesQuery(own, value.accountId).queryKey),
+    accounts,
+  );
 
 /** What stops a transfer from being saved. */
 export type TransferProblem = 'needs_amount' | 'check_line';
 
 /**
- * What to send for a transfer, or what the owner has to do first. Null when there is no other side.
- * `shown` is the line that the form said it would link when they saved it: it may not have known yet
+ * What to send for each side, or what the owner has to do first. Null when there is no other side.
+ * `shown` are the lines that the form said it would link when they saved it: it may not have known yet
  * what is in the other account, and another line than that is never linked without asking.
  */
-export async function readTransfer(
+export async function readTransfers(
   client: QueryClient,
-  own: OwnSide,
-  value: TransferValues,
-  { accounts, shown }: { accounts: AccountRef[]; shown: string | null },
-): Promise<TransferInput | TransferProblem | null> {
-  const { accountId, amount } = value;
-  if (!accountId) return null;
-  // Asked again, because what the form shows may be of a moment before the last change.
-  const candidates = own.amount ? await client.fetchQuery(candidatesQuery(own, accountId)) : [];
-  const lineId = chosenLine(value, candidates, own);
-  if (lineId !== shown) return 'check_line';
-  if (lineId) return { lineId };
+  sides: FormSide[],
+  { accounts, shown }: { accounts: AccountRef[]; shown: (string | null)[] },
+): Promise<(TransferInput | TransferProblem | null)[]> {
+  await Promise.all(sides.map(({ own, value }) => readCandidates(client, own, value.accountId)));
+  const lines = shownLines(client, sides, accounts);
   const currencyOf = (id: string | null) => accounts.find((one) => one.id === id)?.currency;
-  if (currencyOf(accountId) === currencyOf(own.accountId)) return { accountId };
-  if (!amount) return 'needs_amount';
-  return { accountId, amount: (own.amount ?? 0) > 0 ? -amount : amount };
+  return sides.map(({ own, value: { accountId, amount } }, index) => {
+    if (!accountId) return null;
+    const lineId = lines[index] ?? null;
+    if (lineId !== shown[index]) return 'check_line';
+    if (lineId) return { lineId };
+    if (currencyOf(accountId) === currencyOf(own.accountId)) return { accountId };
+    if (!amount) return 'needs_amount';
+    return { accountId, amount: (own.amount ?? 0) > 0 ? -amount : amount };
+  });
 }
 
 /** The two categories the app has for transfers. */

@@ -37,17 +37,24 @@ const reference = {
       systemKey: 'card_payment' as const,
     },
   ],
+  payees: [{ id: testId(42), name: 'Moved', usageCount: 3, defaultCategoryId: transfers }],
 };
+
+type Candidates = Partial<TransferCandidate>[] | Promise<Partial<TransferCandidate>[]>;
 
 /** Opens the editor. `candidates` are what is in the other account already. */
 function open(
   row?: TransactionRow,
-  candidates: Partial<TransferCandidate>[] | Promise<Partial<TransferCandidate>[]> = [],
+  candidates: Candidates | ((request: SentRequest) => Candidates) = [],
   answer: (request: SentRequest) => object | null = ({ method }) =>
     method === 'DELETE' ? null : testRow(100),
 ) {
   const sent = stubServer((request) =>
-    request.path === 'transfers/candidates' ? candidates : answer(request),
+    request.path !== 'transfers/candidates'
+      ? answer(request)
+      : typeof candidates === 'function'
+        ? candidates(request)
+        : candidates,
   );
   const client = createQueryClient();
   const [onOpenChange, onOpen] = [vi.fn(), vi.fn()];
@@ -212,6 +219,201 @@ it('saves at once when a slow answer brings nothing to link', async () => {
   await act(async () => answer([]));
   await waitFor(() => expect(changes()).toHaveLength(1));
   expect(changes()[0]?.body).toMatchObject({ transfer: { accountId: rainy } });
+});
+
+/** Answers at once until it is told to wait, and then when `answer` is called. */
+function slowly(found: TransferCandidate[] = []) {
+  let gate: PromiseWithResolvers<void> | undefined;
+  return {
+    async candidates() {
+      await gate?.promise;
+      return found;
+    },
+    wait() {
+      gate = Promise.withResolvers();
+    },
+    answer: () => act(async () => gate?.resolve()),
+  };
+}
+
+const closing = { name: 'Cancel' };
+it.each([
+  ['a new transaction', undefined],
+  ['an edit', testRow(100)],
+  ['a split', testRow(100, { categoryId: null, parts: [testPart(101), testPart(102)] })],
+])('can be discarded before %s is saved, but not once it is on its way', async (_, row) => {
+  const lookup = slowly();
+  const saving = Promise.withResolvers<object>();
+  const { changes, onOpenChange } = open(row, lookup.candidates, () => saving.promise);
+  if (row?.parts.length) {
+    type('Amount', '2');
+    await choose('Category of part 2', /^Transfers/);
+    await choose('Transfer to of part 2', /^Rainy day/);
+  } else {
+    type('Amount', '12.34');
+    press('Transfer to another account');
+    await choose('Transfer to', /^Rainy day/);
+  }
+  // It has answered once already, so the form knows what it will do.
+  await screen.findByText(/Adds the other side/);
+  lookup.wait();
+  press(row ? 'Save' : 'Add transaction');
+  const cancel = await screen.findByRole<HTMLButtonElement>('button', closing);
+  const cannotLeave = () => {
+    expect(cancel.disabled).toBe(true);
+    fireEvent.click(cancel);
+    fireEvent.keyDown(field('Notes'), { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  };
+  cannotLeave();
+  expect(changes()).toEqual([]);
+  await lookup.answer();
+  await waitFor(() => expect(changes()).toHaveLength(1));
+  cannotLeave();
+  await act(async () => saving.resolve(testRow(100)));
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  expect(changes()).toHaveLength(1);
+});
+
+it('writes nothing after the changes are discarded', async () => {
+  const lookup = slowly([side(300)]);
+  lookup.wait();
+  const { changes, onOpenChange } = open(testRow(100), lookup.candidates);
+  press('Transfer to another account');
+  await choose('Transfer to', /^Rainy day/);
+  // Another line than the form showed, so nothing is saved and it can be left again.
+  press('Save');
+  await lookup.answer();
+  await screen.findByText(/This is there already/);
+  fireEvent.click(await screen.findByRole('button', closing));
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  await act(async () => {});
+  expect(changes()).toEqual([]);
+});
+
+it.each([
+  ['the first time', false],
+  ['again', true],
+])(
+  'saves nothing when the form changes while it looks for the other side %s',
+  async (_, isAgain) => {
+    const lookup = slowly();
+    if (!isAgain) lookup.wait();
+    const { changes } = open(testRow(100), lookup.candidates);
+    render(<Toaster />);
+    press('Transfer to another account');
+    await choose('Transfer to', /^Rainy day/);
+    if (isAgain) {
+      await screen.findByText(/Adds the other side/);
+      lookup.wait();
+    }
+    press('Save');
+    type('Amount', '71.50');
+    await lookup.answer();
+    const message = await screen.findByText(/changed while it was being saved|CancelledError/);
+    expect(message.textContent).not.toContain('CancelledError');
+    expect(changes()).toEqual([]);
+    press('Save');
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    expect(changes()[0]?.body).toMatchObject({ amount: -7150, transfer: { accountId: rainy } });
+  },
+);
+
+it('moves the focus once for each error, and not when the choices come back', async () => {
+  const lookup = slowly([side(300)]);
+  lookup.wait();
+  const { changes } = open(testRow(100), lookup.candidates);
+  press('Transfer to another account');
+  await choose('Transfer to', /^Rainy day/);
+  await waitFor(() => expect(document.activeElement).toBe(picker('Transfer to')));
+  press('Save');
+  await lookup.answer();
+  await screen.findByText(/This is there already/);
+  const radio = () => screen.getByRole<HTMLInputElement>('radio', { name: /Mar 6/ });
+  await waitFor(() => expect(document.activeElement).toBe(radio()));
+  for (const [name, value] of [
+    ['Amount', '71'],
+    ['Amount', '71.50'],
+    ['Date', '2026-03-10'],
+  ] as const) {
+    field(name).focus();
+    type(name, value);
+    await waitFor(() => expect(radio()).toBeTruthy());
+    await act(async () => {});
+    expect(document.activeElement).toBe(field(name));
+    // It was about the line before.
+    expect(screen.queryByText(/This is there already/)).toBeNull();
+    expect(screen.queryByText(/no longer free/)).toBeNull();
+  }
+  expect(changes()).toEqual([]);
+});
+
+it('does not propose an equal figure in another currency', async () => {
+  const { changes } = open(testRow(100, { amount: -7000 }), [
+    side(300, { accountId: dollars, amount: 7000, name: 'Refund' }),
+  ]);
+  press('Transfer to another account');
+  await choose('Transfer to', /^Travel card/);
+  const add = await screen.findByRole<HTMLInputElement>('radio', { name: /add it/ });
+  expect(add.checked).toBe(true);
+  type('Amount in USD', '51.20');
+  press('Save');
+  await waitFor(() => expect(changes()).toHaveLength(1));
+  expect(changes()[0]?.body).toMatchObject({ transfer: { accountId: dollars, amount: 5120 } });
+});
+
+it('gives a line to one part of a split only', async () => {
+  const equal = { amount: -1250, categoryId: transfers };
+  const parts = [testPart(101, equal), testPart(102, equal), testPart(103, equal)];
+  const row = testRow(100, { amount: -3750, categoryId: null, parts });
+  const { changes } = open(row, [side(300), side(301, { date: '2026-03-07' })]);
+  const partOf = (number: number) =>
+    within(screen.getByRole('listitem', { name: `Part ${number}` }));
+  for (const number of [1, 2, 3]) await choose(`Transfer to of part ${number}`, /^Rainy day/);
+  const radio = (number: number, name: RegExp) =>
+    partOf(number).findByRole<HTMLInputElement>('radio', { name });
+  expect((await radio(1, /Mar 6/)).checked).toBe(true);
+  expect((await radio(2, /Mar 7/)).checked).toBe(true);
+  expect((await radio(3, /add it/)).checked).toBe(true);
+  // One that was only proposed can be chosen for another, and is gone from the rest then.
+  fireEvent.click(await radio(3, /Mar 6/));
+  expect((await radio(1, /Mar 7/)).checked).toBe(true);
+  expect((await radio(2, /add it/)).checked).toBe(true);
+  expect(partOf(1).queryByRole('radio', { name: /Mar 6/ })).toBeNull();
+  // What one gives up is there for the others.
+  fireEvent.click(await radio(1, /add it/));
+  expect((await radio(2, /Mar 7/)).checked).toBe(true);
+  press('Save');
+  await waitFor(() => expect(changes()).toHaveLength(1));
+  expect(changes()[0]?.body).toMatchObject({
+    parts: [
+      { transfer: { accountId: rainy } },
+      { transfer: { lineId: testId(301) } },
+      { transfer: { lineId: testId(300) } },
+    ],
+  });
+});
+
+it('keeps the account that was chosen when the payee is corrected', async () => {
+  const { changes } = open();
+  await waitFor(() => {
+    type('Payee', 'Move');
+    type('Payee', 'Moved');
+    expect(picker('Category').textContent).toContain('Transfers');
+  });
+  type('Amount', '40');
+  await choose('Transfer to', /^Rainy day/);
+  type('Payee', 'Moved to savings');
+  expect(picker('Transfer to').textContent).toContain('Rainy day');
+  press('Add transaction');
+  await waitFor(() => expect(changes()).toHaveLength(1));
+  expect(changes()[0]?.body).toMatchObject({
+    payeeName: 'Moved to savings',
+    categoryId: transfers,
+    transfer: { accountId: rainy },
+  });
 });
 
 it('does not propose what was unlinked or turned down before', async () => {

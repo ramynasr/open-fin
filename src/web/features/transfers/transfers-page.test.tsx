@@ -122,6 +122,30 @@ it.each(['Link', 'Not a transfer'])('acts on one pair when “%s” is pressed t
   expect(changes()).toHaveLength(2);
 });
 
+it('looks locked while a press would do nothing', async () => {
+  await show([pair(300, '2026-03-05'), pair(310, '2026-02-05')]);
+  await waitForRows(2);
+  const buttons = rows().getAllByRole('button');
+  fireEvent.click(buttons[0] as HTMLElement);
+  for (const button of buttons) {
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(button.className).toContain('data-disabled:opacity-50');
+  }
+});
+
+it.each([
+  ['Link', 'transfers/undo'],
+  ['Not a transfer', 'transfers/rejections/undo'],
+])('takes “%s” back once when Undo is pressed twice', async (text, path) => {
+  const { changes } = await show([pair(300, '2026-03-05')]);
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${text}`) }));
+  const undo = await screen.findByRole('button', { name: 'Undo' });
+  fireEvent.click(undo);
+  fireEvent.click(undo);
+  await waitForRows(1);
+  expect(changes().filter((one) => one.path === path)).toHaveLength(1);
+});
+
 it('turns a pair down, and can take that back', async () => {
   const { changes } = await show([pair(300, '2026-03-05')]);
   fireEvent.click(await screen.findByRole('button', { name: /^Not a transfer: / }));

@@ -1,5 +1,13 @@
-import { useQuery } from '@tanstack/react-query';
-import { type ReactNode, type Ref, useEffect, useEffectEvent, useId, useRef } from 'react';
+import { hashKey, useQueries, useQuery } from '@tanstack/react-query';
+import {
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { none } from '@/shared/filters';
 import { type Currency, defaultCurrency } from '@/shared/money';
 import type { TransferCandidate } from '@/shared/transfers';
@@ -12,7 +20,8 @@ import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { candidatesQuery, type OwnSide } from './api';
 import {
-  chosenLine,
+  chosenLines,
+  type FormSide,
   noTransfer,
   type TransferKind,
   type TransferProblem,
@@ -26,12 +35,40 @@ const messages: Record<TransferProblem, string> = {
 };
 export const transferError = (type: TransferProblem) => ({ type, message: messages[type] });
 
+/** What a part of a split can be linked to beside the other parts. */
+export interface PartLine {
+  lineId: string | null;
+  /** What the owner chose for other parts, which is not offered here. */
+  taken: string[];
+}
+
+/** The line that each part of a split will be linked to, as far as the server has answered. */
+export function usePartLines(sides: FormSide[]): PartLine[] {
+  const accounts = useReference().data?.accounts ?? [];
+  const queryOf = ({ own, value }: FormSide) => candidatesQuery(own, value.accountId);
+  const keyOf = (side: FormSide) => hashKey(queryOf(side).queryKey);
+  // Two equal parts have the same question.
+  const asked = new Map(
+    sides.filter(({ value }) => value.accountId).map((side) => [keyOf(side), queryOf(side)]),
+  );
+  const answers = useQueries({ queries: [...asked.values()] });
+  const keys = [...asked.keys()];
+  const lines = chosenLines(sides, (side) => answers[keys.indexOf(keyOf(side))]?.data, accounts);
+  const byOwner = lines.map((lineId, index) => lineId === sides[index]?.value.lineId && lineId);
+  return lines.map((lineId, index) => ({
+    lineId,
+    taken: byOwner.toSpliced(index, 1).filter((id) => typeof id === 'string'),
+  }));
+}
+
 interface TransferFieldsProps {
   own: OwnSide;
   /** Which way the money goes on this side, also while it has no amount. */
   direction: Direction;
   value: TransferValues;
   onChange: (value: TransferValues) => void;
+  /** For a part of a split, from `usePartLines`. */
+  part?: PartLine;
   /** Follows the labels, for example "of part 2". */
   suffix?: string;
   /** From `transferError`. What it is about gets the focus. */
@@ -48,6 +85,7 @@ export function TransferFields({
   direction,
   value,
   onChange,
+  part,
   suffix,
   error,
   onKindChange,
@@ -57,8 +95,10 @@ export function TransferFields({
   const other = accounts.find(({ id }) => id === value.accountId);
   const ownAccount = accounts.find(({ id }) => id === own.accountId);
   const currency = ownAccount?.currency ?? defaultCurrency;
-  const { data: candidates = [], isLoading } = useQuery(candidatesQuery(own, value.accountId));
-  const lineId = chosenLine(value, candidates, own);
+  const { data = [], isLoading } = useQuery(candidatesQuery(own, value.accountId));
+  const candidates = data.filter(({ id }) => !part?.taken.includes(id));
+  const [chosen = null] = chosenLines([{ own, value }], () => candidates, accounts);
+  const lineId = part ? part.lineId : chosen;
   const named = (label: string) => (suffix ? `${label} ${suffix}` : label);
   const label = direction === 'in' ? 'Transfer from' : 'Transfer to';
   const isOneCurrency = other?.currency === currency;
@@ -75,15 +115,21 @@ export function TransferFields({
     toldKind.current = kind;
   }, [kind]);
 
+  // A line to check is about the amount, day and accounts it was found for, and not about new ones.
+  const question = JSON.stringify([own, value.accountId]);
+  const [asked, setAsked] = useState({ error, question });
+  if (asked.error !== error) setAsked({ error, question });
+  const isToCheck = error?.type === 'check_line' && asked.question === question;
+
   const amountRef = useRef<HTMLInputElement>(null);
   const choiceRef = useRef<HTMLFieldSetElement>(null);
+  // Once for each error: the owner may be typing elsewhere when these come back after a change.
   useEffect(() => {
     if (error?.type === 'needs_amount') amountRef.current?.focus();
-    // It can come a moment later than the error.
-    if (error?.type === 'check_line' && hasChoice) {
+    if (error?.type === 'check_line') {
       choiceRef.current?.querySelector<HTMLElement>('input:checked')?.focus();
     }
-  }, [error, hasChoice]);
+  }, [error]);
 
   let hint: ReactNode = 'Leave this empty for an account that is not in Open Fin.';
   if (other && isLoading) hint = `Looking for the other side in ${other.name}…`;
@@ -98,7 +144,7 @@ export function TransferFields({
         label={label}
         hint={hint}
         error={
-          error?.type === 'check_line' &&
+          isToCheck &&
           !hasChoice &&
           'What was there is no longer free. Save again to add the other side.'
         }
@@ -129,7 +175,7 @@ export function TransferFields({
       {other && hasChoice && (
         <Choice
           ref={choiceRef}
-          error={error?.type === 'check_line' ? error.message : undefined}
+          error={isToCheck ? error.message : undefined}
           candidates={candidates}
           currency={other.currency}
           lineId={lineId}

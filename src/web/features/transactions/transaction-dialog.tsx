@@ -37,10 +37,11 @@ import { DeleteTransferDialog } from '../transfers/delete-dialog';
 import { LinkedNote } from '../transfers/linked-note';
 import { TransferFields, transferError } from '../transfers/transfer-fields';
 import {
+  type FormSide,
   fittingCategory,
   noTransfer,
-  readTransfer,
-  shownLine,
+  readTransfers,
+  shownLines,
   type TransferValues,
 } from '../transfers/transfer-values';
 import { useDeleteTransaction, useSaveTransaction } from './queries';
@@ -51,6 +52,7 @@ import {
   ownExclusions,
   type PartValues,
   partValuesOf,
+  sidesOfParts,
   stored,
   turnedAmounts,
 } from './split-values';
@@ -229,7 +231,8 @@ export function TransactionDialog({
   const partLinkOf = (partId: string | null) => linkOf(row?.parts.find(({ id }) => id === partId));
   /** That of the whole, which the owner can choose before there is an amount. */
   const [direction, setDirection] = useState<Direction>((row?.amount ?? 0) > 0 ? 'in' : 'out');
-  const isBusy = save.isPending || remove.isPending;
+  // It looks for the other sides of transfers before it saves, which can take a while as well.
+  const isBusy = formState.isSubmitting || save.isPending || remove.isPending;
   /** It was changed elsewhere since this was opened, so saving the split would undo that. */
   const isOutdated = save.error instanceof ApiError && save.error.code === 'split_changed';
   const reloadRef = useRef<HTMLButtonElement>(null);
@@ -253,11 +256,13 @@ export function TransactionDialog({
     // Read now, because checking the values takes a moment.
     const another = addsAnother.current;
     event.preventDefault();
-    // It looks for the other sides of transfers before it saves.
-    if (formState.isSubmitting) return;
-    const shown = sidesOf(getValues()).map(({ own, value }) => shownLine(client, own, value));
+    if (isBusy) return;
+    const accounts = reference?.accounts ?? [];
+    const pressed = JSON.stringify(getValues());
+    const shown = shownLines(client, sidesOf(getValues()), accounts);
     void handleSubmit(async (checked) => {
-      const { amount, parts, ...values } = getValues();
+      const values = getValues();
+      const { amount, parts } = values;
       const partAmounts = parts.map((part) => part.amount);
       if (parts.length > 0 && restOf(amount ?? 0, partAmounts) !== 0) {
         setIsRefused(true);
@@ -265,14 +270,21 @@ export function TransactionDialog({
         return setFocus(`parts.${parts.length - 1}.amount`);
       }
       const json = checked as TransactionCreate | TransactionUpdate;
-      const accounts = reference?.accounts ?? [];
-      const sides = sidesOf({ amount, parts, ...values });
       try {
-        for (const [index, { name, own, value }] of sides.entries()) {
-          const options = { accounts, shown: shown[index] ?? null };
-          const other = await readTransfer(client, own, value, options);
-          if (typeof other === 'string') return setError(name, transferError(other));
-          const target = parts.length > 0 ? json.parts?.[index] : json;
+        const others = await readTransfers(client, sidesOf(values), { accounts, shown });
+        if (JSON.stringify(getValues()) !== pressed) {
+          // Saving what it was would lose the change, and nobody checked what it is now.
+          toast.error(
+            'This changed while it was being saved, so nothing is saved yet. Save again.',
+          );
+          return;
+        }
+        for (const [index, other] of others.entries()) {
+          const isPart = parts.length > 0;
+          if (typeof other === 'string') {
+            return setError(isPart ? `parts.${index}.transfer` : 'transfer', transferError(other));
+          }
+          const target = isPart ? json.parts?.[index] : json;
           if (other && target) target.transfer = other;
         }
       } catch (error) {
@@ -291,19 +303,11 @@ export function TransactionDialog({
   }
 
   /** The lines that can get another side: the whole or, in a split, each of its parts. */
-  function sidesOf({ amount, parts, accountId, date, transfer, categoryId }: Values) {
-    const ownOf = (lineId: string | null, amount: number | null) => {
-      return { lineId, accountId, date, amount };
-    };
-    if (parts.length === 0) {
-      const value = isTransfer(categoryId) ? transfer : noTransfer;
-      return [{ name: 'transfer' as const, own: ownOf(row?.id ?? null, amount), value }];
-    }
-    return parts.map((part, index) => ({
-      name: `parts.${index}.transfer` as const,
-      own: ownOf(part.partId, part.amount),
-      value: part.transfer,
-    }));
+  function sidesOf(values: Values): FormSide[] {
+    if (values.parts.length > 0) return sidesOfParts(values);
+    const { accountId, date, amount, categoryId, transfer } = values;
+    const own = { lineId: row?.id ?? null, accountId, date, amount };
+    return [{ own, value: isTransfer(categoryId) ? transfer : noTransfer }];
   }
 
   /** The other side of a transfer may go too, which only the owner knows. */
@@ -388,7 +392,9 @@ export function TransactionDialog({
   function changePayee(name: string, payee: PayeeRef | null) {
     setValue('payeeName', name, { shouldDirty: true });
     const categoryId = getValues('categoryId');
-    if (row || isSplit || (categoryId !== null && categoryId !== suggested.current)) return;
+    // Whoever chose the other account wants a transfer, whatever filled in the category.
+    if (row || isSplit || getValues('transfer').accountId) return;
+    if (categoryId !== null && categoryId !== suggested.current) return;
     suggested.current = payee?.defaultCategoryId ?? null;
     if (categoryId !== suggested.current) changeCategory(suggested.current);
   }
@@ -432,7 +438,13 @@ export function TransactionDialog({
             it again to see it as it is now. What you changed here will be lost.
           </p>
           {onOpen && (
-            <Button ref={reloadRef} variant="outline" size="sm" onClick={() => onOpen(row.id)}>
+            <Button
+              ref={reloadRef}
+              variant="outline"
+              size="sm"
+              disabled={isBusy}
+              onClick={() => onOpen(row.id)}
+            >
               <RotateCw aria-hidden /> Load it again
             </Button>
           )}

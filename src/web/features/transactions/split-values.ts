@@ -1,7 +1,7 @@
 import { type ExclusionField, exclusionFields } from '@/shared/lists';
 import type { PartInput, TransactionPart } from '@/shared/transactions';
 import type { Direction } from '@/web/components/money-input';
-import { noTransfer, type TransferValues } from '../transfers/transfer-values';
+import { type FormSide, noTransfer, type TransferValues } from '../transfers/transfer-values';
 
 type Exclusions = Record<ExclusionField, boolean>;
 
@@ -72,6 +72,17 @@ export const partValuesOf = (part: TransactionPart): PartValues => ({
   own: ownExclusions(part),
   transfer: noTransfer,
 });
+
+/** The parts as sides of transfers, in the same order. */
+export const sidesOfParts = ({
+  accountId,
+  date,
+  parts,
+}: Pick<FormSide['own'], 'accountId' | 'date'> & { parts: PartValues[] }): FormSide[] =>
+  parts.map(({ partId, amount, transfer }) => ({
+    own: { lineId: partId, accountId, date, amount },
+    value: transfer,
+  }));
 
 /**
  * What to send for the parts, or undefined when they are as they were. A part that is stored

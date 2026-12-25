@@ -216,6 +216,7 @@ function Pair({ pair: { out, in: into }, accounts, isLocked, onDecide }: PairPro
       <div className="flex flex-wrap gap-2">
         <Button
           size="sm"
+          className="data-disabled:opacity-50"
           aria-label={`Link ${name}`}
           disabled={isLocked}
           focusableWhenDisabled
@@ -226,6 +227,7 @@ function Pair({ pair: { out, in: into }, accounts, isLocked, onDecide }: PairPro
         <Button
           variant="outline"
           size="sm"
+          className="data-disabled:opacity-50"
           aria-label={`Not a transfer: ${name}`}
           disabled={isLocked}
           focusableWhenDisabled

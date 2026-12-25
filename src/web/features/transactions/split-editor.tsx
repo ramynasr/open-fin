@@ -23,10 +23,10 @@ import { Input } from '@/web/components/ui/input';
 import { Switch } from '@/web/components/ui/switch';
 import { useCreateTag } from '../tags/api';
 import { LinkedNote } from '../transfers/linked-note';
-import { TransferFields } from '../transfers/transfer-fields';
+import { type PartLine, TransferFields, usePartLines } from '../transfers/transfer-fields';
 import { fittingCategory, noTransfer } from '../transfers/transfer-values';
 import { useLookup } from './lookup';
-import { emptyPart, type PartValues } from './split-values';
+import { emptyPart, type PartValues, sidesOfParts } from './split-values';
 
 /** The part of the form that the editor needs. */
 export interface SplitForm {
@@ -69,8 +69,12 @@ export function SplitEditor({
   const headingId = useId();
   const listRef = useRef<HTMLUListElement>(null);
   const { fields, append, remove } = useFieldArray({ control, name: 'parts', keyName: 'key' });
-  const [amount, parts] = useWatch({ control, name: ['amount', 'parts'] });
+  const [amount, parts, accountId, date] = useWatch({
+    control,
+    name: ['amount', 'parts', 'accountId', 'date'],
+  });
   const amounts = parts.map((part) => part.amount);
+  const lines = usePartLines(sidesOfParts({ accountId, date, parts }));
   const isSmallest = fields.length <= 2;
   const isLargest = fields.length >= mostParts;
   const isLinked = parts.some(({ partId }) => partId && linkOf(partId));
@@ -136,6 +140,7 @@ export function SplitEditor({
               link={partId ? linkOf(partId) : null}
               onUnlinked={onUnlinked}
               onOpenOther={onOpenOther}
+              line={lines[index]}
               rest={amount === null ? null : withRest(amount, amounts, index)}
               onTakeRest={(value) => {
                 setAmount(index, value);
@@ -295,6 +300,8 @@ interface PartProps
   /** That of the whole, and so of an amount typed without a sign. */
   direction: Direction;
   link: TransferLink | null | undefined;
+  /** What is there already and will be its other side. */
+  line: PartLine | undefined;
   /** What its amount would be with the rest on top. Null when there is nothing to add. */
   rest: number | null;
   onTakeRest: (amount: number) => void;
@@ -311,6 +318,7 @@ function Part({
   link,
   onUnlinked,
   onOpenOther,
+  line,
   rest,
   onTakeRest,
   onRemove,
@@ -466,6 +474,7 @@ function Part({
               direction={values.amount ? (values.amount > 0 ? 'in' : 'out') : direction}
               value={value}
               onChange={onChange}
+              part={line}
               suffix={`of ${name}`}
               error={fieldState.error}
               onKindChange={(kind) => {
