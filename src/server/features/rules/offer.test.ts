@@ -420,6 +420,23 @@ describe('after “Always” on an entry by hand', () => {
     expect(await imported()).toEqual([coffee]);
   });
 
+  it.each([
+    ['gives another category', false],
+    ['only stops the others', true],
+  ])('does not say so when a rule above for the bank text %s', async (_, stops) => {
+    const { coffee, dining, transit, add, accept, broughtIn } = open();
+    await add({
+      conditions: looksFor('original', 'contains', 'pos'),
+      actions: stops ? { reviewed: true } : { categoryId: transit },
+      stopProcessing: stops,
+    });
+    const conditions = looksFor('payee', 'exact', 'maple bean');
+    await add({ conditions, actions: { categoryId: coffee }, applyToManual: true });
+    const offer = await accept({ text: null }, dining);
+    expect(offer).toMatchObject({ kind: 'change', filesImports: false });
+    expect(await broughtIn('POS 12', ['Maple Bean'])).toEqual([stops ? null : transit]);
+  });
+
   it('still knows that rule after the payee was renamed, but not one for others too', async () => {
     const { db, coffee, dining, add, plan } = open();
     const payee = { field: 'payee', match: 'exact', groups: [['Old Maple'], ['Maple Bean']] };

@@ -122,7 +122,9 @@ function isRightForAny({ known, next, names, categoryId }: Case, rules: Rule[]):
       const { payee, accountIds, amount } = (rule.conditions ?? {}) as RuleConditions;
       const conditions = { payee, accountIds: [next.accountId] };
       const [ready] = prepareRules([{ ...rule, conditions }], known).rules;
-      const isUnsure = canFitNewName(next, payee);
+      // An import has a bank text, and nothing is known of it when the entry was by hand.
+      const isNewText = !next.isManual && !next.originalDescription && payee?.field === 'original';
+      const isUnsure = isNewText || canFitNewName(next, payee);
       if (!ready || (!isUnsure && !ready.matches(row, texts, { done: 0 }))) continue;
       const given = ready.actions.categoryId;
       if (given) {
