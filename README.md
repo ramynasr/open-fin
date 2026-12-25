@@ -21,7 +21,7 @@ On `main` today:
 - **Recurring bills and income**, and the balance they lead to.
 - **Savings goals**: set a part of an account aside, and see what is left to spend.
 - **A monthly plan**: expected income, less bills, savings goals and what you plan per category, and what is
-  left to spend this month and per day. Every figure opens the transactions behind it.
+  left to spend this month and per day. What came in and went out opens the transactions behind it.
 - **Net worth** of cash and debt accounts.
 - **Import** of CSV, OFX and QFX files, with a preview, a check for duplicates and undo.
 - **Overview and notices**: cards you can arrange, and news such as a large expense or a low balance.
