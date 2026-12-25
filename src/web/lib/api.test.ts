@@ -41,6 +41,7 @@ const endpoints = new Hono()
       : c.json({ count: 1 }, 200),
   )
   .delete('/tag', (c) => c.body(null, 204))
+  .post('/later', (c) => c.body(null, 202))
   .get('/missing', (c) => {
     if (c.req.path) fail(404, 'No such tag');
     return c.json(1);
@@ -79,6 +80,7 @@ it('gives what a success holds, with its type', async () => {
   const nothing = await send(client.tag.$delete());
   expectTypeOf(nothing).toEqualTypeOf<null>();
   expect(nothing).toBeNull();
+  expect(await send(client.later.$post())).toBeNull();
 });
 
 it('gives each refusal of the server with its own words, with or without details', async () => {
@@ -105,6 +107,8 @@ it('gives each refusal of the server with its own words, with or without details
 });
 
 it('gives other failures the same shape', async () => {
+  answer('', 502, 'text/plain');
+  expect(await problem()).toMatchObject({ code: 'unexpected', status: 502 });
   answer('<html>Bad gateway</html>', 502, 'text/html');
   expect(await problem()).toMatchObject({ code: 'unexpected', status: 502 });
   vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')));
