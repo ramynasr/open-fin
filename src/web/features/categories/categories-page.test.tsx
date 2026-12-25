@@ -72,6 +72,29 @@ describe('the tree', () => {
     ]);
   });
 
+  it('waits with the next change until the rows show the last one', async () => {
+    let release = () => {};
+    let rows: Promise<CategoryItem[]> | CategoryItem[] = list;
+    const changes = openPage('/settings/categories', ({ method }) => {
+      if (method === 'GET') return rows;
+      rows = new Promise((resolve) => {
+        release = () => resolve(list);
+      });
+      return null;
+    });
+    await act('Crêperies', 'Move up');
+    await waitFor(() => expect(changes).toHaveLength(1));
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for Car' }));
+    const item = await screen.findByRole('menuitem', { name: 'Move up' });
+    expect(item.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(item);
+    expect(changes).toHaveLength(1);
+    release();
+    await waitFor(() => expect(item.getAttribute('aria-disabled')).not.toBe('true'));
+    fireEvent.click(item);
+    await waitFor(() => expect(changes).toHaveLength(2));
+  });
+
   it('says why a system category stays as it is', async () => {
     open();
     fireEvent.click(await screen.findByRole('button', { name: 'Actions for Transfers' }));
@@ -111,9 +134,31 @@ describe('the form', () => {
     );
   });
 
+  const clashWith = (name: string) =>
+    refusal(409, 'name_taken', `“${name}” already exists`, { id: car, name });
+
+  it('says why a merge was refused until the name is refused again', async () => {
+    let answer: unknown = clashWith('Car');
+    open({}, () => answer);
+    await act('Food', 'Edit…');
+    const name = await screen.findByRole('textbox', { name: 'Name' });
+    fireEvent.change(name, { target: { value: 'Car' } });
+    press('Save');
+    await screen.findByText('“Car” already exists');
+    answer = refusal(409, 'child_name_taken', 'There would be two called “Fuel”');
+    press('Merge into Car…');
+    await screen.findByRole('alertdialog', { name: 'Merge Food into Car?' });
+    press('Merge');
+    expect(await screen.findByText('There would be two called “Fuel”')).toBeTruthy();
+    answer = clashWith('Home');
+    fireEvent.change(name, { target: { value: 'Home' } });
+    press('Save');
+    expect(await screen.findByText('“Home” already exists')).toBeTruthy();
+    expect(screen.queryByText('There would be two called “Fuel”')).toBeNull();
+  });
+
   it('offers to merge into the category that has the name', async () => {
-    const clash = refusal(409, 'name_taken', '“Car” already exists', { id: car, name: 'Car' });
-    let answer: unknown = clash;
+    let answer: unknown = clashWith('Car');
     const changes = open({}, () => answer);
     await act('Food', 'Edit…');
     fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), {
@@ -151,15 +196,30 @@ describe('deleting', () => {
     expect(
       await screen.findByText('Used by 12 transactions, 1 rule and 2 items in the plan.'),
     ).toBeTruthy();
+    const picker = screen.getByRole('combobox', { name: /^Use this instead/ });
+    await waitFor(() => expect(document.activeElement, 'the first focus').toBe(picker));
+    screen.getByRole('button', { name: 'Delete category' }).focus();
     press('Delete category');
     expect(await screen.findByText('Choose what takes its place')).toBeTruthy();
+    expect(document.activeElement).toBe(picker);
     expect(changes).toEqual([]);
 
-    fireEvent.click(screen.getByRole('combobox', { name: /^Use this instead/ }));
+    const planned = 'What you planned for it will no longer cover ';
+    expect(screen.getByText(`${planned}Groceries and Crêperies.`)).toBeTruthy();
+    fireEvent.click(picker);
     const options = await screen.findAllByRole('option');
-    // Nothing under Food, no income, and not "Uncategorised", because the plan needs a category.
-    expect(options.map((option) => option.textContent)).toEqual(['CarSpending', 'Fuel']);
-    fireEvent.click(options[1] as HTMLElement);
+    // Also what moves up, but no income, and not "Uncategorised", because the plan needs a category.
+    expect(options.map((option) => option.textContent)).toEqual([
+      'Groceries',
+      'Bakeries',
+      'Crêperies',
+      'CarSpending',
+      'Fuel',
+    ]);
+    fireEvent.click(options[0] as HTMLElement);
+    expect(await screen.findByText(`${planned}Crêperies.`)).toBeTruthy();
+    fireEvent.click(picker);
+    fireEvent.click(await screen.findByRole('option', { name: 'Fuel' }));
     press('Delete category');
     await waitFor(() => expect(changes).toMatchObject([{ body: { replacementId: testId(14) } }]));
   });
@@ -172,6 +232,30 @@ describe('deleting', () => {
     await waitFor(() => expect(changes).toMatchObject([{ body: { replacementId: null } }]));
   });
 
+  it('does not say that a plan loses what stays under the replacement', async () => {
+    open({ planned: 1 });
+    await act('Groceries', 'Delete…');
+    expect(await screen.findByText(/no longer cover Bakeries/)).toBeTruthy();
+    await choose(/^Use this instead/, /^Food/);
+    await waitFor(() => expect(screen.queryByText(/no longer cover/)).toBeNull());
+  });
+
+  it('keeps a transfer among the transfers', async () => {
+    const other = {
+      ...(list.at(-1) as CategoryItem),
+      id: testId(19),
+      name: 'Moves',
+      systemKey: null,
+    };
+    openPage('/settings/categories', ({ path }) =>
+      path.endsWith('/usage') ? { ...unused, transactions: 2 } : [...list, other],
+    );
+    await act('Moves', 'Delete…');
+    fireEvent.click(await screen.findByRole('combobox', { name: /^Use this instead/ }));
+    const options = await screen.findAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual(['TransfersTransfer']);
+  });
+
   it('shows why the server refused, and stays open', async () => {
     open({}, () => refusal(409, 'child_name_taken', 'There would be two called “Fuel”'));
     await act('Car', 'Delete…');
@@ -181,13 +265,90 @@ describe('deleting', () => {
   });
 });
 
+describe('the focus', () => {
+  /** Answers a change with the list as it is from then on. */
+  const openThen = (
+    after: (rows: CategoryItem[]) => CategoryItem[],
+    usage: Partial<Usage> = {},
+  ) => {
+    let rows = list;
+    openPage('/settings/categories', ({ method, path }) => {
+      if (method !== 'GET') rows = after(rows);
+      if (method !== 'GET') return null;
+      return path.endsWith('/usage') ? { ...unused, ...usage } : rows;
+    });
+  };
+  /** What was under it moves up. */
+  const without = (name: string) => (rows: CategoryItem[]) => {
+    const gone = rows.find((row) => row.name === name);
+    return rows
+      .filter((row) => row !== gone)
+      .map((row) =>
+        row.parentId === gone?.id ? { ...row, parentId: gone?.parentId ?? null } : row,
+      );
+  };
+  const expectFocusOn = (name: string) =>
+    waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(document.activeElement?.getAttribute('aria-label')).toBe(`Actions for ${name}`);
+    });
+
+  it('goes to what took the place of a category', async () => {
+    openThen(without('Winter'), { transactions: 1 });
+    await act('Winter', 'Delete…');
+    await choose(/^Use this instead/, /^Groceries/);
+    press('Delete category');
+    await expectFocusOn('Groceries');
+  });
+
+  it.each([
+    ['Groceries', 'Bakeries', 'which moves up into its place'],
+    ['Fuel', 'Winter', 'the next one'],
+    ['Crêperies', 'Groceries', 'the one before it'],
+    ['Bakeries', 'Groceries', 'the one above it'],
+  ])('goes from %s to %s, %s', async (name, neighbour) => {
+    openThen(without(name));
+    await act(name, 'Delete…');
+    await screen.findByText('Nothing uses it.');
+    press('Delete category');
+    await expectFocusOn(neighbour);
+  });
+
+  it('goes to the category that others were merged into, wherever it is folded away', async () => {
+    openThen(without('Winter'));
+    await rowOf('Food');
+    press('What is under Food');
+    expect(screen.queryByText('Groceries')).toBeNull();
+    await act('Winter', 'Merge into another…');
+    await choose(/^Category/, /^Bakeries/);
+    press('Merge');
+    await expectFocusOn('Bakeries');
+  });
+
+  it('follows a category to a folded place', async () => {
+    openThen((rows) =>
+      rows.map((row) => (row.name === 'Winter' ? { ...row, parentId: testId(11) } : row)),
+    );
+    await rowOf('Food');
+    press('Fold all');
+    press('What is under Car');
+    await act('Winter', 'Move elsewhere…');
+    await choose(/^Under/, /^Groceries/);
+    press('Move');
+    await expectFocusOn('Winter');
+    expect(within(await rowOf('Groceries')).getByText('Winter')).toBeTruthy();
+  });
+});
+
 it('merges into a category that has room for what comes along', async () => {
   const changes = open();
   await act('Groceries', 'Merge into another…');
   expect(await screen.findByText('Bakeries moves along, under the one you choose.')).toBeTruthy();
   press('Merge');
   expect(await screen.findByText('Choose a category')).toBeTruthy();
-  fireEvent.click(screen.getByRole('combobox', { name: /^Category/ }));
+  const picker = screen.getByRole('combobox', { name: /^Category/ });
+  expect(document.activeElement).toBe(picker);
+  fireEvent.click(picker);
   await screen.findByRole('listbox');
   expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
     'FoodSpending',

@@ -11,9 +11,11 @@ import {
   transactions,
 } from '../../../db/schema/index.ts';
 import type { CategoryItem } from '../../../shared/categories.ts';
+import { totalsOf } from '../../../shared/ledger.ts';
 import type { CategoryKind } from '../../../shared/lists.ts';
 import type { Usage } from '../../../shared/records.ts';
 import { registerListener } from '../../lib/hooks.ts';
+import { ledgerLines } from '../../lib/ledger.ts';
 import { addAccount, addCategory, addTransaction, requester, testApp } from '../../lib/testing.ts';
 import { updateTransactions } from '../../lib/transactions.ts';
 
@@ -39,6 +41,32 @@ async function outline() {
     id === null ? 0 : 1 + depth(all.find((other) => other.id === id)?.parentId ?? null);
   return all.map(({ name, parentId }) => '-'.repeat(depth(parentId)) + name);
 }
+
+/** The ids in each `transactions.changed` that a request causes. */
+async function heardDuring(request: () => Promise<unknown>) {
+  const heard: string[][] = [];
+  const stopListening = registerListener(
+    'transactions.changed',
+    ({ transactionIds }) => void heard.push(transactionIds),
+    { name: 'categories-test', phase: 'notify' },
+  );
+  await request();
+  stopListening();
+  return heard;
+}
+
+const reportTotals = () => totalsOf(ledgerLines(db, { scope: 'reports' }));
+/** What a tracker adds up: spending in its categories and in everything under them. */
+const tracked = (categoryIds = db.select().from(trackers).get()?.itemIds) =>
+  totalsOf(ledgerLines(db, { scope: 'reports', categoryIds }))[0]?.spending;
+const track = (...itemIds: string[]) =>
+  db.insert(trackers).values({ name: 'T', kind: 'category', itemIds }).run();
+
+/** Everything a deletion or a merge may change. */
+const snapshot = () =>
+  [categories, transactions, payees, plannedItems, trackers, savedFilters, rules].map((table) =>
+    db.select().from(table).all(),
+  );
 
 describe('the list', () => {
   it('counts transactions as the register finds them: with all under it, a split once', async () => {
@@ -218,15 +246,7 @@ describe('deleting', () => {
     });
     expect(categoryOf(id), 'nothing changed').toBe(old);
 
-    const heard: string[][] = [];
-    const stopListening = registerListener(
-      'transactions.changed',
-      ({ transactionIds }) => void heard.push(transactionIds),
-      { name: 'categories-test', phase: 'notify' },
-    );
-    expect((await remove(old, { replacementId: next })).status).toBe(204);
-    stopListening();
-    expect(heard).toEqual([[id]]);
+    expect(await heardDuring(() => remove(old, { replacementId: next }))).toEqual([[id]]);
     expect(categoryOf(id)).toBe(next);
     expect(db.select().from(payees).get()?.defaultCategoryId).toBe(next);
     expect(db.select().from(savedFilters).get()?.filter).toEqual({ categoryIds: [next] });
@@ -267,15 +287,96 @@ describe('deleting', () => {
     });
   });
 
-  it('refuses a replacement of another kind, under it, or that is not there', async () => {
+  it('refuses a replacement of another kind, itself, or one that is not there', async () => {
     const food = addCategory(db, 'Food').id;
-    const dining = under(food, 'Dining').id;
     const pay = addCategory(db, 'Pay', { kind: 'income' }).id;
     const codes = [];
-    for (const replacementId of [pay, dining, food, accountId]) {
+    for (const replacementId of [pay, food, accountId]) {
       codes.push((await remove(food, { replacementId })).body.error.code);
     }
-    expect(codes).toEqual(['other_kind', 'circular', 'circular', 'not_found']);
+    expect(codes).toEqual(['other_kind', 'circular', 'not_found']);
+  });
+
+  it('takes one that was under it as the replacement', async () => {
+    const food = addCategory(db, 'Food').id;
+    const dining = under(food, 'Dining').id;
+    const brunch = under(dining, 'Brunch').id;
+    const { id } = spend(food);
+    expect((await remove(food, { replacementId: brunch })).status).toBe(204);
+    expect(categoryOf(id)).toBe(brunch);
+    expect(await outline()).toEqual(['Dining', '-Brunch']);
+  });
+
+  it('keeps transfers out of income and spending', async () => {
+    const moves = addCategory(db, 'Moves', { kind: 'transfer' }).id;
+    const other = addCategory(db, 'Between friends', { kind: 'transfer' }).id;
+    spend(addCategory(db, 'Food').id);
+    const pair = [-500, 500].map((amount) =>
+      addTransaction(db, { accountId, amount, categoryId: moves }),
+    );
+    const before = reportTotals();
+    expect(before).toMatchObject([{ income: 0, spending: 500, count: 1 }]);
+    expect(await remove(moves, { replacementId: null })).toMatchObject({
+      status: 422,
+      body: { error: { code: 'transfer_needed' } },
+    });
+    expect((await remove(moves, { replacementId: other })).status).toBe(204);
+    expect(pair.map(({ id }) => categoryOf(id))).toEqual([other, other]);
+    expect(reportTotals()).toEqual(before);
+    expect((await remove(addCategory(db, 'Unused', { kind: 'transfer' }).id)).status).toBe(204);
+  });
+
+  describe('a parent', () => {
+    let [food, dining, groceries, home] = ['', '', '', ''];
+    beforeEach(() => {
+      food = addCategory(db, 'Food').id;
+      dining = under(food, 'Dining').id;
+      groceries = under(food, 'Groceries').id;
+      home = addCategory(db, 'Home').id;
+      spend(food);
+      for (const id of [dining, under(dining, 'Brunch').id, groceries]) spend(id);
+    });
+
+    it('leaves trackers and filters with all they found before', async () => {
+      track(food);
+      const filter = { categoryIds: [food, dining], text: 'x' };
+      db.insert(savedFilters).values({ name: 'F', filter }).run();
+      expect(tracked()).toBe(2000);
+      expect((await remove(food, { replacementId: home })).status).toBe(204);
+      expect(db.select().from(trackers).get()?.itemIds).toEqual([home, dining, groceries]);
+      expect(tracked()).toBe(2000);
+      expect(db.select().from(savedFilters).get()?.filter, 'each once').toEqual({
+        categoryIds: [home, dining, groceries],
+        text: 'x',
+      });
+    });
+
+    it('leaves them what was under it when its own transactions lose their category', async () => {
+      track(food);
+      expect((await remove(food, { replacementId: null })).status).toBe(204);
+      expect(db.select().from(trackers).get()?.itemIds).toEqual([dining, groceries]);
+      expect(tracked()).toBe(1500);
+    });
+
+    it('leaves a planned item about the replacement alone', async () => {
+      db.insert(plannedItems).values({ categoryId: food, target: 1, startMonth: '2026-01' }).run();
+      expect((await remove(food, { replacementId: home })).status).toBe(204);
+      expect(db.select().from(plannedItems).all()).toMatchObject([{ categoryId: home }]);
+    });
+
+    it('stays as it was, with all under it, when the deletion is refused later on', async () => {
+      track(food);
+      db.insert(plannedItems).values({ categoryId: food, target: 1, startMonth: '2026-01' }).run();
+      const before = snapshot();
+      const heard = await heardDuring(async () => {
+        // The plan refuses once everything under it has moved up.
+        expect(await remove(food, { replacementId: null })).toMatchObject({
+          body: { error: { code: 'category_in_plan' } },
+        });
+      });
+      expect(snapshot()).toEqual(before);
+      expect(heard).toEqual([]);
+    });
   });
 });
 
@@ -287,9 +388,49 @@ describe('merging', () => {
     const eating = addCategory(db, 'Eating', { sortOrder: 1 }).id;
     under(eating, 'Dining');
     const { id } = spend(eating);
-    expect((await merge(eating, food)).status).toBe(204);
+    track(eating);
+    expect(await heardDuring(() => merge(eating, food))).toEqual([[id]]);
     expect(categoryOf(id)).toBe(food);
     expect(await outline()).toEqual(['Food', '-Dining']);
+    expect(db.select().from(trackers).get()?.itemIds, 'which covers Dining').toEqual([food]);
+  });
+
+  it('keeps the look of what is under it, wherever that came from', async () => {
+    const food = addCategory(db, 'Food', { colour: 'green' }).id;
+    const trips = addCategory(db, 'Trips', { colour: 'rose', hidden: true }).id;
+    const abroad = under(trips, 'Abroad').id;
+    const meals = under(abroad, 'Meals').id;
+    expect((await merge(abroad, food)).status).toBe(204);
+    const look = { colour: 'rose', hidden: true };
+    expect((await list()).find(({ id }) => id === meals)).toMatchObject(look);
+
+    // Under a parent with the same look it goes on taking that from there.
+    const tours = under(trips, 'Tours').id;
+    const guides = under(tours, 'Guides').id;
+    expect((await merge(tours, trips)).status).toBe(204);
+    expect((await list()).find(({ id }) => id === guides)).toMatchObject({
+      ...look,
+      ownColour: null,
+      ownHidden: false,
+    });
+  });
+
+  it('changes nothing when a name is taken after others have moved', async () => {
+    const food = addCategory(db, 'Food').id;
+    under(food, 'Groceries');
+    const eating = addCategory(db, 'Eating').id;
+    under(eating, 'Dining', 'expense', { sortOrder: 0 });
+    under(eating, 'Grocéries', 'expense', { sortOrder: 1 });
+    spend(eating);
+    track(eating);
+    const before = snapshot();
+    const heard = await heardDuring(async () => {
+      expect(await merge(eating, food)).toMatchObject({
+        body: { error: { code: 'child_name_taken' } },
+      });
+    });
+    expect(snapshot()).toEqual(before);
+    expect(heard).toEqual([]);
   });
 
   it('refuses what would not fit, or would hide a name', async () => {

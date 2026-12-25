@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { ApiError } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
+import { useReference } from '@/web/lib/reference';
 
 export type RecordFeature = 'categories' | 'tags' | 'payees';
 
@@ -48,6 +49,8 @@ export function clashIn(error: Error | null) {
  * about stays while the dialog fades out.
  */
 export function useDialogs<Dialog>() {
+  // Loaded ahead: a picker that is still loading as its dialog opens cannot take the focus.
+  useReference();
   const [state, setState] = useState<{ shown: Dialog | null; isOpen: boolean; key: number }>({
     shown: null,
     isOpen: false,

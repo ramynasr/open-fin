@@ -1,6 +1,6 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { fireEvent, render, screen } from '@testing-library/react';
-import { vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { expect, vi } from 'vitest';
 import type { Usage } from '@/shared/records';
 import { App } from '@/web/app';
 import { testReference } from '@/web/lib/testing';
@@ -24,7 +24,7 @@ export function openPage(path: string, answer: (request: SentRequest) => unknown
     const request = { method: init.method ?? 'GET', path: pathname, body };
     if (request.method !== 'GET') changes.push(request);
     if (pathname === '/api/reference') return Response.json(testReference);
-    const result = answer(request) ?? null;
+    const result = (await answer(request)) ?? null;
     if (result instanceof Response) return result;
     return result === null ? new Response(null, { status: 204 }) : Response.json(result);
   });
@@ -43,7 +43,9 @@ export const unused: Usage = {
 
 export async function act(name: string, action: string) {
   fireEvent.click(await screen.findByRole('button', { name: `Actions for ${name}` }));
-  fireEvent.click(await screen.findByRole('menuitem', { name: action }));
+  const item = await screen.findByRole('menuitem', { name: action });
+  await waitFor(() => expect(item.getAttribute('aria-disabled')).not.toBe('true'));
+  fireEvent.click(item);
 }
 export async function choose(picker: RegExp, option: RegExp) {
   fireEvent.click(await screen.findByRole('combobox', { name: picker }));

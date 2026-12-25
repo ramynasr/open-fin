@@ -1,13 +1,22 @@
 import { Link } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { Ellipsis } from 'lucide-react';
-import { type ReactNode, useEffect, useEffectEvent, useRef } from 'react';
+import {
+  type ComponentProps,
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+} from 'react';
 import { type Filter, filterToParams } from '@/shared/filters';
 import type { Usage } from '@/shared/records';
 import { Button } from '@/web/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/web/components/ui/dropdown-menu';
 
@@ -61,29 +70,37 @@ export function describeUsage(usage: Usage): string {
   return parts.length > 0 ? `Used by ${list.format(parts)}.` : 'Nothing uses it.';
 }
 
-/** The button at the end of a row, with what can be done to its record. */
+const IsBusy = createContext(false);
+
+/** The button at the end of a row, with what can be done to its record: a `RowAction` for each. */
 export function RowMenu({
   name,
   autoFocus = false,
+  isBusy = false,
   children,
 }: {
   name: string;
-  /** Takes the focus as it appears, for a row that was made anew in another place. */
+  /**
+   * Takes the focus once this is true, or as the row appears, when the row that had it is gone. For
+   * a record that was put elsewhere, or that others were merged into.
+   */
   autoFocus?: boolean;
+  /** While the rows are out of date after a change, nothing can be done to them. */
+  isBusy?: boolean;
   children: ReactNode;
 }) {
   const button = useRef<HTMLButtonElement>(null);
-  // The focus was lost with the old row, or is still in the dialog that moved it, which is fading
+  // The focus was lost with the old row, or is still in the dialog that changed it, which is fading
   // out. When the owner unfolds this row later, it is on something else in the page.
-  const takesFocus = useEffectEvent(() => {
+  const takeFocus = useEffectEvent(() => {
     const { activeElement } = document;
-    return (
-      autoFocus && (activeElement === document.body || activeElement?.closest('[role=dialog]'))
-    );
+    if (activeElement === document.body || activeElement?.closest('[role$=dialog]')) {
+      button.current?.focus();
+    }
   });
   useEffect(() => {
-    if (takesFocus()) button.current?.focus();
-  }, []);
+    if (autoFocus) takeFocus();
+  }, [autoFocus]);
 
   return (
     <DropdownMenu>
@@ -101,11 +118,15 @@ export function RowMenu({
         <Ellipsis />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56 max-md:[&_[role=menuitem]]:min-h-10">
-        {children}
+        <IsBusy value={isBusy}>{children}</IsBusy>
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
+
+export const RowAction = ({ disabled, ...props }: ComponentProps<typeof DropdownMenuItem>) => (
+  <DropdownMenuItem {...props} disabled={useContext(IsBusy) || disabled} />
+);
 
 export const Dot = ({ color, className }: { color: string; className?: string }) => (
   <span

@@ -49,7 +49,7 @@ export interface CategoryItem extends CategoryRef {
   transactionCount: number;
 }
 
-type Place = Pick<CategoryRef, 'id' | 'parentId'>;
+type Place = Pick<CategoryRef, 'id' | 'parentId' | 'kind'>;
 
 /** The tree as the rules below need it. The server and the pages ask the same questions. */
 export function treeOf<T extends Place>(categories: readonly T[]) {
@@ -65,7 +65,17 @@ export function treeOf<T extends Place>(categories: readonly T[]) {
   /** Whether it is `aboveId` or somewhere under it. */
   const isWithin = (id: string | null, aboveId: string): boolean =>
     id !== null && (id === aboveId || isWithin(byId.get(id)?.parentId ?? null, aboveId));
-  /** Whether a category, with all under it, would stay within `maxDepth` there. */
-  const fits = (id: string, parentId: string | null) => depth(parentId) + height(id) <= maxDepth;
-  return { byId, children, depth, height, isWithin, fits };
+  /**
+   * Why a category cannot `move` under another one, `merge` into it, or be deleted and leave its
+   * records to it (`replace`). Null when it can.
+   */
+  const whyNot = (id: string, action: 'move' | 'merge' | 'replace', targetId: string) => {
+    // What is under a deleted category moves up, so one of those can take its place.
+    if (action === 'replace' ? targetId === id : isWithin(targetId, id)) return 'circular';
+    if (byId.get(targetId)?.kind !== byId.get(id)?.kind) return 'other_kind';
+    // A merge only brings what is under it along, and a deletion nothing.
+    const levels = { move: height(id), merge: height(id) - 1, replace: 0 }[action];
+    return depth(targetId) + levels > maxDepth ? 'too_deep' : null;
+  };
+  return { byId, children, depth, isWithin, whyNot };
 }

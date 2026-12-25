@@ -11,7 +11,6 @@ import { Badge } from '@/web/components/ui/badge';
 import { Button } from '@/web/components/ui/button';
 import {
   DropdownMenuGroup,
-  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from '@/web/components/ui/dropdown-menu';
@@ -21,7 +20,7 @@ import { seriesColor } from '@/web/lib/chart-colors';
 import { kindLabels } from '@/web/lib/kind-labels';
 import { type DialogProps, useDialogs, useRecordChange } from '../records/changes';
 import { DeleteDialog, MergeDialog } from '../records/dialogs';
-import { RowMenu, UsageLink } from '../records/parts';
+import { RowAction, RowMenu, UsageLink } from '../records/parts';
 import { categoriesQuery, mergeCategory } from './api';
 import { CategoryForm, type CategoryTree, MoveDialog } from './category-form';
 
@@ -35,22 +34,59 @@ interface TreeProps {
   closed: ReadonlySet<string>;
   onToggle: (id: string) => void;
   open: (dialog: Shown) => void;
-  /** The one just put elsewhere, whose row is a new one there. */
-  movedId: string | null;
+  onChange: (request: () => Promise<unknown>) => void;
+  /** From a change until the rows show it. They cannot be changed again before that. */
+  isBusy: boolean;
+  /** Whose row takes the focus from one that is gone. */
+  focusId: string | null;
+}
+
+/** Where the focus goes after a change, once the category in `goneId` is out of the tree. */
+interface Landing {
+  focusId: string | null;
+  goneId?: string;
 }
 
 export function CategoriesPage() {
-  const { data, isPending, refetch } = useQuery(categoriesQuery);
+  const { data, isPending, isFetching, refetch } = useQuery(categoriesQuery);
   const tree = useMemo(() => treeOf(data ?? []), [data]);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const { shown, key, open, props } = useDialogs<Shown>();
-  const movedId = shown?.name === 'move' ? shown.category.id : null;
+  const [landing, setLanding] = useState<Landing | null>(null);
+  const isLanding = landing && !tree.byId.has(landing.goneId ?? '');
+  const change = useRecordChange('categories');
+  // `isPending` follows a moment after the key press, and a second press can come before that.
+  const [isSending, setIsSending] = useState(false);
   const parents = (data ?? []).filter(({ id }) => tree.children(id).length > 0);
 
   function toggle(id: string) {
     const next = new Set(closed);
     if (!next.delete(id)) next.add(id);
     setClosed(next);
+  }
+
+  function handleChange(request: () => Promise<unknown>) {
+    setIsSending(true);
+    change.mutate(request, { onSettled: () => setIsSending(false) });
+  }
+
+  /** Unfolds a category and all above it. */
+  const reveal = (id: string | null) =>
+    setClosed(new Set([...closed].filter((other) => !tree.isWithin(id, other))));
+
+  function openDialog(dialog: Shown) {
+    setLanding(null);
+    open(dialog);
+  }
+
+  function handleReplaced({ id }: CategoryItem, toId: string) {
+    reveal(toId);
+    setLanding({ focusId: toId, goneId: id });
+  }
+
+  function handleDeleted(category: CategoryItem, replacementId?: string | null) {
+    if (replacementId) return handleReplaced(category, replacementId);
+    setLanding({ focusId: neighbourOf(tree, category), goneId: category.id });
   }
 
   return (
@@ -67,7 +103,7 @@ export function CategoriesPage() {
               {closed.size > 0 ? 'Unfold all' : 'Fold all'}
             </Button>
           )}
-          <Button onClick={() => open({ name: 'add', parentId: null })}>
+          <Button onClick={() => openDialog({ name: 'add', parentId: null })}>
             <Plus />
             Add category
           </Button>
@@ -91,28 +127,66 @@ export function CategoriesPage() {
               key={kind}
               label={kindLabels[kind]}
               roots={tree.children(null).filter((category) => category.kind === kind)}
-              {...{ tree, closed, onToggle: toggle, open, movedId }}
+              {...{ tree, closed, onToggle: toggle, open: openDialog }}
+              onChange={handleChange}
+              isBusy={isSending || change.isPending || isFetching}
+              focusId={isLanding ? landing.focusId : null}
             />
           ))}
         </div>
       )}
       {shown?.name === 'add' && (
-        <CategoryForm key={key} {...props} tree={tree} parentId={shown.parentId} />
+        <CategoryForm key={key} {...props} tree={tree} parentId={shown.parentId} onAdded={reveal} />
       )}
       {shown?.name === 'edit' && (
-        <CategoryForm key={key} {...props} tree={tree} category={shown.category} />
+        <CategoryForm
+          key={key}
+          {...props}
+          tree={tree}
+          category={shown.category}
+          onMerged={(toId) => handleReplaced(shown.category, toId)}
+        />
       )}
       {shown?.name === 'move' && (
-        <MoveDialog key={key} {...props} tree={tree} category={shown.category} />
+        <MoveDialog
+          key={key}
+          {...props}
+          tree={tree}
+          category={shown.category}
+          onMoved={(parentId) => {
+            reveal(parentId);
+            setLanding({ focusId: shown.category.id });
+          }}
+        />
       )}
       {shown?.name === 'merge' && (
-        <MergeCategory key={key} {...props} tree={tree} category={shown.category} />
+        <MergeCategory
+          key={key}
+          {...props}
+          tree={tree}
+          category={shown.category}
+          onMerged={(toId) => handleReplaced(shown.category, toId)}
+        />
       )}
       {shown?.name === 'delete' && (
-        <DeleteCategory key={key} {...props} tree={tree} category={shown.category} />
+        <DeleteCategory
+          key={key}
+          {...props}
+          tree={tree}
+          category={shown.category}
+          onDeleted={(replacementId) => handleDeleted(shown.category, replacementId)}
+        />
       )}
     </PageShell>
   );
+}
+
+/** The one that comes to the place of a deleted category, or else the nearest. */
+function neighbourOf(tree: CategoryTree, { id, parentId }: CategoryItem): string | null {
+  const siblings = tree.children(parentId);
+  const index = siblings.findIndex((sibling) => sibling.id === id);
+  const next = tree.children(id)[0] ?? siblings[index + 1] ?? siblings[index - 1];
+  return next?.id ?? parentId;
 }
 
 function KindSection({
@@ -167,9 +241,8 @@ interface CategoryRowProps extends TreeProps {
 const indents = ['pl-2', 'pl-8', 'pl-14'];
 
 function CategoryRow({ category, before, after, ...rest }: CategoryRowProps) {
-  const { tree, closed, onToggle, open, movedId } = rest;
+  const { tree, closed, onToggle, open, onChange, isBusy, focusId } = rest;
   const { id, name, colour, hidden, ownHidden, systemKey, parentId } = category;
-  const change = useRecordChange('categories');
   const children = tree.children(id);
   const depth = tree.depth(id);
   const isOpen = !closed.has(id);
@@ -177,9 +250,9 @@ function CategoryRow({ category, before, after, ...rest }: CategoryRowProps) {
   const isSystem = systemKey !== null;
 
   const place = (json: CategoryPlace) =>
-    change.mutate(() => send(api.categories[':id'].place.$put({ param: { id }, json })));
+    onChange(() => send(api.categories[':id'].place.$put({ param: { id }, json })));
   const hide = () =>
-    change.mutate(() =>
+    onChange(() =>
       send(api.categories[':id'].$patch({ param: { id }, json: { hidden: !ownHidden } })),
     );
 
@@ -229,12 +302,10 @@ function CategoryRow({ category, before, after, ...rest }: CategoryRowProps) {
         <span className="ml-auto shrink-0">
           <UsageLink name={name} count={category.transactionCount} filter={{ categoryIds: [id] }} />
         </span>
-        <RowMenu name={name} autoFocus={id === movedId}>
-          <DropdownMenuItem onClick={() => open({ name: 'edit', category })}>
-            Edit…
-          </DropdownMenuItem>
+        <RowMenu name={name} autoFocus={id === focusId} isBusy={isBusy}>
+          <RowAction onClick={() => open({ name: 'edit', category })}>Edit…</RowAction>
           {depth < maxDepth && (
-            <DropdownMenuItem
+            <RowAction
               onClick={() => {
                 // The new one should be in sight.
                 if (!isOpen) onToggle(id);
@@ -242,9 +313,9 @@ function CategoryRow({ category, before, after, ...rest }: CategoryRowProps) {
               }}
             >
               Add one under it…
-            </DropdownMenuItem>
+            </RowAction>
           )}
-          <DropdownMenuItem onClick={hide}>{ownHidden ? 'Stop hiding' : 'Hide'}</DropdownMenuItem>
+          <RowAction onClick={hide}>{ownHidden ? 'Stop hiding' : 'Hide'}</RowAction>
           <DropdownMenuSeparator />
           {isSystem ? (
             <DropdownMenuGroup>
@@ -254,31 +325,28 @@ function CategoryRow({ category, before, after, ...rest }: CategoryRowProps) {
             </DropdownMenuGroup>
           ) : (
             <>
-              <DropdownMenuItem
+              <RowAction
                 disabled={!before}
                 onClick={() => before && place({ parentId, beforeId: before.id })}
               >
                 Move up
-              </DropdownMenuItem>
-              <DropdownMenuItem
+              </RowAction>
+              <RowAction
                 disabled={after.length === 0}
                 onClick={() => place({ parentId, beforeId: after[1]?.id ?? null })}
               >
                 Move down
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => open({ name: 'move', category })}>
+              </RowAction>
+              <RowAction onClick={() => open({ name: 'move', category })}>
                 Move elsewhere…
-              </DropdownMenuItem>
+              </RowAction>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => open({ name: 'merge', category })}>
+              <RowAction onClick={() => open({ name: 'merge', category })}>
                 Merge into another…
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                variant="destructive"
-                onClick={() => open({ name: 'delete', category })}
-              >
+              </RowAction>
+              <RowAction variant="destructive" onClick={() => open({ name: 'delete', category })}>
                 Delete…
-              </DropdownMenuItem>
+              </RowAction>
             </>
           )}
         </RowMenu>
@@ -294,23 +362,19 @@ interface ReplaceProps extends DialogProps {
 }
 
 const names = new Intl.ListFormat('en-CA', { type: 'conjunction' });
+const listNames = (categories: CategoryItem[]) => names.format(categories.map(({ name }) => name));
 const describeChildren = (children: CategoryItem[]) =>
   children.length > 3
     ? `The ${children.length} categories under it move`
-    : `${names.format(children.map(({ name }) => name))} ${children.length === 1 ? 'moves' : 'move'}`;
+    : `${listNames(children)} ${children.length === 1 ? 'moves' : 'move'}`;
 
-/** What can take the place of a category: one of the same kind, and not one under it. */
-const canReplace =
-  (tree: CategoryTree, { id, kind }: CategoryItem) =>
-  (other: { id: string }) =>
-    tree.byId.get(other.id)?.kind === kind && !tree.isWithin(other.id, id);
-
-function MergeCategory({ tree, category, ...dialog }: ReplaceProps) {
+function MergeCategory({
+  tree,
+  category,
+  ...dialog
+}: ReplaceProps & { onMerged: (toId: string) => void }) {
   const { id, name } = category;
   const children = tree.children(id);
-  const isAllowed = canReplace(tree, category);
-  // What is under it comes along, and has to fit there.
-  const fits = (other: { id: string }) => tree.depth(other.id) + tree.height(id) - 1 <= maxDepth;
   return (
     <MergeDialog
       {...dialog}
@@ -326,7 +390,7 @@ function MergeCategory({ tree, category, ...dialog }: ReplaceProps) {
           {...target}
           label="Category"
           includeTransfers
-          offers={(other) => isAllowed(other) && fits(other)}
+          offers={(other) => !tree.whyNot(id, 'merge', other.id)}
         />
       )}
       merge={(toId) => mergeCategory(id, toId)}
@@ -334,9 +398,18 @@ function MergeCategory({ tree, category, ...dialog }: ReplaceProps) {
   );
 }
 
-function DeleteCategory({ tree, category, ...dialog }: ReplaceProps) {
-  const { id } = category;
+function DeleteCategory({
+  tree,
+  category,
+  ...dialog
+}: ReplaceProps & { onDeleted: (replacementId?: string | null) => void }) {
+  const { id, kind, parentId } = category;
   const children = tree.children(id);
+  /** Those that will not be under what takes its place, as they were under this one. */
+  const leftBy = (replacementId: string | null) =>
+    replacementId && tree.isWithin(parentId, replacementId)
+      ? []
+      : children.filter((child) => child.id !== replacementId);
   return (
     <DeleteDialog
       {...dialog}
@@ -348,14 +421,28 @@ function DeleteCategory({ tree, category, ...dialog }: ReplaceProps) {
           {...target}
           label="Use this instead"
           includeTransfers
-          // An item of the plan is about a category, and means nothing without one.
-          allowNone={usage.planned === 0}
-          offers={canReplace(tree, category)}
+          // An item of the plan is about a category, and means nothing without one. A transfer
+          // without one would count as income or spending.
+          allowNone={usage.planned === 0 && kind !== 'transfer'}
+          offers={(other) => !tree.whyNot(id, 'replace', other.id)}
         />
       )}
-      consequence={() =>
-        children.length > 0 && <p>{describeChildren(children)} up one level, into its place.</p>
-      }
+      consequence={({ planned }, replacementId) => {
+        const left = leftBy(replacementId);
+        return (
+          <>
+            {children.length > 0 && (
+              <p>{describeChildren(children)} up one level, into its place.</p>
+            )}
+            {planned > 0 && left.length > 0 && (
+              <p>
+                What you planned for it will no longer cover{' '}
+                {left.length > 3 ? 'what is under it' : listNames(left)}.
+              </p>
+            )}
+          </>
+        );
+      }}
       remove={(replacementId) =>
         send(api.categories[':id'].$delete({ param: { id }, json: { replacementId } }))
       }

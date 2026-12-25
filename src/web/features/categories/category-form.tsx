@@ -37,11 +37,14 @@ interface CategoryFormProps extends DialogProps {
   category?: CategoryItem;
   /** Where a new one goes first. */
   parentId?: string | null;
+  onAdded?: (parentId: string | null) => void;
+  onMerged?: (toId: string) => void;
 }
 
 /** Give it another `key` each time it opens. */
-export function CategoryForm({ tree, category, parentId = null, ...dialog }: CategoryFormProps) {
-  const { control, formState, handleSubmit, watch } = useForm<Values>({
+export function CategoryForm(props: CategoryFormProps) {
+  const { tree, category, parentId = null, onAdded, onMerged, ...dialog } = props;
+  const { control, formState, getValues, handleSubmit, watch } = useForm<Values>({
     defaultValues: {
       name: category?.name ?? '',
       parentId: category ? category.parentId : parentId,
@@ -52,7 +55,10 @@ export function CategoryForm({ tree, category, parentId = null, ...dialog }: Cat
     resolver: zodResolver(schema),
   });
   const close = () => dialog.onOpenChange(false);
-  const change = useRecordChange('categories', close);
+  const change = useRecordChange('categories', () => {
+    close();
+    if (!category) onAdded?.(getValues('parentId'));
+  });
   const save = handleSubmit(({ parentId, kind, ...look }) =>
     change.mutate(() =>
       category
@@ -92,7 +98,10 @@ export function CategoryForm({ tree, category, parentId = null, ...dialog }: Cat
             saveError={change.error}
             self={canMerge ? category : undefined}
             merge={(toId) => mergeCategory(category?.id ?? '', toId)}
-            onMerged={close}
+            onMerged={(toId) => {
+              close();
+              onMerged?.(toId);
+            }}
           />
         )}
       />
@@ -184,13 +193,17 @@ function ParentField({ value, onChange, offers }: ParentFieldProps) {
 interface MoveDialogProps extends DialogProps {
   tree: CategoryTree;
   category: CategoryItem;
+  onMoved: (parentId: string | null) => void;
 }
 
 /** Puts a category, with all under it, in another place of the same kind. */
-export function MoveDialog({ tree, category, ...dialog }: MoveDialogProps) {
-  const { id, name, kind } = category;
+export function MoveDialog({ tree, category, onMoved, ...dialog }: MoveDialogProps) {
+  const { id, name } = category;
   const [parentId, setParentId] = useState(category.parentId);
-  const change = useRecordChange('categories', () => dialog.onOpenChange(false));
+  const change = useRecordChange('categories', () => {
+    dialog.onOpenChange(false);
+    onMoved(parentId);
+  });
   const json = { parentId, beforeId: null };
   return (
     <FormDialog
@@ -213,11 +226,7 @@ export function MoveDialog({ tree, category, ...dialog }: MoveDialogProps) {
       <ParentField
         value={parentId}
         onChange={setParentId}
-        offers={(other) =>
-          tree.byId.get(other.id)?.kind === kind &&
-          !tree.isWithin(other.id, id) &&
-          tree.fits(id, other.id)
-        }
+        offers={(other) => !tree.whyNot(id, 'move', other.id)}
       />
     </FormDialog>
   );

@@ -201,9 +201,10 @@ from the bank or the owner for that day unless `replace` is set.
 **Writing names.** Payees, tags and categories have a unique `name_key` next to their `name`. Write
 both with `named(name)` from `src/shared/names.ts`, for changes as well: `set(named(name))`. Look a
 name up by `nameKey(name)`. Category names are unique within their parent. The key tells accents
-apart, because bank files can hold both "Été" and "Ete". A name the owner types goes through
-`refuseTakenName` from `src/server/lib/names.ts` first, which does not: it answers 409 `name_taken`
-with the record that has the name in the details.
+apart, because bank files can hold both "Été" and "Ete". Adding or renaming one of these records
+goes through `refuseTakenName` from `src/server/lib/names.ts` first, which does not: it answers 409
+`name_taken` with the record that has the name in the details. A payee typed on a transaction is
+never refused: use the payee with its key, or add one.
 
 **Periods.** "Prior period" always comes from `priorRange`, which compares finished periods whole
 and the one in progress with the same days of its counterpart. Move a date with `addMonths` and a
@@ -220,10 +221,12 @@ runs again within the hour, so it must be safe to repeat.
 call `reassignCategory`, `reassignPayee` or `reassignTag` from `src/server/lib/reassign.ts`, with the
 replacement or null. They change every record that refers to it, soft-deleted transactions
 included, and also the ids kept in JSON (rules, trackers, saved filters and reports, settings,
-import batches), which the database does not check. A new JSON column that keeps ids goes in the
-list there, and in `readUsage` of `src/server/lib/usage.ts`, which counts what refers to a record so
-that the owner can be asked first. Merge a category only into one of the same kind, because the
-exclusions of a transfer differ. Rules hold a payee's name, not its id: call `renamePayeeInRules` when
+import batches), which the database does not check. A new JSON column that keeps ids goes in
+`storedIds` there, which also says what `readUsage` of `src/server/lib/usage.ts` counts it as: that
+tells the owner what refers to a record before it goes. Merge a category only into one of the same
+kind, because the exclusions of a transfer differ, and never take a transfer category away without
+another in its place. A filter with a category also covers what is under it. When that moves
+elsewhere, give its ids as `released`, and the filters name them from then on. Rules hold a payee's name, not its id: call `renamePayeeInRules` when
 it changes. Tell others with `emitChanged(db, ids)`. Ids inside longer text, such as a `dedupe_key`,
 are not replaced.
 

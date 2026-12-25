@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { type ComponentProps, type ReactNode, useRef, useState } from 'react';
+import { type ComponentProps, type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { none } from '@/shared/filters';
 import { isUsed, type Usage } from '@/shared/records';
@@ -23,6 +23,8 @@ export const nouns: Record<RecordFeature, string> = {
 export interface TargetPickerProps {
   value: string | null;
   onChange: (id: string) => void;
+  /** The button of the picker, which gets the focus. */
+  ref: Ref<HTMLButtonElement>;
   'aria-invalid': boolean;
 }
 
@@ -33,7 +35,7 @@ interface MergeDialogProps extends DialogProps {
   note?: string;
   picker: (props: TargetPickerProps) => ReactNode;
   merge: (toId: string) => Promise<unknown>;
-  onMerged?: () => void;
+  onMerged?: (toId: string) => void;
 }
 
 /** Asks which record takes over what others are used for. */
@@ -41,6 +43,7 @@ export function MergeDialog(props: MergeDialogProps) {
   const { feature, names, note, picker, merge, onMerged, open, onOpenChange } = props;
   const [toId, setToId] = useState<string | null>(null);
   const [isMissing, setIsMissing] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
   const noun = nouns[feature];
   const isOne = names.length === 1;
   const change = useRecordChange(feature, () => {
@@ -48,8 +51,15 @@ export function MergeDialog(props: MergeDialogProps) {
       isOne ? `${names[0]} is merged` : `${names.length} ${feature} are merged into one`,
     );
     onOpenChange(false);
-    onMerged?.();
+    if (toId) onMerged?.(toId);
   });
+
+  function submit() {
+    if (toId) return change.mutate(() => merge(toId));
+    setIsMissing(true);
+    button.current?.focus();
+  }
+
   return (
     <FormDialog
       open={open}
@@ -63,7 +73,7 @@ export function MergeDialog(props: MergeDialogProps) {
       submitLabel="Merge"
       pending={change.isPending}
       errors={change.error ? [change.error.message] : []}
-      onSubmit={() => (toId ? change.mutate(() => merge(toId)) : setIsMissing(true))}
+      onSubmit={submit}
     >
       {!isOne && <p className="line-clamp-4">{names.join(', ')}</p>}
       <Field
@@ -71,7 +81,12 @@ export function MergeDialog(props: MergeDialogProps) {
         hint={note}
         error={isMissing && !toId && `Choose a ${noun}`}
       >
-        {picker({ value: toId, onChange: setToId, 'aria-invalid': isMissing && !toId })}
+        {picker({
+          value: toId,
+          onChange: setToId,
+          ref: button,
+          'aria-invalid': isMissing && !toId,
+        })}
       </Field>
     </FormDialog>
   );
@@ -81,12 +96,13 @@ interface DeleteDialogProps extends DialogProps {
   feature: RecordFeature;
   record: { id: string; name: string };
   usage: () => Promise<Usage>;
-  /** What happens besides, for example to the transactions. */
-  consequence?: (usage: Usage) => ReactNode;
+  /** What happens besides, for example to the transactions. Also gets what is chosen so far. */
+  consequence?: (usage: Usage, replacementId: string | null) => ReactNode;
   /** Asks for a replacement when the record is in use. Its value may be `none`. */
   replacement?: (props: TargetPickerProps, usage: Usage) => ReactNode;
   /** Null leaves what used the record without one. Undefined: nothing was asked. */
   remove: (replacementId?: string | null) => Promise<unknown>;
+  onDeleted?: (replacementId?: string | null) => void;
 }
 
 /** Says what uses a record before it is deleted. */
@@ -94,6 +110,7 @@ export function DeleteDialog(props: DeleteDialogProps) {
   const { feature, record, consequence, replacement, remove, open, onOpenChange } = props;
   const [chosen, setChosen] = useState<string | null>(null);
   const [isMissing, setIsMissing] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
   // The change makes every count out of date at once, while this dialog is still there.
   const isDeleted = useRef(false);
   const { data, isError, refetch, isFetching } = useQuery(
@@ -109,13 +126,21 @@ export function DeleteDialog(props: DeleteDialogProps) {
     isDeleted.current = true;
     toast.success(`${record.name} is deleted`);
     onOpenChange(false);
+    props.onDeleted?.(replacementId);
   });
   const needsReplacement = data !== undefined && replacement !== undefined && isUsed(data);
+  const replacementId = needsReplacement ? (chosen === none ? null : chosen) : undefined;
+  // It only appears once the dialog knows what uses the record, and until then Cancel has the focus.
+  useEffect(() => {
+    if (needsReplacement) button.current?.focus();
+  }, [needsReplacement]);
 
   function submit() {
     if (!data) return;
-    if (needsReplacement && !chosen) return setIsMissing(true);
-    change.mutate(() => remove(needsReplacement ? (chosen === none ? null : chosen) : undefined));
+    if (needsReplacement && !chosen) {
+      setIsMissing(true);
+      button.current?.focus();
+    } else change.mutate(() => remove(replacementId));
   }
 
   return (
@@ -142,12 +167,17 @@ export function DeleteDialog(props: DeleteDialogProps) {
               error={isMissing && !chosen && 'Choose what takes its place'}
             >
               {replacement(
-                { value: chosen, onChange: setChosen, 'aria-invalid': isMissing && !chosen },
+                {
+                  value: chosen,
+                  onChange: setChosen,
+                  ref: button,
+                  'aria-invalid': isMissing && !chosen,
+                },
                 data,
               )}
             </Field>
           )}
-          {consequence?.(data)}
+          {consequence?.(data, chosen)}
         </>
       )}
     </FormDialog>
@@ -166,18 +196,20 @@ interface NameFieldProps {
   /** The record as it is, when it could be merged into the one that has the name. */
   self?: { name: string };
   merge: (toId: string) => Promise<unknown>;
-  onMerged: () => void;
+  onMerged: (toId: string) => void;
 }
 
 /** The name in a form. When another record has it, the owner can make the two one. */
 export function NameField(props: NameFieldProps) {
   const { feature, field, fieldState, hint, readOnly, saveError, self, merge, onMerged } = props;
   const [isAsking, setIsAsking] = useState(false);
-  const change = useRecordChange(feature, onMerged);
+  /** Why merging failed, and the clash it was meant to solve. */
+  const [refusal, setRefusal] = useState<{ message: string; clash: Error | null } | null>(null);
   const other = clashIn(saveError);
+  const change = useRecordChange(feature, () => other && onMerged(other.id));
   const clash = other && (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      {(change.error ?? saveError)?.message}
+      {(refusal?.clash === saveError ? refusal : saveError)?.message}
       {self && (
         <Button variant="outline" size="xs" onClick={() => setIsAsking(true)}>
           Merge into {other.name}…
@@ -198,7 +230,11 @@ export function NameField(props: NameFieldProps) {
         confirmLabel="Merge"
         pending={change.isPending}
         onConfirm={() =>
-          other && change.mutate(() => merge(other.id), { onSettled: () => setIsAsking(false) })
+          other &&
+          change.mutate(() => merge(other.id), {
+            onError: ({ message }) => setRefusal({ message, clash: saveError }),
+            onSettled: () => setIsAsking(false),
+          })
         }
       />
     </>

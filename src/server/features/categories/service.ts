@@ -52,12 +52,7 @@ function refuseSystem({ name, systemKey }: CategoryRef, action: string) {
   fail(422, `Open Fin relies on “${name}”, so it cannot be ${action}`, { code: 'system_category' });
 }
 
-function checkFits(isFitting: boolean) {
-  if (isFitting) return;
-  fail(422, `Categories go ${maxDepth} levels deep, and this would be one more`, {
-    code: 'too_deep',
-  });
-}
+const tooDeep = `Categories go ${maxDepth} levels deep, and this would be one more`;
 
 const isUnder = (parentId: string | null) =>
   parentId === null ? isNull(categories.parentId) : eq(categories.parentId, parentId);
@@ -77,7 +72,7 @@ export function createCategory(db: Db, values: CategoryCreate): { id: string } {
   return db.transaction((tx) => {
     const tree = readTree(tx);
     const parent = parentId === null ? null : find(tree, parentId);
-    checkFits(tree.depth(parentId) < maxDepth);
+    if (tree.depth(parentId) >= maxDepth) fail(422, tooDeep, { code: 'too_deep' });
     refuseTakenName(tx, categories, name, { among: isUnder(parentId) });
     const { id } = tx
       .insert(categories)
@@ -110,8 +105,7 @@ export function placeCategory(db: Db, id: string, { parentId, beforeId }: Catego
     const tree = readTree(tx);
     const category = find(tree, id);
     refuseSystem(category, 'moved');
-    if (parentId !== null) checkTarget(tree, category, parentId);
-    checkFits(tree.fits(id, parentId));
+    if (parentId !== null) checkTarget(tree, category, 'move', parentId);
     if (parentId !== category.parentId) {
       refuseTakenName(tx, categories, category.name, { among: isUnder(parentId) });
     }
@@ -123,17 +117,21 @@ export function placeCategory(db: Db, id: string, { parentId, beforeId }: Catego
   });
 }
 
-/** Whether a category may go under another one, or its records to that one. */
-function checkTarget(tree: Tree, category: CategoryRef, targetId: string) {
+function checkTarget(
+  tree: Tree,
+  { id, name }: CategoryRef,
+  action: Parameters<Tree['whyNot']>[1],
+  targetId: string,
+) {
   const target = find(tree, targetId);
-  if (tree.isWithin(targetId, category.id)) {
-    fail(422, `“${target.name}” is “${category.name}” or under it`, { code: 'circular' });
-  }
-  if (target.kind !== category.kind) {
-    fail(422, 'Income, spending and transfers stay apart. Choose a category of the same kind.', {
-      code: 'other_kind',
-    });
-  }
+  const code = tree.whyNot(id, action, targetId);
+  if (!code) return;
+  const messages = {
+    circular: `“${target.name}” is “${name}”${action === 'replace' ? '' : ' or under it'}`,
+    other_kind: 'Income, spending and transfers stay apart. Choose a category of the same kind.',
+    too_deep: tooDeep,
+  };
+  fail(422, messages[code], { code });
 }
 
 export function readCategoryUsage(db: Db, id: string): Usage {
@@ -152,7 +150,7 @@ export function deleteCategory(db: Db, id: string, replacementId?: string | null
     const tree = readTree(tx);
     const category = find(tree, id);
     refuseSystem(category, 'deleted');
-    if (replacementId) checkTarget(tree, category, replacementId);
+    if (replacementId) checkTarget(tree, category, 'replace', replacementId);
     const usage = readUsage(tx, 'category', id);
     if (replacementId === undefined && isUsed(usage)) {
       fail(409, `“${category.name}” is in use. Choose what takes its place.`, {
@@ -160,11 +158,15 @@ export function deleteCategory(db: Db, id: string, replacementId?: string | null
         details: usage,
       });
     }
+    if (replacementId === null && category.kind === 'transfer' && isUsed(usage)) {
+      fail(422, 'Without it, transfers would count as income and spending. Choose another one.', {
+        code: 'transfer_needed',
+      });
+    }
     const { parentId } = category;
-    const order = idsUnder(tree, parentId).flatMap((other) =>
-      other === id ? idsUnder(tree, id) : other,
-    );
-    return replaceCategory(tx, id, { replacementId, parentId, order });
+    const released = idsUnder(tree, id);
+    const order = idsUnder(tree, parentId).flatMap((other) => (other === id ? released : other));
+    return replaceCategory(tx, tree, id, { replacementId, parentId, order, released });
   });
 }
 
@@ -174,10 +176,9 @@ export function mergeCategory(db: Db, id: string, toId: string): string[] {
     const tree = readTree(tx);
     const category = find(tree, id);
     refuseSystem(category, 'merged into another');
-    checkTarget(tree, category, toId);
-    checkFits(tree.depth(toId) + tree.height(id) - 1 <= maxDepth);
+    checkTarget(tree, category, 'merge', toId);
     const order = [...idsUnder(tree, toId).filter((other) => other !== id), ...idsUnder(tree, id)];
-    return replaceCategory(tx, id, { replacementId: toId, parentId: toId, order });
+    return replaceCategory(tx, tree, id, { replacementId: toId, parentId: toId, order });
   });
 }
 
@@ -187,32 +188,37 @@ interface Replacement {
   /** Where the categories under it go, and the order of all that are there then. */
   parentId: string | null;
   order: string[];
+  /** Those of them that do not go under the replacement, so that filters name them as well. */
+  released?: string[];
 }
 
 function replaceCategory(
   db: Db,
+  tree: Tree,
   id: string,
-  { replacementId, parentId, order }: Replacement,
+  { replacementId, parentId, order, released }: Replacement,
 ): string[] {
   const isGoing = eq(categories.id, id);
-  const children = db.select().from(categories).where(isUnder(id)).all();
-  const own = db.select().from(categories).where(isGoing).get();
+  const parent = parentId === null ? null : find(tree, parentId);
   // Its own name is free from here on, also for one under it.
   db.update(categories).set({ nameKey: id }).where(isGoing).run();
-  for (const child of children) {
+  for (const child of tree.children(id)) {
     refuseTakenName(db, categories, child.name, {
       among: and(isUnder(parentId), ne(categories.id, id)),
       isArriving: true,
     });
-    // It keeps the look it had from the one above it.
-    const look = { colour: child.colour ?? own?.colour, hidden: child.hidden || own?.hidden };
+    // It keeps the look it had from the ones above it, as far as the new one gives another.
+    const look = {
+      ...(child.colour !== (parent?.colour ?? null) && { colour: child.colour }),
+      ...(child.hidden && !parent?.hidden && { hidden: true }),
+    };
     db.update(categories)
       .set({ ...look, parentId })
       .where(eq(categories.id, child.id))
       .run();
   }
   setOrder(db, order);
-  const changed = reassignCategory(db, id, replacementId ?? null);
+  const changed = reassignCategory(db, id, replacementId ?? null, released);
   db.delete(categories).where(isGoing).run();
   return changed;
 }
