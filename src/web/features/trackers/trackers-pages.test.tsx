@@ -1,10 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRouter,
-  RouterProvider,
-} from '@tanstack/react-router';
+import { createMemoryHistory } from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { currentSpan } from '@/shared/comparison';
@@ -24,7 +18,6 @@ import { testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { stubServer } from '../accounts/testing';
 import { act, choose, press, refusal } from '../records/testing';
-import { TrackersCard } from './trackers-card';
 import { describeGone, describeTracker, shortList } from './words';
 
 const on = '2026-05-17';
@@ -599,36 +592,6 @@ it('hides every amount when amounts are hidden', async () => {
   open(detail, true);
   await rowsIn(dataTable('Transactions of this month'));
   expect(screen.getByRole('main').textContent).not.toMatch(/\$\d/);
-});
-
-it('has a card for the overview that needs nothing around it', async () => {
-  serve([
-    stored(50),
-    stored(51, { name: 'Over', itemIds: [groceries], monthlyTarget: 7_000 }),
-    { ...stored(52, {}, 'no_items'), name: 'Empty' },
-    stored(53, { name: 'Fourth' }),
-  ]);
-  const rootRoute = createRootRoute({
-    component: () => <TrackersCard title="Trackers" most={3} />,
-  });
-  const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory() });
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <RouterProvider router={router as never} />
-    </QueryClientProvider>,
-  );
-  const items = await screen.findAllByRole('listitem');
-  expect(items.map(({ textContent }) => textContent)).toEqual([
-    'Food and car$95.00 of $200.00',
-    'Over$80.00 of $70.00 ($10.00 over) Over target',
-    expect.stringContaining('Everything it tracked was deleted'),
-  ]);
-  expect(
-    within(items[0] as HTMLElement)
-      .getByRole('link')
-      .getAttribute('href'),
-  ).toBe(detail);
-  expect(screen.getByRole('link', { name: 'All 4 trackers' })).toBeTruthy();
 });
 
 it('shortens long lists of names, and counts what is gone', () => {

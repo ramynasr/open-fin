@@ -19,12 +19,16 @@ On `main` today:
   time; compared with other periods; saved reports; drill-down to the transactions.
 - **Trackers**: watch chosen categories, payees or tags against a monthly target.
 - **Recurring bills and income**, and the balance they lead to.
+- **Savings goals**: set a part of an account aside, and see what is left to spend.
 - **Net worth** of cash and debt accounts.
+- **Import** of CSV, OFX and QFX files, with a preview, a check for duplicates and undo.
+- **Overview and notices**: cards you can arrange, and news such as a large expense or a low balance.
 - **Backups** that can be restored from inside the app, an export of everything, and a switch that hides amounts.
 
-Still to come in v1: import of CSV, OFX and QFX files with profiles for Canadian banks, optional live
-sync through a provider you sign up for, the pages for savings goals, a monthly plan, an overview, notices,
-and expected refunds.
+In part: **bank connections** through a provider you sign up for. You can connect one and sync, but what it
+brings does not reach your transactions yet.
+
+Still to come in v1: profiles for more Canadian banks, a monthly plan and expected refunds.
 
 Not in v1: investments, valued assets such as property and vehicles, and tax reports.
 
@@ -34,11 +38,16 @@ Everything is in one SQLite file, `./data/openfin.db` unless `OPENFIN_DB` says o
 there are two side files next to it, `-wal` and `-shm`, which belong to it.
 
 - **Nothing is encrypted.** Whoever can read the file can read all your records.
-- **Permissions.** Only your own user account can read and write the file (mode 600).
-- **Bank connections** keep the access secret of your provider in this file as plain text. It is then in every
-  copy and backup of the file too, so give those the same care.
-- **Backup.** Settings → Data downloads one while the app runs, and restores it. A copy of the file alone is
-  only good when the app is stopped. [`docs/data-export.md`](docs/data-export.md) has the details.
+- **Only your own user account can read it.** The app sees to that each time it starts (mode 600), and warns in
+  its log when it cannot, as on some external disks.
+- **A connected bank** adds the access secret from your provider, as plain text. Whoever reads the file can then
+  also read the bank data that the provider gives.
+- **Backups** hold all of that too, so give them the same care. Settings → Data downloads one while the app runs,
+  and restores it. [`docs/data-export.md`](docs/data-export.md) has the details. A copy of the file alone is only
+  good when the app is stopped, and can have wider access than the original.
+- **Deleting a connection** removes its secret from the file, but not from backups made before, nor from records
+  that a restore replaced, which stay beside the file. If the app is killed at that moment, the secret can stay in
+  the file until the next start. To end the access for good, remove it at your provider too.
 - **No login.** The app answers only on this machine by default. Keep it that way.
 
 ## Run it
@@ -61,15 +70,6 @@ on http://localhost:8788. Both ways use the same database file unless you set `O
 | `OPENFIN_ALLOWED_HOSTS` | | Extra host names to answer to, separated by commas |
 | `OPENFIN_DB` | `./data/openfin.db` | Database file |
 | `OPENFIN_DEMO_BANKS` | | `1` offers made-up banks in place of real ones. Development always does |
-
-### Keep the database file private
-
-Everything is in the database file, unencrypted. If you connect a bank, that includes the access
-secret from your provider as plain text: anyone who can read the file, or a backup of it, can read the
-bank data that the provider gives. Open Fin lets only your own user account read the file. Give your
-backups the same care. Deleting a connection removes its secret from the file, but not from backups
-made before, nor from the records that a restore replaced, which are kept in `<database>.replaced`. If Open Fin is killed at that moment, the secret can stay in the file until the next start.
-To end the access for good, remove it at your provider too.
 
 ## Develop
 

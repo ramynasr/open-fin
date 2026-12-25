@@ -79,6 +79,38 @@ export function findsNothing(value: unknown, tree: CategoryTree): boolean {
 }
 
 /**
+ * Whether a merge took something from what a filter finds, wherever that is inside the values: "all but
+ * Snacks" is "all but Food" once Snacks went into Food. It goes by what the filter says, not by lines.
+ */
+export function findsLess(next: unknown, stored: unknown, merge: Merge): boolean {
+  if (stored === null || typeof stored !== 'object') return false;
+  const [now, then] = [(next ?? {}) as Parts, stored as Parts];
+  const { from, to, before, after } = merge;
+  const isLess = Object.entries(recordFields).some(([list, names]) => {
+    const isCategory = list === 'categories';
+    const field = isCategory ? ownCategories : names.ids;
+    return (isCategory ? [...before.keys()] : [from, to]).some(
+      (id) =>
+        finds(then, list, { field, id }, before) &&
+        !finds(now, list, { field, id: id === from ? to : id }, after),
+    );
+  });
+  const parts = Object.keys(then).filter((key) => key !== 'except');
+  return isLess || parts.some((key) => findsLess(now[key], then[key], merge));
+}
+
+/** Whether a filter lets through what is directly in one record, as far as this list decides. */
+function finds(parts: Parts, list: string, record: Named, tree: CategoryTree): boolean {
+  const names = Object.values(recordFields[list as keyof typeof recordFields]) as string[];
+  const fields = names.filter((name) => name.endsWith('Ids'));
+  const isTurned = Array.isArray(parts.exclude) && parts.exclude.includes(list);
+  const [main, apart] = [namedIn(parts, fields), namedIn(parts.except, fields)];
+  const isIn = (all: Named[]) => all.some((part) => covers(tree, part, record));
+  if (isIn(apart) || (isTurned && isIn(main))) return false;
+  return isTurned || !names.some((name) => parts[name]) || isIn(main);
+}
+
+/**
  * "Food but not Snacks" becomes "Food but not Food" when Snacks goes into Food, and that finds nothing.
  * So the filter then leaves nothing out that it asks for. Where it also asks for more around that, as
  * in "all of Food, and Snacks, but not Groceries" with Snacks going into Groceries, what it asks for
