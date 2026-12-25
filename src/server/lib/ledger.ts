@@ -12,7 +12,7 @@ import {
   type SQLWrapper,
   sql,
 } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
+import { alias, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../db/client.ts';
 import {
   accounts,
@@ -244,17 +244,16 @@ export interface AccountBalances {
  * that leaves them out gets those that were still pending when its day ended. Exclusions do not matter.
  */
 export function readBalances(db: Db, accountIds: string[]): Map<string, AccountBalances> {
+  const [only, ...others] = accountIds;
+  // For one account SQLite then reads its own transactions by index, and not those of all.
+  const isAsked = (column: SQLiteColumn) =>
+    only && others.length === 0 ? eq(column, only) : inIds(column, accountIds);
   const anchorsOf = Map.groupBy(
-    db
-      .select()
-      .from(anchors)
-      .where(inIds(anchors.accountId, accountIds))
-      .orderBy(asc(anchors.date))
-      .all(),
+    db.select().from(anchors).where(isAsked(anchors.accountId)).orderBy(asc(anchors.date)).all(),
     ({ accountId }) => accountId,
   );
   const isOwn = and(
-    inIds(transactions.accountId, accountIds),
+    isAsked(transactions.accountId),
     isNull(transactions.parentId),
     isNull(transactions.deletedAt),
   );
