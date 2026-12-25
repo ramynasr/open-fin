@@ -89,27 +89,28 @@ profile keeps it. So a file with several accounts only asks about those that had
 ## Built-in profiles
 
 `src/server/features/imports/bank-profiles.ts` holds what is known about the files of some banks in
-Canada, and `banks.ts` finds the one for a file. None is verified yet.
+Canada, and `banks.ts` finds the one for a file. None is verified yet: no
+bank says how its files are written, and nobody compared these with a file from the bank itself.
 
-| Id | For | Known by |
-|---|---|---|
-| `ca.rbc.csv` | All accounts in one file, with a column for each currency | names or rows |
-| `ca.td.csv` | Accounts and cards | rows, and the account |
-| `ca.cibc.csv` | Accounts | rows, and the account |
-| `ca.cibc.card.csv` | Cards, with a number that has stars in it | rows |
-| `ca.simplii.csv` | Accounts and cards | names |
-| `ca.scotia.csv` | Accounts and cards | names, in any order |
-| `ca.scotia.old-bank.csv`, `ca.scotia.old-card.csv` | The files from before | rows, and the account for cards |
-| `ca.bmo.bank.csv`, `ca.bmo.card.csv` | Accounts, and cards | names |
-| `ca.national.csv` | Accounts and cards | names, and the account |
-| `ca.desjardins.csv` | Several accounts in one file | rows |
-| `ca.tangerine.csv`, `ca.eq.csv`, `ca.wealthsimple.csv` | Accounts | names |
-| `ca.amex.csv`, `ca.amex.old.csv` | Cards | names in any order, or rows |
-| `ca.pcfinancial.csv`, `ca.capitalone.csv` | Cards | names |
-| `ca.rogers.csv` | Cards, with rows that are not posted yet | names, in any order |
-| `ca.rbc.ofx` | OFX and QFX: ids that may change, and the payee in the memo | |
-| `ca.tangerine.ofx` | OFX and QFX: rows that share an id | |
-| `ca.pcfinancial.ofx` | OFX and QFX: signs that may be the wrong way round | |
+| Id | For | Known by | Verified |
+|---|---|---|---|
+| `ca.rbc.csv` | All accounts in one file, with a column for each currency | names or rows | no |
+| `ca.td.csv` | Accounts and cards | rows, and the account | no |
+| `ca.cibc.csv` | Accounts | rows, and the account | no |
+| `ca.cibc.card.csv` | Cards, with a number that has stars in it | rows | no |
+| `ca.simplii.csv` | Accounts and cards | names | no |
+| `ca.scotia.csv` | Accounts and cards | names, in any order | no |
+| `ca.scotia.old-bank.csv`, `ca.scotia.old-card.csv` | The files from before | rows, and the account for cards | no |
+| `ca.bmo.bank.csv`, `ca.bmo.card.csv` | Accounts, and cards | names | no |
+| `ca.national.csv` | Accounts and cards | names, and the account | no |
+| `ca.desjardins.csv` | Several accounts in one file | rows | no |
+| `ca.tangerine.csv`, `ca.eq.csv`, `ca.wealthsimple.csv` | Accounts | names | no |
+| `ca.amex.csv`, `ca.amex.old.csv` | Cards | names in any order, or rows | no |
+| `ca.pcfinancial.csv`, `ca.capitalone.csv` | Cards | names | no |
+| `ca.rogers.csv` | Cards, with rows that are not posted yet | names, in any order | no |
+| `ca.rbc.ofx` | OFX and QFX: ids that may change, and the payee in the memo | | no |
+| `ca.tangerine.ofx` | OFX and QFX: rows that share an id | | no |
+| `ca.pcfinancial.ofx` | OFX and QFX: signs that may be the wrong way round | | no |
 
 A CSV file is recognised by the names of its columns, or without names by what its first 20 rows look
 like. Some layouts are the same at many banks. Those profiles have `isCommon`, and only count when the

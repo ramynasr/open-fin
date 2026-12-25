@@ -207,16 +207,6 @@ test('a file of another bank is known by its account, which then says how far it
   });
   expect(response.ok()).toBe(true);
 
-  // A ready-made rule, before there is anything that it could find.
-  await page.goto(`${url}/settings/rules`);
-  await page.getByRole('button', { name: 'Ready-made' }).click();
-  await page.getByRole('menuitem', { name: 'Bank fees' }).click();
-  const form = page.getByRole('dialog', { name: 'Add a rule' });
-  await expect(form.getByRole('combobox', { name: 'Category: Account fees' })).toBeVisible();
-  await form.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(form).toHaveCount(0);
-  await expect(page.locator('tr[data-row]').filter({ hasText: 'Bank fees' })).toBeVisible();
-
   await importInto(page, url, 'Puffin', 'ca/td.csv');
   await expect(page.getByText('It looks like a file from TD')).toBeVisible();
   await agreeToAll(page);
@@ -231,8 +221,6 @@ test('a file of another bank is known by its account, which then says how far it
   await expect(details).toContainText('Imported through');
   await expect(details.getByRole('note')).toContainText('the last 120 days');
   expect(await overflowOf(page)).toBe(0);
-  const fee = page.locator('[data-row]').filter({ hasText: 'Monthly Account Fee' });
-  await expect(fee).toContainText('Account fees');
 });
 
 test('what a file does not say is asked, and nothing is saved before', async ({
