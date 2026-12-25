@@ -596,7 +596,9 @@ Each page of rows names the plan it is of. The import page offers the button onl
 empty and all rows on screen are of the plan it would send, so what the page adds can only hold an
 import back: a change that is half made or on its way, and rows that did not come. A question it
 does not know is shown and cannot be agreed to. Each change is made from the latest preview when its
-turn comes, so two quick ones never undo each other.
+turn comes, so two quick ones never undo each other. It names the plan that was on screen when it was
+made, moved on only by the owner's own changes in between. A choice for a row goes by the plan of the
+rows, and a change to how the file is read ends that: the rows are others then.
 
 **An answer counts for one question, one reason and one reading** (`answers.ts`), and one about the sign
 for one account in the file and the account it goes to. Another payee column leaves an answer alone,
