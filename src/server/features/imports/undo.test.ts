@@ -5,6 +5,7 @@ import {
   accountBalanceAnchors as anchors,
   attachments,
   categories,
+  expectedRefunds,
   goalEntries,
   goals,
   importProfiles,
@@ -92,6 +93,7 @@ describe('undoing', () => {
         removed: 7,
         edited: 0,
         goalEntries: { withdrawals: 0, contributions: 0 },
+        refunds: 0,
         restored: 0,
         deletedAgain: 0,
         balances: 1,
@@ -297,6 +299,29 @@ describe('an entry of a goal that names an imported transaction', () => {
     link(entryId, transactionId);
     expect(await planOf(third)).toMatchObject({ edited: 1, deletedAgain: 0 });
     expect(first.id).not.toBe(third);
+  });
+
+  it('is asked about for a row that was deleted, which can still be restored', async () => {
+    const { id } = await importFile('bank-sgml.ofx');
+    const { entryId, transactionId } = buy();
+    remove(transactionId);
+    const linkOf = () => entries().find((entry) => entry.id === entryId)?.transactionId;
+    expect(await planOf(id)).toMatchObject({ edited: 1, goalEntries: { withdrawals: 1 } });
+    await undo(id, 'keep');
+    expect(all().map((row) => row.id)).toEqual([transactionId]);
+    expect(read(transactionId).deletedAt).not.toBeNull();
+    expect(linkOf()).toBe(transactionId);
+    const again = await importFile('bank-sgml.ofx');
+    expect(again.counts).toMatchObject({ added: 3, deleted: 1 });
+  });
+
+  it('is not needed to remember what was deleted, when it goes after all', async () => {
+    const { id } = await importFile('bank-sgml.ofx');
+    remove(buy().transactionId);
+    await undo(id, 'remove');
+    expect(all()).toEqual([]);
+    expect(entries().map((entry) => entry.transactionId)).toEqual([null, null]);
+    expect((await upload('bank-sgml.ofx')).counts).toMatchObject({ added: 3, deleted: 1 });
   });
 
   it('goes with a pending purchase that a later import posts', async () => {
@@ -969,5 +994,53 @@ describe('what the owner chose to do with edited rows', () => {
       null,
       expect.any(String),
     ]);
+  });
+});
+
+describe('a refund whose credit was imported', () => {
+  const refunds = () => db.select().from(expectedRefunds).all();
+  /** Links the pay of the file, which stands in for money that comes back. */
+  function wait() {
+    const { id, amount, date } = all().find((row) => row.amount > 0) ?? expect.fail('none');
+    db.insert(expectedRefunds)
+      .values({ accountId, amount, expectedDate: date, transactionId: id })
+      .run();
+    return id;
+  }
+  const planOf = (id: string) => call<UndoPlan>('GET', `/${id}/undo`);
+
+  it('is asked about, and is expected again when the credit goes', async () => {
+    const { id } = await importFile('signed.csv');
+    wait();
+    const before = refunds();
+    expect(await planOf(id)).toMatchObject({ removed: 6, edited: 1, refunds: 1 });
+    expect((await refused('POST', `/${id}/undo`, {}, 409)).code).toBe('edited_since');
+    await undo(id, 'remove');
+    expect(all()).toEqual([]);
+    expect(refunds()).toEqual(before.map((refund) => ({ ...refund, transactionId: null })));
+    // Only the owner says that it is the same money when it comes again.
+    await importFile('signed.csv');
+    expect(refunds()[0]?.transactionId).toBeNull();
+  });
+
+  it('keeps its credit when that stays, also one that was deleted', async () => {
+    const { id } = await importFile('signed.csv');
+    const creditId = wait();
+    remove(creditId);
+    expect(await planOf(id)).toMatchObject({ edited: 1, refunds: 1 });
+    await undo(id, 'keep');
+    expect(all().map((row) => row.id)).toEqual([creditId]);
+    expect(refunds()[0]?.transactionId).toBe(creditId);
+  });
+
+  it('is asked about again when it was linked after the question', async () => {
+    const { id } = await importFile('signed.csv');
+    change(all().find((row) => row.amount > 0)?.id, { notes: 'Mine' });
+    const { editedPlan, refunds: count } = await planOf(id);
+    expect(count).toBe(0);
+    wait();
+    const choice = { edited: 'remove', expect: editedPlan };
+    expect((await refused('POST', `/${id}/undo`, choice, 409)).code).toBe('edited_since');
+    expect(all()).toHaveLength(7);
   });
 });
