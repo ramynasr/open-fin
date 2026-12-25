@@ -45,9 +45,13 @@ export function changeTransaction(db: Db, id: string, changes: TransactionUpdate
   return db.transaction((tx) => {
     const row = findTransaction(tx, id);
     keepLinkedSides(tx, row, changes);
-    const { parts, excludeFromPlan, excludeFromReports, ...rest } = resolve(tx, changes);
+    const { parts, partsBefore, excludeFromPlan, excludeFromReports, ...rest } = resolve(
+      tx,
+      changes,
+    );
+    const { amount } = rest;
     const changed = [
-      ...(parts ? replaceParts(tx, id, parts, rest.amount) : []),
+      ...(parts ? replaceParts(tx, id, parts, { amount, expected: partsBefore }) : []),
       ...updateTransactions(tx, [id], rest, 'manual'),
       ...updateTransactions(tx, [id], { excludeFromPlan, excludeFromReports }, 'manual'),
     ];
@@ -56,14 +60,19 @@ export function changeTransaction(db: Db, id: string, changes: TransactionUpdate
 }
 
 /** The exclusions of existing parts come after their category, as in `changeTransaction`. */
-function replaceParts(db: Db, id: string, parts: PartInput[], amount?: number): string[] {
+function replaceParts(
+  db: Db,
+  id: string,
+  parts: PartInput[],
+  options: Parameters<typeof setParts>[4],
+): string[] {
   const wanted = parts.map((part) => {
     // A new part takes its exclusions along with its category, like a new transaction.
     if (!part.id) return part;
     const { excludeFromPlan: _, excludeFromReports: __, ...rest } = part;
     return rest;
   });
-  setParts(db, id, wanted, 'manual', { amount });
+  setParts(db, id, wanted, 'manual', options);
   for (const { id: partId, excludeFromPlan, excludeFromReports } of parts) {
     if (!partId) continue;
     updateTransactions(db, [partId], { excludeFromPlan, excludeFromReports }, 'manual');

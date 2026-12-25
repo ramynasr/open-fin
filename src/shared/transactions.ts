@@ -78,10 +78,12 @@ const partInput = z
   .required({ amount: true });
 export type PartInput = z.infer<typeof partInput>;
 
+export const mostParts = 200;
+
 /** All parts of a split, which add up to its amount. None makes the transaction whole again. */
 const parts = z
   .array(partInput)
-  .max(200, 'Use at most 200 parts')
+  .max(mostParts, `Use at most ${mostParts} parts`)
   .refine(({ length }) => length !== 1, 'A split has at least two parts');
 
 /** `POST /api/transactions`. What the owner enters by hand counts as reviewed unless it says no. */
@@ -97,8 +99,17 @@ const tagChanges = { addTagIds: z.array(idSchema), removeTagIds: z.array(idSchem
 /**
  * `PATCH /api/transactions/:id`: only what changes. `tagIds` replaces every tag. `parts` replaces the
  * split, and existing parts that are left out go. The amount of a split changes along with them.
+ * With `partsBefore`, the parts that the owner saw, that is refused with a 409 and the code
+ * `split_changed` when others are stored by now.
  */
-export const transactionUpdate = z.strictObject({ ...fields, ...tagChanges, parts }).partial();
+export const transactionUpdate = z
+  .strictObject({
+    ...fields,
+    ...tagChanges,
+    parts,
+    partsBefore: z.array(z.strictObject({ id: idSchema, amount: fields.amount })),
+  })
+  .partial();
 export type TransactionUpdate = z.infer<typeof transactionUpdate>;
 
 /**

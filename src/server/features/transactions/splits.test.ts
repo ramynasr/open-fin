@@ -158,6 +158,43 @@ describe('splitting', () => {
     expect(await read(id)).toMatchObject({ categoryId: food, notes: 'before', parts: [] });
   });
 
+  it('is not saved over parts that came from elsewhere meanwhile', async () => {
+    const id = add({ parts: [{ amount: -600 }, { amount: -400 }] });
+    const known = ({ parts }: Transaction) => parts.map(({ id, amount }) => ({ id, amount }));
+    const before = known(await read(id));
+    const [a, b] = before;
+    const elsewhere = [{ ...a, amount: -500 }, { ...b }, { amount: -100, notes: 'Gift' }];
+    const now = await change(id, { parts: elsewhere, partsBefore: before });
+    const answer = await change(id, { notes: 'x', parts: before, partsBefore: before }, 409);
+    expect(answer).toMatchObject({ error: { code: 'split_changed' } });
+    expect(await read(id)).toEqual(now);
+    await change(id, { parts: [], partsBefore: known(now) });
+    // Two that both split what was whole.
+    const halves = [{ amount: -500 }, { amount: -500 }];
+    await change(id, { parts: halves, partsBefore: [] });
+    await change(id, { parts: halves, partsBefore: [] }, 409);
+    expect(amounts(await read(id))).toEqual([-500, -500]);
+  });
+
+  it('counts as much as the whole did, also as a transfer that the owner counts', async () => {
+    const spent = () =>
+      ledgerLines(db, { scope: 'reports' }).reduce((sum, { amount }) => sum + amount, 0);
+    add({ amount: -50, categoryId: food });
+    for (const exclusions of [counted, leftOut, { ...counted, excludeFromReports: true }]) {
+      const id = add({ categoryId: move, ...exclusions });
+      const before = spent();
+      const parts = [
+        { amount: -400, categoryId: move, ...exclusions },
+        { amount: -600, categoryId: move, ...exclusions },
+      ];
+      await change(id, { categoryId: null, ...counted, parts });
+      expect(spent()).toBe(before);
+      const whole = await change(id, { categoryId: move, ...exclusions, parts: [] });
+      expect(whole).toMatchObject(exclusions);
+      expect(spent()).toBe(before);
+    }
+  });
+
   it('is announced once, as a change of the whole transaction', async () => {
     const id = add();
     const parts = [{ amount: -300 }, { amount: -700 }];
