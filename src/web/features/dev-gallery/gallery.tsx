@@ -237,8 +237,8 @@ function ChartDemo() {
     status: empty ? ('ready' as const) : state,
     onRetry: () => setState('ready'),
   };
-  const openCell = ({ group, period }: ChartSelection) =>
-    setOpened(`${group.label}, ${period.label}`);
+  const openCell = ({ group, period, isTotal }: ChartSelection) =>
+    setOpened(`${isTotal ? 'All categories' : group.label}, ${period.label}`);
   let running = 0;
   const cumulative = demoTotals.map((total) => (running += total));
 
@@ -324,8 +324,24 @@ function ChartDemo() {
             {...shared}
             label="January by category"
             heading="Category"
-            data={groups.map(({ values, ...group }) => ({ ...group, value: values[0] ?? 0 }))}
+            // Gifts has no stored colour, and gets the one that is left.
+            data={groups
+              .filter(({ key }) => key !== 'hobbies')
+              .map(({ values, ...group }) => ({ ...group, value: values[0] ?? 0 }))}
             onSelect={({ label }) => setOpened(label)}
+          />
+        </div>
+        <div>
+          <h3 className="mb-3">Saved by month</h3>
+          <BarSeries
+            {...shared}
+            label="Saved by month"
+            color="green"
+            data={periods.map((period, index) => ({
+              ...period,
+              value: 15_000 + ((index * 5) % 12) * 1_000,
+            }))}
+            target={{ label: 'Target', value: 40_000 }}
           />
         </div>
         <div>

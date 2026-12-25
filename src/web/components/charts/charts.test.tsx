@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { seriesColors } from '@/web/lib/chart-colors';
 import { type ChartGroup, OTHER_KEY } from '@/web/lib/chart-groups';
 import { BarSeries, Donut, LineSeries, StackedBars } from './charts';
 import { Heatgrid, heatLevel } from './heatgrid';
@@ -70,7 +71,7 @@ it('gives a bar its own colour, and lists the target line', () => {
       formatValue={formatValue}
       data={[
         { key: 'food', label: 'Food', value: 120, color: 'teal' },
-        { key: 'home', label: 'Home', value: 80 },
+        { key: 'home', label: 'Home', value: 80, color: 'blue' },
       ]}
       target={{ label: 'Target', value: 150 }}
     />,
@@ -87,6 +88,43 @@ it('gives a bar its own colour, and lists the target line', () => {
   );
   expect(container.querySelector('.recharts-reference-line line')).toBeTruthy();
   expect(container.querySelector('svg')?.textContent).toContain('Target $150');
+});
+
+it.each([400, 430])('leaves room for the label of a target of %i, above every bar', (value) => {
+  giveSize();
+  const { container } = render(
+    <BarSeries
+      label="Saved by month"
+      formatValue={formatValue}
+      data={periods.map((period, index) => ({ ...period, value: [150, 270][index] ?? 0 }))}
+      target={{ label: 'Target', value }}
+    />,
+  );
+  const label = [...container.querySelectorAll('svg text')].find((text) =>
+    text.textContent?.startsWith('Target'),
+  );
+  // The text stands on this line and is 12 px high.
+  expect(Number(label?.getAttribute('y'))).toBeGreaterThanOrEqual(12);
+});
+
+it('gives a bar without a stored colour one that no other bar has', () => {
+  giveSize();
+  const { container } = render(
+    <BarSeries
+      label="Spending by category"
+      formatValue={formatValue}
+      data={[
+        { key: 'home', label: 'Home', value: 80, color: 'blue' },
+        { key: 'gifts', label: 'Gifts', value: 20 },
+      ]}
+    />,
+  );
+  const [home, gifts] = [...container.querySelectorAll('.recharts-bar-rectangle path')].map((bar) =>
+    bar.getAttribute('fill'),
+  );
+  expect(home).toBe('var(--chart-1)');
+  expect(gifts).toBe(seriesColors([{ key: 'home', color: 'blue' }, { key: 'gifts' }]).get('gifts'));
+  expect(gifts).not.toBe(home);
 });
 
 it('neither folds nor reorders groups that stand side by side', () => {
@@ -198,6 +236,13 @@ describe('Heatgrid extras', () => {
       'Fun|$5|–|1',
       'All|$935|$940|2',
     ]);
+  });
+
+  it('marks a cell of the totals row, which belongs to no single group', () => {
+    const onSelect = vi.fn();
+    render(<Heatgrid label="Grid" {...{ formatValue, periods, groups, totals, onSelect }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'All, Jan: $935' }));
+    expect(onSelect).toHaveBeenCalledWith({ period: periods[0], group: totals, isTotal: true });
   });
 
   it('opens a whole group from its name', () => {

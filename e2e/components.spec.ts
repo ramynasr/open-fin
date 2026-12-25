@@ -36,7 +36,7 @@ test.beforeEach(async ({ page, devUrl }) => {
 });
 
 test('the gallery shows every component within the width of the page', async ({ page }) => {
-  await expect(page.getByRole('figure')).toHaveCount(6);
+  await expect(page.getByRole('figure')).toHaveCount(7);
   await expect(page.getByRole('progressbar')).toHaveCount(4);
   await expect(page.getByRole('table', { name: 'Spending by category and month' })).toBeVisible();
   const overflow = await page.evaluate(
@@ -48,7 +48,7 @@ test('the gallery shows every component within the width of the page', async ({ 
       await page.getByRole('group', { name: group }).getByRole('radio', { name: state }).check();
     }
   }
-  await expect(page.getByRole('alert')).toHaveCount(8);
+  await expect(page.getByRole('alert')).toHaveCount(9);
 });
 
 test('table rows can be selected with the pointer, up to the whole query', async ({ page }) => {
@@ -201,6 +201,17 @@ test('charts open their figures by click and from the keyboard', async ({ page }
   await expect(opened).toContainText('Home, Jan');
   await page.getByRole('button', { name: 'Groceries', exact: true }).click();
   await expect(opened).toContainText('Groceries, all year');
+  await page.getByRole('button', { name: /^Total, Jan/ }).click();
+  await expect(opened).toContainText('All categories, Jan');
+});
+
+test('the label of a target at the top of the axis is not cut off', async ({ page }) => {
+  const chart = page.getByRole('figure', { name: 'Saved by month' });
+  await chart.scrollIntoViewIfNeeded();
+  const drawing = await chart.locator('svg.recharts-surface').first().boundingBox();
+  const label = await chart.locator('svg text', { hasText: 'Target' }).boundingBox();
+  if (!drawing || !label) throw new Error('the chart has no target label');
+  expect(label.y).toBeGreaterThanOrEqual(drawing.y);
 });
 
 test('the built app has no gallery', async ({ page }) => {

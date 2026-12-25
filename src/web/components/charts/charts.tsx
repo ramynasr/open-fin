@@ -29,6 +29,8 @@ const NO_DATA = 'No data';
 export interface ChartSelection {
   period: ChartPeriod;
   group: ChartGroup | FoldedGroup;
+  /** Set for the totals row of a `Heatgrid`, where `group` is the row and no single group. */
+  isTotal?: true;
 }
 
 const isBlank = (groups: readonly ChartGroup[]) =>
@@ -94,8 +96,12 @@ const clickAnywhere = { throttledEvents: ['mousemove', 'touchmove', 'click'] } a
 const cursor = { fill: 'var(--muted)', stroke: 'none', opacity: 0.6 };
 
 export interface BarSeriesProps extends ChartProps {
-  /** A bar takes a colour of its own when it stands for a category or tag. */
+  /**
+   * Give bars their stored colour when they stand for categories or tags. Once one has a colour, the
+   * others get one from their key.
+   */
   data: readonly (ChartPeriod & { value: number | null; color?: SwatchKey })[];
+  /** For all bars, when none has a colour of its own. */
   color?: SwatchKey;
   /** What the bars stand for: the first heading of the table. */
   heading?: string;
@@ -116,9 +122,11 @@ export function BarSeries({
   const { label, formatValue, formatTick = formatValue } = props;
   const group = { key: 'value', label: 'Value', values: data.map(({ value }) => value) };
   const select = onSelect && ((index: number) => data[index] && onSelect(data[index]));
-  const colors = data.map((bar) => seriesColor(bar.color ?? color));
-  // Bars with colours of their own get a legend, because the axis drops names that do not fit.
-  const legend = data.some((bar) => bar.color)
+  // Bars that stand for categories are told apart by colour, stored or not. They also get a legend,
+  // because the axis drops names that do not fit.
+  const ownColors = data.some((bar) => bar.color) ? seriesColors(data) : undefined;
+  const colors = data.map(({ key }) => ownColors?.get(key) ?? seriesColor(color));
+  const legend = ownColors
     ? data.map(({ key, label: name }, index) => ({ key, label: name, color: colors[index] ?? '' }))
     : undefined;
   return (
@@ -145,6 +153,8 @@ export function BarSeries({
             ...bar,
             fill: colors[index],
           }))}
+          // The label of the target stands on its line, which may be the top of the chart.
+          margin={{ top: target ? 20 : 5, right: 5, bottom: 5, left: 5 }}
           accessibilityLayer={false}
           className={select && 'cursor-pointer'}
           {...clickAnywhere}

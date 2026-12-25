@@ -23,6 +23,7 @@ interface HeatgridProps extends Omit<ChartProps, 'formatTick'> {
   totals?: ChartGroup;
   /** Columns after the periods, for example a total, a change or a `Sparkline`. */
   extraColumns?: readonly HeatgridColumn[];
+  /** Opens one cell. For a cell of the totals row, `isTotal` is set: open all groups then. */
   onSelect?: (selection: ChartSelection) => void;
   /** Opens one group over all periods. */
   onSelectGroup?: (group: ChartGroup) => void;
@@ -67,7 +68,7 @@ export function Heatgrid({
     ...groups.flatMap(({ values }) => values.map((value) => Math.abs(value ?? 0))),
   );
 
-  const row = (group: ChartGroup, isTotal: boolean) => (
+  const row = (group: ChartGroup, isTotal?: true) => (
     <tr key={group.key} className={cn(isTotal && 'font-semibold *:border-t')}>
       <th
         scope="row"
@@ -99,7 +100,7 @@ export function Heatgrid({
                   type="button"
                   aria-label={`${group.label}, ${period.label}: ${text}`}
                   className={cn(buttonLook, 'flex-1 px-2 text-right')}
-                  onClick={() => onSelect({ period, group })}
+                  onClick={() => onSelect({ period, group, ...(isTotal && { isTotal }) })}
                 >
                   {text}
                 </button>
@@ -140,7 +141,7 @@ export function Heatgrid({
           </tr>
         </thead>
         <tbody>
-          {groups.map((group) => row(group, false))}
+          {groups.map((group) => row(group))}
           {totals && row(totals, true)}
         </tbody>
       </table>
