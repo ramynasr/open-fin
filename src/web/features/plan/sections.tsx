@@ -139,7 +139,7 @@ function MoneyRows({
             key={`${key} ${leftOut}`}
             className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5"
           >
-            <div className="min-w-0 flex-1 basis-40">
+            <div className="min-w-0 flex-1 basis-32">
               <div className="break-words">
                 {transactionId ? (
                   <OpenLines onClick={() => onOpen(section, key)}>{title}</OpenLines>
@@ -161,33 +161,35 @@ function MoneyRows({
                 )}
               </div>
             </div>
-            {canCount && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={isBusy}
-                onClick={() => onChange(mark(true))}
-                aria-label={`Count ${title} as income`}
-              >
-                Count it
-              </Button>
-            )}
-            {canStop && (
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={isBusy}
-                onClick={() => onChange(mark(false))}
-                aria-label={`Stop counting ${title} as ${isIncome ? 'income' : 'a bill'}`}
-              >
-                Stop counting
-              </Button>
-            )}
-            <Money
-              amount={amount}
-              currency={currency}
-              className={leftOut ? 'text-muted-foreground' : undefined}
-            />
+            <div className="ml-auto flex items-center gap-3">
+              {canCount && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={isBusy}
+                  onClick={() => onChange(mark(true))}
+                  aria-label={`Count ${title} as income`}
+                >
+                  Count it
+                </Button>
+              )}
+              {canStop && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={isBusy}
+                  onClick={() => onChange(mark(false))}
+                  aria-label={`Stop counting ${title} as ${isIncome ? 'income' : 'a bill'}`}
+                >
+                  Stop counting
+                </Button>
+              )}
+              <Money
+                amount={amount}
+                currency={currency}
+                className={leftOut ? 'text-muted-foreground' : undefined}
+              />
+            </div>
           </li>
         );
       })}
@@ -300,7 +302,11 @@ export function GoalsSection({ plan: { goals, currency }, answer }: SectionProps
           {goals.rows.map(({ id, name, counted, due, contributed, released }) => (
             <li key={id} className="flex flex-wrap items-center gap-x-3 py-2.5">
               <div className="min-w-0 flex-1 basis-40">
-                <div className="break-words">{name}</div>
+                <div className="break-words">
+                  <Link to="/goals/$goalId" params={{ goalId: id }} className={linkLook}>
+                    {name}
+                  </Link>
+                </div>
                 <div className="text-xs text-muted-foreground">
                   {joined([
                     part(contributed, currency, 'set aside'),
