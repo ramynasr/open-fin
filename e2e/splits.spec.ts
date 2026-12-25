@@ -37,10 +37,18 @@ async function pick(page: Page, label: string, query: string) {
   await page.keyboard.press('Enter');
 }
 
-const expectNoSidewaysScroll = async (page: Page, scroller?: Locator) => {
+/** Neither the page nor anything inside `area` that scrolls does so sideways. */
+const expectNoSidewaysScroll = async (page: Page, area?: Locator) => {
   const overflow = (element: Element) => element.scrollWidth - element.clientWidth;
   expect(await page.locator('html').evaluate(overflow)).toBeLessThanOrEqual(0);
-  if (scroller) expect(await scroller.evaluate(overflow)).toBeLessThanOrEqual(0);
+  if (!area) return;
+  const widths = await area.evaluate((element) =>
+    [...element.querySelectorAll('*')]
+      .filter((inner) => /auto|scroll/.test(getComputedStyle(inner).overflowX))
+      .map((inner) => inner.scrollWidth - inner.clientWidth),
+  );
+  expect(widths.length).toBeGreaterThan(0);
+  expect(Math.max(...widths)).toBeLessThanOrEqual(0);
 };
 
 /** What each category has in this account, from the tables: a split counts by its parts. */
