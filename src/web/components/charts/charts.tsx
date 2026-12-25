@@ -98,7 +98,7 @@ const cursor = { fill: 'var(--muted)', stroke: 'none', opacity: 0.6 };
 export interface BarSeriesProps extends ChartProps {
   /**
    * Give bars their stored colour when they stand for categories or tags. Once one has a colour, the
-   * others get one from their key.
+   * others get one from their key. A bar for "Everything else", under `OTHER_KEY`, is grey.
    */
   data: readonly (ChartPeriod & { value: number | null; color?: SwatchKey })[];
   /** For all bars, when none has a colour of its own. */
@@ -124,8 +124,12 @@ export function BarSeries({
   const select = onSelect && ((index: number) => data[index] && onSelect(data[index]));
   // Bars that stand for categories are told apart by colour, stored or not. They also get a legend,
   // because the axis drops names that do not fit.
-  const ownColors = data.some((bar) => bar.color) ? seriesColors(data) : undefined;
-  const colors = data.map(({ key }) => ownColors?.get(key) ?? seriesColor(color));
+  const ownColors = data.some((bar) => bar.color)
+    ? seriesColors(data.filter(({ key }) => key !== OTHER_KEY))
+    : undefined;
+  const colors = data.map(({ key }) =>
+    key === OTHER_KEY ? neutralColor : (ownColors?.get(key) ?? seriesColor(color)),
+  );
   const legend = ownColors
     ? data.map(({ key, label: name }, index) => ({ key, label: name, color: colors[index] ?? '' }))
     : undefined;

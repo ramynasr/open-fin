@@ -90,6 +90,22 @@ it('gives a bar its own colour, and lists the target line', () => {
   expect(container.querySelector('svg')?.textContent).toContain('Target $150');
 });
 
+it('draws a bar for everything else in grey, like the other charts do', () => {
+  giveSize();
+  const { container } = render(
+    <BarSeries
+      label="Spending by category"
+      formatValue={formatValue}
+      data={[
+        { key: 'food', label: 'Food', value: 120, color: 'teal' },
+        { key: OTHER_KEY, label: 'Everything else', value: 80 },
+      ]}
+    />,
+  );
+  const fills = [...container.querySelectorAll('.recharts-bar-rectangle path')];
+  expect(fills.map((bar) => bar.getAttribute('fill'))).toEqual(['var(--chart-7)', 'var(--input)']);
+});
+
 it.each([400, 430])('leaves room for the label of a target of %i, above every bar', (value) => {
   giveSize();
   const { container } = render(
