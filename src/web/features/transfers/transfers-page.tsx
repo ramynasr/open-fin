@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { ArrowRight, CircleCheck } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { defaultCurrency, formatMoney } from '@/shared/money';
+import { formatMoney } from '@/shared/money';
 import type { AccountRef } from '@/shared/reference';
 import type { TransferSide, TransferSuggestion } from '@/shared/transfers';
 import { Money, useAmountsHidden } from '@/web/components/money';
@@ -193,7 +193,7 @@ interface PairProps {
 function Pair({ pair: { out, in: into }, accounts, isLocked, onDecide }: PairProps) {
   const accountOf = ({ accountId }: TransferSide) => accounts.find(({ id }) => id === accountId);
   const [from, to] = [accountOf(out)?.name ?? '', accountOf(into)?.name ?? ''];
-  const currency = accountOf(into)?.currency ?? defaultCurrency;
+  const currency = accountOf(into)?.currency;
   const isHidden = useAmountsHidden();
   const amount = isHidden ? 'Hidden amount' : formatMoney(into.amount, currency, { sign: 'never' });
   const name = `${amount} from ${from} to ${to}, ${formatDate(out.date)}`;

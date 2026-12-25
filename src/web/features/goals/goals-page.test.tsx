@@ -1,20 +1,19 @@
 import { createMemoryHistory } from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountList } from '@/shared/accounts';
 import type { Goal, GoalDetail, GoalEntry, LinkedTransaction } from '@/shared/goals';
 import { App } from '@/web/app';
 import { PrivacyProvider } from '@/web/components/money';
-import { renderWithReference, testId, testReference } from '@/web/lib/testing';
+import { browserAhead, renderWithReference, testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { refusal, stubServer, testAccount } from '../accounts/testing';
 import { testRow } from '../transactions/testing';
 import { GoalBadge, Outlook } from './goal-text';
 
-beforeAll(() => {
+beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-05-17T12:00:00') });
 });
-afterAll(() => void vi.useRealTimers());
 beforeEach(() => {
   // happy-dom does no layout, and the table draws nothing in a box without height.
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(2000);
@@ -22,6 +21,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -70,7 +70,7 @@ function open(
       : refusal(404, 'not_found', 'No such goal');
   });
   render(<App router={createAppRouter(createMemoryHistory({ initialEntries: [path] }))} />);
-  return () => sent.filter(({ method }) => method !== 'GET');
+  return Object.assign(() => sent.filter(({ method }) => method !== 'GET'), { all: sent });
 }
 const change = (box: HTMLElement, name: string | RegExp, value: string) => {
   const field = within(box).getByLabelText(name);
@@ -477,4 +477,45 @@ it('says so when a goal is gone, or when the server fails', async () => {
   stubServer(() => refusal(422, 'broken', 'No luck'));
   render(<App router={createAppRouter(createMemoryHistory({ initialEntries: ['/goals'] }))} />);
   expect(await screen.findByText('Your goals could not load')).toBeTruthy();
+});
+
+describe('when the browser is a day and a month ahead of the server', () => {
+  it('spreads what is left over this month too', () => {
+    browserAhead();
+    const { container } = render(<Outlook goal={bike()} />);
+    // 450.00 over April, May, June and July.
+    expect(container.textContent).toContain('$112.50 a month from now on still gets there in July');
+  });
+
+  it('says the same amount in the form of a new goal, which can begin on no later day', async () => {
+    browserAhead();
+    open('/goals', { goals: [] });
+    await screen.findByText('No goals yet');
+    press('Add goal');
+    const form = await screen.findByRole('dialog', { name: 'Add a goal' });
+    const start = within(form).getByLabelText<HTMLInputElement>('Start');
+    expect(start.value).toBe('2026-04-30');
+    change(form, 'Target', '1200');
+    change(form, 'Wanted by', '2026-07-31');
+    await choose('Usual account', /Everyday/);
+    await waitFor(() => expect(form.textContent).toContain('$300.00 a month until July 2026'));
+    change(form, 'Start', '2026-05-01');
+    expect(start.validationMessage).toBe('Enter a date on or before Apr 30, 2026');
+  });
+
+  it('contributes on the day of the server, with the transactions up to it', async () => {
+    browserAhead();
+    const sent = open('/goals');
+    press('Contribute to Bike', await screen.findByRole('listitem', { name: 'Bike' }));
+    const form = await screen.findByRole('dialog', { name: 'Contribute to Bike' });
+    const day = within(form).getByLabelText<HTMLInputElement>('Date');
+    expect(day.value).toBe('2026-04-30');
+    await waitFor(() =>
+      expect(sent.all.map(({ path }) => path)).toContain(
+        '/api/transactions?date=2026-01-30..2026-04-30&limit=500',
+      ),
+    );
+    change(form, 'Date', '2026-05-01');
+    expect(day.validationMessage).toMatch(/to Apr 30, 2026$/);
+  });
 });

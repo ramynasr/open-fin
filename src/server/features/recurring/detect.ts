@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, isNotNull, isNull, lte, ne, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, isNotNull, isNull, lte, ne, not, notInArray, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
@@ -17,6 +17,7 @@ import {
   type SeriesKind,
   seriesKinds,
 } from '../../../shared/recurring.ts';
+import { isRefundCredit } from '../refunds/read.ts';
 import { findPatterns, type Pattern } from './patterns.ts';
 
 /** Long enough for something that comes once a year to be seen three times, also when it is late. */
@@ -58,6 +59,7 @@ const readUnlinked = (db: Db, today: string) =>
         lte(transactions.date, today),
         ne(transactions.amount, 0),
         isNull(transactions.recurringOccurrenceId),
+        not(isRefundCredit),
         isNull(transactions.parentId),
         isNull(transactions.deletedAt),
         isNull(accounts.closedAt),

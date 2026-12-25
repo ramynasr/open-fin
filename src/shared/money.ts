@@ -82,14 +82,13 @@ const signDisplay = { auto: 'negative', always: 'exceptZero', never: 'never' } a
 
 export function formatMoney(
   amount: number,
-  currency: Currency,
+  currency: Currency | undefined,
   { cents = true, sign = 'auto', locale = 'en-CA' }: FormatMoneyOptions = {},
 ): string {
   const formatter = new Intl.NumberFormat(locale, {
-    style: 'currency',
-    currency,
+    ...(currency ? { style: 'currency', currency } : { minimumFractionDigits: 2 }),
     signDisplay: signDisplay[sign],
-    ...(cents ? {} : { maximumFractionDigits: 0 }),
+    ...(cents ? {} : { minimumFractionDigits: 0, maximumFractionDigits: 0 }),
   });
   return formatter.format(toDecimal(amount) as `${number}`);
 }

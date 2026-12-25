@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto';
 import { asc, eq, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
-import { accounts, rules, tags } from '../../../db/schema/index.ts';
+import { accounts, payees, rules, tags } from '../../../db/schema/index.ts';
+import { foldName } from '../../../shared/names.ts';
 import {
+  cannotTakePayee,
+  canTakePayee,
   doesSomething,
   goneRecords,
   type KnownRecords,
@@ -16,6 +19,7 @@ import {
 } from '../../../shared/rules.ts';
 import { readCategoryTree } from '../../lib/category-tree.ts';
 import { fail } from '../../lib/errors.ts';
+import { payeeFinder } from '../imports/names.ts';
 
 /** What rules may refer to, as it is now. */
 export function readKnown(db: Db): KnownRecords {
@@ -32,6 +36,26 @@ export function readKnown(db: Db): KnownRecords {
     accountIds: idsOf(accounts),
     tagIds: idsOf(tags),
     categories: new Map(tree.map(([id, { kind }]) => [id, { isTransfer: kind === 'transfer' }])),
+    payeeNamed: payeeNamer(db),
+  };
+}
+
+/**
+ * Finds a payee as an import does, so also by the name of one that was merged into it, and then by a
+ * name with other accents. Reads the payees once, and only when a rule takes one from a text.
+ */
+function payeeNamer(db: Db): (name: string) => string {
+  let find: ReturnType<typeof payeeFinder> | undefined;
+  let byFolded = new Map<string, string>();
+  return (name) => {
+    if (!find) {
+      find = payeeFinder(db);
+      const all = db.select({ name: payees.name }).from(payees).orderBy(asc(payees.id)).all();
+      byFolded = new Map(all.toReversed().map(({ name }) => [foldName(name), name]));
+    }
+    const known = find(name, null)?.name ?? byFolded.get(foldName(name));
+    if (!known) byFolded.set(foldName(name), name);
+    return known ?? name;
   };
 }
 
@@ -129,6 +153,12 @@ export function updateRule(db: Db, id: string, { version, ...changes }: RuleUpda
       const next = { ...rule, ...changes };
       if (!next.stopProcessing && !doesSomething(next.actions ?? {})) {
         fail(422, 'Choose what the rule does', { code: 'no_action' });
+      }
+    }
+    if (conditions || actions) {
+      const next = { ...rule, ...changes };
+      if (!canTakePayee(next.conditions ?? {}, next.actions ?? {})) {
+        fail(422, cannotTakePayee, { code: 'payee_not_in_text' });
       }
     }
     if (Object.keys(changes).length > 0) {

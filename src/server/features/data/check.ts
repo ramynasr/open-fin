@@ -35,7 +35,9 @@ export function kindOf(file: string): 'database' | 'archive' | null {
  * Checks that a file holds a sound database of this app, and brings it up to date. The file is a
  * private copy: this writes to it, and leaves it closed and ready to take over.
  */
-export function prepareDatabase(file: string): Omit<CheckedBackup, 'id' | 'createdAt'> {
+export function prepareDatabase(
+  file: string,
+): Omit<CheckedBackup, 'id' | 'createdAt' | 'files' | 'missingFiles'> {
   const applied = inspect(file);
   let db: ReturnType<typeof openDatabase>;
   try {

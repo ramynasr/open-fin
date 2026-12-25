@@ -2,7 +2,6 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Controller, type Resolver, useForm } from 'react-hook-form';
-import { today } from '@/shared/dates';
 import {
   type EntryCreate,
   type EntryUpdate,
@@ -21,6 +20,7 @@ import { SegmentedControl } from '@/web/components/segmented-control';
 import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
 import { api, send } from '@/web/lib/api';
+import { today, useToday } from '@/web/lib/today';
 import { accountsQuery } from '../accounts/queries';
 import type { DialogState } from './goal-form';
 import { kindTexts } from './goal-text';
@@ -69,6 +69,7 @@ export function EntryForm(props: EntryFormProps) {
     resolver: zodResolver(entryCreate) as unknown as Resolver<Values, unknown, EntryCreate>,
   });
   const { dirtyFields, isDirty } = formState;
+  const lastDay = useToday();
   const [isAsking, setIsAsking] = useState(false);
   const close = () => dialog.onOpenChange(false);
   const save = useGoalChange(close);
@@ -221,7 +222,7 @@ export function EntryForm(props: EntryFormProps) {
             name="date"
             render={({ field, fieldState }) => (
               <Field label="Date" error={fieldState.error?.message}>
-                {(props) => <DatePicker min={goal.startDate} max={today()} {...field} {...props} />}
+                {(props) => <DatePicker min={goal.startDate} max={lastDay} {...field} {...props} />}
               </Field>
             )}
           />

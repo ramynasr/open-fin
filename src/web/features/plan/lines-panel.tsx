@@ -60,7 +60,6 @@ function Lines({ month, drill, title, register }: Opened) {
   const { data: reference } = useReference();
   const mark = usePlanChange();
   const { press } = useOnePress();
-  // Of an average it would change another month than the one that is shown.
   const isMarkable = section === 'planned' || section === 'other';
 
   const columns = useMemo(() => {
@@ -72,6 +71,11 @@ function Lines({ month, drill, title, register }: Opened) {
         {line.fromGoals > 0 && (
           <span className="text-xs text-muted-foreground">
             <Money amount={line.fromGoals} currency={line.currency} /> from a goal
+          </span>
+        )}
+        {line.toGoals > 0 && (
+          <span className="text-xs text-muted-foreground">
+            <Money amount={line.toGoals} currency={line.currency} /> counts under goals
           </span>
         )}
       </span>
@@ -99,7 +103,6 @@ function Lines({ month, drill, title, register }: Opened) {
         Bill
       </Button>
     );
-    const canMark = (line: PlanLine) => isMarkable && line.amount < 0;
     const list: DataColumn<PlanLine>[] = [
       { id: 'date', header: 'Date', width: 110, cell: ({ date }) => formatDate(date) },
       { id: 'payee', header: 'Payee', cell: payeeOf },
@@ -109,7 +112,7 @@ function Lines({ month, drill, title, register }: Opened) {
     if (isMarkable) {
       list.push({
         ...{ id: 'mark', header: 'Count as', width: 90 },
-        cell: (line) => canMark(line) && markAsBill(line),
+        cell: (line) => line.canBeBill && markAsBill(line),
       });
     }
     const card = (line: PlanLine) => (
@@ -121,7 +124,7 @@ function Lines({ month, drill, title, register }: Opened) {
           </div>
         </div>
         {amount(line)}
-        {canMark(line) && markAsBill(line)}
+        {line.canBeBill && markAsBill(line)}
       </div>
     );
     return { list, card };

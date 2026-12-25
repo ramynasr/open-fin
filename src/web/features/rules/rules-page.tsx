@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { ListChecks, Play, Plus, TriangleAlert } from 'lucide-react';
+import { LayoutList, ListChecks, Play, Plus, TriangleAlert } from 'lucide-react';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { toIsoDate } from '@/shared/dates';
@@ -22,12 +22,14 @@ import { transactionQuery } from '../transactions/queries';
 import { rulesQuery, useDeleteRule, useRuleOrder, useSwitchRule } from './queries';
 import { RuleDialog } from './rule-dialog';
 import { RunDialog } from './run-dialog';
+import { TemplatesDialog } from './templates-dialog';
 import { type RuleValues, valuesLike } from './values';
 import { describeActions, problemTexts, ruleTitle, sayConditions } from './words';
 
 type Dialog =
   | { kind: 'form'; rule?: RuleItem; start?: Partial<RuleValues> }
   | { kind: 'run'; rule?: RuleItem }
+  | { kind: 'templates' }
   | { kind: 'delete'; rule: RuleItem };
 
 const keyHelp =
@@ -74,6 +76,7 @@ export function RulesPage() {
   const keepsFocus = useKeptFocus(rules, restingPlace);
   const addButton = useRef<HTMLButtonElement>(null);
   const runButton = useRef<HTMLButtonElement>(null);
+  const templatesButton = useRef<HTMLButtonElement>(null);
 
   function renderActions(rule: RuleItem) {
     const name = ruleTitle(rule, lookup);
@@ -146,10 +149,16 @@ export function RulesPage() {
   );
 
   const add = (
-    <Button ref={addButton} onClick={() => open({ kind: 'form' })}>
-      <Plus />
-      Add rule
-    </Button>
+    <>
+      <Button ref={templatesButton} variant="outline" onClick={() => open({ kind: 'templates' })}>
+        <LayoutList />
+        Add from templates…
+      </Button>
+      <Button ref={addButton} onClick={() => open({ kind: 'form' })}>
+        <Plus />
+        Add rule
+      </Button>
+    </>
   );
 
   return (
@@ -206,8 +215,8 @@ export function RulesPage() {
             <EmptyState
               icon={ListChecks}
               title="No rules yet"
-              description="A rule gives transactions their category, payee or tags as you import them. Start here, or with “Create rule” in the menu of a transaction."
-              action={add}
+              description="A rule gives transactions their category, payee or tags as you import them. Start here, with templates for what banks often write, or with “Create rule” in the menu of a transaction."
+              action={<div className="flex flex-wrap gap-2">{add}</div>}
             />
           }
           onRowActivate={(rule) => open({ kind: 'form', rule })}
@@ -247,6 +256,15 @@ export function RulesPage() {
           rule={shown.rule}
           finalFocus={shown.rule ? restingPlace : () => runButton.current}
           {...props}
+        />
+      )}
+      {shown?.kind === 'templates' && (
+        <TemplatesDialog
+          key={key}
+          rules={rules}
+          {...props}
+          // Another button by then, when these were the first rules.
+          finalFocus={() => templatesButton.current}
         />
       )}
       {shown?.kind === 'delete' && (

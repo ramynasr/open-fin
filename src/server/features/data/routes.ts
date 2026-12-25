@@ -1,4 +1,3 @@
-import { rmSync } from 'node:fs';
 import { type Context, Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
@@ -7,10 +6,11 @@ import { today } from '../../../shared/dates.ts';
 import { idSchema } from '../../../shared/ids.ts';
 import { changePreferences, readPreferences } from '../../lib/preferences.ts';
 import { validate } from '../../lib/validate.ts';
-import { findReplaced, listReplaced } from './files.ts';
+import { listReplaced } from './files.ts';
 import {
   checkReplaced,
   checkUpload,
+  deleteReplaced,
   forgetChecked,
   makeBackup,
   makeExport,
@@ -73,6 +73,6 @@ export const dataRoutes = new Hono()
     c.json(await checkReplaced(c.var.live, c.req.valid('param').id), 201),
   )
   .delete('/replaced/:id', param, (c) => {
-    rmSync(findReplaced(c.var.live.path, c.req.valid('param').id).file);
+    deleteReplaced(c.var.db, c.var.live.path, c.req.valid('param').id);
     return c.body(null, 204);
   });

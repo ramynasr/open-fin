@@ -4,6 +4,7 @@ import { idSchema } from './ids.ts';
 import { type ExclusionField, exclusionFields, type ManualField } from './lists.ts';
 import type { Currency } from './money.ts';
 import { foldText, nameKey } from './names.ts';
+import { payeeAfter } from './payee-after.ts';
 import { PatternError, readPattern, readPatterns, type Work } from './text-pattern.ts';
 
 /* What a rule is, what the API says about rules, and at the end the engine that runs them. */
@@ -128,6 +129,11 @@ export type RuleConditions = z.infer<typeof ruleConditions>;
 export const ruleActions = z
   .strictObject({
     payeeName: z.string().trim().min(1, 'Enter a payee').max(200, 'Use at most 200 characters'),
+    /**
+     * Takes the payee from what follows the text that the rule looks for, where that is a name. It
+     * needs a text that is `starts_with`.
+     */
+    payeeFromText: z.literal(true),
     categoryId: idSchema,
     /** Empty once the last of its tags was deleted. */
     addTagIds: z.array(idSchema).max(mostTags, `Choose at most ${mostTags} tags`),
@@ -136,7 +142,11 @@ export const ruleActions = z
     excludeFromReports: z.boolean(),
     reviewed: z.boolean(),
   })
-  .partial();
+  .partial()
+  .refine(({ payeeName, payeeFromText }) => !(payeeName && payeeFromText), {
+    path: ['payeeName'],
+    message: 'Rename the payee, or take it from the text',
+  });
 export type RuleActions = z.infer<typeof ruleActions>;
 
 /** Whether any action is left. A rule without one can still stop the others. */
@@ -144,6 +154,11 @@ export const doesSomething = (actions: RuleActions) =>
   Object.values(actions).some((value) =>
     Array.isArray(value) ? value.length > 0 : value !== undefined,
   );
+
+/** Whether the rule looks for its text where the payee can follow it, if it takes that. */
+export const canTakePayee = ({ payee }: RuleConditions, { payeeFromText }: RuleActions) =>
+  !payeeFromText || payee?.match === 'starts_with';
+export const cannotTakePayee = 'The payee can only follow a text that the bank text starts with';
 
 const ruleFields = {
   /** May be empty: the app then says what the rule does instead. */
@@ -172,7 +187,11 @@ export const ruleCreate = z
     /** Above or below the rules there are. */
     place: z.enum(['first', 'last']).default('last'),
   })
-  .refine(({ actions, stopProcessing }) => stopProcessing || doesSomething(actions), hasWork);
+  .refine(({ actions, stopProcessing }) => stopProcessing || doesSomething(actions), hasWork)
+  .refine(({ conditions, actions }) => canTakePayee(conditions, actions), {
+    path: ['actions', 'payeeFromText'],
+    message: cannotTakePayee,
+  });
 export type RuleCreate = z.infer<typeof ruleCreate>;
 
 /** Of the rule as it was shown. When it is another by now, the answer is a 409 `rule_changed`. */
@@ -336,6 +355,11 @@ export interface KnownRecords {
   tagIds: ReadonlySet<string>;
   /** Every category, and whether it is one for transfers. */
   categories: ReadonlyMap<string, { isTransfer: boolean }>;
+  /**
+   * How a payee that comes from a text is written: as the one there is, or else as the first in this
+   * run that differs only by case or accents. Without it, as in the text.
+   */
+  payeeNamed?: (name: string) => string;
 }
 
 export interface StoredRule {
@@ -386,6 +410,8 @@ export interface ReadyRule {
   /** Give the texts of the row, which are the same for every rule. Adds to `work` what it cost. */
   matches: (row: RuleRow, texts: Texts, work: Work) => boolean;
   actions: RuleActions;
+  /** The payee it takes from the text of a row that it matches, or null when there is none in it. */
+  payeeOf?: (row: RuleRow) => string | null;
 }
 type Texts = Record<(typeof textFields)[number], Text | null>;
 interface Text {
@@ -405,7 +431,7 @@ export function prepareRules(rules: StoredRule[], known: KnownRecords): RuleBook
     rules: rules.flatMap((rule): ReadyRule[] => {
       const { conditions, actions } = readRule(rule, known);
       if (!conditions || !actions) return [];
-      const { categoryId, addTagIds = [], ...others } = actions;
+      const { categoryId, addTagIds = [], payeeFromText, ...others } = actions;
       return [
         {
           id: rule.id,
@@ -416,11 +442,30 @@ export function prepareRules(rules: StoredRule[], known: KnownRecords): RuleBook
             ...(categoryId && known.categories.has(categoryId) && { categoryId }),
             addTagIds: addTagIds.filter((id) => known.tagIds.has(id)),
           },
+          ...(payeeFromText && { payeeOf: payeeTaker(conditions, known) }),
         },
       ];
     }),
   };
 }
+
+/** The payee that a rule with these conditions takes from a text it matches. */
+export const payeeIn = ({ payee }: RuleConditions, text: string): string | null =>
+  payee?.match === 'starts_with'
+    ? payeeAfter(
+        text.slice(0, longestText),
+        payee.groups.map(([start = '']) => matchText(start)),
+      )
+    : null;
+
+const payeeTaker =
+  (conditions: RuleConditions, { payeeNamed = (name) => name }: KnownRecords) =>
+  ({ originalDescription, payeeName }: RuleRow) => {
+    const isBankText =
+      conditions.payee?.field === 'original' && matchText(originalDescription ?? '');
+    const name = payeeIn(conditions, (isBankText ? originalDescription : payeeName) ?? '');
+    return name && payeeNamed(name);
+  };
 
 function matcherOf(
   { payee, accountIds, amount }: RuleConditions,
@@ -586,9 +631,12 @@ export function decide(
   const deciding: Record<string, string> = {};
   const tags = new Map<string, string>();
   let isMatched = false;
-  for (const { id, actions } of matching) {
+  for (const { id, actions, payeeOf } of matching) {
     if (!only || only === id) isMatched = true;
     const { addTagIds = [], ...others } = actions;
+    // One that finds no name in the text leaves the payee to the rules below.
+    const taken = 'payeeName' in deciding ? null : payeeOf?.(row);
+    if (taken) others.payeeName = taken;
     for (const tagId of addTagIds) if (!tags.has(tagId)) tags.set(tagId, id);
     for (const [key, value] of Object.entries(others)) {
       if (value === undefined || key in deciding) continue;
