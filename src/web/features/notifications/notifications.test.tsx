@@ -14,8 +14,14 @@ import { PrivacyProvider } from '@/web/components/money';
 import { invalidate } from '@/web/lib/invalidation';
 import { testId } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
-import { openPage, press, refusal } from '../records/testing';
+import { openPage as openAnyPage, press, refusal } from '../records/testing';
 import { noticesQuery, unreadQuery } from './queries';
+
+const openPage = (
+  path: string,
+  answer: Parameters<typeof openAnyPage>[1],
+  history = createMemoryHistory({ initialEntries: [path] }),
+) => openAnyPage(path, answer, history, { answersBell: true });
 
 afterEach(() => {
   cleanup();

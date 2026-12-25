@@ -22,9 +22,9 @@ const named = z.array(
     findsLess: z.literal(true).optional(),
   }),
 ) satisfies z.ZodType<AdjustedFilter[]>;
-const widened = z.array(z.object({ name: z.string(), overlaps: z.boolean() })) satisfies z.ZodType<
-  WidenedItem[]
->;
+const widened = z.array(
+  z.object({ name: z.string(), overlaps: z.boolean(), carriesOn: z.boolean() }),
+) satisfies z.ZodType<WidenedItem[]>;
 const changeAnswer = z.object({
   adjusted: named.default([]),
   emptied: named.default([]),
@@ -52,10 +52,15 @@ function tellPlan(items: WidenedItem[]) {
   if (items.length === 0) return;
   const names = listed.format(items.map(({ name }) => `“${name}”`));
   const doesOverlap = items.some(({ overlaps }) => overlaps);
+  const carrying = items.filter(({ carriesOn }) => carriesOn).map(({ name }) => `“${name}”`);
+  const carried =
+    carrying.length > 0 &&
+    `An item for the same category had ended before. ${listed.format(carrying)} ${carrying.length === 1 ? 'goes' : 'go'} on with what it had left or was over. Check what comes along.`;
+  const covered = doesOverlap
+    ? 'Two items are now for the same spending. Each transaction counts for one of them. Choose which to keep.'
+    : `${items.length === 1 ? 'It covers' : 'They cover'} more spending now, with that of both categories.`;
   toast.warning(`Have a look at ${names} in your plan`, {
-    description: doesOverlap
-      ? 'Two items are now for the same spending. Each transaction counts for one of them. Choose which to keep.'
-      : `${items.length === 1 ? 'It covers' : 'They cover'} more spending now, with that of both categories.`,
+    description: carried ? `${covered} ${carried}` : covered,
     duration: 20_000,
     closeButton: true,
   });

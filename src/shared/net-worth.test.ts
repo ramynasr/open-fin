@@ -152,6 +152,38 @@ describe('what accounts add up to', () => {
     expect(buildNetWorth([], 'all', on).currencies).toEqual([]);
   });
 
+  it('begins with a currency that has figures, and among those with the default one', () => {
+    const orderOf = (cad: number, usd: number) =>
+      buildNetWorth(
+        [held({ '2026-01-01': cad }), held({ '2026-01-01': usd }, { currency: 'USD' })],
+        '1m',
+        on,
+      ).currencies.map(({ currency }) => currency);
+    expect(orderOf(5, 9)).toEqual(['CAD', 'USD']);
+    expect(orderOf(0, 9)).toEqual(['USD', 'CAD']);
+    expect(orderOf(0, 0)).toEqual(['CAD', 'USD']);
+    // As much owed as held is a figure too.
+    const even = [held({ '2026-01-01': 5 }), held({ '2026-01-01': -5 }, card)];
+    const dollars = held({ '2026-01-01': 9 }, { currency: 'USD' });
+    expect(buildNetWorth([...even, dollars], '1m', on).currencies[0]?.currency).toBe('CAD');
+  });
+
+  it('says which accounts begin during the range, also when closed since or not counted', () => {
+    const { accounts } = only([
+      held({ '2026-01-01': 1 }, { name: 'before' }),
+      held({ '2026-05-01': 1 }, { name: 'late' }),
+      held({ '2026-05-01': 1 }, { name: 'closed since', closedOn: '2026-05-10' }),
+      held({ '2026-05-01': 1 }, { name: 'not counted', counted: false }),
+      held({ '2026-05-01': 1 }, { name: 'closed at once', closedOn: '2026-05-01' }),
+      // An opening balance on the day it was closed: it held that when the day before ended.
+      held({ '2026-05-01': 1 }, { name: 'one day', since: '2026-05-02', closedOn: '2026-05-02' }),
+      held({ '2026-06-01': 1 }, { name: 'to come' }),
+      held({}, { name: 'no records' }),
+    ]);
+    const late = accounts.filter(({ beginsLate }) => beginsLate).map(({ name }) => name);
+    expect(late).toEqual(['late', 'closed since', 'not counted', 'one day']);
+  });
+
   it('begins with the records when a range asks for more', () => {
     const accounts = [held({ '2026-05-02': 5_00 }), held({ '2026-05-10': 1_00 })];
     for (const range of netWorthRanges) {
