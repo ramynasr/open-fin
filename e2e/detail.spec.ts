@@ -8,8 +8,10 @@ import { expect, test } from './test';
 const thisMonth = periodOf(today(), 'month');
 const lastMonth = addPeriods(thisMonth, -1);
 const cad = (amount: number) => formatMoney(amount, 'CAD');
+// Not `toFixed`, which makes 26.4 of 26.45: the page rounds halves up.
+const percent = new Intl.NumberFormat('en-CA', { style: 'percent', minimumFractionDigits: 1 });
 const share = (part: number, whole: number) =>
-  `${(Math.round((part * 10_000) / whole) / 100).toFixed(1)}%`;
+  percent.format(Math.round((part * 10_000) / whole) / 10_000);
 
 const section = (page: Page) => page.getByRole('region', { name: 'Canadian dollars', exact: true });
 const card = (page: Page, label: RegExp) =>
