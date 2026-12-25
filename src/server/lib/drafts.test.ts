@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, expect, it } from 'vitest';
 import type { Database } from '../../db/client.ts';
-import { rules, transactions, transactionTags } from '../../db/schema/index.ts';
+import { rules, transactions, transactionTags, transfers } from '../../db/schema/index.ts';
 import { randomFor } from '../../db/seed/index.ts';
 import {
   type ExclusionField,
@@ -76,6 +76,32 @@ it('fills in what the file said as the file’s, and lets an exclusion that a ru
     ...{ categoryId: moves, excludeFromPlan: false, excludeFromReports: true },
     derivedExclusions: ['excludeFromReports'],
   });
+});
+
+it('gives a side of a transfer no category, as a run of the rules does not', () => {
+  const other = addAccount(db).id;
+  // A link does not count while its other side is deleted.
+  const [linked = '', alone = ''] = [null, '2026-03-11T10:00:00.000Z'].map((deletedAt) => {
+    const outTransactionId = pending();
+    const inTransactionId = addTransaction(db, { accountId: other, amount: 450 }).id;
+    db.insert(transfers).values({ outTransactionId, inTransactionId }).run();
+    db.update(transactions).set({ deletedAt }).where(eq(transactions.id, inTransactionId)).run();
+    return outTransactionId;
+  });
+
+  const own = draft({ excludeFromPlan: true, ruleExclusions: { excludeFromReports: true } });
+  expect(fillFromDraft(db, linked, own)).toEqual(['a', 'b']);
+  expect(read(linked)).toMatchObject({
+    ...{ categoryId: null, categorySource: null, tagIds: [trip], reviewed: true, amount: -450 },
+    // The first belongs to the category that it does not get. The second a rule names itself.
+    ...{ excludeFromPlan: false, excludeFromReports: true },
+  });
+  const onlyFiled = { tagIds: [], reviewed: undefined };
+  expect(fillFromDraft(db, linked, draft(onlyFiled)), 'nothing to count').toEqual([]);
+  fillFromDraft(db, linked, draft({ ...onlyFiled, categorySource: 'import' }));
+  expect(read(linked), 'nor the file’s').toMatchObject({ categoryId: null });
+  fillFromDraft(db, alone, draft());
+  expect(read(alone)).toMatchObject({ categoryId: food, categorySource: 'rule' });
 });
 
 it('leaves a split and its parts alone', () => {

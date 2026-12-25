@@ -16,7 +16,8 @@ import {
 } from '../../../shared/transactions.ts';
 import { emit, emitChanged } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
-import { changeInBulk, removeInBulk } from './bulk.ts';
+import { changeInBulk, checkRemoval, removeInBulk } from './bulk.ts';
+import { readSides } from './links.ts';
 import { listTransactions, readTransaction, totalTransactions } from './read.ts';
 import {
   addTransaction,
@@ -38,10 +39,17 @@ export const transactionsRoutes = new Hono()
   )
   .post('/', validate('json', transactionCreate), async (c) => {
     const { db } = c.var;
-    const id = addTransaction(db, c.req.valid('json'));
-    const transactionIds = [id];
+    const values = c.req.valid('json');
+    const ids = addTransaction(db, values);
+    // Rules for entries by hand are not for the other side of a transfer that was there already.
+    const links = [values, ...(values.parts ?? [])].map(({ transfer }) => transfer);
+    const lineIds = links.flatMap((link) => (link && 'lineId' in link ? link.lineId : []));
+    const sides = [...readSides(db, lineIds).values()];
+    const linked = new Set(sides.map(({ transactionId }) => transactionId));
+    const transactionIds = ids.filter((id) => !linked.has(id));
     await emit('transactions.changed', { db, transactionIds, source: 'manual', isNew: true });
-    return c.json(readTransaction(db, id), 201);
+    await emitChanged(db, [...linked]);
+    return c.json(readTransaction(db, ids[0] as string), 201);
   })
   .post('/bulk', validate('json', bulkUpdate), async (c) => {
     const { target, changes } = c.req.valid('json');
@@ -54,6 +62,9 @@ export const transactionsRoutes = new Hono()
     await emitChanged(c.var.db, deletion.ids);
     return c.json(deletion);
   })
+  .post('/bulk/delete/check', validate('json', bulkDelete), (c) =>
+    c.json(checkRemoval(c.var.db, c.req.valid('json').target)),
+  )
   .post('/bulk/restore', validate('json', bulkRestore), async (c) => {
     const { changedIds, unlinkedIds } = restoreTransactions(c.var.db, c.req.valid('json').ids);
     await emitChanged(c.var.db, changedIds);
