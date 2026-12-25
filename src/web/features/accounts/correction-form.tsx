@@ -8,7 +8,7 @@ import { FormDialog } from '@/web/components/form-dialog';
 import { MoneyInput } from '@/web/components/money-input';
 import { api, send } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
-import { FormField } from './form-field';
+import { FormField, FormFields } from './form-field';
 import { isDebt } from './labels';
 
 type Values = { [K in keyof CorrectionCreate]: CorrectionCreate[K] | null };
@@ -16,11 +16,12 @@ type Values = { [K in keyof CorrectionCreate]: CorrectionCreate[K] | null };
 interface CorrectionDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  finalFocus?: () => HTMLElement | null;
   account: Account;
 }
 
 /** Sets what an account held at the end of a day. Give it another `key` each time it opens. */
-export function CorrectionDialog({ open, onOpenChange, account }: CorrectionDialogProps) {
+export function CorrectionDialog({ account, ...dialog }: CorrectionDialogProps) {
   const client = useQueryClient();
   const { control, formState, handleSubmit } = useForm<Values, unknown, CorrectionCreate>({
     defaultValues: { balance: null, date: today() },
@@ -31,15 +32,14 @@ export function CorrectionDialog({ open, onOpenChange, account }: CorrectionDial
       send(
         api.accounts[':accountId'].corrections.$post({ param: { accountId: account.id }, json }),
       ),
-    onSuccess: async () => {
-      await invalidate(client, 'accounts');
-      onOpenChange(false);
+    onSuccess: () => {
+      void invalidate(client, 'accounts');
+      dialog.onOpenChange(false);
     },
   });
   return (
     <FormDialog
-      open={open}
-      onOpenChange={onOpenChange}
+      {...dialog}
       title="Correct the balance"
       description={`Use this when ${account.name} shows another balance than your bank does.`}
       onSubmit={handleSubmit((values) => save.mutate(values))}
@@ -49,37 +49,39 @@ export function CorrectionDialog({ open, onOpenChange, account }: CorrectionDial
       errors={save.error ? [save.error.message] : []}
       size="sm"
     >
-      <Controller
-        control={control}
-        name="balance"
-        render={({ field, fieldState }) => (
-          <FormField label="Right balance" error={fieldState.error && 'Enter the balance'}>
-            {(props) => (
-              <MoneyInput
-                // The button for the direction comes first and would get the focus.
-                autoFocus
-                currency={account.currency}
-                defaultDirection={isDebt(account.type) ? 'out' : 'in'}
-                {...field}
-                {...props}
-              />
-            )}
-          </FormField>
-        )}
-      />
-      <Controller
-        control={control}
-        name="date"
-        render={({ field, fieldState }) => (
-          <FormField
-            label="At the end of"
-            hint="Later transactions count from this balance. Those of this day or before no longer change it."
-            error={fieldState.error && 'Choose a day'}
-          >
-            {(props) => <DatePicker max={today()} {...field} {...props} />}
-          </FormField>
-        )}
-      />
+      <FormFields locked={save.isPending}>
+        <Controller
+          control={control}
+          name="balance"
+          render={({ field, fieldState }) => (
+            <FormField label="Right balance" error={fieldState.error && 'Enter the balance'}>
+              {(props) => (
+                <MoneyInput
+                  // The button for the direction comes first and would get the focus.
+                  autoFocus
+                  currency={account.currency}
+                  defaultDirection={isDebt(account.type) ? 'out' : 'in'}
+                  {...field}
+                  {...props}
+                />
+              )}
+            </FormField>
+          )}
+        />
+        <Controller
+          control={control}
+          name="date"
+          render={({ field, fieldState }) => (
+            <FormField
+              label="At the end of"
+              hint="Later transactions count from this balance. Those of this day or before no longer change it."
+              error={fieldState.error && 'Choose a day'}
+            >
+              {(props) => <DatePicker max={today()} {...field} {...props} />}
+            </FormField>
+          )}
+        />
+      </FormFields>
     </FormDialog>
   );
 }

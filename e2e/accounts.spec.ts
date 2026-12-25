@@ -147,6 +147,47 @@ test('a row dropped beside its handle does not open the account', async ({ page,
   await expect(page.getByRole('figure', { name: 'Balance over time' })).toBeVisible();
 });
 
+test('a refused save keeps the focus in the form', async ({ page, freshApp }) => {
+  await page.goto(`${freshApp.url}/accounts`);
+  await act(page, 'Bills Chequing', 'Edit…');
+  const form = page.getByRole('dialog', { name: 'Edit account' });
+  const name = form.getByRole('textbox', { name: 'Name' });
+  let answer = () => {};
+  await page.route('**/api/accounts/*', async (route) => {
+    await new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    // The browser logs an error for a real refusal, which fails the test. A page of HTML will do.
+    await route.fulfill({ body: 'not an account', contentType: 'text/html' });
+  });
+  await name.fill('Household');
+  await name.press('Enter');
+  await expect(name).toBeDisabled();
+  await expect(form.locator(':focus')).toHaveCount(1);
+  answer();
+  await expect(form.getByRole('alert')).toBeVisible();
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue('Household');
+});
+
+test('a form outlives a turn of the phone', async ({ page, freshApp }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${freshApp.url}/accounts`);
+  await act(page, 'Bills Chequing', 'Edit…');
+  const form = page.getByRole('dialog', { name: 'Edit account' });
+  await form.getByRole('textbox', { name: 'Name' }).fill('Household');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(
+    page.getByRole('columnheader', { name: 'Balance', includeHidden: true }),
+  ).toHaveCount(1);
+  await expect(form.getByRole('textbox', { name: 'Name' })).toHaveValue('Household');
+  await expect(form.getByRole('textbox', { name: 'Name' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Actions for Bills Chequing' })).toBeFocused();
+});
+
 test('the arrow keys keep the active account in view', async ({ page, freshApp }) => {
   await page.setViewportSize({ width: page.viewportSize()?.width ?? 0, height: 360 });
   await page.goto(`${freshApp.url}/accounts`);
@@ -175,8 +216,10 @@ test('a long name fits the page', async ({ page, freshApp }) => {
   // The table has its own frame, which gets narrow beside the menu.
   await page.goto(`${freshApp.url}/accounts`);
   const table = page.getByRole('grid', { name: 'Accounts' });
+  const credit = page.getByText('$15,000.00 of $15,000.00 left');
   for (const width of [900, 768]) {
     await page.setViewportSize({ width, height: 800 });
+    expect(await credit.evaluate((line) => line.scrollWidth - line.clientWidth)).toBe(0);
     const hidden = () =>
       table.evaluate(({ parentElement: frame }) => frame && frame.scrollWidth - frame.clientWidth);
     await expect.poll(hidden, `${width} px`).toBe(0);
@@ -304,6 +347,7 @@ test('the page of an account shows its balance over time, corrections and transa
   const form = page.getByRole('dialog', { name: 'Correct the balance' });
   await form.getByRole('textbox', { name: 'Right balance' }).fill('99.99');
   await form.getByRole('button', { name: 'Save correction' }).click();
+  await expect(form).toHaveCount(0);
   await expect(balance).toContainText('Balance today$99.99');
   await page.getByRole('button', { name: /^Remove the correction/ }).press('Enter');
   await expect(balance).not.toContainText('$99.99');

@@ -14,6 +14,8 @@ interface MoveHandleProps {
   /** Shows the account in the place of the row under the pointer. */
   onPlaceAt: (rowId: string) => void;
   onSave: () => void;
+  /** Called when a drag begins. Returns what puts the account back. */
+  onGrab: () => () => void;
 }
 
 /** Drags a table row to another place, or moves it with the arrow keys. */
@@ -43,6 +45,7 @@ export function MoveHandle(props: MoveHandleProps) {
   function drag({ button: pressed }: PointerEvent) {
     if (pressed !== 0) return;
     let hasMoved = false;
+    const putBack = props.onGrab();
     const listening = new AbortController();
     const { signal } = listening;
     // On the window, because the row under the pointer moves while it is dragged.
@@ -55,14 +58,17 @@ export function MoveHandle(props: MoveHandleProps) {
       },
       { signal },
     );
-    const end = () => {
+    const end = (finish: () => void) => () => {
       listening.abort();
-      if (!hasMoved) return;
+      if (hasMoved) finish();
+    };
+    const drop = end(() => {
       ignoreNextClick();
       latest.current.onSave();
-    };
-    window.addEventListener('pointerup', end, { signal });
-    window.addEventListener('pointercancel', end, { signal });
+    });
+    window.addEventListener('pointerup', drop, { signal });
+    // The browser took the pointer for something else, so this was no drop.
+    window.addEventListener('pointercancel', end(putBack), { signal });
   }
 
   return (

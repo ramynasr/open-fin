@@ -99,6 +99,25 @@ it('takes the opening balance of a debt as money owed', async () => {
   expect(sent[0]?.body).toMatchObject({ openingBalance: -4_000 });
 });
 
+it('locks its fields while saving', async () => {
+  const isLocked = () => field('Name').closest('fieldset')?.disabled;
+  let finish = (_: Response) => {};
+  stubServer(
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  open();
+  fill('Name', 'Dollars');
+  press('Add account');
+  await waitFor(() => expect(isLocked()).toBe(true));
+  finish(refusal(422, 'broken', 'Not today'));
+  await screen.findByText('Not today');
+  expect(isLocked()).toBe(false);
+  expect(field('Name').value).toBe('Dollars');
+});
+
 it('keeps the direction of an opening balance that the owner chose', async () => {
   const sent = stubServer(() => testAccount(1, 'Line'));
   open();
@@ -200,11 +219,7 @@ describe('an edit sends only what changed, because the rest may be newer on the 
   });
 
   it('does not take away an opening balance added since', async () => {
-    const change = () => {
-      fill('Name', 'Bills');
-      // The day alone says nothing, because there is no balance for it.
-      fill('Opening day', '2026-02-01');
-    };
+    const change = () => fill('Name', 'Bills');
     expect(await bodyAfter(testAccount(7, 'Everyday'), change)).toEqual([{ name: 'Bills' }]);
   });
 
@@ -213,6 +228,18 @@ describe('an edit sends only what changed, because the rest may be newer on the 
     expect(await bodyAfter(testAccount(7, 'Card', card), change)).toEqual([
       { openingBalance: -50_000, openingDate: '2026-02-01' },
     ]);
+  });
+
+  it('asks for the balance of a new opening day', async () => {
+    const sent = stubServer(() => null);
+    const onOpenChange = open(testAccount(7, 'Everyday'));
+    fill('Opening day', '2026-02-01');
+    press('Save');
+    expect(await screen.findByText('Enter the balance of this day')).toBeTruthy();
+    expect(field('Opening balance').getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).toBe(field('Opening balance'));
+    expect(sent).toEqual([]);
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 
   it('takes away what the new type does not have', async () => {

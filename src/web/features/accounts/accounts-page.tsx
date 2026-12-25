@@ -17,6 +17,7 @@ import { Badge } from '@/web/components/ui/badge';
 import { Button } from '@/web/components/ui/button';
 import { Label } from '@/web/components/ui/label';
 import { Switch } from '@/web/components/ui/switch';
+import { useAccountDialogs } from './account-dialogs';
 import { AccountFormDialog } from './account-form';
 import { AccountMenu } from './account-menu';
 import { describeAccount, kindLabels } from './labels';
@@ -31,20 +32,18 @@ export function AccountsPage() {
   const { data, error, isPending, refetch } = useQuery(accountsQuery(showHidden));
   const [form, setForm] = useState({ key: 0, open: false });
   const [announcement, setAnnouncement] = useState('');
-  const { arrange, orders, place, save } = useReorder();
+  const { groups, hold, place, save } = useReorder(data?.groups ?? noGroups);
   const navigate = useNavigate();
   const switchId = useId();
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `arrange` changes with `orders` only
-  const groups = useMemo(() => arrange(data?.groups ?? noGroups), [data, orders]);
   const hiddenCount = data?.hiddenCount ?? 0;
   const rows = useMemo(() => groups.flatMap(({ accounts }) => accounts), [groups]);
   const box = useRef<HTMLElement>(null);
   // The table goes with the last account.
-  const keepsFocus = useKeptFocus(
-    rows,
-    () => box.current?.querySelector<HTMLElement>('[role=grid]') ?? box.current,
-  );
+  const restingPlace = () => box.current?.querySelector<HTMLElement>('[role=grid]') ?? box.current;
+  const keepsFocus = useKeptFocus(rows, restingPlace);
+  const { ask, dialogs } = useAccountDialogs({ restingPlace });
+  const addButton = useRef<HTMLButtonElement>(null);
 
   function renderActions(account: ListedAccount) {
     const group = groups.find(({ kind }) => kind === account.kind)?.accounts ?? [];
@@ -71,9 +70,16 @@ export function AccountsPage() {
             onPlace={placeAt}
             onPlaceAt={(rowId) => placeAt(group.findIndex(({ id }) => id === rowId))}
             onSave={() => save(account.kind)}
+            onGrab={() => {
+              const putBack = hold(account.kind);
+              return () => {
+                putBack();
+                setAnnouncement(`${account.name} is back in its place`);
+              };
+            }}
           />
         )}
-        <AccountMenu account={account} />
+        <AccountMenu account={account} onAsk={ask} />
       </span>
     );
   }
@@ -105,8 +111,8 @@ export function AccountsPage() {
     [groups],
   );
 
-  const addButton = (
-    <Button onClick={() => setForm({ key: form.key + 1, open: true })}>
+  const add = (
+    <Button ref={addButton} onClick={() => setForm({ key: form.key + 1, open: true })}>
       <Plus />
       Add account
     </Button>
@@ -116,7 +122,7 @@ export function AccountsPage() {
     <PageShell
       title="Accounts"
       description="What you hold and what you owe, account by account."
-      actions={rows.length > 0 && addButton}
+      actions={rows.length > 0 && add}
     >
       <section
         ref={box}
@@ -154,7 +160,7 @@ export function AccountsPage() {
                   ? 'Turn on the switch above to see them, or add another one.'
                   : 'Add your chequing account first, then your cards, savings and loans.'
               }
-              action={addButton}
+              action={add}
             />
           }
           getSection={({ kind }) => ({
@@ -182,7 +188,10 @@ export function AccountsPage() {
         key={form.key}
         open={form.open}
         onOpenChange={(open) => setForm({ ...form, open })}
+        // Another button by then, when this was the first account.
+        finalFocus={() => addButton.current}
       />
+      {dialogs}
     </PageShell>
   );
 }
@@ -231,7 +240,7 @@ function CreditLeft({ account }: { account: Account }) {
   const left = availableCredit(account);
   if (creditLimit === null || left === null) return null;
   return (
-    <span className="block truncate text-xs text-muted-foreground">
+    <span className="block whitespace-normal text-xs text-muted-foreground">
       <Money amount={left} currency={currency} className="text-foreground" /> of{' '}
       <Money amount={creditLimit} currency={currency} /> left
     </span>

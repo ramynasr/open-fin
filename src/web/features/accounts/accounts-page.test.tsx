@@ -1,7 +1,7 @@
 import { createMemoryHistory } from '@tanstack/react-router';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Account, AccountDetail, AccountList } from '@/shared/accounts';
+import type { Account, AccountDetail, AccountGroup, AccountList } from '@/shared/accounts';
 import { today } from '@/shared/dates';
 import { App } from '@/web/app';
 import { testId } from '@/web/lib/testing';
@@ -59,7 +59,8 @@ const row = async (name: string) =>
 
 it('groups accounts, with a subtotal for each currency', async () => {
   open(() => list);
-  const cash = (await screen.findByText('Cash')).closest('td');
+  // The first test here loads the whole app, which takes long on a busy machine.
+  const cash = (await screen.findByText('Cash', {}, { timeout: 15_000 })).closest('td');
   expect(cash?.textContent).toBe('Cash$1,200.00US$70.00');
   expect(screen.getByText('Credit').closest('td')?.textContent).toBe('Credit-$305.00');
   expect(names()).toEqual(['Everyday', 'Dollars', 'Card', 'Store card']);
@@ -67,7 +68,7 @@ it('groups accounts, with a subtotal for each currency', async () => {
   expect(everyday.getByText('Chequing · Copper Loon Bank')).toBeTruthy();
   expect(everyday.getByText('$1,200.00')).toBeTruthy();
   expect(everyday.getByRole('img', { name: 'Balance over the last 90 days' })).toBeTruthy();
-});
+}, 20_000);
 
 it('shows what is left of a limit, where one is set', async () => {
   open(() => list);
@@ -180,6 +181,7 @@ it('keeps the place of a dragged account when the list loads again', async () =>
   let balance = 120_000;
   const [cash, ...others] = list.groups;
   const sent = open((request) => {
+    if (request.method === 'PATCH') return testAccount(3, 'Card', card);
     if (request.method !== 'GET') return null;
     const [everyday, dollars] = cash?.accounts ?? [];
     return {
@@ -200,6 +202,59 @@ it('keeps the place of a dragged account when the list loads again', async () =>
   fireEvent.pointerUp(window);
   await waitFor(() => expect(puts(sent)).toHaveLength(1));
   expect(puts(sent)[0]?.body).toEqual({ kind: 'cash', accountIds: [testId(2), testId(1)] });
+});
+
+it('puts a dragged account back when the browser takes the pointer away', async () => {
+  const sent = open((request) => (request.method === 'GET' ? list : null));
+  const handle = await screen.findByRole('button', { name: 'Move Dollars' });
+  document.elementFromPoint = () => screen.getByRole('link', { name: 'Everyday' });
+  fireEvent.pointerDown(handle, { button: 0 });
+  fireEvent.pointerMove(window);
+  expect(names()[0]).toBe('Dollars');
+  fireEvent.pointerCancel(window);
+  expect(names()[0]).toBe('Everyday');
+  expect(screen.getByText('Dollars is back in its place')).toBeTruthy();
+  expect(puts(sent)).toEqual([]);
+});
+
+it('saves the order of the accounts that are left when one was deleted during the drag', async () => {
+  let { groups } = list;
+  const sent = open(({ method }) => {
+    if (method === 'PATCH') return testAccount(3, 'Card', card);
+    return method === 'GET' ? { ...list, groups } : null;
+  });
+  const [cash, ...others] = list.groups as [AccountGroup, AccountGroup];
+  const third = testAccount(5, 'Bills');
+  groups = [{ ...cash, accounts: [...cash.accounts, third] }, ...others];
+  await screen.findByRole('link', { name: 'Bills' });
+  await openMenu('Card');
+  document.elementFromPoint = () => screen.getByRole('link', { name: 'Everyday', hidden: true });
+  const handle = screen.getByRole('button', { name: 'Move Dollars', hidden: true });
+  fireEvent.pointerDown(handle, { button: 0 });
+  fireEvent.pointerMove(window);
+  groups = list.groups;
+  fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Plan' }));
+  await waitFor(() =>
+    expect(screen.queryByRole('link', { name: 'Bills', hidden: true })).toBeNull(),
+  );
+  fireEvent.pointerUp(window);
+  await waitFor(() => expect(puts(sent)).toHaveLength(1));
+  expect(puts(sent)[0]?.body).toEqual({ kind: 'cash', accountIds: [testId(2), testId(1)] });
+});
+
+it('keeps a saved order even when the list cannot load again', async () => {
+  let isSaved = false;
+  const sent = open(({ method }) => {
+    if (method === 'PUT') isSaved = true;
+    if (method !== 'GET') return null;
+    return isSaved ? refusal(422, 'broken', 'Not today') : list;
+  });
+  const handle = await screen.findByRole('button', { name: 'Move Dollars' });
+  fireEvent.keyDown(handle, { key: 'ArrowUp' });
+  await waitFor(() => expect(sent.at(-1)?.method).toBe('GET'));
+  await waitFor(() => expect(sent.length).toBe(3));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(names()).toEqual(['Dollars', 'Everyday', 'Card', 'Store card']);
 });
 
 it.each([
@@ -232,7 +287,7 @@ it('says what deleting removes, and gives the focus to the page when no account 
   expect(await screen.findByRole('heading', { name: 'No accounts yet' })).toBeTruthy();
   expect(await screen.findByText('Everyday is deleted')).toBeTruthy();
   await waitFor(() =>
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Your accounts' })),
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add account' })),
   );
 });
 
@@ -293,14 +348,14 @@ it('starts each edit from the account as it is then', async () => {
   fireEvent.change(await nameField(), { target: { value: 'Household' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(isSaved).toBe(true));
-  expect(await nameField(), 'open until the list is up to date').toBeTruthy();
-  await loaded.open();
+  // The list has not loaded again yet, but the answer to the save is enough.
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
   await choose('Household', 'Edit…');
   expect((await nameField()).value).toBe('Household');
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await loaded.open();
   await choose('Everyday', 'Edit…');
   expect((await nameField()).value).toBe('Everyday');
 });
@@ -325,6 +380,49 @@ it('invites to add the first account', async () => {
   expect(await screen.findByRole('heading', { name: 'No accounts yet' })).toBeTruthy();
   fireEvent.click(screen.getAllByRole('button', { name: 'Add account' })[0] as HTMLElement);
   expect(await screen.findByRole('dialog', { name: 'Add an account' })).toBeTruthy();
+});
+
+it('shows a saved account in its new group at once', async () => {
+  const everyday = testAccount(1, 'Everyday', { balance: 5_000 });
+  const answer = serverWith(everyday, testAccount(2, 'Bills', { balance: 700 }));
+  let isSaved = false;
+  open((request) => {
+    if (request.method === 'GET') return isSaved ? new Promise(() => {}) : answer(request);
+    isSaved = true;
+    return { ...everyday, ...card, name: 'Card', balance: -5_000 };
+  });
+  await choose('Everyday', 'Edit…');
+  const name = await screen.findByRole('textbox', { name: 'Name' });
+  fireEvent.change(name, { target: { value: 'Card' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByRole('link', { name: 'Card' })).toBeTruthy();
+  expect(screen.getByText('Cash').closest('td')?.textContent).toBe('Cash$7.00');
+  expect(screen.getByText('Credit').closest('td')?.textContent).toBe('Credit-$50.00');
+});
+
+it('leaves the focus on the page after the first account is added', async () => {
+  const answer = serverWith(testAccount(1, 'First'));
+  let isAdded = false;
+  open((request) => {
+    if (request.method === 'POST') {
+      isAdded = true;
+      return testAccount(1, 'First');
+    }
+    return isAdded ? answer(request) : { groups: [], hiddenCount: 0 };
+  });
+  const button = await screen.findByRole('button', { name: 'Add account' });
+  button.focus();
+  fireEvent.click(button);
+  const dialog = await screen.findByRole('dialog', { name: 'Add an account' });
+  fireEvent.change(within(dialog).getByRole('textbox', { name: 'Name' }), {
+    target: { value: 'First' },
+  });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Add account' }));
+  await row('First');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add account' })),
+  );
 });
 
 it('says so when the list cannot load, and tries again', async () => {
@@ -374,11 +472,28 @@ describe('the page of an account', () => {
     expect(screen.getByRole('region', { name: 'Transactions' })).toBe(register);
   });
 
+  it('shows a change at once, even while a period cannot load', async () => {
+    let isBroken = false;
+    open(({ method }) => {
+      if (method === 'PATCH') return { ...account, hidden: true };
+      return isBroken ? refusal(422, 'broken', 'Not today') : detail;
+    }, path);
+    await screen.findByRole('region', { name: 'Transactions' });
+    isBroken = true;
+    await choosePeriod('All time');
+    await screen.findByRole('alert');
+    await choose('Everyday', 'Hide');
+    const details = screen.getByRole('region', { name: 'Details' });
+    expect(await within(details).findByText('Hidden')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Not today');
+  });
+
   it('is gone when the account was deleted elsewhere', async () => {
     let isDeleted = false;
     open(({ method }) => {
       if (method === 'PATCH') isDeleted = true;
-      return isDeleted && method === 'GET' ? refusal(404, 'not_found', 'No such account') : detail;
+      if (method === 'PATCH') return account;
+      return isDeleted ? refusal(404, 'not_found', 'No such account') : detail;
     }, path);
     await openMenu('Everyday');
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Plan' }));

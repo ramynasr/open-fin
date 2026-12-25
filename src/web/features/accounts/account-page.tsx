@@ -14,30 +14,33 @@ import { Badge } from '@/web/components/ui/badge';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { ApiError } from '@/web/lib/api';
 import { formatDate } from '@/web/lib/date-text';
+import { useAccountDialogs } from './account-dialogs';
 import { AccountMenu } from './account-menu';
 import { AccountRegister } from './account-register';
 import { describeAccount } from './labels';
 import { accountQuery, useRemoveCorrection } from './queries';
-import { focusPage, useKeptFocus } from './use-kept-focus';
+import { findPage, focusPage, useKeptFocus } from './use-kept-focus';
 
 /** Give it the account as its `key`. */
 export function AccountPage({ accountId }: { accountId: string }) {
   const [spec, setSpec] = useState<DateRangeSpec>(dateRangePresets['recent-3-months']);
   const { from, to } = resolveRange(spec, today());
   const range = { to, ...(from && { from }) };
-  const { data, error, isPlaceholderData, refetch } = useQuery(accountQuery(accountId, range));
+  const { data, error, refetch } = useQuery(accountQuery(accountId, range));
+  // Stays on the page while another period loads, or when it cannot.
+  const lastRange = useRef(range);
+  if (data) lastRange.current = range;
+  const last = useQuery({ ...accountQuery(accountId, lastRange.current), enabled: false });
+  const detail = data ?? last.data;
   const navigate = useNavigate();
 
+  const { ask, dialogs } = useAccountDialogs({ onDeleted: leave, restingPlace: findPage });
   async function leave() {
     await navigate({ to: '/accounts' });
     // The dialog that had the focus is gone with this page.
     focusPage();
   }
 
-  // Stays on the page when another period cannot load.
-  const lastGood = useRef<AccountDetail>(undefined);
-  if (data) lastGood.current = data;
-  const detail = lastGood.current;
   const status = error instanceof ApiError ? error.status : null;
   // An id that is not one gets a 400, which to the owner is the same.
   const isMissing = status === 404 || (status === 400 && !detail);
@@ -76,7 +79,7 @@ export function AccountPage({ accountId }: { accountId: string }) {
             <ArrowLeft />
             All accounts
           </Link>
-          <AccountMenu account={account} onDeleted={leave} />
+          <AccountMenu account={account} onAsk={ask} />
         </>
       }
     >
@@ -84,7 +87,7 @@ export function AccountPage({ accountId }: { accountId: string }) {
         <div className="min-w-0 space-y-4">
           <section
             aria-label="Balance"
-            aria-busy={isPlaceholderData}
+            aria-busy={!data && !error}
             className="space-y-4 rounded-xl border bg-card p-4 sm:p-5"
           >
             <div className="flex flex-wrap items-end justify-between gap-3">
@@ -122,6 +125,7 @@ export function AccountPage({ accountId }: { accountId: string }) {
           <Corrections account={account} corrections={corrections} />
         </div>
       </div>
+      {dialogs}
     </PageShell>
   );
 }

@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { type FormEvent, Fragment, type MouseEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, type MouseEvent, useEffect, useRef, useState } from 'react';
 import { Controller, type Resolver, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import {
@@ -31,8 +31,9 @@ import {
 } from '@/web/components/ui/select';
 import { api, send } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
-import { FormField } from './form-field';
+import { FormField, FormFields } from './form-field';
 import { isDebt, kindLabels, typeLabels } from './labels';
+import { showSaved } from './queries';
 
 /** The API takes less, but the form always has a value for every field. */
 type Values = Required<AccountCreate>;
@@ -55,7 +56,7 @@ const valuesOf = (account?: Account): Values => ({
 
 /**
  * Only what the owner changed: the account may have newer values than the form started from. The
- * opening balance and its day go together, and a day without a balance is no change.
+ * opening balance and its day go together.
  */
 function changesOf(values: Values, dirty: Partial<Record<keyof Values, boolean>>): AccountUpdate {
   const { openingBalance, openingDate, ...rest } = values;
@@ -75,18 +76,29 @@ const hasInterest = (type: AccountType) => isDebt(type) || type === 'savings';
 interface AccountFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  finalFocus?: () => HTMLElement | null;
   /** The account to edit. Without one the form adds a new account. */
   account?: Account;
 }
 
 /** Give it another `key` each time it opens, so that it starts from the account as it is then. */
-export function AccountFormDialog({ open, onOpenChange, account }: AccountFormDialogProps) {
+export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps) {
+  const { onOpenChange } = dialog;
   const client = useQueryClient();
-  const { control, formState, getValues, handleSubmit, reset, setFocus, setValue, watch } =
-    useForm<Values>({
-      defaultValues: valuesOf(account),
-      resolver: zodResolver(accountCreate) as Resolver<Values>,
-    });
+  const {
+    control,
+    formState,
+    getValues,
+    handleSubmit,
+    reset,
+    setError,
+    setFocus,
+    setValue,
+    watch,
+  } = useForm<Values>({
+    defaultValues: valuesOf(account),
+    resolver: zodResolver(accountCreate) as Resolver<Values>,
+  });
   const { dirtyFields, isDirty } = formState;
   const [type, currency] = watch(['type', 'currency']);
   const addsAnother = useRef(false);
@@ -101,14 +113,12 @@ export function AccountFormDialog({ open, onOpenChange, account }: AccountFormDi
       const json = changesOf(values, dirtyFields);
       return send(api.accounts[':accountId'].$patch({ param: { accountId: account.id }, json }));
     },
-    onSuccess: async ({ name }, { another }) => {
-      const updated = invalidate(client, 'accounts', 'reference');
-      if (!another) {
-        // Whoever opens the form again finds the new values.
-        await updated;
-        return onOpenChange(false);
-      }
-      toast.success(`${name} is added`);
+    onSuccess: (saved, { another }) => {
+      // Whoever opens the form again finds the new values.
+      if (account) showSaved(client, saved);
+      void invalidate(client, 'accounts', 'reference');
+      if (!another) return onOpenChange(false);
+      toast.success(`${saved.name} is added`);
       reset(valuesOf());
       setFormKey((key) => key + 1);
     },
@@ -119,6 +129,11 @@ export function AccountFormDialog({ open, onOpenChange, account }: AccountFormDi
     const another = addsAnother.current;
     void handleSubmit((values) => {
       if (account && !isDirty) return onOpenChange(false);
+      const { openingBalance, openingDate } = dirtyFields;
+      if (account && openingDate && !openingBalance && values.openingBalance === null) {
+        const message = 'Enter the balance of this day';
+        return setError('openingBalance', { message }, { shouldFocus: true });
+      }
       // A field that no longer shows for the type keeps no value.
       const creditLimit = hasLimit(values.type) ? values.creditLimit : null;
       const interestRateBps = hasInterest(values.type) ? values.interestRateBps : null;
@@ -145,8 +160,7 @@ export function AccountFormDialog({ open, onOpenChange, account }: AccountFormDi
 
   return (
     <FormDialog
-      open={open}
-      onOpenChange={onOpenChange}
+      {...dialog}
       title={account ? 'Edit account' : 'Add an account'}
       onSubmit={submit}
       submitLabel={account ? 'Save' : 'Add account'}
@@ -161,7 +175,7 @@ export function AccountFormDialog({ open, onOpenChange, account }: AccountFormDi
         )
       }
     >
-      <Fragment key={formKey}>
+      <FormFields key={formKey} locked={save.isPending}>
         <Controller
           control={control}
           name="name"
@@ -300,7 +314,7 @@ export function AccountFormDialog({ open, onOpenChange, account }: AccountFormDi
             />
           )}
         </div>
-      </Fragment>
+      </FormFields>
     </FormDialog>
   );
 }

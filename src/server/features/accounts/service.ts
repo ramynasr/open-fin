@@ -18,12 +18,12 @@ import {
   type AccountUpdate,
   type BalanceCorrection,
   type CorrectionCreate,
+  groupAccounts,
   kindOf,
   type ListedAccount,
 } from '../../../shared/accounts.ts';
 import { addDays, type DateRange, daysInRange, today } from '../../../shared/dates.ts';
 import { accountKinds } from '../../../shared/lists.ts';
-import { currencies } from '../../../shared/money.ts';
 import { saveAnchor, setOpeningBalance } from '../../lib/anchors.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
@@ -111,16 +111,7 @@ export function listAccounts(db: Db, includeHidden: boolean): AccountList {
       const trend = balanceSeries(db, row.id, days).map(({ balance }) => balance);
       return { ...toAccount(db, row, trend.at(-1) ?? null), trend };
     });
-  const groups = [...Map.groupBy(listed, ({ kind }) => kind)].map(([kind, members]) => ({
-    kind,
-    accounts: members,
-    subtotals: currencies.flatMap((currency) => {
-      const same = members.filter((account) => account.currency === currency);
-      const balance = same.reduce((sum, account) => sum + account.balance, 0);
-      return same.length > 0 ? [{ currency, balance }] : [];
-    }),
-  }));
-  return { groups, hiddenCount: rows.filter((row) => !isOpen(row)).length };
+  return { groups: groupAccounts(listed), hiddenCount: rows.filter((row) => !isOpen(row)).length };
 }
 
 export function readDetail(db: Db, id: string, query: Partial<DateRange>): AccountDetail {

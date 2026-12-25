@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 
 /** For when nothing nearer is left to take the focus. */
-export const focusPage = () => document.querySelector('main')?.focus();
+export const findPage = () => document.querySelector('main');
+export const focusPage = () => findPage()?.focus();
 
 /**
  * Moves the focus to `target` when the element that had it is removed along with one of `items`,
