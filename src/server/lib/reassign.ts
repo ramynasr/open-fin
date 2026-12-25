@@ -17,7 +17,7 @@ import {
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
-import type { Filter } from '../../shared/filters.ts';
+import { type Filter, recordFields } from '../../shared/filters.ts';
 import type { ManualField } from '../../shared/lists.ts';
 import { nameKey } from '../../shared/names.ts';
 import type { Usage } from '../../shared/records.ts';
@@ -251,10 +251,40 @@ function replaceId(value: unknown, change: IdChange): unknown {
   }
   if (value === null || typeof value !== 'object') return value;
   const entries = Object.entries(value).filter(([, item]) => isFilter || to || item !== from);
-  return Object.fromEntries(
+  const next = Object.fromEntries(
     entries.map(([key, item]) => {
       const inOwnList = key === ownCategories && { inList: to ? [to] : [] };
       return [key, replaceId(item, { ...change, ...inOwnList })];
     }),
   );
+  return to && isFilter ? withoutConflict(next, value as StoredParts, to) : next;
+}
+
+type StoredParts = Record<string, unknown>;
+
+/**
+ * "Food but not Snacks" would become "Food but not Food" when Snacks goes into Food, and find nothing.
+ * So what a filter leaves out is dropped where the filter wants it, unless it said so all along.
+ */
+function withoutConflict(filter: StoredParts, before: StoredParts, id: string): StoredParts {
+  const has = (parts: unknown, field: string) => {
+    const list = (parts as StoredParts | undefined)?.[field];
+    return Array.isArray(list) && list.includes(id);
+  };
+  if (!filter.except) return filter;
+  const except = { ...(filter.except as StoredParts) };
+  const turned = Array.isArray(filter.exclude) ? filter.exclude : [];
+  for (const [list, names] of Object.entries(recordFields)) {
+    const fields = Object.values(names).filter((name) => name.endsWith('Ids'));
+    const isWanted = (parts: StoredParts) => fields.some((field) => has(parts, field));
+    if (turned.includes(list) || !isWanted(filter)) continue;
+    for (const field of fields) {
+      if (!has(except, field) || (isWanted(before) && has(before.except, field))) continue;
+      const rest = (except[field] as unknown[]).filter((item) => item !== id);
+      if (rest.length > 0) except[field] = rest;
+      else delete except[field];
+    }
+  }
+  const { except: _, ...others } = filter;
+  return Object.keys(except).length > 0 ? { ...others, except } : others;
 }

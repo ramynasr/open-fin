@@ -120,6 +120,20 @@ it('follows records that are merged or deleted, and never finds more for it', as
   expect(found).toEqual({ account: [], category: [id], payee: [id], tag: [] });
 });
 
+it('goes on finding what it wants when what it leaves out is merged into that', async () => {
+  const accountId = addAccount(db).id;
+  const [food, snacks] = [addCategory(db, 'Food'), addCategory(db, 'Snacks')];
+  const { id } = addTransaction(db, { accountId, amount: -1, categoryId: food.id });
+  const other = addTransaction(db, { accountId, amount: -2, categoryId: snacks.id });
+  await save('Food', { categoryIds: [food.id], except: { categoryIds: [snacks.id] } });
+  await call('POST', `/categories/${snacks.id}/merge`, { toId: food.id });
+  const [saved] = await list();
+  const query = new URLSearchParams(filterToParams(saved?.filter as Filter));
+  const { body } = await call('GET', `/transactions?${query}`);
+  const found = body.items.map((row: { id: string }) => row.id);
+  expect(found.toSorted()).toEqual([id, other.id].toSorted());
+});
+
 it('keeps the view of what is left to review, alone or with a filter', async () => {
   await save('Alone', { view: 'review' });
   await save('Both', { view: 'review', flagged: true });
