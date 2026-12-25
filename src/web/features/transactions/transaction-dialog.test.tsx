@@ -173,7 +173,7 @@ it('shows the parts of a split, and edits what belongs to the whole', async () =
 });
 
 it('locks what a linked transfer shares with its other side', () => {
-  const transfer = { id: testId(200), transactionId: testId(101), accountId: testId(2) };
+  const transfer = { id: testId(200), transactionId: testId(101), partId: null, accountId: testId(2) };
   open(testRow(100, { transfer }));
   expect(field('Amount').readOnly).toBe(true);
   expect(field('Date').readOnly).toBe(true);

@@ -105,7 +105,11 @@ Requests for any other host name are refused, and so are changes sent by another
 - **Netting**: spending for a group is `-sum(amount)` over expense-kind lines, so refunds reduce
   spending. Income is `sum(amount)` over income-kind lines.
 - **Transfers**: two transactions linked through `transfers`; edits to amount and date mirror;
-  an explicit unlink exists.
+  an explicit unlink exists. Deleting one side keeps the row in `transfers`, but a link only counts
+  while neither side, nor the split a side is part of, is deleted. Restoring a side removes the link
+  if they no longer are one move: both in one account, or in one currency with amounts that differ.
+  Between two currencies the link goes if the other side was changed since the deletion. Whoever
+  links a side that has such a dormant row removes that row first.
 - **Balances**: derived. `balance(account, D)` = latest anchor on or before D plus the
   transactions after the anchor up to D. An anchor is the balance at the end of its day.
   Before the first anchor the balance is worked out backwards from it. Pending transactions
@@ -166,12 +170,14 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   same with the SQL function `fold(column)` and `foldText(text)`.
 - Compare a column with a list of ids through `inIds`, not `inArray`, which fails on long lists.
 - Balances come from `accountBalance` and `balanceSeries`, which ignore exclusions.
-- The register lists transactions, not lines: `parent_id is null and deleted_at is null`. The in,
-  out and net amounts at its foot are plain sums of the amounts shown, transfers and excluded rows
-  included; they are not the `countsAs` totals. A filter finds lines, so it may find only some parts
-  of a split: the row and the foot then show what those parts add up to (`matchedAmount`), and agree
-  with a report over the same filter. `matchedTransactions(db, filter)` is that list as a subquery, to
-  sort and page through in SQL.
+- The register lists transactions, not lines: `parent_id is null and deleted_at is null`. A filter
+  finds lines, so it may find only some parts of a split: the row then shows what those parts add up
+  to (`matchedAmount`). `matchedTransactions(db, filter)` is that list as a subquery, to sort and page
+  through in SQL.
+- The foot of the register counts transactions and adds up the lines that match, per currency: in is
+  every line above zero and out every line below, so a split with both kinds of parts adds to both.
+  These are plain sums and not the `countsAs` totals. Transfers and excluded lines are in them, so
+  the net at the foot is the net of a report with the same filter only when no excluded line matches.
 
 **Writing transactions.** Never insert or update `transactions` directly. Use
 `createTransaction`, `updateTransactions` and `setParts` from `src/server/lib/transactions.ts`, and

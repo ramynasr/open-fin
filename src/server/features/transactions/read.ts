@@ -1,12 +1,6 @@
 import { and, asc, count, desc, eq, isNull, or, type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
-import {
-  accounts,
-  payees,
-  transactions,
-  transactionTags,
-  transfers,
-} from '../../../db/schema/index.ts';
+import { accounts, payees, transactions, transactionTags } from '../../../db/schema/index.ts';
 import { today } from '../../../shared/dates.ts';
 import { type Filter, toLedgerFilter } from '../../../shared/filters.ts';
 import { defaultCurrency } from '../../../shared/money.ts';
@@ -16,11 +10,11 @@ import type {
   TransactionPage,
   TransactionPart,
   TransactionTotals,
-  TransferLink,
 } from '../../../shared/transactions.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { matchedTransactions } from '../../lib/ledger.ts';
+import { readTransfers } from './links.ts';
 
 const matching = (db: Db, filter: Filter) =>
   matchedTransactions(db, toLedgerFilter(filter, 'all', today()));
@@ -127,17 +121,16 @@ export function listTransactions(
   };
 }
 
-/** Count and plain sums of the amounts that `listTransactions` shows for the same filter. */
+/** How many transactions `listTransactions` finds, and the plain sums of the lines behind them. */
 export function totalTransactions(db: Db, filter: Filter): TransactionTotals {
   const matched = matching(db, filter);
-  const amount = matched.matchedAmount;
   const currencies = db
     .select({
       currency: accounts.currency,
       count: count(),
-      in: sql<number>`sum(max(${amount}, 0))`,
-      out: sql<number>`sum(min(${amount}, 0))`,
-      net: sql<number>`sum(${amount})`,
+      in: sql<number>`sum(${matched.matchedIn})`,
+      out: sql<number>`sum(${matched.matchedOut})`,
+      net: sql<number>`sum(${matched.matchedAmount})`,
     })
     .from(matched)
     .innerJoin(transactions, eq(transactions.id, matched.id))
@@ -195,30 +188,6 @@ function readTransactions(db: Db, ids: string[]): Transaction[] {
     recurringOccurrenceId: row.recurringOccurrenceId,
     parts: partsOf.get(row.id)?.map(ownOf) ?? [],
   }));
-}
-
-/** By the id of one side, the other side. */
-function readTransfers(db: Db, ids: string[]): Map<string, TransferLink> {
-  const { outTransactionId, inTransactionId } = transfers;
-  const links = new Map<string, TransferLink>();
-  for (const [own, other] of [
-    [outTransactionId, inTransactionId],
-    [inTransactionId, outTransactionId],
-  ] as const) {
-    const rows = db
-      .select({
-        own,
-        id: transfers.id,
-        transactionId: transactions.id,
-        accountId: transactions.accountId,
-      })
-      .from(transfers)
-      .innerJoin(transactions, eq(transactions.id, other))
-      .where(inIds(own, ids))
-      .all();
-    for (const { own, ...link } of rows) links.set(own, link);
-  }
-  return links;
 }
 
 export const readTransaction = (db: Db, id: string): Transaction =>

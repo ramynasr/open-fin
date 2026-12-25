@@ -1,22 +1,23 @@
 import { and, eq, isNull, or } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
-import { accounts, categories, tags, transactions, transfers } from '../../../db/schema/index.ts';
+import { accounts, categories, tags, transactions } from '../../../db/schema/index.ts';
 import type { TransactionCreate, TransactionUpdate } from '../../../shared/transactions.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { payeeIdFor } from '../../lib/payees.ts';
 import { createTransaction, updateTransactions } from '../../lib/transactions.ts';
+import { dropStaleLinks, readTransfers } from './links.ts';
 
 /** Turns the name of the payee into its id, and refuses ids of records that do not exist. */
 function resolve<T extends TransactionUpdate>(db: Db, { payeeName, ...values }: T) {
-  const { accountId, categoryId, tagIds = [] } = values;
+  const { accountId, categoryId, tagIds = [], addTagIds = [] } = values;
   if (accountId && !db.select().from(accounts).where(eq(accounts.id, accountId)).get()) {
     fail(422, 'That account no longer exists');
   }
   if (categoryId && !db.select().from(categories).where(eq(categories.id, categoryId)).get()) {
     fail(422, 'That category no longer exists');
   }
-  const wanted = new Set(tagIds);
+  const wanted = new Set([...tagIds, ...addTagIds]);
   if (db.select().from(tags).where(inIds(tags.id, wanted)).all().length < wanted.size) {
     fail(422, 'One of the tags no longer exists');
   }
@@ -62,8 +63,20 @@ export function removeTransaction(db: Db, id: string): string[] {
   return updateTransactions(db, [id], { deletedAt: new Date().toISOString() }, 'manual');
 }
 
-export const restoreTransaction = (db: Db, id: string): string[] =>
-  updateTransactions(db, [id], { deletedAt: null }, 'manual');
+/**
+ * Brings back deleted transactions. `unlinkedIds` names those whose transfer the other side has
+ * moved away from meanwhile, so that they come back without it.
+ */
+export function restoreTransactions(
+  db: Db,
+  ids: string[],
+): { changedIds: string[]; unlinkedIds: string[] } {
+  return db.transaction((tx) => {
+    const unlinked = dropStaleLinks(tx, ids);
+    const changedIds = updateTransactions(tx, ids, { deletedAt: null }, 'manual');
+    return { changedIds, unlinkedIds: [...unlinked] };
+  });
+}
 
 function findTransaction(db: Db, id: string) {
   const { deletedAt, parentId } = transactions;
@@ -82,9 +95,11 @@ function isLinked(db: Db, id: string): boolean {
     .select({ id: transactions.id })
     .from(transactions)
     .where(or(eq(transactions.id, id), eq(transactions.parentId, id)))
-    .all()
-    .map((side) => side.id);
-  const { outTransactionId, inTransactionId } = transfers;
-  const isSide = or(inIds(outTransactionId, sides), inIds(inTransactionId, sides));
-  return db.select().from(transfers).where(isSide).get() !== undefined;
+    .all();
+  return (
+    readTransfers(
+      db,
+      sides.map((side) => side.id),
+    ).size > 0
+  );
 }

@@ -51,8 +51,11 @@ export const transactionCreate = z
   .required({ date: true, accountId: true, amount: true });
 export type TransactionCreate = z.infer<typeof transactionCreate>;
 
-/** `PATCH /api/transactions/:id`: only what changes. */
-export const transactionUpdate = z.strictObject(fields).partial();
+/** Better than `tagIds` for a change to tags that may be out of date: it leaves the others alone. */
+const tagChanges = { addTagIds: z.array(idSchema), removeTagIds: z.array(idSchema) };
+
+/** `PATCH /api/transactions/:id`: only what changes. `tagIds` replaces every tag. */
+export const transactionUpdate = z.strictObject({ ...fields, ...tagChanges }).partial();
 export type TransactionUpdate = z.infer<typeof transactionUpdate>;
 
 /** What a part of a split has of its own. */
@@ -64,13 +67,16 @@ export interface TransactionPart {
   tagIds: string[];
   excludeFromPlan: boolean;
   excludeFromReports: boolean;
-  /** The other side, when this is one half of a move between two accounts. */
+  /** The other side, when this is one half of a move between two accounts and that is not deleted. */
   transfer: TransferLink | null;
 }
 
 export interface TransferLink {
   id: string;
+  /** The whole transaction, also when only a part of it is linked. */
   transactionId: string;
+  /** The part of a split that is linked, if it is one. */
+  partId: string | null;
   accountId: string;
 }
 
@@ -92,6 +98,12 @@ export interface Transaction extends TransactionPart {
   parts: TransactionPart[];
 }
 
+/** What `POST /api/transactions/:id/restore` answers. */
+export interface RestoredTransaction extends Transaction {
+  /** It was a side of a transfer whose other side has changed too much meanwhile. */
+  unlinked: boolean;
+}
+
 /**
  * A row of the register. A filter finds lines, so it may find only some parts of a split;
  * `matchedAmount` is what those add up to. Otherwise it is the whole amount.
@@ -106,9 +118,13 @@ export interface TransactionPage {
   nextCursor: string | null;
 }
 
-/** Plain sums of the amounts in the register, transfers and excluded rows included. */
+/**
+ * Plain sums of the lines a filter finds, transfers and excluded ones included. Each part of a split
+ * counts by its own sign, so a split can add to both `in` and `out`.
+ */
 export interface AmountTotals {
   currency: Currency;
+  /** Transactions, not lines. */
   count: number;
   /** Zero or more. */
   in: number;

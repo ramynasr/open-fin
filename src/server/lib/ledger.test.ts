@@ -59,8 +59,8 @@ describe('matched transactions', () => {
     const matched = matchedTransactions(db, { scope: 'all', categoryIds: [food] });
     const rows = db.select().from(matched).all();
     expect(rows.toSorted((a, b) => a.matchedAmount - b.matchedAmount)).toEqual([
-      { id: split.id, matchedAmount: -500 },
-      { id: plain.id, matchedAmount: -50 },
+      { id: split.id, matchedAmount: -500, matchedIn: 200, matchedOut: -700 },
+      { id: plain.id, matchedAmount: -50, matchedIn: 0, matchedOut: -50 },
     ]);
   });
 });

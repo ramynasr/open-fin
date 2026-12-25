@@ -10,13 +10,14 @@ import {
 import { today } from '../../../shared/dates.ts';
 import { newId } from '../../../shared/ids.ts';
 import type {
+  RestoredTransaction,
   Transaction,
   TransactionPage,
   TransactionTotals,
 } from '../../../shared/transactions.ts';
 import { setOpeningBalance } from '../../lib/anchors.ts';
 import { registerListener } from '../../lib/hooks.ts';
-import { accountBalance } from '../../lib/ledger.ts';
+import { accountBalance, ledgerLines, totalsOf } from '../../lib/ledger.ts';
 import {
   addAccount,
   addCategory,
@@ -59,6 +60,9 @@ const list = (query: Record<string, string> = {}) =>
 const totals = (query: Record<string, string> = {}) =>
   call<TransactionTotals>('GET', `/totals?${new URLSearchParams(query)}`);
 const read = (id: string) => call<Transaction>('GET', `/${id}`);
+
+const linkUp = (outTransactionId: string, inTransactionId: string) =>
+  db.insert(transfers).values({ outTransactionId, inTransactionId }).returning().get();
 
 /** The notes of every row, a page at a time. `between` runs after each page. */
 async function walk(query: Record<string, string>, limit: number, between = () => {}) {
@@ -112,11 +116,7 @@ describe('the list', () => {
     });
     const out = add({ date: '2026-03-02', amount: -500 });
     const into = add({ date: '2026-03-01', amount: 500, accountId: savings.id });
-    const link = db
-      .insert(transfers)
-      .values({ outTransactionId: out.id, inTransactionId: into.id })
-      .returning()
-      .get();
+    const link = linkUp(out.id, into.id);
 
     const { items, nextCursor } = await list();
     expect(nextCursor).toBeNull();
@@ -143,6 +143,20 @@ describe('the list', () => {
     expect(items[2]?.transfer).toEqual({
       id: link.id,
       transactionId: out.id,
+      partId: null,
+      accountId: everyday,
+    });
+  });
+
+  it('names the split when the other side of a transfer is a part of one', async () => {
+    const savings = addAccount(db, { name: 'Savings' }).id;
+    const split = await read(add({ parts: [{ amount: -400 }, { amount: -600 }] }).id);
+    const into = add({ amount: 400, accountId: savings });
+    const partId = split.parts[0]?.id as string;
+    linkUp(partId, into.id);
+    expect((await read(into.id)).transfer).toMatchObject({
+      transactionId: split.id,
+      partId,
       accountId: everyday,
     });
   });
@@ -165,6 +179,8 @@ describe('the list', () => {
       ],
     });
     add({ amount: -50, categoryId: food.id });
+    const all = { in: 200, out: -1250, net: -1050 };
+    expect((await totals()).currencies, 'each part by its own sign').toMatchObject([all]);
     const { items } = await list({ category: food.id });
     expect(items.map((row) => [row.amount, row.matchedAmount])).toEqual(
       expect.arrayContaining([
@@ -174,8 +190,24 @@ describe('the list', () => {
     );
     expect(await totals({ category: food.id })).toEqual({
       count: 2,
-      currencies: [{ currency: 'CAD', count: 2, in: 0, out: -550, net: -550 }],
+      currencies: [{ currency: 'CAD', count: 2, in: 200, out: -750, net: -550 }],
     });
+  });
+
+  it('has the net of a report, as long as nothing that matches is excluded', async () => {
+    const [food, pay] = [addCategory(db, 'Food').id, addCategory(db, 'Pay', { kind: 'income' }).id];
+    const parts = [
+      { amount: 9000, categoryId: pay },
+      { amount: -2000, categoryId: food },
+    ];
+    add({ amount: 7000, parts });
+    add({ amount: -500, categoryId: food });
+    const report = () => totalsOf(ledgerLines(db, { scope: 'reports' }))[0]?.net;
+    expect((await totals()).currencies).toMatchObject([{ in: 9000, out: -2500, net: 6500 }]);
+    expect(report()).toBe(6500);
+    add({ amount: -300, excludeFromReports: true });
+    expect((await totals()).currencies).toMatchObject([{ net: 6200 }]);
+    expect(report()).toBe(6500);
   });
 
   it('keeps the totals of each currency apart, the default one first', async () => {
@@ -426,6 +458,48 @@ describe('changing', () => {
     expect(manualFieldsOf(row.id)).toEqual([]);
   });
 
+  it('adds and removes single tags, whatever else was tagged meanwhile', async () => {
+    const [trip, work, gift] = ['Trip', 'Work', 'Gift'].map((name) => addTag(db, name).id);
+    const row = add({ tagIds: [trip as string, work as string] });
+    const path = `/${row.id}`;
+    const changes = { addTagIds: [gift], removeTagIds: [trip] };
+    const { tagIds } = await call<Transaction>('PATCH', path, changes);
+    expect(tagIds.toSorted()).toEqual([work, gift].toSorted());
+    await call('PATCH', path, { addTagIds: [newId()] }, 422);
+    // Taking away what is gone is no mistake.
+    await call('PATCH', path, { removeTagIds: [newId()] });
+    expect((await call<Transaction>('GET', path)).tagIds).toHaveLength(2);
+  });
+
+  it('takes back what a transfer category brought, but not what the owner chose', async () => {
+    const moved = addCategory(db, 'Moved', { kind: 'transfer' }).id;
+    const card = addCategory(db, 'Card payment', { parentId: moved }).id;
+    const food = addCategory(db, 'Food').id;
+    const own = add({ categoryId: moved });
+    // The owner counts it in the reports after all, and leaves it out of the plan by choice.
+    await call('PATCH', `/${own.id}`, { excludeFromReports: false });
+    await call('PATCH', `/${own.id}`, { excludeFromPlan: false });
+    await call('PATCH', `/${own.id}`, { excludeFromPlan: true });
+    const derived = add({ categoryId: moved });
+
+    const recategorise = (categoryId: string) =>
+      Promise.all(
+        [derived, own].map(async ({ id }) => {
+          const row = await call<Transaction>('PATCH', `/${id}`, { categoryId });
+          return [row.excludeFromPlan, row.excludeFromReports, row.derivedExclusions];
+        }),
+      );
+    const both = ['excludeFromPlan', 'excludeFromReports'];
+    expect(await recategorise(card)).toEqual([
+      [true, true, both],
+      [true, false, []],
+    ]);
+    expect(await recategorise(food)).toEqual([
+      [false, false, []],
+      [true, false, []],
+    ]);
+  });
+
   it('moves the money along with the account, date and amount', async () => {
     const savings = addAccount(db, { name: 'Savings' }).id;
     const row = add({ amount: -400, date: '2026-03-10' });
@@ -481,7 +555,7 @@ describe('changing', () => {
   it('refuses to move one side of a linked transfer away from the other', async () => {
     const savings = addAccount(db, { name: 'Savings' }).id;
     const [out, into] = [add({ amount: -500 }), add({ amount: 500, accountId: savings })];
-    db.insert(transfers).values({ outTransactionId: out.id, inTransactionId: into.id }).run();
+    linkUp(out.id, into.id);
     for (const [id, changes] of [
       [out.id, { amount: -600 }],
       [into.id, { date: '2026-05-05' }],
@@ -497,8 +571,7 @@ describe('changing', () => {
     const savings = addAccount(db, { name: 'Savings' }).id;
     const split = await read(add({ parts: [{ amount: -400 }, { amount: -600 }] }).id);
     const into = add({ amount: 400, accountId: savings });
-    const outTransactionId = split.parts[0]?.id ?? '';
-    db.insert(transfers).values({ outTransactionId, inTransactionId: into.id }).run();
+    linkUp(split.parts[0]?.id ?? '', into.id);
     await call('PATCH', `/${split.id}`, { date: '2026-05-05' }, 422);
   });
 
@@ -530,15 +603,111 @@ describe('deleting', () => {
     await call('PATCH', `/${row.id}`, { notes: 'x' }, 404);
     await call('DELETE', `/${row.id}`, undefined, 404);
 
-    expect(await call('POST', `/${row.id}/restore`)).toEqual(before);
+    const restored = { ...before, unlinked: false };
+    expect(await call('POST', `/${row.id}/restore`)).toEqual(restored);
     expect(accountBalance(db, everyday, '2026-03-31')).toBe(-900);
     expect(db.select().from(transactionTags).all()).toHaveLength(1);
     // Pressing Undo twice does no harm.
-    expect(await call('POST', `/${row.id}/restore`)).toEqual(before);
+    expect(await call('POST', `/${row.id}/restore`)).toEqual(restored);
     expect(events).toEqual([
       { transactionIds: [row.id], source: 'manual' },
       { transactionIds: [row.id], source: 'manual' },
     ]);
     await call('POST', `/${newId()}/restore`, undefined, 404);
+  });
+});
+
+describe('a transfer of which one side is deleted', () => {
+  let savings: string;
+  let out: string;
+  let into: string;
+  beforeEach(() => {
+    savings = addAccount(db, { name: 'Savings' }).id;
+    out = add({ amount: -500 }).id;
+    into = add({ amount: 500, accountId: savings }).id;
+    linkUp(out, into);
+  });
+  const drop = (id: string) => call('DELETE', `/${id}`, undefined, 204);
+  const restore = (id: string) => call<RestoredTransaction>('POST', `/${id}/restore`);
+  const linkOf = async (id: string) => (await read(id)).transfer?.transactionId;
+  const links = () => db.select().from(transfers).all().length;
+
+  it('lets the other side go, until Undo links them again', async () => {
+    await drop(out);
+    expect(await linkOf(into)).toBeUndefined();
+    await call('PATCH', `/${into}`, { date: '2026-05-05', notes: 'Kept' });
+    expect(await restore(out)).toMatchObject({
+      unlinked: false,
+      transfer: { transactionId: into, accountId: savings },
+    });
+    expect(await linkOf(into)).toBe(out);
+    await call('PATCH', `/${into}`, { amount: 700 }, 422);
+  });
+
+  it('stays unlinked after Undo when the amounts differ by then, and says so', async () => {
+    await drop(out);
+    await call('PATCH', `/${into}`, { amount: 700 });
+    expect(await restore(out)).toMatchObject({ unlinked: true, transfer: null, amount: -500 });
+    expect(await linkOf(into)).toBeUndefined();
+    expect(links()).toBe(0);
+    await call('PATCH', `/${out}`, { amount: -600 });
+    expect(await restore(out), 'said once').toMatchObject({ unlinked: false });
+  });
+
+  it('stays unlinked when the other side has moved to an account in another currency', async () => {
+    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
+    await drop(out);
+    await call('PATCH', `/${into}`, { accountId: dollars });
+    expect(await restore(out)).toMatchObject({ unlinked: true });
+    expect(links()).toBe(0);
+  });
+
+  it('stays unlinked when both would be in one account', async () => {
+    await drop(out);
+    await call('PATCH', `/${into}`, { accountId: everyday });
+    expect(await restore(out)).toMatchObject({ unlinked: true });
+  });
+
+  it('is judged when both sides are back, in whatever order', async () => {
+    await drop(out);
+    await call('PATCH', `/${into}`, { amount: 700 });
+    await drop(into);
+    expect(await restore(out)).toMatchObject({ unlinked: false, transfer: null });
+    expect(links()).toBe(1);
+    expect(await restore(into)).toMatchObject({ unlinked: true });
+
+    const [one, two] = [add({ amount: -30 }).id, add({ amount: 30, accountId: savings }).id];
+    linkUp(one, two);
+    await drop(one);
+    await drop(two);
+    await restore(two);
+    await restore(one);
+    expect(await linkOf(one)).toBe(two);
+  });
+
+  it('keeps a link between two currencies, unless the other side was changed', async () => {
+    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
+    const [cad, usd] = [add({ amount: -137 }).id, add({ amount: 100, accountId: dollars }).id];
+    linkUp(cad, usd);
+    const changedAt = (id: string, updatedAt: string) =>
+      db.update(table).set({ updatedAt }).where(eq(table.id, id)).run();
+    changedAt(usd, '2026-01-01T00:00:00.000Z');
+    await drop(cad);
+    expect(await restore(cad)).toMatchObject({ unlinked: false, transfer: { transactionId: usd } });
+    await drop(cad);
+    changedAt(usd, '2999-01-01T00:00:00.000Z');
+    expect(await restore(cad)).toMatchObject({ unlinked: true });
+  });
+
+  it('counts a part of a deleted split as deleted', async () => {
+    const split = await read(add({ parts: [{ amount: -400 }, { amount: -600 }] }).id);
+    const other = add({ amount: 400, accountId: savings }).id;
+    linkUp(split.parts[0]?.id as string, other);
+    await call('PATCH', `/${other}`, { amount: 450 }, 422);
+    await drop(split.id);
+    expect(await linkOf(other)).toBeUndefined();
+    await call('PATCH', `/${other}`, { amount: 450 });
+    expect(await restore(split.id)).toMatchObject({ unlinked: true });
+    expect((await read(split.id)).parts.map((part) => part.transfer)).toEqual([null, null]);
   });
 });
