@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../../db/client.ts';
 import {
@@ -212,6 +212,28 @@ it('follows a payee in rules, which know it by its name', () => {
   reassignPayee(db, next, null);
   expect(actionsOf(mine), 'or the rule would bring the payee back').toEqual({ reviewed: true });
   expect(actionsOf(other)).toEqual({ payeeName: 'Bakery', reviewed: true });
+});
+
+it.each([
+  ['category', addCategory, reassignCategory],
+  ['payee', addPayee, reassignPayee],
+  ['tag', addTag, reassignTag],
+])('moves and drops a %s that a report with broken JSON still names', (_, add, reassign) => {
+  const [old, next] = [add(db, 'Old').id, add(db, 'Next').id];
+  const broken = (id: string) => `{"filter":{"ids":["${id}"`;
+  const names = (id: string) => [
+    { name: 'Broken', config: sql.raw(`'${broken(id)}'`) },
+    { name: 'Whole', config: { ids: [id] } },
+  ];
+  const stored = () =>
+    db.select({ config: sql`config` }).from(savedReports).orderBy(savedReports.name).all();
+  db.insert(savedReports).values(names(old)).run();
+  reassign(db, old, next);
+  expect(stored().map(({ config }) => config)).toEqual([broken(old), `{"ids":["${next}"]}`]);
+  db.delete(savedReports).run();
+  db.insert(savedReports).values(names(next)).run();
+  reassign(db, next, null);
+  expect(stored()[0]?.config).toBe(broken(next));
 });
 
 it('moves a tag, also where both were present', () => {
