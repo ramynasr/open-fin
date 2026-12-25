@@ -121,6 +121,24 @@ describe('the tags page', () => {
     await waitFor(() => expect(button.disabled).toBe(false));
   });
 
+  it('cannot delete a tag when a later check of its use fails', async () => {
+    let answer = (): unknown => ({ ...unused, transactions: 3 });
+    openPage('/settings/tags', ({ path }) => (path.endsWith('/usage') ? answer() : list));
+    await act('Cottage', 'Delete…');
+    await screen.findByText('Used by 3 transactions.');
+    press('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    answer = () => refusal(400, 'broken', 'Broken');
+    await act('Cottage', 'Delete…');
+    await screen.findByText('Its use could not be checked');
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Delete tag' });
+    expect(button.disabled).toBe(true);
+    answer = () => unused;
+    press('Try again');
+    await screen.findByText('Nothing uses it.');
+    expect(button.disabled).toBe(false);
+  });
+
   it('says what uses a tag before it is deleted', async () => {
     const changes = open({ transactions: 1200, trackers: 1 });
     await act('Cottage', 'Delete…');

@@ -113,7 +113,7 @@ export function DeleteDialog(props: DeleteDialogProps) {
   const button = useRef<HTMLButtonElement>(null);
   // The change makes every count out of date at once, while this dialog is still there.
   const isDeleted = useRef(false);
-  const { data, isError, refetch, isFetching } = useQuery(
+  const { data, isError, failureCount, refetch, isFetching } = useQuery(
     featureQuery({
       queryKey: [feature, 'usage', record.id],
       dependsOn: holders,
@@ -122,6 +122,8 @@ export function DeleteDialog(props: DeleteDialogProps) {
       gcTime: 0,
     }),
   );
+  // An earlier answer stays when a later check fails, or while that is tried again.
+  const known = isError || failureCount > 0 ? undefined : data;
   const change = useRecordChange(feature, () => {
     isDeleted.current = true;
     toast.success(`${record.name} is deleted`);
@@ -150,17 +152,17 @@ export function DeleteDialog(props: DeleteDialogProps) {
       submitLabel={`Delete ${nouns[feature]}`}
       destructive
       pending={change.isPending}
-      submitDisabled={!data}
+      submitDisabled={!known}
       errors={change.error ? [change.error.message] : []}
       onSubmit={submit}
     >
       {isError && !isFetching ? (
         <ErrorState title="Its use could not be checked" onRetry={() => refetch()} />
-      ) : !data ? (
+      ) : !known ? (
         <LoadingState label="Checking what uses it" />
       ) : (
         <>
-          <p>{describeUsage(data)}</p>
+          <p>{describeUsage(known)}</p>
           {needsReplacement && (
             <Field
               label="Use this instead"
@@ -173,11 +175,11 @@ export function DeleteDialog(props: DeleteDialogProps) {
                   ref: button,
                   'aria-invalid': isMissing && !chosen,
                 },
-                data,
+                known,
               )}
             </Field>
           )}
-          {consequence?.(data, chosen)}
+          {consequence?.(known, chosen)}
         </>
       )}
     </FormDialog>
