@@ -48,7 +48,7 @@ export function DatePicker({ value, onChange, ...props }: DatePickerProps) {
           >
             <CalendarDays aria-hidden />
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-auto p-1">
+          <PopoverContent align="end" aria-label="Calendar" className="w-auto p-1">
             <Calendar
               mode="single"
               autoFocus

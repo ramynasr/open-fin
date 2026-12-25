@@ -44,6 +44,8 @@ describe('DatePicker', () => {
     const { input, onChange } = setUp('2026-03-09');
     press('Open the calendar');
     const month = await screen.findByRole('grid', { name: /March 2026/ });
+    const selected = within(month).getByRole('button', { name: /March 9/ });
+    await waitFor(() => expect(document.activeElement).toBe(selected));
     fireEvent.click(within(month).getByRole('button', { name: /March 31/ }));
     expect(onChange).toHaveBeenLastCalledWith('2026-03-31');
     expect(input.value).toBe('2026-03-31');
