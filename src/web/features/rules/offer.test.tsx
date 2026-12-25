@@ -176,6 +176,6 @@ describe('in the register', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(table));
 
-    expect(screen.queryByRole('button', { name: 'More for Market Hall' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Actions for Market Hall' })).toBeNull();
   });
 });

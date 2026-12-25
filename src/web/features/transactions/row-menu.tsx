@@ -39,8 +39,8 @@ export function TransactionMenu({ row, onCreateRule }: TransactionMenuProps) {
             // Like the other controls of a row it has a key, and is no Tab stop.
             tabIndex={-1}
             aria-keyshortcuts="M"
-            title="More (M)"
-            aria-label={`More for ${payeeText(row)}`}
+            title="Actions (M)"
+            aria-label={`Actions for ${payeeText(row)}`}
           />
         }
       >

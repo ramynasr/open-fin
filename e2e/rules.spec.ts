@@ -26,7 +26,10 @@ async function find(page: Page, url: string, payee: string) {
 
 test('a rule from a transaction shows its matches and changes them', async ({ page, freshApp }) => {
   await find(page, freshApp.url, 'Striped Curb Parking');
-  await rows(page).first().getByRole('button', { name: 'More for Striped Curb Parking' }).click();
+  await rows(page)
+    .first()
+    .getByRole('button', { name: 'Actions for Striped Curb Parking' })
+    .click();
   await page.getByRole('menuitem', { name: 'Create rule from this transaction…' }).click();
   const form = page.getByRole('dialog', { name: 'Add a rule' });
   await expect(page.getByRole('menu')).toHaveCount(0);

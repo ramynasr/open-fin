@@ -108,7 +108,7 @@ export const registerColumns = ({
     defaultHidden: true,
     width: 60,
   },
-  { id: 'more', header: 'More', cell: renderMenu, align: 'end', hideable: false, width: 52 },
+  { id: 'actions', header: 'Actions', cell: renderMenu, align: 'end', hideable: false, width: 64 },
 ];
 
 interface TransactionCardProps {

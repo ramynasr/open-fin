@@ -159,7 +159,7 @@ export function Register({
         onSortChange={({ id, desc }) => onSortChange({ id: id as RegisterSort['id'], desc })}
         manualSort
         onRowActivate={onOpen}
-        keyHelp="C changes the category, T the tags, and R whether it is reviewed. M opens a menu with more."
+        keyHelp="C changes the category, T the tags, and R whether it is reviewed. M opens a menu of actions."
         selection={{
           value: selection.value,
           onChange: selection.set,
