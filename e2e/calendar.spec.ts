@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
-import { addDays, addMonths, today } from '../src/shared/dates';
+import type { CalendarDay, CalendarMonth } from '../src/shared/calendar';
+import { addDays, addMonths, addPeriods, periodOf, today } from '../src/shared/dates';
 import type { Reference } from '../src/shared/reference';
 import { expect, test } from './test';
 
@@ -155,4 +156,95 @@ test('what is overdue can be left out, and what is entered ahead leads to its tr
   const register = page.locator('tr[data-row]');
   await expect(register).toHaveCount(1);
   await expect(register).toContainText('Cardboard Moose Repairs');
+});
+
+const fullDate = new Intl.DateTimeFormat('en-CA', { dateStyle: 'full', timeZone: 'UTC' });
+const monthText = new Intl.DateTimeFormat('en-CA', {
+  ...{ month: 'long', year: 'numeric', timeZone: 'UTC' },
+});
+const formatMonth = (month: string) => monthText.format(new Date(`${month}-01`));
+const rentMonth = periodOf(rentDay, 'month');
+/** A day of the month: a cell of the grid, or an item of the list on a phone. */
+function monthDay(page: Page, date: string) {
+  const isPhone = (page.viewportSize()?.width ?? 0) < 640;
+  const name = fullDate.format(new Date(date));
+  if (!isPhone) return page.locator(`[role=gridcell][data-date="${date}"]`);
+  const button = page.getByRole('button', { name });
+  return page
+    .getByRole('list', { name: formatMonth(date.slice(0, 7)) })
+    .getByRole('listitem')
+    .filter({ has: button });
+}
+/** What takes the focus of that day. */
+const dayStop = (page: Page, date: string) =>
+  monthDay(page, date).and(page.getByRole('gridcell')).or(monthDay(page, date).getByRole('button'));
+
+test('the month has the rent on its day, and opens it by keyboard', async ({ page }) => {
+  await page.goto('/calendar');
+  await page.getByRole('tab', { name: 'Month' }).click();
+  await expect(page).toHaveURL(/view=month/);
+  await page.getByRole('button', { name: 'Next month' }).click();
+  await expect(
+    page.getByRole('heading', { name: `In and out in ${formatMonth(rentMonth)}` }),
+  ).toBeVisible();
+  await expect(monthDay(page, rentDay)).toContainText('Upcoming:Rent');
+  expect(await overflow(page)).toBe(0);
+
+  const stop = dayStop(page, rentDay);
+  await stop.focus();
+  await page.keyboard.press('Enter');
+  await expect(panel(page)).toHaveAccessibleName(formatDate(rentDay));
+  await expect(panel(page).getByRole('listitem').filter({ hasText: 'Rent' })).toContainText(
+    'Bill · Bills Chequing',
+  );
+  await page.keyboard.press('Escape');
+  await expect(panel(page)).toHaveCount(0);
+  await expect(stop).toBeFocused();
+});
+
+test('the arrow keys move between the days of the grid', async ({ page }) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 640, 'a phone has a list of days');
+  await page.goto(`/calendar?view=month&month=${rentMonth}`);
+  const tenth = addDays(rentDay, 9);
+  await monthDay(page, tenth).focus();
+  for (const [key, days] of [
+    ['ArrowRight', 1],
+    ['ArrowDown', 8],
+    ['ArrowLeft', 7],
+    ['ArrowUp', 0],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect(monthDay(page, addDays(tenth, days))).toBeFocused();
+  }
+});
+
+test('a day of the month leads to exactly its transactions, a year back too', async ({ page }) => {
+  const lastMonth = addPeriods(periodOf(today(), 'month'), -1);
+  const response = await page.request.get(`/api/calendar/month?month=${lastMonth}`);
+  const { days } = (await response.json()) as CalendarMonth;
+  const countOf = ({ entries }: CalendarDay) =>
+    entries.filter(({ source }) => source === 'transaction').length;
+  const [busiest] = days
+    .filter(({ isOutside }) => !isOutside)
+    .toSorted((a, b) => countOf(b) - countOf(a));
+  if (!busiest) throw new Error('Last month has no days');
+  expect(countOf(busiest)).toBeGreaterThan(3);
+
+  await page.goto(`/calendar?view=month&month=${lastMonth}`);
+  await dayStop(page, busiest.date).click();
+  await expect(panel(page).getByRole('button', { name: /^Open transaction: / })).toHaveCount(
+    countOf(busiest),
+  );
+  await panel(page).getByRole('link', { name: 'Open in Transactions' }).click();
+  await expect(page.locator('tr[data-row]')).toHaveCount(countOf(busiest));
+
+  for (const months of [-12, 12]) {
+    const month = addPeriods(periodOf(today(), 'month'), months);
+    await page.goto(`/calendar?view=month&month=${month}`);
+    await expect(
+      page.getByRole('heading', { name: `In and out in ${formatMonth(month)}` }),
+    ).toBeVisible();
+    await expect(page.getByText(/is worked out up to/)).toHaveCount(0);
+    await expect(page.getByText('Nothing in or out')).toHaveCount(0);
+  }
 });
