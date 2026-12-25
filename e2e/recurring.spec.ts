@@ -129,6 +129,24 @@ test('a new bill links the transaction that is added for it, and lets go of it a
   await link.getByRole('button', { name: 'Link', exact: true }).click();
   await expect(link).toHaveCount(0);
   await expect(row(page, '-$47.25')).toContainText('Tin Parsnip Internet');
+
+  // The register shows that link, takes it away and makes another one.
+  await page.goto(`${url}/transactions`);
+  await act(page, /^Actions for Mossy Kettle Repairs/, 'Linked to a recurring series…');
+  const linked = page.getByRole('dialog', { name: 'Linked to Tin Parsnip Internet' });
+  await linked.getByRole('button', { name: 'Remove the link' }).click();
+  await expect(linked).toHaveCount(0);
+  await act(page, /^Actions for Mossy Kettle Repairs/, 'Link to a recurring series…');
+  const series = page.getByRole('dialog', { name: 'Link to a recurring series' });
+  await expect(series.getByRole('radio').first()).toHaveAccessibleName(
+    /^Mossy Kettle Repairs, due/,
+  );
+  await series.getByRole('radio').first().check();
+  await series.getByRole('button', { name: 'Link', exact: true }).click();
+  await expect(series).toHaveCount(0);
+  expect(await overflowOf(page)).toBe(0);
+  await page.goto(`${url}/recurring`);
+  await expect(row(page, '-$47.25')).toContainText('Mossy Kettle Repairs');
 });
 
 test('a series is changed for one date, dismissed for another, and ended', async ({
@@ -375,4 +393,94 @@ test('nothing is due on an account while it is closed', async ({ page, freshApp 
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(row(page, 'Rent')).not.toContainText('Account closed');
   await expect(row(page, 'Rent')).not.toContainText('None open');
+});
+
+test('what seems to repeat is added as a series, and dismissed for good', async ({
+  page,
+  freshApp,
+}) => {
+  const { url } = freshApp;
+  await page.goto(`${url}/recurring`);
+  await page.getByRole('radio', { name: /^Found/ }).click();
+  await expect(row(page, 'Toasty Badger Gas Co-op')).toContainText('Every month on the');
+  const count = await rows(page).count();
+  expect(await overflowOf(page)).toBe(0);
+
+  // The form starts from what was found, and links the payments of the last year.
+  await page.getByRole('button', { name: 'Add Humming Walnut Music as a series' }).click();
+  const form = page.getByRole('dialog', { name: 'Add something that repeats' });
+  await expect(form.getByLabel('Payee')).toHaveValue('Humming Walnut Music');
+  await expect(form.getByLabel('Amount', { exact: true })).toHaveValue('11.99');
+  await expect(form.getByRole('status')).toContainText('Every month on the 11th');
+  await form.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(form).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(count - 1);
+  await expect(row(page, 'Humming Walnut Music')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Dismiss Paper Lantern Food Shelf' }).click();
+  await expect(rows(page)).toHaveCount(count - 2);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(rows(page)).toHaveCount(count - 1);
+  await page.getByRole('button', { name: 'Dismiss Paper Lantern Food Shelf' }).click();
+  await expect(rows(page)).toHaveCount(count - 2);
+  await page.reload();
+  await expect(rows(page)).toHaveCount(count - 2);
+  await expect(row(page, 'Paper Lantern Food Shelf')).toHaveCount(0);
+
+  const paid = (await occurrencesOf(page, url, 'Humming Walnut Music')).filter(
+    ({ status }) => status === 'paid',
+  );
+  expect(paid.length).toBeGreaterThan(10);
+  await page.getByRole('radio', { name: 'All series' }).click();
+  await expect(row(page, 'Humming Walnut Music')).toContainText('Every month on the 11th');
+});
+
+test('a transfer that is marked as paid arrives too, and undoing takes both away', async ({
+  page,
+  freshApp,
+}) => {
+  const { url } = freshApp;
+  await page.goto(`${url}/recurring?days=60`);
+  await page
+    .getByRole('button', { name: /^Mark Car loan payment as paid, / })
+    .first()
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Mark Car loan payment as paid' });
+  await dialog.getByLabel('Amount').fill('468.13');
+  await dialog.getByRole('button', { name: 'Mark as paid' }).click();
+  await expect(row(page, '-$468.13')).toHaveCount(1);
+
+  const register = await page.context().newPage();
+  await register.goto(`${url}/transactions`);
+  await expect(row(register, '468.13')).toHaveCount(2);
+  await expect(row(register, '-$468.13')).toContainText('Bills Chequing');
+  await expect(row(register, '-$468.13')).toContainText('Car Loan');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(row(page, '-$468.13')).toHaveCount(0);
+  await register.reload();
+  await expect(rows(register).first()).toBeVisible();
+  await expect(row(register, '468.13')).toHaveCount(0);
+});
+
+test('the link dialog of the register has the keyboard, and gives it back', async ({
+  page,
+  app,
+}) => {
+  await page.goto(`${app.url}/transactions`);
+  const grid = page.getByRole('treegrid', { name: 'Transactions' });
+  const dialog = page.getByRole('dialog', { name: 'Link to a recurring series' });
+  await grid.focus();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('m');
+  // The key does nothing until the menu has the focus.
+  await expect(page.locator('[role=menuitem]:focus')).toHaveCount(1);
+  await page.keyboard.press('End');
+  await expect(page.getByRole('menuitem', { name: 'Link to a recurring series…' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  await expect(page.locator('[role=menu]')).toHaveCount(0);
+  await expect(dialog.locator(':focus')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(grid).toBeFocused();
 });

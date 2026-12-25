@@ -22,6 +22,7 @@ import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
 import { categoryIcon } from '@/web/lib/category-icons';
 import type { SwatchKey } from '@/web/lib/chart-colors';
+import { CardsDemo } from './cards-demo';
 import { demoGroups, demoPeriods, demoTotals, formatCents, formatCentsShort } from './demo-data';
 import { DateDemo, FormDemo, MoneyDemo } from './inputs-demo';
 import { FilterDemo, PickerDemo } from './records-demo';
@@ -37,6 +38,9 @@ export default function Gallery() {
       <div className="space-y-10">
         <Section title="Figures">
           <FigureDemo />
+        </Section>
+        <Section title="Cards of the overview">
+          <CardsDemo />
         </Section>
         <Section title="Table">
           <TableDemo />
@@ -130,7 +134,10 @@ function FigureDemo() {
 }
 
 function DialogDemo() {
-  const [open, setOpen] = useState<'dialog' | 'sheet' | 'remove' | 'confirm' | 'type' | null>(null);
+  const [open, setOpen] = useState<
+    'dialog' | 'sheet' | 'remove' | 'confirm' | 'choice' | 'type' | null
+  >(null);
+  const [edited, setEdited] = useState<'keep' | 'remove'>('keep');
   const [saved, setSaved] = useState({ name: 'Coffee', color: 'amber', icon: 'coffee' });
   const [draft, setDraft] = useState(saved);
   const [problems, setProblems] = useState<string[]>([]);
@@ -202,6 +209,9 @@ function DialogDemo() {
       <Button variant="outline" onClick={() => setOpen('confirm')}>
         Merge tags
       </Button>
+      <Button variant="outline" onClick={() => setOpen('choice')}>
+        Undo an import
+      </Button>
       <Button variant="destructive" onClick={() => setOpen('type')}>
         Delete account
       </Button>
@@ -225,6 +235,25 @@ function DialogDemo() {
         confirmLabel="Merge tags"
         onConfirm={close}
       />
+      <ConfirmDialog
+        open={open === 'choice'}
+        onOpenChange={close}
+        title="Undo this import?"
+        description="12 transactions will be removed."
+        confirmLabel="Undo import"
+        destructive
+        onConfirm={close}
+      >
+        <SegmentedControl
+          label="Transactions you have changed"
+          options={[
+            { value: 'keep', label: 'Keep what I changed' },
+            { value: 'remove', label: 'Remove it too' },
+          ]}
+          value={edited}
+          onChange={setEdited}
+        />
+      </ConfirmDialog>
       <ConfirmDialog
         open={open === 'type'}
         onOpenChange={close}

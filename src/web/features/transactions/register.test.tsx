@@ -1,11 +1,14 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Filter } from '@/shared/filters';
+import type { Occurrence } from '@/shared/recurring';
 import type { SavedFilter } from '@/shared/saved-filters';
 import type { TransactionPage, TransactionRow, TransactionTotals } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
 import { renderWithReference, testId, typeInto } from '@/web/lib/testing';
+import { testOccurrence } from '../recurring/testing';
 import { AccountTransactions } from './account-transactions';
 import type { RegisterSort } from './queries';
 import { Register } from './register';
@@ -79,6 +82,31 @@ it('names what each row refers to, and opens it', async () => {
   expect(within(line).getByText('Reviewed')).toBeTruthy();
   fireEvent.click(line);
   expect(onOpen).toHaveBeenCalledWith(row);
+});
+
+it('has the currency of each amount before the accounts are known, and without them', async () => {
+  const abroad = { currency: 'USD', accountId: testId(3) } as const;
+  const items = [
+    testRow(100, { ...abroad, balance: 9900 }),
+    testRow(101, { ...abroad, ...partlyFound(101), payeeName: 'Part' }),
+  ];
+  // The names never come.
+  vi.stubGlobal('fetch', (input: string) => {
+    const { pathname } = new URL(input, 'http://localhost');
+    if (pathname === '/api/reference') return Promise.reject(new Error('down'));
+    if (pathname === '/api/transactions/saved') return Promise.resolve(Response.json([]));
+    const answer = pathname === '/api/transactions' ? { items, nextCursor: null } : noTotals;
+    return Promise.resolve(Response.json(answer));
+  });
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <Harness initial={{}} onOpen={() => {}} />
+    </QueryClientProvider>,
+  );
+  expect((await rowOf('Harbour Bakery')).textContent).toContain('-US$12.50');
+  const part = await rowOf('Part');
+  expect(part.textContent).toContain('-US$6.00');
+  expect(within(part).getByTitle(/The whole split is -US\$9\.00/)).toBeTruthy();
 });
 
 it('groups pending rows and months by date, and drops the groups in another order', async () => {
@@ -321,6 +349,39 @@ it('does not repeat the name of the account on the cards of its own page', async
   const card = await rowOf('Harbour Bakery');
   expect(card.textContent).toContain('-$12.50');
   expect(card.textContent).not.toContain('Everyday');
+});
+
+it('links a row to a series, and shows what a linked one pays', async () => {
+  const due = testOccurrence(210, '2026-03-12', { name: 'Bread box', amount: -1200 });
+  let paid: Occurrence | null = null;
+  const sent = stubServer(({ path, method }) => {
+    if (path === 'transactions') return { items: [testRow(100)], nextCursor: null };
+    if (path === `recurring/transactions/${testId(100)}`) return { paid, open: [due] };
+    return method === 'GET' ? noTotals : due;
+  });
+  show();
+  const openMenu = async () => {
+    // From the keyboard: M, in the active row.
+    const grid = await screen.findByRole('treegrid');
+    act(() => grid.focus());
+    fireEvent.keyDown(grid, { key: 'm' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Link to a recurring series…' }));
+  };
+  await rowOf('Harbour Bakery');
+  await openMenu();
+  fireEvent.click(await screen.findByRole('radio', { name: 'Bread box, due Mar 12, 2026' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  paid = { ...due, status: 'paid' };
+  await openMenu();
+  await screen.findByRole('dialog', { name: 'Linked to Bread box' });
+  fireEvent.click(screen.getByRole('button', { name: 'Remove the link' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(sent.filter(({ method }) => method === 'POST').map(({ path }) => path)).toEqual([
+    `recurring/occurrences/${due.id}/link`,
+    `recurring/occurrences/${due.id}/unlink`,
+  ]);
 });
 
 it('never leaves the account of its page, whatever the filter or the search says', async () => {

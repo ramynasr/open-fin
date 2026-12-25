@@ -75,7 +75,8 @@ export function GoalForm({ goal, ...dialog }: DialogState & { goal?: Goal }) {
     if (changes.length === 0) return dialog.onOpenChange(false);
     const json = Object.fromEntries(changes) as GoalUpdate;
     save.mutate(() => send(api.goals[':goalId'].$patch({ param: { goalId: goal.id }, json })));
-  });
+    // What the server said was about what was sent before.
+  }, save.reset);
 
   return (
     <FormDialog

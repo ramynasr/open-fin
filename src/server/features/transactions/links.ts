@@ -95,6 +95,13 @@ export function readTransfers(db: Db, ids: string[]): Map<string, TransferLink> 
   );
 }
 
+/** Which of these transactions are linked, as a whole or by a part. */
+export function readLinked(db: Db, ids: string[]): Set<string> {
+  const links = readTransfers(db, withParts(db, ids));
+  const own = readSides(db, [...links.keys()]);
+  return new Set([...own.values()].map(({ transactionId }) => transactionId));
+}
+
 /** Keeps what both sides are worth. Call it before these transactions are deleted. */
 export function rememberLinks(db: Db, ids: string[]) {
   const all = withParts(db, ids);

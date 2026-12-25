@@ -3,6 +3,7 @@ import { addMonths, type DateRange, isoDate, periodOf, periodRange } from './dat
 import { idSchema } from './ids.ts';
 import { type Currency, moneySchema } from './money.ts';
 import { type Schedule, scheduleSchema } from './recurrence.ts';
+import type { TransferUndo } from './transfers.ts';
 
 /** The order they are listed in. */
 export const seriesKinds = ['income', 'bill', 'subscription', 'transfer'] as const;
@@ -119,6 +120,17 @@ export type OccurrenceUpdate = z.infer<typeof occurrenceUpdate>;
 export const occurrencePayment = z.strictObject({ date: seriesDay, amount });
 export type OccurrencePayment = z.infer<typeof occurrencePayment>;
 
+/** What to take back, besides the payment itself, when paying is undone. */
+export interface PaymentUndo {
+  /** The side of a transfer that arrives, when it was added too. */
+  addedIds: string[];
+  /** That side was there already. For `POST /api/transfers/undo`. */
+  linked: TransferUndo | null;
+}
+export interface PaidOccurrence extends Occurrence {
+  undo: PaymentUndo;
+}
+
 /** `POST /api/recurring/occurrences/:id/link` */
 export const occurrenceLink = z.strictObject({ transactionId: idSchema });
 
@@ -137,6 +149,39 @@ export interface PaymentCandidate {
   /** Its payee, or else the bank's own text. */
   name: string | null;
 }
+
+/** `GET /api/recurring/transactions/:id` */
+export interface TransactionLinks {
+  /** What it pays already. */
+  paid: Occurrence | null;
+  /** Otherwise what it could pay: of each series the open occurrence nearest to its date. */
+  open: Occurrence[];
+}
+
+/** `GET /api/recurring/detected`: something that seems to repeat, and that no series is about. */
+export interface DetectedSeries {
+  /** Payee, account, direction and amount, for dismissing it. */
+  key: string;
+  payeeName: string;
+  kind: SeriesKind;
+  amount: number;
+  currency: Currency;
+  accountId: string;
+  categoryId: string | null;
+  schedule: Schedule;
+  startDate: string;
+  matchMode: MatchMode;
+  /** How many payments it was found in, and the latest of them. */
+  count: number;
+  lastDate: string;
+  /** The first date from today on. */
+  nextDate: string;
+}
+
+/** `POST /api/recurring/detected/dismiss` and `…/restore` */
+export const detectedKey = z.strictObject({
+  key: z.string().regex(/^[\da-f-]{36}:[\da-f-]{36}:(in|out):(any|-?\d+)$/, 'Not a pattern'),
+});
 
 export const occurrenceStatuses = ['open', 'paid', 'dismissed'] as const;
 export type OccurrenceStatus = (typeof occurrenceStatuses)[number];

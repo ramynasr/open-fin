@@ -406,7 +406,10 @@ describe('deleting', () => {
 
     it('leaves a planned item about the replacement alone', async () => {
       db.insert(plannedItems).values({ categoryId: food, target: 1, startMonth: '2026-01' }).run();
-      expect((await remove(food, { replacementId: home })).status).toBe(204);
+      expect(await remove(food, { replacementId: home })).toEqual({
+        status: 200,
+        body: { planned: [{ name: 'Home', overlaps: false }] },
+      });
       expect(db.select().from(plannedItems).all()).toMatchObject([{ categoryId: home }]);
     });
 

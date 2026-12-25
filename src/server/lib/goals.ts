@@ -1,7 +1,7 @@
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, lte } from 'drizzle-orm';
 import type { Db } from '../../db/client.ts';
 import { accounts, goalEntries, goals, transactions } from '../../db/schema/index.ts';
-import { periodOf, toIsoDate } from '../../shared/dates.ts';
+import { type DateRange, periodRange, toIsoDate } from '../../shared/dates.ts';
 import { type GoalMonth, goalMonth, setAsideBy } from '../../shared/goals.ts';
 import type { Currency } from '../../shared/money.ts';
 import { ledgerLines } from './ledger.ts';
@@ -92,7 +92,7 @@ export interface PlannedGoal extends GoalMonth {
 
 /** What each goal that is part of the plan takes in a month, seen on the day `on`. */
 export function goalsInPlan(db: Db, month: string, on: string): PlannedGoal[] {
-  const purchases = readPurchases(db, month);
+  const purchases = Map.groupBy(purchasesFromGoals(db, periodRange(month)), ({ goalId }) => goalId);
   return readGoalRecords(db)
     .filter(({ goal }) => goal.includeInPlan)
     .map(({ goal, entries }) => {
@@ -109,17 +109,20 @@ export function goalsInPlan(db: Db, month: string, on: string): PlannedGoal[] {
 }
 
 /**
- * By goal, of the goals in the plan. Deleted transactions, those that are now in another currency and
- * those that are no spending are not in it. When more is linked to a transaction than was spent, the
- * entries that were made first have it.
+ * What was bought from the goals in the plan, by the date of the transaction. Deleted transactions,
+ * those that are now in another currency and those that are no spending are not in it. When more is
+ * linked to a transaction than was spent, the entries that were made first have it. A goal that is not
+ * in the plan pays for nothing here: the plan did not count what was set aside for it either.
  */
-function readPurchases(db: Db, month: string) {
+export function purchasesFromGoals(
+  db: Db,
+  { from, to }: DateRange,
+): { goalId: string; transactionId: string; amount: number }[] {
   const rows = db
     .select({
       goalId: goalEntries.goalId,
       transactionId: transactions.id,
       amount: goalEntries.amount,
-      date: transactions.date,
     })
     .from(goalEntries)
     .innerJoin(goals, eq(goals.id, goalEntries.goalId))
@@ -131,22 +134,22 @@ function readPurchases(db: Db, month: string) {
         eq(goals.includeInPlan, true),
         eq(accounts.currency, goals.currency),
         isNull(transactions.deletedAt),
+        gte(transactions.date, from),
+        lte(transactions.date, to),
       ),
     )
     .orderBy(asc(transactions.date), asc(goalEntries.id))
     .all();
-  const within = rows.filter(({ date }) => periodOf(date, 'month') === month);
   const left = new Map<string, number>();
-  const transactionIds = within.map(({ transactionId }) => transactionId);
+  const transactionIds = rows.map(({ transactionId }) => transactionId);
   for (const line of ledgerLines(db, { scope: 'plan', countsAs: 'expense', transactionIds })) {
     left.set(line.transactionId, (left.get(line.transactionId) ?? 0) - line.amount);
   }
-  const capped = within.flatMap((row) => {
+  return rows.flatMap((row) => {
     const spent = left.get(row.transactionId) ?? 0;
     const amount = Math.min(row.amount, spent);
     if (amount <= 0) return [];
     left.set(row.transactionId, spent - amount);
     return [{ ...row, amount }];
   });
-  return Map.groupBy(capped, ({ goalId }) => goalId);
 }
