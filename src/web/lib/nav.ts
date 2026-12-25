@@ -1,6 +1,7 @@
 import type { LinkProps } from '@tanstack/react-router';
 import {
   Bell,
+  CalendarDays,
   CalendarSync,
   ChartColumn,
   ClipboardList,
@@ -72,6 +73,12 @@ export const mainNav = [
     label: 'Recurring',
     icon: CalendarSync,
     summary: 'Bills, subscriptions and income that repeat.',
+  },
+  {
+    to: '/calendar',
+    label: 'Calendar',
+    icon: CalendarDays,
+    summary: 'What is known to come, and what it leaves in your accounts.',
   },
   {
     to: '/plan',
