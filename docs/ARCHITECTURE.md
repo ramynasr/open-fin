@@ -579,26 +579,30 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   starts after it. So nothing is missing when the app did not run for years, and a date that was dropped,
   dismissed or moved never comes back. Whatever makes or changes a series calls `extendAll` first, and
   then makes dates up to that same day, which is later than 13 months ahead after the clock was wrong. A
-  series that is entered or changed while the clock is years ahead has its dates from that day on. Give it
-  another date once the clock is right.
+  series that is entered or changed while the clock is years ahead takes that day for today: its dates
+  begin then, or every date before it keeps the old values as its own. Another date repairs one that was
+  entered then, but nothing repairs one that was changed: delete it and enter it again.
 - A new series also gets the past 12 months, and keeps of those what matching finds paid and what is at
   most 10 days late.
 - **A bill that falls due once has exactly one occurrence**, however far off that is, and a change of the
   bill changes it (`changeOnce`). It takes the new day, and a new amount or exclusion also where it had its
   own; its notes stay. Once paid it keeps its day and its payment, and nothing new falls due. A dismissed
-  one moves and stays dismissed. Ending the bill dismisses it, and taking the end away opens it again. A
-  bill that used to repeat also keeps what was paid, dismissed or overdue by then.
+  one moves and stays dismissed. Ending the bill dismisses it, and taking the end away opens it again,
+  also when the owner had dismissed it before. A bill that used to repeat also keeps what was paid,
+  dismissed or overdue by then: with four overdue months and the new date, five are open.
+- **An occurrence that was paid early** is open again when its payment is unlinked or deleted, on the day
+  it is due, which can still be to come.
 - **A change of a series** applies to what is open and due from today on. An open occurrence is made
   again from the schedule unless it has values of its own. What is paid, dismissed, overdue or changed by
   hand stays, and the nearest new date gives way to it. What was due before today keeps its old amount.
   An amount set by hand is never changed by a new amount of a series that repeats. `edited` stops counting it once
   its date has passed, because every amount of then is stored the same way. An occurrence with only a
   note is `edited` too: it keeps its date, but follows a new amount.
-- **Kind and exclusions are not kept per date.** An occurrence reads them from its series, so changing them
-  there also changes how the past ones read, paid ones included. Only an `excludeFromPlan` of its own stays.
   Ending a series removes every open occurrence that is due after the end; the due date counts, and not
   the scheduled one. A payment for a date after the end can still be unlinked or deleted: that date is
   then dismissed instead of open.
+- **Kind and exclusions are not kept per date.** An occurrence reads them from its series, so changing them
+  there also changes how the past ones read, paid ones included. Only an `excludeFromPlan` of its own stays.
 - **A date moved by hand past the end** of its series stays until the schedule, the start or the end of the
   series changes, or the series is ended. If it is dismissed, it can be restored. What the schedule itself
   had after the end cannot (409 `after_end`), and `afterEnd` says so beforehand.

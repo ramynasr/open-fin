@@ -169,6 +169,31 @@ describe('the daily work', () => {
     expect(await dates()).toEqual(['2027-01-10', '2028-01-18']);
   });
 
+  it('fills the years before a date that is far ahead', async () => {
+    const { id } = await create({ schedule: once, startDate: '2029-03-10' });
+    await change('2029-03-10', { notes: 'By post' });
+    await call('PATCH', `/${id}`, { schedule: on(10), startDate: '2026-03-10' });
+    goTo('2028-06-10');
+    keepUp(db, '2028-06-10');
+    // Every month up to 13 months ahead, and the one far ahead was there already.
+    expect(await dates({ from: '2026-03-10' })).toHaveLength(12 * 3 + 5);
+    expect(await dates({ from: '2027-04-01', to: '2027-06-30' })).toEqual([
+      ...['2027-04-10', '2027-05-10', '2027-06-10'],
+    ]);
+  });
+
+  it.each(['dismiss', 'change'])('adds the next date beside one kept after a %s', async (how) => {
+    const { id } = await create({ schedule: on(5), startDate: '2026-04-05' });
+    if (how === 'dismiss') await act('2027-04-05', 'dismiss');
+    else await change('2027-04-05', { amount: -90_000 });
+    await call('PATCH', `/${id}`, { schedule: on(1, 15) });
+    for (let day = 1; day <= 40; day++) keepUp(db, addDays(today, day));
+    // The one of the 5th stands for the 1st, so it cannot stand for the 15th as well.
+    expect(await dates({ from: '2027-03-10', to: '2027-05-10' })).toEqual([
+      ...['2027-03-15', '2027-04-05', '2027-04-15', '2027-05-01'],
+    ]);
+  });
+
   it('goes on when the day it had got to cannot be read', async () => {
     await create();
     db.run(sql`update settings set value = '{not json' where key = 'recurring.horizon'`);
