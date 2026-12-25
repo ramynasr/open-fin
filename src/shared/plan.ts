@@ -72,6 +72,12 @@ export interface PlanItem {
 export const isSameLine = (one: PlanItem, other: PlanItem): boolean =>
   one.position !== undefined && one.position === other.position;
 
+/** Planned for one month alone: not a month of something that goes on before or after it. */
+export const isOnce = (item: PlanItem, items: readonly PlanItem[]): boolean =>
+  item.startMonth === item.endMonth &&
+  !item.rollover &&
+  !items.some((other) => other.id !== item.id && isSameLine(item, other));
+
 export type CategoryPaths = ReadonlyMap<string, readonly string[]>;
 const isWithin = (paths: CategoryPaths, id: string, top: string) =>
   id === top || (paths.get(id)?.includes(top) ?? false);
@@ -398,6 +404,8 @@ export interface PlannedRow {
   categoryId: string;
   startMonth: string;
   endMonth: string | null;
+  /** Planned for this month alone. */
+  once: boolean;
   /** For this month. */
   target: number;
   /** That of the other months, when this one has another. */
@@ -595,6 +603,7 @@ function plannedRow(
   return {
     ...{ id, name, categoryId, startMonth, endMonth, rollover, target, rolloverIn, spent, left },
     usualTarget: target === item.target ? null : item.target,
+    once: isOnce(item, source.items),
     hasOwnRollover: rollover && own.rolloverIn !== null,
     fromGoals: lines.reduce((sum, { fromGoals }) => sum + fromGoals, 0),
     over: Math.max(0, 0 - left),
