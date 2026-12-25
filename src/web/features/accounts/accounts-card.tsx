@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import type { AccountGroup } from '@/shared/accounts';
 import { Money } from '@/web/components/money';
-import { cardLink, OverviewCard } from '@/web/components/overview-card';
+import { type CardProps, cardLink, OverviewCard } from '@/web/components/overview-card';
 import { kindLabels } from './labels';
 import { accountsQuery } from './queries';
 
@@ -10,10 +10,11 @@ import { accountsQuery } from './queries';
 const most = 4;
 
 /** What `/accounts` lists, without closed and hidden accounts. */
-export function AccountsCard() {
+export function AccountsCard({ title }: CardProps) {
   return (
     <OverviewCard
-      title="Account balances"
+      title={title}
+      reserve="min-h-80"
       link={{ to: '/accounts' }}
       query={useQuery(accountsQuery(false))}
       isEmpty={({ groups }) => groups.length === 0}

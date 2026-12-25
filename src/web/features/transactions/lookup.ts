@@ -12,7 +12,8 @@ export function useLookup() {
   return useMemo(() => toLookup(data), [data]);
 }
 
-export const toLookup = (reference?: Reference) => ({
+/** Without a list, nothing is found in it. */
+export const toLookup = (reference?: Partial<Reference>) => ({
   accounts: byId(reference?.accounts),
   categories: byId(reference?.categories),
   tags: byId(reference?.tags),

@@ -6,7 +6,7 @@ import { addPeriods, periodOf, periodRange, today } from '../../../shared/dates.
 import type { Currency } from '../../../shared/money.ts';
 import type { Report } from '../../../shared/reports.ts';
 import type { Spending } from '../../../shared/spending.ts';
-import type { TransactionPage, TransactionTotals } from '../../../shared/transactions.ts';
+import type { RecentTransactions, TransactionTotals } from '../../../shared/transactions.ts';
 import { createTestDb, queryCounted, testApp } from '../../lib/testing.ts';
 
 /** What the cards of the overview ask for, against separate SQL and what their pages ask for. */
@@ -53,11 +53,11 @@ describe('spending this month and its top categories', () => {
       db,
       `select coalesce(top, 'none') as key, sum(size) as total from line
         where side = 'expense' and currency = 'CAD' and ${upToToday}
-        group by 1 having total > 0 order by 2 desc limit 5`,
+        group by 1 order by 2 desc limit 5`,
     );
     // As the card does: without the groups that only the month before has.
     const { groups } = sectionOf(current.currencies, 'CAD');
-    const top = groups.filter(({ count, amount }) => count > 0 && amount > 0).slice(0, 5);
+    const top = groups.filter(({ count }) => count > 0).slice(0, 5);
     expect(top.map(({ key, amount }) => ({ key, total: amount }))).toEqual(rows);
   });
 });
@@ -98,7 +98,7 @@ describe('the last twelve months', () => {
 });
 
 it('has the first rows of the register as its recent transactions', async () => {
-  const { items } = await get<TransactionPage>('transactions?sort=date&order=desc&limit=5');
+  const { items } = await get<RecentTransactions>('transactions/recent');
   const rows = db.$client
     .prepare(
       `select id, amount from transactions where parent_id is null and deleted_at is null

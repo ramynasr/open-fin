@@ -4,7 +4,7 @@ import { formatMoney } from '@/shared/money';
 import type { CurrencyReport, Report } from '@/shared/reports';
 import { BarSeries, StackedBars } from '@/web/components/charts/charts';
 import { Money, useAmountsHidden } from '@/web/components/money';
-import { OtherCurrencies, OverviewCard } from '@/web/components/overview-card';
+import { type CardProps, OtherCurrencies, OverviewCard } from '@/web/components/overview-card';
 import { reportQueryOptions } from './queries';
 import { periodLabel, readSearch, reportSearch } from './report-search';
 
@@ -19,15 +19,18 @@ function useMonths() {
   return useQuery(reportQueryOptions(config, filter));
 }
 
-const noteOf = ({ periods, currencies }: Report) =>
-  `${periodLabel(periods[0] ?? '')} to today, ${currencies[0]?.currency}`;
+const noteOf =
+  (side: Side) =>
+  ({ periods, leads }: Report) =>
+    `${periodLabel(periods[0] ?? '')} to today, ${leads[side]}`;
 
-const othersIn = ({ currencies }: Report, side: Side) =>
-  currencies
-    .slice(1)
-    .flatMap(({ currency, total }) =>
-      total[side] === 0 ? [] : [{ currency, amount: total[side] }],
-    );
+const sectionOf = ({ currencies, leads }: Report, side: Side) =>
+  currencies.find(({ currency }) => currency === leads[side]);
+
+const othersIn = ({ currencies, leads }: Report, side: Side) =>
+  currencies.flatMap(({ currency, total }) =>
+    currency === leads[side] || total[side] === 0 ? [] : [{ currency, amount: total[side] }],
+  );
 
 /** How the axis and the figures of a chart in one currency are written. */
 function useChartFormat({ currency }: Pick<CurrencyReport, 'currency'>) {
@@ -83,9 +86,8 @@ function OneSide({ report, section, side }: MonthsProps & { side: 'income' | 'sp
   );
 }
 
-interface SideCardProps {
+interface SideCardProps extends CardProps {
   side: 'income' | 'spending';
-  title: string;
   empty: string;
 }
 
@@ -97,42 +99,40 @@ function SideCard({ side, title, empty }: SideCardProps) {
         to: '/reports',
         search: { type: side, view: 'matrix', date: 'recent-12-month' } as never,
       }}
-      note={noteOf}
+      note={noteOf(side)}
       query={useMonths()}
-      isEmpty={({ currencies }) => currencies.every(({ total }) => total[side] === 0)}
+      isEmpty={({ leads }) => leads[side] === null}
       empty={empty}
+      reserve="min-h-72"
     >
       {(report) => {
-        const [section] = report.currencies;
+        const section = sectionOf(report, side);
         return section && <OneSide report={report} section={section} side={side} />;
       }}
     </OverviewCard>
   );
 }
 
-export const SpendingByMonthCard = () => (
-  <SideCard
-    side="spending"
-    title="Spending by month"
-    empty="Nothing spent in the last 12 months."
-  />
+export const SpendingByMonthCard = ({ title }: CardProps) => (
+  <SideCard side="spending" title={title} empty="Nothing spent in the last 12 months." />
 );
-export const IncomeByMonthCard = () => (
-  <SideCard side="income" title="Income by month" empty="No income in the last 12 months." />
+export const IncomeByMonthCard = ({ title }: CardProps) => (
+  <SideCard side="income" title={title} empty="No income in the last 12 months." />
 );
 
-export function CashFlowCard() {
+export function CashFlowCard({ title }: CardProps) {
   return (
     <OverviewCard
-      title="Cash flow"
+      title={title}
       link={{ to: '/reports', search: { type: 'net' } as never }}
-      note={noteOf}
+      note={noteOf('amount')}
       query={useMonths()}
-      isEmpty={({ currencies }) => currencies.length === 0}
+      isEmpty={({ leads }) => leads.amount === null}
       empty="Nothing came in or went out in the last 12 months."
+      reserve="min-h-72"
     >
       {(report) => {
-        const [section] = report.currencies;
+        const section = sectionOf(report, 'amount');
         return section && <InAndOut report={report} section={section} />;
       }}
     </OverviewCard>
