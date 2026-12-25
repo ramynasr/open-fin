@@ -241,10 +241,9 @@ interface WhatProps {
 function What({ entry: { kind, notes, transaction }, currency }: WhatProps) {
   const state = transaction && linkState(transaction, currency);
   const more = [
+    // The end of the line may be cut off, so what is wrong with it comes early.
     transaction &&
-      [`With ${transaction.payee ?? 'a transaction'}`, formatDate(transaction.date), state]
-        .filter(Boolean)
-        .join(', '),
+      `With ${transaction.payee ?? 'a transaction'}${state ? ` (${state})` : ''}, ${formatDate(transaction.date)}`,
     notes,
   ];
   return (

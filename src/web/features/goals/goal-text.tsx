@@ -16,7 +16,7 @@ export const kindTexts: Record<EntryKind, string> = {
 /** What keeps the amount of a linked transaction from saying anything about the goal, if anything. */
 export function linkState({ deleted, currency }: LinkedTransaction, goalCurrency: Currency) {
   if (deleted) return 'deleted';
-  return currency === goalCurrency ? null : `in another currency (${currency})`;
+  return currency === goalCurrency ? null : `in ${currency}`;
 }
 
 const months = (count: number) => (count === 1 ? '1 month' : `${count} months`);

@@ -287,17 +287,15 @@ it('names a link that is deleted or in another currency without its amount, and 
     ],
   });
   const table = await screen.findByRole('grid', { name: 'Contributions and withdrawals' });
-  fireEvent.click(
-    await within(table).findByText('With Tin Bell, May 1, 2026, in another currency (USD)'),
-  );
+  fireEvent.click(await within(table).findByText('With Tin Bell (in USD), May 1, 2026'));
   const foreign = await screen.findByRole('dialog', { name: 'Set aside: Bike' });
   expect(
     (await within(foreign).findByRole('combobox', { name: /^Transaction: / })).textContent,
-  ).toContain('Tin Bell, in another currency (USD)');
+  ).toContain('Tin Bell, in USD');
   press('Cancel', foreign);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
-  fireEvent.click(within(table).getByText('With Tin Bell, May 1, 2026, deleted'));
+  fireEvent.click(within(table).getByText('With Tin Bell (deleted), May 1, 2026'));
   const form = await screen.findByRole('dialog', { name: 'Spent on the goal: Bike' });
   expect(
     (await within(form).findByRole('combobox', { name: /^Transaction: / })).textContent,
