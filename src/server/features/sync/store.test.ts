@@ -4,8 +4,10 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { type AddressInfo, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { closeDatabase, type Database, openDatabase } from '../../../db/client.ts';
+import { settings } from '../../../db/schema/index.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import { requester, testApp } from '../../lib/testing.ts';
 import { configureSync } from './setup.ts';
@@ -82,6 +84,49 @@ async function liveThrough(db: Database, name: string, steps: number) {
   }
   return gone;
 }
+
+/** Runs this in a process of its own, with `kill` to end it as a power cut would. */
+function runKilled(script: string) {
+  const load = `
+    const { openDatabase } = await import(${JSON.stringify(join(process.cwd(), 'src/db/client.ts'))});
+    const { clearLeftovers, removeConnection } = await import(${JSON.stringify(join(import.meta.dirname, 'store.ts'))});
+    const kill = () => process.kill(process.pid, 'SIGKILL');
+    const db = openDatabase(${JSON.stringify(path)});`;
+  const { signal, stderr } = spawnSync(
+    process.execPath,
+    ['--input-type=module', '--eval', load + script],
+    { encoding: 'utf8' },
+  );
+  expect(signal, stderr).toBe('SIGKILL');
+}
+
+/** Starts the real server, and gives what `look` finds at the moment it begins to answer. */
+async function startServer<T>(look: () => T): Promise<T> {
+  const probe = createServer().listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const { port } = probe.address() as AddressInfo;
+  await new Promise((resolve) => probe.close(resolve));
+  const server = spawn(process.execPath, [join(process.cwd(), 'src/server/index.ts')], {
+    env: { ...process.env, NODE_ENV: 'test', OPENFIN_DB: path, API_PORT: String(port) },
+  });
+  const ended = once(server, 'exit');
+  let output = '';
+  try {
+    return await new Promise((resolve, reject) => {
+      server.stderr.on('data', (text) => {
+        output += text;
+      });
+      server.stdout.on('data', (text) => {
+        if (String(text).includes('is listening on')) resolve(look());
+      });
+      server.once('exit', () => reject(new Error(`The server ended early: ${output}`)));
+    });
+  } finally {
+    server.kill('SIGKILL');
+    await ended;
+  }
+}
+
 // In each of these a page was split, which left a second copy of the secret that goes last.
 const histories: [string, number][] = [
   ['s168', 42],
@@ -99,56 +144,39 @@ describe('an old secret', () => {
     expect(gone.filter(isStored), 'once it is closed').toEqual([]);
   });
 
-  it('is gone after the next start when the app was killed right after the change', async () => {
-    const db = open();
-    const { id } = findConnection(
-      db,
-      await saveSecret(db, { secret: secretOf(1), host: 'h.example' }, { provider: 'simplefin' }),
-    );
-    closeDatabase(db);
-    expect(isStored(secretOf(1))).toBe(true);
-    // Another process deletes it, and is killed when it would begin to clear the files.
-    const script = `
-      const { openDatabase } = await import(${JSON.stringify(join(process.cwd(), 'src/db/client.ts'))});
-      const { removeConnection } = await import(${JSON.stringify(join(import.meta.dirname, 'store.ts'))});
-      const db = openDatabase(${JSON.stringify(path)});
-      db.run = () => process.kill(process.pid, 'SIGKILL');
-      removeConnection(db, ${JSON.stringify(id)});`;
-    const { signal, stderr } = spawnSync(
-      process.execPath,
-      ['--input-type=module', '--eval', script],
-      { encoding: 'utf8' },
-    );
-    expect(signal, stderr).toBe('SIGKILL');
-    expect(isStored(secretOf(1)), 'the main file still has it').toBe(true);
+  // Where the app is killed after it deleted a connection, and where each start after it is.
+  const before = 'db.run = kill;';
+  const vacuumed = 'const { run } = db; db.run = (query) => { run.call(db, query); kill(); };';
+  const emptied = 'const { get } = db; db.get = (query) => { get.call(db, query); kill(); };';
+  it.each([
+    ['nothing else', [], null],
+    ['starts killed before and after each step', [before, vacuumed, emptied], null],
+    ['the file open in another process', [], 'open'],
+    ['another process that reads for a while', [vacuumed], 'reading'],
+  ])(
+    'is gone before the next start answers, after a kill and with %s',
+    async (_, starts, use) => {
+      const db = open();
+      const secret = { secret: secretOf(1), host: 'h.example' };
+      const id = await saveSecret(db, secret, { provider: 'simplefin' });
+      closeDatabase(db);
+      runKilled(`${before} removeConnection(db, ${JSON.stringify(id)});`);
+      expect(isStored(secretOf(1)), 'until the next start').toBe(true);
+      for (const start of starts) runKilled(`${start} clearLeftovers(db);`);
 
-    const probe = createServer().listen(0, '127.0.0.1');
-    await once(probe, 'listening');
-    const { port } = probe.address() as AddressInfo;
-    await new Promise((resolve) => probe.close(resolve));
-    const server = spawn(process.execPath, [join(process.cwd(), 'src/server/index.ts')], {
-      env: { ...process.env, NODE_ENV: 'test', OPENFIN_DB: path, API_PORT: String(port) },
-    });
-    const ended = once(server, 'exit');
-    try {
-      let output = '';
-      for (const stream of [server.stdout, server.stderr]) {
-        stream.on('data', (text) => {
-          output += text;
-        });
+      if (use) {
+        const other = open().$client;
+        if (use === 'reading') {
+          other.exec('begin; select * from accounts');
+          setTimeout(() => other.exec('commit'), 2_000);
+        }
       }
-      await expect.poll(() => output, { timeout: 20_000 }).toContain('is listening on');
-      expect(isStored(secretOf(1))).toBe(false);
-    } finally {
-      server.kill('SIGKILL');
-      await ended;
-    }
-    const keys = open()
-      .query.settings.findMany()
-      .sync()
-      .map(({ key }) => key);
-    expect(keys, 'nothing is left to clear').not.toContain('sync.leftovers');
-  }, 30_000);
+      expect(await startServer(() => isStored(secretOf(1)))).toBe(false);
+      const mark = eq(settings.key, 'sync.leftovers');
+      expect(open().select().from(settings).where(mark).all(), 'nothing is left to do').toEqual([]);
+    },
+    60_000,
+  );
 
   it('does not make the change fail while the file cannot be cleared', async () => {
     const [db, other] = [open(), open()];
