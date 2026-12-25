@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { Check } from 'lucide-react';
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import type { Occurrence } from '@/shared/recurring';
 import type { Transaction } from '@/shared/transactions';
@@ -49,18 +49,18 @@ export function OccurrenceTable({
   const { dismiss, restore, unlink } = useOccurrenceActions();
   const [editing, setEditing] = useState<{ row: Transaction; isOpen: boolean; count: number }>();
 
+  const openPayment = useCallback(async (id: string) => {
+    try {
+      const row = await send(api.transactions[':id'].$get({ param: { id } }));
+      setEditing((last) => ({ row, isOpen: true, count: (last?.count ?? 0) + 1 }));
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
+  }, []);
+
   // The parts of a row are plain functions, so they can be used in a table and in a card.
   const parts = useMemo(() => {
     const accountName = (id: string | null) => accounts?.find((each) => each.id === id)?.name;
-
-    async function openPayment(id: string) {
-      try {
-        const row = await send(api.transactions[':id'].$get({ param: { id } }));
-        setEditing((last) => ({ row, isOpen: true, count: (last?.count ?? 0) + 1 }));
-      } catch (error) {
-        toast.error((error as Error).message);
-      }
-    }
 
     const dueText = ({ status, dueDate, transaction }: Occurrence) =>
       transaction
@@ -141,7 +141,7 @@ export function OccurrenceTable({
         </span>
       ),
     };
-  }, [accounts, today, namesSeries, onAsk, dismiss, restore, unlink]);
+  }, [accounts, today, namesSeries, onAsk, dismiss, restore, unlink, openPayment]);
 
   const columns = useMemo(
     (): DataColumn<Occurrence>[] => [
@@ -192,6 +192,7 @@ export function OccurrenceTable({
           key={editing.count}
           row={editing.row}
           open={editing.isOpen}
+          onOpen={(id) => void openPayment(id)}
           onOpenChange={(isOpen) => setEditing({ ...editing, isOpen })}
         />
       )}
