@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { beforeEach, expect, it } from 'vitest';
 import type { Db } from '../../../db/client.ts';
 import { savedFilters } from '../../../db/schema/index.ts';
@@ -82,6 +83,23 @@ it('lists one it can no longer read without its filter, which can be put right',
   expect(await list()).toEqual([{ id, name: 'From elsewhere', pinned: false, filter: null }]);
   await call('PATCH', `/transactions/saved/${id}`, { filter: thisMonth });
   expect((await list())[0]?.filter).toEqual(thisMonth);
+});
+
+it('lists one that was cut short beside the others, and it can be renamed and deleted', async () => {
+  await save('Tea', thisMonth, { pinned: true });
+  const { id } = (await save('Cut', thisMonth)).body;
+  db.run(sql`update saved_filters set filter = '{"text":"te' where id = ${id}`);
+  const broken = { id, name: 'Cut', pinned: false, filter: null };
+  expect(await list()).toEqual([expect.objectContaining({ name: 'Tea' }), broken]);
+  // It has no part in a merge or a deletion.
+  const [tea, coffee] = [addCategory(db, 'Tea'), addCategory(db, 'Coffee')];
+  const merged = await call('POST', `/categories/${tea.id}/merge`, { toId: coffee.id });
+  expect(merged.status).toBeLessThan(300);
+  const path = `/transactions/saved/${id}`;
+  expect((await call('PATCH', path, { name: 'Short', pinned: true })).status).toBe(204);
+  expect(await list()).toContainEqual({ ...broken, name: 'Short', pinned: true });
+  expect((await call('DELETE', path)).status).toBe(204);
+  expect(await list()).toHaveLength(1);
 });
 
 it('follows records that are merged or deleted, and never finds more for it', async () => {

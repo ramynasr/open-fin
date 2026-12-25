@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { savedFilters } from '../../../db/schema/index.ts';
 import { foldName } from '../../../shared/names.ts';
@@ -7,23 +7,33 @@ import type {
   SavedFilterCreate,
   SavedFilterUpdate,
 } from '../../../shared/saved-filters.ts';
-import { registerFilterSchema } from '../../../shared/transactions.ts';
+import { type RegisterFilter, registerFilterSchema } from '../../../shared/transactions.ts';
 import { fail } from '../../lib/errors.ts';
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 
+/** Null when the text is no JSON, or says something this version does not know. */
+function readFilter(text: string): RegisterFilter | null {
+  try {
+    return registerFilterSchema.safeParse(JSON.parse(text)).data ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Pinned ones first, then by name. One that can no longer be read is there without its filter. */
 export const listSavedFilters = (db: Db): SavedFilter[] =>
   db
-    .select()
+    .select({
+      id: savedFilters.id,
+      name: savedFilters.name,
+      pinned: savedFilters.pinned,
+      // As text: reading it as JSON would fail the whole list for one broken row.
+      filter: sql<string>`${savedFilters.filter}`,
+    })
     .from(savedFilters)
     .all()
-    .map(({ id, name, pinned, filter }) => ({
-      id,
-      name,
-      pinned,
-      filter: registerFilterSchema.safeParse(filter).data ?? null,
-    }))
+    .map((saved) => ({ ...saved, filter: readFilter(saved.filter) }))
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || compare(a.name, b.name));
 
 /** Two with one name could not be told apart in the list. */
