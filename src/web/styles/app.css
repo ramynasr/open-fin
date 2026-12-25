@@ -2,7 +2,14 @@
 @import "tw-animate-css";
 @import "@fontsource-variable/archivo/wdth.css";
 
-@custom-variant dark (&:where(.dark, .dark *));
+/* Paper is light whatever the theme: a printed page, and a `.paper` that shows one on screen. */
+@custom-variant dark {
+  @media not print {
+    &:where(.dark, .dark *):not(:where(.paper, .paper *)) {
+      @slot;
+    }
+  }
+}
 
 /* State variants the generated components in components/ui rely on. */
 @custom-variant data-selected (&:where([data-selected="true"]));
@@ -18,7 +25,8 @@
  * Palette: harbour water and overcast sky, with one buoy-yellow signal kept for the fin.
  * Money in is green; money out stays in ink because most rows are money out.
  */
-:root {
+:root,
+.paper {
   color-scheme: light;
   --background: #eef3f3;
   --foreground: #14323d;
@@ -53,37 +61,45 @@
   --radius: 0.375rem;
 }
 
-.dark {
-  color-scheme: dark;
-  --background: #10222b;
-  --foreground: #e3edef;
-  --card: #172d37;
-  --card-foreground: #e3edef;
-  --popover: #1c3641;
-  --popover-foreground: #e3edef;
-  --primary: #c9dde2;
-  --primary-foreground: #10222b;
-  --secondary: #264450;
-  --secondary-foreground: #e3edef;
-  --muted: #1f3a45;
-  --muted-foreground: #9db3bb;
-  --accent: #264450;
-  --accent-foreground: #e3edef;
-  --destructive: #f28b97;
-  --border: #2b4752;
-  --input: #5f7b86;
-  --ring: #6faee8;
-  --sidebar: #0b1a21;
-  --signal: #f0b13a;
-  --money-in: #63c793;
-  --chart-1: #4a8fd1;
-  --chart-2: #2f9e72;
-  --chart-3: #c08a1a;
-  --chart-4: #d9607a;
-  --chart-5: #9a78d0;
-  --chart-6: #c07a42;
-  --chart-7: #1fa0b4;
-  --chart-8: #8c9a32;
+@media not print {
+  .dark {
+    color-scheme: dark;
+    --background: #10222b;
+    --foreground: #e3edef;
+    --card: #172d37;
+    --card-foreground: #e3edef;
+    --popover: #1c3641;
+    --popover-foreground: #e3edef;
+    --primary: #c9dde2;
+    --primary-foreground: #10222b;
+    --secondary: #264450;
+    --secondary-foreground: #e3edef;
+    --muted: #1f3a45;
+    --muted-foreground: #9db3bb;
+    --accent: #264450;
+    --accent-foreground: #e3edef;
+    --destructive: #f28b97;
+    --border: #2b4752;
+    --input: #5f7b86;
+    --ring: #6faee8;
+    --sidebar: #0b1a21;
+    --signal: #f0b13a;
+    --money-in: #63c793;
+    --chart-1: #4a8fd1;
+    --chart-2: #2f9e72;
+    --chart-3: #c08a1a;
+    --chart-4: #d9607a;
+    --chart-5: #9a78d0;
+    --chart-6: #c07a42;
+    --chart-7: #1fa0b4;
+    --chart-8: #8c9a32;
+  }
+}
+
+/* The sheets of a `.paper`: wide, for tables with a column per month. */
+@page sheet {
+  size: landscape;
+  margin: 12mm;
 }
 
 @theme inline {
@@ -140,6 +156,43 @@
   h3 {
     @apply font-semibold text-balance;
     font-stretch: 116%;
+  }
+
+  .paper {
+    @apply bg-white text-foreground;
+  }
+
+  /* On the whole document: what follows the sheet would otherwise start a page of its own. */
+  body:has(.paper) {
+    page: sheet;
+  }
+
+  @media print {
+    body {
+      @apply bg-white;
+      /* Charts and swatches carry meaning in their colour. */
+      print-color-adjust: exact;
+    }
+
+    /* A row stays in one piece, and the headings come back on each page. */
+    tr {
+      break-inside: avoid;
+    }
+
+    thead {
+      display: table-header-group;
+    }
+
+    /* Totals belong at the end, not at the foot of every page. */
+    tfoot {
+      display: table-row-group;
+    }
+
+    h1,
+    h2,
+    h3 {
+      break-after: avoid;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
