@@ -377,6 +377,55 @@ describe('what goes in and what comes out', () => {
     expect((await read(goal.id)).goal.saved).toBe(18_000);
   });
 
+  describe.each(['closed account', 'completed goal'])('a withdrawal and a %s', (state) => {
+    it.each(['withdraw_spent', 'withdraw_released'] as const)(
+      'is not undone, not even in part, but can be more or of the other kind: %s',
+      async (kind) => {
+        const goal = await make({ opening: [{ accountId: savings, amount: 50_000 }] });
+        // So that moving the withdrawal there would be fine for the other account.
+        await added(goal.id, { accountId: chequing, amount: 45_000 });
+        const { entries } = await added(goal.id, { kind, amount: 40_000 });
+        const out = `/${goal.id}/entries/${entries.find((entry) => entry.kind === kind)?.id}`;
+        const reopen = async (isOpen: boolean) => {
+          const { status } =
+            state === 'closed account'
+              ? await requester(app, '/api/accounts')('PATCH', `/${savings}`, { closed: !isOpen })
+              : await call('PATCH', `/${goal.id}`, { status: isOpen ? 'active' : 'completed' });
+          expect(status).toBe(200);
+        };
+        await reopen(false);
+        const stored = await read(goal.id);
+
+        const refused =
+          state === 'closed account'
+            ? ['closed_account', 'Savings is closed. Reopen the account to set money aside in it.']
+            : ['not_active', 'This goal is completed. Reopen the goal to set more aside.'];
+        const undo = {
+          lower: () => call('PATCH', out, { amount: 10_000 }),
+          delete: () => call('DELETE', out),
+          move: () => call('PATCH', out, { accountId: chequing }),
+        };
+        for (const [name, request] of Object.entries(undo)) {
+          const { status, body } = await request();
+          expect([status, body.error?.code, body.error?.message], name).toEqual([422, ...refused]);
+          expect(await read(goal.id), name).toEqual(stored);
+        }
+
+        const setAside = async () => (await read(goal.id)).goal.setAside;
+        expect((await call('PATCH', out, { amount: 45_000 })).status).toBe(200);
+        expect(await setAside()).toBe(50_000);
+        const other = kind === 'withdraw_spent' ? 'withdraw_released' : 'withdraw_spent';
+        expect((await call('PATCH', out, { kind: other, notes: 'Other' })).status).toBe(200);
+        expect(await setAside()).toBe(50_000);
+
+        await reopen(true);
+        expect((await call('PATCH', out, { amount: 10_000 })).status).toBe(200);
+        expect(await setAside()).toBe(85_000);
+        expect((await call('DELETE', out)).status).toBe(200);
+      },
+    );
+  });
+
   it('can say later that a withdrawal was for the goal, or that it was not', async () => {
     const goal = await make({ targetAmount: 100_000 });
     await added(goal.id, { amount: 100_000 });
@@ -458,6 +507,11 @@ describe('changing a goal', () => {
       expect((await call('PATCH', `/${goal.id}`, change)).status).toBe(200);
       expect(past(), JSON.stringify(change)).toEqual([10_000, 0]);
     }
+    // Out of the plan it is not shown, and nothing is lost by that.
+    await call('PATCH', `/${goal.id}`, { includeInPlan: false });
+    expect(past()).toEqual([0, 0]);
+    await call('PATCH', `/${goal.id}`, { includeInPlan: true });
+    expect(past()).toEqual([10_000, 0]);
   });
 
   it('deletes it with its entries, which frees the money', async () => {
