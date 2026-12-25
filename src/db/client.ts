@@ -47,6 +47,9 @@ export function openDatabase(path: string, migrationsFolder = ownMigrations): Da
     // Overwrites what is deleted or replaced, which would otherwise stay readable in the file. It
     // lasts for one connection only, so it cannot be left to the code that deletes something.
     client.pragma('secure_delete = ON');
+    // After a crash the log still has the latest changes, and the main file what they overwrote. This
+    // brings them together now, instead of when the app is stopped next.
+    client.pragma('wal_checkpoint(TRUNCATE)');
     client.pragma('synchronous = NORMAL');
     // A migration that rebuilds a table drops the old one. With foreign keys on, that would also
     // delete every row that refers to it, and SQLite ignores the switch inside a migration.
