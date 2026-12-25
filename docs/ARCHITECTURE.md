@@ -419,6 +419,7 @@ What is told, and when:
 | `bill_due` | The series and the due date | Open occurrences of the next 3 days (a setting), and those of the last 7 days (a setting) that were never told, because the server was off. Not what was due before the series was entered, nor from the day one of its accounts was closed |
 | `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
 | `goal_reached` | Each time what is saved comes to the target | Active goals, also right after a change to a goal or its entries. One that is completed or archived, or has money set aside in a closed account, is remembered without a word, so reopening it is no news |
+| `plan_low` | Low, and over: each once for a currency and month | What is left in the plan of this month (`readPlan`), against its income. Low is at 10 % (a setting) of the income or less, and over is below zero. A bill that passes both is told as over. Without income in the plan nothing is told. It also looks right after a change to the plan. A change to a goal, a series or an account waits for the next transaction or the daily look |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
@@ -644,8 +645,9 @@ are not replaced.
 
 *Two transactions that become one*, as when an import finds that a row is there twice: what points to the one that
 goes has to move to the one that stays before it is deleted. That includes the link of a goal's entry
-(`goal_entries.transaction_id`), which the database would otherwise only empty. **This is not done yet:**
-nothing merges transactions so far. The import is to do it where it merges them, with a test.
+(`goal_entries.transaction_id`), which the database would otherwise only empty. Nothing merges transactions so
+far: an import fills in the one that is there, so a link to it stays. Whatever merges two first has to do this,
+with a test.
 
 **Seed modules.** Add `src/db/seed/<feature>.ts` exporting `(context: SeedContext) => void` and list it
 in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.random`, never the clock
@@ -963,7 +965,8 @@ what it added, and deleting that without asking would lose work that no file can
 import may have posted a pending row that this one added, so the earlier values are only right once
 that one is undone. The answers are 409 `edited_since` and 409 `later_import`, with details. Whoever
 says what happens to the edited ones names them as they were shown (`editedPlan`), so nobody removes
-work that was done after the question. Rows that this import had brought back count too. What the
+work that was done after the question. Rows that this import had brought back count too, and so do rows that
+an entry of a goal names: `goalEntries` in the plan says how many entries that are. What the
 owner changed since on a matched row stays, and so does a payee, category or tag they have worked on.
 
 Everything else that an import leaves follows from the imports that are still in place: the profile
@@ -1891,9 +1894,13 @@ transaction (`transactionId`), only to remember it by: a change to the transacti
 - A link starts in the goal's currency. When the transaction later moves to an account in another one, its
   `currency` says so: mark it as in another currency, and do not use its amount.
 - A whole transaction can be linked, not a single part of a split.
+- When the transaction goes for good, as with an import that is undone, the entry stays with its amount and date
+  and only loses the link, so no figure of the goal changes. Undo asks first (see "Importing"). If the
+  same purchase is imported again, it is not linked by itself: until the owner does that, the plan counts it as
+  other spending. A row that the owner had deleted before goes without a question.
 
-`GoalsCard` in `src/web/features/goals/goals-card.tsx` is the content of a card with the active goals, for the overview. It
-takes no props and loads its own data with one query; the frame, title and link are the overview's.
+The card `goals` on the overview (`GoalsCard`) shows the first four active goals, each in its own currency and never
+added up, with the figures of the goals page. It uses the query of that page.
 
 ## Plan
 
@@ -2017,6 +2024,11 @@ pnpm build        # vite build
 pnpm e2e          # playwright, against the built app and seeded scratch databases
 ```
 
+- **A new worktree has no `node_modules`**, and neither has one that was made again. Run
+  `pnpm install --frozen-lockfile` before anything else.
+- **Call every tool with `pnpm <script>` or `pnpm exec <tool>`, never with `npx` or `pnpm dlx`.** `pnpm exec`
+  stops when a tool is not installed. The other two download and run whatever package has that name: `biome` on
+  npm is not our linter, which is `@biomejs/biome`.
 - **Before a push**: typecheck, lint, `db:check` if the schema is touched, and only the unit tests and e2e specs of
   what the change touches, once: `pnpm test goals --maxWorkers=2`, `pnpm e2e goals.spec --workers=2`. A spec runs
   against `dist/`, so build first if you run one. No full suite and no fresh clone.
