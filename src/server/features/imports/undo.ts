@@ -25,6 +25,7 @@ import { emit } from '../../lib/hooks.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { type OwnChanges, updateEach } from '../../lib/transactions.ts';
 import { readUsage } from '../../lib/usage.ts';
+import { contentsOfBatch, deleteUnused } from '../attachments/storage.ts';
 import { readLinked, rememberLinks } from '../transactions/links.ts';
 import { type BatchChanges, giveKey, inGroups, usual } from './commit.ts';
 import { contentKey, keyOf } from './dedupe.ts';
@@ -162,6 +163,7 @@ export const planUndo = (db: Db, batch: Batch): UndoPlan => examine(db, batch).p
  * deleted are remembered, so that the next import leaves them out.
  */
 export async function undoBatch(db: Db, batchId: string, choice: ImportUndo = {}): Promise<void> {
+  const files = contentsOfBatch(db, batchId);
   const { transactionIds, source } = db.transaction((tx) => {
     const batch = findBatch(tx, batchId);
     const { plan, added, back } = examine(tx, batch);
@@ -184,6 +186,7 @@ export async function undoBatch(db: Db, batchId: string, choice: ImportUndo = {}
       source: batch.source === 'sync' ? ('sync' as const) : ('import' as const),
     };
   });
+  deleteUnused(db, files);
   if (transactionIds.length > 0) {
     await emit('transactions.changed', { db, transactionIds, source });
   }

@@ -77,9 +77,14 @@ export class LiveDatabase {
   /**
    * Puts the database file `next` in place of the current one, which is kept as `keepAs`. Call it
    * from within `use`, once the caller is done with the database itself. Requests that come
-   * meanwhile wait. When this fails, the current database is still in place and open.
+   * meanwhile wait. When this fails, the current database is still in place and open. `bringAlong`
+   * runs just before `next` takes over, for files that have to be there with it.
    */
-  async replaceWith(next: string, keepAs: string, wait = patience) {
+  async replaceWith(
+    next: string,
+    keepAs: string,
+    { wait = patience, bringAlong = () => {} }: { wait?: number; bringAlong?: () => void } = {},
+  ) {
     if (this.path === ':memory:') fail(409, 'A database in memory cannot be replaced');
     if (this.#replacement) fail(409, 'Another backup is being restored', { code: 'busy' });
     const { promise, resolve } = Promise.withResolvers<void>();
@@ -87,7 +92,7 @@ export class LiveDatabase {
     this.#release();
     try {
       await this.#idle(wait);
-      this.#exchange(next, keepAs);
+      this.#exchange(next, keepAs, bringAlong);
     } finally {
       this.#inUse += 1;
       this.#replacement = null;
@@ -126,7 +131,7 @@ export class LiveDatabase {
   }
 
   /** Has no `await`, so nothing else of this server runs in between. */
-  #exchange(next: string, keepAs: string) {
+  #exchange(next: string, keepAs: string, bringAlong: () => void) {
     foldSideFiles(this.#db);
     // From here on the file at the path is whole at every moment, also if the server is cut off.
     closeDatabase(this.#db);
@@ -138,6 +143,7 @@ export class LiveDatabase {
       keep(this.path, keepAs);
       isKept = true;
       flush(next);
+      bringAlong();
       renameSync(next, this.path);
       isReplaced = true;
       chmodSync(keepAs, ownerOnly);

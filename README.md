@@ -12,7 +12,7 @@ Status: early development. Nothing has been released, and the format of the data
 On `main` today:
 
 - **Transactions**: one register across all accounts with filters, search by field, bulk edits, splits,
-  transfers, saved filters and CSV export.
+  transfers, saved filters, CSV export, and attached receipts (PDF and images).
 - **Categories, tags and payees**: your own tree, with merge, hide and clean-up tools.
 - **Automatic rules**: rename payees and assign categories and tags as transactions arrive.
 - **Spending and reports**: spending, income and net income by category, payee, tag or account; over
@@ -34,17 +34,19 @@ Not in v1: investments, valued assets such as property and vehicles, and tax rep
 
 ## Where your data is
 
-Everything is in one SQLite file, `./data/openfin.db` unless `OPENFIN_DB` says otherwise. While the app runs
-there are two side files next to it, `-wal` and `-shm`, which belong to it.
+Your records are in one SQLite file, `./data/openfin.db` unless `OPENFIN_DB` says otherwise. While the app runs
+there are two side files next to it, `-wal` and `-shm`, which belong to it. Files that you attach to transactions
+are in the folder `openfin.db.files` beside it.
 
-- **Nothing is encrypted.** Whoever can read the file can read all your records.
-- **Only your own user account can read it.** The app sees to that each time it starts (mode 600), and warns in
+- **Nothing is encrypted.** Whoever can read these files can read all your records.
+- **Only your own user account can read them.** The app sees to that each time it starts (mode 600), and warns in
   its log when it cannot, as on some external disks.
 - **A connected bank** adds the access secret from your provider, as plain text. Whoever reads the file can then
   also read the bank data that the provider gives.
 - **Backups** hold all of that too, so give them the same care. Settings → Data downloads one while the app runs,
-  and restores it. [`docs/data-export.md`](docs/data-export.md) has the details. A copy of the file alone is only
-  good when the app is stopped, and can have wider access than the original.
+  and restores it. [`docs/data-export.md`](docs/data-export.md) has the details. A copy of the database
+  file alone lacks what you attached, is only good when the app is stopped, and can have wider access than the
+  original.
 - **Deleting a connection** removes its secret from the file, but not from backups made before, nor from records
   that a restore replaced, which stay beside the file. If the app is killed at that moment, the secret can stay in
   the file until the next start. To end the access for good, remove it at your provider too.

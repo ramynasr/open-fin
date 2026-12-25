@@ -1,10 +1,20 @@
-import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
-import { renameSync, rmSync, statSync, utimesSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import SqliteDatabase from 'better-sqlite3';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
-import { attachments } from '../../../db/schema/index.ts';
+import { attachments, transactions } from '../../../db/schema/index.ts';
 import { listReplaced } from '../data/files.ts';
 
 /**
@@ -48,6 +58,18 @@ const keysIn = (db: Db): string[] =>
     .map(({ key }) => key);
 
 const contentsOf = (keys: string[]) => new Set(keys.flatMap((key) => contentOf(key) ?? []));
+
+/** The contents of what is attached to the transactions that an import added. */
+export const contentsOfBatch = (db: Db, batchId: string) =>
+  contentsOf(
+    db
+      .select({ key: attachments.storageKey })
+      .from(attachments)
+      .innerJoin(transactions, eq(transactions.id, attachments.transactionId))
+      .where(eq(transactions.importBatchId, batchId))
+      .all()
+      .map(({ key }) => key),
+  );
 
 /** The contents that a database file which is not in use refers to. */
 export function contentsIn(databaseFile: string): Set<string> {

@@ -91,7 +91,10 @@ export async function addAttachment(
     return db.transaction(
       (tx) => {
         requirePlace(tx, transactionId);
-        const stored = tx.select({ bytes: sum(attachments.size) }).from(attachments).get();
+        const stored = tx
+          .select({ bytes: sum(attachments.size) })
+          .from(attachments)
+          .get();
         if (Number(stored?.bytes ?? 0) + size > totalBytes) {
           fail(409, 'There is no room for more files. All of them together can have 2 GB.', {
             code: 'files_full',
@@ -130,7 +133,9 @@ async function receive(body: ReadableStream<Uint8Array>, file: string) {
       for await (const part of parts) {
         size += part.length;
         if (size > maxAttachmentBytes) {
-          throw new HTTPException(413, { message: 'This file is too large. Files can have 20 MB.' });
+          throw new HTTPException(413, {
+            message: 'This file is too large. Files can have 20 MB.',
+          });
         }
         if (start.length < startBytes) start = Buffer.concat([start, part]).subarray(0, startBytes);
         hash.update(part);
@@ -145,7 +150,8 @@ async function receive(body: ReadableStream<Uint8Array>, file: string) {
 export function deleteAttachment(db: Db, id: string) {
   const row = findAttachment(db, id);
   db.delete(attachments).where(eq(attachments.id, id)).run();
-  deleteUnused(db, [contentOf(row.storageKey) ?? []].flat());
+  const content = contentOf(row.storageKey);
+  if (content) deleteUnused(db, [content]);
 }
 
 /** The type to serve a file as. The database may come from a backup that someone made themselves. */

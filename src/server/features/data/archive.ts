@@ -1,4 +1,6 @@
-import { createReadStream, createWriteStream, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, createWriteStream, mkdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip, createGzip } from 'node:zlib';
@@ -10,17 +12,20 @@ import { fail } from '../../lib/errors.ts';
  *
  * - `manifest.json`: what this is, the version of the format, and when it was made
  * - `openfin.db`: the SQLite database
- *
- * Attached files are to follow as `attachments/<storage key>`, with format version 2.
+ * - `attachments/<sha256>`: each attached file, named after its contents. Version 2 of the format
  */
 const manifestSchema = z.object({
   format: z.literal('open-fin-backup'),
   version: z.int().positive(),
   createdAt: z.iso.datetime(),
 });
-const formatVersion = 1;
+/** The newest it can read. A backup without attached files says 1, so that an older app takes it too. */
+const formatVersion = 2;
 const manifestName = 'manifest.json';
 const databaseName = 'openfin.db';
+const filePrefix = 'attachments/';
+/** Far more than anyone attaches, and few enough not to fill a disk with names. */
+const mostFiles = 100_000;
 
 const block = 512;
 const padding = (size: number) => (block - (size % block)) % block;
@@ -45,23 +50,32 @@ function tarHeader(name: string, size: number, time: Date): Buffer {
 const checksumOf = (header: Buffer) =>
   header.reduce((sum, byte, index) => sum + (index >= 148 && index < 156 ? 32 : byte), 0);
 
-/** The backup of a database file that nobody is writing to. `onEnd` runs when it is sent or given up. */
-export function writeArchive(databaseFile: string, createdAt: Date, onEnd: () => void) {
+/** The backup of files that nobody is writing to. `onEnd` runs when it is sent or given up. */
+export function writeArchive(
+  { database, files, filesFolder }: { database: string; files: string[]; filesFolder: string },
+  createdAt: Date,
+  onEnd: () => void,
+) {
+  async function* entry(name: string, path: string) {
+    const { size } = statSync(path);
+    yield tarHeader(name, size, createdAt);
+    yield* createReadStream(path);
+    yield Buffer.alloc(padding(size));
+  }
   async function* parts() {
     const manifest = Buffer.from(
       JSON.stringify({
         format: 'open-fin-backup',
-        version: formatVersion,
+        version: files.length > 0 ? 2 : 1,
         createdAt: createdAt.toISOString(),
       }),
     );
     yield tarHeader(manifestName, manifest.length, createdAt);
     yield manifest;
     yield Buffer.alloc(padding(manifest.length));
-    const { size } = statSync(databaseFile);
-    yield tarHeader(databaseName, size, createdAt);
-    yield* createReadStream(databaseFile);
-    yield Buffer.alloc(padding(size) + 2 * block);
+    yield* entry(databaseName, database);
+    for (const name of files) yield* entry(filePrefix + name, join(filesFolder, name));
+    yield Buffer.alloc(2 * block);
   }
   const zipped = createGzip();
   pipeline(parts, zipped)
@@ -114,25 +128,51 @@ class Bytes {
   }
 }
 
-/** The size of the next file, which must have this name. A name in the archive is never used as a path. */
-async function expectFile(bytes: Bytes, name: string): Promise<number> {
+/** The next file, or null at the end. Its name is only compared, and never used as a path. */
+async function nextFile(bytes: Bytes): Promise<{ name: string; size: number } | null> {
   const header = await bytes.all(block);
+  if (header.every((byte) => byte === 0)) return null;
   const text = (from: number, to: number) => header.toString('latin1', from, to).split('\0', 1)[0];
   const isWhole = Number.parseInt(text(148, 156) ?? '', 8) === checksumOf(header);
   const size = Number.parseInt(text(124, 136) ?? '', 8);
-  if (
-    !isWhole ||
-    text(0, 100) !== name ||
-    !'0\0'.includes(text(156, 157) || '\0') ||
-    !(size >= 0)
-  ) {
+  if (!isWhole || !'0\0'.includes(text(156, 157) || '\0') || !(size >= 0)) {
     notABackup('This is not a backup of Open Fin');
   }
-  return size;
+  return { name: text(0, 100) ?? '', size };
 }
 
-/** Writes the database in a backup to `target`, and returns when the backup was made. */
-export async function readArchive(file: string, target: string, limit: number): Promise<string> {
+async function expectFile(bytes: Bytes, name: string): Promise<number> {
+  const next = await nextFile(bytes);
+  return next?.name === name ? next.size : notABackup('This is not a backup of Open Fin');
+}
+
+/** Writes an attached file under the name of its contents, which it has to match. */
+async function readAttached(bytes: Bytes, size: number, name: string, folder: string) {
+  const hash = createHash('sha256');
+  await pipeline(
+    bytes.exactly(size),
+    async function* (parts: AsyncIterable<Buffer>) {
+      for await (const part of parts) {
+        hash.update(part);
+        yield part;
+      }
+    },
+    createWriteStream(join(folder, name), { flags: 'wx', mode: 0o600, flush: true }),
+  );
+  if (hash.digest('hex') !== name) {
+    fail(422, 'A file in this backup is damaged, so it was not restored', {
+      code: 'damaged_backup',
+    });
+  }
+  await bytes.all(padding(size));
+}
+
+/** Unpacks a backup, with the attached files in a folder of their own. Returns when it was made. */
+export async function readArchive(
+  file: string,
+  to: { database: string; filesFolder: string },
+  limit: number,
+): Promise<string> {
   const unzipped = createGunzip();
   const reading = pipeline(createReadStream(file), unzipped);
   // Told below, where reading from `unzipped` fails in the same way.
@@ -145,8 +185,21 @@ export async function readArchive(file: string, target: string, limit: number): 
     await bytes.all(padding(manifestSize));
 
     const size = await expectFile(bytes, databaseName);
-    await pipeline(bytes.exactly(size), createWriteStream(target, { flags: 'wx', mode: 0o600 }));
+    await pipeline(
+      bytes.exactly(size),
+      createWriteStream(to.database, { flags: 'wx', mode: 0o600 }),
+    );
     await bytes.all(padding(size));
+    const names = new Set<string>();
+    for (let next = await nextFile(bytes); next; next = await nextFile(bytes)) {
+      const [, name] = /^attachments\/([0-9a-f]{64})$/.exec(next.name) ?? [];
+      if (manifest.version < 2 || !name || names.has(name) || names.size === mostFiles) {
+        return notABackup('The backup holds a file that is unknown here');
+      }
+      if (names.size === 0) mkdirSync(to.filesFolder, { mode: 0o700 });
+      names.add(name);
+      await readAttached(bytes, next.size, name, to.filesFolder);
+    }
     // To the very end, where gzip keeps its checksum.
     for (let part = await bytes.some(block); part.length > 0; part = await bytes.some(block)) {
       if (part.some((byte) => byte !== 0))

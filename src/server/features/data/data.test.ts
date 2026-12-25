@@ -13,51 +13,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import SqliteDatabase from 'better-sqlite3';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { openDatabase } from '../../../db/client.ts';
+import { describe, expect, it, vi } from 'vitest';
 import { settings, syncConnections } from '../../../db/schema/index.ts';
-import { backupType, type CheckedBackup, dataVersionHeader } from '../../../shared/data.ts';
+import { type CheckedBackup, dataVersionHeader } from '../../../shared/data.ts';
 import { newId } from '../../../shared/ids.ts';
-import { createApp } from '../../app.ts';
-import { LiveDatabase } from '../../lib/live-db.ts';
 import { addAccount, addTransaction, requester, testApp } from '../../lib/testing.ts';
 import { exportedTables } from './export.ts';
 import { nameForReplaced, removeLeftovers } from './files.ts';
 import { checkUpload } from './service.ts';
-
-const cleanups: (() => void)[] = [];
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
-});
-
-/** The app on a database file in a folder of its own, which is deleted afterwards. */
-function fileApp() {
-  const folder = mkdtempSync(join(tmpdir(), 'openfin-test-'));
-  cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
-  const path = join(folder, 'openfin.db');
-  const db = openDatabase(path);
-  const live = new LiveDatabase(db);
-  cleanups.push(() => live.close());
-  const app = createApp({ db: live });
-  const call = requester(app, '/api/data');
-  const upload = (body: BodyInit, type = backupType) =>
-    app.request('/api/data/restore', {
-      method: 'POST',
-      headers: { 'content-type': type },
-      body,
-      duplex: 'half',
-    } as RequestInit);
-  const backup = async () =>
-    Buffer.from(await (await app.request('/api/data/backup')).arrayBuffer());
-  const names = async () => {
-    const { accounts } = await (await app.request('/api/reference')).json();
-    return accounts.map(({ name }: { name: string }) => name).sort();
-  };
-  /** What restore left lying about, apart from the database and what it replaced. */
-  const leftovers = () =>
-    existsSync(`${live.path}.work`) ? readdirSync(`${live.path}.work`) : ([] as string[]);
-  return { folder, path: live.path, db, live, app, call, upload, backup, names, leftovers };
-}
+import { fileApp } from './testing.ts';
 
 /** The database file inside a backup. */
 const databaseIn = (backup: Buffer) => {
@@ -276,7 +240,7 @@ describe('restoring', () => {
       [
         'one of a newer format',
         'newer_backup',
-        (file) => gzipSync(replaced(gunzipSync(file), '"version":1', '"version":2')),
+        (file) => gzipSync(replaced(gunzipSync(file), '"version":1', '"version":3')),
       ],
       ['a database of another app', 'not_a_backup', () => otherDatabase()],
       [

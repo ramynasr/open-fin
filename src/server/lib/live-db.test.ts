@@ -53,7 +53,9 @@ it('gives up when the work does not end, and stays as it was', async () => {
   const { version } = live;
   const slow = Promise.withResolvers<void>();
   const before = live.use(() => slow.promise);
-  const swap = live.use(() => live.replaceWith(fileWith('new'), join(folder, 'kept.db'), 20));
+  const swap = live.use(() =>
+    live.replaceWith(fileWith('new'), join(folder, 'kept.db'), { wait: 20 }),
+  );
   await expect(swap).rejects.toMatchObject({ status: 409, code: 'busy' });
   expect(await live.use(nameIn)).toBe('old');
   expect(live.version).toBe(version);

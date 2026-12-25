@@ -1,4 +1,4 @@
-import { createReadStream } from 'node:fs';
+import { createReadStream, statSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
@@ -50,7 +50,7 @@ export const attachmentsRoutes = new Hono()
     const name = isAttachmentType(type) ? cleanName(row.fileName, type) : 'file';
     const headers = {
       'Content-Type': type,
-      'Content-Length': String(row.size),
+      'Content-Length': String(statSync(file).size),
       'Content-Disposition': savedAs(name),
       'Content-Security-Policy': "default-src 'none'; sandbox",
       'Cross-Origin-Resource-Policy': 'same-origin',
