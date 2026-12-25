@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react';
 import type { CardProps } from '@/web/components/overview-card';
 import { AccountsCard } from '@/web/features/accounts/accounts-card';
+import { NetWorthCard } from '@/web/features/net-worth/net-worth-card';
 import {
   CashFlowCard,
   IncomeByMonthCard,
@@ -45,6 +46,7 @@ export const overviewCards: readonly OverviewCardEntry[] = [
   { id: 'cash-flow', title: 'Cash flow', detail: '/reports', Card: CashFlowCard },
   { id: 'recent', title: 'Recent transactions', detail: '/transactions', Card: RecentCard },
   { id: 'to-review', title: 'To review', detail: '/transactions', Card: ReviewCard },
+  { id: 'net-worth', title: 'Net worth', detail: '/net-worth', Card: NetWorthCard },
   { id: 'accounts', title: 'Account balances', detail: '/accounts', Card: AccountsCard },
   { id: 'trackers', title: 'Trackers', detail: '/trackers', Card: TrackersCard },
 ];

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { AccountKind, AccountType } from './accounts.ts';
 import { addDays, addMonths, type DateRange } from './dates.ts';
-import { type Currency, currencies } from './money.ts';
+import { type Currency, leadingFirst } from './money.ts';
 
 export const netWorthRanges = ['1m', '3m', '6m', '1y', '5y', 'ytd', 'all'] as const;
 export type NetWorthRange = (typeof netWorthRanges)[number];
@@ -40,6 +40,8 @@ export interface NetWorthAccount {
    * held when 30 September ended. Null without any up to today.
    */
   since: string | null;
+  /** Whether it begins to count only during the range, also when it was closed since. */
+  beginsLate: boolean;
   /** The day it was closed, from which on it no longer counts. */
   closedOn: string | null;
   /**
@@ -68,7 +70,10 @@ export interface NetWorthSection {
 export interface NetWorth {
   /** The day the range asks for, whose end is what today is compared with. Null for all there is. */
   asked: string | null;
-  /** One for each currency that has accounts, never added together. */
+  /**
+   * One for each currency that has accounts, never added together. The first is the one to begin with;
+   * see `leadingFirst`.
+   */
   currencies: NetWorthSection[];
 }
 
@@ -111,7 +116,8 @@ export function sampleDays({ from, to }: DateRange): string[] {
 }
 
 /** An account as it is stored, with `on` giving its balance at the end of a day. */
-export interface HeldAccount extends Omit<NetWorthAccount, 'side' | 'start' | 'end'> {
+export interface HeldAccount
+  extends Omit<NetWorthAccount, 'side' | 'beginsLate' | 'start' | 'end'> {
   kind: AccountKind;
   currency: Currency;
   /** The day at whose end its first balance is known. `since` can be the day after. */
@@ -127,13 +133,16 @@ export function buildNetWorth(
   today: string,
 ): NetWorth {
   const asked = askedDay(range, today);
-  return {
-    asked,
-    currencies: currencies.flatMap((currency) => {
-      const own = accounts.filter((account) => account.currency === currency);
-      return own.length > 0 ? [buildSection(currency, own, asked, today)] : [];
-    }),
-  };
+  const byCurrency = Map.groupBy(accounts, ({ currency }) => currency);
+  const sections = new Map(
+    [...byCurrency].map(([currency, own]) => [currency, buildSection(currency, own, asked, today)]),
+  );
+  const order = leadingFirst(
+    (currency) =>
+      sections.get(currency)?.points.some(({ assets, debts }) => assets !== 0 || debts !== 0) ??
+      false,
+  );
+  return { asked, currencies: order.flatMap((currency) => sections.get(currency) ?? []) };
 }
 
 const known = (days: (string | null)[]) => days.filter((day) => day !== null).sort();
@@ -149,18 +158,17 @@ function buildSection(
   const counted = accounts.filter((account) => account.counted);
   const isOver = ({ closedOn }: HeldAccount) =>
     closedOn !== null && asked !== null && closedOn <= asked;
-  const begun = counted.filter(
-    (account) =>
-      account.firstDay !== null &&
-      account.firstDay <= today &&
-      // One that was opened and closed on the same day never counted.
-      (!account.closedOn || account.firstDay < account.closedOn) &&
-      !isOver(account),
-  );
+  const hasBegun = ({ firstDay, closedOn }: HeldAccount) =>
+    firstDay !== null &&
+    firstDay <= today &&
+    // One that was opened and closed on the same day never counted.
+    (!closedOn || firstDay < closedOn);
+  const begun = counted.filter((account) => hasBegun(account) && !isOver(account));
   const firstDay = first(begun.map((account) => account.firstDay));
   const from = last([asked, firstDay]) ?? today;
   // Also of one that was closed since: what it held can be in the others by now.
-  const late = begun.filter((account) => (account.firstDay ?? from) > from);
+  const isLate = (account: HeldAccount) => hasBegun(account) && (account.firstDay ?? from) > from;
+  const late = begun.filter(isLate);
   const isCut = asked !== null && asked < from;
   const points = sampleDays({ from, to: today }).map((date): NetWorthPoint => {
     const sums = { asset: 0, debt: 0 };
@@ -187,6 +195,7 @@ function buildSection(
           ...rest,
           side: sideOf(kind),
           since: firstDay && firstDay <= today ? since : null,
+          beginsLate: isLate(account),
           start: sizeOn(account, from),
           end: sizeOn(account, today),
         };

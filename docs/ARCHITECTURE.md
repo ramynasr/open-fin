@@ -1650,9 +1650,9 @@ answer from one read of the balances.
 - Points are a day apart for up to 3 months, a week for up to a year, the ends of months for up to 20
   years, and a year beyond, always with the first and the last day.
 
-`NetWorthCard` in `src/web/features/net-worth/net-worth-card.tsx` shows the past year on the
-overview, or since the records begin. It takes no props and loads its own figures in one request. The frame, the title and the link
-to the page belong to the card it is put in.
+The first currency is the one with figures to begin with (`leadingFirst`). `beginsLate` of an account says
+that it counts only from a day during the range, which the note names; one that was closed on the day it was
+opened never counts. The card on the overview has the past year, as the page does without settings.
 
 ## Goals
 
