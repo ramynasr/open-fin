@@ -52,6 +52,8 @@ export type ExpectedEvent = ProjectionEvent & { id: string } & (
         /** The other side of a transfer. */
         otherAccountId: string | null;
       }
+    /** A refund that has not come yet. */
+    | { source: 'refund'; name: string | null; refundId: string }
     /** One that was entered with a date after today. */
     | { source: 'transaction'; name: string | null; transactionId: string }
     /** A balance that is known for a day after today, when it differs from what leads up to it. */
@@ -67,7 +69,7 @@ export interface Projection {
    * range, some are missing after it.
    */
   horizon: string;
-  /** How many overdue items the accounts have, whether or not they are left out. */
+  /** How many overdue items the accounts have, refunds too, whether or not they are left out. */
   overdue: number;
   /** One for each currency, the default one first. Empty without any account. */
   currencies: CurrencyProjection<ExpectedEvent>[];
@@ -105,7 +107,7 @@ export const inAndOut = (amounts: readonly number[]): InAndOut => ({
 
 interface EntryBase {
   id: string;
-  /** Null for a transaction with neither a payee nor any text. */
+  /** Null for a transaction with neither a payee nor any text, and a refund without a payee. */
   name: string | null;
   date: string;
   accountId: string;
@@ -134,6 +136,8 @@ export type CalendarEntry = EntryBase &
         /** The recurring item it paid. That is not in the calendar for itself as well. */
         paid: { seriesId: string; name: string; dueDate: string } | null;
       }
+    /** A refund that has not come yet. Once it has, only its transaction is in the calendar. */
+    | { source: 'refund'; status: 'upcoming' | 'overdue' }
   );
 
 /** Money in and out in one currency. */

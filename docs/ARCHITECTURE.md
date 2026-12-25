@@ -966,7 +966,8 @@ import may have posted a pending row that this one added, so the earlier values 
 that one is undone. The answers are 409 `edited_since` and 409 `later_import`, with details. Whoever
 says what happens to the edited ones names them as they were shown (`editedPlan`), so nobody removes
 work that was done after the question. Rows that this import had brought back count too, and so do rows that
-an entry of a goal names: `goalEntries` in the plan says how many entries that are. What the
+an entry of a goal names or that are the credit of a refund: `goalEntries` and `refunds` in the plan say how
+many. Those count also when the owner had deleted the row, because restoring it brings the link back. What the
 owner changed since on a matched row stays, and so does a payee, category or tag they have worked on.
 
 Everything else that an import leaves follows from the imports that are still in place: the profile
@@ -1502,6 +1503,8 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   refusal leaves the payment alone. What it adds is announced in `newIds`, like any entry by hand. In a
   closed account nothing is added. The answer says in `undo` what to take back besides the payment.
   Matching links no other side, which is left to the suggestions.
+- **A credit that is an expected refund** pays nothing here: matching passes it by, and linking it is a 409
+  `already_linked`.
 - **Matching** is `settle(db)`, in the phase `match` of `transactions.changed` and `daily`. It looks at
   all open occurrences, so it needs no list of what changed and may run at any time. Rules are in
   `matching.ts` and in `amountFits` of `src/shared/recurring.ts`: same payee, same account, 10 days, the
@@ -1581,7 +1584,9 @@ and the web app never works one out.
 - **Running short** (`shortfall`) is the first day an account ends below zero, or a credit account past
   its limit. A loan, and a card without a limit, never does.
 - When `horizon` is before the end of the range, repeating items are missing after it. The page says so.
-- **To add a source**, such as refunds that are expected: add a member to `ExpectedEvent` in
+- **An expected refund** counts as money in on its day, or as due today once that is over, like anything else
+  overdue. In a closed account it counts nothing. See "Refunds".
+- **To add a source**: add a member to `ExpectedEvent` in
   `src/shared/calendar.ts`, read its events in `readProjection`, and say what it is in
   `src/web/features/calendar/event-text.tsx`. The engine stays as it is.
 - A request reads the balances once with `balancesOf(db, accountIds, dates)`, the occurrences once with
@@ -1595,10 +1600,11 @@ another one with 422 (`unusual_year`): a mistyped year would ask for thousands o
 
 - **Each thing is there once.** An open or dismissed occurrence stands on its due date, also when it is
   overdue. A paid one stands on the day it was paid, as its transaction, with the name of its series.
+- **An expected refund** stands on its expected day, and once received only as its transaction.
 - **Transactions** are those of the register for the same day and accounts, so the link to it shows exactly
   them: a split once, nothing deleted, hidden and closed accounts included.
-- **Totals** are of transactions and open occurrences, per currency (`counted`). Those of transactions are
-  the register's: a split counts line by line, so 50.00 in and 3.00 out, not 47.00 in. Two things differ.
+- **Totals** are of transactions, open occurrences and expected refunds, per currency (`counted`). Those of
+  transactions are the register's: a split counts line by line, so 50.00 in and 3.00 out, not 47.00 in. Two things differ.
   Dismissed occurrences do not count, nor does what moves between two of the chosen accounts and cancels
   out there. Between currencies nothing cancels out, so there both sides count. Days outside the month have
   totals of their own and are not in those of the month.
@@ -1618,6 +1624,33 @@ another one with 422 (`unusual_year`): a mistyped year would ask for thousands o
 - As above, nothing falls due when an account of the series is closed, only the side of the amount counts
   when the accounts have different currencies, and the page says when `horizon` is before the end of the
   month.
+
+## Refunds
+
+Money the owner waits for: `GET /api/refunds` lists it, and the same path adds, changes and deletes. The
+contract is `src/shared/refunds.ts`.
+
+- **The amount** is above zero and in the currency of the account. Another account in another currency needs
+  the amount along with it (422 `other_currency`).
+- **Received is not stored** but read from the credit (`readRefunds`): a transaction that is not deleted, is
+  money in, and is in the currency of the refund. So a refund is expected again while its credit is deleted,
+  and received once that is restored. The column `status` is not used. Overdue is an expected one after its
+  day.
+- **Only the owner links a credit** (`POST /:id/link`). `GET /:id/suggestions` offers up to five: money in, in the
+  same account, at most 90 days from the expected day, of the same payee or of exactly the amount. They go
+  by payee, then amount, then day. The owner can also link any other credit in that currency.
+- **One credit is one thing**: not a part of a split, not the side of a transfer, not what pays a recurring
+  item, and not two refunds. The amounts may differ.
+- **Linking changes nothing in the credit**, with one exception: with `fileCredit` one without a category gets
+  that of the refund, as a choice of the owner. Unlinking leaves it.
+- **A `version`** goes with each change, link and deletion. An outdated one is a 409 `refund_changed`. One that
+  was received has to be unlinked before it can be changed, but not before it can be deleted.
+- **The credit of a refund is left alone** by what works by itself: it pays no recurring item, is not proposed as
+  one, and is not taken as the other side of a repeating transfer. Undoing the import it came with asks first
+  (see "Importing"), and then the refund is expected again.
+- Deleting a refund leaves its transaction. Deleting an account deletes the refunds expected in it. Those of a
+  closed account stay, for a credit from before it was closed.
+- To count what is still to come, use `listExpected(db, today)`.
 
 ## Comparing periods
 
@@ -1955,7 +1988,7 @@ transaction (`transactionId`), only to remember it by: a change to the transacti
 - When the transaction goes for good, as with an import that is undone, the entry stays with its amount and date
   and only loses the link, so no figure of the goal changes. Undo asks first (see "Importing"). If the
   same purchase is imported again, it is not linked by itself: until the owner does that, the plan counts it as
-  other spending. A row that the owner had deleted before goes without a question.
+  other spending.
 
 The card `goals` on the overview (`GoalsCard`) shows the first four active goals, each in its own currency and never
 added up, with the figures of the goals page. It uses the query of that page.
@@ -1969,9 +2002,9 @@ added up, with the figures of the goals page. It uses the query of that page.
 `src/shared/plan.ts` does the arithmetic. It is pure: `buildPlan(source, { month, on })` gets the records and
 the day. `src/server/features/plan/read.ts` reads them, with one read of the ledger over `planRange`. Each rule
 below has a worked example in `plan.test.ts`, which also checks a few thousand made-up plans against a second
-way of working them out. Every currency has a plan of its own. The server puts the default one first when it
-has anything to show, then the other. With nothing at all it is an empty plan in the currency of the first
-account.
+way of working them out. Every currency has a plan of its own. One with figures comes first, and
+among equals the owner's default (`leadingFirst`). With nothing at all it is an empty plan in the default
+currency, or in that of the first account when the owner has none in the default one.
 
 **Each line has one place** (`placeOf`), so nothing counts twice. The first that fits decides:
 
@@ -2067,6 +2100,8 @@ say so.
 **Changes** carry the `version` of what they were made from, and get a 409 `plan_changed` when that is outdated:
 that of the row for an item, of the plan for its custom income, and of `settings`. The versions are made from the
 contents (`src/server/lib/version.ts`). `PUT /api/plan/transactions/:id` sends `before` instead.
+Such a mark is for a whole split, so whether money came in or went out is judged by all its parts together:
+`canCount` of a one-off and `canBeBill` of a line say whether the owner can be offered it.
 
 **Opening a figure.** `GET /api/plan/lines?month&currency&section&key` has the lines behind it, with what each
 counts for, and they add up to it. Rows of planned items and groups of other spending also have a `register` link.
@@ -2076,8 +2111,9 @@ a line that is out of the plan, counts as a bill, or was paid from a goal: show 
 **The page** is `src/web/features/plan/plan-page.tsx`. The URL holds the month, the currency and the figure that is
 open (`plan-search.ts`), so each of them can be linked to. `Summary` shows the sum with the totals of the server and
 adds nothing up itself. Every change goes through `usePlanChange` in `queries.ts`, which refreshes the plan also
-when something was refused, because the page is usually out of date then. The dialogs keep the month they were opened
-in. The figures wait for the names of the categories.
+when something was refused, because the page is usually out of date then. A dialog keeps the month and
+the figures it was opened with. When those are outdated (`plan_changed`) it says to open it again. The figures
+wait for the names of the categories.
 
 **On the overview**, `PlanCard` shows `available` and `perDay` of this month, with the query of the page
 (`plan-query.ts`). Spending alone is no plan: without income, bills, goals and planned items it says that there is

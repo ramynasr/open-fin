@@ -18,7 +18,7 @@ export const projectionOptions = ({
   const query = { span, account, overdue };
   return featureQuery({
     queryKey: ['calendar', 'projection', query],
-    dependsOn: ['transactions', 'accounts', 'recurring', 'payees'],
+    dependsOn: ['transactions', 'accounts', 'recurring', 'refunds', 'payees'],
     queryFn: () => send(api.calendar.projection.$get({ query })),
   });
 };
@@ -27,7 +27,7 @@ const monthOptions = ({ month, account }: Pick<CalendarSearch, 'month' | 'accoun
   const query = { month, account };
   return featureQuery({
     queryKey: ['calendar', 'month', query],
-    dependsOn: ['transactions', 'accounts', 'recurring', 'payees'],
+    dependsOn: ['transactions', 'accounts', 'recurring', 'refunds', 'payees'],
     queryFn: () => send(api.calendar.month.$get({ query })),
   });
 };

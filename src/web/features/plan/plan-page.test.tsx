@@ -301,7 +301,56 @@ it('keeps the form open with the reason when the plan was changed elsewhere', as
   type('Amount a month', '250');
   press('Save');
   const form = await screen.findByRole('dialog', { name: 'Edit Groceries' });
-  expect(await within(form).findByText(message)).toBeTruthy();
+  // Saving again would be refused again, so it says what does help.
+  const why = `${message}. Close this and open it again to see how it is now.`;
+  expect(await within(form).findByText(why)).toBeTruthy();
+});
+
+it('goes on after such a refusal once the form is opened again', async () => {
+  let isElsewhere = false;
+  const elsewhere = () => answerFor({ items: [item(200, { target: 30_000 })] });
+  const changes = open(() => (isElsewhere ? elsewhere() : answerFor()), {
+    respond: () => {
+      if (isElsewhere) return null;
+      isElsewhere = true;
+      return refusal(409, 'plan_changed', 'The plan was changed elsewhere meanwhile');
+    },
+  });
+  await act('Groceries', 'Edit…');
+  await screen.findByRole('dialog', { name: 'Edit Groceries' });
+  type('Amount a month', '250');
+  press('Save');
+  await screen.findByText(/Close this and open it again/);
+  press('Cancel');
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await act('Groceries', 'Edit…');
+  const amount = await screen.findByRole('textbox', { name: 'Amount a month' });
+  expect((amount as HTMLInputElement).value).toBe('300.00');
+  type('Amount a month', '250');
+  press('Save');
+  await waitFor(() => expect(changes).toHaveLength(2));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+it('says from when a new name holds', async () => {
+  open(answerFor({ items: [item(200, { startMonth: '2026-03' })] }));
+  await act('Groceries', 'Edit…');
+  const form = await screen.findByRole('dialog', { name: 'Edit Groceries' });
+  expect(form.textContent).toContain('The amounts of the months before stay as they are.');
+  expect(form.textContent).toContain('A new name alone holds from March 2026 on.');
+});
+
+it('does not offer to count income in a split that money went out for', async () => {
+  const split = { transactionId: testId(150), parentId: testId(150) };
+  const parts = [
+    line(151, '2026-05-06', -5_000, groceries, split),
+    line(152, '2026-05-06', 2_000, null, { ...split, payeeName: 'Corner shop' }),
+  ];
+  open(answerFor({ lines: [...base.lines, ...parts] }));
+  expect(await textOf('Income')).toMatch(/Corner shop.*\$20\.00/);
+  expect(screen.queryByRole('button', { name: 'Count Corner shop as income' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Count Garage sale as income' })).toBeTruthy();
 });
 
 it('writes nothing after the changes are discarded', async () => {
@@ -503,7 +552,7 @@ it('changes how other spending is estimated', async () => {
 
 const planLine = (one: LedgerLine | undefined, fromGoals = 0): PlanLine => {
   if (!one) throw new Error('No line');
-  return { ...one, counted: -one.amount - fromGoals, fromGoals };
+  return { ...one, counted: -one.amount - fromGoals, fromGoals, canBeBill: one.amount < 0 };
 };
 it('opens the lines of a figure, and counts one of them as a bill', async () => {
   const changes = open(answerFor(), {

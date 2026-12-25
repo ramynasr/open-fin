@@ -69,6 +69,7 @@ export function useUndo() {
         <div className="space-y-2">
           <p>You have changed {plural(asked.plan.edited, 'transaction')} of this import since.</p>
           <GoalLinks {...asked.plan.goalEntries} />
+          <RefundLinks count={asked.plan.refunds} />
           <RadioTiles
             label="Transactions you have changed"
             options={editedOptions}
@@ -96,6 +97,16 @@ function GoalLinks({ withdrawals, contributions }: UndoPlan['goalEntries']) {
     <p>
       {which.filter(Boolean).join(' and ')} {count === 1 ? 'names' : 'name'} a transaction of this
       import. If you remove it, the goal keeps its amounts and only the link is lost.
+    </p>
+  );
+}
+
+function RefundLinks({ count }: { count: number }) {
+  if (count === 0) return null;
+  return (
+    <p>
+      {plural(count, 'refund')} {count === 1 ? 'is' : 'are'} linked to a transaction of this import.
+      If you remove it, the refund is expected again.
     </p>
   );
 }

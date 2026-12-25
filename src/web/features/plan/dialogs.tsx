@@ -9,7 +9,7 @@ import { formatMonth } from '@/web/lib/date-text';
 import { ItemForm, ItemMonthForm, type PlanDialogProps, type VersionedRow } from './item-forms';
 import { findPlace, itemPlace } from './kept-place';
 import { EstimateForm, IncomeForm } from './month-forms';
-import { usePlanChange } from './queries';
+import { usePlanChange, whyRefused } from './queries';
 
 type Asked =
   | { name: 'add' }
@@ -98,7 +98,7 @@ function RemoveDialog({
           )}
           {remove.error && (
             <span role="alert" className="mt-2 block text-destructive">
-              {remove.error.message}
+              {whyRefused(remove.error)}
             </span>
           )}
         </>

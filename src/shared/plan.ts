@@ -1,7 +1,7 @@
 import { addPeriods, type DateRange, daysLeft, periodOf, periodRange } from './dates.ts';
 import { type Filter, none, tooMuchFor } from './filters.ts';
 import { countsIn, type LedgerLine } from './ledger.ts';
-import { type Currency, currencies, defaultCurrency } from './money.ts';
+import { type Currency, currencies, defaultCurrency, leadingFirst } from './money.ts';
 import type { OccurrenceStatus, SeriesKind } from './recurring.ts';
 import { fullPeriods } from './report-table.ts';
 import { divide } from './rounding.ts';
@@ -376,6 +376,8 @@ export interface MoneyRow {
   /** The part that was paid from goals and is not in `amount`. */
   fromGoals: number;
   leftOut: LeftOut | null;
+  /** Left out as a one-off, and the owner can count it in: a mark is for a whole split, which came in. */
+  canCount: boolean;
 }
 
 export interface MoneySection {
@@ -516,13 +518,18 @@ const expectedSize = ({ kind, amount }: PlanOccurrence) =>
 const isOpenIn = (section: 'income' | 'bills') => (occurrence: PlanOccurrence) =>
   occurrence.status === 'open' && (occurrence.kind === 'income') === (section === 'income');
 
+/** What a transaction comes to with all its parts, also those that count elsewhere or not at all. */
+export const wholeOf = ({ lines }: Pick<PlanSource, 'lines'>, transactionId: string): number =>
+  lines.reduce((sum, line) => sum + (line.transactionId === transactionId ? line.amount : 0), 0);
+
 function moneySection(
   section: 'income' | 'bills',
   placed: readonly PlacedLine[],
   open: readonly PlanOccurrence[],
-  { occurrences }: PlanSource,
+  source: PlanSource,
   { on }: PlanWhen,
 ): MoneySection {
+  const { occurrences } = source;
   const byId = new Map(occurrences.map((occurrence) => [occurrence.id, occurrence]));
   const own = placed.filter((each) => each.section === section);
   const done = [...Map.groupBy(own, ({ key }) => key)].flatMap(([key, group]): MoneyRow[] =>
@@ -538,6 +545,7 @@ function moneySection(
         ...{ amount: sumOf(lines), state: 'done', isEstimate: false },
         ...{ seriesId: paid?.seriesId ?? null, occurrenceId: paid?.id ?? null },
         fromGoals: lines.reduce((sum, { fromGoals }) => sum + fromGoals, 0),
+        canCount: leftOut === 'one-off' && wholeOf(source, line.transactionId) > 0,
       };
     }),
   );
@@ -548,6 +556,7 @@ function moneySection(
       ...{ date: dueDate, amount: expectedSize(occurrence), isEstimate },
       state: dueDate < on ? 'overdue' : 'expected',
       leftOut: whyOut(occurrence),
+      canCount: false,
     };
   });
   const all = [...done, ...expected].sort(byDate);
@@ -825,19 +834,32 @@ function currencyPlan(
   };
 }
 
+/** A plan can have rows and still come to nothing, such as one of what was left out. */
+const hasFigures = ({ income, bills, goals, planned, other }: CurrencyPlan) =>
+  [income, bills, goals, planned, other].some(({ total }) => total !== 0);
+
 /**
- * The plan of each currency that has something to show in the month, the default one first. When none
- * has, it is the empty plan of `fallback`, so there always is one.
+ * The plan of each currency that has something to show in the month, those with figures first and among
+ * equals that of `first`, the owner's default. When none has, it is an empty plan, so there always is
+ * one: in the default currency, unless the owner only has accounts in another.
  */
 export function buildPlan(
   source: PlanSource,
   when: PlanWhen,
-  fallback: Currency = defaultCurrency,
+  first: Currency = defaultCurrency,
 ): CurrencyPlan[] {
   const read = reader(source);
   const plans = currencies.map((currency) => currencyPlan(currency, source, when, read));
-  const shown = plans.filter(({ isEmpty }) => !isEmpty);
-  return shown.length > 0 ? shown : plans.filter(({ currency }) => currency === fallback);
+  const has = (currency: Currency) =>
+    plans.some((plan) => plan.currency === currency && hasFigures(plan));
+  const order = leadingFirst(has, first);
+  const shown = plans
+    .filter(({ isEmpty }) => !isEmpty)
+    .sort((a, b) => order.indexOf(a.currency) - order.indexOf(b.currency));
+  if (shown.length > 0) return shown;
+  const own = source.accounts.map(({ currency }) => currency);
+  const fallback = own.includes(first) ? first : (own[0] ?? first);
+  return plans.filter(({ currency }) => currency === fallback);
 }
 
 /** Which figure of a plan to open. */
