@@ -73,6 +73,28 @@ describe('ids of the bank', () => {
     expect(compare([id('1')], [other])).toEqual(['new id_repeated']);
   });
 
+  it('are not trusted when neither the amount nor the text is the same', () => {
+    const cafe = known('x', '1', { date: '2026-03-06', amount: -500 });
+    const hydro = { amount: -9900, description: 'MOSSY PINE HYDRO' };
+    expect(compare([id('1', hydro)], [cafe])).toEqual(['new id_repeated']);
+    // One of the two is enough, and so is a text that says nothing.
+    expect(compare([id('1', { ...hydro, amount: -500 })], [cafe])).toEqual(['duplicate x']);
+    expect(compare([id('1', { amount: -9900 })], [cafe])).toEqual(['duplicate x']);
+    expect(compare([id('1', { ...hydro, description: '' })], [cafe])).toEqual(['duplicate x']);
+  });
+
+  it('do not decide anything when they are said to be unstable', () => {
+    const hand = byHand('x', { externalIds: ['a|1'] });
+    expect(compare([id('1')], [hand], { idsUnstable: true })).toEqual(['match x']);
+    const reused = known('x', '1', { fingerprints: [], description: 'HYDRO' });
+    expect(compare([id('1')], [reused], { idsUnstable: true })).toEqual(['match x']);
+  });
+
+  it('are not found in what has none', () => {
+    const tombstones = [{ accountId: 'a', externalId: null, fingerprint: 'other:0' }];
+    expect(compare([id('null')], [], { tombstones })).toEqual(['new']);
+  });
+
   it('are not trusted when one file gives them twice', () => {
     const rows = [id('1'), id('1'), id('1', { amount: -700, description: 'HYDRO' })];
     expect(compare(rows)).toEqual(Array(3).fill('new id_repeated'));
@@ -138,6 +160,11 @@ describe('the content of a row', () => {
   it('remembers what was removed for good', () => {
     const tombstones = [{ accountId: 'a', fingerprint: `${contentKey(base)}:0` }];
     expect(compare([row(), row()], [], { tombstones })).toEqual(['deleted', 'new']);
+    // One removed row, remembered by its id and its content, is still one row.
+    const both = [{ accountId: 'a', externalId: '1', fingerprint: `${contentKey(base)}:0` }];
+    const rows = [row({ externalId: '1' }), row({ externalId: '2' })];
+    expect(compare(rows, [], { tombstones: both })).toEqual(['deleted', 'new']);
+    expect(compare(rows.toReversed(), [], { tombstones: both })).toEqual(['new', 'deleted']);
   });
 });
 
@@ -197,10 +224,68 @@ describe('the same period from another source', () => {
   });
 });
 
-it('compares many equal rows quickly', () => {
-  const many = Array.from({ length: 20_000 }, () => row({ description: 'SAME' }));
+it('finds as many matches whatever the order of the file', () => {
+  const texts = ['TINY KETTLE', 'KETTLE CAFE', 'MOSSY PINE', 'PINE CAFE'];
+  let state = 1;
+  const pick = (count: number) => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    return Math.floor((state / 2 ** 32) * count);
+  };
+  const values = () => ({
+    date: `2026-03-${10 + pick(9)}`,
+    amount: [-500, -500, -600][pick(3)] as number,
+    description: texts[pick(4)] as string,
+  });
+  for (let run = 0; run < 500; run++) {
+    const known = Array.from({ length: 5 }, (_, i) => {
+      const { description, ...rest } = values();
+      return pick(2)
+        ? byHand(`x${i}`, { ...rest, payeeName: description })
+        : stored(`x${i}`, { ...rest, description, pending: pick(2) === 1, fingerprints: [] });
+    });
+    const rows = Array.from({ length: 6 }, () => row(values()));
+    const found = compare(rows, known);
+    const other = rows.map((_, i) => i).sort(() => pick(3) - 1);
+    const shuffled = compare(
+      other.map((i) => rows[i] as Incoming),
+      known.toReversed(),
+    );
+    // Equal rows may trade places.
+    const said = (list: string[], order: number[]) =>
+      list.map((text, i) => `${rows[order[i] as number]?.key} ${text}`).sort();
+    expect(said(shuffled, other)).toEqual(
+      said(
+        found,
+        rows.map((_, i) => i),
+      ),
+    );
+  }
+});
+
+it.each([
+  [30, 'SAME'],
+  [20_000, 'SAME'],
+])('matches %i equal rows, each with its own', (length, description) => {
+  const many = Array.from({ length }, () => row({ description }));
   const known = many.map((_, index) => byHand(String(index)));
   const start = performance.now();
-  compare(many, known);
+  const found = compare(many, known);
   expect(performance.now() - start).toBeLessThan(2000);
+  expect(new Set(found).size).toBe(length);
+  expect(found.every((text) => text.startsWith('match'))).toBe(true);
+});
+
+it('compares many rows of one amount and day with texts of their own quickly', () => {
+  const word = (index: number) =>
+    index
+      .toString(26)
+      .replaceAll(/./g, (digit) => 'abcdefghijklmnopqrstuvwxyz'[Number.parseInt(digit, 26)] ?? '');
+  const many = Array.from({ length: 20_000 }, (_, i) =>
+    row({ description: `shop ${word(i + 9e5)}` }),
+  );
+  const known = many.map((_, i) => byHand(String(i), { payeeName: `store ${word(i + 5e6)}` }));
+  const start = performance.now();
+  const found = compare(many, known);
+  expect(performance.now() - start).toBeLessThan(5000);
+  expect(new Set(found).size).toBe(20_000);
 });

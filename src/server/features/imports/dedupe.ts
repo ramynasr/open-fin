@@ -91,15 +91,26 @@ const wordsOf = (...texts: (string | null)[]) =>
       .filter((word) => word.length > 2),
   );
 
+/** Whether both texts say something, and not the same. */
+function saysOther(row: Incoming, { payeeName, text }: Stored) {
+  const [own, other] = [row.text, text ?? payeeName].map((value) => foldText(value ?? '').trim());
+  if (!own || !other || own === other) return false;
+  return !sharesWords(wordsOf(row.text), wordsOf(payeeName, text));
+}
+
 /** Whether most words of the shorter text are in the other one. */
 function sharesWords(a: Set<string>, b: Set<string>) {
   const smaller = Math.min(a.size, b.size);
   return smaller > 0 && [...a].filter((word) => b.has(word)).length / smaller >= 0.6;
 }
 
+/** Compares texts by their code units, the same everywhere. */
+const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 /**
  * Says of each row what it is, in the order given. Every existing transaction is claimed by one row
- * at most. The steps, each for the rows the ones before left over:
+ * at most. Which one does not depend on the order: rows take turns by day, amount, text and id, so
+ * only equal rows can trade places. The steps, each for the rows the ones before left over:
  *
  * 1. the bank's id;
  * 2. the content, counting repeats;
@@ -111,6 +122,18 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
   const verdicts = new Map<Incoming, Verdict>();
   const claimed = new Set<Stored>();
   const distrusted = new Set<Incoming>();
+  /** A removed row can be known by its id and by its content, and still is one row. */
+  const used = new Set<Tombstone>();
+  const sorted = rows.toSorted(
+    (a, b) =>
+      order(a.date, b.date) ||
+      a.amount - b.amount ||
+      order(a.text ?? '', b.text ?? '') ||
+      order(a.externalId ?? '', b.externalId ?? '') ||
+      Number(a.pending) - Number(b.pending) ||
+      a.line - b.line,
+  );
+  const stored = known.stored.toSorted((a, b) => order(a.date, b.date) || order(a.id, b.id));
 
   const settle = (row: Incoming, existing: Stored) => {
     claimed.add(existing);
@@ -130,30 +153,36 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
     verdicts.set(row, { proposal, existing, notes });
   };
   const isKnown = (row: Incoming, existing: Stored) =>
-    existing.externalIds.includes(`${row.accountId}|${row.externalId}`) ||
+    (!known.idsUnstable &&
+      row.externalId !== null &&
+      existing.externalIds.includes(`${row.accountId}|${row.externalId}`)) ||
     existing.fingerprints.some((fingerprint) => keyOf(fingerprint) === row.key) ||
     (row.pending && existing.pending);
   const bury = (row: Incoming, tombstone: Tombstone) => {
+    used.add(tombstone);
     const notes: RowNote[] = distrusted.has(row) ? ['id_repeated'] : [];
     verdicts.set(row, { proposal: 'deleted', existing: null, notes, tombstone });
   };
-  const open = () => rows.filter((row) => !verdicts.has(row));
+  const open = () => sorted.filter((row) => !verdicts.has(row));
 
   if (!known.idsUnstable) {
-    const byId = new Map(known.stored.flatMap((item) => item.externalIds.map((id) => [id, item])));
+    const byId = new Map(stored.flatMap((item) => item.externalIds.map((id) => [id, item])));
     const buried = new Map(
-      known.tombstones.map((item) => [`${item.accountId}|${item.externalId}`, item]),
+      known.tombstones.flatMap((item) =>
+        item.externalId ? [[`${item.accountId}|${item.externalId}`, item]] : [],
+      ),
     );
-    const withId = rows.filter((row) => row.externalId !== null);
+    const withId = sorted.filter((row) => row.externalId !== null);
     const groups = Map.groupBy(withId, (row) => `${row.accountId}|${row.externalId}`);
     for (const [id, same] of groups) {
       const [row] = same;
       const existing = byId.get(id);
-      const isOther = (row: Incoming) =>
-        existing?.amount !== row.amount && daysBetween(existing?.date ?? '', row.date) > matchDays;
+      const isOther = (row: Incoming, item: Stored) =>
+        item.amount !== row.amount &&
+        (daysBetween(item.date, row.date) > matchDays || saysOther(row, item));
       const tombstone = buried.get(id);
       if (!row) continue;
-      if (same.length > 1 || (existing && isOther(row)))
+      if (same.length > 1 || (existing && isOther(row, existing)))
         for (const each of same) distrusted.add(each);
       else if (existing && !claimed.has(existing)) settle(row, existing);
       else if (tombstone) bury(row, tombstone);
@@ -161,7 +190,7 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
   }
 
   const prints = [
-    ...known.stored.flatMap((item) =>
+    ...stored.flatMap((item) =>
       item.fingerprints.map((print) => ({ print, item, tombstone: null })),
     ),
     ...known.tombstones.flatMap((tombstone) =>
@@ -172,14 +201,17 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
   for (const row of open()) {
     const same = byKey.get(row.key) ?? [];
     // Two prints of one transaction count once.
-    while (same[0]?.item && claimed.has(same[0].item)) same.shift();
+    const isGone = ({ item, tombstone }: (typeof same)[number]) =>
+      item ? claimed.has(item) : tombstone && used.has(tombstone);
+    while (same[0] && isGone(same[0])) same.shift();
     const first = same.shift();
     if (first?.item) settle(row, first.item);
     else if (first?.tombstone) bury(row, first.tombstone);
   }
 
-  matchNearby(open(), { ...known, periods: coverage(rows, known) }, claimed, settle);
-  matchChanged(open(), known, claimed, settle);
+  const rest = { ...known, stored, periods: coverage(rows, known) };
+  matchNearby(open(), rest, claimed, settle);
+  matchChanged(open(), rest, claimed, settle);
   return rows.map(
     (row) =>
       verdicts.get(row) ?? {
@@ -203,42 +235,70 @@ function coverage(rows: Incoming[], known: Known): Known['periods'] {
 
 type Settle = (row: Incoming, existing: Stored) => void;
 
+/** Transactions of one amount and day that are alike in all that a match depends on. */
+interface Alike {
+  words: Set<string>;
+  /** The next one to claim is the last. */
+  items: Stored[];
+}
+/** So many different texts are compared for one amount and day. No bank comes near it. */
+const maxTexts = 40;
+
+/** The same payee first, and then the nearest day. */
 function matchNearby(rows: Incoming[], known: Known, claimed: Set<Stored>, settle: Settle) {
   const free = known.stored.filter((item) => !item.deleted && !claimed.has(item));
-  const byDay = Map.groupBy(free, (item) => `${item.accountId}|${item.amount}|${item.date}`);
+  const byDay = new Map(
+    [...Map.groupBy(free, (item) => `${item.accountId}|${item.amount}|${item.date}`)].map(
+      ([day, items]) => {
+        const kind = (item: Stored) =>
+          JSON.stringify([
+            ...[item.byHand, item.pending, item.externalIds.length > 0],
+            ...[...wordsOf(item.payeeName, item.text)].sort(),
+          ]);
+        const groups = [...Map.groupBy(items, kind)].sort(([a], [b]) => order(a, b));
+        return [
+          day,
+          groups.map(([, items]): Alike => {
+            const [{ payeeName, text } = { payeeName: null, text: null }] = items;
+            return { words: wordsOf(payeeName, text), items: items.reverse() };
+          }),
+        ];
+      },
+    ),
+  );
 
-  const canBe = (row: Incoming, item: Stored, days: number, alike: () => boolean) => {
+  const canBe = (row: Incoming, item: Stored, days: number, alike: boolean) => {
     if (item.byHand) return true;
-    if (item.pending) return !row.pending || alike();
+    if (item.pending) return !row.pending || alike;
     const { from, to } = known.periods.get(row.accountId) ?? { from: '', to: '' };
     const hasOtherId = row.externalId !== null && !known.idsUnstable && item.externalIds.length > 0;
     return days <= otherSourceDays && !hasOtherId && item.date >= from && item.date <= to;
   };
 
-  const pairs: { row: Incoming; item: Stored; days: number; alike: boolean }[] = [];
-  for (const row of rows) {
-    const rowWords = wordsOf(row.text);
-    let count = 0;
-    // The nearest days first. A few are enough: each transaction is claimed once.
-    for (let days = 0; days <= matchDays && count < 20; days++) {
-      const dates = days ? [addDays(row.date, -days), addDays(row.date, days)] : [row.date];
-      for (const date of dates) {
-        const items = byDay.get(`${row.accountId}|${row.amount}|${date}`) ?? [];
-        for (const item of items.slice(0, 20)) {
-          const alike = sharesWords(rowWords, wordsOf(item.payeeName, item.text));
-          if (!canBe(row, item, days, () => alike)) continue;
-          pairs.push({ row, item, days, alike });
-          count++;
+  const amounts = new Set(free.map((item) => `${item.accountId}|${item.amount}`));
+  let open = rows
+    .filter((row) => amounts.has(`${row.accountId}|${row.amount}`))
+    .map((row) => ({ row, words: wordsOf(row.text) }));
+  for (const wantsAlike of [true, false]) {
+    for (let days = 0; days <= matchDays; days++) {
+      open = open.filter(({ row, words }) => {
+        const dates = days ? [addDays(row.date, -days), addDays(row.date, days)] : [row.date];
+        for (const date of dates) {
+          const groups = byDay.get(`${row.accountId}|${row.amount}|${date}`) ?? [];
+          const at = groups.slice(0, maxTexts).findIndex((group) => {
+            const item = group.items.at(-1);
+            const alike = sharesWords(words, group.words);
+            return item && (alike || !wantsAlike) && canBe(row, item, days, alike);
+          });
+          const item = groups[at]?.items.pop();
+          if (!item) continue;
+          if (groups[at]?.items.length === 0) groups.splice(at, 1);
+          settle(row, item);
+          return false;
         }
-      }
+        return true;
+      });
     }
-  }
-  pairs.sort((a, b) => Number(b.alike) - Number(a.alike) || a.days - b.days);
-  const done = new Set<Incoming>();
-  for (const { row, item } of pairs) {
-    if (done.has(row) || claimed.has(item)) continue;
-    done.add(row);
-    settle(row, item);
   }
 }
 
