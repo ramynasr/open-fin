@@ -225,7 +225,9 @@ function findRoles(columns: Column[], body: string[][], today: string): Roles {
 
   const date = take(postedNames, isDate) ?? take(dayNames, isDate);
   const anyDate = date ?? take(/(?:)/, isDate);
-  const balance = take(balanceNames, isAmount);
+  // What is available can have credit or money on hold in it.
+  const isOwn = (column: Column) => isAmount(column) && !/available|disponible/.test(column.header);
+  const balance = take(balanceNames, isOwn) ?? take(balanceNames, isAmount);
   const named = findAmount(take, isAmount, body);
   const guess = named
     ? { amount: named, balance }

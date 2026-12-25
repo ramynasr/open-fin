@@ -525,5 +525,13 @@ function removeUnused(db: Db, created: BatchChanges['created'], createdAt: strin
   );
   // The deepest level was added last.
   remove('category', categories, created.categories.toReversed());
-  remove('tag', tags, created.tags);
+  // The database would take a tag away from deleted transactions, which can still come back.
+  const isTagged = inIds(transactionTags.tagId, created.tags);
+  const tagged = db.select().from(transactionTags).where(isTagged).all();
+  const inUse = new Set(tagged.map(({ tagId }) => tagId));
+  remove(
+    'tag',
+    tags,
+    created.tags.filter((id) => !inUse.has(id)),
+  );
 }

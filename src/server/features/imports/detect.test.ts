@@ -202,7 +202,7 @@ describe('a row that the balance did not check', () => {
       ...['2026-01-02,B,Levy,-20.00,70.00', '2026-01-03,CAFE,Gift,5.00,75.00'],
       '2026-01-04,DELI,Gift,6.00,',
     );
-    expect(read(kinds, 'cash').asked).toEqual(['sign unproven: 2 of 2']);
+    expect(read(kinds, 'cash').asked).toEqual(['sign unproven: 2, 5 of 2']);
   });
 
   it('does not move the balance while it is pending', () => {

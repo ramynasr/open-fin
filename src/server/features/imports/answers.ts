@@ -65,10 +65,12 @@ function readingOf({ about, account }: Asked, { mapping, columns, signs }: Readi
     dateOrder: () => [date, dateOrder],
     amount: () => [amount],
     decimal: () => [amountColumns(amount), decimal],
-    // Whoever insists against a balance does not do so for a file without one.
+    // Whoever insists against a balance does not do so for a file without one, and whoever looked at
+    // posted rows has not seen a pending one.
     sign: () => {
-      const { isOpposed } = signs.find((sign) => isSame(sign.account, account)) ?? {};
-      return [amount, negate, date, dateOrder, isOpposed ?? false];
+      const sign = signs.find((sign) => isSame(sign.account, account));
+      const [isOpposed, hasPendingIn] = [!!sign?.isOpposed, !!sign?.hasPendingIn];
+      return [amount, negate, date, dateOrder, isOpposed, hasPendingIn];
     },
     words: () => {
       if (amount?.kind !== 'typed') return [];
@@ -146,7 +148,7 @@ const isLate = (question: Asked) => question.about in comesAfter;
  *
  * Whoever insists against proof does so for that file only: against a balance that goes the other
  * way, or another order of dates or decimal mark that the file proves. Neither does anybody agree to
- * leave out rows of files to come.
+ * leave out rows of files to come. What was said about pending rows is only kept for posted ones.
  */
 export function answersToKeep(
   answers: Answer[],
@@ -163,6 +165,14 @@ export function answersToKeep(
       return !isOpposed && now !== null && isAlike({ about, reason, account, ...answer }, now);
     });
   };
+  const signs = reading.signs.map((sign) => ({ ...sign, hasPendingIn: false }));
+  const lasting = (answer: Answer): Answer => {
+    const own = signs.find(({ account }) => {
+      const now = answerTo({ ...answer, account }, reading);
+      return answer.about === 'sign' && now !== null && isAlike(answer, now);
+    });
+    return (own && answerTo({ ...answer, account: own.account }, { ...reading, signs })) ?? answer;
+  };
   const known: Asked[] = [
     ...proven.map((about) => ({ about, reason: 'unproven' as const })),
     ...reading.signs
@@ -170,7 +180,7 @@ export function answersToKeep(
       .map(({ account }) => ({ about: 'sign' as const, reason: 'unproven' as const, account })),
   ];
   return joinAnswers(
-    answers.filter(isKept),
+    answers.filter(isKept).map(lasting),
     known.flatMap((question) => answerTo(question, reading) ?? []),
   );
 }

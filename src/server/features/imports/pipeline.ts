@@ -383,9 +383,9 @@ export function countRows(rows: ReviewedRow[]): ImportCounts {
   return counts;
 }
 
-/** A row that is only marked as deleted comes back as it was. */
+/** A row that is only marked as deleted comes back as it was, unless this is another one. */
 export const isRestored = (proposal: Proposal, verdict: Verdict | null) =>
-  proposal === 'deleted' && verdict?.existing != null;
+  proposal === 'deleted' && verdict?.existing != null && !verdict.isOther;
 
 /** What the whole preview says besides its rows. */
 export function summarise(db: Db, state: PreviewState, rows: ReviewedRow[]) {

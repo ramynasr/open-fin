@@ -59,6 +59,8 @@ export interface Verdict {
   notes: RowNote[];
   /** What says that the row was deleted, when the transaction itself is gone. */
   tombstone?: Tombstone;
+  /** The bank used the id of a deleted transaction again, for something else. */
+  isOther?: true;
 }
 
 /** What makes two rows the same when there is no id: account, day, amount and text. */
@@ -99,6 +101,9 @@ function saysOther(row: Incoming, { payeeName, text }: Stored) {
   if (!own || !other || own === other) return false;
   return !sharesWords(wordsOf(row.text), wordsOf(payeeName, text));
 }
+
+const isElsewhere = (row: Incoming, item: Stored) =>
+  daysBetween(item.date, row.date) > matchDays || saysOther(row, item);
 
 /** Whether most words of the shorter text are in the other one. */
 function sharesWords(a: Set<string>, b: Set<string>) {
@@ -156,7 +161,9 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
           : 'amount_changed';
       notes.unshift(reason);
     }
-    verdicts.set(row, { proposal, existing, notes });
+    const isOther =
+      existing.deleted && (existing.amount !== row.amount || isElsewhere(row, existing));
+    verdicts.set(row, { proposal, existing, notes, ...(isOther && { isOther }) });
   };
   const isKnown = (row: Incoming, existing: Stored) =>
     (!known.idsUnstable &&
@@ -183,8 +190,7 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
       const [row] = same;
       const existing = byId.get(id);
       const isOther = (row: Incoming, item: Stored) =>
-        item.amount !== row.amount &&
-        (daysBetween(item.date, row.date) > matchDays || saysOther(row, item));
+        item.amount !== row.amount && isElsewhere(row, item);
       if (!row) continue;
       // Several removed rows can have had the id. The one with the same content is this one.
       const gone = (buried.get(id) ?? []).map(({ item }) => item);

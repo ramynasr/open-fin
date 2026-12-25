@@ -47,6 +47,11 @@ export interface Sign {
   isProven: boolean;
   /** A balance goes the other way, for all of them or for single ones. */
   isOpposed: boolean;
+  /**
+   * Money in that no balance has yet: a pending row, or one after the last balance. Some banks write
+   * the purchases among those without a minus.
+   */
+  hasPendingIn: boolean;
 }
 
 export interface Examined {
@@ -483,10 +488,14 @@ function examineSigns(
     const about = { about: 'sign', account: { accountKey, currency } } as const;
     const failed = new Set(run?.failed);
     const hasFailed = own.some(({ place }) => failed.has(place));
+    const after = new Set(run?.after);
+    const isPendingIn = ({ place, way }: Moved) =>
+      way === 'in' && (!!rows[place]?.pending || after.has(place));
     signs.push({
       account: { accountKey, currency },
       isProven: proven.size > 0 && open.length === 0,
       isOpposed: isOpposed || hasFailed,
+      hasPendingIn: open.some(isPendingIn),
     });
     const against = hasFailed
       ? rest.filter(({ place }) => failed.has(place))
@@ -497,9 +506,9 @@ function examineSigns(
       const shown = linesOf(against);
       found.push({ ...about, reason: 'contradicted', lines: linesOf(rest), shown });
     } else if (rest.length > 0) {
-      // One of each way, if there are both.
-      const other = rest.find(({ way }) => way !== rest[0]?.way);
-      const shown = linesOf(rest.slice(0, 1).concat(other ?? []));
+      // One of each way, if there are both. No earlier answer covers one that is pending.
+      const other = rest.find(isPendingIn) ?? rest.find(({ way }) => way !== rest[0]?.way);
+      const shown = linesOf([...new Set([...rest.slice(0, 1), ...(other ? [other] : [])])]);
       found.push({ ...about, reason: 'unproven', lines: linesOf(rest), shown });
     }
     const reversals = open.filter((row) => reversed.has(row));
