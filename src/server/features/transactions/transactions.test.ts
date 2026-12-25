@@ -145,6 +145,7 @@ describe('the list', () => {
       transactionId: out.id,
       partId: null,
       accountId: everyday,
+      mirrorsAmount: true,
     });
   });
 
@@ -646,29 +647,6 @@ describe('changing', () => {
     await call('PATCH', `/${changed.parts[0]?.id}`, { notes: 'x' }, 404);
   });
 
-  it('refuses to move one side of a linked transfer away from the other', async () => {
-    const savings = addAccount(db, { name: 'Savings' }).id;
-    const [out, into] = [add({ amount: -500 }), add({ amount: 500, accountId: savings })];
-    linkUp(out.id, into.id);
-    for (const [id, changes] of [
-      [out.id, { amount: -600 }],
-      [into.id, { date: '2026-05-05' }],
-      [into.id, { accountId: everyday }],
-    ] as const) {
-      const answer = await call('PATCH', `/${id}`, changes, 422);
-      expect(answer).toMatchObject({ error: { code: 'linked_transfer' } });
-    }
-    await call('PATCH', `/${out.id}`, { amount: -500, notes: 'For the trip' });
-  });
-
-  it('treats a split as linked when one of its parts is', async () => {
-    const savings = addAccount(db, { name: 'Savings' }).id;
-    const split = await read(add({ parts: [{ amount: -400 }, { amount: -600 }] }).id);
-    const into = add({ amount: 400, accountId: savings });
-    linkUp(split.parts[0]?.id ?? '', into.id);
-    await call('PATCH', `/${split.id}`, { date: '2026-05-05' }, 422);
-  });
-
   it('does all of a change or none of it', async () => {
     const row = add();
     await call('PATCH', `/${row.id}`, { payeeName: 'Ghost', tagIds: [newId()] }, 422);
@@ -738,7 +716,6 @@ describe.each(['CAD', 'USD'] as const)(
         transfer: { transactionId: into, accountId: savings },
       });
       expect(await linkOf(into)).toBe(out);
-      await call('PATCH', `/${into}`, { amount: 700 }, 422);
     });
 
     it.each([
@@ -763,14 +740,20 @@ describe.each(['CAD', 'USD'] as const)(
       ['flag', () => ({ flag: 'red' })],
       ['exclusions', () => ({ excludeFromPlan: true, excludeFromReports: true })],
       ['date', () => ({ date: '2026-05-05' })],
-      ['account, for a third one', () => ({ accountId: addAccount(db, { name: 'Third' }).id })],
+      [
+        'account, for a third one in its currency',
+        (side: string) => {
+          const values = { name: 'Third', currency: side === into ? currency : 'CAD' } as const;
+          return { accountId: addAccount(db, values).id };
+        },
+      ],
     ])('is linked again after a change to the %s of the other side', async (_, changes) => {
       for (const [deleted, other] of [
         [out, into],
         [into, out],
       ] as const) {
         await drop(deleted);
-        await call('PATCH', `/${other}`, changes());
+        await call('PATCH', `/${other}`, changes(other));
         expect(await restore(deleted)).toMatchObject({ unlinked: false });
         expect(await linkOf(deleted)).toBe(other);
       }
@@ -784,6 +767,15 @@ describe.each(['CAD', 'USD'] as const)(
       expect(links()).toBe(0);
       await call('PATCH', `/${out}`, { amount: -600 });
       expect(await restore(out)).toMatchObject({ unlinked: false });
+    });
+
+    it('is not linked again when the other side is in another currency by now', async () => {
+      await drop(out);
+      const other = currency === 'CAD' ? 'USD' : 'CAD';
+      const third = addAccount(db, { name: 'Third', currency: other }).id;
+      await call('PATCH', `/${into}`, { accountId: third });
+      expect(await restore(out)).toMatchObject({ unlinked: true });
+      expect(links()).toBe(0);
     });
 
     it('is not linked again when both sides would be in one account', async () => {
@@ -830,7 +822,6 @@ describe.each(['CAD', 'USD'] as const)(
       const partId = split.parts[0]?.id as string;
       const other = add({ amount: 400, accountId: savings }).id;
       linkUp(partId, other);
-      await call('PATCH', `/${other}`, { amount: 450 }, 422);
       await drop(split.id);
       await drop(other);
       await restore(split.id);
