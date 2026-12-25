@@ -16,7 +16,11 @@ export const holders = [
 ];
 
 const named = z.array(
-  z.object({ use: z.enum(['savedFilters', 'savedReports']), name: z.string() }),
+  z.object({
+    use: z.enum(['savedFilters', 'savedReports']),
+    name: z.string(),
+    findsLess: z.literal(true).optional(),
+  }),
 ) satisfies z.ZodType<AdjustedFilter[]>;
 const filterAnswer = z.object({ adjusted: named.default([]), emptied: named.default([]) });
 
@@ -45,7 +49,11 @@ export function useRecordChange(feature: RecordFeature, onDone?: () => void) {
       onDone?.();
       const { adjusted = [], emptied = [] } = filterAnswer.safeParse(answer).data ?? {};
       tellFilters(
-        adjusted,
+        adjusted.filter(({ findsLess }) => findsLess),
+        'It finds less now, because something that it leaves out became one with something that it found.',
+      );
+      tellFilters(
+        adjusted.filter(({ findsLess }) => !findsLess),
         'What it asks for and what it leaves out became the same, so one of the two is gone from it.',
       );
       tellFilters(

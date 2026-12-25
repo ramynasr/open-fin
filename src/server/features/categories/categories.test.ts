@@ -436,6 +436,10 @@ describe('merging', () => {
     };
     const saved = () => db.select().from(savedFilters).get()?.filter;
     const told = { status: 200, body: { adjusted: [{ use: 'savedFilters', name: 'Mine' }] } };
+    const toldLess = {
+      status: 200,
+      body: { adjusted: [{ use: 'savedFilters', name: 'Mine', findsLess: true }] },
+    };
 
     it('tells the owner which filters and reports lost a part, once each', async () => {
       const [food, snacks] = [addCategory(db, 'Food').id, addCategory(db, 'Snacks').id];
@@ -499,12 +503,30 @@ describe('merging', () => {
       const [food, car] = [addCategory(db, 'Food').id, addCategory(db, 'Car').id];
       const [groceries, snacks] = [under(food, 'Groceries').id, under(food, 'Snacks').id];
       save({ categoryIds: [food], except: { categoryIds: [snacks] } });
-      expect((await merge(snacks, groceries)).status).toBe(204);
+      // What was directly in Groceries is left out now.
+      expect(await merge(snacks, groceries)).toEqual(toldLess);
       const rest = { categoryIds: [food], except: { categoryIds: [groceries] } };
       expect(saved()).toEqual(rest);
       save({ categoryIds: [groceries], except: { categoryIds: [food] } });
       expect((await merge(car, food)).status).toBe(204);
       expect(saved()).toEqual({ categoryIds: [groceries], except: { categoryIds: [food] } });
+    });
+
+    it('tells of what is left out from now on, though nothing in the filter goes', async () => {
+      const [food, snacks] = [addCategory(db, 'Food').id, addCategory(db, 'Snacks').id];
+      const [treats, sweets] = [addCategory(db, 'Treats').id, addCategory(db, 'Sweets').id];
+      // This can be meant, so it stays, but what was in Snacks is no longer found.
+      save({ categoryIds: [food, snacks], except: { ownCategoryIds: [food] } });
+      expect(await merge(snacks, food)).toEqual(toldLess);
+      expect(saved()).toEqual({ categoryIds: [food], except: { ownCategoryIds: [food] } });
+      save({ categoryIds: [treats], exclude: ['categories'] });
+      expect(await merge(sweets, treats)).toEqual(toldLess);
+      expect(await merge(treats, food)).toEqual(toldLess);
+      const [groceries, car] = [under(food, 'Groceries').id, addCategory(db, 'Car').id];
+      save({ categoryIds: [food], exclude: ['categories'] });
+      expect(await merge(car, groceries), 'which it does not name').toEqual(toldLess);
+      save({ categoryIds: [food] });
+      expect((await merge(addCategory(db, 'Snacks').id, food)).status, 'finds more').toBe(204);
     });
 
     it('goes on leaving out what was under a part that goes', async () => {
@@ -592,6 +614,7 @@ describe('merging', () => {
         for (const id of leftOut) if (!mixed.has(id)) expect(after.has(id), what).toBe(false);
         if (status === 200) adjusted += 1;
         else {
+          for (const id of before) expect(after.has(id), what).toBe(true);
           // Only lines of these two can be found now and not before.
           const touched = new Set(
             ledgerLines(db, { scope: 'all', categoryIds: [to] }).map(({ id }) => id),

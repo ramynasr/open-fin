@@ -1,4 +1,4 @@
-import { and, eq, isNull, or, type SQL, sql } from 'drizzle-orm';
+import { and, eq, isNull, type SQL, sql } from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../db/client.ts';
 import {
@@ -24,7 +24,7 @@ import type { AdjustedFilter, Usage } from '../../shared/records.ts';
 import { matchText, mostGroups, type RuleConditions, ruleConditions } from '../../shared/rules.ts';
 import { type CategoryTree, readCategoryTree } from './category-tree.ts';
 import { fail } from './errors.ts';
-import { findsNothing, ownCategories, withoutConflicts } from './filter-conflicts.ts';
+import { findsLess, findsNothing, ownCategories, withoutConflicts } from './filter-conflicts.ts';
 import { inIds } from './in-ids.ts';
 import { updateTransactions } from './transactions.ts';
 
@@ -327,7 +327,7 @@ export const holdsId = (column: SQLiteColumn, id: string) => sql`instr(${column}
 interface Replacing {
   released?: string[];
   places?: StoredIds[];
-  /** Gets the saved filters and reports that lost a part which contradicted another. */
+  /** Gets the saved filters and reports that lost a part, or find less without that. */
   adjusted?: AdjustedFilter[];
   /** The categories as they were, when some have moved already. */
   before?: CategoryTree;
@@ -353,18 +353,14 @@ function replaceStoredId(
         name: sql<string>`${name ?? null}`,
       })
       .from(table)
-      // One that is cut short holds no id that anything could still read. What came under `to` can
-      // contradict a filter that names only that.
-      .where(
-        and(
-          or(holdsId(column, from), isFilter && to && before ? holdsId(column, to) : undefined),
-          sql`json_valid(${column})`,
-        ),
-      )
+      // One that is cut short holds no id that anything could still read. A merge can matter to a
+      // saved filter that names neither of the two, but what is above or below them.
+      .where(and(merge && name ? undefined : holdsId(column, from), sql`json_valid(${column})`))
       .all();
     for (const row of rows) {
       let isAdjusted = false;
-      const next = replaceId(JSON.parse(row.value), {
+      const stored: unknown = JSON.parse(row.value);
+      const next = replaceId(stored, {
         ...{ from, to, inList, isFilter },
         ...(merge && {
           settle: (next, stored) => withoutConflicts(next, stored, merge),
@@ -373,12 +369,18 @@ function replaceStoredId(
           },
         }),
       });
-      if (isAdjusted && (countedAs === 'savedFilters' || countedAs === 'savedReports')) {
-        const isKnown = adjusted.some((item) => item.use === countedAs && item.name === row.name);
-        if (!isKnown) adjusted.push({ use: countedAs, name: row.name });
+      if (merge && (countedAs === 'savedFilters' || countedAs === 'savedReports')) {
+        const known = adjusted.find((item) => item.use === countedAs && item.name === row.name);
+        if (isAdjusted && known) delete known.findsLess;
+        else if (isAdjusted) adjusted.push({ use: countedAs, name: row.name });
+        else if (!known && findsLess(next, stored, merge)) {
+          adjusted.push({ use: countedAs, name: row.name, findsLess: true });
+        }
       }
+      const text = JSON.stringify(next);
+      if (text === row.value) continue;
       db.update(table)
-        .set({ [column.name]: sql`${JSON.stringify(next)}` })
+        .set({ [column.name]: sql`${text}` })
         .where(sql`rowid = ${row.rowid}`)
         .run();
     }
