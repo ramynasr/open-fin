@@ -21,11 +21,11 @@ or a filter with exceptions. The id of a split gives all its parts, and the id o
 |---|---|
 | `Date` | `YYYY-MM-DD` |
 | `Payee` | Empty without one |
-| `Category` | With the ones above it: `Food and drink > Groceries` |
+| `Category` | With the ones above it: `Food and drink > Groceries`. See "Several names" |
 | `Amount` | In the unit of the currency, as `-1234.50`: a dot, two decimals, no separators. Negative is money out |
 | `Currency` | `CAD` or `USD`. Never add amounts of different currencies |
 | `Account` | Its name |
-| `Tags` | Joined with `; `, also those of the whole split. A name that holds a `;` cannot be told from two |
+| `Tags` | Joined with `; `, also those of the whole split. See "Several names" |
 | `Notes` | Of the line itself |
 | `Split notes` | Of the whole split |
 | `Status` | `pending` or `cleared` |
@@ -36,6 +36,12 @@ or a filter with exceptions. The id of a split gives all its parts, and the id o
 | `ID` | Of the line. It never changes, and no other line gets it |
 | `Split ID` | Of the split a part belongs to, empty for any other line |
 | `Account ID` | |
+
+## Several names in one cell
+
+A name that holds the mark between names (`;` for tags, `>` for categories) or a quotation mark is in
+quotation marks, with those inside it doubled: `"Food; drink"; Trip` is two tags. So split `Tags` at `;` and
+`Category` at `>` only outside quotation marks, and take the spaces off around each name.
 
 ## Format
 

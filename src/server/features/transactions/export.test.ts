@@ -77,6 +77,17 @@ it('writes every column, with names as text that no spreadsheet runs', async () 
   ]);
 });
 
+it('keeps a name that holds the mark between two names apart from two', async () => {
+  const accountId = addAccount(db).id;
+  const parent = addCategory(db, 'A > B');
+  const categoryId = addCategory(db, '5" pots', { parentId: parent.id }).id;
+  const tagIds = ['Trip', 'Food; drink', 'The "best"'].map((name) => addTag(db, name).id);
+  addTransaction(db, { accountId, amount: -100, categoryId, tagIds });
+  const [row] = read(Buffer.from(await (await download()).arrayBuffer()).toString());
+  expect(row?.Tags).toBe('"Food; drink"; "The ""best"""; Trip');
+  expect(row?.Category).toBe('"A > B" > "5"" pots"');
+});
+
 it('gives each part of a split its own row, and leaves out parts that do not match', async () => {
   const accountId = addAccount(db).id;
   const [tea, soap] = [addCategory(db, 'Tea').id, addCategory(db, 'Soap').id];

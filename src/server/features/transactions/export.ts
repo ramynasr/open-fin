@@ -15,6 +15,17 @@ interface Names {
   whole: Map<string, { notes: string | null; checkNumber: string | null }>;
 }
 
+/**
+ * Several names in one cell. One that holds the separator, or a quotation mark, is in quotation
+ * marks with those inside it doubled, as CSV itself does it. So it never reads as two.
+ */
+const joinNames = (names: (string | undefined)[], separator: ';' | '>'): string | null =>
+  names
+    .map((name = '') =>
+      name.includes(separator) || name.includes('"') ? `"${name.replaceAll('"', '""')}"` : name,
+    )
+    .join(separator === ';' ? '; ' : ' > ') || null;
+
 const yesOrNo = (value: boolean) => (value ? 'yes' : 'no');
 
 /** The columns of the file, which docs/transaction-export.md describes. Add new ones at the end. */
@@ -23,19 +34,16 @@ export const exportColumns: [name: string, cell: (line: LedgerLine, names: Names
   ['Payee', (line) => line.payeeName],
   [
     'Category',
-    (line, { category }) => line.categoryPath.map((id) => category.get(id)).join(' > ') || null,
+    (line, { category }) =>
+      joinNames(
+        line.categoryPath.map((id) => category.get(id)),
+        '>',
+      ),
   ],
   ['Amount', (line) => ({ amount: line.amount })],
   ['Currency', (line) => line.currency],
   ['Account', (line, { account }) => account.get(line.accountId) ?? null],
-  [
-    'Tags',
-    (line, { tag }) =>
-      line.tagIds
-        .map((id) => tag.get(id) ?? '')
-        .sort()
-        .join('; ') || null,
-  ],
+  ['Tags', (line, { tag }) => joinNames(line.tagIds.map((id) => tag.get(id) ?? '').sort(), ';')],
   ['Notes', (line) => line.notes],
   ['Split notes', (line, { whole }) => (line.parentId && whole.get(line.parentId)?.notes) || null],
   ['Status', (line) => line.status],
