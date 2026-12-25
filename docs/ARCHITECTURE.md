@@ -495,9 +495,13 @@ form, and no message says "always".
 - A rule there is only gets another category, and only when it is on, looks for a text alone, does not
   stop the others and does nothing else than give a category, or a name to the payee, which the message
   then says. Otherwise there is a new rule above all others. "Always" never turns a rule on or moves one.
-- The new rule also wins over an older one for some amounts or accounts. The message says that it goes to
-  the top, and names those rules (`over`), also one that gave no category but stopped the others. Where a
-  rule looks for a pattern in the payee that fits no name known by now, the message says "may".
+- The new rule also wins over older ones. The message says that it goes to the top, and names those
+  rules (`over`). `findOverruled` tries the amounts and accounts where the limits of a rule begin and end,
+  so it only names one that decides on some of these now: it gives another category, or keeps the rules
+  below from giving any. The rule that gave the transaction its category is not named, as changing that is
+  the point. After an entry by hand, one that is only for imports is named too.
+- Where a rule looks for a pattern in the payee that fits no name known by now, the message says "may". It
+  is only named when the pattern has to do with the bank text: it fits some of the words, or shares one.
 - A rule with a pattern is never changed, because a large import may leave it out. One that looks for a
   pattern in the payee is taken to fit, because the import can give a name that no one knows yet.
 - With a bank text the rule looks for that. One for the payee is only made where there is no text.
@@ -1001,6 +1005,9 @@ account goes from them with `forgetAccount`. A merge can make a filter ask for w
 takes one of the two out, also where a category above or below is the cause. It is what the filter leaves
 out, unless the filter asks for all around that as well: then it would find more than it should. The answer
 to the merge names these filters and reports in `adjusted`, and the app tells the owner to look at them.
+What was under a part that goes stays left out by its own name: "Food but not Chips". Only lines that are now
+directly in the target can come back. Moving a category changes no filter, because the owner can move it
+back; the answer names in `emptied` those that find nothing any more, and the app says so.
 The page of one account does not offer them, because they are for all
 accounts. `NameDialog` in `src/web/components/` asks for the name of a filter or a report.
 
