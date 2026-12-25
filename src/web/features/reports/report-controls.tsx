@@ -136,7 +136,7 @@ export function ReportControls({ state, onChange }: ReportControlsProps) {
 }
 
 /** The controls name themselves for screen readers. */
-function Setting({ label, children }: { label: string; children: ReactNode }) {
+export function Setting({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="max-w-full space-y-1">
       <div aria-hidden className="text-xs text-muted-foreground">

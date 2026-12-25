@@ -2,6 +2,8 @@ import { type DateRangeSpec, periodOf, resolveRange, today } from '@/shared/date
 import { type Filter, filterFromParams, filterSearch } from '@/shared/filters';
 import { currencies } from '@/shared/money';
 import {
+  type CurrencyReport,
+  type Drill,
   drillQuery,
   type Report,
   type ReportConfig,
@@ -106,4 +108,21 @@ export function findGroup(groups: readonly ReportGroup[], key: string): ReportGr
     if (found) return found;
   }
   return undefined;
+}
+
+/** What the open figure is of. Until the report is there, only the type is known. */
+export function drillTitle(
+  { currency, group, part }: Drill,
+  report: Report | undefined,
+  type: string,
+) {
+  const what = part ? partLabels[part] : type;
+  if (!group) return what;
+  if (group.except) return `${what}: everything else`;
+  const section: CurrencyReport | undefined = report?.currencies.find(
+    (other) => other.currency === currency,
+  );
+  const names = group.keys.map((key) => findGroup(section?.groups ?? [], key)?.name);
+  const known = names.filter((name) => name !== undefined);
+  return known.length > 0 ? `${what}: ${known.join(', ')}` : what;
 }
