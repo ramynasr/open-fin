@@ -1,4 +1,3 @@
-import type { LinkProps } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import type { ExpectedEvent } from '@/shared/calendar';
 import type { ProjectedEvent } from '@/shared/projection';
@@ -10,8 +9,13 @@ type Due = Extract<ExpectedEvent, { source: 'occurrence' }>;
 /** The name of an account by its id. */
 export type NameOf = (accountId: string) => string;
 
-/** Where a recurring item leads to. Null until there is a page for a series. */
-export const seriesLink = (_seriesId: string): LinkProps | null => null;
+/** Where a recurring item leads to. */
+export const seriesLink = (seriesId: string) =>
+  ({
+    ...{ to: '/recurring/$seriesId', params: { seriesId } },
+    className:
+      'rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring',
+  }) as const;
 
 export function eventName(event: ExpectedEvent): string {
   switch (event.source) {

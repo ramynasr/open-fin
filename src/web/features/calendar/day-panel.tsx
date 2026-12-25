@@ -95,12 +95,15 @@ function DayEvent({
   currency: CurrencyProjection<ExpectedEvent>['currency'];
   children: React.ReactNode;
 }) {
-  const link = event.source === 'occurrence' ? seriesLink(event.seriesId) : null;
   return (
     <li className="space-y-2 py-3">
       <div className="flex items-baseline justify-between gap-4">
         <span className="min-w-0 font-medium break-words">
-          {link ? <Link {...link}>{eventName(event)}</Link> : eventName(event)}
+          {event.source === 'occurrence' ? (
+            <Link {...seriesLink(event.seriesId)}>{eventName(event)}</Link>
+          ) : (
+            eventName(event)
+          )}
         </span>
         <Money amount={event.amount} currency={currency} tone="direction" sign="always" />
       </div>

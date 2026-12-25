@@ -183,7 +183,12 @@ it('opens a day from the chart, with each of its events', async () => {
     expect.stringMatching(/^Rent.*Bill · Everyday/),
     expect.stringMatching(/^Refund club.*Income · Everyday.*Estimate/),
   ]);
-  expect(within(panel).queryByRole('link')).toBeNull();
+  // Each leads to its series, and none to transactions.
+  const links = within(panel).getAllByRole('link');
+  expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+    ['Rent', expect.stringMatching(/^\/recurring\/[^/]+$/)],
+    ['Refund club', expect.stringMatching(/^\/recurring\/[^/]+$/)],
+  ]);
   fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });

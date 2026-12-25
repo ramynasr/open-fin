@@ -88,12 +88,11 @@ function Entry({ entry, nameOf, onOpen }: EntryProps) {
   const status = statusOf(entry);
   const { label, icon: Icon } = statuses[status];
   const seriesId = entry.source === 'occurrence' ? entry.seriesId : entry.paid?.seriesId;
-  const link = seriesId ? seriesLink(seriesId) : null;
   return (
     <li className="space-y-2 py-3">
       <div className="flex items-baseline justify-between gap-4">
         <span className="min-w-0 font-medium break-words">
-          {link ? <Link {...link}>{entryName(entry)}</Link> : entryName(entry)}
+          {seriesId ? <Link {...seriesLink(seriesId)}>{entryName(entry)}</Link> : entryName(entry)}
         </span>
         <Money
           amount={entry.amount}

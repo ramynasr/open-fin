@@ -315,6 +315,9 @@ it('says of each thing on a day what it is, and leads to its transaction', async
   const [rent, , unnamed] = within(open).getAllByRole('listitem');
   expect(rent?.textContent).toMatch(/^Rent.*\$1,200\.00Paid, was due Apr 30, 2026 · Everyday Paid/);
   expect(unnamed?.textContent).toMatch(/^No payee/);
+  const series = within(rent as HTMLElement).getByRole('link', { name: 'Rent' });
+  expect(series.getAttribute('href')).toBe(`/recurring/${testId(1)}`);
+  expect(within(unnamed as HTMLElement).queryByRole('link')).toBeNull();
   const link = within(open).getByRole('link', { name: /Open in Transactions/ });
   const params = new URL((link as HTMLAnchorElement).href).searchParams;
   expect(Object.fromEntries(params)).toEqual({ date: '2026-05-01..2026-05-01' });
@@ -337,7 +340,8 @@ it('marks what is overdue, dismissed or an estimate, and explains what is not co
   serve('/calendar?view=month&day=2026-05-10');
   const overdue = await panel('May 10, 2026');
   expect(overdue.textContent).toMatch(/Phone.*Bill · Everyday Overdue.*Estimate/);
-  expect(within(overdue).queryByRole('link')).toBeNull();
+  expect(within(overdue).getAllByRole('link'), 'none to transactions').toHaveLength(1);
+  within(overdue).getByRole('link', { name: 'Phone' });
   expect(overdue.textContent).not.toMatch(/not in the totals/);
   cleanup();
   serve('/calendar?view=month&day=2026-05-20');
