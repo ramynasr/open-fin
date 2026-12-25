@@ -1,7 +1,7 @@
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
 import { ListFilter } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
-import { type Filter, filterSchema, filterToParams, none, tidyFilter } from '@/shared/filters';
+import { changeFilter, type Filter, filterSchema, filterToParams, none } from '@/shared/filters';
 import { categoryKinds } from '@/shared/lists';
 import { Button } from '@/web/components/ui/button';
 import { Checkbox } from '@/web/components/ui/checkbox';
@@ -46,7 +46,7 @@ export interface FilterBarProps {
   value: Filter;
   /**
    * Gets a whole filter without empty parts, or how to change the one there is by then. The
-   * second argument has the new values of `extra` by key, to be stored in the same step.
+   * second argument has the changed values of `extra` by key, to be stored in the same step.
    */
   onChange: (change: FilterChange, own: OwnParams) => void;
   /** What can be filtered by here. Other parts of the filter still show, and can be taken off. */
@@ -96,13 +96,15 @@ export function FilterBar({ value, onChange, types = filterTypes, extra = [] }: 
 
   // The control that was pressed goes away with the last chip, and the focus with it.
   const hasChips = chips.length > 0;
+  const chipKeys = chips.map(({ key }) => key).join();
   const wasPressed = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a press counts for one change of chips
   useEffect(() => {
     if (!hasChips && wasPressed.current && document.activeElement === document.body) {
       button.current?.focus();
     }
     wasPressed.current = false;
-  }, [hasChips]);
+  }, [hasChips, chipKeys]);
 
   function changeOpen(next: boolean) {
     if (next) {
@@ -117,7 +119,9 @@ export function FilterBar({ value, onChange, types = filterTypes, extra = [] }: 
     const { error } = filterSchema.safeParse(draft);
     if (error) return setErrors(error.issues.map(({ message }) => message));
     setOpen(false);
-    onChange(tidyFilter(draft), ownDraft);
+    // Only what was edited: the page may not show an earlier change yet, which has to stay.
+    const own = Object.entries(ownDraft).filter(([key, text]) => text !== ownValues[key]);
+    onChange((previous) => changeFilter(previous, value, draft), Object.fromEntries(own));
   }
 
   const trigger = {
@@ -132,7 +136,7 @@ export function FilterBar({ value, onChange, types = filterTypes, extra = [] }: 
     <FilterFields types={types} draft={draft} onChange={setDraft}>
       {extra.map(({ key, label, control }) => (
         <FilterField key={key} label={label}>
-          {control(ownDraft[key], (next) => setOwnDraft({ ...ownDraft, [key]: next }))}
+          {control(ownDraft[key], (next) => setOwnDraft((old) => ({ ...old, [key]: next })))}
         </FilterField>
       ))}
     </FilterFields>

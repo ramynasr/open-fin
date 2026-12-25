@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
+  changeFilter,
   type Filter,
   filterFromParams,
   filterQuery,
@@ -104,6 +105,32 @@ describe('filterSchema', () => {
     // A misspelt filter that was ignored would match every record.
     expect(filterSchema.safeParse({ accountId: [a] }).success).toBe(false);
     expect(filterSchema.safeParse({ minAmount: 2, maxAmount: 1 }).success).toBe(false);
+  });
+});
+
+describe('changeFilter', () => {
+  it('changes what differs between two filters, and leaves the rest', () => {
+    const before: Filter = {
+      text: 'tea',
+      categoryIds: [a],
+      exclude: ['categories'],
+      status: 'pending',
+    };
+    const after: Filter = { text: 'tea', categoryIds: [a], minAmount: 500 };
+    const filter: Filter = {
+      ...before,
+      text: 'coffee',
+      payeeIds: [b],
+      exclude: ['categories', 'payees'],
+    };
+    expect(changeFilter(filter, before, after)).toEqual({
+      text: 'coffee',
+      categoryIds: [a],
+      payeeIds: [b],
+      exclude: ['payees'],
+      minAmount: 500,
+    });
+    expect(changeFilter(filter, before, before)).toEqual(filter);
   });
 });
 

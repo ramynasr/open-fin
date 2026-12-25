@@ -174,8 +174,10 @@ type ParamNames = [
 /** The search params a filter uses. A page must not use these names for anything else. */
 export const filterParamNames: ParamNames = Object.keys(params);
 
+type FilterParams = { [Name in keyof typeof params]?: string };
+
 /** The filter as search params, without the empty parts. The same filter gives the same text. */
-export function filterToParams(filter: Filter): Record<string, string> {
+export function filterToParams(filter: Filter): FilterParams {
   const entries = Object.entries(params).map(([name, { write }]) => [name, write(filter)]);
   return Object.fromEntries(entries.filter(([, text]) => text !== undefined));
 }
@@ -204,9 +206,24 @@ export const filterFromParams = (values: Record<string, unknown>): Filter =>
 /** The same filter without empty parts, for example a list of accounts with nothing in it. */
 export const tidyFilter = (filter: Filter): Filter => filterFromParams(filterToParams(filter));
 
-/** For a route's `validateSearch`: the filter's own search params, without unreadable ones. */
-export const filterSearch = (values: Record<string, unknown>): Record<string, string> =>
-  filterToParams(filterFromParams(values));
+/** The filter with those parts changed that differ between two others, such as before and after. */
+export function changeFilter(filter: Filter, before: Filter, after: Filter): Filter {
+  const [old, changed] = [filterToParams(before), filterToParams(after)];
+  const result = filterToParams(filter);
+  for (const name of Object.keys(params) as (keyof typeof params)[]) {
+    if (old[name] !== changed[name]) result[name] = changed[name];
+  }
+  return filterFromParams(result);
+}
+
+/**
+ * For a route's `validateSearch`: the filter's own search params. Unreadable ones are `undefined`,
+ * because the router would keep the text of one that is missing here.
+ */
+export const filterSearch = (values: Record<string, unknown>): FilterParams => ({
+  ...Object.fromEntries(filterParamNames.map((name) => [name, undefined])),
+  ...filterToParams(filterFromParams(values)),
+});
 
 /**
  * The same search params as the query of an API request, for `validate('query', …)`. Here a part
@@ -214,7 +231,13 @@ export const filterSearch = (values: Record<string, unknown>): Record<string, st
  * for. Other names in the query are ignored, so it can be combined: `ownQuery.and(filterQuery)`.
  */
 export const filterQuery = z
-  .object(Object.fromEntries(filterParamNames.map((name) => [name, z.string().optional()])))
+  .object(
+    // Named one by one, so that the typed client may send a list in another param beside them.
+    Object.fromEntries(filterParamNames.map((name) => [name, z.string().optional()])) as Record<
+      keyof typeof params,
+      z.ZodOptional<z.ZodString>
+    >,
+  )
   .transform((values, context) => {
     const { filter, unreadable } = readParams(values);
     for (const name of unreadable) {

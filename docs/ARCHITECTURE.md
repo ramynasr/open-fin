@@ -262,8 +262,11 @@ change their amounts, dates or categories, because the other modules rely on the
   for the whole app; never fetch these lists again. It includes closed and hidden records, so that
   an old transaction can name them: leave those out wherever something new is chosen.
 - Forms: `react-hook-form` + zod resolver using the shared schema.
-- Search params are text: `?page=2` gives `'2'`, and a route's `validateSearch` reads a number from it
-  (`src/web/lib/search-params.ts`). Nothing in a URL is taken for JSON.
+- Search params are text: `?page=2` gives `'2'`, and nothing is taken for JSON. Keep them as text in
+  `validateSearch` too, and convert them in the page: after a conversion there, a `Link` to the same
+  URL is no longer marked as active. A page declares its own params with `ownSearch`
+  (`src/web/lib/search-params.ts`). Whatever `validateSearch` refuses must be `undefined` in its
+  result, not missing, or the router keeps the refused text.
 - Every page renders inside `PageShell` (title, actions, content) and must work at 390 px width.
 - Empty states, loading states and error states are required for every list and chart.
 - Charts use the shared `chart` wrapper and theme tokens; no hard-coded colours.
@@ -346,8 +349,8 @@ inside a part with OR. `exclude` names the lists of ids that are turned around: 
 A page keeps its filter in the URL:
 
 ```tsx
-// route: a page with its own search params adds them here
-validateSearch: (search) => ({ ...filterSearch(search), ...ownParams(search) }),
+// route
+validateSearch: filterSearch,
 // page
 const [filter, setFilter] = useUrlFilter();
 <FilterBar value={filter} onChange={setFilter} types={['account', 'category', 'date']} />;
@@ -390,17 +393,31 @@ filters by stays out of `Filter`. It is a search param of that page, which `Filt
 and clears with the others:
 
 ```tsx
-validateSearch: (search) => ({ ...filterSearch(search), ...ownParams(search) }), // `paid` is in there
+// route: `paid` is 'card', 'cash' or undefined, whatever the URL says
+const ownParams = ownSearch({ paid: ['card', 'cash'] });
+validateSearch: (search) => ({ ...filterSearch(search), ...ownParams(search) }),
+// page
+const { paid } = Route.useSearch();
 <FilterBar
   value={filter}
   onChange={setFilter} // of useUrlFilter: it stores `paid` in the same step
   extra={[{ key: 'paid', label: 'Paid with', value: paid, chip: (paid) => `Paid with ${paid}`,
     control: (value, onChange) => <PaidPicker value={value} onChange={onChange} /> }]}
-/>
+/>;
+useQuery(
+  featureQuery({
+    queryKey: ['transactions', 'list', filter, { paid }],
+    dependsOn: ['accounts', 'categories', 'tags', 'payees'],
+    queryFn: () => send(api.transactions.$get({ query: { ...filterToParams(filter), paid } })),
+  }),
+);
+// server
+const ownQuery = z.object({ paid: z.enum(['card', 'cash']).optional() });
+validate('query', ownQuery.and(filterQuery));
 ```
 
 `onChange` of `FilterBar` gets a filter or a function that makes one from the filter there is by then,
-like the setter of `useState`. The new values of `extra` are its second argument.
+like the setter of `useState`. The changed values of `extra` are its second argument.
 
 ## Testing and gates
 

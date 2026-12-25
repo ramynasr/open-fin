@@ -1,5 +1,6 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import { ownSearch } from '@/web/lib/search-params';
 import { createAppRouter } from '@/web/router';
 
 const routerAt = (url: string) => createAppRouter(createMemoryHistory({ initialEntries: [url] }));
@@ -29,5 +30,33 @@ describe('search params', () => {
     const router = routerAt('/settings/tags');
     expect(router.latestLocation).toMatchObject({ href: '/settings/tags', search: {} });
     expect(router.buildLocation({ to: '/plan' }).href).toBe('/plan');
+  });
+});
+
+describe('the search params of a page', () => {
+  const searchOf = async (url: string) => {
+    const router = routerAt(url);
+    await router.load();
+    return router.state.matches.at(-1)?.search;
+  };
+
+  it('do not hold what the page refuses', async () => {
+    const page = '/dev/components';
+    expect(await searchOf(`${page}?parts=no&status=pending`)).toEqual({
+      parts: 'no',
+      status: 'pending',
+    });
+    expect(await searchOf(`${page}?parts=junk&status=maybe&q=tea`)).toEqual({ q: 'tea' });
+  });
+
+  it('are checked against a list or with a function', () => {
+    const search = ownSearch({ paid: ['card', 'cash'], page: (text) => /^\d+$/.test(text) });
+    expectTypeOf(search({}).paid).toEqualTypeOf<'card' | 'cash' | undefined>();
+    expectTypeOf(search({}).page).toEqualTypeOf<string | undefined>();
+    expect(search({ paid: 'cash', page: '2', other: 'x' })).toStrictEqual({
+      paid: 'cash',
+      page: '2',
+    });
+    expect(search({ paid: 'junk', page: 'x' })).toStrictEqual({ paid: undefined, page: undefined });
   });
 });

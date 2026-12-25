@@ -150,6 +150,32 @@ describe('FilterBar', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Filters' }));
   });
 
+  it('keeps what two filters of the page report at once', async () => {
+    const report: Record<string, (value: string) => void> = {};
+    const onChange = vi.fn();
+    const own = (key: string): ExtraFilter => ({
+      key,
+      label: key,
+      value: undefined,
+      chip: String,
+      control: (value, change) => {
+        report[key] = change;
+        return value;
+      },
+    });
+    renderWithReference(
+      <FilterBar value={{}} onChange={onChange} extra={[own('from'), own('to'), own('by')]} />,
+    );
+    press(/^Filters/);
+    await panel();
+    act(() => {
+      report.from?.('here');
+      report.to?.('there');
+    });
+    press('Apply');
+    expect(onChange).toHaveBeenCalledWith(expect.any(Function), { from: 'here', to: 'there' });
+  });
+
   it('has a control for each kind of filter', async () => {
     const onChange = setUp();
     press(/^Filters/);
@@ -205,10 +231,14 @@ function UrlPage() {
 }
 
 describe('a filter in the URL', () => {
-  async function openPage(url: string) {
+  async function openPage(url: string, loader?: () => Promise<void>) {
     const history = createMemoryHistory({ initialEntries: [url] });
     const router = createRouter({
-      routeTree: createRootRoute({ component: UrlPage }),
+      routeTree: createRootRoute({
+        component: UrlPage,
+        loaderDeps: ({ search }) => search,
+        loader,
+      }),
       history,
       ...searchParams,
     });
@@ -263,6 +293,43 @@ describe('a filter in the URL', () => {
 
     await act(async () => press('Clear all'));
     expect(history.location.search).toBe('?view=list');
+  });
+
+  it('keeps the edits of an earlier Apply that the page does not show yet', async () => {
+    let isSlow = false;
+    let finish = () => {};
+    const history = await openPage('/?q=tea&status=pending', async () => {
+      if (isSlow) await new Promise<void>((resolve) => (finish = resolve));
+    });
+    isSlow = true;
+    const apply = async (name: string, text: string) => {
+      press(/^Filters/);
+      await panel();
+      type(name, text);
+      await act(async () => press('Apply'));
+      await closed();
+    };
+    await apply('Paid with', 'cash');
+    await apply('Smallest amount', '5');
+    expect(chips(), 'not shown yet').toEqual(['Remove Text: “tea”', 'Remove Status: Pending']);
+    await apply('Contains', '');
+    await act(async () => finish());
+    expect(history.location.search).toBe('?paid=cash&amount=500..&status=pending');
+    expect(chips()).toEqual([
+      'Remove Amount: 5.00 or more',
+      'Remove Status: Pending',
+      'Remove Paid with cash',
+    ]);
+  });
+
+  it('takes the focus only when the last part was taken off here', async () => {
+    const history = await openPage('/');
+    await act(async () => press('Set'));
+    await act(async () => press('Remove Text: “1.50”'));
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Remove Tag: Untagged');
+    await act(async () => history.go(-2));
+    expect(chips()).toEqual([]);
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('closes the panel when it changes, so that no older edits are applied', async () => {
