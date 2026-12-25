@@ -38,6 +38,19 @@ it('keeps the order of the groups, and puts those of the other reports last, lar
   ]);
 });
 
+it('puts groups that are gone in order by their exact amounts together, then by name', () => {
+  // Over three periods, 101 and 102 have the same average: 34.
+  const others = [
+    [group('water', 101), group('fees', 101), group('gifts', 102), group('car', 102)],
+    [group('home', 900)],
+    [],
+  ];
+  const keys = (reports: ReportGroup[][]) => alignGroups([], reports, 1).map(({ key }) => key);
+  expect(keys(others)).toEqual(['home', 'car', 'gifts', 'fees', 'water']);
+  // Whatever order they came in.
+  expect(keys(others.map((groups) => groups.toReversed()).toReversed())).toEqual(keys(others));
+});
+
 it('has the lines directly in a category as a part when any side has sub-categories', () => {
   const split = group('food', 7, [group('bread', 5), group('own_food', 2)]);
   const plain = group('food', 3);
