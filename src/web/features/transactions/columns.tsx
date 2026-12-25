@@ -43,6 +43,15 @@ export const registerColumns = (
     cell: (row) => <CategoryCell row={row} lookup={lookup} />,
   },
   {
+    id: 'amount',
+    header: 'Amount',
+    value: (row) => row.matchedAmount,
+    cell: (row) => <AmountCell row={row} lookup={lookup} />,
+    numeric: true,
+    hideable: false,
+    width: 140,
+  },
+  {
     id: 'account',
     header: 'Account',
     cell: (row) => lookup.accounts.get(row.accountId)?.name,
@@ -63,14 +72,6 @@ export const registerColumns = (
     width: 90,
   },
   {
-    id: 'flag',
-    header: 'Flag',
-    cell: (row) => <FlagMark flag={row.flag} />,
-    align: 'center',
-    defaultHidden: true,
-    width: 60,
-  },
-  {
     id: 'reviewed',
     header: 'Reviewed',
     cell: (row) => <ReviewedMark reviewed={row.reviewed} />,
@@ -78,13 +79,12 @@ export const registerColumns = (
     width: 84,
   },
   {
-    id: 'amount',
-    header: 'Amount',
-    value: (row) => row.matchedAmount,
-    cell: (row) => <AmountCell row={row} lookup={lookup} />,
-    numeric: true,
-    hideable: false,
-    width: 140,
+    id: 'flag',
+    header: 'Flag',
+    cell: (row) => <FlagMark flag={row.flag} />,
+    align: 'center',
+    defaultHidden: true,
+    width: 60,
   },
 ];
 
