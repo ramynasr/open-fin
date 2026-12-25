@@ -102,6 +102,7 @@ async function importOne(db: Db, connectionId: string, handover: Handover) {
       // This runs in the transaction that saves the import, so both are saved or neither is.
       check: () => {
         const reviewed = review(db, findPreview(db, batchId).state);
+        noteIds(db, reviewed, idSource);
         const posted = postBlocked(db, reviewed, idSource);
         const result = correctRows(db, connectionId, handover, reviewed);
         const settled = settleAmounts(db, connectionId, handover, reviewed);
@@ -321,6 +322,24 @@ function printOf(
   const old = { accountId, source: contentSource, externalId: fingerprint, transactionId };
   db.insert(known).values(old).onConflictDoNothing().run();
   return { fingerprint: nextPrint(db, keyFor({ ...was, ...changes })) };
+}
+
+/**
+ * The import leaves one alone that it knows by its content, and does not note its id. After a move to
+ * another host that is so for all that both sent. Without the id of the new one, the next purchase with
+ * the same amount would be taken for it, some days later, and never be added.
+ */
+function noteIds(db: Db, reviewed: ReviewedRow[], source: string) {
+  for (const { row, verdict, proposal } of reviewed) {
+    const { accountId, externalId } = row;
+    const existing = verdict?.existing;
+    if (proposal !== 'duplicate' || !existing || !accountId || !externalId) continue;
+    if (existing.externalIds.length > 0) continue;
+    db.insert(transactionExternalIds)
+      .values({ accountId, source, externalId, transactionId: existing.id })
+      .onConflictDoNothing()
+      .run();
+  }
 }
 
 /**

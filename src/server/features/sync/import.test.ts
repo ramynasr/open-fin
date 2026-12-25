@@ -398,6 +398,19 @@ describe('another host', () => {
     expect(amounts()).toEqual([-1000, -2000, -2000, -500]);
   });
 
+  it('hides no equal purchase that comes after the move', async () => {
+    const first = posted('T1', '2026-03-10', '-10.00');
+    const { connection } = await started(first);
+    await moveTo(connection, 'other.example');
+    sends(first);
+    await sync(connection);
+    await agree(connection);
+    days(2);
+    sends(first, posted('T2', '2026-03-12', '-10.00'));
+    expect(latest(await sync(connection))).toMatchObject({ added: 1 });
+    expect(ledger().map(({ date }) => date)).toEqual(['2026-03-10', '2026-03-12']);
+  });
+
   it('adds no pending row of the first one beside the posted one, after an answer without rows', async () => {
     const { id: accountId } = addAccount(db);
     const connection = await connect();

@@ -744,7 +744,8 @@ app never asks for a bank password and never signs in to a bank by itself.
   again.
 - **Ids** of transactions are stored as `host/account at the bank/id`, because a provider's id is
   unique within one account only. Their `source` is `provider:host` (`idSourceOf`). So for the import each
-  host is another source, and it knows a purchase that an earlier host sent by its day and amount. When
+  host is another source, and it knows a purchase that an earlier host sent by its day and amount. It then gets the
+  id of the new host as well (`noteIds`), or the next equal purchase would be taken for it and never be added. When
   the account at the bank is mapped to another account here, its ids go along (`moveIds`): what was
   imported stays where it is and does not come again.
 - **The hand-over**: `nextHandover(db, connectionId)` gives the oldest waiting result as parsed rows
