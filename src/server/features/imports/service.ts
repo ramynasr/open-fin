@@ -112,6 +112,9 @@ export async function createFromFile(
   if (!isAsRead) filled = await followAccounts(db, filled);
   const fileHash = createHash('sha256').update(bytes).digest('hex');
   const keys = filled.routes.map(({ key }) => key);
+  // The import that a restore could not bring back, for want of this file.
+  const isLost = and(eq(importBatches.fileHash, fileHash), eq(importBatches.status, 'failed'));
+  db.delete(importBatches).where(isLost).run();
   return saveNew(db, source, filled, { fileName: hideNumbers(plainName(name), keys), fileHash });
 }
 

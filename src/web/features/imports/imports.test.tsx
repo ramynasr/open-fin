@@ -227,6 +227,14 @@ describe('a waiting import', () => {
     );
   });
 
+  it('says to upload the file again when a restore could not bring it back', async () => {
+    open({ ...batch, status: 'failed', counts: null, committedAt: null });
+    expect(await screen.findByRole('heading', { name: 'Upload it again' })).toBeTruthy();
+    expect(screen.getByText(/A backup leaves out files that wait/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Import another file' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Undo/ })).toBeNull();
+  });
+
   it('suggests the account of the last file like it, which one press agrees to', async () => {
     const { accountId: _, ...route } = preview.routes[0] ?? expect.fail('no route');
     const routes = [{ ...route, suggestedId: testId(1) }];

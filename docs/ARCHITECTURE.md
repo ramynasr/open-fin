@@ -1929,6 +1929,10 @@ transactions that are not saved yet have none. They are added and deleted at onc
   written last can still be in the `-wal` file. It is a `.tar.gz` with a manifest, the database and the
   attached files, which are given a second name (a hard link) first, so that none goes during the download.
   A new kind of file raises the version of the format, which older versions of the app refuse.
+- **The text of a waiting import stays here.** It has whole account numbers, so `leaveOutWaiting` in the import
+  feature takes it out of the copy that the backup and the JSON export are made from. It writes the copy anew
+  (`vacuum`), or text of earlier imports could be in its unused parts. The import comes back as `failed`, which
+  means that the file is needed again: uploading it, or finding it in the watched folder, replaces that import.
 - **A restore has two steps.** The upload is unpacked and checked in a folder beside the database:
   whether it is sound, has the tables, indexes and triggers that this app's own migrations make, and is
   not from a newer version. An older one is brought up to date there. An attached file has to match its name. The second step waits up to ten
