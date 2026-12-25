@@ -354,6 +354,8 @@ it('keeps what is typed into a transaction when its day passes', async () => {
   expect(screen.getByLabelText<HTMLInputElement>('Notes').value).toBe('Typed at midnight');
   // There is no such day any more, so the panel goes with the editor.
   press('Cancel');
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
+  await waitFor(() => expect(screen.queryByLabelText('Notes')).toBeNull());
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
