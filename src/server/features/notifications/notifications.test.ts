@@ -1,7 +1,12 @@
 import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Database } from '../../../db/client.ts';
-import { notifications, transactions } from '../../../db/schema/index.ts';
+import {
+  notificationRules,
+  notifications,
+  trackers,
+  transactions,
+} from '../../../db/schema/index.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import { addDays, addMonths, today } from '../../../shared/dates.ts';
 import { filterFromParams } from '../../../shared/filters.ts';
@@ -284,6 +289,25 @@ describe('low balance', () => {
     expect(await list('low_balance')).toHaveLength(1);
   });
 
+  it('hears of a correction right away, and of a new account from its first day', async () => {
+    const correct = (balance: number) =>
+      call('POST', `/accounts/${accountId}/corrections`, { date: day, balance });
+    const { id } = (await correct(20_00)).body;
+    expect(await list('low_balance')).toHaveLength(1);
+    await call('DELETE', `/accounts/${accountId}/corrections/${id}`);
+    await correct(30_00);
+    expect(await list('low_balance')).toHaveLength(2);
+
+    const opening = { openingBalance: 500_00, openingDate: day };
+    const values = { name: 'New', type: 'savings', ...opening };
+    const other = (await call('POST', '/accounts', values)).body.id;
+    await enter(-450_00, { accountId: other });
+    expect((await list('low_balance'))[0]?.link).toBe(`/accounts/${other}`);
+    await call('PATCH', `/accounts/${other}`, { ...opening, openingBalance: 5_000_00 });
+    await call('PATCH', `/accounts/${other}`, opening);
+    expect(await list('low_balance')).toHaveLength(4);
+  });
+
   it('follows a random walk like SQL does', async () => {
     const random = randomFor('balance walk');
     const ids: string[] = [];
@@ -389,6 +413,156 @@ describe('bills', () => {
   });
 });
 
+describe('trackers', () => {
+  let food: string;
+  beforeEach(() => {
+    food = addCategory(db, 'Food').id;
+  });
+  const track = async (monthlyTarget: number | null, more: object = {}) => {
+    const values = { name: 'Eating', kind: 'category', itemIds: [food], monthlyTarget, ...more };
+    const { status, body } = await call('POST', '/trackers', values);
+    expect(status, JSON.stringify(body)).toBe(201);
+    return body.id as string;
+  };
+  const spend = (amount: number, more: object = {}) =>
+    enter(-amount, { categoryId: food, ...more });
+  const news = async () => (await list('tracker_target')).map(({ title }) => title);
+
+  it('tells near and over once each, with the amount of the tracker page', async () => {
+    const id = await track(100_00);
+    await spend(79_99);
+    expect(await news()).toEqual([]);
+    await spend(1);
+    expect(await list('tracker_target')).toMatchObject([
+      {
+        title: 'Near target: Eating',
+        link: `/trackers/${id}`,
+        text: [
+          { amount: 80_00, currency: 'CAD' },
+          ' spent this month up to ',
+          { date: day },
+          ', of a target of ',
+          { amount: 100_00, currency: 'CAD' },
+        ],
+      },
+    ]);
+    // Exactly the target is not over it.
+    await spend(20_00);
+    expect(await news()).toEqual(['Near target: Eating']);
+    await spend(1);
+    const [over] = await list('tracker_target');
+    expect(over?.title).toBe('Over target: Eating');
+    const { figures } = (await call('GET', `/trackers/${id}`)).body.tracker;
+    expect(over?.text[0]).toEqual({ amount: figures.spent, currency: 'CAD' });
+
+    // Money back, and spent again, is not news in the same month.
+    const back = await enter(90_00, { categoryId: food });
+    await call('DELETE', `/transactions/${back}`);
+    await spend(500);
+    expect(await news()).toEqual(['Over target: Eating', 'Near target: Eating']);
+  });
+
+  it('tells only the larger news when one bill passes both', async () => {
+    await track(100_00);
+    const bill = await spend(150_00);
+    expect(await news()).toEqual(['Over target: Eating']);
+    await call('PATCH', `/transactions/${bill}`, { amount: -90_00 });
+    expect(await news()).toEqual(['Over target: Eating']);
+  });
+
+  it('goes by what is spent, not by where the month is heading', async () => {
+    const id = await track(100_00);
+    for (const months of [1, 2, 3]) {
+      await spend(3_000_00, { date: addMonths(day, -months) });
+    }
+    await spend(1);
+    expect(await news()).toEqual([]);
+    const { figures } = (await call('GET', `/trackers/${id}`)).body.tracker;
+    expect(figures.spent).toBe(1);
+  });
+
+  it('is silent about a tracker that is over from the start, or has no target', async () => {
+    await spend(500_00);
+    await track(100_00);
+    await track(null, { name: 'Without' });
+    await spend(500_00);
+    expect(await news()).toEqual([]);
+  });
+
+  it('applies a new target and a new percentage at once', async () => {
+    const id = await track(100_00);
+    await spend(50_00);
+    await setKind('tracker_target', { settings: { percent: 50 } });
+    expect(await news()).toEqual(['Near target: Eating']);
+    await call('PATCH', `/trackers/${id}`, { monthlyTarget: 40_00 });
+    expect(await news()).toEqual(['Over target: Eating', 'Near target: Eating']);
+  });
+
+  it('tells a month that is over on its first day, right after one that ended over', () => {
+    const [last, first] = ['2026-03-31', '2026-04-01'];
+    db.insert(trackers)
+      .values({
+        ...{ id: newId(), name: 'Eating', kind: 'category', itemIds: [food] },
+        ...{ monthlyTarget: 100_00, position: 0 },
+      })
+      .run();
+    const lookOn = (date: string) =>
+      checkNotices(db, { only: ['tracker_target'], now: new Date(`${date}T12:00:00`) });
+    addTransaction(db, { accountId, date: last, amount: -101_00, categoryId: food });
+    lookOn(last);
+    addTransaction(db, { accountId, date: first, amount: -102_00, categoryId: food });
+    expect(lookOn(first)).toBe(1);
+  });
+
+  it('starts again each month, and agrees with SQL on every day', () => {
+    const random = randomFor('tracker walk');
+    const trackerId = newId();
+    const start = '2026-01-01';
+    const days = Array.from({ length: 150 }, (_, index) => addDays(start, index));
+    for (const date of days) {
+      const amount = -Math.round(random() * 60_00);
+      if (random() < 0.7) addTransaction(db, { accountId, date, amount, categoryId: food });
+    }
+    db.insert(trackers)
+      .values({
+        ...{ id: trackerId, name: 'Eating', kind: 'category', itemIds: [food] },
+        ...{ monthlyTarget: 500_00, position: 0 },
+      })
+      .run();
+    db.delete(notificationRules).run();
+    const told = () =>
+      db
+        .select()
+        .from(notifications)
+        .where(eq(notifications.kind, 'tracker_target'))
+        .all()
+        .map(({ title, createdAt }) => `${createdAt.slice(0, 10)} ${title}`)
+        .sort();
+    const expected: string[] = [];
+    const seen = new Set<string>();
+    for (const [index, date] of days.entries()) {
+      checkNotices(db, { isDaily: true, now: new Date(`${date}T12:00:00`) });
+      const row = db.get<{ spent: number }>(
+        sql`select -sum(amount) as spent from transactions
+          where category_id = ${food} and date <= ${date} and date >= ${`${date.slice(0, 7)}-01`}`,
+      );
+      const spent = row?.spent ?? 0;
+      const month = date.slice(0, 7);
+      const tell = (what: string, isTold: boolean) => {
+        if (seen.has(month + what)) return;
+        seen.add(month + what);
+        if (isTold && index > 0) expected.push(`${date} ${what} target: Eating`);
+      };
+      if (spent > 500_00) {
+        tell('Over', true);
+        tell('Near', false);
+      } else if (spent >= 400_00) tell('Near', true);
+    }
+    expect(told()).toEqual(expected.sort());
+    expect(expected.length).toBeGreaterThan(6);
+  });
+});
+
 describe('the list', () => {
   const add = (count: number) =>
     db
@@ -463,6 +637,7 @@ describe('settings', () => {
       'Large deposit',
       'Large expense',
       'Low balance',
+      'Tracker near or over its target',
       'Transactions to sort',
     ]);
     expect(kinds.find(({ id }) => id === 'large_expense')).toMatchObject({

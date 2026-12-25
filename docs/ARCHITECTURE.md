@@ -356,7 +356,9 @@ registerNoticeKind(billDue);
   `holds: false`, and a subject that it sees for the first time is only remembered.
 - `period` is for what starts afresh, such as `period: '2026-12'` for a tracker with a monthly target. A
   subject that was seen in an earlier period is told from the first day of the next one.
-- "Near" and "over" are two pieces of news, so they need two subjects: `${id}:near` and `${id}:over`.
+- "Near" and "over" are two pieces of news, so they need two subjects: `${id}:near` and `${id}:over`. When
+  one look finds both, `isQuiet` on the lesser one remembers it without a word. `oncePer` limits a change
+  that goes back and forth to once a day, or once a month. See `src/server/features/trackers/notices.ts`.
 - **Amounts go in `text`, never in `title`**, and as `{ amount, currency }`, so that they are hidden when the
   owner hides amounts. Dates go there as `{ date }`.
 - `fields` are the settings with their defaults: `amounts` (one for each currency), `number` and
@@ -380,6 +382,7 @@ What is told, and when:
 | `low_balance` | Each time the account goes below the amount | Today's balance of open accounts of the kind `cash` |
 | `uncategorised` | Each time there come to be more than 25 (a setting), and once a day at most | Transactions without a category that are not reviewed, as many as the register shows |
 | `bill_due` | The due date | Open occurrences of the next 3 days (a setting) |
+| `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
