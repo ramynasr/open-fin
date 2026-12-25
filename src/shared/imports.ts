@@ -469,3 +469,32 @@ export interface ImportProfile {
   mapping: ImportMapping;
   updatedAt: string;
 }
+
+/** A folder on the machine that Open Fin runs on, from which it reads new files by itself. */
+export const importFolder = z.strictObject({
+  /** The whole path. Null when no folder is watched. */
+  path: z.string().trim().min(1, 'Enter the folder').max(1000).nullable(),
+  /** Saves what leaves nothing to ask or to look at. All else waits like an uploaded file. */
+  autoSave: z.boolean(),
+  /** Moves a file to `doneFolder` once it is imported. Files are never touched otherwise. */
+  moveDone: z.boolean(),
+});
+export type ImportFolder = z.infer<typeof importFolder>;
+
+/** The folder in the watched one that imported files are moved to. */
+export const doneFolder = 'Imported';
+
+/**
+ * `new`: not read yet, as it may still be written. `copy`: the same file is here already, waiting or
+ * imported. `failed`: it cannot be read. `stuck`: it is imported and could not be moved.
+ */
+export type FolderFileState = 'new' | 'copy' | 'failed' | 'stuck';
+
+export interface ImportFolderStatus extends ImportFolder {
+  /** Why the folder cannot be opened. Open Fin keeps trying. */
+  error: string | null;
+  /** Files there is something to say about. The others are in the list of imports. */
+  files: { name: string; state: FolderFileState; message: string | null }[];
+  /** When a file from the folder last became an import. */
+  changedAt: string | null;
+}

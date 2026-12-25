@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   CsvMapping,
   ImportBlocker,
+  ImportFolder,
+  ImportFolderStatus,
   ImportPreview,
   ImportRow,
   ImportSetup,
@@ -18,6 +20,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const counts = {
@@ -81,6 +84,10 @@ const rows = [
   }),
   row(4, 'Grocer', { proposal: 'duplicate', action: 'skip', actions: ['skip', 'add'], existing }),
 ];
+
+const noFolder: ImportFolderStatus = {
+  ...{ path: null, autoSave: false, moveDone: false, error: null, files: [], changedAt: null },
+};
 
 type Shown = ImportPreview | SavedImport;
 type Request = Parameters<Parameters<typeof openPage>[1]>[0];
@@ -997,7 +1004,7 @@ describe('undoing', () => {
 describe('the list of imports', () => {
   const openList = (items: unknown) =>
     openPage('/settings/import', ({ path }) =>
-      path.endsWith('/profiles') ? { items: [] } : items,
+      path.endsWith('/folder') ? noFolder : path.endsWith('/profiles') ? { items: [] } : items,
     );
 
   it('shows what came of each, and which are waiting', async () => {
@@ -1035,6 +1042,7 @@ describe('the list of imports', () => {
 
   it('opens the file that was read, with the focus on its page', async () => {
     openPage('/settings/import', ({ method, path }) => {
+      if (path.endsWith('/folder')) return noFolder;
       if (path.endsWith('/profiles')) return { items: [] };
       if (path.endsWith('/rows')) return { items: rows, nextCursor: null, plan: 'plan 0' };
       if (method === 'POST' || path.endsWith(batch.id)) return preview;
@@ -1046,11 +1054,32 @@ describe('the list of imports', () => {
     await waitFor(() => expect(document.activeElement?.tagName).toBe('MAIN'));
   });
 
+  it('tells two saved ways for the files of one bank apart', async () => {
+    const own = { name: 'My bank', accountId: null, updatedAt: batch.createdAt };
+    const ofx = { format: 'ofx', negate: false, idsUnstable: false, memoAsPayee: false };
+    openPage('/settings/import', ({ path }) =>
+      path.endsWith('/folder')
+        ? noFolder
+        : path.endsWith('/profiles')
+          ? {
+              items: [
+                { ...own, id: testId(95), mapping },
+                { ...own, id: testId(96), mapping: ofx },
+              ],
+            }
+          : { items: [], nextCursor: null },
+    );
+    expect(await screen.findByText('· Any account · CSV')).toBeTruthy();
+    expect(screen.getByText('· Any account · OFX')).toBeTruthy();
+  });
+
   it('says when the saved ways to read a file cannot load', async () => {
     openPage('/settings/import', ({ path }) =>
-      path.endsWith('/profiles')
-        ? refusal(400, 'broken', 'It broke.')
-        : { items: [], nextCursor: null },
+      path.endsWith('/folder')
+        ? noFolder
+        : path.endsWith('/profiles')
+          ? refusal(400, 'broken', 'It broke.')
+          : { items: [], nextCursor: null },
     );
     expect(await screen.findByText('Your saved ways could not load')).toBeTruthy();
   });
@@ -1062,5 +1091,110 @@ describe('the list of imports', () => {
     fireEvent.change(await screen.findByLabelText('Statement file'), { target: { files: [file] } });
     expect((await screen.findByRole('alert')).textContent).toContain('too large');
     expect(changes).toEqual([]);
+  });
+});
+
+describe('the watched folder', () => {
+  /** Opens the page on a server that keeps the folder, and has none at the path `refused`. */
+  function openFolder(start: Partial<ImportFolderStatus> = {}) {
+    const server = { folder: { ...noFolder, ...start }, lists: 0 };
+    const changes = openPage('/settings/import', ({ method, path, body }) => {
+      if (path.endsWith('/profiles')) return { items: [] };
+      if (!path.endsWith('/folder')) {
+        server.lists++;
+        return { items: [{ ...batch, source: 'folder' }], nextCursor: null };
+      }
+      if (method === 'GET') return server.folder;
+      const wanted = body as ImportFolder;
+      if (wanted.path === 'refused') return refusal(422, 'no_folder', 'There is no folder here.');
+      server.folder = {
+        ...{ ...server.folder, ...wanted },
+        path: wanted.path?.replace('~', '/home/teal') ?? null,
+      };
+      return server.folder;
+    });
+    return { server, changes };
+  }
+  const input = () => screen.findByRole('textbox', { name: 'Folder' }) as Promise<HTMLInputElement>;
+  const write = async (value: string) => fireEvent.change(await input(), { target: { value } });
+  const isOn = (name: RegExp) =>
+    screen.getByRole('switch', { name }).getAttribute('aria-checked') === 'true';
+
+  it('is chosen by its path, and can be turned off again', async () => {
+    const { changes } = openFolder();
+    await input();
+    expect(screen.queryByRole('switch')).toBeNull();
+    press('Watch this folder');
+    expect((await screen.findByRole('alert')).textContent).toBe('Enter the folder');
+    await write('refused');
+    press('Watch this folder');
+    expect((await screen.findByRole('alert')).textContent).toBe('There is no folder here.');
+    expect(document.activeElement).toBe(await input());
+
+    await write('~/statements');
+    press('Watch this folder');
+    expect(await screen.findByText('Open Fin looks at it every few seconds.')).toBeTruthy();
+    expect((await input()).value).toBe('/home/teal/statements');
+    expect(changes.at(-1)).toEqual({
+      ...{ method: 'PUT', path: '/api/imports/folder' },
+      body: { path: '~/statements', autoSave: false, moveDone: false },
+    });
+    press('Stop watching');
+    await waitFor(() => expect(screen.queryByRole('switch')).toBeNull());
+    expect((await input()).value).toBe('');
+    await waitFor(async () => expect(document.activeElement).toBe(await input()));
+  });
+
+  it('shows a choice at once, and keeps both of two quick ones', async () => {
+    const { server } = openFolder({ path: '/statements' });
+    fireEvent.click(await screen.findByRole('switch', { name: /^Import by itself/ }));
+    await waitFor(() => expect(isOn(/^Import by itself/)).toBe(true));
+    fireEvent.click(screen.getByRole('switch', { name: /^Move imported files/ }));
+    await waitFor(() =>
+      expect(server.folder).toMatchObject({ autoSave: true, moveDone: true, path: '/statements' }),
+    );
+    await waitFor(() => expect(isOn(/^Move/)).toBe(true));
+    expect(isOn(/^Import by itself/)).toBe(true);
+  });
+
+  it('says what is wrong with the folder and with single files', async () => {
+    openFolder({
+      path: '/statements',
+      error: 'There is no folder at this path.',
+      files: [
+        { name: 'april.csv', state: 'new', message: null },
+        { name: 'broken.ofx', state: 'failed', message: 'Nobody can read this.' },
+      ],
+    });
+    expect(
+      await screen.findByText('There is no folder at this path. Open Fin keeps trying.'),
+    ).toBeTruthy();
+    const files = within(screen.getByRole('list', { name: 'Files in the folder' }));
+    expect(files.getAllByRole('listitem').map(({ textContent }) => textContent)).toEqual([
+      'april.csvNot read yet, as it may still be written.',
+      'broken.ofxNobody can read this.',
+    ]);
+    expect(await screen.findByText(/^From your folder · /)).toBeTruthy();
+  });
+
+  it('brings in what came by itself while the page is open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { server } = openFolder({ path: '/statements' });
+    await screen.findByText('Open Fin looks at it every few seconds.');
+    await vi.advanceTimersByTimeAsync(11_000);
+    // Nothing came.
+    expect(server.lists).toBe(1);
+    server.folder = { ...server.folder, changedAt: '2026-03-20T15:00:00.000Z' };
+    await vi.advanceTimersByTimeAsync(6000);
+    await waitFor(() => expect(server.lists).toBe(2));
+  });
+
+  it('says so when it cannot load', async () => {
+    openPage('/settings/import', ({ path }) =>
+      path.endsWith('/folder')
+        ? refusal(400, 'broken', 'It broke.')
+        : { items: [], nextCursor: null },
+    );
+    expect(await screen.findByText('Your watched folder could not load')).toBeTruthy();
   });
 });

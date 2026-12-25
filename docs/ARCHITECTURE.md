@@ -670,6 +670,25 @@ the answers in the profile. Insisting against proof is never kept, or it would s
 every file to come.
 [`import-profiles.md`](import-profiles.md) says what a profile keeps.
 
+**The watched folder does what an owner who uploads each file would do** (`folder.ts`). Every five
+seconds `scanFolder` lists the `.csv`, `.ofx` and `.qfx` files in the folder itself, and gives each new
+one to `createFromFile`. It looks rather than wait to be told, because a network drive tells nothing.
+
+- A file is read once two looks in a row find it with the same size and time, so not while it is
+  still written. The folder's state is in `settings` (`imports.folder` and `imports.folderFiles`), so
+  a restart or a drive that was away reads nothing twice. A name is kept with its long numbers cut.
+- A file with the bytes of an import that waits or is in place becomes no import. One that was undone
+  or thrown away comes back only when somebody drops it again. A file that changed takes the place of
+  its own preview, unless the owner has been there.
+- It saves by itself only when the owner has switched that on *and* there is nothing left to agree to:
+  no blocker; the way it is read comes from a saved profile or a verified one; the columns have names;
+  the file gives every account by a number that is known for it; and there is nothing that the page
+  would point out, such as a row that cannot be read, a match, or a category that is not here. A match
+  only says that two rows are probably the same, so somebody has to look.
+- Files stay where they are. When the owner wants that, an imported one is moved to `Imported` in the
+  folder, under a name that is free. Links are followed neither to files nor to that folder.
+- A folder or a file that cannot be opened is an error on the import page, and is tried again.
+
 An account that was deleted, or that has another currency by now, is no longer chosen. Its rows leave
 the preview until someone chooses another one.
 

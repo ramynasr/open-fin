@@ -5,6 +5,7 @@ import { idSchema } from '../../../shared/ids.ts';
 import {
   importCommit,
   importDecision,
+  importFolder,
   importListQuery,
   importRowsQuery,
   importSetup,
@@ -15,6 +16,7 @@ import {
 import { fail } from '../../lib/errors.ts';
 import { validate } from '../../lib/validate.ts';
 import { commitBatch } from './commit.ts';
+import { saveFolder, viewFolder } from './folder.ts';
 import {
   checkSeen,
   createFromFile,
@@ -54,6 +56,11 @@ export const importsRoutes = new Hono()
   .delete('/profiles/:id', param, (c) => {
     deleteProfile(c.var.db, c.req.valid('param').id);
     return c.body(null, 204);
+  })
+  .get('/folder', (c) => c.json(viewFolder(c.var.db)))
+  .put('/folder', validate('json', importFolder), async (c) => {
+    await saveFolder(c.var.db, c.req.valid('json'));
+    return c.json(viewFolder(c.var.db));
   })
   .get('/:id', param, (c) => {
     const { db } = c.var;

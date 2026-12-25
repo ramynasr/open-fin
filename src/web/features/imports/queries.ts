@@ -2,6 +2,7 @@ import {
   infiniteQueryOptions,
   keepPreviousData,
   type QueryClient,
+  queryOptions,
   useInfiniteQuery,
   useMutation,
   useMutationState,
@@ -13,6 +14,8 @@ import type {
   ImportBatch,
   ImportCommit,
   ImportDecision,
+  ImportFolder,
+  ImportFolderStatus,
   ImportPreview,
   ImportSetup,
   ImportUndo,
@@ -42,6 +45,42 @@ export const profilesQuery = featureQuery({
   dependsOn: ['accounts'],
   queryFn: () => send(api.imports.profiles.$get()),
 });
+
+/** A file can come at any time, so the page keeps asking while a folder is watched. */
+export const folderQuery = queryOptions({
+  ...featureQuery({
+    queryKey: ['imports', 'folder'],
+    dependsOn: [],
+    queryFn: () => send(api.imports.folder.$get()),
+  }),
+  refetchInterval: ({ state }) => (state.data?.path ? 5000 : false),
+});
+
+/** Loads the rest again when a file from the folder was read or saved since. */
+export function useFolderNews(folder: ImportFolderStatus | undefined) {
+  const client = useQueryClient();
+  const changedAt = folder?.changedAt;
+  const before = useRef(changedAt);
+  useEffect(() => {
+    if (before.current !== undefined && changedAt && changedAt !== before.current) {
+      void refresh(client);
+    }
+    before.current = changedAt;
+  }, [client, changedAt]);
+}
+
+export function useSaveFolder() {
+  const client = useQueryClient();
+  return useMutation({
+    scope: { id: 'imports.folder' },
+    mutationFn: (json: ImportFolder) => send(api.imports.folder.$put({ json })),
+    onSuccess: async (folder) => {
+      // An answer that is still on its way is older than this one.
+      await client.cancelQueries({ queryKey: folderQuery.queryKey });
+      client.setQueryData(folderQuery.queryKey, folder);
+    },
+  });
+}
 
 export const batchQuery = (id: string) =>
   featureQuery({

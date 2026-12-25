@@ -1,0 +1,636 @@
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import { eq, sql } from 'drizzle-orm';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { importBatches, settings, transactions } from '../../../db/schema/index.ts';
+import type {
+  ImportBatch,
+  ImportBlocker,
+  ImportFolder,
+  ImportFolderStatus,
+  ImportPreview,
+} from '../../../shared/imports.ts';
+import { maxFileBytes } from '../../../shared/imports.ts';
+import { addAccount, addTransaction, testApp } from '../../lib/testing.ts';
+import { isClear, maxFolderFiles, scanFolder, startFolderWatch } from './folder.ts';
+import { fixture, importCalls, simpleMapping, statement } from './testing.ts';
+
+let { app, db } = testApp();
+let own: Record<string, string>;
+let path: string;
+/** The clock that the scans go by. */
+let now: number;
+
+beforeEach(() => {
+  ({ app, db } = testApp());
+  path = mkdtempSync(join(tmpdir(), 'openfin-folder-'));
+  now = 1_800_000_000_000;
+  const add = (name: string, values = {}) =>
+    addAccount(db, { name, institution: 'RBC', ...values }).id;
+  own = {
+    '0001': add('Everyday'),
+    '0002': add('Rainy days', { type: 'savings' }),
+    '0003': add('Dollars', { type: 'savings', currency: 'USD' }),
+    '4242': add('Card', { type: 'credit_card' }),
+    '5151': add('Dollar card', { type: 'credit_card', currency: 'USD' }),
+  };
+});
+afterEach(() => {
+  rmSync(path, { recursive: true, force: true });
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+const { call, upload, confirm, commit, refused, undo } = importCalls(() => ({
+  app,
+  accountId: own['0001'] ?? '',
+}));
+
+const watch = (values: Partial<ImportFolder> = {}, status = 200) =>
+  call<ImportFolderStatus>(
+    'PUT',
+    '/folder',
+    { path, autoSave: false, moveDone: false, ...values },
+    status,
+  );
+const status = () => call<ImportFolderStatus>('GET', '/folder');
+const drop = (name: string, content: string | Uint8Array) =>
+  writeFileSync(join(path, name), content);
+const dropFixture = (name: string, as = name) => drop(as, fixture(`ca/${name}`));
+/** Looks at the folder some seconds later. */
+async function look(seconds = 5) {
+  now += seconds * 1000;
+  await scanFolder(db, now);
+}
+/** Looks twice, which is what it takes to see that a file is whole. */
+async function settle() {
+  await look();
+  await look();
+}
+const imports = async () => (await call<{ items: ImportBatch[] }>('GET', '')).items;
+const saved = () => db.select().from(transactions).all().length;
+const chosen = ({ routes }: ImportPreview) =>
+  routes.map(({ key, currency }) => ({ key, currency, accountId: own[key.slice(0, 4)] ?? null }));
+/** Has the owner choose the accounts and agree to all that is asked, and save it. */
+async function agree(id: string) {
+  await confirm(id, { routes: chosen(await call<ImportPreview>('GET', `/${id}`)) });
+  return commit(id);
+}
+const month = (rows: Parameters<typeof statement>[0], account = '1234567-0001') =>
+  statement(rows, { account });
+
+describe('a file in the folder', () => {
+  it('waits as a preview for the right accounts, and adds nothing when it comes again', async () => {
+    await watch();
+    dropFixture('rbc.csv');
+    await settle();
+    const [first] = await imports();
+    expect(first).toMatchObject({ status: 'preview', source: 'folder', fileName: 'rbc.csv' });
+    expect(saved()).toBe(0);
+    await agree(first?.id ?? '');
+    expect(saved()).toBe(16);
+
+    // The same file under another name is known by what is in it.
+    dropFixture('rbc.csv', 'rbc (1).csv');
+    await settle();
+    expect(await imports()).toHaveLength(1);
+    expect((await status()).files).toEqual([
+      { name: 'rbc (1).csv', state: 'copy', message: 'It is already imported.' },
+    ]);
+
+    // Another file of the same days has other bytes. Its accounts are known by now.
+    dropFixture('rbc.qfx');
+    await settle();
+    const [again] = await imports();
+    const preview = await call<ImportPreview>('GET', `/${again?.id}`);
+    expect(new Set(preview.accountIds)).toEqual(new Set(Object.values(own)));
+    // Some of its texts are cut off, which only makes them probable.
+    expect(preview.counts).toMatchObject({ added: 0, duplicate: 12, matched: 4 });
+    await agree(again?.id ?? '');
+    expect(saved()).toBe(16);
+    expect(readdirSync(path).sort()).toEqual(['rbc (1).csv', 'rbc.csv', 'rbc.qfx']);
+  });
+
+  it('is not read while it is still written', async () => {
+    await watch();
+    const text = readFileSync('fixtures/imports/ca/rbc.csv', 'utf8');
+    drop('rbc.csv', text.slice(0, 300));
+    await look();
+    expect((await status()).files).toEqual([{ name: 'rbc.csv', state: 'new', message: null }]);
+    drop('rbc.csv', text.slice(0, 600));
+    await look();
+    drop('rbc.csv', text);
+    await look();
+    expect(await imports()).toEqual([]);
+    await look();
+    const [batch] = await imports();
+    expect((await call<ImportPreview>('GET', `/${batch?.id}`)).routes).toHaveLength(5);
+  });
+
+  it('is not read when it is empty, or looked at twice in a moment', async () => {
+    await watch();
+    drop('empty.csv', '');
+    dropFixture('rbc.csv');
+    await look();
+    await look(0.1);
+    expect(await imports()).toEqual([]);
+    await look();
+    expect(await imports()).toHaveLength(1);
+    expect((await status()).files).toMatchObject([{ name: 'empty.csv', state: 'new' }]);
+  });
+
+  it('is read although the clock was put back', async () => {
+    await watch();
+    dropFixture('rbc.csv');
+    await look();
+    await look(-3600);
+    expect(await imports()).toEqual([]);
+    await look();
+    expect(await imports()).toHaveLength(1);
+  });
+
+  it('is read once, also after a restart and when the drive was away for a while', async () => {
+    await watch();
+    dropFixture('rbc.csv');
+    await settle();
+    await settle();
+    const away = `${path}-away`;
+    renameSync(path, away);
+    await settle();
+    expect((await status()).error).toBe('There is no folder at this path.');
+    renameSync(away, path);
+    await settle();
+    expect((await status()).error).toBeNull();
+    expect(await imports()).toHaveLength(1);
+  });
+
+  it('is one preview when it is there twice, or was uploaded too', async () => {
+    await watch();
+    dropFixture('rbc.csv', 'a.csv');
+    dropFixture('rbc.csv', 'b.csv');
+    await upload('ca/rbc.qfx', null);
+    dropFixture('rbc.qfx');
+    await settle();
+    expect(await imports()).toHaveLength(2);
+    expect((await status()).files).toEqual([
+      { name: 'b.csv', state: 'copy', message: 'The same file is already waiting for you.' },
+      { name: 'rbc.qfx', state: 'copy', message: 'The same file is already waiting for you.' },
+    ]);
+  });
+
+  it('is read again when it is dropped again after its import was undone or thrown away', async () => {
+    await watch();
+    dropFixture('rbc.csv');
+    await settle();
+    const [first] = await imports();
+    await agree(first?.id ?? '');
+    await undo(first?.id ?? '');
+    await settle();
+    // Nobody dropped it again, so nobody wants it back.
+    expect(await imports()).toHaveLength(1);
+
+    rmSync(join(path, 'rbc.csv'));
+    await look();
+    dropFixture('rbc.csv');
+    await settle();
+    const [second] = await imports();
+    expect(second).toMatchObject({ status: 'preview' });
+    await call('DELETE', `/${second?.id}`, undefined, 204);
+    await settle();
+    expect(await imports()).toHaveLength(1);
+  });
+
+  it('takes the place of its own earlier preview when it changed, unless the owner was there', async () => {
+    await watch();
+    drop('march.ofx', month([['a', '2026-03-02', '-4.75', 'TINY KETTLE']]));
+    await settle();
+    const longer = [['b', '2026-03-03', '-9.00', 'COPPER KITE']] as const;
+    drop('march.ofx', month([['a', '2026-03-02', '-4.75', 'TINY KETTLE'], [...longer[0]]]));
+    await settle();
+    const [only, ...others] = await imports();
+    expect(others).toEqual([]);
+    const { routes } = await call<ImportPreview>('GET', `/${only?.id}`);
+    expect(routes).toMatchObject([{ rows: 2 }]);
+
+    now = Date.now() + 60_000;
+    vi.useFakeTimers({ now, toFake: ['Date'] });
+    await confirm(only?.id ?? '', { routes: [{ ...pickKey(routes), accountId: own['0001'] }] });
+    drop('march.ofx', month([['c', '2026-03-04', '-1.00', 'TINY KETTLE']]));
+    await settle();
+    expect(await imports()).toHaveLength(2);
+  });
+  const pickKey = ([route]: ImportPreview['routes']) => ({
+    key: route?.key,
+    currency: route?.currency,
+  });
+
+  it('is only a statement in the folder itself', async () => {
+    await watch();
+    const outside = mkdtempSync(join(tmpdir(), 'openfin-outside-'));
+    try {
+      writeFileSync(join(outside, 'secret.csv'), fixture('ca/rbc.csv'));
+      symlinkSync(join(outside, 'secret.csv'), join(path, 'link.csv'));
+      mkdirSync(join(path, 'folder.csv'));
+      mkdirSync(join(path, 'deeper'));
+      dropFixture('rbc.csv', 'deeper/rbc.csv');
+      dropFixture('rbc.csv', '.hidden.csv');
+      dropFixture('rbc.csv', 'rbc.csv.part');
+      dropFixture('rbc.csv', 'notes.txt');
+      await settle();
+      expect(await imports()).toEqual([]);
+      expect((await status()).files).toEqual([]);
+      dropFixture('rbc.csv', 'LOUD.CSV');
+      await settle();
+      expect(await imports()).toMatchObject([{ fileName: 'LOUD.CSV' }]);
+    } finally {
+      rmSync(outside, { recursive: true });
+    }
+  });
+
+  it('that cannot be read says so once, and the others go on', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await watch();
+    drop('a broken.ofx', 'not a statement');
+    drop('b huge.csv', new Uint8Array(maxFileBytes + 1));
+    dropFixture('rbc.csv');
+    await settle();
+    await settle();
+    const { files } = await status();
+    expect(files.map(({ name, state }) => [name, state])).toEqual([
+      ['a broken.ofx', 'failed'],
+      ['b huge.csv', 'failed'],
+    ]);
+    expect(files[1]?.message).toBe('This file is too large. Files can have 10 MB.');
+    expect(await imports()).toHaveLength(1);
+    expect(log).not.toHaveBeenCalled();
+
+    // Once it is put right, it is read.
+    drop('a broken.ofx', month([['a', '2026-03-02', '-4.75', 'TINY KETTLE']]));
+    await settle();
+    expect(await imports()).toHaveLength(2);
+    expect((await status()).files).toMatchObject([{ name: 'b huge.csv' }]);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('that may not be opened yet is tried again', async () => {
+    await watch();
+    dropFixture('rbc.csv');
+    chmodSync(join(path, 'rbc.csv'), 0);
+    await settle();
+    expect((await status()).files).toMatchObject([{ name: 'rbc.csv', state: 'failed' }]);
+    chmodSync(join(path, 'rbc.csv'), 0o600);
+    await look();
+    expect(await imports()).toHaveLength(1);
+    expect((await status()).files).toEqual([]);
+  });
+
+  it('keeps no number of an account in what is stored about it', async () => {
+    await watch();
+    drop('1234567-0001.ofx', month([['a', '2026-03-02', '-4.75', 'TINY KETTLE']]));
+    drop('4111222233334242.csv', new Uint8Array(maxFileBytes + 1));
+    await settle();
+    const kept = JSON.stringify([
+      db.select().from(settings).all(),
+      db.select({ name: importBatches.fileName }).from(importBatches).all(),
+      await status(),
+    ]);
+    expect(kept).not.toMatch(/1234567|41112222/);
+    expect((await status()).files).toMatchObject([{ name: '4242.csv' }]);
+  });
+});
+
+describe('saving by itself', () => {
+  /** An account that a file with this number was imported into, and read in a way that has a name. */
+  async function teach() {
+    const { id, routes } = await upload(month([['a', '2026-03-02', '-4.75', 'TINY KETTLE']]), null);
+    const [{ key, currency } = { key: '', currency: null }] = routes;
+    await confirm(id, { routes: [{ key, currency, accountId: own['0001'] }] });
+    return commit(id, { profileName: 'My bank' });
+  }
+  const next = month([['b', '2026-03-09', '-9.00', 'COPPER KITE']]);
+
+  it('happens to a file read in a way that the owner agreed to, for accounts known by number', async () => {
+    await watch({ autoSave: true });
+    dropFixture('rbc.csv');
+    await settle();
+    const [first] = await imports();
+    // Nobody has agreed to anything yet.
+    expect(first).toMatchObject({ status: 'preview' });
+    await agree(first?.id ?? '');
+
+    const text = readFileSync('fixtures/imports/ca/rbc.csv', 'utf8').split('\n');
+    const later = text[2]?.replace('3/3/2026', '4/7/2026');
+    drop('april.csv', [text[0], later, ''].join('\n'));
+    const { changedAt } = await status();
+    await settle();
+    expect((await imports())[0]).toMatchObject({
+      ...{ fileName: 'april.csv', status: 'committed', counts: { added: 1 } },
+    });
+    expect((await status()).changedAt).not.toBe(changedAt);
+    expect(saved()).toBe(17);
+  });
+
+  it('does not happen unless the owner wants it', async () => {
+    await teach();
+    await watch();
+    drop('next.ofx', next);
+    await settle();
+    expect(await imports()).toMatchObject([{ status: 'preview' }, { status: 'committed' }]);
+    // Nor to one that waits since before.
+    await watch({ autoSave: true });
+    await settle();
+    expect(await imports()).toMatchObject([{ status: 'preview' }, { status: 'committed' }]);
+  });
+
+  it('happens to a file that a saved way reads', async () => {
+    await teach();
+    await watch({ autoSave: true });
+    drop('next.ofx', next);
+    await settle();
+    expect(await imports()).toMatchObject([{ status: 'committed' }, { status: 'committed' }]);
+  });
+
+  it('looks at everything that the page of an import would point out', async () => {
+    await teach();
+    const clear = await upload(next, null);
+    expect(isClear(db, clear)).toBe(true);
+    const { proposed, mapping } = clear;
+    const category = { path: 'Fun', rows: 1, categoryId: null, create: false, canCreate: true };
+    const open: ImportBlocker = {
+      ...{ about: 'sign', reason: 'unproven', lines: [], rows: 1, waitsFor: [] },
+    };
+    const remarks: Partial<ImportPreview>[] = [
+      ...[{ blockers: [open] }, { linesLeftOut: 1 }, { reusedIds: 1 }, { slowRuleIds: ['a'] }],
+      ...[{ hasInvestments: true }, { balanceDisagrees: true }, { categories: [category] }],
+      { balancesLeftOut: [{ accountId: own['0001'] ?? '', reason: 'left' }] },
+      ...[{ proposed: { ...proposed, invalid: 1 } }, { proposed: { ...proposed, match: 1 } }],
+      ...[{ mappingFrom: 'detected' as const }, { mappingFrom: 'owner' as const }],
+      { mapping: simpleMapping({ hasHeader: false }) },
+      { routes: clear.routes.map((route) => ({ ...route, accountId: own['0002'] ?? '' })) },
+      { routes: clear.routes.map((route) => ({ ...route, accountId: null })) },
+      { routes: clear.routes.map((route) => ({ ...route, key: '' })) },
+    ];
+    for (const remark of remarks) {
+      expect(isClear(db, { ...clear, ...remark }), JSON.stringify(remark)).toBe(false);
+    }
+    const detected = { ...clear, mappingFrom: 'detected' as const, mapping };
+    expect(isClear(db, { ...detected, bank: { name: 'Teal', isVerified: false } })).toBe(false);
+    // Somebody checked this bank with real files.
+    expect(isClear(db, { ...detected, bank: { name: 'Teal', isVerified: true } })).toBe(true);
+    const known = { ...category, categoryId: own['0001'] ?? '' };
+    expect(isClear(db, { ...clear, categories: [known] })).toBe(true);
+    expect(isClear(db, { ...clear, mapping: simpleMapping() })).toBe(true);
+  });
+
+  const held: [string, () => Promise<unknown> | unknown, string][] = [
+    [
+      'of an account that no file filled before',
+      () => {},
+      month([['b', '2026-03-09', '-9.00', 'COPPER KITE']], '1234567-0002'),
+    ],
+    ['that names no account', () => {}, month([['b', '2026-03-09', '-9.00', 'KITE']], '')],
+    ['with a row that cannot be read', () => {}, next.replace('-9.00', 'nine')],
+    ['with investments', () => {}, next.replace('</OFX>', '<INVSTMTRS></INVSTMTRS></OFX>')],
+    [
+      'with a row that is only probably here already',
+      () =>
+        addTransaction(
+          db,
+          { accountId: own['0001'] ?? '', date: '2026-03-08', amount: -900 },
+          'manual',
+        ),
+      next,
+    ],
+    [
+      'read in a way that nobody saved',
+      async () => {
+        const { items } = await call<{ items: { id: string }[] }>('GET', '/profiles');
+        for (const { id } of items) await call('DELETE', `/profiles/${id}`, undefined, 204);
+      },
+      next,
+    ],
+  ];
+  it.each(held)('leaves a file %s to the owner', async (_, before, file) => {
+    await teach();
+    await before();
+    await watch({ autoSave: true });
+    drop('next.ofx', file);
+    await settle();
+    expect(await imports()).toMatchObject([{ status: 'preview' }, { status: 'committed' }]);
+  });
+});
+
+describe('moving imported files', () => {
+  it('happens once they are imported, and never over another file', async () => {
+    await watch({ moveDone: true });
+    mkdirSync(join(path, 'Imported'));
+    drop('Imported/rbc.csv', 'an older one');
+    dropFixture('rbc.csv');
+    drop('broken.ofx', 'not a statement');
+    await settle();
+    expect(readdirSync(path).sort()).toEqual(['Imported', 'broken.ofx', 'rbc.csv']);
+    const [first] = await imports();
+    await agree(first?.id ?? '');
+    await look();
+    expect(readdirSync(path).sort()).toEqual(['Imported', 'broken.ofx']);
+    expect(readdirSync(join(path, 'Imported')).sort()).toEqual(['rbc (2).csv', 'rbc.csv']);
+    expect(readFileSync(join(path, 'Imported/rbc.csv'), 'utf8')).toBe('an older one');
+    expect(readFileSync(join(path, 'Imported/rbc (2).csv'))).toEqual(
+      Buffer.from(fixture('ca/rbc.csv')),
+    );
+    expect(await imports()).toHaveLength(1);
+  });
+
+  it('takes the copies of an imported file along', async () => {
+    await watch({ moveDone: true });
+    dropFixture('rbc.csv');
+    dropFixture('rbc.csv', 'same.csv');
+    await settle();
+    await agree((await imports())[0]?.id ?? '');
+    await look();
+    expect(readdirSync(join(path, 'Imported')).sort()).toEqual(['rbc.csv', 'same.csv']);
+  });
+
+  it('leaves a file that changed since, and says when it cannot be done', async () => {
+    await watch({ moveDone: true });
+    dropFixture('rbc.csv');
+    await settle();
+    const [first] = await imports();
+    await agree(first?.id ?? '');
+    writeFileSync(join(path, 'Imported'), 'in the way');
+    await look();
+    expect((await status()).files).toEqual([
+      { name: 'rbc.csv', state: 'stuck', message: 'It is imported, but could not be moved.' },
+    ]);
+    rmSync(join(path, 'Imported'));
+    drop('rbc.csv', 'Something else');
+    await look();
+    expect(readdirSync(path)).toEqual(['rbc.csv']);
+  });
+
+  it('does not follow a link out of the folder', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'openfin-outside-'));
+    try {
+      await watch({ moveDone: true });
+      symlinkSync(outside, join(path, 'Imported'));
+      dropFixture('rbc.csv');
+      await settle();
+      await agree((await imports())[0]?.id ?? '');
+      await look();
+      expect(readdirSync(outside)).toEqual([]);
+      expect((await status()).files).toMatchObject([{ state: 'stuck' }]);
+    } finally {
+      rmSync(outside, { recursive: true });
+    }
+  });
+});
+
+describe('the folder', () => {
+  it('is none at first, and can be turned off again', async () => {
+    expect(await status()).toEqual({
+      ...{ path: null, autoSave: false, moveDone: false, error: null, files: [], changedAt: null },
+    });
+    await look();
+    await watch();
+    expect((await status()).path).toBe(path);
+    await watch({ path: null });
+    dropFixture('rbc.csv');
+    await settle();
+    expect(await imports()).toEqual([]);
+  });
+
+  it('has to be there, with its whole path', async () => {
+    const values = { autoSave: false, moveDone: false };
+    const refusal = (path: string) => refused('PUT', '/folder', { ...values, path });
+    expect((await refusal(join(path, 'nowhere'))).message).toBe('There is no folder at this path.');
+    drop('file.csv', 'x');
+    expect((await refusal(join(path, 'file.csv'))).code).toBe('no_folder');
+    expect((await refusal(relative('.', path))).message).toContain('whole path');
+    expect((await status()).path).toBeNull();
+    // The home folder has a short name that everyone uses.
+    expect((await watch({ path: '~' })).path).toBe(homedir());
+  });
+
+  it('that is gone for now can still be set up', async () => {
+    await watch();
+    rmSync(path, { recursive: true });
+    await look();
+    expect(await watch({ moveDone: true })).toMatchObject({
+      ...{ path, moveDone: true, error: 'There is no folder at this path.' },
+    });
+  });
+
+  it('is not read when it has far too many files', async () => {
+    await watch();
+    for (let index = 0; index <= maxFolderFiles; index++) drop(`${index}.csv`, 'x');
+    await settle();
+    expect(await status()).toMatchObject({ files: [], error: expect.stringContaining('500') });
+    expect(await imports()).toEqual([]);
+  });
+
+  it('starts afresh when another one is chosen', async () => {
+    await watch();
+    drop('broken.ofx', 'not a statement');
+    await settle();
+    const other = mkdtempSync(join(tmpdir(), 'openfin-other-'));
+    try {
+      expect(await watch({ path: other })).toMatchObject({ path: other, files: [] });
+    } finally {
+      rmSync(other, { recursive: true });
+    }
+  });
+
+  it('is left alone when the owner turns it off while a file is read', async () => {
+    await watch();
+    dropFixture('rbc.csv');
+    dropFixture('rbc.qfx');
+    await look();
+    const other = mkdtempSync(join(tmpdir(), 'openfin-other-'));
+    try {
+      const looking = look();
+      await watch({ path: other });
+      await looking;
+      expect(await status()).toMatchObject({ path: other, files: [], error: null });
+      // At most the file that was read just then.
+      expect((await imports()).length).toBeLessThan(2);
+    } finally {
+      rmSync(other, { recursive: true });
+    }
+  });
+
+  it('stores nothing while nothing changes', async () => {
+    await watch();
+    dropFixture('rbc.csv');
+    await settle();
+    const before = db.select().from(settings).all();
+    const total = () => db.get(sql`select total_changes()`);
+    const changes = total();
+    await settle();
+    expect(total()).toEqual(changes);
+    expect(db.select().from(settings).all()).toEqual(before);
+  });
+
+  it('reads files in the order they were made', async () => {
+    await watch();
+    drop('a.ofx', month([['a', '2026-03-02', '-4.75', 'TINY KETTLE']]));
+    drop('b.ofx', month([['b', '2026-03-03', '-4.75', 'TINY KETTLE']]));
+    utimesSync(join(path, 'a.ofx'), 2_000_000, 2_000_000);
+    utimesSync(join(path, 'b.ofx'), 1_000_000, 1_000_000);
+    await settle();
+    expect((await imports()).map(({ fileName }) => fileName)).toEqual(['a.ofx', 'b.ofx']);
+  });
+
+  it('is looked at again and again, and after a failure too, until it is stopped', async () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const looked = vi.fn(async () => {
+      throw new Error('Broken');
+    });
+    const stop = startFolderWatch(db, looked);
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(looked.mock.calls.length).toBeGreaterThanOrEqual(3);
+    // The same failure is only worth one line.
+    expect(log).toHaveBeenCalledTimes(1);
+    stop();
+    const { length } = looked.mock.calls;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(looked).toHaveBeenCalledTimes(length);
+  });
+
+  it('is never looked at twice at once', async () => {
+    vi.useFakeTimers();
+    let release = () => {};
+    const looked = vi.fn(() => new Promise<void>((resolve) => (release = resolve)));
+    const stop = startFolderWatch(db, looked);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(looked).toHaveBeenCalledTimes(1);
+    release();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(looked).toHaveBeenCalledTimes(2);
+    stop();
+  });
+});
+
+it('knows an import by what it stored', async () => {
+  await watch();
+  dropFixture('rbc.csv');
+  await settle();
+  const [batch] = await imports();
+  const row = db
+    .select()
+    .from(importBatches)
+    .where(eq(importBatches.id, batch?.id ?? ''))
+    .get();
+  expect(row?.fileHash).toMatch(/^[0-9a-f]{64}$/);
+});
