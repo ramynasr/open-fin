@@ -32,6 +32,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   reference.ts         the lists of accounts, categories, tags and payees behind the pickers
   reports.ts           report data from ledger lines; see "Reports"
   names.ts             the keys that keep names unique, and accent-free text for searching
+  recurrence.ts        the dates on which something that repeats falls due; see "Recurring"
   <feature>.ts         request/response schemas and types for one feature
 src/db/
   schema/<feature>.ts  Drizzle tables (complete schema lands in the foundation PR)
@@ -524,6 +525,33 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - `/reports` keeps all of this in its URL under the same names, with `chart` for the drawing.
   `src/web/features/reports/` has `useReport` and `reportLinesOptions` in `queries.ts`, `LinesPanel` in
   `lines-panel.tsx`, and `ReportChart`, `GroupTable` and `NetTable`, which draw one currency of a report.
+
+## Recurring
+
+A series is a schedule with an amount, a payee and an account. An occurrence is one due date of it.
+
+- **Dates** come only from `src/shared/recurrence.ts`, which is pure: `occurrencesBetween(series, range)`
+  and `nextOccurrences(series, from, count)`. The rules for short months, weeks and ends are at its top.
+- **Generation** keeps a row for each date up to 13 months ahead. It runs when a series is saved and in
+  the `daily` hook, which only adds what comes after the last date. A new series also gets the past
+  12 months, and keeps of those what matching finds paid and what is at most 10 days late.
+- **A change of a series** applies to what is open and due from today on. An open occurrence is made
+  again from the schedule unless it has values of its own. What is paid, dismissed, overdue or changed by
+  hand stays, and the nearest new date gives way to it. What was due before today keeps its old amount.
+  Ending a series removes every open occurrence after the end.
+- **Matching** is `settle(db)`, in the phase `match` of `transactions.changed` and `daily`. It looks at
+  all open occurrences, so it needs no list of what changed and may run at any time. Rules are in
+  `matching.ts` and in `amountFits` of `src/shared/recurring.ts`: same payee, same account, 10 days, the
+  amount of the occurrence. A split is matched by its total.
+- The link is `transactions.recurring_occurrence_id`, written with `linkOccurrences`. `status` is `paid`
+  exactly when a live transaction has the link. **Matching only ever adds links.** The owner takes one away, which
+  the whole series remembers, and so does deleting the transaction. On a deleted transaction the link
+  stays only if it was made by hand, so that restoring it brings the link back.
+- A linked transaction changes in nothing else: its category and exclusions stay what they were.
+- Totals per month and year count occurrences by due date, with the real amount once paid.
+  `totalRanges` says which: this month, and the 12 full months after it.
+- Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&status&seriesId`.
+  `amount` is what to count, and `overdue` is worked out from the day it is read.
 
 ## Testing and gates
 
