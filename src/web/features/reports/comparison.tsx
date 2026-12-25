@@ -283,6 +283,7 @@ export function ComparisonTable({ report, section, onDrill }: FigureProps) {
         id: 'other-refunds',
         header: 'Refunds, other period',
         numeric: true,
+        width: 165,
         value: ({ group }) => group?.other?.refunds,
         cell: (row) => refundsOf(row, true),
         footer: refundsTotal(other, true),
