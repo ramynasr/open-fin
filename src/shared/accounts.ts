@@ -22,7 +22,12 @@ const details = z
   .strictObject({
     name: z.string().trim().min(1, 'Enter a name').max(80, 'Use at most 80 characters'),
     type: z.enum(accountTypes),
-    institution: z.string().trim().max(80, 'Use at most 80 characters').nullable(),
+    institution: z
+      .string()
+      .trim()
+      .max(80, 'Use at most 80 characters')
+      .nullable()
+      .transform((text) => text || null),
     currency: currencySchema,
     /** Only for the kind `credit`. */
     creditLimit: moneySchema.min(0).nullable(),

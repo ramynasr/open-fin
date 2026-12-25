@@ -33,7 +33,7 @@ async function choose(name: string, option: string) {
 }
 
 const blank = {
-  institution: '',
+  institution: null,
   creditLimit: null,
   interestRateBps: null,
   openingBalance: null,

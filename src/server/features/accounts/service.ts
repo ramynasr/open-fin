@@ -154,7 +154,6 @@ export function createAccount(db: Db, values: AccountCreate): Account {
       .insert(accounts)
       .values({
         ...details,
-        institution: details.institution || null,
         sortOrder: nextPosition(tx, kind),
       })
       .returning()
@@ -173,7 +172,6 @@ export function updateAccount(db: Db, id: string, changes: AccountUpdate): Accou
       ...details,
       updatedAt: new Date().toISOString(),
     };
-    if (details.institution !== undefined) next.institution = details.institution || null;
     if (closed !== undefined) {
       next.closedAt = closed ? (row.closedAt ?? new Date().toISOString()) : null;
     }
