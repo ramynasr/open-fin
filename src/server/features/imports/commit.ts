@@ -161,7 +161,7 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
       ...matches.filter((match) => canFill(match, 'category')).map(({ row }) => row),
     ],
     rows,
-    committedAt,
+    { createdAt: committedAt, isOwn: state.idSource === ownSource },
   );
 
   const changes: BatchChanges = {
@@ -448,11 +448,11 @@ function addRecords(
   db: Db,
   categorised: { newCategory: string | null; amount: number | null }[],
   rows: ReviewedRow[],
-  createdAt: string,
+  { createdAt, isOwn }: { createdAt: string; isOwn: boolean },
 ) {
   const created: BatchChanges['created'] = { payees: [], categories: [], tags: [] };
 
-  const find = payeeFinder(db);
+  const find = payeeFinder(db, { isExact: isOwn });
   const payeeIds = new Map<string, string>();
   const payeeIdOf = ({ draft }: DraftRow): string | null => {
     const name = draft?.payeeName?.trim();

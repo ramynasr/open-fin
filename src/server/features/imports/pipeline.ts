@@ -183,7 +183,7 @@ export async function prepare(
   );
   const accountOf = (row: Parameters<typeof nameOf>[0]) => routes.get(nameOf(row))?.accountId;
 
-  const findPayee = payeeFinder(db);
+  const findPayee = payeeFinder(db, { isExact: isOwn });
   const suggestions = new Map<string, string | null>();
   const suggest = (name: string | null, text: string | null) => {
     const id = JSON.stringify([name, text]);
@@ -194,8 +194,6 @@ export async function prepare(
     suggestions.set(id, suggestion);
     return suggestion;
   };
-  /** A name that the owner gave, unless that payee was merged into another one since. */
-  const ownPayee = (name: string | null) => findPayee(name, null)?.name ?? name;
   const paths = new Map<string, ImportCategory>();
   const findCategory = categoryFinder(db);
   const exists = new Set(
@@ -267,7 +265,7 @@ export async function prepare(
             : {
                 ...{ accountId, date, amount, externalId, checkNumber, notes, tagIds: [] },
                 originalDescription: description,
-                payeeName: own ? ownPayee(row.name) : suggest(row.name, description),
+                payeeName: own ? row.name : suggest(row.name, description),
                 status: pending ? 'pending' : 'cleared',
                 categoryId,
                 categorySource: categoryId ? 'import' : null,

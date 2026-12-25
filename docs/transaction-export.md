@@ -62,6 +62,16 @@ Settings → Import reads this file as what it is, without questions.
   Payees, categories and tags that are missing are added. The parts of a split become one split again.
   Importing the file a second time adds nothing.
 
+**The ID says which transaction a row is, and nothing else does:**
+
+- Two transactions that are alike are two, also when each comes in a file of its own. Only a transaction that did
+  not come from an export, such as one from a bank file, is matched by its day, amount and text.
+- Rows that are the same in every column count once, so two exports with some of the same days can be put
+  together. When the rows of one transaction differ, the file is refused and the message names them. That
+  includes a split whose parts are from two different times.
+- The name of a payee is taken as it is written, whatever other names the payees here go by. So a payee that
+  was merged into another one since the export is added again.
+
 What the file does not hold cannot come back:
 
 - Links between transfers. The page for transfers suggests them again.

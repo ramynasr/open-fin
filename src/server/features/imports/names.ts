@@ -42,8 +42,11 @@ function withoutReference(name: string): string {
   return start < lastDigit ? name.slice(0, start) : name;
 }
 
-/** Finds the payee of a name, or of the bank's text, by its own name first and then by the others. */
-export function payeeFinder(db: Db) {
+/**
+ * Finds the payee of a name, or of the bank's text, by its own name first and then by the others.
+ * `isExact` is for names that the owner gave, which no other name stands for.
+ */
+export function payeeFinder(db: Db, { isExact = false } = {}) {
   const { id, name, nameKey: key, defaultCategoryId } = payees;
   const all = db.select({ id, name, key, defaultCategoryId }).from(payees).all();
   const byKey = new Map(all.map((payee) => [payee.key, payee]));
@@ -55,7 +58,7 @@ export function payeeFinder(db: Db) {
     .map((alias) => ({ ...alias, pattern: nameKey(alias.pattern) }));
   return (name: string | null, text: string | null) => {
     const own = name === null ? undefined : byKey.get(nameKey(name));
-    if (own) return own;
+    if (own || isExact) return own;
     const keys = [name, text].flatMap((value) => (value ? [nameKey(value)] : []));
     const alias = (['exact', 'starts_with', 'contains'] as const)
       .flatMap((match) => aliases.filter((alias) => alias.match === match))
