@@ -74,9 +74,9 @@ function LinkTransactionDialog({ row, ...dialog }: DialogState & { row: Transact
       submitDisabled={chosen === null}
       pending={link.isSending}
       errors={link.error ? [link.error.message] : []}
-      onSubmit={() =>
-        chosen && link.send({ id: chosen, transactionId: row.id }, { onSuccess: close })
-      }
+      onSubmit={() => {
+        if (chosen) link.send({ id: chosen, transactionId: row.id }, { onSuccess: close });
+      }}
     >
       <FormFields locked={link.isSending}>
         <Choices
