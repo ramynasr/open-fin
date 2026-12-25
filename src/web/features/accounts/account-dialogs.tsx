@@ -73,6 +73,8 @@ function AccountDialog({ name, account, onDeleted, restingPlace, ...state }: Acc
             It still has a balance of <Money amount={account.balance} currency={account.currency} />
             . Closing keeps that balance and every transaction, and you can reopen the account at
             any time.
+            {!account.excludeFromNetWorth &&
+              ' From today on, your net worth leaves it out, so it changes by that balance.'}
           </>
         }
         confirmLabel="Close account"
