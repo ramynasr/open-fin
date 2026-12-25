@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Db } from '../../db/client.ts';
+import type { Database, Db } from '../../db/client.ts';
 import {
   accounts,
   attachments,
@@ -12,7 +12,7 @@ import {
 import { addAccount, addCategory, addPayee, addTag, createTestDb } from './testing.ts';
 import { createTransaction, type NewPart, setParts, updateTransactions } from './transactions.ts';
 
-let db: Db;
+let db: Database;
 let accountId: string;
 let food: string;
 let transfer: string;
@@ -387,4 +387,109 @@ it('changes more transactions at once than SQLite takes parameters', () => {
   const { id } = createTransaction(db, base(), 'import');
   const ids = [...Array.from({ length: 40_000 }, (_, index) => `gone-${index}`), id];
   expect(updateTransactions(db, ids, { notes: 'Bulk' }, 'manual')).toEqual([id]);
+});
+
+describe('changing many at once', () => {
+  /** What a change leaves behind and returns, or its error. The database stays as it was. */
+  function tryOut(change: (tx: Db) => string[]) {
+    const undo = new Error('undo');
+    let outcome: unknown;
+    try {
+      db.transaction((tx) => {
+        try {
+          const changed = change(tx).toSorted();
+          const rows = tx.select().from(transactions).orderBy(transactions.id).all();
+          const { transactionId, tagId } = transactionTags;
+          const tags = tx.select().from(transactionTags).orderBy(transactionId, tagId).all();
+          outcome = { changed, rows: rows.map((row) => ({ ...row, updatedAt: null })), tags };
+        } catch (error) {
+          outcome = (error as Error).message;
+        }
+        throw undo;
+      });
+    } catch (error) {
+      if (error !== undo) throw error;
+    }
+    return outcome;
+  }
+
+  it('does the same as changing them one by one', () => {
+    let seed = 7;
+    /** Whole numbers below `end`, the same in every run. */
+    const random = (end: number) => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed % end;
+    };
+    const pick = <T>(values: readonly T[]) => values[random(values.length)] as T;
+    const some = <T>(values: readonly T[]) => values.filter(() => random(3) === 0);
+    const maybe = <T>(value: T) => (random(3) === 0 ? value : undefined);
+
+    const tags = ['A', 'B', 'C', 'D'].map((name) => addTag(db, name).id);
+    const payees = [null, addPayee(db, 'Shop').id, addPayee(db, 'Cafe').id];
+    const categories = [null, food, transfer, addCategory(db, 'Card', { parentId: transfer }).id];
+    const by = ['manual', 'rule', 'import'] as const;
+    const own = () => ({
+      categoryId: pick(categories),
+      tagIds: some(tags),
+      notes: pick([null, 'Lunch']),
+      excludeFromPlan: maybe(random(2) === 0),
+      excludeFromReports: maybe(random(2) === 0),
+    });
+    for (let index = 0; index < 60; index++) {
+      const shared = { payeeId: pick(payees), reviewed: random(2) === 0 };
+      const status = pick(['pending', 'cleared'] as const);
+      const parts = random(3) === 0 ? [-700, -300].map((amount) => ({ ...own(), amount })) : [];
+      const { categoryId, ...rest } = own();
+      const values = { ...base(), ...rest, ...shared, status, parts };
+      createTransaction(db, parts.length > 0 ? values : { ...values, categoryId }, pick(by));
+    }
+
+    let [refused, done] = [0, 0];
+    for (let round = 0; round < 200; round++) {
+      const all = db.select().from(transactions).all();
+      const isForParts = random(2) === 0;
+      const rows = all.filter((row) => !isForParts || row.parentId || random(4) === 0);
+      const ids = rows.filter(() => random(3) > 0).map((row) => row.id);
+      const changes = {
+        categoryId: maybe(pick(categories)),
+        notes: maybe(pick([null, 'Lunch', 'Dinner'])),
+        tagIds: maybe(some(tags)),
+        addTagIds: maybe(some(tags)),
+        removeTagIds: maybe(some(tags)),
+        excludeFromPlan: maybe(random(2) === 0),
+        excludeFromReports: maybe(random(2) === 0),
+        ...(!isForParts && {
+          payeeId: maybe(pick(payees)),
+          reviewed: maybe(random(2) === 0),
+          status: maybe(pick(['pending', 'cleared'] as const)),
+        }),
+      };
+      const options = pick([{}, { overwriteManual: true }, { keepProvenance: true }]);
+      const args = [changes, pick(by), options] as const;
+
+      const together = tryOut((tx) => updateTransactions(tx, ids, ...args));
+      const apart = tryOut((tx) => [
+        ...new Set(ids.flatMap((id) => updateTransactions(tx, [id], ...args))),
+      ]);
+      expect(together, `round ${round}: ${JSON.stringify(args)}`).toEqual(apart);
+      if (typeof together === 'string') refused++;
+      else {
+        done++;
+        // The next round starts from what this one left.
+        updateTransactions(db, ids, ...args);
+      }
+    }
+    expect(Math.min(refused, done), 'rounds that were refused, or went through').toBeGreaterThan(
+      40,
+    );
+  });
+
+  it('writes with a few statements, however many there are', () => {
+    const tag = addTag(db, 'Trip').id;
+    const ids = Array.from({ length: 50 }, () => createTransaction(db, base(), 'import').id);
+    const prepare = vi.spyOn(db.$client, 'prepare');
+    updateTransactions(db, ids, { notes: 'Bulk', addTagIds: [tag] }, 'manual');
+    expect(prepare.mock.calls.length).toBeLessThan(12);
+    expect(ids.map(tagsOf)).toEqual(ids.map(() => [tag]));
+  });
 });

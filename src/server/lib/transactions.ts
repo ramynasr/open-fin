@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.ts';
 import { transactionExternalIds, transactions, transactionTags } from '../../db/schema/index.ts';
 import { today } from '../../shared/dates.ts';
@@ -124,17 +124,18 @@ export function setParts(db: Db, transactionId: string, parts: NewPart[], by: Ch
 
     const tree = readCategoryTree(tx);
     const { accountId, date } = parent;
+    const options = { by, tree, respectsManual: by !== 'manual' };
+    const tags = readTags(tx, kept);
+    const planned: RowChange[] = [];
     for (const { id, categorySource, ...values } of parts) {
       const row = id && live.get(id);
-      if (row) changeRow(tx, row, values, { by, tree, respectsManual: by !== 'manual' });
-      else
-        insertRow(
-          tx,
-          { ...values, categorySource, accountId, date, parentId: transactionId },
-          by,
-          tree,
-        );
+      if (row) planned.push(planChange(row, tags.get(row.id), values, options));
+      else {
+        const place = { accountId, date, parentId: transactionId };
+        insertRow(tx, { ...values, categorySource, ...place }, by, tree);
+      }
     }
+    writeChanges(tx, planned);
 
     if (parts.length === 0 || !parent.categoryId) return parent;
     return tx
@@ -177,7 +178,10 @@ function insertRow(
     })
     .returning()
     .get();
-  setTags(db, row.id, tagIds);
+  addTags(
+    db,
+    [...new Set(tagIds)].map((tagId) => [row.id, tagId]),
+  );
   return row;
 }
 
@@ -232,16 +236,19 @@ export function updateTransactions(
         .all()
         .map((row) => row.id),
     );
+    const rows = tx.select().from(transactions).where(inIds(transactions.id, ids)).all();
+    const changesTags = changes.tagIds || changes.addTagIds || changes.removeTagIds;
+    const tags = changesTags ? readTags(tx, ids) : undefined;
     const changed = new Set<string>();
-    for (const row of tx.select().from(transactions).where(inIds(transactions.id, ids)).all()) {
+    const planned = rows.map((row) => {
       const isSplit = splits.has(row.id);
       const wanted = isSplit && by !== 'manual' ? withoutCategory : changes;
-      const touched = changeRow(tx, row, wanted, options);
-      if (touched.length === 0) continue;
-      // An error undoes the whole change, so checking afterwards is safe.
-      if (!keepProvenance) checkSplit(row, isSplit, touched);
-      changed.add(row.parentId ?? row.id);
-    }
+      const change = planChange(row, tags?.get(row.id), wanted, options);
+      if (!keepProvenance) checkSplit(row, isSplit, change.touched);
+      if (change.touched.length > 0) changed.add(row.parentId ?? row.id);
+      return change;
+    });
+    writeChanges(tx, planned);
     return [...changed];
   });
 }
@@ -253,13 +260,22 @@ interface ChangeOptions {
   respectsManual: boolean;
 }
 
-/** Changes one row and returns the properties that were really different. */
-function changeRow(
-  db: Db,
+interface RowChange {
+  id: string;
+  /** The properties that are really different. Without any there is nothing to write. */
+  touched: string[];
+  next: Partial<Row>;
+  addedTags: string[];
+  removedTags: string[];
+}
+
+/** Works out what a change means for one row, without writing it. */
+function planChange(
   row: Row,
+  currentTags: string[] = [],
   changes: TransactionChanges,
   { by, tree, respectsManual }: ChangeOptions,
-): string[] {
+): RowChange {
   const isLocked = (key: keyof TransactionChanges) => {
     const field = manualFieldOf[key];
     return respectsManual && key !== 'addTagIds' && !!field && row.manualFields.includes(field);
@@ -293,24 +309,37 @@ function changeRow(
   }
   next.derivedExclusions = derived.filter((field) => !touched.includes(field));
 
-  if (tagIds || addTagIds || removeTagIds) {
-    const current = readTags(db, row.id);
-    const wanted = new Set([...(tagIds ?? current), ...(addTagIds ?? [])]);
-    for (const id of removeTagIds ?? []) wanted.delete(id);
-    if (wanted.size !== current.length || current.some((id) => !wanted.has(id))) {
-      touched.push(tagIds || removeTagIds ? 'tagIds' : 'addTagIds');
-      setTags(db, row.id, [...wanted]);
-    }
+  const wantedTags = new Set([...(tagIds ?? currentTags), ...(addTagIds ?? [])]);
+  for (const id of removeTagIds ?? []) wantedTags.delete(id);
+  const addedTags = [...wantedTags].filter((id) => !currentTags.includes(id));
+  const removedTags = currentTags.filter((id) => !wantedTags.has(id));
+  if (addedTags.length + removedTags.length > 0) {
+    touched.push(tagIds || removeTagIds ? 'tagIds' : 'addTagIds');
   }
-  if (touched.length === 0) return touched;
 
   if (by === 'manual') next.manualFields = markedBy(touched, row.manualFields);
   else if (by && !respectsManual) {
     const replaced = markedBy(touched.filter((key) => key !== 'addTagIds'));
     next.manualFields = row.manualFields.filter((field) => !replaced.includes(field));
   }
-  db.update(transactions).set(next).where(eq(transactions.id, row.id)).run();
-  return touched;
+  return { id: row.id, touched, next, addedTags, removedTags };
+}
+
+/**
+ * Writes many changes with few statements: one for all rows that get the same values, and one each
+ * for the tags that come and go. Row by row, a change of the whole register takes seconds.
+ */
+function writeChanges(db: Db, changes: RowChange[]) {
+  const real = changes.filter(({ touched }) => touched.length > 0);
+  for (const alike of Map.groupBy(real, ({ next }) => JSON.stringify(next)).values()) {
+    const [{ next }] = alike as [RowChange];
+    const ids = alike.map(({ id }) => id);
+    db.update(transactions).set(next).where(inIds(transactions.id, ids)).run();
+  }
+  const pairs = (key: 'addedTags' | 'removedTags') =>
+    real.flatMap((change) => change[key].map((tagId): TagPair => [change.id, tagId]));
+  removeTags(db, pairs('removedTags'));
+  addTags(db, pairs('addedTags'));
 }
 
 function checkSplit(row: Row, isSplit: boolean, touched: string[]) {
@@ -335,19 +364,32 @@ const markedBy = (columns: string[], already: ManualField[] = []): ManualField[]
       columns.some((column) => manualFieldOf[column as keyof TransactionChanges] === field),
   );
 
-const readTags = (db: Db, transactionId: string) =>
-  db
-    .select()
-    .from(transactionTags)
-    .where(eq(transactionTags.transactionId, transactionId))
-    .all()
-    .map((row) => row.tagId);
-
-function setTags(db: Db, transactionId: string, tagIds: string[]) {
-  db.delete(transactionTags).where(eq(transactionTags.transactionId, transactionId)).run();
-  for (const tagId of new Set(tagIds)) {
-    db.insert(transactionTags).values({ transactionId, tagId }).run();
+/** The tags of these transactions, for those that have any. */
+function readTags(db: Db, transactionIds: string[]): Map<string, string[]> {
+  const isWanted = inIds(transactionTags.transactionId, transactionIds);
+  const tags = new Map<string, string[]>();
+  for (const { transactionId, tagId } of db.select().from(transactionTags).where(isWanted).all()) {
+    const known = tags.get(transactionId);
+    if (known) known.push(tagId);
+    else tags.set(transactionId, [tagId]);
   }
+  return tags;
+}
+
+/** The id of a transaction and that of a tag. */
+type TagPair = [string, string];
+const asRows = (pairs: TagPair[]) =>
+  sql`select value ->> 0, value ->> 1 from json_each(${JSON.stringify(pairs)})`;
+
+function addTags(db: Db, pairs: TagPair[]) {
+  if (pairs.length > 0) db.insert(transactionTags).select(asRows(pairs)).run();
+}
+
+function removeTags(db: Db, pairs: TagPair[]) {
+  if (pairs.length === 0) return;
+  const { transactionId, tagId } = transactionTags;
+  const isPair = sql`(${transactionId}, ${tagId}) in (${asRows(pairs)})`;
+  db.delete(transactionTags).where(isPair).run();
 }
 
 function withoutUndefined<T extends object>(values: T, keep = (_key: keyof T) => true): T {
