@@ -787,6 +787,7 @@ describe('what the owner chose to do with edited rows', () => {
     expect(all()).toHaveLength(7);
     await call('POST', `/${id}/undo`, { edited: 'remove' }, 400);
     expect(await undo(id, 'keep')).toMatchObject({ kept: 2 });
+    expect(await call('GET', `/${id}`), 'also later').toMatchObject({ status: 'undone', kept: 2 });
     expect(all()).toHaveLength(2);
   });
 

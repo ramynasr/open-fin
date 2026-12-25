@@ -431,11 +431,10 @@ export interface UndoPlan {
 export interface SavedImport extends ImportBatch {
   /** Rules that took too long, so they were left out for all rows. */
   slowRuleIds: string[];
-}
-
-/** An import that was taken back. */
-export interface UndoneImport extends ImportBatch {
-  /** Transactions of it that stay, because the owner has worked on them and wanted that. */
+  /**
+   * How many of its transactions stayed when it was undone, because the owner has worked on them and
+   * wanted that. 0 while it is in place.
+   */
   kept: number;
 }
 

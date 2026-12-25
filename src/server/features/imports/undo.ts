@@ -154,10 +154,10 @@ export const planUndo = (db: Db, batch: Batch): UndoPlan => examine(db, batch).p
  * Takes an import back: what it added goes, and what it matched gets its earlier values back, except
  * where they were changed again since. Transactions that it added or brought back and that the owner
  * has worked on need a decision, which is about them as the owner saw them. Rows the owner had
- * deleted are remembered, so that the next import leaves them out. Says how many edited ones stay.
+ * deleted are remembered, so that the next import leaves them out.
  */
-export async function undoBatch(db: Db, batchId: string, choice: ImportUndo = {}): Promise<number> {
-  const { transactionIds, source, kept } = db.transaction((tx) => {
+export async function undoBatch(db: Db, batchId: string, choice: ImportUndo = {}): Promise<void> {
+  const { transactionIds, source } = db.transaction((tx) => {
     const batch = findBatch(tx, batchId);
     const { plan, added, back } = examine(tx, batch);
     if (plan.blockedBy.length > 0) {
@@ -176,14 +176,12 @@ export async function undoBatch(db: Db, batchId: string, choice: ImportUndo = {}
     }
     return {
       transactionIds: takeBack(tx, batch, added, back, wantsRemoved),
-      kept: wantsRemoved ? 0 : plan.edited,
       source: batch.source === 'sync' ? ('sync' as const) : ('import' as const),
     };
   });
   if (transactionIds.length > 0) {
     await emit('transactions.changed', { db, transactionIds, source });
   }
-  return kept;
 }
 
 function takeBack(
@@ -194,6 +192,7 @@ function takeBack(
   withEdited: boolean,
 ): string[] {
   const changes = batch.changes as BatchChanges;
+  const kept = withEdited ? 0 : edited.length + back.edited.length;
   const removed = [...untouched, ...deleted, ...(withEdited ? edited : [])].map((row) => row.id);
   bury(db, deleted, changes, new Set(withEdited ? [] : edited.map((row) => row.id)));
   const leftovers = readLeftovers(db, removed, changes);
@@ -228,7 +227,10 @@ function takeBack(
   removeUnused(db, changes.created, batch.committedAt ?? '');
   for (const { created, committedAt } of leftovers) removeUnused(db, created, committedAt ?? '');
   db.update(importBatches)
-    .set({ status: 'undone', undoneAt: new Date().toISOString() })
+    .set({
+      ...{ status: 'undone', undoneAt: new Date().toISOString() },
+      changes: { ...changes, kept } satisfies BatchChanges,
+    })
     .where(eq(importBatches.id, batch.id))
     .run();
   if (changes.profile) {

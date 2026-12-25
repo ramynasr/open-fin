@@ -562,8 +562,8 @@ export function viewBatch(db: Db, batch: Listed): ImportBatch {
 
 /** An import that is saved, with what is only of interest when looking at that one. */
 export function viewSaved(db: Db, batch: Batch): SavedImport {
-  const { slowRuleIds = [] } = (batch.changes ?? {}) as Partial<BatchChanges>;
-  return { ...viewBatch(db, batch), slowRuleIds };
+  const { slowRuleIds = [], kept = 0 } = (batch.changes ?? {}) as Partial<BatchChanges>;
+  return { ...viewBatch(db, batch), slowRuleIds, kept };
 }
 
 export function viewPreview(db: Db, batch: Batch): ImportPreview {

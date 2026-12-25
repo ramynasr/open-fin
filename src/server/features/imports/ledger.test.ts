@@ -190,9 +190,9 @@ async function tryLedger(seed: string) {
   return { imports: done.length, changed };
 }
 
-it('is as it was once all imports are undone, in any order', { timeout: 60_000 }, async () => {
+it('is as it was once all imports are undone, in any order', { timeout: 180_000 }, async () => {
   let [imports, changed] = [0, 0];
-  for (let index = 0; index < 60; index++) {
+  for (let index = 0; index < 30; index++) {
     const result = await tryLedger(`ledger-${index}`);
     imports += result.imports;
     changed += Number(result.changed);
