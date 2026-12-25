@@ -489,3 +489,13 @@ describe('rows', () => {
     expect(grid().getAttribute('aria-rowcount')).toBe('501');
   });
 });
+
+it('goes back to the first row when the query changes, and stays put when rows are added', () => {
+  const { rerender } = render(<DataTable {...defaults} rows={many} queryKey="by date" />);
+  const frame = grid().parentElement as HTMLElement;
+  frame.scrollTop = 4000;
+  rerender(<DataTable {...defaults} rows={[...many]} queryKey="by date" />);
+  expect(frame.scrollTop).toBe(4000);
+  rerender(<DataTable {...defaults} rows={many} queryKey="by amount" />);
+  expect(frame.scrollTop).toBe(0);
+});

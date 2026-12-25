@@ -85,6 +85,8 @@ export interface DataTableProps<T extends object> {
   /** Accessible name of the table. */
   label: string;
   rows: readonly T[];
+  /** Names what the rows were asked for by. When it changes, the table goes back to its top. */
+  queryKey?: string;
   /** Keep this array and `rows` stable between renders, or every render sorts again. */
   columns: readonly DataColumn<T>[];
   getRowId: (row: T) => string;
@@ -216,6 +218,7 @@ export function DataTable<T extends object>({
   ref,
   label,
   rows,
+  queryKey,
   columns,
   getRowId,
   getRowLabel,
@@ -305,6 +308,12 @@ export function DataTable<T extends object>({
   // biome-ignore lint/correctness/useExhaustiveDependencies: rows must be measured again when their height changes
   useEffect(() => virtualizer.measure(), [virtualizer, density, asCards]);
   const virtualItems = virtualizer.getVirtualItems();
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the place in one list means nothing in another
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    setActiveId(null);
+  }, [queryKey]);
 
   const lastDrawn = virtualItems.at(-1);
   const nearEnd = lastDrawn !== undefined && lastDrawn.index >= items.length - PAGE_STEP;
