@@ -552,6 +552,8 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   `totalRanges` says which: this month, and the 12 full months after it.
 - Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&status&seriesId`.
   `amount` is what to count, and `overdue` is worked out from the day it is read.
+- In the web app, `describeSchedule` says a schedule in words, and `useRecurringDialogs` draws every dialog
+  about a series or a date. Everything that changes a link invalidates `recurring` and `transactions`.
 
 ## Testing and gates
 
