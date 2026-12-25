@@ -1017,8 +1017,9 @@ answer from one read of the balances.
   with that day. For an opening balance this is the day the owner entered, although the balance is known
   from the end of the day before.
 - `partlySince` of a currency says that its records cover only part of the range: they begin after the
-  day that was asked for, or an account that counts and is still open begins later than the range. It is
-  the day from which they are complete. The page, the table and the card then show both amounts and the
+  day that was asked for, or an account that counts begins later than the range. That holds also when it
+  was closed since, because its money can be in another account by now. It is the day from which they are
+  complete. The page, the table and the card then show both amounts and the
   difference, no percentage, and a note.
 - A closed account counts up to the day before it was closed, whatever balance it was closed with.
 - Points are a day apart for up to 3 months, a week for up to a year, the ends of months for up to 20

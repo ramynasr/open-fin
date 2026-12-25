@@ -55,8 +55,9 @@ export interface NetWorthSection {
   /** The days covered. They begin with the records when the range asks for more. */
   range: DateRange;
   /**
-   * The day from which the records of every open account that counts are there, when that is not for
-   * the whole range. The start then lacks some of them, so a change from it gets no percentage.
+   * The day from which the records of every account that counts are there, also of those closed during
+   * the range, when that is not for the whole range. The start then lacks some of them, so a change
+   * from it gets no percentage.
    */
   partlySince: string | null;
   /** Oldest first, with the first and the last day of the range. Empty when no account counts. */
@@ -158,7 +159,8 @@ function buildSection(
   );
   const firstDay = first(begun.map((account) => account.firstDay));
   const from = last([asked, firstDay]) ?? today;
-  const late = begun.filter((account) => !account.closedOn && (account.firstDay ?? from) > from);
+  // Also of one that was closed since: what it held can be in the others by now.
+  const late = begun.filter((account) => (account.firstDay ?? from) > from);
   const isCut = asked !== null && asked < from;
   const points = sampleDays({ from, to: today }).map((date): NetWorthPoint => {
     const sums = { asset: 0, debt: 0 };

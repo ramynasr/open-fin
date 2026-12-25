@@ -235,8 +235,13 @@ describe('what accounts add up to', () => {
     expect(partly([old, mortgage, later], 'all')).toBe('2026-02-01');
     expect(partly([old, mortgage, later], '3m')).toBeNull();
     expect(partly([old, { ...mortgage, counted: false }], '1y')).toBeNull();
-    // It is part of neither end.
-    expect(partly([old, { ...mortgage, closedOn: '2026-01-01' }], '1y')).toBeNull();
+    // It is part of neither end, but its money can be in the one of today.
+    const closed = { ...mortgage, closedOn: '2026-01-01' };
+    expect(partly([old, closed], '1y')).toBe('2025-10-01');
+    expect(partly([old, { ...closed, counted: false }], '1y')).toBeNull();
+    expect(partly([old, closed], '3m'), 'closed before the range').toBeNull();
+    const sameDay = { ...mortgage, closedOn: '2025-10-01' };
+    expect(partly([old, sameDay], '1y'), 'never counted').toBeNull();
     expect(partly([old, held({}), held({ '2026-06-01': 1_00 })], '1y'), 'no records').toBeNull();
   });
 

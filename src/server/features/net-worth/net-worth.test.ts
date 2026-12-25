@@ -214,6 +214,23 @@ describe('net worth', () => {
     expect(await expectNetSql(on), 'open again').toEqual([1025_00]);
   });
 
+  it('says that records are missing also when their account was closed since', async () => {
+    const old = addAccount(db, { name: 'Old Savings', type: 'savings' }).id;
+    setOpeningBalance(db, chequing, '2024-01-01', 1000_00);
+    setOpeningBalance(db, old, '2025-09-01', 30_000_00);
+    // The money is not new, but it was in no record when the range began.
+    addTransaction(db, { accountId: old, date: '2026-02-02', amount: -30_000_00 });
+    addTransaction(db, { accountId: chequing, date: '2026-02-02', amount: 30_000_00 });
+    const read = async () => {
+      const { partlySince, points } = await sectionOf('1y');
+      return [partlySince, ...[points[0], points.at(-1)].map((point) => point && netOf(point))];
+    };
+    const expected = ['2025-09-01', 1000_00, 31_000_00];
+    expect(await read()).toEqual(expected);
+    expect((await call('PATCH', `/accounts/${old}`, { closed: true })).status).toBe(200);
+    expect(await read(), 'closed').toEqual(expected);
+  });
+
   it('begins with the first record, whether that is a balance or a transaction', async () => {
     addAccount(db, { name: 'Empty' });
     expect(await sectionOf('all')).toMatchObject({ points: [] });

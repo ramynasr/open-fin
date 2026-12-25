@@ -276,6 +276,23 @@ it('tells records that are cut short from an account that is later than others',
   expect(await text()).not.toMatch(/begin/);
 });
 
+/** Savings that were not on record a year ago, moved to another account and closed. */
+const moved = [
+  held(1, 'Everyday', [1000_00, 31_000_00]),
+  held(2, 'Old Savings', [30_000_00, 0], { since: '2025-09-01', closedOn: '2026-05-10' }),
+];
+
+it('has no percentages either when an account that begins later was closed since', async () => {
+  serve(moved);
+  open();
+  expect(await figure(/^Net worth today/)).toBe('$31,000.00Up $30,000.00 since May 17, 2025');
+  expect(await figure('Assets')).toBe('$31,000.00Up $30,000.00');
+  const shown = (await section()).textContent;
+  expect(shown).toContain('begin during this range: Old Savings on Sep 1, 2025.');
+  expect(shown).toContain('Without records of the whole range there are no percentages.');
+  expect(shown).not.toContain('%');
+});
+
 it('says why there is nothing of accounts that were closed before the range', async () => {
   serve([
     ...household.slice(0, 3),
@@ -512,6 +529,15 @@ it('says on the card since when it is, and that the records are not complete', a
   openCard();
   await screen.findByText('$20.00');
   expect(document.body.textContent).not.toMatch(/US dollars|complete/);
+});
+
+it('has no percentage on the card either when such an account was closed since', async () => {
+  serve(moved);
+  openCard();
+  await screen.findByText('$31,000.00');
+  const shown = document.body.textContent;
+  expect(shown).toContain('The records are only complete from Sep 1, 2025.');
+  expect(shown).not.toContain('%');
 });
 
 it('hides the amounts on the card and beside the chart as well', async () => {
