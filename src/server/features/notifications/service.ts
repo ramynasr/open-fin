@@ -1,9 +1,12 @@
+import { createHash } from 'node:crypto';
 import { and, desc, eq, isNull, lt, or, type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
-import { notifications, notificationRules as rules } from '../../../db/schema/index.ts';
+import { accounts, notifications, notificationRules as rules } from '../../../db/schema/index.ts';
 import {
+  isPageLink,
   type KindUpdate,
   type Notice,
+  type NoticeFields,
   type NoticeKindSettings,
   type NoticeList,
   type NoticeSettings,
@@ -12,6 +15,7 @@ import {
   settingsSchema,
 } from '../../../shared/notifications.ts';
 import { fail } from '../../lib/errors.ts';
+import { inIds } from '../../lib/in-ids.ts';
 import {
   checkNotices,
   isPaused,
@@ -27,7 +31,8 @@ const { id, createdAt, readAt } = notifications;
 type Row = typeof notifications.$inferSelect;
 
 function toNotice({ id, kind, title, body, link, createdAt, readAt }: Row): Notice {
-  return { id, kind, title, text: readText(body), link, createdAt, readAt };
+  const page = link !== null && isPageLink(link) ? link : null;
+  return { id, kind, title, text: readText(body), link: page, createdAt, readAt };
 }
 
 /** One that cannot be read leaves a notice without text, not a list that does not load. */
@@ -102,8 +107,32 @@ function describeKind(db: Db, { id, name, summary, fields }: NoticeKind): Notice
   // Until a kind has looked for the first time, it has no row and its defaults hold.
   const rule = ruleOf(db, id);
   const settings = readSettings(fields, rule?.settings);
-  return { id, name, summary, fields, settings, isOn: rule?.enabled ?? true };
+  const chosen = chosenAccounts(fields, settings);
+  const known = new Set(readAccounts(db, chosen).map((account) => account.id));
+  return {
+    ...{ id, name, summary, fields, settings, isOn: rule?.enabled ?? true },
+    version: versionOf(settings),
+    missingAccounts: chosen.filter((accountId) => !known.has(accountId)),
+  };
 }
+
+const versionOf = (settings: object) =>
+  createHash('sha256').update(JSON.stringify(settings)).digest('base64url').slice(0, 16);
+
+/** The accounts that were chosen in any of the settings. */
+const chosenAccounts = (fields: NoticeFields, settings: Record<string, unknown>) => [
+  ...new Set(
+    Object.entries(fields).flatMap(([name, { type }]) =>
+      type === 'accounts' ? ((settings[name] ?? []) as string[]) : [],
+    ),
+  ),
+];
+const readAccounts = (db: Db, ids: string[]) =>
+  db
+    .select({ id: accounts.id, kind: accounts.kind })
+    .from(accounts)
+    .where(inIds(accounts.id, ids))
+    .all();
 
 export const readNoticeSettings = (db: Db): NoticeSettings => ({
   isPaused: isPaused(db),
@@ -121,7 +150,7 @@ export function setPaused(db: Db, value: boolean) {
 }
 
 /** Changes one kind. What a new setting finds is told at once, unless the kind was off. */
-export function updateKind(db: Db, kindId: string, { isOn, settings }: KindUpdate) {
+export function updateKind(db: Db, kindId: string, { isOn, settings, version }: KindUpdate) {
   const kind = noticeKind(kindId) ?? fail(404, 'There is no such kind of notice');
   const changes = settingsSchema(kind.fields).safeParse(settings ?? {});
   if (!changes.success) {
@@ -130,11 +159,23 @@ export function updateKind(db: Db, kindId: string, { isOn, settings }: KindUpdat
       details: changes.error.issues,
     });
   }
+  const chosen = chosenAccounts(kind.fields, changes.data ?? {});
+  if (
+    readAccounts(db, chosen).filter((account) => account.kind === 'cash').length < chosen.length
+  ) {
+    fail(400, 'Choose only accounts that are there and hold money', { code: 'validation' });
+  }
   db.transaction((tx) => {
     const rule = ruleOf(tx, kindId) ?? tx.insert(rules).values({ kind: kindId }).returning().get();
+    const current = readSettings(kind.fields, rule.settings);
+    if (settings && version !== versionOf(current)) {
+      fail(409, 'These settings were changed somewhere else in the meantime. Look at them again.', {
+        code: 'settings_outdated',
+      });
+    }
     tx.update(rules)
       .set({
-        settings: { ...readSettings(kind.fields, rule.settings), ...changes.data },
+        settings: { ...current, ...changes.data },
         enabled: isOn ?? rule.enabled,
         ...(isOn && !rule.enabled && { since: null }),
       })

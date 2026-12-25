@@ -327,7 +327,7 @@ something to tell adds a *kind* in a file of its own and registers it in its `ro
 count, the settings page and the housekeeping then work without another line:
 
 ```ts
-// src/server/features/recurring/notices.ts
+// src/server/features/recurring/notices.ts, without what it leaves out
 export const billDue = defineKind({
   id: 'bill_due', // stored with what was told, so it never changes
   name: 'Bill due soon',
@@ -339,8 +339,9 @@ export const billDue = defineKind({
   look: ({ db, today, settings }) =>
     listOccurrences(db, { from: today, to: addDays(today, settings.days), status: 'open' }, today)
       .occurrences.filter(({ kind }) => kind !== 'income')
-      .map(({ id, name, dueDate, expected, currency }) => ({
-        subject: id,
+      .map(({ seriesId, name, dueDate, expected, currency }) => ({
+        subject: seriesId,
+        period: dueDate, // each date is news once, also when it is moved
         title: `Due soon: ${name}`,
         text: [{ amount: Math.abs(expected), currency }, ' on ', { date: dueDate }],
         link: '/recurring',
@@ -364,33 +365,47 @@ registerNoticeKind(billDue);
 - **Amounts go in `text`, never in `title`**, and as `{ amount, currency }`, so that they are hidden when the
   owner hides amounts. Dates go there as `{ date }`.
 - `fields` are the settings with their defaults: `amounts` (one for each currency), `number` and
-  `accounts`. The API checks them and the settings page makes the form from them. Read old settings with
+  `accounts`. The API checks them and the settings page makes the form from them. It refuses an account
+  that is not there or holds no money, and names chosen ones that were deleted since in
+  `missingAccounts`. Read old settings with
   a new field, or damaged ones, without any care: `look` gets the default for what is missing.
 - `link` goes to the page that shows the cause. Something can be deleted by the time it is pressed, so
-  that page has to say so. `/transactions?open=<id>` opens a transaction.
-- One look of a kind makes at most 20 notices. What is left over goes into one more: give `sumUp` to say
-  something useful about it, with a link that finds it.
+  that page has to say so. `/transactions?open=<id>` opens a transaction. A link has to lead to one of
+  the `linkedPages` in `src/shared/notifications.ts`: a kind that gives another one fails, and the API
+  never hands one out.
+- One look of a kind makes at most 20 notices, and one more for what is left over, or one for each currency
+  where the amounts differ. So many news of one kind never push out those of another. Give `sumUp` to say
+  something useful about the rest. A number in it has to be the one that its link shows.
+- **What was added:** `newLines(look, { scope: 'reports', from })` in `src/server/lib/notices.ts` gives the
+  ledger lines that were added since the kind is on, which `ledgerLines` does not say. After a change it
+  gives only those of what changed, in every other look all of them. So a look that failed, or never
+  came because of a crash, is made up for the next day. A kind that finds its news in another way has to do so too:
+  look at the last days, not at today, and leave it to the marks to tell nothing twice.
 
 The kinds look after `transactions.changed`, once for the whole batch and in the phase `notify`, and once a
 day. `transactionIds` holds what changed, or null for another cause. When something else is the cause, such
 as a sync that failed, call `checkNotices(db, { only: ['sync_failure'] })` once that is saved. A kind that
-throws is logged and has changed nothing. It never fails the request, nor the kinds after it.
+throws is logged and has changed nothing. Nothing that goes wrong here fails the request, nor the kinds after
+it.
 
 What is told, and when:
 
 | Kind | Subject, told once for each | Looks at |
 | --- | --- | --- |
-| `large_expense`, `large_deposit` | The transaction, however often it changes | Lines that count in reports, without transfers, dated in the last 7 days (a setting) up to today and added since the kind was switched on. One dated ahead is looked at on its day |
+| `large_expense`, `large_deposit` | The transaction, however often it changes | Lines that count in reports, without transfers, dated in the last 7 days (a setting) up to today and added since the kind was switched on. One dated ahead is told once its day has come |
 | `low_balance` | Each time the account goes below the amount | Today's balance of open accounts of the kind `cash` |
 | `uncategorised` | Each time there come to be more than 25 (a setting), and once a day at most | Transactions without a category that are not reviewed, as many as the register shows |
-| `bill_due` | The due date | Open occurrences of the next 3 days (a setting) |
+| `bill_due` | The series and the due date | Open occurrences of the next 3 days (a setting), and those of the last 7 days (a setting) that were never told, because the server was off. Not what was due before the series was entered, nor from the day one of its accounts was closed |
 | `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
   has been above the amount again. A transaction that was added during it is never told.
 - A new setting is applied at once. Raise the limit for a low balance, and the accounts that are now below it
-  are told.
+  are told. Lower the amount for a large expense, and those of the last days that were added since the kind
+  was switched on are told.
+- A change to the settings of a kind needs the `version` they had when it was made. When they are others by
+  now, the API answers 409 `settings_outdated`, so two open tabs do not undo each other.
 - A notice is history. It stays as it was told when the transaction changes or goes.
 - Notices are cleared away after 90 days, except the newest 500.
 

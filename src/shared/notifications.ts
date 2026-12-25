@@ -14,6 +14,21 @@ const notePart = z.union([
 export type NoticeText = z.infer<typeof notePart>[];
 export const noticeText = z.array(notePart);
 
+/** The pages of the app that a notice can lead to, by the first part of their address. */
+export const linkedPages = [
+  ...(['accounts', 'goals', 'plan', 'recurring', 'reports'] as const),
+  ...(['settings', 'spending', 'trackers', 'transactions'] as const),
+];
+
+/** Whether a link leads to a page of this app, and not to anywhere else. */
+export function isPageLink(link: string): boolean {
+  const app = 'http://app.invalid';
+  // Read as a browser does, for which `/\host` and a tab after the slash lead to another site too.
+  const url = link.startsWith('/') && URL.canParse(link, app) ? new URL(link, app) : null;
+  const page = url?.origin === app && url.pathname.split('/')[1];
+  return linkedPages.some((known) => known === page);
+}
+
 export interface Notice {
   id: string;
   /** Which kind of notice it is, for example `large_expense`. */
@@ -21,7 +36,7 @@ export interface Notice {
   /** Never holds an amount. */
   title: string;
   text: NoticeText;
-  /** The page of the app that shows the cause. */
+  /** The page of the app that shows the cause. Never one outside the app. */
   link: string | null;
   createdAt: string;
   readAt: string | null;
@@ -126,6 +141,10 @@ export interface NoticeKindSettings {
   isOn: boolean;
   fields: NoticeFields;
   settings: Record<string, FieldValue>;
+  /** Stands for these settings. Send it back with a change to them. */
+  version: string;
+  /** Chosen accounts that no longer exist. With all of them gone, the kind has nothing to look at. */
+  missingAccounts: string[];
 }
 
 /** `GET /api/notifications/settings` */
@@ -138,8 +157,19 @@ export interface NoticeSettings {
 /** `PATCH /api/notifications/settings` */
 export const pauseUpdate = z.strictObject({ isPaused: z.boolean() });
 
-/** `PATCH /api/notifications/settings/:kind`. What `settings` may hold depends on the kind. */
+/**
+ * `PATCH /api/notifications/settings/:kind`. What `settings` may hold depends on the kind. `version` is
+ * the one of the settings that were changed: a 409 `settings_outdated` says that they are others now.
+ */
 export const kindUpdate = z
-  .strictObject({ isOn: z.boolean(), settings: z.record(z.string(), z.unknown()) })
-  .partial();
+  .strictObject({
+    isOn: z.boolean(),
+    settings: z.record(z.string(), z.unknown()),
+    version: z.string(),
+  })
+  .partial()
+  .refine(({ settings, version }) => !settings || version !== undefined, {
+    message: 'Say which version of the settings this changes',
+    path: ['version'],
+  });
 export type KindUpdate = z.infer<typeof kindUpdate>;
