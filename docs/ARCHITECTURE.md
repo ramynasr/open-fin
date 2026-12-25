@@ -40,6 +40,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   text-pattern.ts      regular expressions that somebody typed, matched in linear time
   exclusions.ts        what a new category does to the exclusions of a line
   recurrence.ts        the dates on which something that repeats falls due; see "Recurring"
+  notifications.ts     what a notice holds, and the settings of its kinds; see "Notices"
   projection.ts        what accounts will hold, day by day; see "Projected balances"
   <feature>.ts         request/response schemas and types for one feature
 src/db/
@@ -51,7 +52,7 @@ drizzle/               generated SQL migrations
 src/server/
   app.ts               mounts every feature router (pre-mounted; do not edit per feature)
   features/<feature>/  routes.ts, service.ts, *.test.ts
-  lib/                 ledger queries, transaction writes, merges, anchors, hooks, fail(),
+  lib/                 ledger queries, transaction writes, merges, anchors, hooks, notices, fail(),
                        validate(), test helpers
 src/web/
   routes/              TanStack file routes; thin, import from features
@@ -336,6 +337,93 @@ order fetch, normalise, rules, match, notify. After saving a change to transacti
 outside the database transaction, call `await emit('transactions.changed', …)`. Daily listeners run
 when the server starts and then once a day. One that fails, is cut short or takes over ten minutes
 runs again within the hour, so it must be safe to repeat.
+
+**Notices.** `src/server/lib/notices.ts` tells the owner what is new, in the app only. A feature that has
+something to tell adds a *kind* in a file of its own and registers it in its `routes.ts`. The list, the
+count, the settings page and the housekeeping then work without another line:
+
+```ts
+// src/server/features/recurring/notices.ts, without what it leaves out
+export const billDue = defineKind({
+  id: 'bill_due', // stored with what was told, so it never changes
+  name: 'Bill due soon',
+  summary: 'A bill, a subscription or a transfer that repeats falls due soon and is not paid yet.',
+  tells: 'each',
+  fields: {
+    days: { type: 'number', label: 'This long ahead', unit: 'days', min: 0, max: 60, default: 3 },
+  },
+  look: ({ db, today, settings }) =>
+    listOccurrences(db, { from: today, to: addDays(today, settings.days), status: 'open' }, today)
+      .occurrences.filter(({ kind }) => kind !== 'income')
+      .map(({ seriesId, name, dueDate, expected, currency }) => ({
+        subject: seriesId,
+        period: dueDate, // each date is news once, also when it is moved
+        title: `Due soon: ${name}`,
+        text: [{ amount: Math.abs(expected), currency }, ' on ', { date: dueDate }],
+        link: '/recurring',
+      })),
+});
+// src/server/features/recurring/routes.ts
+registerNoticeKind(billDue);
+```
+
+- `look` only reads, and returns everything that is so now, the most important first. It does not have to
+  know what was told before: `notification_marks` keeps that, also after a notice is cleared away.
+- `tells: 'each'` tells every subject once and for good: a transaction, a due date, a goal that is reached.
+  `tells: 'change'` tells that something became so, and again only after it was not so in between: a low
+  balance, a tracker over its target. It must return the subjects where it is not so as well, with
+  `holds: false`, and a subject that it sees for the first time is only remembered.
+- `period` is for what starts afresh, such as `period: '2026-12'` for a tracker with a monthly target. A
+  subject that was seen in an earlier period is told from the first day of the next one.
+- "Near" and "over" are two pieces of news, so they need two subjects: `${id}:near` and `${id}:over`. When
+  one look finds both, `isQuiet` on the lesser one remembers it without a word. `oncePer` limits a change
+  that goes back and forth to once a day, or once a month. See `src/server/features/trackers/notices.ts`.
+- **Amounts go in `text`, never in `title`**, and as `{ amount, currency }`, so that they are hidden when the
+  owner hides amounts. Dates go there as `{ date }`.
+- `fields` are the settings with their defaults: `amounts` (one for each currency), `number` and
+  `accounts`. The API checks them and the settings page makes the form from them. It refuses an account
+  that is not there or holds no money, and names chosen ones that were deleted since in
+  `missingAccounts`. Read old settings with
+  a new field, or damaged ones, without any care: `look` gets the default for what is missing.
+- `link` goes to the page that shows the cause. Something can be deleted by the time it is pressed, so
+  that page has to say so. `/transactions?open=<id>` opens a transaction. A link has to lead to one of
+  the `linkedPages` in `src/shared/notifications.ts`: a kind that gives another one fails, and the API
+  never hands one out.
+- One look of a kind makes at most 20 notices, and one more for what is left over, or one for each currency
+  where the amounts differ. So many news of one kind never push out those of another. Give `sumUp` to say
+  something useful about the rest. A number in it has to be the one that its link shows.
+- **What was added:** `newLines(look, { scope: 'reports', from })` in `src/server/lib/notices.ts` gives the
+  ledger lines that were added since the kind is on, which `ledgerLines` does not say. After a change it
+  gives only those of what changed, in every other look all of them. So a look that failed, or never
+  came because of a crash, is made up for the next day. A kind that finds its news in another way has to do so too:
+  look at the last days, not at today, and leave it to the marks to tell nothing twice.
+
+The kinds look after `transactions.changed`, once for the whole batch and in the phase `notify`, and once a
+day. `transactionIds` holds what changed, or null for another cause. When something else is the cause, such
+as a sync that failed, call `checkNotices(db, { only: ['sync_failure'] })` once that is saved. A kind that
+throws is logged and has changed nothing. Nothing that goes wrong here fails the request, nor the kinds after
+it.
+
+What is told, and when:
+
+| Kind | Subject, told once for each | Looks at |
+| --- | --- | --- |
+| `large_expense`, `large_deposit` | The transaction, however often it changes | Lines that count in reports, without transfers, dated in the last 7 days (a setting) up to today and added since the kind was switched on. One dated ahead is told once its day has come |
+| `low_balance` | Each time the account goes below the amount | Today's balance of open accounts of the kind `cash` |
+| `uncategorised` | Each time there come to be more than 25 (a setting), and once a day at most | Transactions without a category that are not reviewed, as many as the register shows |
+| `bill_due` | The series and the due date | Open occurrences of the next 3 days (a setting), and those of the last 7 days (a setting) that were never told, because the server was off. Not what was due before the series was entered, nor from the day one of its accounts was closed |
+| `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
+
+- *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
+  the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
+  has been above the amount again. A transaction that was added during it is never told.
+- A new setting is applied at once. Raise the limit for a low balance, and the accounts that are now below it
+  are told. Lower the amount for a large expense, and those of the last days that were added since the kind
+  was switched on are told.
+- A change to the settings of a kind needs the `version` they had when it was made. When they are others by
+  now, the API answers 409 `settings_outdated`, so two open tabs do not undo each other.
+- A notice is history. It stays as it was told when the transaction changes or goes.
+- Notices are cleared away after 90 days, except the newest 500.
 
 **Rules.** A rule says what to look for and what to change. `src/shared/rules.ts` has their form and
 the engine, which is pure and never throws: `prepareRules` makes stored rules ready, each then has
