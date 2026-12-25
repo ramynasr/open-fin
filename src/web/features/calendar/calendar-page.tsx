@@ -31,10 +31,11 @@ export function CalendarPage() {
             Month
           </TabsTrigger>
         </TabsList>
-        <TabsContent value="projection">
+        {/* What is in them can be reached for itself, so the panels are no stop of their own. */}
+        <TabsContent value="projection" tabIndex={-1}>
           <ProjectionTab search={search} onChange={change} />
         </TabsContent>
-        <TabsContent value="month">
+        <TabsContent value="month" tabIndex={-1}>
           <MonthTab search={search} onChange={change} />
         </TabsContent>
       </Tabs>

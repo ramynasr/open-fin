@@ -24,6 +24,9 @@ export function statusOf(entry: CalendarEntry): EntryStatus {
 export const entryName = (entry: CalendarEntry): string =>
   (entry.source === 'transaction' && entry.paid?.name) || (entry.name ?? 'No payee');
 
+export const countItems = (count: number) =>
+  count === 1 ? '1 item' : `${count.toLocaleString('en-CA')} items`;
+
 /** What kind of thing it is, in a few words. */
 export function describeEntry(entry: CalendarEntry, nameOf: NameOf): string {
   if (entry.source === 'occurrence') return describeKind(entry, nameOf);

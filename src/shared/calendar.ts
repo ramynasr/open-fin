@@ -80,14 +80,28 @@ export function monthGrid(month: string): DateRange {
   return { from: addDays(from, -weekday(from)), to: addDays(to, 6 - weekday(to)) };
 }
 
+/** The months of the usual years; see `isUsualYear`. */
+export const firstMonth = '1900-01';
+export const lastMonth = '2199-12';
+
 /** `GET /api/calendar/month` */
 export const calendarMonthQuery = z.strictObject({
-  /** This month when it is left out. */
+  /** This month when it is left out. Only of a usual year (`isUsualYear`). */
   month: monthKey.optional(),
   /** Without it, every account. */
   account: accountIdsText.optional(),
 });
 export type CalendarMonthQuery = z.infer<typeof calendarMonthQuery>;
+
+/** `out` is zero or below. */
+export interface InAndOut {
+  in: number;
+  out: number;
+}
+export const inAndOut = (amounts: readonly number[]): InAndOut => ({
+  in: amounts.reduce((sum, amount) => sum + Math.max(amount, 0), 0),
+  out: amounts.reduce((sum, amount) => sum + Math.min(amount, 0), 0),
+});
 
 interface EntryBase {
   id: string;
@@ -99,10 +113,10 @@ interface EntryBase {
   /** As it is for its account, below zero for money out. */
   amount: number;
   /**
-   * What of it is in the totals. Zero for what was dismissed. What moves between two of the accounts
-   * is neither in nor out, so that is not in it.
+   * What of it is in the totals, of a split line by line. Nothing of what was dismissed, and not what
+   * moves between two of the accounts in one currency: that is neither in nor out.
    */
-  counted: number;
+  counted: InAndOut;
 }
 export type CalendarEntry = EntryBase &
   (
@@ -122,11 +136,9 @@ export type CalendarEntry = EntryBase &
       }
   );
 
-/** Money in and out in one currency. `out` is zero or below. */
-export interface CalendarTotal {
+/** Money in and out in one currency. */
+export interface CalendarTotal extends InAndOut {
   currency: Currency;
-  in: number;
-  out: number;
 }
 export interface CalendarDay {
   date: string;
@@ -150,15 +162,8 @@ export const totalEntries = (
   entries: readonly Pick<CalendarEntry, 'currency' | 'counted'>[],
 ): CalendarTotal[] =>
   currencies.flatMap((currency) => {
-    const amounts = entries.filter((entry) => entry.currency === currency && entry.counted !== 0);
-    if (amounts.length === 0) return [];
-    const sum = (pick: (amount: number) => number) =>
-      amounts.reduce((total, { counted }) => total + pick(counted), 0);
-    return [
-      {
-        currency,
-        in: sum((amount) => Math.max(amount, 0)),
-        out: sum((amount) => Math.min(amount, 0)),
-      },
-    ];
+    const counted = entries.flatMap((entry) =>
+      entry.currency === currency ? [entry.counted.in, entry.counted.out] : [],
+    );
+    return counted.some((amount) => amount !== 0) ? [{ currency, ...inAndOut(counted) }] : [];
   });

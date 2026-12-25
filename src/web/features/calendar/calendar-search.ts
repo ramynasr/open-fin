@@ -1,6 +1,6 @@
 import { useNavigate } from '@tanstack/react-router';
-import { accountIdsText, defaultSpan, type Span, spans } from '@/shared/calendar';
-import { isoDate, monthKey } from '@/shared/dates';
+import { accountIdsText, defaultSpan, monthGrid, type Span, spans } from '@/shared/calendar';
+import { isoDate, isUsualYear, monthKey, periodOf } from '@/shared/dates';
 import { currencies } from '@/shared/money';
 import { ownSearch } from '@/web/lib/search-params';
 
@@ -8,13 +8,13 @@ export const calendarSearch = ownSearch({
   /** The projected balances, unless it is the month. */
   view: ['month'],
   /** The month to show, when that is not the current one. */
-  month: (text) => monthKey.safeParse(text).success,
+  month: (text) => monthKey.safeParse(text).success && isUsualYear(text),
   span: spans,
   /** The accounts it is about. Without it, the server chooses: see `ProjectionQuery` and the month's. */
   account: (text) => accountIdsText.safeParse(text).success,
   overdue: ['out'],
   /** The day that is open beside the page, and for the projection in which currency. */
-  day: (text) => isoDate.safeParse(text).success,
+  day: (text) => isoDate.safeParse(text).success && isUsualYear(text),
   currency: currencies,
 });
 export type CalendarSearch = ReturnType<typeof calendarSearch>;
@@ -28,6 +28,13 @@ export const spanLabels: Record<Span, string> = {
   '6m': 'Next 6 months',
   '12m': 'Next 12 months',
 };
+
+/** The month to show: that of the day when the weeks of the other one do not have it. */
+export function monthToShow({ month, day }: CalendarSearch): string | undefined {
+  if (!day) return month;
+  const weeks = month && monthGrid(month);
+  return weeks && day >= weeks.from && day <= weeks.to ? month : periodOf(day, 'month');
+}
 
 /** What a page opens with stays out of its URL. */
 export const spanParam = (span: Span) => (span === defaultSpan ? undefined : span);

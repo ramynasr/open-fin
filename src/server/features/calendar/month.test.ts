@@ -2,9 +2,11 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, expect, it } from 'vitest';
 import type { Db } from '../../../db/client.ts';
 import { accounts, recurringOccurrences, transactions } from '../../../db/schema/index.ts';
-import type { CalendarMonth } from '../../../shared/calendar.ts';
+import { randomFor } from '../../../db/seed/index.ts';
+import { type CalendarMonth, inAndOut } from '../../../shared/calendar.ts';
 import { addDays, addPeriods, periodOf, periodRange, today } from '../../../shared/dates.ts';
 import type { SeriesCreate } from '../../../shared/recurring.ts';
+import type { TransactionTotals } from '../../../shared/transactions.ts';
 import {
   addAccount,
   addCategory,
@@ -108,7 +110,9 @@ it('keeps what is overdue on the day it was due', async () => {
   await addSeries({ startDate: late });
   await addSeries({ startDate: on, payeeName: 'Tin Mitten' });
   const month = await read({ month: periodOf(late, 'month') });
-  expect(dayOf(month, late).entries).toMatchObject([{ status: 'overdue', counted: -5000 }]);
+  expect(dayOf(month, late).entries).toMatchObject([
+    { status: 'overdue', counted: { in: 0, out: -5000 } },
+  ]);
   const now = await read();
   expect(dayOf(now, on).entries).toMatchObject([{ status: 'upcoming' }]);
 });
@@ -122,7 +126,7 @@ it('shows a paid one once, on the day it was paid and with that amount', async (
   expect(dayOf(month, on15(next)).entries).toEqual([]);
   expect(dayOf(month, `${next}-12`).entries).toMatchObject([
     {
-      ...{ source: 'transaction', amount: -5100, counted: -5100 },
+      ...{ source: 'transaction', amount: -5100, counted: { in: 0, out: -5100 } },
       paid: { name: 'Gentle Turnip Hydro', dueDate: on15(next) },
     },
     { amount: -1, paid: null },
@@ -134,7 +138,9 @@ it('shows a dismissed one without counting it', async () => {
   const id = await addSeries({ startDate: on15(next) });
   await call('POST', `/recurring/occurrences/${id}/dismiss`);
   const month = await read({ month: next });
-  expect(dayOf(month, on15(next)).entries).toMatchObject([{ status: 'dismissed', counted: 0 }]);
+  expect(dayOf(month, on15(next)).entries).toMatchObject([
+    { status: 'dismissed', counted: { in: 0, out: 0 } },
+  ]);
   expect([dayOf(month, on15(next)).totals, month.totals]).toEqual([[], []]);
 });
 
@@ -184,14 +190,18 @@ it('counts a transfer only when it leaves the chosen accounts', async () => {
   expect(dayOf(both, date).entries).toHaveLength(2);
   expect(both.totals).toEqual([]);
   expect(dayOf(await read({ month: next }), startDate)).toMatchObject({
-    entries: [{ accountId: everyday, otherAccountId: savings, amount: -80, counted: 0 }],
+    entries: [
+      { accountId: everyday, otherAccountId: savings, amount: -80, counted: { in: 0, out: 0 } },
+    ],
     totals: [],
   });
 
   const one = { account: savings };
   expect((await read({ month: last, ...one })).totals).toMatchObject([{ in: 300, out: 0 }]);
   expect(dayOf(await read({ month: next, ...one }), startDate)).toMatchObject({
-    entries: [{ accountId: savings, otherAccountId: everyday, amount: 80, counted: 80 }],
+    entries: [
+      { accountId: savings, otherAccountId: everyday, amount: 80, counted: { in: 80, out: 0 } },
+    ],
   });
 
   // Once the other side is deleted, it is money out like any other.
@@ -206,9 +216,106 @@ it('counts a transfer on the side of its amount only, once the currencies differ
   expect((await read({ month: next })).totals).toEqual([]);
   await call('PATCH', `/accounts/${savings}`, { currency: 'USD' });
   const month = await read({ month: next });
-  expect(dayOf(month, on15(next)).entries).toMatchObject([{ accountId: everyday, counted: -80 }]);
+  expect(dayOf(month, on15(next)).entries).toMatchObject([
+    { accountId: everyday, counted: { in: 0, out: -80 } },
+  ]);
   expect(month.totals).toEqual([{ currency: 'CAD', in: 0, out: -80 }]);
   expect(dayOf(await read({ month: next, account: savings }), on15(next)).entries).toEqual([]);
+});
+
+it('counts both sides of a transfer between currencies, once each is known', async () => {
+  const dollars = addAccount(db, { name: 'Dollars', type: 'savings' }).id;
+  const date = on15(next);
+  const id = await addSeries({
+    kind: 'transfer',
+    toAccountId: dollars,
+    amount: -80,
+    startDate: date,
+  });
+  await call('PATCH', `/accounts/${dollars}`, { currency: 'USD' });
+  const out = { currency: 'CAD', in: 0, out: -80 };
+  expect((await read({ month: next })).totals, 'due').toEqual([out]);
+  await call('POST', `/recurring/occurrences/${id}/pay`, { date, amount: -80 });
+  expect((await read({ month: next })).totals, 'paid').toEqual([out]);
+
+  const [paid] = db.select().from(transactions).all();
+  const into = addTransaction(db, { accountId: dollars, amount: 60, date });
+  linkLines(db, [paid?.id ?? '', into.id], 'manual');
+  const both = [out, { currency: 'USD', in: 60, out: 0 }];
+  const month = await read({ month: next });
+  expect(month.totals, 'linked').toEqual(both);
+  expect(dayOf(month, date).totals).toEqual(both);
+});
+
+it('counts a split line by line, as the register does', async () => {
+  const date = on15(last);
+  const split = addTransaction(db, { accountId: everyday, amount: 4700, date });
+  setParts(db, split.id, [{ amount: 5000 }, { amount: -300 }], 'manual');
+  const month = await read({ month: last });
+  expect(dayOf(month, date)).toMatchObject({
+    entries: [{ amount: 4700, counted: { in: 5000, out: -300 } }],
+    totals: [{ currency: 'CAD', in: 5000, out: -300 }],
+  });
+  expect(month.totals).toEqual([{ currency: 'CAD', in: 5000, out: -300 }]);
+});
+
+it('has the totals of the register for each day, but for what moves between the accounts', async () => {
+  const random = randomFor('calendar against register');
+  const pick = (max: number) => Math.floor(random() * max);
+  const others = [
+    addAccount(db, { name: 'Savings', type: 'savings' }).id,
+    addAccount(db, { name: 'Dollars', currency: 'USD' }).id,
+  ];
+  const all = [everyday, ...others];
+  const day = () => `${last}-${String(1 + pick(6)).padStart(2, '0')}`;
+  /** What the register counts on both sides, by the day and accounts it is on. */
+  const inside: { date: string; accountId: string; otherId: string; amount: number }[] = [];
+  for (let made = 0; made < 120; made += 1) {
+    const [accountId, date] = [all[pick(3)] ?? '', day()];
+    const amounts = [pick(9000) - 4500, pick(9000) - 4500].map((amount) => amount || 1);
+    const kind = pick(3);
+    const whole = kind === 0 ? (amounts[0] ?? 0) : amounts.reduce((sum, amount) => sum + amount, 0);
+    const row = addTransaction(db, { accountId, amount: whole, date });
+    if (kind === 0) continue;
+    setParts(
+      db,
+      row.id,
+      amounts.map((amount) => ({ amount })),
+      'manual',
+    );
+    if (kind === 1) continue;
+    const [part] = db.select().from(transactions).where(eq(transactions.parentId, row.id)).all();
+    const otherId = all.filter((id) => id !== accountId)[pick(2)] ?? '';
+    const isMirror = accountId !== others[1] && otherId !== others[1];
+    const amount = part?.amount ?? 0;
+    const back = isMirror ? -amount : -Math.sign(amount) * (1 + pick(900));
+    const otherDate = day();
+    const into = addTransaction(db, { accountId: otherId, amount: back, date: otherDate });
+    linkLines(db, [part?.id ?? '', into.id], 'manual');
+    if (!isMirror) continue;
+    inside.push({ date, accountId, otherId, amount });
+    inside.push({ date: otherDate, accountId: otherId, otherId: accountId, amount: back });
+  }
+  expect(inside.length).toBeGreaterThan(10);
+
+  for (const chosen of [all, [everyday], [everyday, others[0] ?? ''], others]) {
+    const month = await read({ month: last, account: chosen.join('.') });
+    for (const { date, totals } of month.days) {
+      const query = new URLSearchParams({ date: `${date}..${date}`, account: chosen.join('.') });
+      const { status, body } = await call('GET', `/transactions/totals?${query}`);
+      expect(status).toBe(200);
+      const moved = inside.filter(
+        (side) =>
+          side.date === date && chosen.includes(side.accountId) && chosen.includes(side.otherId),
+      );
+      const expected = (body as TransactionTotals).currencies.map(({ currency, ...register }) => {
+        const own = currency === 'CAD' ? moved : [];
+        const { in: into, out } = inAndOut(own.map(({ amount }) => amount));
+        return { currency, in: register.in - into, out: register.out - out };
+      });
+      expect(totals).toEqual(expected.filter((each) => each.in !== 0 || each.out !== 0));
+    }
+  }
 });
 
 it('counts the rest of a split of which one part is a transfer', async () => {
@@ -225,6 +332,31 @@ it('counts the rest of a split of which one part is a transfer', async () => {
   const into = addTransaction(db, { accountId: savings, amount: 300, date });
   linkLines(db, [part?.id ?? '', into.id], 'manual');
   expect((await read({ month: last })).totals).toEqual([{ currency: 'CAD', in: 0, out: -200 }]);
+});
+
+it('has what was dismissed after everything else on its day', async () => {
+  const date = on15(next);
+  const id = await addSeries({ startDate: date, payeeName: 'Dismissed' });
+  await call('POST', `/recurring/occurrences/${id}/dismiss`);
+  const paid = await addSeries({ startDate: date, payeeName: 'Paid' });
+  await call('POST', `/recurring/occurrences/${paid}/pay`, { date, amount: -5000 });
+  addTransaction(db, { accountId: everyday, amount: -1, date });
+  await addSeries({ startDate: date, payeeName: 'Upcoming' });
+  const { entries } = dayOf(await read({ month: next }), date);
+  expect(
+    entries.map((entry) =>
+      entry.source === 'occurrence' ? entry.name : (entry.paid?.name ?? 'entered'),
+    ),
+  ).toEqual(['Upcoming', 'Paid', 'entered', 'Dismissed']);
+});
+
+it('has the months of 1900 to 2199, and says so for another one', async () => {
+  expect((await read({ month: '1900-01' })).days).toHaveLength(35);
+  expect((await read({ month: '2199-12' })).days).toHaveLength(35);
+  for (const month of ['0050-01', '1899-12', '2200-01', '9999-12']) {
+    const { status, body } = await call('GET', `/calendar/month?month=${month}`);
+    expect([month, status, body.error.code]).toEqual([month, 422, 'unusual_year']);
+  }
 });
 
 it('keeps currencies apart, and to the accounts asked for', async () => {

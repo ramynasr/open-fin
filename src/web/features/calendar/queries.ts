@@ -5,7 +5,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { defaultSpan } from '@/shared/calendar';
+import { type CalendarMonth, defaultSpan } from '@/shared/calendar';
 import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery } from '@/web/lib/invalidation';
 import type { CalendarSearch } from './calendar-search';
@@ -55,3 +55,10 @@ function useAnswer<T extends object, K extends QueryKey>(options: UseQueryOption
 
 export const useProjection = (search: CalendarSearch) => useAnswer(projectionOptions(search));
 export const useCalendarMonth = (search: CalendarSearch) => useAnswer(monthOptions(search));
+
+/** Keeps the answer for "this month" under its name too, so that naming the month loads nothing. */
+export function useNamedMonth({ account }: CalendarSearch) {
+  const client = useQueryClient();
+  return (data: CalendarMonth) =>
+    client.setQueryData(monthOptions({ month: data.month, account }).queryKey, data);
+}

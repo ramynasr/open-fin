@@ -11,6 +11,7 @@ import {
   type CalendarEntry,
   type CalendarMonth,
   type CalendarMonthQuery,
+  inAndOut,
   monthGrid,
   totalEntries,
 } from '../../../shared/calendar.ts';
@@ -18,6 +19,7 @@ import {
   addDays,
   type DateRange,
   daysInRange,
+  isUsualYear,
   periodOf,
   periodRange,
 } from '../../../shared/dates.ts';
@@ -32,6 +34,9 @@ type EnteredEntry = Extract<CalendarEntry, { source: 'transaction' }>;
 /** What happened, is due and was dismissed on each day of a month, with the weeks around it full. */
 export function readMonth(db: Db, query: CalendarMonthQuery, on: string): CalendarMonth {
   const month = query.month ?? periodOf(on, 'month');
+  if (!isUsualYear(month)) {
+    fail(422, 'The calendar has the years 1900 to 2199', { code: 'unusual_year' });
+  }
   const grid = monthGrid(month);
   const { from, to } = periodRange(month);
   const all = db.select().from(accounts).all();
@@ -42,9 +47,13 @@ export function readMonth(db: Db, query: CalendarMonthQuery, on: string): Calend
 
   const { horizon, entries: due } = dueEntries(db, grid, { chosen, accounts: byId, on });
   const entered = enteredEntries(db, grid, chosen);
+  // A day may not show everything, so what is still to happen comes first, then what repeats.
+  const rank = (entry: CalendarEntry) => {
+    if (entry.source === 'transaction') return entry.paid ? 1 : 2;
+    return entry.status === 'dismissed' ? 3 : 0;
+  };
   const byDay = Map.groupBy(
-    // What repeats comes first, and of that what is still to happen: a day may not show everything.
-    [...due, ...entered.filter(({ paid }) => paid), ...entered.filter(({ paid }) => !paid)],
+    [...due, ...entered].toSorted((a, b) => rank(a) - rank(b)),
     ({ date }) => date,
   );
   const days = Array.from({ length: daysInRange(grid) }, (_, index) => {
@@ -92,7 +101,7 @@ function dueEntries(
         status: isDismissed ? 'dismissed' : occurrence.overdue ? 'overdue' : 'upcoming',
         accountId: leaves ? accountId : (toAccountId ?? accountId),
         otherAccountId: leaves ? toAccountId : accountId,
-        counted: isDismissed || (leaves && arrives) ? 0 : amount,
+        counted: inAndOut(isDismissed || (leaves && arrives) ? [] : [amount]),
       },
     ];
   });
@@ -142,21 +151,19 @@ function enteredEntries(db: Db, { from, to }: DateRange, chosen: Set<string>): E
     ...ids,
     ...[...parts.values()].flatMap((own) => own.map(({ id }) => id)),
   ]);
-  /** Whether the other side is in one of the chosen accounts too. */
+  /** Whether the other side is in one of the chosen accounts too, and the two cancel out. */
   const staysInside = ({ id }: { id: string }) => {
     const link = links.get(id);
-    return link !== undefined && chosen.has(link.accountId);
+    return link?.mirrorsAmount === true && chosen.has(link.accountId);
   };
 
   return rows.map(({ row, currency, payee, dueDate, series }): EnteredEntry => {
     const { id, date, accountId, amount, originalDescription, notes } = row;
-    const moved = (parts.get(id) ?? [row])
-      .filter(staysInside)
-      .reduce((sum, line) => sum + line.amount, 0);
+    const lines = (parts.get(id) ?? [row]).filter((line) => !staysInside(line));
     return {
       ...{ source: 'transaction', id, date, accountId, currency, amount },
       name: payee ?? originalDescription ?? notes,
-      counted: amount - moved,
+      counted: inAndOut(lines.map((line) => line.amount)),
       paid: series && dueDate ? { seriesId: series.id, name: series.name, dueDate } : null,
     };
   });

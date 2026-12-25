@@ -5,6 +5,7 @@ import {
   type CalendarEntry,
   type CalendarMonth,
   calendarMonthQuery,
+  inAndOut,
   monthGrid,
   totalEntries,
 } from '@/shared/calendar';
@@ -22,12 +23,13 @@ const due = (id: number, date: string, amount: number, rest: object = {}) =>
   ({
     ...{ ...base, source: 'occurrence', id: testId(id), seriesId: testId(id), date, amount },
     ...{ name: `Bill ${id}`, kind: 'bill', status: 'upcoming', isEstimate: false },
-    ...{ otherAccountId: null, counted: amount },
+    ...{ otherAccountId: null, counted: inAndOut([amount]) },
     ...rest,
   }) as CalendarEntry;
 const entered = (id: number, date: string, amount: number, rest: object = {}) =>
   ({
-    ...{ ...base, source: 'transaction', id: testId(id), date, amount, counted: amount },
+    ...{ ...base, source: 'transaction', id: testId(id), date, amount },
+    counted: inAndOut([amount]),
     ...{ name: 'Harbour Bakery', paid: null },
     ...rest,
   }) as CalendarEntry;
@@ -42,10 +44,10 @@ const entries = [
   entered(303, '2026-05-01', -100, { name: null }),
   entered(304, '2026-05-01', -200, { name: 'Fourth' }),
   due(305, '2026-05-10', -5000, { name: 'Phone', status: 'overdue', isEstimate: true }),
-  due(306, '2026-05-20', -800, { name: 'Gym', status: 'dismissed', counted: 0 }),
+  due(306, '2026-05-20', -800, { name: 'Gym', status: 'dismissed', counted: inAndOut([]) }),
   due(307, '2026-05-28', 250000, { name: 'Pay', kind: 'income' }),
   due(308, '2026-05-28', -4000, {
-    ...{ name: 'Set aside', kind: 'transfer', otherAccountId: testId(2), counted: 0 },
+    ...{ name: 'Set aside', kind: 'transfer', otherAccountId: testId(2), counted: inAndOut([]) },
   }),
 ];
 
@@ -68,8 +70,12 @@ afterEach(() => {
 /** Answers as the server does, from the entries above. */
 function serve(path: string, { horizon = '2027-06-30', shown = entries } = {}) {
   const asked: string[] = [];
-  const state: { refusal: Response | null; wait: Promise<void> | null; entries: CalendarEntry[] } =
-    { refusal: null, wait: null, entries: shown };
+  const state: {
+    refusal: Response | null;
+    wait: Promise<void> | null;
+    entries: CalendarEntry[];
+    today: string;
+  } = { refusal: null, wait: null, entries: shown, today: on };
   openPage(path, ({ path, method }) => {
     if (path.startsWith('/api/transactions/') && method === 'DELETE') {
       state.entries = state.entries.filter(({ id }) => !path.endsWith(id));
@@ -85,7 +91,9 @@ function serve(path: string, { horizon = '2027-06-30', shown = entries } = {}) {
     asked.push(url.search);
     if (state.wait) await state.wait;
     if (state.refusal) return state.refusal;
-    const { month = '2026-05' } = calendarMonthQuery.parse(Object.fromEntries(url.searchParams));
+    const { month = state.today.slice(0, 7) } = calendarMonthQuery.parse(
+      Object.fromEntries(url.searchParams),
+    );
     const grid = monthGrid(month);
     const days = Array.from({ length: daysInRange(grid) }, (_, index) => {
       const date = addDays(grid.from, index);
@@ -95,7 +103,7 @@ function serve(path: string, { horizon = '2027-06-30', shown = entries } = {}) {
     });
     const inside = state.entries.filter(({ date }) => date.startsWith(month));
     const answer: CalendarMonth = {
-      ...{ today: on, month, horizon, days, totals: totalEntries(inside) },
+      ...{ today: state.today, month, horizon, days, totals: totalEntries(inside) },
     };
     return Response.json(answer);
   });
@@ -117,12 +125,12 @@ it('shows the days in weeks from Sunday, with what is on them in words', async (
   // May 2026 begins on a Friday and touches six weeks.
   expect(within(month).getAllByRole('gridcell')).toHaveLength(42);
   const names = [
-    /May 1, 2026, Rent \(Paid\), Harbour Bakery \(Transaction\), .*out \$1,212\.00$/,
-    /April 30, 2026, not in May 2026, Harbour Bakery \(Transaction\), out \$7\.00$/,
-    /May 10, 2026, Phone \(Overdue\), out \$50\.00$/,
+    /May 1, 2026, 4 items, out \$1,212\.00, Rent \(Paid\), Harbour Bakery \(Transaction\), No payee \(Transaction\), 1 more$/,
+    /April 30, 2026, not in May 2026, 1 item, out \$7\.00, Harbour Bakery \(Transaction\)$/,
+    /May 10, 2026, 1 item, out \$50\.00, Phone \(Overdue\)$/,
     /May 17, 2026, today, nothing$/,
-    /May 20, 2026, Gym \(Dismissed\)$/,
-    /May 28, 2026, Pay \(Upcoming\), Set aside \(Upcoming\), in \$2,500\.00$/,
+    /May 20, 2026, 1 item, Gym \(Dismissed\)$/,
+    /May 28, 2026, 2 items, in \$2,500\.00, Pay \(Upcoming\), Set aside \(Upcoming\)$/,
   ];
   for (const name of names) expect(cell(name)).toBeTruthy();
   expect(cell(/May 1, 2026/).textContent).toMatch(/1 more/);
@@ -155,6 +163,142 @@ it('moves between days with the arrow keys, opens one, and gives the focus back'
   await waitFor(() => expect(document.activeElement).toBe(cell(/May 1, 2026/)));
 });
 
+it('says what its keys do, and goes to the ends of the week and to other months', async () => {
+  const { asked } = serve('/calendar?view=month&month=2026-03');
+  const help = document.getElementById(
+    (await grid('March 2026')).getAttribute('aria-describedby') ?? '',
+  );
+  expect(help?.textContent).toMatch(/Home and End.*week.*Page Up and Page Down.*month.*Enter/);
+  cell(/March 31, 2026/).focus();
+  key('Home');
+  expect(document.activeElement).toBe(cell(/March 29, 2026/));
+  key('End');
+  expect(document.activeElement).toBe(cell(/April 4, 2026, not in/));
+  key('ArrowUp');
+  key('ArrowLeft');
+  key('ArrowDown');
+  key('ArrowLeft');
+  key('ArrowLeft');
+  key('ArrowLeft');
+  expect(document.activeElement).toBe(cell(/March 31, 2026/));
+  key('PageUp');
+  await grid('February 2026');
+  // February is shorter.
+  await waitFor(() => expect(document.activeElement).toBe(cell(/February 28, 2026/)));
+  key('PageDown');
+  await grid('March 2026');
+  await waitFor(() => expect(document.activeElement).toBe(cell(/March 28, 2026/)));
+  key('PageDown');
+  key('PageDown');
+  await grid('April 2026');
+  await waitFor(() => expect(document.activeElement).toBe(cell(/April 28, 2026/)));
+  expect(asked).toContain('?month=2026-04');
+});
+
+it('begins on a day of the month it shows, and leaves the focus where it went', async () => {
+  serve('/calendar?view=month');
+  await grid();
+  fireEvent.focus(cell(/May 31, 2026/));
+  const next = screen.getByRole('button', { name: 'Next month' });
+  next.focus();
+  fireEvent.click(next);
+  const june = await grid('June 2026');
+  const stops = within(june)
+    .getAllByRole('gridcell')
+    .filter((each) => each.getAttribute('tabindex') === '0');
+  expect(stops).toEqual([cell(/June 1, 2026/)]);
+  expect(document.activeElement).toBe(next);
+});
+
+it('stays in the years that the calendar has', async () => {
+  const { asked } = serve('/calendar?view=month&month=2199-12');
+  await grid('December 2199');
+  cell(/December 31, 2199/).focus();
+  key('PageDown');
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next month' }).disabled).toBe(true);
+  expect(document.activeElement).toBe(cell(/December 31, 2199/));
+  cleanup();
+  serve('/calendar?view=month&month=1900-01');
+  await grid('January 1900');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Previous month' }).disabled).toBe(
+    true,
+  );
+  cleanup();
+  // A mistyped year is this month.
+  for (const wrong of ['month=0050-01', 'month=9999-12', 'day=0050-01-15']) {
+    serve(`/calendar?view=month&${wrong}`);
+    await grid();
+    cleanup();
+  }
+  expect(asked).toEqual(['?month=2199-12']);
+});
+
+it('stays on an open day when the month turns, and is on this month again after it', async () => {
+  isNarrow = true;
+  const { state } = serve('/calendar?view=month');
+  const comeBack = () => fireEvent(window, new Event('visibilitychange'));
+  const agenda = await screen.findByRole('list', { name: 'May 2026' });
+  const [day] = within(agenda).getAllByRole('button') as [HTMLElement];
+  // Pressed in Safari, which does not give a button the focus.
+  expect(document.activeElement).toBe(document.body);
+  fireEvent.click(day);
+  const open = await panel('May 1, 2026');
+  state.today = '2026-06-01';
+  state.entries = state.entries.filter(({ id }) => id !== testId(304));
+  // Until the answer of the new day is there.
+  await waitFor(() => {
+    comeBack();
+    expect(within(open).getAllByRole('listitem')).toHaveLength(3);
+  });
+  state.today = on;
+  state.entries = entries;
+  await waitFor(() => {
+    comeBack();
+    expect(within(open).getAllByRole('listitem')).toHaveLength(4);
+  });
+  press('Close');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(day));
+  state.today = '2026-06-01';
+  await waitFor(() => {
+    comeBack();
+    expect(screen.getByRole('heading', { name: 'In and out in June 2026' })).toBeTruthy();
+  });
+});
+
+it('opens a day with nothing to load, also one of the month before', async () => {
+  const { state } = serve('/calendar?view=month');
+  await grid();
+  state.wait = new Promise(() => {});
+  fireEvent.click(cell(/April 30, 2026/));
+  expect((await panel('Apr 30, 2026')).textContent).toMatch(/Harbour Bakery/);
+  expect(screen.getByText('In and out in May 2026')).toBeTruthy();
+});
+
+it('shows the month of a day that a link opens', async () => {
+  for (const search of ['day=2026-09-15', 'day=2026-09-15&month=2026-05']) {
+    serve(`/calendar?view=month&${search}`);
+    await panel('Sep 15, 2026');
+    await screen.findByText('In and out in September 2026');
+    cleanup();
+  }
+  // Unless it is in one of the weeks shown.
+  serve('/calendar?view=month&day=2026-04-30&month=2026-05');
+  await panel('Apr 30, 2026');
+  await screen.findByText('In and out in May 2026');
+});
+
+it('leads back to this month by the date of the server', async () => {
+  // Another one than this machine's.
+  serve('/calendar?view=month&month=2026-08');
+  await grid('August 2026');
+  fireEvent.click(screen.getByRole('button', { name: /^August 2026/ }));
+  await screen.findByRole('dialog', { name: 'Choose a month' });
+  press('This month');
+  await grid('May 2026');
+});
+
 it('stays on the edge of the grid', async () => {
   serve('/calendar?view=month');
   await grid();
@@ -174,6 +318,16 @@ it('says of each thing on a day what it is, and leads to its transaction', async
   const link = within(open).getByRole('link', { name: /Open in Transactions/ });
   const params = new URL((link as HTMLAnchorElement).href).searchParams;
   expect(Object.fromEntries(params)).toEqual({ date: '2026-05-01..2026-05-01' });
+  cleanup();
+  serve(`/calendar?view=month&day=2026-05-01&account=${testId(1)}.${testId(2)}`);
+  const some = within(await panel('May 1, 2026')).getByRole('link', { name: /Open in/ });
+  expect(Object.fromEntries(new URL((some as HTMLAnchorElement).href).searchParams)).toEqual({
+    date: '2026-05-01..2026-05-01',
+    account: `${testId(1)}.${testId(2)}`,
+  });
+  cleanup();
+  serve('/calendar?view=month&day=2026-05-01');
+  await panel('May 1, 2026');
   press('Open transaction: Rent');
   const editor = await screen.findByRole('dialog', { name: 'Edit transaction' });
   expect(within(editor).getByLabelText<HTMLInputElement>('Notes').value).toBe('From the panel');
@@ -299,14 +453,21 @@ it('keeps the focus in the panel after a deletion, and near the days when the da
 });
 
 it('keeps the accounts from one view to the other, and closes the day', async () => {
-  serve(`/calendar?view=month&account=${testId(1)}`);
-  await grid();
-  const tab = screen.getByRole('tab', { name: 'Projected balance' });
-  expect(screen.getByRole('tab', { name: 'Month' }).getAttribute('aria-selected')).toBe('true');
+  serve(`/calendar?view=month&account=${testId(1)}&day=2026-05-01`);
+  await panel('May 1, 2026');
+  // Behind the panel, but a press can come from a script or a screen reader.
+  const tab = screen.getByRole('tab', { name: 'Projected balance', hidden: true });
+  expect(
+    screen.getByRole('tab', { name: 'Month', hidden: true }).getAttribute('aria-selected'),
+  ).toBe('true');
   fireEvent.click(tab);
   await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
   expect(screen.getByRole('combobox', { name: /Accounts/ }).textContent).toMatch(/Everyday/);
   expect(screen.queryByRole('grid')).toBeNull();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  fireEvent.click(screen.getByRole('tab', { name: 'Month' }));
+  await grid();
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 it('shows no amount in privacy mode, not even in the name of a day', async () => {

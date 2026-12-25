@@ -6,7 +6,7 @@ import { Button } from '@/web/components/ui/button';
 import { SheetDescription } from '@/web/components/ui/sheet';
 import { formatDate } from '@/web/lib/date-text';
 import { DaySheet, DayTitle, type DayTools, RegisterLink } from './day-sheet';
-import { describeEntry, entryName, statuses, statusOf, Totals } from './entry-text';
+import { countItems, describeEntry, entryName, statuses, statusOf, Totals } from './entry-text';
 import { type NameOf, seriesLink } from './event-text';
 
 interface MonthDayPanelProps {
@@ -36,16 +36,15 @@ function Day({
   onOpenTransaction,
 }: Pick<MonthDayPanelProps, 'accountIds' | 'nameOf'> & DayTools & { day: CalendarDay }) {
   const isMoved = entries.some(
-    (entry) => statusOf(entry) !== 'dismissed' && entry.counted !== entry.amount,
+    ({ amount, counted, ...entry }) =>
+      !('status' in entry && entry.status === 'dismissed') && counted.in + counted.out !== amount,
   );
   return (
     <>
       <div className="flex items-start justify-between gap-4 border-b px-5 py-4 pr-14">
         <div className="space-y-1">
           <DayTitle date={date} titleRef={titleRef} />
-          <SheetDescription>
-            {entries.length === 1 ? '1 item' : `${entries.length} items`}
-          </SheetDescription>
+          <SheetDescription>{countItems(entries.length)}</SheetDescription>
         </div>
         <div className="text-right">
           <Totals totals={totals} />

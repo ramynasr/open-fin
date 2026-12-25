@@ -98,9 +98,9 @@ export function useDayOpener(place?: string) {
   const opener = useRef<Element | null>(null);
   return {
     whole,
-    /** Call it before a day opens. */
-    remember: () => {
-      opener.current = document.activeElement;
+    /** Call it before a day opens, with what was pressed: Safari does not give that the focus. */
+    remember: (from = document.activeElement) => {
+      opener.current = from === document.body ? null : from;
     },
     finalFocus: () =>
       isThere(opener.current)
