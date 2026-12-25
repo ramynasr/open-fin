@@ -74,9 +74,10 @@ test('two accounts sync, and a second sync brings only what is new', async ({ pa
   await expect(panel).toHaveCount(0);
 
   await sync(page);
-  await expect(page.getByText('2 new rows to look at')).toBeVisible();
-  expect(await countOf(page, 'Day to Day 4821')).toBe(first + 1);
-  expect(await countOf(page, 'US Dollars 7730')).toBe(dollars + 1);
+  await expect(page.getByText('2 new rows to look at', { exact: true })).toBeVisible();
+  // The message can be there just before the list has the new numbers.
+  await expect.poll(() => countOf(page, 'Day to Day 4821')).toBe(first + 1);
+  await expect.poll(() => countOf(page, 'US Dollars 7730')).toBe(dollars + 1);
 
   await card(page).getByText('History').click();
   const runs = card(page).getByRole('list', { name: 'Earlier syncs' }).getByRole('listitem');
