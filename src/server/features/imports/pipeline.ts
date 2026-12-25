@@ -270,7 +270,9 @@ export async function prepare(
             : {
                 ...{ accountId, date, amount, externalId, checkNumber, notes, tagIds: [] },
                 originalDescription: description,
-                payeeName: own ? row.name : suggest(row.name, description),
+                payeeName: own
+                  ? (findPayee(row.name, null)?.name ?? row.name)
+                  : suggest(row.name, description),
                 status: pending ? 'pending' : 'cleared',
                 categoryId,
                 categorySource: categoryId ? 'import' : null,
