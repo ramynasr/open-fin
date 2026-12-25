@@ -205,6 +205,9 @@ it('counts fixed dates in progress up to today, and opens those lines only', asy
   await within(panel).findByText('Line 101');
   expect(within(panel).queryByText('Line 108')).toBeNull();
   expect(register(panel).get('date')).toBe('2026-05-01..2026-05-17');
+  expect(screen.getByRole('note', { hidden: true }).textContent).toBe(
+    'May 1, 2026 to May 17, 2026, compared with the prior period, Apr 1, 2026 to Apr 17, 2026. These dates go on to May 31, 2026, and are counted up to today.',
+  );
 });
 
 it('has the sides of net income, where more income is good news', async () => {
@@ -233,7 +236,7 @@ it('gives no percentage, and calls nothing new, when records begin inside the ot
     'Total | $76.00 | $75.00 | Up $1.00',
   ]);
   expect(screen.getByRole('note').textContent).toContain(
-    'Records begin on Apr 5, 2026, so this covers only part of that period.',
+    'Records begin on Apr 5, 2026, so they cover only part of the other period.',
   );
   cleanup();
   const rent = line(110, '2026-05-06', -100, [car]);
@@ -244,6 +247,45 @@ it('gives no percentage, and calls nothing new, when records begin inside the ot
   serve([lines[0] as LedgerLine, rent]);
   open('?date=recent-1-month&compare=prior');
   expect(texts(await table(byCategory))[1]).toMatch(/Up \$1\.00 \(new\)$/);
+});
+
+it.each<[dates: string, compare: string, covered: string, more: string]>([
+  [
+    '2026-04-01..2026-04-30',
+    '2026-05-01..2026-05-17',
+    'only part of this period',
+    ' These are not equally long: 30 days against 17 days.',
+  ],
+  ['2026-04-01..2026-04-30', '2026-04-04..2026-05-03', 'only part of both periods', ''],
+  [
+    '2026-03-02..2026-03-31',
+    '2026-04-01..2026-04-30',
+    'none of this period and only part of the other one',
+    '',
+  ],
+])('keeps the rule when records begin late: %s with %s', async (dates, compare, covered, more) => {
+  // In the first case food is in this period only, and the car in the other one only.
+  serve(
+    [line(120, '2026-04-08', -4000, [food]), line(121, '2026-05-02', -1000, [car])],
+    '2026-04-05',
+  );
+  open(`?date=${dates}&compare=${compare}`);
+  const grid = await table(byCategory);
+  expect(texts(grid).join()).toContain('Food | ');
+  expect(texts(grid).join()).toMatch(/(Up|Down) \$/);
+  expect(texts(grid).join()).not.toMatch(/new|%\)/);
+  expect(screen.getByRole('note').textContent).toMatch(
+    new RegExp(`\\. Records begin on Apr 5, 2026, so they cover ${covered}\\.${more}$`),
+  );
+});
+
+it('says that a whole shorter month is not as long', async () => {
+  serve([line(120, '2026-03-08', -4000, [food])]);
+  open('?date=2026-03-01..2026-03-31&compare=prior');
+  await table(byCategory);
+  expect(screen.getByRole('note').textContent).toBe(
+    'Mar 1, 2026 to Mar 31, 2026, compared with the prior period, Feb 1, 2026 to Feb 28, 2026. These are not equally long: 31 days against 28 days.',
+  );
 });
 
 it.each([

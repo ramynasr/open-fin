@@ -603,20 +603,23 @@ const { range, other, missing } = compareRange(filter.dates, 'prior', today(), s
   `average-3`, `-6` or `-12`, or `none`. `comparisonsFor(unit)` lists those that a length of period has.
 - Averages follow the rule too: day N of a month is compared with the average of the first N days.
 - **Records that begin inside a period.** An average takes only the periods that the records cover from
-  their first day. Name the periods it did take. A single other period (`prior`, `last-year`) that is
-  covered only partly is still compared: show both amounts and the difference in money, but no
-  percentage, and say from which day there are records. `partlySince` is that day, and null otherwise.
+  their first day. Name the periods it did take. The rule for a single other period is symmetric: when
+  records only partly cover **either** period, this one or the other, show both amounts and the
+  difference in money, but no percentage, and say from which day there are records; nothing is marked
+  "new". `partlySince` is that day, and null otherwise. Only dates of the owner's choice can lie after
+  this period: for `prior`, `last-year` and averages, records that begin inside this period leave
+  nothing to compare with.
   A period counts as covered from its first day when there is a transaction on or before that day, so
-  a first transaction on 2 January leaves January out of averages and without a percentage. Nothing is
-  marked "new" against a partly covered period: callers of `changeFrom` see to that themselves, as
-  `useChange` does.
+  a first transaction on 2 January leaves January out of averages and without a percentage.
+  Callers of `changeFrom` see to "new" themselves, as `useChange` does.
 - A covered period without lines counts as zero.
 - For the dates of a filter, "recent 3 months" is compared by months and "year to date" by its year. Fixed
   dates that start on the first of a month are taken as months, and the last of them may be cut short:
   1 to 15 March goes with 1 to 15 February. Any other dates go with as many days just before them.
-  `range` is what to count on this side: fixed dates that go on after today are cut there.
-- Two dates of the owner's choice are compared as they are, whole, also with a period in progress. The
-  page says so when the two are not equally long.
+  `range` is what to count on this side: fixed dates that go on after today are cut there, `cutFrom` is
+  the last day that was asked for, and the page says that the period was cut.
+- Two dates of the owner's choice are compared as they are, whole, also with a period in progress.
+- The page says so whenever the two are not equally long: 1 to 31 March goes with the whole of February.
 - A report that shows what is left out takes `recordsBegin(db, 'all')`, the first day in any account.
 - `useChange` in `src/web/features/reports/use-change.ts` makes the `DeltaBadge` for all of this.
 - Without spans there is nothing to compare with, which is not the same as zero. `missing` says why:

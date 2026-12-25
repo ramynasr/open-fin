@@ -1,5 +1,5 @@
 import { chosenDates } from '@/shared/comparison';
-import { daysInRange } from '@/shared/dates';
+import { type DateRange, daysInRange } from '@/shared/dates';
 import { formatMoney } from '@/shared/money';
 import type { Drill, Figure, Report, ReportGroup, ReportPart } from '@/shared/reports';
 import { StackedBars } from '@/web/components/charts/charts';
@@ -19,11 +19,14 @@ import { useChange } from './use-change';
 export function ComparisonNote({ report }: { report: Report }) {
   const { comparison, range } = report;
   if (!comparison) return null;
-  const { compare, other, missing, partlySince } = comparison;
+  const { compare, cutFrom, other, missing, partlySince } = comparison;
+  const cut =
+    cutFrom && ` These dates go on to ${formatDate(cutFrom)}, and are counted up to today.`;
   if (!other) {
     return (
       <p role="note" className="rounded-lg border bg-card px-3 py-2">
         There is nothing to compare with: {missingTexts[missing ?? 'no-records']}
+        {cut}
       </p>
     );
   }
@@ -33,13 +36,22 @@ export function ComparisonNote({ report }: { report: Report }) {
     <p role="note" className="text-muted-foreground">
       {`${datesOf(report)}, compared with ${chosenDates(compare) ? '' : `the ${compareLabel(compare).toLowerCase()}, `}`}
       {`${describeRange({ kind: 'fixed', ...other })}.`}
+      {cut}
       {partlySince &&
-        ` Records begin on ${formatDate(partlySince)}, so this covers only part of that period.`}
-      {chosenDates(compare) &&
-        days !== otherDays &&
+        ` Records begin on ${formatDate(partlySince)}, so they cover ${coverage(partlySince, range, other)}.`}
+      {days !== otherDays &&
         ` These are not equally long: ${days ? daysText(days) : 'all time'} against ${daysText(otherDays)}.`}
     </p>
   );
+}
+/** How much of the two periods there are records of, when that is not all. */
+function coverage(since: string, now: Report['range'], other: DateRange): string {
+  const isPart = ({ from }: Report['range']) => from !== null && since > from;
+  if (now.to && since > now.to) {
+    return `none of this period${isPart(other) ? ' and only part of the other one' : ''}`;
+  }
+  if (isPart(now) && isPart(other)) return 'only part of both periods';
+  return `only part of ${isPart(now) ? 'this period' : 'the other period'}`;
 }
 const daysText = (days: number) => (days === 1 ? '1 day' : `${days.toLocaleString()} days`);
 const missingTexts = {

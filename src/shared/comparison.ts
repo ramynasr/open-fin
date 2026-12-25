@@ -76,13 +76,18 @@ export interface PeriodComparison {
   /** One, or several to take the average of, latest first. */
   spans: ComparisonSpan[];
   /**
-   * The day the records begin, when that is inside the one period compared with. Show both amounts and
-   * their difference then, but no percentage, and say from which day there are records.
+   * The day the records begin, when they do not cover both this period and the one compared with from
+   * their first day. Show both amounts and their difference then, but no percentage, call nothing new,
+   * and say from which day there are records.
    */
   partlySince: string | null;
   /** Why there are no spans. Null when there are, or when none were asked for. */
   missing: 'not-begun' | 'first-of-year' | 'no-records' | null;
 }
+
+/** `partlySince` for records that begin on the day `since`: one rule for this period and the others. */
+const partlyFrom = (since: string | null, ranges: readonly { from: string | null }[]) =>
+  since !== null && ranges.some(({ from }) => from !== null && since > from) ? since : null;
 
 /**
  * What to compare a period with on the day `on`, when the records begin on the day `since`.
@@ -108,14 +113,13 @@ export function comparePeriod(
   const periods = periodsOf(period, comparison);
   if (periods.length === 0) return nothing('first-of-year');
 
-  const { to } = currentSpan(period, on);
+  const range = currentSpan(period, on);
   const isAverage = comparison !== 'prior' && comparison !== 'last-year';
   const spans = periods
-    .map((key) => ({ period: key, ...sameDays(key, to, on) }))
+    .map((key) => ({ period: key, ...sameDays(key, range.to, on) }))
     .filter((span) => since !== null && since <= (isAverage ? span.from : span.to));
-  const [first] = spans;
-  if (!first) return nothing('no-records');
-  return { spans, partlySince: since && since > first.from ? since : null, missing: null };
+  if (spans.length === 0) return nothing('no-records');
+  return { spans, partlySince: partlyFrom(since, [range, ...spans]), missing: null };
 }
 
 const splitDates = (text: string): DateRange => {
@@ -146,6 +150,8 @@ export const chosenDates = (comparison: RangeComparison): DateRange | null =>
 export interface ComparedRanges {
   /** The dates themselves, up to today while they are in progress. No `from` for all time. */
   range: { from: string | null; to: string };
+  /** The last day that was asked for, when `range` stops before it because it is still to come. */
+  cutFrom: string | null;
   /** What they are compared with. */
   other: DateRange | null;
   /** Why there is no `other`: all time has nothing before it. */
@@ -166,12 +172,13 @@ export function rangesToCompare(
   const { from, to } = resolveRange(spec, on);
   const nothing = (missing: ComparedRanges['missing']) => ({
     range: { from, to },
+    cutFrom: null,
     other: null,
     missing,
   });
   if (from && from > on) return nothing('not-begun');
   const chosen = chosenDates(comparison);
-  if (chosen) return { range: { from, to }, other: chosen, missing: null };
+  if (chosen) return { ...nothing(null), other: chosen };
   if (!from) return nothing('all-time');
 
   const unit = 'unit' in spec ? spec.unit : from.endsWith('-01') ? 'month' : null;
@@ -180,6 +187,7 @@ export function rangesToCompare(
   if (first - (comparison === 'prior' ? last - first + 1 : 1) < 1) return nothing('no-records');
   return {
     range: { from, to: on < to ? on : to },
+    cutFrom: on < to ? to : null,
     other: (comparison === 'prior' ? priorRange : lastYearRange)({ from, to }, unit, on),
     missing: null,
   };
@@ -193,11 +201,11 @@ export function compareRange(
   since: string | null,
 ): ComparedRanges & Pick<PeriodComparison, 'partlySince'> {
   const ranges = rangesToCompare(spec, comparison, on);
-  const { other } = ranges;
+  const { range, other } = ranges;
   if (other && (since === null || since > other.to)) {
     return { ...ranges, other: null, missing: 'no-records', partlySince: null };
   }
-  return { ...ranges, partlySince: other && since && since > other.from ? since : null };
+  return { ...ranges, partlySince: other && partlyFrom(since, [range, other]) };
 }
 
 /** The average of amounts in minor units, one for each span. Null when there are none. */

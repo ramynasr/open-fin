@@ -2,8 +2,9 @@ import Papa from 'papaparse';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
-import { type DateRange, today } from '../../../shared/dates.ts';
+import { type DateRange, periodRange, today } from '../../../shared/dates.ts';
 import type { Report, ReportGroup, ReportLinesPage } from '../../../shared/reports.ts';
+import type { Spending } from '../../../shared/spending.ts';
 import {
   addAccount,
   addCategory,
@@ -80,6 +81,7 @@ describe('the seeded records, against separate SQL', () => {
       expect(params(report.range), query).toBe(now);
       expect(report.comparison, query).toEqual({
         ...{ compare, other: split(other), missing: null, partlySince: null },
+        cutFrom: dates === '2026-05-01..2026-05-31' ? '2026-05-31' : null,
       });
       const [before, after] = [split(other), split(now)].map((range) => ({
         groups: sums(kind, group, range, where),
@@ -243,6 +245,68 @@ describe('a small set of records', () => {
       expect(report.comparison, query).toMatchObject({ other: null, missing, partlySince: null });
       expect(JSON.stringify(report.currencies), query).not.toContain('"other"');
     }
+  });
+
+  /** What is spent in Canadian dollars between two days, by separate SQL. */
+  const spent = ({ from, to }: { from: string | null; to: string | null }) => {
+    const [row] = queryCounted(
+      db,
+      `select coalesce(sum(size), 0) as total from line
+       where side = 'expense' and currency = 'CAD' and date between '${from}' and '${to}'`,
+    );
+    return Number(row?.total);
+  };
+
+  // Counted accounts have records from 12 March on.
+  it.each([
+    ['inside this period', '2026-03-01..2026-03-31', '2026-04-01..2026-04-30', true],
+    ['inside the other period', '2026-04-01..2026-04-30', '2026-03-01..2026-03-31', true],
+    ['inside both', '2026-03-01..2026-04-30', '2026-03-10..2026-03-20', true],
+    ['before both', '2026-04-01..2026-04-30', '2026-03-12..2026-03-31', false],
+  ])('compares amounts when records begin %s', async (_, dates, compare, isPartly) => {
+    const query = `date=${dates}&compare=${compare}`;
+    const { range, comparison, currencies } = await get<Report>(app, `?${query}`);
+    expect(comparison).toMatchObject({
+      ...{ missing: null, partlySince: isPartly ? '2026-03-12' : null },
+    });
+    const cad = currencies.find(({ currency }) => currency === 'CAD');
+    const other = comparison?.other as DateRange;
+    expect([params(range), params(other)]).toEqual([dates, compare]);
+    const [now, before] = [spent(range), spent(other)];
+    expect([now > 0, before > 0]).toEqual([true, true]);
+    expect([cad?.total.amount, cad?.other?.amount]).toEqual([now, before]);
+
+    const { rows } = await readCsv(`layout=nested&${query}`);
+    const total = rows.find(([currency, row]) => currency === 'CAD' && row === 'Total');
+    const money = (amount: number) => (amount / 100).toFixed(2);
+    expect(total?.slice(6, 9)).toEqual([money(now), money(before), money(now - before)]);
+    const percents = rows.slice(1).map((row) => row[9]);
+    expect(percents.some((percent) => percent !== '')).toBe(!isPartly);
+    // The name of each column says it for its own dates.
+    const from = (text: string) => (text < '2026-03-12' ? ', records from 2026-03-12' : '');
+    expect(rows[0]?.slice(6, 8)).toEqual([
+      `This period, ${dates.replace('..', ' to ')}${from(dates)}`,
+      `Other period, ${compare.replace('..', ' to ')}${from(compare)}`,
+    ]);
+  });
+
+  it.each([
+    ['inside the other period', '2026-04', '2026-03-12', null],
+    ['inside this period', '2026-03', null, 'no-records'],
+    ['before both', '2026-05', null, null],
+  ])('says the same as the spending page: records begin %s', async (_, period, since, missing) => {
+    const response = await app.request(`/api/spending?period=${period}&compare=prior`);
+    const spending = (await response.json()) as Spending;
+    const month = periodRange(period);
+    const report = await get<Report>(app, `?date=${month.from}..${month.to}&compare=prior`);
+    for (const { comparison } of [spending, report]) {
+      expect(comparison).toMatchObject({ partlySince: since, missing });
+    }
+    const cad = report.currencies.find(({ currency }) => currency === 'CAD');
+    const before = missing ? null : spent(report.comparison?.other as DateRange);
+    const section = spending.current.currencies.find(({ currency }) => currency === 'CAD');
+    expect([section?.total.amount, section?.compared]).toEqual([spent(report.range), before]);
+    expect([cad?.total.amount, cad?.other?.amount ?? null]).toEqual([spent(report.range), before]);
   });
 
   it.each([

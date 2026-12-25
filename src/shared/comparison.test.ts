@@ -8,6 +8,7 @@ import {
   comparisonsFor,
   currentSpan,
   isInProgress,
+  type RangeComparison,
   rangeComparison,
   rangesToCompare,
 } from './comparison.ts';
@@ -246,6 +247,7 @@ describe('the dates of a filter', () => {
             const [span] = expected.spans;
             expect(compareRange(spec, comparison, on, since)).toEqual({
               range: currentSpan(key, on),
+              cutFrom: null,
               other: span ? { from: span.from, to: span.to } : null,
               missing: expected.missing,
               partlySince: expected.partlySince,
@@ -313,12 +315,66 @@ describe('the dates of a filter', () => {
     expect(text(rangesToCompare(spec, 'last-year', on).other)).toBe(lastYear);
   });
 
+  it.each([
+    // A shorter month before it is taken whole.
+    ['2026-03-01..2026-03-31', '2026-02-01..2026-02-28'],
+    ['2028-03-01..2028-03-31', '2028-02-01..2028-02-29'],
+    ['2026-03-01..2026-03-30', '2026-02-01..2026-02-28'],
+    ['2028-03-01..2028-03-29', '2028-02-01..2028-02-29'],
+    ['2026-03-01..2026-03-28', '2026-02-01..2026-02-28'],
+    ['2026-05-01..2026-05-31', '2026-04-01..2026-04-30'],
+    // Of a longer one, or one as long, the same days.
+    ['2026-01-01..2026-01-30', '2025-12-01..2025-12-30'],
+    ['2026-01-01..2026-01-31', '2025-12-01..2025-12-31'],
+    ['2028-02-01..2028-02-28', '2028-01-01..2028-01-28'],
+  ])('go by the days of the month at its end: %s with %s', (dates, prior) => {
+    const [from = '', to = ''] = dates.split('..');
+    expect(text(rangesToCompare(fixed(from, to), 'prior', '2029-01-01').other)).toBe(prior);
+  });
+
+  it('say which day was asked for, when it is still to come', () => {
+    const cut = (spec: DateRangeSpec, comparison: RangeComparison = 'prior') =>
+      rangesToCompare(spec, comparison, '2026-05-17').cutFrom;
+    expect(cut(fixed('2026-05-01', '2026-05-31'))).toBe('2026-05-31');
+    expect(cut(fixed('2026-05-01', '2026-05-18'), 'last-year')).toBe('2026-05-18');
+    expect(cut(fixed('2026-05-01', '2026-05-17'))).toBeNull();
+    expect(cut(recent(1, 'month'))).toBeNull();
+    // Dates of choice cut nothing.
+    expect(cut(fixed('2026-05-01', '2026-05-31'), '2026-04-01..2026-04-30')).toBeNull();
+  });
+
+  it.each([
+    ['inside this period', '2026-03-01..2026-03-31', '2026-04-01..2026-04-30', '2026-03-12'],
+    ['inside the other', '2026-04-01..2026-04-30', '2026-03-01..2026-03-31', '2026-03-12'],
+    ['inside both', '2026-03-01..2026-04-30', '2026-03-10..2026-03-20', '2026-03-12'],
+    ['after this period', '2026-02-01..2026-02-28', '2026-03-01..2026-03-31', '2026-03-12'],
+    ['on the second day', '2026-03-11..2026-03-31', '2026-04-01..2026-04-30', '2026-03-12'],
+    ['on the first day', '2026-03-12..2026-03-31', '2026-04-01..2026-04-30', null],
+    ['before both', '2026-04-01..2026-04-30', '2026-03-12..2026-03-31', null],
+  ])('are partly covered, whichever of the two it is: records begin %s', (_, dates, other, day) => {
+    const [from = '', to = ''] = dates.split('..');
+    const found = compareRange(
+      fixed(from, to),
+      rangeComparison.parse(other),
+      '2026-05-17',
+      '2026-03-12',
+    );
+    expect([text(found.range), text(found.other), found.partlySince]).toEqual([dates, other, day]);
+  });
+
+  it('are partly covered for all time never, since it has no first day', () => {
+    const april = '2026-04-01..2026-04-30';
+    const found = compareRange({ kind: 'all' }, april, '2026-05-17', '2026-03-12');
+    expect(found.partlySince).toBeNull();
+  });
+
   it('are compared whole with two dates of choice, also when they are in progress or all time', () => {
     const chosen = '2024-02-03..2024-04-05';
     const other = { from: '2024-02-03', to: '2024-04-05' };
     const may = fixed('2026-05-01', '2026-05-31');
     expect(compareRange(may, chosen, '2026-05-17', '2024-03-01')).toEqual({
       range: periodRange('2026-05'),
+      cutFrom: null,
       other,
       missing: null,
       partlySince: '2024-03-01',

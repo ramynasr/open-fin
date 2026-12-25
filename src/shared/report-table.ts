@@ -150,7 +150,7 @@ function parentNamer({ by }: Report, categories: ReportRecords['categories']) {
  *
  * With dates to compare with, the two ranges take the place of the periods: `flat` has a row per group
  * and range, and `nested` has both amounts in one row with their difference. Where the records begin
- * inside the other range, its name says when, and there is no percentage.
+ * inside a range, its name says when, and there is no percentage.
  */
 export function reportCsv(
   report: Report,
@@ -188,10 +188,11 @@ export function reportCsv(
   const other = report.comparison?.other;
   if (other) {
     const since = report.comparison?.partlySince;
-    const ranges = [
-      rangeText(report.range),
-      `${rangeText(other)}${since ? `, records from ${since}` : ''}`,
-    ];
+    const ranges = [report.range, other].map(
+      (range) =>
+        rangeText(range) +
+        (since && range.from && since > range.from ? `, records from ${since}` : ''),
+    );
     const [now = '', before = ''] = ranges;
     if (layout === 'flat') {
       return toCsv([

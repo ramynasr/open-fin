@@ -6,8 +6,8 @@ import { shareText } from './report-table';
 
 /**
  * What `DeltaBadge` needs for a figure and the one it is compared with. More is bad news, as it is for
- * spending, unless `goodWhen` says otherwise. With `isPartly`, records of the other period are not
- * complete, and there is no percentage.
+ * spending, unless `goodWhen` says otherwise. With `isPartly`, the records cover only a part of
+ * either period: there is no percentage, and nothing is new.
  */
 export function useChange(currency: Currency, isPartly: boolean) {
   const isHidden = useAmountsHidden();

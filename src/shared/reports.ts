@@ -182,7 +182,7 @@ export interface Report<Bucket extends ReportBucket = (typeof reportBuckets)[num
 
 /** What a report is compared with, and what the owner has to know about it. */
 export interface ReportComparison
-  extends Pick<ComparedRanges, 'other' | 'missing'>,
+  extends Pick<ComparedRanges, 'cutFrom' | 'other' | 'missing'>,
     Pick<PeriodComparison, 'partlySince'> {
   compare: RangeComparison;
 }
