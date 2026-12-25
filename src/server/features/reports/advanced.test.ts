@@ -1,0 +1,409 @@
+import Papa from 'papaparse';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Db } from '../../../db/client.ts';
+import { savedReports } from '../../../db/schema/index.ts';
+import { seedBase } from '../../../db/seed/base.ts';
+import { randomFor } from '../../../db/seed/index.ts';
+import { today } from '../../../shared/dates.ts';
+import { averageOf, fullPeriods } from '../../../shared/report-table.ts';
+import type { Report, ReportGroup, ReportLinesPage } from '../../../shared/reports.ts';
+import type { SavedReport, SavedReportConfig } from '../../../shared/saved-reports.ts';
+import { reassignCategory, reassignPayee, reassignTag } from '../../lib/reassign.ts';
+import {
+  addAccount,
+  addCategory,
+  addPayee,
+  addTag,
+  addTransaction,
+  createTestDb,
+  requester,
+  testApp,
+} from '../../lib/testing.ts';
+
+const get = async <T>(app: ReturnType<typeof testApp>['app'], path: string): Promise<T> => {
+  const response = await app.request(`/api/reports${path}`);
+  expect(response.status, path).toBe(200);
+  return (await response.json()) as T;
+};
+async function readCsv(app: ReturnType<typeof testApp>['app'], query: string) {
+  const response = await app.request(`/api/reports/export?${query}`);
+  expect(response.status, query).toBe(200);
+  // `text()` would drop the byte-order mark.
+  const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer());
+  expect(text.startsWith('\uFEFF')).toBe(true);
+  const { data } = Papa.parse<Record<string, string>>(text.slice(1), {
+    header: true,
+    skipEmptyLines: true,
+  });
+  return { rows: data, headers: response.headers };
+}
+const cents = (text = '') => Math.round(Number(text) * 100);
+
+describe('the seeded records, against separate SQL', () => {
+  const db = createTestDb();
+  const { app } = testApp({ db });
+  beforeAll(() => seedBase({ db, today: today(), random: randomFor('base') }));
+
+  const year = Number(today().slice(0, 4));
+  /** From the middle of a month, so that the first one is cut short, to the day it is. */
+  const from = `${year - 1}-01-15`;
+  const dates = `date=${from}..${today()}`;
+
+  /** Every line with its spending side, put together without the ledger helper. */
+  const lines = `
+    with recursive tree(id, top, kind) as (
+      select id, id, kind from categories where parent_id is null
+      union all
+      select c.id, tree.top, tree.kind from categories c join tree on c.parent_id = tree.id
+    ),
+    whole as (
+      select t.id, t.amount, t.category_id, t.date, t.account_id, t.exclude_from_reports as is_out
+      from transactions t
+      where t.parent_id is null and t.deleted_at is null and t.id not in (
+        select parent_id from transactions where parent_id is not null and deleted_at is null)
+      union all
+      select part.id, part.amount, part.category_id, t.date, t.account_id,
+        max(part.exclude_from_reports, t.exclude_from_reports)
+      from transactions part join transactions t on t.id = part.parent_id
+      where part.deleted_at is null and t.deleted_at is null
+    ),
+    spent as (
+      select a.currency, tree.top, substr(whole.date, 1, 7) as month, -whole.amount as size,
+        max(is_out, a.exclude_from_reports) as is_out
+      from whole join accounts a on a.id = whole.account_id
+        left join tree on tree.id = whole.category_id
+      where whole.date between '${from}' and '${today()}'
+        and (tree.kind = 'expense' or (coalesce(tree.kind, 'transfer') = 'transfer' and whole.amount < 0))
+    )`;
+  type Row = Record<string, string | number | null>;
+  const query = (sql: string) => db.$client.prepare(`${lines} ${sql}`).all() as Row[];
+  const topName = "coalesce((select name from categories where id = top), 'Uncategorised')";
+
+  it.each([
+    ['', 'is_out = 0'],
+    ['&excluded=show', 'true'],
+  ])('totals and averages of the matrix%s', async (params, where) => {
+    const report = await get<Report>(app, `?${dates}${params}`);
+    const span = fullPeriods(report, today());
+    if (!span) throw new Error('No full month');
+    const months = `month > '${from.slice(0, 7)}' and month < '${today().slice(0, 7)}'`;
+    const [{ count }] = query(
+      `select count(distinct month) as count from spent where ${months}`,
+    ) as [{ count: number }];
+    expect(span.count).toBe(count);
+
+    const about = `sum(size) as total, coalesce(sum(size) filter (where ${months}), 0) as full`;
+    const key = (row: { currency: string; name: string }) => `${row.currency} ${row.name}`;
+    const rounded = (sum: number) => Math.sign(sum) * Math.round(Math.abs(sum) / span.count);
+    const expected = [
+      ...query(
+        `select currency, ${topName} as name, ${about} from spent where ${where} group by 1, 2`,
+      ),
+      ...query(`select currency, 'Total' as name, ${about} from spent where ${where} group by 1`),
+    ].map((row) => [key(row as never), row.total, rounded(Number(row.full))]);
+    const found = report.currencies.flatMap(({ currency, total, periods, groups }) =>
+      [...groups, { ...total, name: 'Total', periods }].map((row) => [
+        key({ currency, name: row.name }),
+        row.amount,
+        averageOf(row.periods, report.periods, span).amount,
+      ]),
+    );
+    expect(found.toSorted()).toEqual(expected.toSorted());
+
+    // The columns: each month over all groups.
+    for (const { currency, periods } of report.currencies) {
+      const rows = query(`select month, sum(size) as total, sum(is_out) as out from spent
+        where ${where} and currency = '${currency}' group by 1`);
+      const byMonth = new Map(rows.map(({ month, ...row }) => [month, row]));
+      expect(periods.map(({ amount }) => amount)).toEqual(
+        report.periods.map((month) => byMonth.get(month)?.total ?? 0),
+      );
+      if (params) {
+        expect(periods.reduce((sum, { leftOut = 0 }) => sum + leftOut, 0)).toBe(
+          rows.reduce((sum, { out }) => sum + Number(out), 0),
+        );
+        if (currency === 'CAD') expect(rows.some(({ out }) => Number(out) > 0)).toBe(true);
+      }
+    }
+  });
+
+  it('opens exactly the lines behind an average', async () => {
+    const report = await get<Report>(app, `?${dates}`);
+    const span = fullPeriods(report, today());
+    const [section] = report.currencies;
+    const [group] = section?.groups ?? [];
+    if (!span || !section || !group) throw new Error('Nothing was spent');
+    const { amount, count } = averageOf(group.periods, report.periods, span);
+    const page = await get<ReportLinesPage>(
+      app,
+      `/lines?${dates}&currency=${section.currency}&group=${group.key}&period=${span.key}`,
+    );
+    expect(page.total.count).toBe(count);
+    expect(Math.round(page.total.amount / span.count)).toBe(amount);
+  });
+
+  it.each([
+    'by=category',
+    'by=payee&bucket=quarter',
+    'by=tag',
+    'by=category&level=2&refunds=separate',
+    'type=income&by=account&bucket=year',
+    'type=net&refunds=separate',
+    'by=category&excluded=show&category=not.none',
+  ])('the export says what the report does: %s', async (params) => {
+    const report = await get<Report>(app, `?${dates}&${params}`);
+    const flat = await readCsv(app, `${dates}&${params}&layout=flat`);
+    const nested = await readCsv(app, `${dates}&${params}&layout=nested`);
+    const isNet = report.type === 'net';
+    const totals = (rows: Record<string, string>[], name: string) =>
+      rows.filter((row) => row.Row === 'Total').map((row) => [row.Currency, cents(row[name])]);
+    expect(report.currencies.length).toBeGreaterThan(0);
+    expect(totals(nested.rows, 'Total')).toEqual(
+      report.currencies.map(({ currency, total }) => [currency, total.amount]),
+    );
+    expect(totals(flat.rows, 'Amount')).toEqual(
+      report.currencies.flatMap(({ currency, periods }) =>
+        periods.map(({ amount }) => [currency, amount]),
+      ),
+    );
+    if (isNet) return;
+    expect(
+      flat.rows
+        .filter(({ Row }) => Row === 'Group')
+        .map((row) => [row.Currency, row.Group, row.Period, cents(row.Amount), Number(row.Lines)]),
+    ).toEqual(
+      report.currencies.flatMap(({ currency, groups }) =>
+        groups.flatMap(({ name, periods }) =>
+          report.periods.map((period, index) => [
+            currency,
+            name,
+            period,
+            periods[index]?.amount ?? 0,
+            periods[index]?.count ?? 0,
+          ]),
+        ),
+      ),
+    );
+    const outline = (groups: ReportGroup[], level = 1): unknown[] =>
+      groups.flatMap(({ name, amount, count, refunds, children }) => [
+        [level, name, amount, count, refunds],
+        ...outline(children, level + 1),
+      ]);
+    expect(
+      nested.rows
+        .filter(({ Row }) => Row === 'Group')
+        .map((row) => [Number(row.Level), row.Group, cents(row.Total), Number(row.Lines)]),
+    ).toEqual(
+      report.currencies.flatMap(({ groups }) =>
+        (outline(groups) as unknown[][]).map((row) => row.slice(0, 4)),
+      ),
+    );
+  });
+});
+
+describe('a small export', () => {
+  const { app, db } = testApp();
+  beforeAll(() => {
+    const everyday = addAccount(db).id;
+    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
+    const food = addCategory(db, 'Food, "fresh"').id;
+    const snacks = addCategory(db, '=Snacks', { parentId: food }).id;
+    const tags = [addTag(db, 'Trip').id, addTag(db, 'Gift').id];
+    const add = (values: Partial<Parameters<typeof addTransaction>[1]>) =>
+      addTransaction(db, { accountId: everyday, amount: -1000, ...values });
+    add({ date: '2025-01-10', categoryId: snacks, amount: -123456 });
+    add({ date: '2025-03-10', categoryId: food, amount: -50, tagIds: tags });
+    add({ date: '2025-03-11', categoryId: food, amount: 150 });
+    add({ date: '2025-02-01', categoryId: food, amount: -300, accountId: dollars });
+    add({ date: '2025-02-02', categoryId: food, amount: -9, excludeFromReports: true });
+  });
+  const dates = 'date=2025-01-01..2025-03-31';
+  const textOf = async (query: string) =>
+    (await (await app.request(`/api/reports/export?${dates}&${query}`)).text())
+      .replace('\uFEFF', '')
+      .split('\r\n');
+
+  it('has a row per group and period when it is flat', async () => {
+    expect(await textOf('layout=flat')).toEqual([
+      'Currency,Row,Group,Period,Amount,Lines',
+      'CAD,Group,"Food, ""fresh""",2025-01,1234.56,1',
+      'CAD,Group,"Food, ""fresh""",2025-02,0.00,0',
+      'CAD,Group,"Food, ""fresh""",2025-03,-1.00,2',
+      'CAD,Total,Total,2025-01,1234.56,1',
+      'CAD,Total,Total,2025-02,0.00,0',
+      'CAD,Total,Total,2025-03,-1.00,2',
+      'USD,Group,"Food, ""fresh""",2025-01,0.00,0',
+      'USD,Group,"Food, ""fresh""",2025-02,3.00,1',
+      'USD,Group,"Food, ""fresh""",2025-03,0.00,0',
+      'USD,Total,Total,2025-01,0.00,0',
+      'USD,Total,Total,2025-02,3.00,1',
+      'USD,Total,Total,2025-03,0.00,0',
+      '',
+    ]);
+  });
+
+  it('has sub-categories under their group when it is nested', async () => {
+    const [head, ...rows] = await textOf('layout=nested&refunds=separate');
+    expect(head).toBe(
+      'Currency,Row,Level,Group,Parent,Total,Refunds,Lines,Average per full month,2025-01,2025-02,2025-03',
+    );
+    expect(rows.slice(0, 4)).toEqual([
+      'CAD,Group,1,"Food, ""fresh""",,1235.06,1.50,2,411.69,1234.56,,0.50',
+      `CAD,Group,2,'=Snacks,"Food, ""fresh""",1234.56,0.00,1,411.52,1234.56,,`,
+      'CAD,Group,2,"Food, ""fresh"", no sub-category","Food, ""fresh""",0.50,1.50,1,0.17,,,0.50',
+      'CAD,Total,1,Total,,1235.06,1.50,2,411.69,1234.56,0.00,0.50',
+    ]);
+  });
+
+  it('says that the total has each line once by tag, and marks what is normally left out', async () => {
+    const byTag = await textOf('layout=nested&by=tag');
+    const total = 'CAD,Total,1,"Total, each line once",,1233.56,3,411.19,1234.56,0.00,-1.00';
+    expect(byTag).toContain(total);
+    expect(
+      byTag.filter((row) => row.startsWith('CAD,Group')).map((row) => row.slice(0, 27)),
+    ).toEqual([
+      'CAD,Group,1,Untagged,,1233.',
+      'CAD,Group,1,Gift,,0.50,1,0.',
+      'CAD,Group,1,Trip,,0.50,1,0.',
+    ]);
+    const all = await textOf('layout=flat&excluded=show');
+    expect(all[0]).toMatch(/Lines,Lines normally left out$/);
+    expect(all).toContain('CAD,Total,Total,2025-02,0.09,1,1');
+  });
+
+  it('has the sides of net income', async () => {
+    const rows = await textOf('layout=nested&type=net');
+    expect(rows.slice(1, 4)).toEqual([
+      'CAD,Group,1,Income,,0.00,,0.00,0.00,0.00,0.00',
+      'CAD,Group,1,Spending,,1233.56,,411.19,1234.56,0.00,-1.00',
+      'CAD,Total,1,Net income,,-1233.56,3,-411.19,-1234.56,0.00,1.00',
+    ]);
+  });
+
+  it('is a file with a name, and nothing else is one', async () => {
+    const { headers } = await app.request(`/api/reports/export?${dates}&layout=flat`);
+    expect(headers.get('content-type')).toBe('text/csv; charset=utf-8');
+    expect(headers.get('content-disposition')).toBe(
+      'attachment; filename="spending-by-category-2025-01-01-to-2025-03-31.csv"',
+    );
+    for (const query of [
+      '',
+      '?layout=wide',
+      '?layout=flat&date=someday',
+      '?layout=flat&excluded=no',
+    ]) {
+      expect((await app.request(`/api/reports/export${query}`)).status, query).toBe(400);
+    }
+  });
+});
+
+describe('saved reports', () => {
+  let db: Db;
+  let call: ReturnType<typeof requester>;
+  beforeEach(() => {
+    const sample = testApp();
+    db = sample.db;
+    call = requester(sample.app, '/api/reports/saved');
+  });
+  const list = async () => (await call('GET', '')).body as SavedReport[];
+  const configWith = (filter: SavedReportConfig['filter'] = {}): SavedReportConfig => ({
+    type: 'spending',
+    by: 'category',
+    level: 1,
+    bucket: 'month',
+    refunds: 'net',
+    view: 'matrix',
+    filter: { dates: { kind: 'recent', count: 12, unit: 'month' }, ...filter },
+  });
+  const save = async (name: string, rest: object = {}): Promise<string> => {
+    const { status, body } = await call('POST', '', { name, config: configWith(), ...rest });
+    expect(status).toBe(201);
+    return body.id;
+  };
+
+  it('keeps the settings, with the dates as a rule', async () => {
+    const config = { ...configWith({ text: 'tea' }), excluded: 'show', chart: 'time' };
+    const id = await save(' Groceries by month ', { config });
+    expect(await list()).toEqual([
+      { id, name: 'Groceries by month', pinned: false, updatedAt: expect.any(String), config },
+    ]);
+  });
+
+  it('lists the pinned ones first, then by name', async () => {
+    await save('Item 10');
+    await save('Item 9');
+    await save('Zinnia', { pinned: true });
+    expect((await list()).map(({ name }) => name)).toEqual(['Zinnia', 'Item 9', 'Item 10']);
+  });
+
+  it('renames, pins, updates and deletes', async () => {
+    const id = await save('Tea');
+    expect((await call('PATCH', `/${id}`, { name: 'Coffee', pinned: true })).status).toBe(204);
+    const config = { ...configWith(), by: 'payee' as const };
+    expect((await call('PATCH', `/${id}`, { config })).status).toBe(204);
+    expect(await list()).toMatchObject([{ name: 'Coffee', pinned: true, config }]);
+    expect((await call('PATCH', `/${id}`, {})).status).toBe(204);
+    expect((await call('DELETE', `/${id}`)).status).toBe(204);
+    expect(await list()).toEqual([]);
+    expect((await call('DELETE', `/${id}`)).status).toBe(404);
+    expect((await call('PATCH', `/${id}`, { pinned: true })).status).toBe(404);
+  });
+
+  it('refuses a name that another one has, but not its own', async () => {
+    const id = await save('Épicerie');
+    const other = await save('Tea');
+    const refused = await call('POST', '', { name: 'epicerie', config: configWith() });
+    expect(refused).toMatchObject({
+      status: 409,
+      body: { error: { code: 'name_taken', details: { id, name: 'Épicerie' } } },
+    });
+    expect((await call('PATCH', `/${other}`, { name: 'ÉPICERIE' })).status).toBe(409);
+    expect((await call('PATCH', `/${id}`, { name: 'Epicerie' })).status).toBe(204);
+  });
+
+  it.each([
+    { name: '', config: configWith() },
+    { name: 'A' },
+    { name: 'A', config: { ...configWith(), type: 'profit' } },
+    { name: 'A', config: { ...configWith(), colour: 'red' } },
+    { name: 'A', config: configWith({ categoryIds: ['food'] }) },
+  ])('refuses %j', async (json) => {
+    expect((await call('POST', '', json)).status).toBe(400);
+  });
+
+  it('lists one that can no longer be read, without its settings', async () => {
+    db.insert(savedReports)
+      .values({ name: 'Old', config: { type: 'profit' } })
+      .run();
+    const id = await save('Tea');
+    const [old] = await list();
+    expect(old).toMatchObject({ name: 'Old', config: null });
+    expect((await call('PATCH', `/${old?.id}`, { name: 'Older' })).status).toBe(204);
+    expect((await call('DELETE', `/${old?.id}`)).status).toBe(204);
+    expect((await list()).map((report) => report.id)).toEqual([id]);
+  });
+
+  it('follows a category, payee and tag that are merged, and survives their deletion', async () => {
+    const [food, dining] = ['Food', 'Dining'].map((name) => addCategory(db, name).id);
+    const [mill, fern] = ['Mill', 'Fern'].map((name) => addPayee(db, name).id);
+    const [trip, gift] = ['Trip', 'Gift'].map((name) => addTag(db, name).id);
+    if (!food || !dining || !mill || !fern || !trip || !gift) throw new Error('Not added');
+    await save('Tea', {
+      config: configWith({ categoryIds: [food], payeeIds: [mill, fern], tagIds: [trip] }),
+    });
+    const filter = async () => (await list())[0]?.config?.filter;
+    reassignCategory(db, food, dining);
+    reassignPayee(db, mill, null);
+    reassignTag(db, trip, gift);
+    const dates = configWith().filter.dates;
+    expect(await filter()).toEqual({
+      dates,
+      categoryIds: [dining],
+      payeeIds: [fern],
+      tagIds: [gift],
+    });
+    // The last one stays behind and matches nothing. Without it the report would be of everything.
+    reassignTag(db, gift, null);
+    expect(await filter()).toMatchObject({ tagIds: [gift] });
+  });
+});
