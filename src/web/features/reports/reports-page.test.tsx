@@ -332,6 +332,14 @@ it('says when the register cannot be narrowed to the same lines', async () => {
   expect(within(other).queryByText(/cannot be narrowed/)).toBeNull();
 });
 
+it('does not link to the register for a period outside the dates of the report', async () => {
+  serve(base);
+  open('?date=2026-03-01..2026-04-30&currency=CAD&period=2026-01');
+  const panel = await screen.findByRole('dialog', { name: 'Spending' });
+  expect(await within(panel).findByText('0 lines')).toBeTruthy();
+  expect(within(panel).queryByRole('link')).toBeNull();
+});
+
 it('opens what a chart adds up as everything else', async () => {
   const lines = Array.from({ length: 9 }, (_, index) =>
     line(200 + index, -1000 + index, [food], {

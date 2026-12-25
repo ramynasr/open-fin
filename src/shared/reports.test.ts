@@ -601,6 +601,10 @@ describe('the lines behind a figure', () => {
 });
 
 describe('the filter for the same lines in the register', () => {
+  function found(link: ReturnType<typeof registerFilter>) {
+    if (!link) throw new Error('There is no link');
+    return link;
+  }
   const filterFor = (
     filter: Parameters<typeof registerFilter>[0]['filter'],
     drill: Partial<Drill>,
@@ -611,17 +615,19 @@ describe('the filter for the same lines in the register', () => {
     drill: Partial<Drill>,
     config: Partial<ReportConfig> = {},
   ) =>
-    registerFilter({
-      filter,
-      config: { ...defaults, ...config },
-      drill: { currency: 'CAD', ...drill },
-      categories: records.categories,
-      tags: records.tags,
-      accounts: [
-        { id: 'chequing', currency: 'CAD' },
-        { id: 'card', currency: 'CAD' },
-      ],
-    });
+    found(
+      registerFilter({
+        filter,
+        config: { ...defaults, ...config },
+        drill: { currency: 'CAD', ...drill },
+        categories: records.categories,
+        tags: records.tags,
+        accounts: [
+          { id: 'chequing', currency: 'CAD' },
+          { id: 'card', currency: 'CAD' },
+        ],
+      }),
+    );
   const last = { kind: 'last-full', count: 2, unit: 'month' } as const;
 
   it('keeps the filter of the report and its date rule, and says what counts', () => {
@@ -666,15 +672,9 @@ describe('the filter for the same lines in the register', () => {
       by: ReportConfig['by'] = 'category',
     ) => {
       const config = { ...defaults, by };
-      const { filter: found } = registerFilter({
-        filter,
-        config,
-        drill,
-        categories: [],
-        accounts,
-      });
-      expect(found.exclude).toBeUndefined();
-      return found.accountIds;
+      const link = found(registerFilter({ filter, config, drill, categories: [], accounts }));
+      expect(link.filter.exclude).toBeUndefined();
+      return link.filter.accountIds;
     };
     expect(accountsFor({}, { currency: 'CAD' })).toEqual(['chequing', 'card']);
     expect(accountsFor({}, { currency: 'USD' })).toEqual(['dollars']);
@@ -901,10 +901,13 @@ describe('the filter for the same lines in the register', () => {
         categories: [],
         accounts: [],
         range: { from: dates?.from ?? null, to: dates?.to ?? null },
-      }).filter;
+      })?.filter;
     expect(on('2026-01', fixed)).toEqual(between('2026-01-15', '2026-01-31'));
     expect(on('2026-03', fixed)).toEqual(between('2026-03-01', '2026-03-10'));
     expect(on('2026-Q1', undefined)).toEqual(between('2026-01-01', '2026-03-31'));
+    // The URL can still name a period from before the range was changed. It has no lines to link to.
+    expect(on('2025-12', fixed)).toBeUndefined();
+    expect(on('2026-04', fixed)).toBeUndefined();
   });
 });
 

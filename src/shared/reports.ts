@@ -3,7 +3,6 @@ import {
   addDays,
   countPeriods,
   type DateRange,
-  type DateRangeSpec,
   daysInRange,
   type PeriodUnit,
   periodOf,
@@ -19,6 +18,7 @@ import {
   ownPrefix,
   type Picked,
   pickedIn,
+  recordLists,
   withPicked,
 } from './filters.ts';
 import { countsIn, type LedgerLine } from './ledger.ts';
@@ -439,15 +439,11 @@ export function reportLines(
     const key = bucketOf(date, config.bucket);
     return key >= first && key <= last;
   };
-  const isInGroup = (line: LedgerLine) => {
-    if (group?.except) {
-      return trailsOf(line, config, parents).some(([key = none]) => !keys.has(key));
-    }
-    // From the top of the tree, because a sub-category can be asked for at any level.
-    return trailsOf(line, { ...config, level: 1 }, parents)
-      .flat()
-      .some((key) => keys.has(key));
-  };
+  // From the top of the tree, because a sub-category can be asked for at any level.
+  const isInGroup = (line: LedgerLine) =>
+    trailsOf(line, { ...config, level: 1 }, parents).some(
+      (trail) => trail.some((key) => keys.has(key)) !== (group?.except ?? false),
+    );
   return lines.filter(
     (line) =>
       line.currency === currency &&
@@ -467,7 +463,10 @@ export interface RegisterFilter {
   isExact: boolean;
 }
 
-/** The filter that shows the lines of a drill-down in the register. It finds all of them. */
+/**
+ * The filter that shows the lines of a drill-down in the register. It finds all of them. Null for a
+ * period outside the range of the report, which has no lines to show.
+ */
 export function registerFilter({
   filter,
   config: { type, by, refunds },
@@ -480,14 +479,12 @@ export function registerFilter({
   filter: Filter;
   config: ReportConfig;
   drill: Drill;
-  /** Not used any more: the filter says itself what the lines count as. */
-  kinds?: CategoryKind[];
   categories: readonly Pick<ReportCategory, 'id' | 'parentId'>[];
   accounts: readonly { id: string; currency: Currency }[];
   /** Every tag, to say "any other tag than these". */
   tags?: readonly { id: string }[];
   range?: Report['range'];
-}): RegisterFilter {
+}): RegisterFilter | null {
   let next: Filter = { ...filter };
   const side = part ?? type;
   // What counts as either is not excluded from reports.
@@ -500,7 +497,11 @@ export function registerFilter({
     (key) => filter[key] === undefined || filter[key] === next[key],
   );
 
-  if (period) next.dates = datesWithin(period, range);
+  if (period) {
+    const dates = datesWithin(period, range);
+    if (dates.from > dates.to) return null;
+    next.dates = dates;
+  }
   if (by === 'account' || accounts.some((account) => account.currency !== currency)) {
     const { wanted, left } = pickedIn(filter, 'accounts');
     const ids = accounts
@@ -512,7 +513,7 @@ export function registerFilter({
     next = withPicked(next, 'accounts', { wanted: { ...noRecords, ids }, left: noRecords });
   }
   if (group && by !== 'account') {
-    const list = groupLists[by];
+    const list = recordLists[by];
     const { wanted, left } = pickedIn(filter, list);
     const named = readKeys(group.keys);
     if (group.except && by !== 'tag') {
@@ -531,8 +532,6 @@ export function registerFilter({
   }
   return { filter: tidy(next), isExact };
 }
-
-const groupLists = { category: 'categories', tag: 'tags', payee: 'payees' } as const;
 
 /** The records that the keys of groups stand for. */
 function readKeys(keys: string[]): Picked {
@@ -612,12 +611,13 @@ function otherTags(
 /** More would make too long a URL. */
 const mostTags = 200;
 
-function datesWithin(period: string, range?: Report['range']): DateRangeSpec {
+/** Ends before it starts when they have no day in common. */
+function datesWithin(period: string, range?: Report['range']) {
   const [first, last] = periodEnds(period);
   const { from } = periodRange(first);
   const { to } = periodRange(last);
   return {
-    kind: 'fixed',
+    kind: 'fixed' as const,
     from: range?.from && range.from > from ? range.from : from,
     to: range?.to && range.to < to ? range.to : to,
   };
