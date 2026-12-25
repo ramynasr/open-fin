@@ -1,4 +1,4 @@
-import { and, desc, eq, lt, notInArray } from 'drizzle-orm';
+import { and, desc, eq, lt, notInArray, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.ts';
 import {
   notificationMarks as marks,
@@ -35,6 +35,8 @@ export interface Finding extends NoticeContent {
   holds?: boolean;
   /** Only for a kind that tells a `change`: tells it once for each of these, such as a day. */
   oncePer?: string;
+  /** Remembered without a word, because another finding of the same look says it. */
+  isQuiet?: boolean;
 }
 
 export interface Look<Fields extends NoticeFields = NoticeFields> {
@@ -212,23 +214,34 @@ function remember(db: Db, kind: NoticeKind, findings: Finding[]) {
     subjects.add(mark.subject);
   }
 
-  return findings.flatMap((finding) => {
-    const { subject, period = '', holds = true, oncePer } = finding;
+  const changed = new Map<string, typeof marks.$inferInsert>();
+  const news = findings.flatMap((finding) => {
+    const { subject, period = '', holds = true, oncePer, isQuiet = false } = finding;
     const mark = known.get(markOf(finding));
     if (mark && (kind.tells === 'each' || mark.holds === holds)) return [];
     const times = (mark?.times ?? 0) + (holds ? 1 : 0);
     const next = { holds, times };
-    db.insert(marks)
-      .values({ kind: kind.id, subject, period, ...next })
-      .onConflictDoUpdate({ target: [marks.kind, marks.subject, marks.period], set: next })
-      .run();
+    changed.set(markOf(finding), { kind: kind.id, subject, period, ...next });
     known.set(markOf(finding), next);
     const isNews = kind.tells === 'each' || (holds && subjects.has(subject));
-    if (!isNews) return [];
+    if (!isNews || isQuiet) return [];
     const once = kind.tells === 'each' ? [] : [oncePer ?? times];
     return [{ ...finding, key: [subject, period, ...once].join(':') }];
   });
+  // Together, because an import can bring thousands.
+  const rows = [...changed.values()];
+  for (let from = 0; from < rows.length; from += marksAtOnce) {
+    db.insert(marks)
+      .values(rows.slice(from, from + marksAtOnce))
+      .onConflictDoUpdate({
+        target: [marks.kind, marks.subject, marks.period],
+        set: { holds: sql`excluded.holds`, times: sql`excluded.times` },
+      })
+      .run();
+  }
+  return news;
 }
+const marksAtOnce = 500;
 
 /** Notices stay for `daysKept` days, and the newest `mostKept` also after that. */
 export const mostKept = 500;

@@ -150,7 +150,29 @@ describe('a kind that tells a change', () => {
   });
 });
 
+describe('a finding that another one speaks for', () => {
+  it('is remembered without a word', () => {
+    const finds = { now: [about('a', { holds: false })] };
+    const look = kindOf(finds, { tells: 'change' });
+    look();
+    finds.now = [about('a', { holds: true, isQuiet: true })];
+    expect(look()).toEqual([]);
+    finds.now = [about('a', { holds: true })];
+    expect(look()).toEqual([]);
+  });
+});
+
 describe('many at once', () => {
+  it('remembers every one of thousands', () => {
+    const finds = { now: [] as Finding[] };
+    const look = kindOf(finds, { tells: 'each' });
+    look();
+    finds.now = Array.from({ length: 1200 }, (_, index) => about(`${index}`));
+    expect(look()).toHaveLength(mostAtOnce + 1);
+    expect(look()).toEqual([]);
+    expect(db.select().from(marks).all()).toHaveLength(1200);
+  });
+
   const many = (from: number, count: number) =>
     Array.from({ length: count }, (_, index) => about(String(from + index)));
 
