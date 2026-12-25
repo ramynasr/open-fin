@@ -33,6 +33,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   reports.ts           report data from ledger lines; see "Reports"
   comparison.ts        what a period is compared with; see "Comparing periods"
   names.ts             the keys that keep names unique, and accent-free text for searching
+  recurrence.ts        the dates on which something that repeats falls due; see "Recurring"
   <feature>.ts         request/response schemas and types for one feature
 src/db/
   schema/<feature>.ts  Drizzle tables (complete schema lands in the foundation PR)
@@ -570,6 +571,77 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   `src/web/features/reports/` has `useReport` and `reportLinesOptions` in `queries.ts`, `LinesPanel` in
   `lines-panel.tsx`, and `ReportChart`, `GroupTable`, `ReportMatrix` and `NetTable`, which draw one
   currency of a report.
+
+## Recurring
+
+A series is a schedule with an amount, a payee and an account. An occurrence is one due date of it.
+
+- **Dates** come only from `src/shared/recurrence.ts`, which is pure: `occurrencesBetween(series, range)`
+  and `nextOccurrences(series, from, count)`. The rules for short months, weeks and ends are at its top.
+- **Generation** keeps a row for each date up to 13 months ahead. It runs when a series is saved and in
+  the `daily` hook. The setting `recurring.horizon` holds the day every series has got to, and `extendAll`
+  starts after it. So nothing is missing when the app did not run for years, and a date that was dropped,
+  dismissed or moved never comes back. Whatever makes or changes a series calls `extendAll` first, and
+  then makes dates up to that same day, which is later than 13 months ahead after the clock was wrong. A
+  series that is entered or changed while the clock is years ahead takes that day for today: its dates
+  begin then, or every date before it keeps the old values as its own. Another date repairs one that was
+  entered then, but nothing repairs one that was changed: delete it and enter it again.
+- A new series also gets the past 12 months, and keeps of those what matching finds paid and what is at
+  most 10 days late.
+- **A bill that falls due once has exactly one occurrence**, however far off that is, and a change of the
+  bill changes it (`changeOnce`). It takes the new day, and a new amount or exclusion also where it had its
+  own; its notes stay. Once paid it keeps its day and its payment, and nothing new falls due. A dismissed
+  one moves and stays dismissed. Ending the bill dismisses it, and taking the end away opens it again,
+  also when the owner had dismissed it before. A bill that used to repeat also keeps what was paid,
+  dismissed or overdue by then: with four overdue months and the new date, five are open.
+- **An occurrence that was paid early** is open again when its payment is unlinked or deleted, on the day
+  it is due, which can still be to come.
+- **A change of a series** applies to what is open and due from today on. An open occurrence is made
+  again from the schedule unless it has values of its own. What is paid, dismissed, overdue or changed by
+  hand stays, and the nearest new date gives way to it. What was due before today keeps its old amount.
+  An amount set by hand is never changed by a new amount of a series that repeats. `edited` stops counting it once
+  its date has passed, because every amount of then is stored the same way. An occurrence with only a
+  note is `edited` too: it keeps its date, but follows a new amount.
+  Ending a series removes every open occurrence that is due after the end; the due date counts, and not
+  the scheduled one. A payment for a date after the end can still be unlinked or deleted: that date is
+  then dismissed instead of open.
+- **Kind and exclusions are not kept per date.** An occurrence reads them from its series, so changing them
+  there also changes how the past ones read, paid ones included. Only an `excludeFromPlan` of its own stays.
+- **A date moved by hand past the end** of its series stays until the schedule, the start or the end of the
+  series changes, or the series is ended. If it is dismissed, it can be restored. What the schedule itself
+  had after the end cannot (409 `after_end`), and `afterEnd` says so beforehand.
+- **A payment the owner unlinked** is refused by the whole series, and that is noted with an occurrence.
+  When a change removes every occurrence, one of those that were refused stays as dismissed to keep the
+  note. It stays dismissed when the series goes on again.
+- **A stored schedule is checked whenever it is read.** One that cannot be read is null, gets no more
+  dates and has the `problem` `schedule_unreadable`. Every other series goes on, and it can still be ended,
+  deleted or given another schedule. A start or end date that cannot be read has the same effect. A new
+  schedule alone does not repair it; send the date as well.
+- **A transfer** that repeats needs two accounts in the same currency (422 `other_currency`). Marking one as
+  paid creates only the side it leaves.
+- **Matching** is `settle(db)`, in the phase `match` of `transactions.changed` and `daily`. It looks at
+  all open occurrences, so it needs no list of what changed and may run at any time. Rules are in
+  `matching.ts` and in `amountFits` of `src/shared/recurring.ts`: same payee, same account, 10 days, the
+  amount of the occurrence. A split is matched by its total. The closest date goes first, then the closest
+  amount, the oldest occurrence and the oldest payment. What is still equal goes by id, older first.
+- The link is `transactions.recurring_occurrence_id`, written with `linkOccurrences`. `status` is `paid`
+  exactly when a live transaction has the link. The owner takes a link away, which the whole series
+  remembers, and so does deleting the transaction. **Matching itself only adds links**, with one exception:
+  it lets go of a transaction that was moved to an account in another currency. On a deleted transaction
+  the link stays only if it was made by hand, so that restoring it brings the link back.
+- A linked transaction changes in nothing else: its category and exclusions stay what they were.
+- Totals per month and year count occurrences by due date, with the real amount once paid.
+  `totalRanges` says which: this month, and the 12 full months after it.
+- Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&status&seriesId`. The
+  answer is `{ horizon, occurrences }`. No dates are made after `horizon`, so a list for a later range is
+  incomplete: work those dates out with `occurrencesBetween`. Ask for what is overdue without `from`,
+  because it can be from any time before.
+- `amount` is what to count, and `overdue` is worked out from the day it is read. `excludeFromPlan` and
+  `excludeFromReports` are what the occurrence and its series say. Whoever counts them, such as the plan,
+  also applies the exclusions of the account and of the transaction that paid it.
+- **Deleting an account** deletes the series from and into it for good, with their dates. There is no way to
+  restore an account. The transactions on other accounts stay and lose their link. Closing an account
+  changes nothing about its series except `problem`, so opening it again leaves them as they were.
 
 ## Comparing periods
 
