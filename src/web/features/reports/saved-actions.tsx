@@ -264,10 +264,10 @@ export function ReportActions({ search, state, saved }: ReportActionsProps) {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-72">
           <DropdownMenuItem render={<a href={exportUrl(config, filter, 'flat')} download />}>
-            CSV, a row per group and {config.bucket}
+            CSV, a row per {config.type === 'net' ? 'total' : 'group'} and {config.bucket}
           </DropdownMenuItem>
           <DropdownMenuItem render={<a href={exportUrl(config, filter, 'nested')} download />}>
-            CSV, sub-categories under their group
+            CSV, a column per {config.bucket}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem render={<Link to="/reports/print" search={search} />}>

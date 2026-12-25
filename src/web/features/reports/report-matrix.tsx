@@ -215,7 +215,7 @@ export function ReportMatrix({ report, section, onDrill }: FigureProps) {
       <div className="overflow-hidden rounded-xl border bg-card">
         <div
           ref={frame}
-          className="relative max-h-[70dvh] overflow-auto overscroll-x-contain"
+          className="relative isolate max-h-[70dvh] overflow-auto overscroll-x-contain"
           // Keeps a cell that gets the focus clear of what stays in place around it.
           style={{ scrollPaddingLeft: nameWidth, scrollPaddingTop: ROW }}
         >

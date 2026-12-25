@@ -62,6 +62,13 @@ test('a table of categories by month adds up to the ledger', async ({ page, app 
   await matrixRow(page, 'total-row').locator('[data-column="15"]').scrollIntoViewIfNeeded();
   await expect(matrixRow(page, 'total-row').getByRole('rowheader')).toBeInViewport();
   expect(await overflow(page)).toBe(0);
+  // Its headings, which stay in place, go under the bar of the app and not over it.
+  await matrix(page).evaluate((grid) => grid.scrollIntoView({ block: 'start' }));
+  const isCovered = await page.evaluate(() => {
+    const bar = document.querySelector('header.sticky');
+    return bar?.checkVisibility() && !bar.contains(document.elementFromPoint(40, 10));
+  });
+  expect(isCovered).toBeFalsy();
 
   const last = inMonth(first?.own ?? [], months[10]);
   await matrixRow(page, first?.key ?? '')
@@ -112,7 +119,7 @@ test('the export has the figures of the page', async ({ page, app }) => {
   await page.getByRole('button', { name: 'Export' }).press('Enter');
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('menuitem', { name: /^CSV, sub-categories/ }).press('Enter'),
+    page.getByRole('menuitem', { name: /^CSV, a column per month/ }).press('Enter'),
   ]);
   expect(download.suggestedFilename()).toMatch(/^spending-by-category-.*\.csv$/);
   const rows = readFileSync(await download.path(), 'utf8').split('\r\n');
