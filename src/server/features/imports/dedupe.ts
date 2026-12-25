@@ -149,6 +149,8 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
   const verdicts = new Map<Incoming, Verdict>();
   const claimed = new Set<Stored>();
   const distrusted = new Set<Incoming>();
+  /** Rows with an id that was used again, whose own content is known: how to go by the id after all. */
+  const reused = new Map<Incoming, () => void>();
   /** A removed row can be known by its id and by its content, and still is one row. */
   const used = new Set<Tombstone>();
   const sorted = rows.toSorted(
@@ -191,6 +193,8 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
   const isReused = (row: Incoming, existing: Stored) =>
     !hasPrint(row, existing) &&
     (isElsewhere(row, existing) || (row.amount !== existing.amount && !row.pending));
+  const isNotThis = (row: Incoming, existing: Stored) =>
+    existing.deleted ? isOtherPurchase(row, existing) : isReused(row, existing);
   const isKnown = (row: Incoming, existing: Stored) =>
     (!known.idsUnstable &&
       row.externalId !== null &&
@@ -229,11 +233,13 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
       if (same.length > 1 || (existing && isOther(row, existing)))
         for (const each of same) distrusted.add(each);
       // The other purchase was added since, and the next step finds it by its content.
-      else if (existing?.deleted && isOtherPurchase(row, existing) && contents.has(row.key))
-        continue;
+      else if (existing && isNotThis(row, existing) && contents.has(row.key))
+        reused.set(row, () => settle(row, existing));
       else if (existing && !claimed.has(existing)) settle(row, existing);
       // A file can have a row both as pending and as posted. The bank's ids say that it is one.
       else if (existing) verdicts.set(row, { proposal: 'duplicate', existing, notes: [] });
+      else if (tombstone && !hasPrint(row, tombstone) && contents.has(row.key))
+        reused.set(row, () => bury(row, tombstone));
       else if (tombstone) bury(row, tombstone);
     }
   }
@@ -257,6 +263,8 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
     if (first?.item) settle(row, first.item);
     else if (first?.tombstone) bury(row, first.tombstone);
   }
+  // Another row was that purchase, so the owner is asked about this one as before.
+  for (const [row, goById] of reused) if (!verdicts.has(row)) goById();
 
   const rest = { ...known, stored, periods: coverage(rows, known) };
   matchNearby(open(), rest, claimed, settle);
