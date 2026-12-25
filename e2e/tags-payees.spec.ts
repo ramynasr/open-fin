@@ -178,9 +178,9 @@ test.describe('payees', () => {
     await search(page).fill(iceCream);
     await act(page, iceCream, 'Delete…');
     const question = page.getByRole('dialog', { name: `Delete ${iceCream}?` });
-    // Nothing is deleted before the dialog says what uses it.
-    await expect(question).toContainText('Used by');
-    await question.getByRole('button', { name: 'Delete payee' }).press('Enter');
+    const remove = question.getByRole('button', { name: 'Delete payee' });
+    await expect(remove, 'once the dialog knows what uses it').toBeEnabled();
+    await remove.press('Enter');
     await expect(question).toHaveCount(0);
     await expect(page.getByText(/^No payee matches/)).toBeVisible();
     await expect(search(page)).toBeFocused();

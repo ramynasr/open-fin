@@ -136,7 +136,6 @@ export function DeleteDialog(props: DeleteDialogProps) {
   }, [needsReplacement]);
 
   function submit() {
-    if (!data) return;
     if (needsReplacement && !chosen) {
       setIsMissing(true);
       button.current?.focus();
@@ -151,6 +150,7 @@ export function DeleteDialog(props: DeleteDialogProps) {
       submitLabel={`Delete ${nouns[feature]}`}
       destructive
       pending={change.isPending}
+      submitDisabled={!data}
       errors={change.error ? [change.error.message] : []}
       onSubmit={submit}
     >

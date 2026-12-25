@@ -106,6 +106,20 @@ describe('the tags page', () => {
     expect(options.map((option) => option.textContent)).toEqual(['Cottage']);
   });
 
+  it('cannot delete a tag before it knows what uses it', async () => {
+    let release = (_: Usage) => {};
+    const usage = new Promise<Usage>((resolve) => {
+      release = resolve;
+    });
+    openPage('/settings/tags', ({ path }) => (path.endsWith('/usage') ? usage : list));
+    await act('Cottage', 'Delete…');
+    await screen.findByText('Checking what uses it');
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Delete tag' });
+    expect(button.disabled).toBe(true);
+    release(unused);
+    await waitFor(() => expect(button.disabled).toBe(false));
+  });
+
   it('says what uses a tag before it is deleted', async () => {
     const changes = open({ transactions: 1200, trackers: 1 });
     await act('Cottage', 'Delete…');
