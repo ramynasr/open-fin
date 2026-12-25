@@ -187,6 +187,7 @@ function readTransactions(db: Db, ids: string[]): Transaction[] {
     tagIds: tags.get(row.id)?.map((tag) => tag.tagId) ?? [],
     excludeFromPlan: row.excludeFromPlan,
     excludeFromReports: row.excludeFromReports,
+    derivedExclusions: row.derivedExclusions,
     transfer: links.get(row.id) ?? null,
   });
   return rows.map(({ row, payeeName }) => ({
@@ -199,7 +200,6 @@ function readTransactions(db: Db, ids: string[]): Transaction[] {
     status: row.status,
     reviewed: row.reviewed,
     flag: row.flag,
-    derivedExclusions: row.derivedExclusions,
     recurringOccurrenceId: row.recurringOccurrenceId,
     parts: partsOf.get(row.id)?.map(ownOf) ?? [],
   }));

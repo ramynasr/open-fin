@@ -316,3 +316,22 @@ function latest<T extends { date: string }>(sorted: T[], on: string): T | undefi
 /** The balance of one account at the end of a day; see `balanceSeries`. */
 export const accountBalance = (db: Db, account: string, on: string): number | null =>
   balanceSeries(db, account, [on])[0]?.balance ?? null;
+
+/**
+ * The day the records begin: that of the first transaction in the accounts that reports include. A
+ * comparison goes back no further, because nothing was kept before.
+ */
+export const recordsBegin = (db: Db): string | null =>
+  db
+    .select({ day: sql<string | null>`min(${transactions.date})` })
+    .from(transactions)
+    .innerJoin(accounts, eq(accounts.id, transactions.accountId))
+    .where(
+      and(
+        // Parts have the date of their split, and stay behind when that is deleted.
+        isNull(transactions.parentId),
+        isNull(transactions.deletedAt),
+        eq(accounts.excludeFromReports, false),
+      ),
+    )
+    .get()?.day ?? null;

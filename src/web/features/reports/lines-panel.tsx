@@ -1,10 +1,20 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import {
+  type InfiniteData,
+  type UseInfiniteQueryResult,
+  useInfiniteQuery,
+} from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ArrowUpRight } from 'lucide-react';
 import { useMemo, useRef } from 'react';
 import { type Filter, filterToParams } from '@/shared/filters';
 import type { LedgerLine } from '@/shared/ledger';
-import { type Drill, type ReportConfig, registerFilter } from '@/shared/reports';
+import type { Currency } from '@/shared/money';
+import {
+  type Drill,
+  type ReportConfig,
+  type ReportLinesPage,
+  registerFilter,
+} from '@/shared/reports';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { Money } from '@/web/components/money';
 import { ErrorState } from '@/web/components/states';
@@ -48,25 +58,6 @@ function Lines({ title, config, filter, drill }: LinesProps) {
   const { data: reference } = useReference();
   const { currency, period } = drill;
   const first = lines.data?.pages[0];
-  const rows = useMemo(() => lines.data?.pages.flatMap(({ items }) => items) ?? [], [lines.data]);
-
-  const names = new Map(reference?.categories.map(({ id, name }) => [id, name]));
-  const columns: DataColumn<LedgerLine>[] = [
-    { id: 'date', header: 'Date', width: 110, cell: ({ date }) => formatDate(date) },
-    { id: 'payee', header: 'Payee', cell: payeeOf },
-    {
-      id: 'category',
-      header: 'Category',
-      cell: ({ categoryId }) => names.get(categoryId ?? '') ?? 'Uncategorised',
-    },
-    {
-      id: 'amount',
-      header: 'Amount',
-      width: 120,
-      numeric: true,
-      cell: ({ amount }) => <Money amount={amount} currency={currency} tone="direction" />,
-    },
-  ];
 
   const inRegister =
     first &&
@@ -102,38 +93,10 @@ function Lines({ title, config, filter, drill }: LinesProps) {
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        <DataTable
+        <LinesTable
           label={`Lines of ${title}`}
-          rows={rows}
-          columns={columns}
-          getRowId={({ id }) => id}
-          getRowLabel={payeeOf}
-          loading={lines.isPending}
-          error={
-            lines.isError &&
-            rows.length === 0 && (
-              <ErrorState title="The lines could not load" onRetry={() => void lines.refetch()} />
-            )
-          }
-          more={
-            lines.isFetchingNextPage
-              ? 'loading'
-              : lines.isFetchNextPageError
-                ? 'error'
-                : lines.hasNextPage
-                  ? 'idle'
-                  : undefined
-          }
-          onEndReached={() => void lines.fetchNextPage()}
-          renderCard={(line) => (
-            <div className="flex justify-between gap-3">
-              <div className="min-w-0">
-                <div className="truncate">{payeeOf(line)}</div>
-                <div className="text-xs text-muted-foreground">{formatDate(line.date)}</div>
-              </div>
-              <Money amount={line.amount} currency={currency} tone="direction" />
-            </div>
-          )}
+          currency={currency}
+          lines={lines}
           className="max-h-[calc(100dvh-14rem)]"
         />
       </div>
@@ -155,6 +118,76 @@ function Lines({ title, config, filter, drill }: LinesProps) {
         </div>
       )}
     </>
+  );
+}
+
+interface LinesTableProps {
+  label: string;
+  currency: Currency;
+  /** What `reportLinesOptions` asks for. */
+  lines: UseInfiniteQueryResult<InfiniteData<ReportLinesPage>>;
+  /** Sets the height of the list. */
+  className?: string;
+}
+
+/** The lines behind a figure as a list, newest first, with more of them on scrolling. */
+export function LinesTable({ label, currency, lines, className }: LinesTableProps) {
+  const { data: reference } = useReference();
+  const rows = useMemo(() => lines.data?.pages.flatMap(({ items }) => items) ?? [], [lines.data]);
+
+  const names = new Map(reference?.categories.map(({ id, name }) => [id, name]));
+  const columns: DataColumn<LedgerLine>[] = [
+    { id: 'date', header: 'Date', width: 110, cell: ({ date }) => formatDate(date) },
+    { id: 'payee', header: 'Payee', cell: payeeOf },
+    {
+      id: 'category',
+      header: 'Category',
+      cell: ({ categoryId }) => names.get(categoryId ?? '') ?? 'Uncategorised',
+    },
+    {
+      id: 'amount',
+      header: 'Amount',
+      width: 120,
+      numeric: true,
+      cell: ({ amount }) => <Money amount={amount} currency={currency} tone="direction" />,
+    },
+  ];
+
+  return (
+    <DataTable
+      label={label}
+      rows={rows}
+      columns={columns}
+      getRowId={({ id }) => id}
+      getRowLabel={payeeOf}
+      loading={lines.isPending}
+      error={
+        lines.isError &&
+        rows.length === 0 && (
+          <ErrorState title="The lines could not load" onRetry={() => void lines.refetch()} />
+        )
+      }
+      more={
+        lines.isFetchingNextPage
+          ? 'loading'
+          : lines.isFetchNextPageError
+            ? 'error'
+            : lines.hasNextPage
+              ? 'idle'
+              : undefined
+      }
+      onEndReached={() => void lines.fetchNextPage()}
+      renderCard={(line) => (
+        <div className="flex justify-between gap-3">
+          <div className="min-w-0">
+            <div className="truncate">{payeeOf(line)}</div>
+            <div className="text-xs text-muted-foreground">{formatDate(line.date)}</div>
+          </div>
+          <Money amount={line.amount} currency={currency} tone="direction" />
+        </div>
+      )}
+      className={className}
+    />
   );
 }
 

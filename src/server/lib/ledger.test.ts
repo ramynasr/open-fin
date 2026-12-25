@@ -10,6 +10,7 @@ import {
   type LedgerFilter,
   ledgerLines,
   matchedTransactions,
+  recordsBegin,
   sumByAccount,
   sumByCategory,
   sumByPayee,
@@ -141,6 +142,23 @@ describe('lines', () => {
     spend(-1, { date: '2026-03-02' });
     spend(-2, { date: '2026-03-01' });
     expect(amounts()).toEqual([-2, -1]);
+  });
+});
+
+describe('the day the records begin', () => {
+  it('is that of the first transaction that is kept, in an account that reports include', () => {
+    expect(recordsBegin(db)).toBeNull();
+    const hidden = addAccount(db, { name: 'Shared', excludeFromReports: true }).id;
+    spend(-1, { date: '2024-01-01', accountId: hidden });
+    expect(recordsBegin(db)).toBeNull();
+    const { id } = spend(-2, { date: '2025-02-01' });
+    spend(-3, { date: '2025-03-01', parts: [{ amount: -1 }, { amount: -2 }] });
+    expect(recordsBegin(db)).toBe('2025-02-01');
+    db.update(transactions).set({ deletedAt: '2026-01-01' }).where(eq(transactions.id, id)).run();
+    expect(recordsBegin(db)).toBe('2025-03-01');
+    // The parts of a deleted split stay, but are no records.
+    spend(-3, { date: '2024-06-01', deletedAt: '2026-01-01', parts: [{ amount: -3 }] });
+    expect(recordsBegin(db)).toBe('2025-03-01');
   });
 });
 
