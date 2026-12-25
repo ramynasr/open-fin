@@ -2,7 +2,7 @@ import { createMemoryHistory } from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { AccountList } from '@/shared/accounts';
-import type { Goal, GoalDetail, GoalEntry } from '@/shared/goals';
+import type { Goal, GoalDetail, GoalEntry, LinkedTransaction } from '@/shared/goals';
 import { App } from '@/web/app';
 import { PrivacyProvider } from '@/web/components/money';
 import { renderWithReference, testId, testReference } from '@/web/lib/testing';
@@ -38,7 +38,7 @@ const bike = (changes: Partial<Goal> = {}): Goal => ({
 });
 const entry = (number: number, changes: Partial<GoalEntry> = {}): GoalEntry => ({
   ...{ id: testId(number), accountId: testId(1), date: '2026-05-02', amount: 5_000 },
-  ...{ kind: 'contribute', notes: null, transaction: null },
+  ...{ kind: 'contribute', notes: null, transactionId: null, transaction: null },
   ...changes,
 });
 const everyday = testAccount(1, 'Everyday', {
@@ -99,7 +99,7 @@ it('shows how far each goal is, and keeps archived ones out of the way', async (
   );
   expect(tile.textContent).toContain('2 months behind');
   expect(tile.textContent).toContain(
-    '$150.00 a month gets there in July 2026. Wanted by Jul 20, 2026.',
+    '$150.00 a month from now on still gets there in July 2026. Wanted by Jul 20, 2026.',
   );
   expect(tile.textContent).toContain('$150.00 set aside, $50.00 spent');
   const completed = screen.getByRole('listitem', { name: 'Tires' });
@@ -117,7 +117,24 @@ it.each<[string, Partial<Goal>, string, string]>([
     'Target reached',
     'Everything it needs is saved.',
   ],
-  ['ahead', { pace: { state: 'ahead', months: 1 } }, '1 month ahead', '$150.00 a month gets'],
+  [
+    'ahead',
+    { pace: { state: 'ahead', months: 1 } },
+    '1 month ahead',
+    '$150.00 a month from now on is enough for July 2026.',
+  ],
+  [
+    'behind with an amount of the owner’s own',
+    { finish: '2026-09', contributionMode: 'manual', monthlyAmount: 10_000 },
+    '2 months behind',
+    '$100.00 a month gets there in September 2026.',
+  ],
+  [
+    'behind after its date',
+    { finish: '2026-09', targetDate: '2026-04-20' },
+    '2 months behind',
+    '$150.00 a month gets there in September 2026.',
+  ],
   ['on track', { pace: { state: 'on-track', months: 0 } }, 'On track', 'in July 2026.'],
   [
     'without a date',
@@ -253,9 +270,67 @@ it('completes a goal, after saying what is missing and what stays set aside', as
   expect(await screen.findByText('Bike is completed')).toBeTruthy();
 });
 
+const linkTo = (number: number, changes: Partial<LinkedTransaction> = {}) => ({
+  transactionId: testId(number),
+  transaction: {
+    ...{ id: testId(number), date: '2026-05-01', amount: -1250, payee: 'Tin Bell' },
+    ...{ currency: 'CAD' as const, deleted: false },
+    ...changes,
+  },
+});
+
+it('names a link that is deleted or in another currency without its amount, and keeps it', async () => {
+  const sent = open(`/goals/${testId(200)}`, {
+    entries: [
+      entry(211, { kind: 'withdraw_spent', ...linkTo(120, { deleted: true }) }),
+      entry(212, linkTo(121, { currency: 'USD' })),
+    ],
+  });
+  const table = await screen.findByRole('grid', { name: 'Contributions and withdrawals' });
+  fireEvent.click(
+    await within(table).findByText('With Tin Bell, May 1, 2026, in another currency (USD)'),
+  );
+  const foreign = await screen.findByRole('dialog', { name: 'Set aside: Bike' });
+  expect(
+    (await within(foreign).findByRole('combobox', { name: /^Transaction: / })).textContent,
+  ).toContain('Tin Bell, in another currency (USD)');
+  press('Cancel', foreign);
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  fireEvent.click(within(table).getByText('With Tin Bell, May 1, 2026, deleted'));
+  const form = await screen.findByRole('dialog', { name: 'Spent on the goal: Bike' });
+  expect(
+    (await within(form).findByRole('combobox', { name: /^Transaction: / })).textContent,
+  ).toContain('Tin Bell, deleted');
+  // It was not spent on the goal after all. Nothing else is sent, so the link stays.
+  fireEvent.click(within(form).getByRole('radio', { name: 'Something else' }));
+  press('Save', form);
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  expect(sent()[0]?.body).toEqual({ kind: 'withdraw_released' });
+});
+
+it('gives no day for what was already saved, which moves with the start of the goal', async () => {
+  open(`/goals/${testId(200)}`, { entries: [entry(213, { kind: 'opening' })] });
+  const table = await screen.findByRole('grid', { name: 'Contributions and withdrawals' });
+  fireEvent.click(await within(table).findByText('Already saved'));
+  const form = await screen.findByRole('dialog', { name: 'Already saved: Bike' });
+  expect(within(form).queryByLabelText('Date')).toBeNull();
+  expect(form.textContent).toContain('It moves with its start.');
+});
+
+it('can do without a usual account', async () => {
+  const sent = open('/goals');
+  await screen.findByRole('listitem', { name: 'Bike' });
+  await act('Bike', 'Edit…');
+  const form = await screen.findByRole('dialog', { name: 'Edit goal' });
+  press('Use no usual account', form);
+  expect(form.textContent).toContain('You choose an account each time you contribute.');
+  press('Save', form);
+  await waitFor(() => expect(sent()[0]?.body).toEqual({ accountId: null }));
+});
+
 it('lists every entry of a goal, and changes or deletes one', async () => {
-  const transaction = { id: testId(101), date: '2026-05-01', amount: -1250, payee: 'Tin Bell' };
-  const spent = entry(211, { kind: 'withdraw_spent', date: '2026-05-10', transaction });
+  const spent = entry(211, { kind: 'withdraw_spent', date: '2026-05-10', ...linkTo(101) });
   const sent = open(`/goals/${testId(200)}`, {
     entries: [spent, entry(210, { notes: 'First one' })],
   });

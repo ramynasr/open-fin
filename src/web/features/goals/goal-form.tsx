@@ -6,6 +6,7 @@ import {
   type GoalCreate,
   type GoalUpdate,
   goalCreate,
+  goalEdit,
   monthlyShare,
 } from '@/shared/goals';
 import { defaultCurrency } from '@/shared/money';
@@ -16,6 +17,7 @@ import { FormDialog, type FormDialogProps } from '@/web/components/form-dialog';
 import { Money } from '@/web/components/money';
 import { MoneyInput } from '@/web/components/money-input';
 import { SegmentedControl } from '@/web/components/segmented-control';
+import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
 import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
@@ -47,15 +49,17 @@ const valuesOf = (goal?: Goal): Values => ({
   saved: null,
 });
 
-const check = zodResolver(goalCreate) as unknown as Resolver<Values, unknown, GoalCreate>;
+const checkNew = zodResolver(goalCreate) as unknown as Resolver<Values, unknown, GoalCreate>;
+const checkEdit = zodResolver(goalEdit) as unknown as typeof checkNew;
 
 /** Without a goal it adds one. Give it another `key` each time it opens. */
 export function GoalForm({ goal, ...dialog }: DialogState & { goal?: Goal }) {
   const { control, formState, handleSubmit, watch } = useForm<Values, unknown, GoalCreate>({
     defaultValues: valuesOf(goal),
     resolver: ({ saved, ...values }, context, options) => {
+      if (goal) return checkEdit(values as Values, context, options);
       const opening = saved ? [{ accountId: values.accountId, amount: saved }] : [];
-      return check({ ...values, opening } as unknown as Values, context, options);
+      return checkNew({ ...values, opening } as unknown as Values, context, options);
     },
   });
   const { dirtyFields, isDirty } = formState;
@@ -104,7 +108,11 @@ export function GoalForm({ goal, ...dialog }: DialogState & { goal?: Goal }) {
           <Field
             label="Usual account"
             error={fieldState.error?.message}
-            hint="The money stays there. You can set some aside in other accounts too."
+            hint={
+              goal && field.value === null
+                ? 'None. You choose an account each time you contribute.'
+                : 'The money stays there. You can set some aside in other accounts too.'
+            }
           >
             <AccountPicker
               {...field}
@@ -114,6 +122,16 @@ export function GoalForm({ goal, ...dialog }: DialogState & { goal?: Goal }) {
                 account.kind === 'cash' && (!goal || account.currency === goal.currency)
               }
             />
+            {goal && field.value !== null && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="self-start"
+                onClick={() => field.onChange(null)}
+              >
+                Use no usual account
+              </Button>
+            )}
           </Field>
         )}
       />
@@ -142,7 +160,11 @@ export function GoalForm({ goal, ...dialog }: DialogState & { goal?: Goal }) {
           control={control}
           name="startDate"
           render={({ field, fieldState }) => (
-            <Field label="Start" error={fieldState.error?.message}>
+            <Field
+              label="Start"
+              error={fieldState.error?.message}
+              hint={goal && 'What was already saved then counts from this day.'}
+            >
               {(props) => <DatePicker max={today()} {...field} {...props} />}
             </Field>
           )}

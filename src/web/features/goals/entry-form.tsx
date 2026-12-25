@@ -48,10 +48,10 @@ function suggested({ thisMonth: { due, contributed }, left }: Goal): number | nu
 
 function valuesOf({ goal, way, entry }: EntryFormProps): Values {
   if (entry) {
-    const { kind, accountId, date, amount, notes, transaction } = entry;
-    // The kind stays as it is, and the one of an opening entry is not for the owner to give.
+    const { kind, accountId, date, amount, notes, transactionId } = entry;
+    // An opening entry stays one, and is not for the owner to give.
     const shown = kind === 'opening' ? 'contribute' : kind;
-    return { kind: shown, accountId, date, amount, notes, transactionId: transaction?.id ?? null };
+    return { kind: shown, accountId, date, amount, notes, transactionId };
   }
   const rest = { date: today(), notes: null, transactionId: null };
   if (way === 'contribute') {
@@ -88,7 +88,10 @@ export function EntryForm(props: EntryFormProps) {
         send(api.goals[':goalId'].entries.$post({ param: { goalId }, json })),
       );
     }
-    const changes = Object.entries(values).filter(([key]) => dirtyFields[key as keyof Values]);
+    // Only what the owner changed: a link to a deleted transaction, for one, has to stay.
+    const changes = Object.entries({ ...values, kind }).filter(
+      ([key]) => dirtyFields[key as keyof Values],
+    );
     if (changes.length === 0) return close();
     const json = Object.fromEntries(changes) as EntryUpdate;
     const param = { goalId, entryId: entry.id };
@@ -128,7 +131,7 @@ export function EntryForm(props: EntryFormProps) {
           )
         }
       >
-        {!isIn && !entry && (
+        {!isIn && (
           <Controller
             control={control}
             name="kind"
@@ -158,7 +161,13 @@ export function EntryForm(props: EntryFormProps) {
           control={control}
           name="amount"
           render={({ field, fieldState }) => (
-            <Field label="Amount" error={fieldState.error?.message}>
+            <Field
+              label="Amount"
+              error={fieldState.error?.message}
+              hint={
+                entry?.kind === 'opening' && 'Saved before the goal began. It moves with its start.'
+              }
+            >
               {(props) => <MoneyInput signed={false} currency={currency} {...field} {...props} />}
             </Field>
           )}
@@ -200,15 +209,17 @@ export function EntryForm(props: EntryFormProps) {
             </Field>
           )}
         />
-        <Controller
-          control={control}
-          name="date"
-          render={({ field, fieldState }) => (
-            <Field label="Date" error={fieldState.error?.message}>
-              {(props) => <DatePicker min={goal.startDate} max={today()} {...field} {...props} />}
-            </Field>
-          )}
-        />
+        {entry?.kind !== 'opening' && (
+          <Controller
+            control={control}
+            name="date"
+            render={({ field, fieldState }) => (
+              <Field label="Date" error={fieldState.error?.message}>
+                {(props) => <DatePicker min={goal.startDate} max={today()} {...field} {...props} />}
+              </Field>
+            )}
+          />
+        )}
         <Controller
           control={control}
           name="transactionId"

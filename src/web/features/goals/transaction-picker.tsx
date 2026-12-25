@@ -5,6 +5,7 @@ import { useAmountsHidden } from '@/web/components/money';
 import { type ControlProps, OptionPicker } from '@/web/components/option-picker';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
+import { linkState } from './goal-text';
 import { recentTransactionsQuery } from './queries';
 
 interface TransactionPickerProps extends ControlProps {
@@ -40,9 +41,15 @@ export function TransactionPicker({
   const options = rows.map(({ id, payeeName, originalDescription, amount, date }) =>
     describe(id, payeeName ?? originalDescription ?? 'No payee', amount, date),
   );
-  if (linked && !rows.some(({ id }) => id === linked.id)) {
+  if (linked && !options.some(({ value: id }) => id === linked.id)) {
     const { id, payee, amount, date } = linked;
-    options.unshift(describe(id, payee ?? 'No payee', amount, date));
+    const state = linkState(linked, currency);
+    const name = payee ?? 'No payee';
+    options.unshift(
+      state
+        ? { value: id, label: `${name}, ${state}`, detail: formatDate(date) }
+        : describe(id, name, amount, date),
+    );
   }
   return (
     <OptionPicker

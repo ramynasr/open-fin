@@ -12,7 +12,7 @@ import { ApiError } from '@/web/lib/api';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { focusPage } from '../accounts/use-kept-focus';
-import { GoalBadge, kindTexts, Outlook } from './goal-text';
+import { GoalBadge, kindTexts, linkState, Outlook } from './goal-text';
 import { GoalProgress, ShortNote } from './goals-page';
 import { goalQuery } from './queries';
 import { type AskGoal, GoalMenu, useGoalDialogs } from './use-goal-dialogs';
@@ -188,7 +188,7 @@ function Ledger({ goal, entries, onAsk }: { goal: Goal; entries: GoalEntry[]; on
         id: 'what',
         header: 'What',
         value: ({ kind }) => kindTexts[kind],
-        cell: (entry) => <What entry={entry} />,
+        cell: (entry) => <What entry={entry} currency={currency} />,
       },
       { id: 'account', header: 'Account', width: 160, value: nameOf },
       {
@@ -216,7 +216,7 @@ function Ledger({ goal, entries, onAsk }: { goal: Goal; entries: GoalEntry[]; on
       renderCard={(entry) => (
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <What entry={entry} />
+            <What entry={entry} currency={currency} />
             <span className="block truncate text-xs text-muted-foreground">
               {formatDate(entry.date)} · {accounts?.find(({ id }) => id === entry.accountId)?.name}
             </span>
@@ -233,9 +233,18 @@ function Ledger({ goal, entries, onAsk }: { goal: Goal; entries: GoalEntry[]; on
   );
 }
 
-function What({ entry: { kind, notes, transaction } }: { entry: GoalEntry }) {
+interface WhatProps {
+  entry: GoalEntry;
+  currency: Goal['currency'];
+}
+
+function What({ entry: { kind, notes, transaction }, currency }: WhatProps) {
+  const state = transaction && linkState(transaction, currency);
   const more = [
-    transaction && `With ${transaction.payee ?? 'a transaction'}, ${formatDate(transaction.date)}`,
+    transaction &&
+      [`With ${transaction.payee ?? 'a transaction'}`, formatDate(transaction.date), state]
+        .filter(Boolean)
+        .join(', '),
     notes,
   ];
   return (
