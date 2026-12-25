@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bookmark, ChevronDown, Ellipsis, Pin } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -130,6 +130,7 @@ interface NameDialogProps {
   /** The one to rename. Without it, `filter` is saved as a new one. */
   saved?: SavedFilter;
   filter: Filter | null;
+  finalFocus?: () => HTMLElement | null;
 }
 
 function NameDialog({ open, onOpenChange, ...form }: NameDialogProps) {
@@ -209,6 +210,10 @@ interface ManageDialogProps {
 function ManageDialog({ open, onOpenChange, list, current }: ManageDialogProps) {
   const [asked, setAsked] = useState<{ what: 'rename' | 'delete'; saved: SavedFilter }>();
   const [isAsking, setIsAsking] = useState(false);
+  const rows = useRef<HTMLUListElement>(null);
+  // The menu that opened a dialog is gone by the time it closes, and a deleted row is as well.
+  const finalFocus = () =>
+    document.getElementById(`saved-filter-${asked?.saved.id}`) ?? rows.current;
   const { names } = useSearchNames();
   const change = useSavedChange();
   const onError = ({ message }: Error) => void toast.error(message);
@@ -229,7 +234,12 @@ function ManageDialog({ open, onOpenChange, list, current }: ManageDialogProps) 
           Dates such as this month move along with today. The pinned ones are above the list.
         </DialogDescription>
         {list.length === 0 && <p className="text-muted-foreground">There are none left.</p>}
-        <ul className="-mx-1 min-h-0 divide-y overflow-y-auto px-1">
+        <ul
+          ref={rows}
+          tabIndex={-1}
+          aria-label="Saved filters"
+          className="-mx-1 min-h-0 divide-y overflow-y-auto px-1 outline-none"
+        >
           {list.map((saved) => (
             <li key={saved.id} className="flex items-center gap-2 py-2">
               <div className="min-w-0 flex-1">
@@ -245,6 +255,7 @@ function ManageDialog({ open, onOpenChange, list, current }: ManageDialogProps) 
               </div>
               <DropdownMenu>
                 <DropdownMenuTrigger
+                  id={`saved-filter-${saved.id}`}
                   render={
                     <Button
                       variant="ghost"
@@ -295,10 +306,12 @@ function ManageDialog({ open, onOpenChange, list, current }: ManageDialogProps) 
           onOpenChange={setIsAsking}
           saved={asked?.saved}
           filter={asked?.saved.filter ?? null}
+          finalFocus={finalFocus}
         />
         <ConfirmDialog
           open={isAsking && asked?.what === 'delete'}
           onOpenChange={setIsAsking}
+          finalFocus={finalFocus}
           title={`Delete ${asked?.saved.name}?`}
           description="Only the saved filter goes. Your transactions stay as they are."
           confirmLabel="Delete filter"
