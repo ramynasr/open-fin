@@ -1425,11 +1425,14 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   due, also after `to`, and dismissed ones by the day they were due.
 - `POST /api/recurring/occurrences/:id/unlink?transactionId` refuses with `other_payment` when another
   transaction pays it by now. Send it from an Undo, which can come late.
+- The card "Upcoming" on the overview has `GET /api/recurring/upcoming`: what is open and due in the next
+  `upcomingDays`, overdue ones first, with the first few and how many there are. The server says which day
+  it is.
 - `amount` is what to count, and `overdue` is worked out from the day it is read. `excludeFromPlan` and
   `excludeFromReports` are what the occurrence and its series say. Whoever counts them, such as the plan,
   also applies the exclusions of the account and of the transaction that paid it.
-- **Deleting an account** deletes the series from and into it for good, with their dates. There is no way to
-  restore an account. The transactions on other accounts stay and lose their link. Closing
+- **Deleting an account** deletes the series from and into it for good, with their dates, and what was
+  dismissed about its payments. There is no way to restore an account. The transactions on other accounts stay and lose their link. Closing
   one deletes nothing: see "Nothing is due on a closed account".
 - In the web app, `describeSeries` says in words when a series falls due, also when its schedule cannot
   be read, and `useRecurringDialogs` draws every dialog about a series or a date. Everything that changes a link invalidates `recurring` and `transactions`.

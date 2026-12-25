@@ -29,7 +29,7 @@ import {
   unlinkTransaction,
   updateOccurrence,
 } from './occurrences.ts';
-import { listOccurrences, listSeries, readOccurrence, readSeries } from './read.ts';
+import { listOccurrences, listSeries, readOccurrence, readSeries, readUpcoming } from './read.ts';
 import { createSeries, deleteSeries, endSeries, keepUp, updateSeries } from './series.ts';
 import { settle } from './settle.ts';
 
@@ -79,6 +79,7 @@ export const recurringRoutes = new Hono()
     restoreDetected(c.var.db, c.req.valid('json').key);
     return c.body(null, 204);
   })
+  .get('/upcoming', (c) => c.json(readUpcoming(c.var.db, today())))
   .get('/occurrences', validate('query', occurrenceQuery), (c) =>
     c.json(listOccurrences(c.var.db, c.req.valid('query'), today())),
   )
