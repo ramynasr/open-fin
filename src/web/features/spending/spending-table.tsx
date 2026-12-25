@@ -86,8 +86,7 @@ export function SpendingTable({
       getRowLabel={({ name }) => name}
       getSubRows={hasParts ? ({ children }) => children : undefined}
       defaultSort={{ id: 'amount', desc: true }}
-      // A group that only the comparison has holds no lines now.
-      onRowActivate={({ key, count }) => count > 0 && onOpenGroup(key)}
+      onRowActivate={({ key }) => onOpenGroup(key)}
       renderCard={(group) => (
         <div className="flex justify-between gap-3">
           <span className="min-w-0">

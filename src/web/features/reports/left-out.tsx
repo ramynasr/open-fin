@@ -1,5 +1,5 @@
 import { EyeOff } from 'lucide-react';
-import type { Figure, Report } from '@/shared/reports';
+import type { Figure } from '@/shared/reports';
 
 const linesOf = (count: number) => (count === 1 ? '1 line' : `${count.toLocaleString()} lines`);
 
@@ -23,7 +23,11 @@ export function LeftOutMark({ count = 0 }: { count?: number }) {
 }
 
 /** Says above a report, on screen and on paper, that it counts more than others do. */
-export function LeftOutNotice({ report }: { report: Report }) {
+export function LeftOutNotice({
+  report,
+}: {
+  report: { currencies: readonly { total: Figure; other?: Figure }[] };
+}) {
   const count = report.currencies.reduce(
     (sum, { total, other }) => sum + leftOutInBoth({ ...total, other }),
     0,

@@ -12,6 +12,7 @@ import { describeRange } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { useUrlFilter } from '@/web/lib/url-filter';
 import { ComparisonCards, ComparisonChart, ComparisonNote, ComparisonTable } from './comparison';
+import { useOpenDetail, wholeGroup } from './detail-search';
 import { LeftOutNotice } from './left-out';
 import { LinesPanel } from './lines-panel';
 import { useReport } from './queries';
@@ -53,12 +54,23 @@ export function ReportsPage() {
   const charts = state.charts.filter((kind) => kind !== 'donut' || hasDonut);
   const chart = charts.includes(state.chart) ? state.chart : 'bars';
 
-  const open = (next: Drill | null, isOther = false) =>
+  const openDetail = useOpenDetail();
+  const { type, by, excluded } = config;
+  const showLines = (next: Drill | null, isOther = false) =>
     change((previous) => previous, {
       ...noDrill,
       ...(next && drillToParams(next)),
       of: isOther ? 'other' : undefined,
     });
+  /**
+   * A category, payee or tag has a page of its own, which has no comparison. Any other figure opens its
+   * lines, and so does every figure of a report that is compared.
+   */
+  function open(next: Drill, isOther = false) {
+    const key = isCompared ? null : wholeGroup(next);
+    if (key && by !== 'account' && type !== 'net') openDetail({ by, key, type, filter, excluded });
+    else showLines(next, isOther);
+  }
 
   return (
     <PageShell
@@ -143,7 +155,7 @@ export function ReportsPage() {
         config={config}
         filter={linesOf ?? filter}
         drill={drill}
-        onClose={() => open(null)}
+        onClose={() => showLines(null)}
       />
     </PageShell>
   );

@@ -90,6 +90,58 @@ it('gives a bar its own colour, and lists the target line', () => {
   expect(container.querySelector('svg')?.textContent).toContain('Target $150');
 });
 
+it('has nothing to press for a bar that opens nothing', () => {
+  const onSelect = vi.fn();
+  render(
+    <BarSeries
+      label="Spending by month"
+      formatValue={formatValue}
+      data={[
+        { key: '2025-01', label: 'Jan', value: 120 },
+        { key: '2025-02', label: 'Feb', value: 0 },
+      ]}
+      onSelect={onSelect}
+      canSelect={({ key }) => key !== '2025-02'}
+    />,
+  );
+  const [january, ...others] = screen.getAllByRole('button');
+  expect(others).toEqual([]);
+  fireEvent.click(january as HTMLElement);
+  expect(onSelect.mock.calls[0]?.[0]).toMatchObject({ key: '2025-01' });
+  expect(rowTexts()).toContain('Feb|$0');
+});
+
+it('opens a bar from anywhere in its column, unless it opens nothing', async () => {
+  giveSize();
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 600, 300),
+  );
+  const onSelect = vi.fn();
+  const { container } = render(
+    <BarSeries
+      label="Spending by month"
+      formatValue={formatValue}
+      data={[
+        { key: '2025-01', label: 'Jan', value: 120 },
+        { key: '2025-02', label: 'Feb', value: 0 },
+      ]}
+      onSelect={onSelect}
+      canSelect={({ key }) => key !== '2025-02'}
+    />,
+  );
+  const drawing = container.querySelector('.recharts-wrapper') as HTMLElement;
+  const clickAt = async (clientX: number) => {
+    fireEvent.mouseMove(drawing, { clientX, clientY: 150 });
+    await new Promise(requestAnimationFrame);
+    fireEvent.click(drawing, { clientX, clientY: 150 });
+  };
+  await clickAt(500);
+  await clickAt(200);
+  await waitFor(() => expect(onSelect).toHaveBeenCalled());
+  expect(onSelect.mock.calls.map(([bar]) => bar.key)).toEqual(['2025-01']);
+});
+
 it('draws a bar for everything else in grey, like the other charts do', () => {
   giveSize();
   const { container } = render(
