@@ -6,6 +6,7 @@ import { seedBase } from './base.ts';
 import { seedGoals } from './goals.ts';
 import { seedRecurring } from './recurring.ts';
 import { seedRules } from './rules.ts';
+import { seedTrackers } from './trackers.ts';
 
 export interface SeedContext {
   db: Db;
@@ -25,6 +26,7 @@ const seedModules: SeedModule[] = [
   { name: 'base', run: seedBase },
   { name: 'rules', run: seedRules },
   { name: 'recurring', run: seedRecurring },
+  { name: 'trackers', run: seedTrackers },
   { name: 'goals', run: seedGoals },
 ];
 
