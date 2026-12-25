@@ -427,6 +427,13 @@ What is told, and when:
   now, the API answers 409 `settings_outdated`, so two open tabs do not undo each other.
 - A notice is history. It stays as it was told when the transaction changes or goes.
 - Notices are cleared away after 90 days, except the newest 500.
+- The bell in the shell asks for the unread count alone. It asks again when a feature that can cause notices
+  changes, and every five minutes for what the server finds by itself. A feature with a new kind adds its
+  name to `causes` in `src/web/features/notifications/queries.ts`, if it is not there yet.
+- Nothing is shown as read, on or off before the server has it. A change that fails says why, and the pages
+  ask again how things are.
+- `/transactions?open=<id>` opens a transaction that may be in no list. The register asks for it each time,
+  takes `open` out of the URL once the dialog is there, and says so when it was deleted.
 
 **Rules.** A rule says what to look for and what to change. `src/shared/rules.ts` has their form and
 the engine, which is pure and never throws: `prepareRules` makes stored rules ready, each then has
@@ -1349,7 +1356,9 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   it is due, which can still be to come.
 - **A change of a series** applies to what is open and due from today on. An open occurrence is made
   again from the schedule unless it has values of its own. What is paid, dismissed, overdue or changed by
-  hand stays, and the nearest new date gives way to it. What was due before today keeps its old amount.
+  hand stays, and the nearest new date gives way to it. What was due before today keeps its old amount,
+  and `amountIsKept` says that nobody set that one. Amounts from before migration `recurring-kept-amount`
+  count as set by hand.
   An amount set by hand is never changed by a new amount of a series that repeats. `edited` stops counting it once
   its date has passed, because every amount of then is stored the same way. An occurrence with only a
   note is `edited` too: it keeps its date, but follows a new amount.
@@ -1402,8 +1411,10 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   direction. The rules are in `patterns.ts`, which is pure; they prefer missing something over nonsense.
   Nothing is proposed that a series is about, ended ones too, or that was dismissed: one payment as near to
   that amount as `auto` matching allows is enough, so a new price brings nothing back. The side of a
-  linked transfer that arrives is left out, whatever its category. `recurring_dismissals` keeps `payeeId:accountId:in|out:amount`, or `any` for
-  an amount that varies. `reassignPayee` moves those along.
+  linked transfer that arrives is left out, whatever its category. What the owner leaves out of the plan
+  or of reports, or whose account is, is proposed all the same, and the form starts with the same
+  exclusions. `recurring_dismissals` keeps `payeeId:accountId:in|out:amount`, or `any` for an amount that
+  varies. `reassignPayee` moves those along.
 - Totals per month and year count occurrences by due date, with the real amount once paid.
   `totalRanges` says which: this month, and the 12 full months after it.
 - Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&settledFrom&status&seriesId`.
@@ -1438,7 +1449,7 @@ and the web app never works one out.
   month ends the day before the same date.
 - **An open occurrence** counts on its due date, with its own amount or else that of its series. It is
   marked as an estimate (`isEstimate`) when the amount is that of a series that accepts any amount or a
-  range. Paid ones count through their transaction only, and dismissed ones not at all.
+  range, also one it kept from before the series changed. Paid ones count through their transaction only, and dismissed ones not at all.
 - **An overdue one** counts as due today and comes first (`day` is today, `date` keeps the real one),
   unless `overdue=out`.
 - **A transaction dated after today** counts on its date, a split once with its total, a deleted one not.

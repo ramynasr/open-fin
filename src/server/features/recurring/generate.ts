@@ -222,7 +222,7 @@ export function changeOnce(db: Db, row: SeriesRow, before: SeriesRow, on: string
         scheduledDate: startDate,
         dueDate,
         ...(isBack && { status: 'open' }),
-        ...(row.amount !== before.amount && { amount: null }),
+        ...(row.amount !== before.amount && { amount: null, amountIsKept: false }),
         ...(row.excludeFromPlan !== before.excludeFromPlan && { excludeFromPlan: null }),
       })
       .where(eq(occurrences.id, only.id))

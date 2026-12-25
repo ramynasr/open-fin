@@ -58,6 +58,7 @@ it('says what it found, with what a series needs', async () => {
     ...{ kind: 'subscription', amount: -1199, currency: 'CAD', accountId, categoryId },
     schedule: { every: 'month', interval: 1, days: [4] },
     ...{ startDate: '2026-08-04', matchMode: 'auto', count: 5 },
+    ...{ excludeFromPlan: false, excludeFromReports: false },
     ...{ lastDate: '2026-12-04', nextDate: '2027-01-04' },
   });
 });
@@ -114,6 +115,29 @@ it('proposes another bill of the same payee beside the one that was dismissed', 
   await call('POST', '/detected/dismiss', { key: found?.key });
   addMonthly(5, -4500);
   expect(await list()).toMatchObject([{ amount: -4500 }]);
+});
+
+it.each([
+  ['the plan', { excludeFromPlan: true }, [true, false]],
+  ['reports', { excludeFromReports: true }, [true, true]],
+])(
+  'says when what it found is left out of %s, by itself or with its account',
+  async (_, out, is) => {
+    addMonthly(5, -1199, out);
+    addMonthly(5, -1300, { accountId: addAccount(db, { name: 'Aside', ...out }).id });
+    const found = await list();
+    expect(found.map((each) => [each.excludeFromPlan, each.excludeFromReports])).toEqual([is, is]);
+  },
+);
+
+it('does not call a date the next one that is paid already', async () => {
+  addMonthly(5, -1199);
+  vi.setSystemTime(new Date('2026-12-04T12:00:00'));
+  expect(await list()).toMatchObject([{ lastDate: '2026-12-04', nextDate: '2027-01-04' }]);
+  // Paid on the 2nd for the 4th.
+  addTransaction(db, { accountId, payeeId, amount: -1199, date: '2027-01-02' });
+  vi.setSystemTime(new Date('2027-01-03T12:00:00'));
+  expect(await list()).toMatchObject([{ lastDate: '2027-01-02', nextDate: '2027-02-04' }]);
 });
 
 it('refuses a key that is none', async () => {
