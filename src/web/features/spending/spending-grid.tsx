@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { formatMoney } from '@/shared/money';
-import type { CurrencyReport, Drill } from '@/shared/reports';
+import type { CurrencyReport, Drill, ReportGroup } from '@/shared/reports';
 import type { SpendingSection } from '@/shared/spending';
 import { Heatgrid, type HeatgridColumn } from '@/web/components/charts/heatgrid';
 import { Sparkline } from '@/web/components/charts/sparkline';
 import { DeltaBadge } from '@/web/components/delta-badge';
-import { useAmountsHidden } from '@/web/components/money';
+import { Money, useAmountsHidden } from '@/web/components/money';
 import { Button } from '@/web/components/ui/button';
 import { periodLabel } from '@/web/features/reports/report-search';
 import type { ChartGroup } from '@/web/lib/chart-groups';
@@ -17,7 +17,7 @@ interface SpendingGridProps {
   heading: string;
   /** The keys of the twelve periods, and the spending in them. */
   periods: readonly string[];
-  history: CurrencyReport;
+  history: Pick<CurrencyReport, 'periods' | 'groups'>;
   /** The last of the periods, with what it is compared with. */
   section: SpendingSection;
   /** What that is. Null for nothing. */
@@ -47,7 +47,7 @@ export function SpendingGrid({
 }: SpendingGridProps) {
   const isHidden = useAmountsHidden();
   const [isAll, setIsAll] = useState(false);
-  const { currency } = history;
+  const { currency } = section;
   const change = useChange(currency, isPartly);
   const now = new Map(section.groups.map((group) => [group.key, group]));
   const format = (amount: number) => (isHidden ? '••••' : formatMoney(amount, currency));
@@ -56,9 +56,11 @@ export function SpendingGrid({
       key: 'sum',
       heading: 'Total',
       cell: ({ values }) => (
-        <span className="font-semibold">
-          {format(values.reduce<number>((sum, value) => sum + (value ?? 0), 0))}
-        </span>
+        <Money
+          amount={values.reduce<number>((sum, value) => sum + (value ?? 0), 0)}
+          currency={currency}
+          className="font-semibold"
+        />
       ),
     },
     {
@@ -75,7 +77,8 @@ export function SpendingGrid({
       ),
     },
   ];
-  if (comparedWith && section.compared !== null) {
+  const isCompared = comparedWith !== null && section.compared !== null;
+  if (isCompared) {
     extraColumns.splice(1, 0, {
       key: 'change',
       heading: `On ${comparedWith.charAt(0).toLowerCase()}${comparedWith.slice(1)}`,
@@ -92,14 +95,30 @@ export function SpendingGrid({
       },
     });
   }
-  const groups = history.groups.map(
-    ({ key, name, colour, periods }): ChartGroup => ({
-      key,
-      label: name,
-      color: colour ?? undefined,
-      values: periods.map((figure) => figure?.amount ?? null),
-    }),
-  );
+  const known = new Set(history.groups.map(({ key }) => key));
+  // The comparison can be with a time before these periods. Without what was spent only then, the
+  // differences would not add up to that of the total.
+  const gone = isCompared ? section.groups.filter(({ key }) => !known.has(key)) : [];
+  const toRow = ({ key, name, colour }: ReportGroup, values: ChartGroup['values']): ChartGroup => ({
+    key,
+    label: name,
+    color: colour ?? undefined,
+    values,
+  });
+  const groups = [
+    ...history.groups.map((group) =>
+      toRow(
+        group,
+        group.periods.map((figure) => figure?.amount ?? null),
+      ),
+    ),
+    ...gone.map((group) =>
+      toRow(
+        group,
+        periods.map(() => null),
+      ),
+    ),
+  ];
   return (
     <div className="space-y-3">
       <Heatgrid
@@ -130,7 +149,8 @@ export function SpendingGrid({
           </Button>
           {!isAll && (
             <p className="text-xs text-muted-foreground">
-              These are the largest {shownGroups}. The total has all of them.
+              These are the largest {shownGroups}. The total has all of them
+              {gone.length > 0 && `, and the ${gone.length} that only the comparison has`}.
             </p>
           )}
         </div>

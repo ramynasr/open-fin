@@ -605,8 +605,9 @@ changeFrom(amount, before, { isPartly: partlySince !== null }); // { amount, sha
 filter. The period takes the place of the filter's dates. `buildSpending` in `src/shared/spending.ts`
 makes the whole answer from one read of the ledger: `current` is the spending report of the period,
 `income` the income report of the same days, by the categories under the top one, and `history` the
-spending of the twelve periods up to it. Each section of `current` also has what it is compared with,
-the running total per day, and what is uncategorised or not reviewed.
+spending of the twelve periods up to it. `current` has a section for each currency in any of these or
+in the comparison. Each also has what it is compared with, the running total per day, and what is
+uncategorised or not reviewed.
 
 `/spending` keeps its settings in its URL. Without `period` a link moves with today. Pressing a group
 goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in.

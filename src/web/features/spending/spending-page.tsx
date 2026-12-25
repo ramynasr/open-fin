@@ -24,6 +24,7 @@ import { reportLinesOptions } from '@/web/features/reports/queries';
 import { ReportChart } from '@/web/features/reports/report-chart';
 import {
   canBeDonut,
+  currencyNames,
   drillTitle,
   groupingLabels,
   periodLabel,
@@ -49,8 +50,6 @@ import {
 } from './spending-search';
 import { SpendingTable, useChange } from './spending-table';
 
-const currencyNames: Record<Currency, string> = { CAD: 'Canadian dollars', USD: 'US dollars' };
-
 export function SpendingPage() {
   const on = today();
   const state = readSearch(useSearch({ from: '/spending' }), on);
@@ -58,6 +57,7 @@ export function SpendingPage() {
   const { query, filter, open } = state;
   const spending = useSpending(query, filter);
   const { data } = spending;
+  const shown = data && state.view !== 'flow' ? withoutIncomeAlone(data) : data;
   const show = (params: OwnParams) => change((previous) => previous, params);
 
   return (
@@ -68,23 +68,23 @@ export function SpendingPage() {
         since={data?.since ?? null}
         onChange={(filter, own) => change(filter, { ...own, ...nothingOpen })}
       />
-      {data ? (
+      {shown ? (
         <div
           // What is still shown belongs to the settings from before.
           inert={spending.isPlaceholderData}
           aria-busy={spending.isPlaceholderData}
           className={cn('space-y-10', spending.isPlaceholderData && 'opacity-60')}
         >
-          {data.current.currencies.map((section) => (
+          {shown.current.currencies.map((section) => (
             <CurrencySection
               key={section.currency}
               state={state}
-              spending={data}
+              spending={shown}
               section={section}
               show={show}
             />
           ))}
-          {data.current.currencies.length === 0 && (
+          {shown.current.currencies.length === 0 && (
             <EmptyState
               icon={ShoppingBasket}
               title="Nothing spent"
@@ -106,6 +106,14 @@ export function SpendingPage() {
       />
     </PageShell>
   );
+}
+
+/** Leaves out currencies in which nothing was spent. They have only income, which the flow shows. */
+function withoutIncomeAlone(spending: Spending): Spending {
+  const { current, history } = spending;
+  const isSpentIn = ({ currency, groups }: SpendingSection) =>
+    groups.length > 0 || history.currencies.some((section) => section.currency === currency);
+  return { ...spending, current: { ...current, currencies: current.currencies.filter(isSpentIn) } };
 }
 
 /** The groups of the period have parts that the twelve periods can be without, and the other way round. */
@@ -221,17 +229,17 @@ function GroupChart({ state, spending, section, show }: SectionProps) {
   };
   return (
     <div className="space-y-3 rounded-xl border bg-card p-4">
-      {isFlow && <IncomeSummary section={section} income={income?.total.amount ?? 0} />}
+      {isFlow && <IncomeSummary section={section} income={income} />}
       {!isOverTime && !(isFlow ? hasFlow : isWhole) && (
         <p className="text-xs text-muted-foreground">
           {state.query.by === 'tag'
             ? 'Drawn as bars: a line with several tags is part of more than one group.'
-            : 'Drawn as bars: a group below zero has no share of the whole.'}
+            : `Drawn as bars: a ${isWhole ? 'source of income' : 'group'} below zero has no share of the whole.`}
         </p>
       )}
       {isFlow && hasFlow ? (
         <SpendingFlow
-          label={`From income to spending by ${state.query.by}${history.currencies.length > 1 ? `, ${currency}` : ''}`}
+          label={`From income to spending by ${state.query.by}${spending.current.currencies.length > 1 ? `, ${currency}` : ''}`}
           section={now}
           income={income}
           onSelect={(keys, { isIncome, isRest }) => {
@@ -264,7 +272,7 @@ function SpendingHistory({ state, spending, section, show }: SectionProps) {
   const { history } = spending;
   const { currency } = section;
   const past = history.currencies.find((other) => other.currency === currency);
-  if (!past) {
+  if (!past && section.groups.length === 0) {
     return (
       <p className="py-8 text-center text-muted-foreground">Nothing spent in these periods.</p>
     );
@@ -274,7 +282,7 @@ function SpendingHistory({ state, spending, section, show }: SectionProps) {
       label={`Last ${shownPeriods} ${unit}s by ${query.by}, ${currency}`}
       heading={groupingLabels[query.by]}
       periods={history.periods}
-      history={past}
+      history={past ?? { periods: history.periods.map(() => section.total), groups: [] }}
       section={section}
       comparedWith={query.compare === 'none' ? null : compareLabel(query.compare, unit)}
       isPartly={spending.comparison.partlySince !== null}

@@ -349,6 +349,17 @@ describe('the income beside it', () => {
     expect(current.currencies).toEqual(build(lines).current.currencies);
   });
 
+  it('is there for a currency in which nothing was spent', () => {
+    const { current, income } = build([...lines, earned('2026-05-03', 900, { currency: 'USD' })]);
+    expect(income.currencies.map(({ currency }) => currency)).toContain('USD');
+    expect(current.currencies.at(-1)).toMatchObject({
+      currency: 'USD',
+      total: { amount: 0, count: 0 },
+      groups: [],
+      compared: 0,
+    });
+  });
+
   it('is by the categories under the top one, which is often the same for all of it', () => {
     const { income } = build([
       earned('2026-05-02', 300, { categoryId: 'groceries', categoryPath: ['food', 'groceries'] }),

@@ -473,19 +473,6 @@ it('links what needs sorting or a look to the register', async () => {
   expect(await paramsOf('1 line to review')).toEqual({ ...shared, reviewed: 'no' });
 });
 
-it.each(['bars', 'shares', 'list'])(
-  'shows no amount in %s while amounts are hidden',
-  async (view) => {
-    serve(base);
-    open(`?view=${view}`, true);
-    await card(/^Total spent/);
-    await table(view === 'list' ? 'Spending in May 2026, CAD' : 'Spending by category, CAD');
-    const main = screen.getByRole('main');
-    expect(main.textContent).toContain('••••');
-    expect(main.textContent).not.toMatch(/\$\s?\d/);
-  },
-);
-
 const earned = (date: string, amount: number, path: string[]) =>
   spent(date, -amount, path, {
     kind: 'income',
@@ -496,6 +483,25 @@ const earned = (date: string, amount: number, path: string[]) =>
 const items = async (name: string) =>
   within(await screen.findByRole('list', { name })).getAllByRole('listitem');
 const listed = async (name: string) => (await items(name)).map(({ textContent }) => textContent);
+
+it.each([
+  ['bars', 'Spending by category, CAD'],
+  ['shares', 'Spending by category, CAD'],
+  ['flow', 'Spending by category, CAD'],
+  ['grid', 'Last 12 months by category, CAD'],
+  ['list', 'Spending in May 2026, CAD'],
+])('shows no amount in %s while amounts are hidden', async (view, name) => {
+  serve([...base, earned('2026-05-01', 40000, [pay])]);
+  open(`?view=${view}`, true);
+  await card(/^Total spent/);
+  const figures = await table(name);
+  if (view === 'flow') expect(await listed('Went to')).toContain('Food •••• 22.5%');
+  // What is added up over the twelve months says so to a screen reader too.
+  if (view === 'grid') expect(within(figures).getAllByText('Amount hidden')).toHaveLength(4);
+  const main = screen.getByRole('main');
+  expect(main.textContent).toContain('••••');
+  for (const text of [main.textContent, main.innerHTML]) expect(text).not.toMatch(/\$\s?\d/);
+});
 
 it('shows where the money came from and went, as shares of the income', async () => {
   serve([...base, earned('2026-05-01', 40000, [pay]), earned('2026-04-30', 500, [])]);
@@ -542,15 +548,59 @@ it('opens the sources that are not shown one by one', async () => {
   expect(await within(panel).findByText('$30.00', { selector: 'p *' })).toBeTruthy();
 });
 
+it('opens the kinds of income that are not shown one by one', async () => {
+  const wages = Array.from({ length: 7 }, (_, index) =>
+    earned('2026-05-03', 1000 * (index + 1), [pay, testId(700 + index)]),
+  );
+  serve([...base, ...wages]);
+  open('?view=flow');
+  expect((await listed('Came from')).at(-1)).toMatch(/^Everything else \$30\.00/);
+  fireEvent.click(screen.getByRole('button', { name: /^Everything else \$30/ }));
+  const panel = await screen.findByRole('dialog', { name: 'Income: everything else' });
+  expect(await within(panel).findByText('$30.00', { selector: 'p *' })).toBeTruthy();
+  expect(within(panel).getByText('2 lines')).toBeTruthy();
+});
+
+it('says that income is below zero, or that one source of it is', async () => {
+  serve([...base, earned('2026-05-01', -2500, [pay])]);
+  open('?view=flow');
+  expect((await screen.findByText(/^The income of this period is below zero/)).textContent).toBe(
+    'The income of this period is below zero (-$25.00), so there is nothing to take shares of.',
+  );
+  expect(screen.queryByText(/^No income matches/)).toBeNull();
+  cleanup();
+  const other = { payeeId: testId(42), payeeName: 'Paper Lantern' };
+  const back = { ...earned('2026-05-02', -2500, [pay]), ...other };
+  serve([...base, earned('2026-05-01', 40000, [pay]), back]);
+  open('?view=flow&by=payee');
+  expect(await screen.findByText(/^Drawn as bars: a source of income below zero/)).toBeTruthy();
+  expect(screen.getByRole('main').textContent).toContain('of the $375.00 that came in');
+  choose('Shares');
+  await waitFor(() => expect(screen.queryByText(/^Drawn as bars/)).toBeNull());
+});
+
+it('shows a currency with income alone beside that income, and nowhere else', async () => {
+  serve([...base, { ...earned('2026-05-01', 700, [pay]), currency: 'USD', accountId: testId(3) }]);
+  open('?view=flow');
+  const usd = within(await screen.findByRole('region', { name: 'US dollars' }));
+  expect(usd.getByText(/of the/).textContent).toContain('0.0% of the US$7.00 that came in');
+  expect(
+    usd.getByRole('figure', { name: 'From income to spending by category, USD' }),
+  ).toBeTruthy();
+  choose('Shares');
+  await screen.findByRole('figure', { name: 'Spending by category' });
+  expect(screen.queryByRole('region', { name: 'US dollars' })).toBeNull();
+});
+
 it('says what was spent beyond the income, or without any', async () => {
   serve([...base, earned('2026-05-01', 10000, [pay])]);
   open('?view=flow&by=payee');
-  expect((await listed('Came from')).at(-1)).toBe('More than came in $20.00');
+  expect((await listed('Came from')).at(-1)).toBe('Shortfall $20.00');
   expect(screen.getByRole('main').textContent).toContain('$20.00 more than that');
   cleanup();
   serve(base);
   open('?view=flow');
-  expect(await listed('Came from')).toEqual(['More than came in $120.00']);
+  expect(await listed('Came from')).toEqual(['Shortfall $120.00']);
   expect(await listed('Went to')).toEqual(['Food $90.00', 'Uncategorised $30.00']);
   expect(screen.getByText(/^No income matches/)).toBeTruthy();
 });
@@ -613,6 +663,55 @@ it('leaves the difference out of the grid without a comparison, and shows many g
   expect(within(grid).queryByRole('columnheader', { name: /^On / })).toBeNull();
   // With the heading and the total.
   expect(within(grid).getAllByRole('row')).toHaveLength(27);
+  fireEvent.click(screen.getByRole('button', { name: 'Show all 30' }));
+  expect(within(grid).getAllByRole('row')).toHaveLength(32);
+});
+
+it('has the groups that only the comparison has in the grid, so that the changes add up', async () => {
+  serve([
+    spent('2025-05-03', 20000, [car]),
+    spent('2025-05-04', 1000, [food]),
+    spent('2026-05-02', 8000, [food]),
+  ]);
+  open('?view=grid&compare=last-year');
+  const grid = await screen.findByRole('table', { name: 'Last 12 months by category, CAD' });
+  const changes = within(grid)
+    .getAllByRole('row')
+    .slice(1)
+    .map((row) => {
+      const [, way, amount] = /(Up|Down) \$([\d.]+)/.exec(row.textContent ?? '') ?? [];
+      const name = within(row).getByRole('rowheader').textContent;
+      return [name, Number(amount) * (way === 'Up' ? 1 : -1)];
+    });
+  expect(changes).toEqual([
+    ['Food', 70],
+    ['Car', -200],
+    ['Total', -130],
+  ]);
+  // There are no lines of it in these months to open.
+  expect(within(grid).getByRole('button', { name: 'Food' })).toBeTruthy();
+  expect(within(grid).queryByRole('button', { name: /^Car/ })).toBeNull();
+  cleanup();
+  serve([spent('2025-05-03', 20000, [car])]);
+  open('?view=grid&compare=last-year');
+  const only = await screen.findByRole('table', { name: 'Last 12 months by category, CAD' });
+  expect(within(only).getByRole('row', { name: /^Car/ }).textContent).toContain('Down $200.00');
+});
+
+it('counts the groups that only the comparison has among those not shown', async () => {
+  const many = Array.from({ length: 30 }, (_, index) =>
+    spent(index < 26 ? '2026-05-03' : '2025-05-03', 100 + index, [], {
+      payeeId: testId(500 + index),
+      payeeName: `P${index}`,
+    }),
+  );
+  serve(many);
+  open('?view=grid&by=payee&compare=last-year');
+  const grid = await screen.findByRole('table', { name: 'Last 12 months by payee, CAD' });
+  expect(within(grid).getAllByRole('row')).toHaveLength(27);
+  expect(screen.getByText(/^These are the largest 25\./).textContent).toBe(
+    'These are the largest 25. The total has all of them, and the 4 that only the comparison has.',
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Show all 30' }));
   expect(within(grid).getAllByRole('row')).toHaveLength(32);
 });

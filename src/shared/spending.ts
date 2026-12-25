@@ -66,7 +66,7 @@ export interface Spending {
   comparison: PeriodComparison;
   /** The day the records begin. Null without any. */
   since: string | null;
-  /** The spending report of the period. */
+  /** The spending report of the period, with a section for each currency in any of the reports. */
   current: Omit<Report, 'currencies'> & { currencies: SpendingSection[] };
   /** The income report of the period. See `incomeConfig`. */
   income: Report;
@@ -181,7 +181,9 @@ export function buildSpending(
   const sectionOf = (report: Pick<Report, 'currencies'>, currency: Currency) =>
     report.currencies.find((section) => section.currency === currency);
   const present = currencies
-    .filter((currency) => [history, ...before].some((report) => sectionOf(report, currency)))
+    .filter((currency) =>
+      [history, income, ...before].some((report) => sectionOf(report, currency)),
+    )
     .sort((a, b) => Number(b === defaultCurrency) - Number(a === defaultCurrency));
 
   return {

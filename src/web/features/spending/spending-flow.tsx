@@ -8,6 +8,8 @@ import { type ChartGroup, foldGroups } from '@/web/lib/chart-groups';
 
 const shownSources = 5;
 const shownGroups = 9;
+/** The end of what was spent beyond the income, which is no share of it. */
+const shortfall = 'shortfall';
 
 /** A share of the income, in hundredths of a percent. Null without any. */
 export const shareOf = (amount: number, income: number) =>
@@ -18,17 +20,31 @@ export const canFlow = (groups: readonly ReportGroup[], sources: readonly Report
   [...groups, ...sources].every(({ amount }) => amount >= 0);
 
 /** One sentence on how the spending relates to the income. */
-export function IncomeSummary({ section, income }: { section: SpendingSection; income: number }) {
-  const { currency, total } = section;
-  if (income <= 0) {
+export function IncomeSummary({
+  section: { currency, total },
+  income: report,
+}: {
+  section: SpendingSection;
+  income: CurrencyReport | undefined;
+}) {
+  const income = report?.total.amount ?? 0;
+  const money = (amount: number) => (
+    <Money amount={amount} currency={currency} className="font-semibold" />
+  );
+  if (income < 0) {
+    return (
+      <p>
+        The income of this period is below zero ({money(income)}), so there is nothing to take
+        shares of.
+      </p>
+    );
+  }
+  if (income === 0) {
     return (
       <p>No income matches this period and these filters, so there is nothing to take shares of.</p>
     );
   }
   const left = income - total.amount;
-  const money = (amount: number) => (
-    <Money amount={amount} currency={currency} className="font-semibold" />
-  );
   return (
     <p>
       {shareText(shareOf(total.amount, income))} of the {money(income)} that came in was spent
@@ -58,23 +74,23 @@ export function SpendingFlow({ label, section, income, onSelect }: SpendingFlowP
     foldGroups(groups.filter(({ amount }) => amount > 0).map(toSeries), topN);
   const sources = fold(income?.groups ?? [], shownSources);
   const groups = fold(section.groups, shownGroups);
-  const endsOf = ({ shown, other }: typeof sources, rest: string, amount: number): FlowEnd[] => [
+  const endsOf = ({ shown, other }: typeof sources, rest: FlowEnd): FlowEnd[] => [
     ...[...shown, ...(other ? [other] : [])].map(({ values, ...end }) => ({
       ...end,
       value: values[0] ?? 0,
     })),
-    ...(amount > 0 ? [{ key: 'rest', label: rest, value: amount, isRest: true }] : []),
+    ...(rest.value > 0 ? [{ ...rest, isRest: true }] : []),
   ];
   return (
     <Flow
       label={label}
       headings={{ from: 'Came from', to: 'Went to' }}
-      from={endsOf(sources, 'More than came in', -difference)}
-      to={endsOf(groups, 'Left over', difference)}
+      from={endsOf(sources, { key: shortfall, label: 'Shortfall', value: -difference })}
+      to={endsOf(groups, { key: 'left-over', label: 'Left over', value: difference })}
       emptyText="Nothing came in or was spent in this period."
       formatValue={(amount) => (isHidden ? '••••' : formatMoney(amount, currency))}
-      note={({ value, label }) =>
-        earned > 0 && label !== 'More than came in' ? shareText(shareOf(value, earned)) : undefined
+      note={({ key, value }) =>
+        earned > 0 && key !== shortfall ? shareText(shareOf(value, earned)) : undefined
       }
       onSelect={({ key }, side) => {
         const { shown, other } = side === 'from' ? sources : groups;

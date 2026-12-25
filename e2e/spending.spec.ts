@@ -211,12 +211,17 @@ for (const [by, { keysOf }] of Object.entries(groupings)) {
       expect(texts.slice(0, 13)).toEqual(row(all));
       expect(texts[13]).toContain(cad(difference(all)));
     }
-    // It starts at the latest figures, with the older ones a scroll away.
-    const hidden = await grid.evaluate(({ parentElement: frame }) =>
-      frame ? frame.scrollWidth - frame.clientWidth - frame.scrollLeft : null,
-    );
-    expect(Math.abs(hidden ?? 99)).toBeLessThanOrEqual(1);
+    // It starts with the latest month in view beside the names. The older ones are a scroll away.
     const first = grid.getByRole('row').nth(1);
+    const places = [
+      grid.locator('..'),
+      first.getByRole('rowheader'),
+      first.getByRole('cell').nth(11),
+    ];
+    const [frame, names, latest] = await Promise.all(places.map((place) => place.boundingBox()));
+    if (!frame || !names || !latest) throw new Error('The grid is not on screen');
+    expect(latest.x).toBeGreaterThanOrEqual(names.x + names.width - 2);
+    expect(latest.x + latest.width).toBeLessThanOrEqual(frame.x + frame.width);
     await first.getByRole('cell').nth(11).getByRole('button').press('Enter');
     await expect(panel(page)).toContainText(cad(spent(inMonth(own, lastMonth))));
     await page.keyboard.press('Escape');
