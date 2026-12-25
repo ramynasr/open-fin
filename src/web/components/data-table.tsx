@@ -32,7 +32,6 @@ import {
   loadedState,
   noRows,
   type RowSelection,
-  selectionCount,
   setSelected,
 } from '@/web/lib/row-selection';
 import { useMediaQuery } from '@/web/lib/use-media-query';
@@ -140,8 +139,10 @@ type Item<T extends object> =
 
 const rowHeights = { compact: 32, normal: 40, comfortable: 52 };
 const HEADER_HEIGHT = 36;
-const CARD_HEIGHT = 72;
+/** Two lines of text. Cards of another height are measured once drawn. */
+const CARD_HEIGHT = 57;
 const PAGE_STEP = 10;
+const INDENT = 16;
 
 const collator = new Intl.Collator(undefined, { numeric: true });
 
@@ -151,6 +152,8 @@ function compareValues<T extends object>(a: TableRow<T>, b: TableRow<T>, id: str
     ? x - y
     : collator.compare(String(x), String(y));
 }
+
+const everyMatch: RowSelection = { kind: 'matching', except: new Set() };
 
 /** Puts rows under their section's heading, in the order the sections first appear. */
 function toItems<T extends object>(
@@ -176,13 +179,15 @@ function toItems<T extends object>(
     );
 }
 
+const controls = [
+  'a, button, input, label, select, textarea',
+  ...['button', 'checkbox', 'combobox', 'radio', 'switch'].map((role) => `[role="${role}"]`),
+].join();
+
 /** Clicks on a control in a row, or in a popup opened from it, are not clicks on the row. */
 function isRowClick(event: MouseEvent<HTMLElement>): boolean {
   const target = event.target as Element;
-  return (
-    event.currentTarget.contains(target) &&
-    !target.closest('a, button, input, label, select, textarea, [role="checkbox"]')
-  );
+  return event.currentTarget.contains(target) && !target.closest(controls);
 }
 
 /**
@@ -238,15 +243,20 @@ export function DataTable<T extends object>({
       })),
     [columns],
   );
+  // Rows remember what they were sorted by, so new columns need rows without that memory.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  const data = useMemo(() => [...rows], [rows, columns]);
   const sorting = useMemo(() => (sort ? [sort] : []), [sort]);
   const table = useTable({
     features,
-    data: rows,
+    data,
     columns: columnDefs,
     getRowId,
     getSubRows,
     state: { sorting, expanded },
     onExpandedChange: setExpanded,
+    // Rows stay open when another batch arrives or the list refreshes.
+    autoResetExpanded: false,
     manualSorting: manualSort,
   });
 
@@ -291,8 +301,11 @@ export function DataTable<T extends object>({
 
   function toggleSelected(id: string, extend: boolean) {
     if (!selection) return;
-    const ids = extend ? idRange(selectableIds, rangeStart.current, id) : [id];
-    selection.onChange(setSelected(selection.value, ids, !isSelected(selection.value, id)));
+    const { value } = selection;
+    // Clearing the selection also forgets where a range would start.
+    const start = value.kind === 'rows' && value.ids.size === 0 ? null : rangeStart.current;
+    const ids = extend ? idRange(selectableIds, start, id) : [id];
+    selection.onChange(setSelected(value, ids, !isSelected(value, id)));
     rangeStart.current = id;
   }
 
@@ -300,6 +313,26 @@ export function DataTable<T extends object>({
   function activate(id: string) {
     setActiveId(id);
     gridRef.current?.focus({ preventScroll: true });
+  }
+
+  /** Rows drawn beyond the edge of the frame do not count: nobody can see them. */
+  function inView(id: string) {
+    const top = virtualizer.scrollOffset ?? 0;
+    const bottom = top + (virtualizer.scrollRect?.height ?? 0) - HEADER_HEIGHT;
+    return virtualItems.some(({ key, start, end }) => key === id && end > top && start < bottom);
+  }
+
+  /** Makes sure that the table has an active row, without moving what is on screen. */
+  function handleFocus() {
+    const top = virtualizer.scrollOffset ?? 0;
+    const first = virtualItems.find(
+      ({ index, start }) => start >= top && items[index]?.kind === 'row',
+    );
+    setActiveId((current) =>
+      rowItems.some(({ key }) => key === current)
+        ? current
+        : ((first && String(first.key)) ?? null),
+    );
   }
 
   function moveTo(position: number) {
@@ -325,8 +358,11 @@ export function DataTable<T extends object>({
       End: rowItems.length - 1,
     };
     const destination = moves[event.key];
+    const acts = [' ', 'Enter', 'ArrowLeft', 'ArrowRight'].includes(event.key);
     if (destination !== undefined) moveTo(destination);
-    else if (!row) return;
+    else if (!row || !acts) return;
+    // Show the row first, so that nobody changes one they cannot see.
+    else if (!inView(row.id)) moveTo(position);
     else if (event.key === ' ') {
       if (row.depth === 0) toggleSelected(row.id, event.shiftKey);
     } else if (event.key === 'Enter') onRowActivate?.(row.original);
@@ -379,7 +415,8 @@ export function DataTable<T extends object>({
             tabIndex={0}
             role={getSubRows ? 'treegrid' : 'grid'}
             aria-label={label}
-            aria-rowcount={items.length + 1}
+            // -1 stands for a number that is not known yet.
+            aria-rowcount={more ? -1 : items.length + 1}
             aria-multiselectable={selection ? true : undefined}
             aria-activedescendant={
               virtualItems.some(({ key }) => key === activeId) ? `${gridId}${activeId}` : undefined
@@ -388,7 +425,7 @@ export function DataTable<T extends object>({
             style={{ minWidth: asCards ? undefined : minWidth }}
             onKeyDown={handleKeyDown}
             onFocus={(event) => {
-              if (event.target === event.currentTarget && activeId === null) moveTo(0);
+              if (event.target === event.currentTarget) handleFocus();
             }}
           >
             <colgroup>
@@ -473,6 +510,11 @@ export function DataTable<T extends object>({
                       row.depth > 0 && 'bg-muted/30 text-muted-foreground',
                       onRowActivate && 'cursor-pointer',
                     )}
+                    onMouseDown={(event) => {
+                      // Shift extends the selection of rows here, not of text.
+                      const inField = (event.target as Element).closest('input, textarea');
+                      if (selection && event.shiftKey && !inField) event.preventDefault();
+                    }}
                     onClick={(event) => {
                       if (!isRowClick(event)) return;
                       activate(row.id);
@@ -518,17 +560,16 @@ export function DataTable<T extends object>({
                       </BodyCell>
                     )}
                     {asCards ? (
-                      <BodyCell className="px-2 py-2.5">{renderCard(row.original)}</BodyCell>
+                      <BodyCell className="py-2.5 pr-2" indent={8 + row.depth * INDENT}>
+                        {renderCard(row.original)}
+                      </BodyCell>
                     ) : (
                       visible.map((column, position) => (
                         <BodyCell
                           key={column.id}
                           height={rowHeights[density]}
-                          className={cn(
-                            'truncate px-2.5',
-                            alignment(column),
-                            position === 0 && row.depth > 0 && 'pl-6',
-                          )}
+                          indent={position === 0 ? 10 + row.depth * INDENT : undefined}
+                          className={cn('truncate px-2.5', alignment(column))}
                         >
                           {column.cell ? column.cell(row.original) : column.value?.(row.original)}
                         </BodyCell>
@@ -645,16 +686,18 @@ function SortButton<T>({
 
 function BodyCell({
   height,
+  indent,
   className,
   children,
 }: {
   height?: number;
+  indent?: number;
   className?: string;
   children?: ReactNode;
 }) {
   return (
     <td
-      style={{ height }}
+      style={{ height, paddingLeft: indent }}
       className={cn(
         'border-b border-border/60 group-focus-visible/grid:group-data-active/row:bg-ring/15 group-focus-visible/grid:group-data-active/row:first:shadow-[inset_3px_0_0_var(--ring)]',
         className,
@@ -703,18 +746,37 @@ function SelectAll({
       aria-label="Select all loaded rows"
       checked={state === 'all'}
       indeterminate={state === 'some'}
-      onCheckedChange={() =>
-        onChange(state === 'all' ? noRows : setSelected(noRows, loadedIds, true))
-      }
+      onCheckedChange={() => {
+        if (state === 'all') onChange(noRows);
+        else if (selection.kind === 'matching') onChange(everyMatch);
+        else onChange(setSelected(noRows, loadedIds, true));
+      }}
     />
   );
+}
+
+/**
+ * For a whole query it names the exceptions and does no sum, because an excepted row may have left
+ * the query since.
+ */
+function describeSelection(value: RowSelection, loadedIds: readonly string[], total?: number) {
+  if (value.kind === 'matching') {
+    const except = value.except.size;
+    if (except > 0) return `All matching rows selected, except ${except.toLocaleString()}`;
+    return `All ${total === undefined ? '' : `${total.toLocaleString()} `}matching rows selected`;
+  }
+  const shown = loadedIds.filter((id) => value.ids.has(id)).length;
+  const count = value.ids.size;
+  const missing = count - shown;
+  const rows = `${count.toLocaleString()} ${count === 1 ? 'row' : 'rows'} selected`;
+  return missing > 0 ? `${rows}, ${missing.toLocaleString()} not shown` : rows;
 }
 
 function SelectionBar({
   value,
   onChange,
   loadedIds,
-  total = loadedIds.length,
+  total,
   actions,
 }: {
   value: RowSelection;
@@ -723,22 +785,19 @@ function SelectionBar({
   total?: number;
   actions?: ReactNode;
 }) {
-  const count = selectionCount(value, total);
-  if (count === 0) return null;
-  const offerAll =
-    value.kind === 'rows' && loadedState(value, loadedIds) === 'all' && total > loadedIds.length;
+  if (value.kind === 'rows' && value.ids.size === 0) return null;
+  const offered =
+    value.kind === 'rows' && loadedState(value, loadedIds) === 'all' && total !== undefined
+      ? total
+      : 0;
   return (
     <div className="flex flex-wrap items-center gap-2 border-t bg-secondary px-3 py-2 text-secondary-foreground">
       <span role="status" className="font-medium">
-        {count.toLocaleString()} {count === 1 ? 'row' : 'rows'} selected
+        {describeSelection(value, loadedIds, total)}
       </span>
-      {offerAll && (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => onChange({ kind: 'matching', except: new Set() })}
-        >
-          Select all {total.toLocaleString()} matching rows
+      {offered > loadedIds.length && (
+        <Button variant="outline" size="sm" onClick={() => onChange(everyMatch)}>
+          Select all {offered.toLocaleString()} matching rows
         </Button>
       )}
       <Button variant="ghost" size="sm" onClick={() => onChange(noRows)}>

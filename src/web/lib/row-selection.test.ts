@@ -4,8 +4,8 @@ import {
   isSelected,
   loadedState,
   noRows,
+  pruneSelection,
   type RowSelection,
-  selectionCount,
   setSelected,
 } from './row-selection';
 
@@ -23,7 +23,6 @@ it('keeps covering the whole query when one row is taken out of it', () => {
   const allButB = setSelected(everything, ['b'], false);
   expect(isSelected(allButB, 'b')).toBe(false);
   expect(isSelected(allButB, 'not-loaded-yet')).toBe(true);
-  expect(selectionCount(allButB, 5000)).toBe(4999);
   expect(setSelected(allButB, ['b'], true)).toEqual(everything);
 });
 
@@ -43,4 +42,14 @@ it('says whether none, some or all of the loaded rows are selected', () => {
   expect(loadedState(noRows, [])).toBe('none');
   // A row left out further down the query still means that not everything is selected.
   expect(loadedState(setSelected(everything, ['z'], false), loaded)).toBe('some');
+});
+
+it('forgets rows that are gone, and leaves a selection of the whole query alone', () => {
+  const picked = setSelected(noRows, ['a', 'b', 'c'], true);
+  expect(pruneSelection(picked, ['b', 'c', 'd'])).toEqual({
+    kind: 'rows',
+    ids: new Set(['b', 'c']),
+  });
+  expect(pruneSelection(picked, ['a', 'b', 'c'])).toBe(picked);
+  expect(pruneSelection(everything, [])).toBe(everything);
 });

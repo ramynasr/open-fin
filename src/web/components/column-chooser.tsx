@@ -29,14 +29,18 @@ export function useColumnChooser<C extends ChoosableColumn>(
   key: string | undefined,
 ): { visible: C[]; chooser: ReactNode } {
   const storageKey = `openfin.columns.${key}`;
-  const [choices, setChoices] = useState(() => (key ? readChoices(storageKey) : {}));
+  const read = () => ({ storageKey, choices: key ? readChoices(storageKey) : {} });
+  const [stored, setStored] = useState(read);
+  // The same table may turn to another list, which has its own choice of columns.
+  if (stored.storageKey !== storageKey) setStored(read);
+  const { choices } = stored;
   const visible = columns.filter(({ id, hideable = true, defaultHidden = false }) =>
     hideable ? (choices[id] ?? !defaultHidden) : true,
   );
 
   function choose(id: string, shown: boolean) {
     const next = { ...choices, [id]: shown };
-    setChoices(next);
+    setStored({ storageKey, choices: next });
     writeStored(storageKey, JSON.stringify(next));
   }
 

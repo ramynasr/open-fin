@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { noRows, type RowSelection } from '@/web/lib/row-selection';
@@ -118,9 +118,36 @@ describe('selection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Select all 5,000 matching rows' }));
     expect(selection()).toEqual({ kind: 'matching', except: new Set() });
     fireEvent.click(box('Select Alder Rent'));
-    expect(screen.getByText('4,999 rows selected')).toBeTruthy();
+    expect(screen.getByText('All matching rows selected, except 1')).toBeTruthy();
+    // The header box goes from "some" to everything the query finds, not to the loaded rows.
+    fireEvent.click(box('Select all loaded rows'));
+    expect(selection()).toEqual({ kind: 'matching', except: new Set() });
+    expect(screen.getByText('All 5,000 matching rows selected')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
     expect(selection()).toEqual(noRows);
+  });
+
+  it('starts a new range after the selection was cleared', () => {
+    const selection = showSelectable();
+    fireEvent.click(box('Select Corner Bakery'));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+    fireEvent.click(box('Select Bright Payroll'), { shiftKey: true });
+    expect(selection()).toEqual({ kind: 'rows', ids: new Set(['c']) });
+  });
+
+  it('says how many selected rows are no longer in the list', () => {
+    const value: RowSelection = { kind: 'rows', ids: new Set(['a', 'gone']) };
+    show({ selection: { value, onChange: vi.fn() } });
+    expect(screen.getByText('2 rows selected, 1 not shown')).toBeTruthy();
+  });
+
+  it('leaves clicks on controls in a cell to them', () => {
+    const onRowActivate = vi.fn();
+    const roles = ['switch', 'radio', 'button', 'combobox'];
+    const cell = () => roles.map((role) => <span key={role} role={role} />);
+    show({ rows: rows.slice(0, 1), onRowActivate, columns: [{ id: 'x', header: 'X', cell }] });
+    for (const role of roles) fireEvent.click(screen.getByRole(role));
+    expect(onRowActivate).not.toHaveBeenCalled();
   });
 
   it('does not activate the row when its checkbox is clicked', () => {
@@ -153,6 +180,16 @@ describe('keyboard', () => {
     expect(active?.dataset.row).toBe('a');
   });
 
+  it('finds a new active row when the last one has left the list', () => {
+    const view = show();
+    fireEvent.click(screen.getByText('Alder Rent'));
+    view.rerender(<DataTable {...defaults} rows={rows.slice(2)} />);
+    expect(grid().getAttribute('aria-activedescendant')).toBeNull();
+    fireEvent.focus(grid());
+    const active = document.getElementById(grid().getAttribute('aria-activedescendant') ?? '');
+    expect(active?.dataset.row).toBe('c');
+  });
+
   it('leaves keys pressed inside a cell to that cell', () => {
     const onRowActivate = vi.fn();
     show({
@@ -180,6 +217,23 @@ describe('columns', () => {
       'Payee',
       'Note',
     ]);
+  });
+
+  it('reads the stored choice again for another key', () => {
+    localStorage.setItem('openfin.columns.other', '{"note":true}');
+    const view = show({ columnsKey: 'test' });
+    view.rerender(<DataTable {...defaults} columnsKey="other" />);
+    expect(screen.getByRole('columnheader', { name: 'Note' })).toBeTruthy();
+  });
+
+  it('sorts by the new values when a column changes and the rows do not', () => {
+    const lengthOf = (row: Row) => row.payee.length;
+    const view = show({ defaultSort: { id: 'payee', desc: false } });
+    expect(payees()).toEqual(['b', 'c', 'a', 'd']);
+    view.rerender(
+      <DataTable {...defaults} columns={[{ id: 'payee', header: 'Payee', value: lengthOf }]} />,
+    );
+    expect(payees()).toEqual(['b', 'a', 'd', 'c']);
   });
 
   it('falls back to the default columns when the stored choice is unreadable', () => {
@@ -216,10 +270,45 @@ describe('rows', () => {
     expect(payees()).toEqual(['a', 'b', 'c', 'd']);
   });
 
+  it('keeps rows open when more of them arrive', async () => {
+    const parts = [{ id: 'a1', payee: 'Bread', amount: -7 }];
+    const first = [{ ...rows[0], parts } as Row];
+    const props = { ...defaults, getSubRows: (row: Row) => row.parts };
+    const view = render(<DataTable {...props} rows={first} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show parts of Corner Bakery' }));
+    view.rerender(<DataTable {...props} rows={[...first, ...rows.slice(1)]} />);
+    // The table library closes them a moment later unless told not to.
+    await act(async () => {});
+    expect(payees()).toEqual(['a', 'a1', 'b', 'c', 'd']);
+  });
+
+  it('indents each level further than the one above', () => {
+    const bottom = { id: 'a2', payee: 'Rye', amount: -3 };
+    const middle = { id: 'a1', payee: 'Bread', amount: -7, parts: [bottom] };
+    show({ rows: [{ ...rows[0], parts: [middle] } as Row], getSubRows: (row) => row.parts });
+    fireEvent.click(screen.getByRole('button', { name: 'Show parts of Corner Bakery' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show parts of Bread' }));
+    const indent = (name: string) =>
+      Number.parseInt(screen.getByText(name).closest('td')?.style.paddingLeft ?? '', 10);
+    expect(indent('Bread')).toBeGreaterThan(indent('Corner Bakery'));
+    expect(indent('Rye')).toBeGreaterThan(indent('Bread'));
+  });
+
+  it('replaces the table while loading, and when there is nothing in it', () => {
+    const view = show({ loading: true, rows: [] });
+    expect(screen.getByRole('status').textContent).toBe('Loading transactions');
+    expect(screen.queryByRole('grid')).toBeNull();
+    view.rerender(<DataTable {...defaults} rows={[]} />);
+    expect(screen.getByText('Nothing to show')).toBeTruthy();
+    view.rerender(<DataTable {...defaults} rows={[]} empty="No tags yet" />);
+    expect(screen.getByText('No tags yet')).toBeTruthy();
+  });
+
   it('asks for more rows near the end, once per batch', () => {
     const onEndReached = vi.fn();
     const view = show({ onEndReached, more: 'idle' });
     expect(onEndReached).toHaveBeenCalledOnce();
+    expect(grid().getAttribute('aria-rowcount')).toBe('-1');
     view.rerender(<DataTable {...defaults} onEndReached={onEndReached} more="loading" />);
     view.rerender(<DataTable {...defaults} onEndReached={onEndReached} more="error" />);
     expect(onEndReached).toHaveBeenCalledOnce();

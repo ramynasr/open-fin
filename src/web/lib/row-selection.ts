@@ -1,7 +1,8 @@
 /**
  * What is selected in a list that may be only partly loaded. `matching` stands for every row the
  * current query finds, loaded or not, apart from the ones taken out by hand, so the server can run
- * an action over the query. The owner of the query resets it when the query changes.
+ * an action over the query. The owner of the query resets it to `noRows` when the query changes, and
+ * uses `pruneSelection` when rows were removed.
  */
 export type RowSelection =
   { kind: 'rows'; ids: ReadonlySet<string> } | { kind: 'matching'; except: ReadonlySet<string> };
@@ -29,8 +30,15 @@ export function setSelected(
     : { kind: 'matching', except: listed };
 }
 
-export function selectionCount(selection: RowSelection, matchingCount: number): number {
-  return selection.kind === 'rows' ? selection.ids.size : matchingCount - selection.except.size;
+/**
+ * Drops selected rows that are gone. Call it with the ids that still exist when a complete list
+ * refreshes. Not with the loaded part of a longer list, where a missing row may just not be loaded.
+ */
+export function pruneSelection(selection: RowSelection, ids: readonly string[]): RowSelection {
+  if (selection.kind === 'matching') return selection;
+  const existing = new Set(ids);
+  const kept = new Set([...selection.ids].filter((id) => existing.has(id)));
+  return kept.size === selection.ids.size ? selection : { kind: 'rows', ids: kept };
 }
 
 /** The rows from one to the other as listed, whichever comes first. */
