@@ -34,6 +34,7 @@ export function OverviewCard<Data>({
   empty,
   children,
 }: OverviewCardProps<Data>) {
+  const hasNothing = data !== undefined && isEmpty?.(data);
   return (
     <section
       aria-label={title}
@@ -45,12 +46,12 @@ export function OverviewCard<Data>({
             {title}
           </Link>
         </h2>
-        {data !== undefined && note && (
+        {data !== undefined && !hasNothing && note && (
           <span className="text-xs text-muted-foreground">{note(data)}</span>
         )}
       </div>
       {data !== undefined ? (
-        isEmpty?.(data) ? (
+        hasNothing ? (
           <p className="text-muted-foreground">{empty}</p>
         ) : (
           children(data)

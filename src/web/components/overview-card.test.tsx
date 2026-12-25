@@ -53,6 +53,7 @@ it('says so while it loads, and keeps its title', async () => {
 it('says what is missing when there is nothing', async () => {
   const card = await open(async () => []);
   expect(await within(card).findByText('No names yet.')).toBeTruthy();
+  expect(within(card).queryByText('0 of them'), 'there is nothing to describe').toBeNull();
 });
 
 it('offers to try again after a failure', async () => {
