@@ -37,7 +37,7 @@ export function seriesColor(series: string | number): string {
  * repaints nothing. Past eight series colours repeat, so charts fold the smallest ones together.
  */
 export function seriesColors(
-  series: readonly { key: string; color?: string }[],
+  series: readonly { key: string; color?: SwatchKey }[],
 ): Map<string, string> {
   const colors = new Map<string, string>();
   for (const { key, color } of series) if (color) colors.set(key, seriesColor(color));

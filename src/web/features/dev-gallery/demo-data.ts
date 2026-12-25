@@ -1,3 +1,5 @@
+import type { ChartGroup } from '@/web/lib/chart-groups';
+
 /** Invented figures for the component gallery, the same on every load. Amounts are in cents. */
 export interface DemoRow {
   id: string;
@@ -60,7 +62,7 @@ export const demoPeriods = months.map((label, index) => ({
 const wave = (base: number, step: number) =>
   demoPeriods.map((_, index) => base + Math.round(Math.sin(index * step) * base * 0.35));
 
-export const demoGroups = [
+export const demoGroups: ChartGroup[] = [
   { key: 'home', label: 'Home', color: 'blue', values: wave(142_000, 0.4) },
   { key: 'groceries', label: 'Groceries', color: 'green', values: wave(61_000, 0.9) },
   { key: 'car', label: 'Car', color: 'copper', values: wave(38_000, 1.7) },

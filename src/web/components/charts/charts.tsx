@@ -11,7 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import { ChartTooltip } from '@/web/components/ui/chart';
-import { neutralColor, seriesColor, seriesColors } from '@/web/lib/chart-colors';
+import { neutralColor, type SwatchKey, seriesColor, seriesColors } from '@/web/lib/chart-colors';
 import {
   type ChartGroup,
   type ChartPeriod,
@@ -94,26 +94,57 @@ const clickAnywhere = { throttledEvents: ['mousemove', 'touchmove', 'click'] } a
 const cursor = { fill: 'var(--muted)', stroke: 'none', opacity: 0.6 };
 
 export interface BarSeriesProps extends ChartProps {
-  data: readonly (ChartPeriod & { value: number | null })[];
-  /** A stored swatch key. */
-  color?: string;
+  /** A bar takes a colour of its own when it stands for a category or tag. */
+  data: readonly (ChartPeriod & { value: number | null; color?: SwatchKey })[];
+  color?: SwatchKey;
+  /** What the bars stand for: the first heading of the table. */
+  heading?: string;
+  /** A line to measure the bars against, for example a monthly target. */
+  target?: { label: string; value: number };
   onSelect?: (period: ChartPeriod) => void;
 }
 
-/** One figure over periods, for example spending by month. */
-export function BarSeries({ data, color = 'blue', onSelect, ...props }: BarSeriesProps) {
+/** One figure over periods or categories, for example spending by month. */
+export function BarSeries({
+  data,
+  color = 'blue',
+  heading = 'Period',
+  target,
+  onSelect,
+  ...props
+}: BarSeriesProps) {
   const { label, formatValue, formatTick = formatValue } = props;
   const group = { key: 'value', label: 'Value', values: data.map(({ value }) => value) };
   const select = onSelect && ((index: number) => data[index] && onSelect(data[index]));
+  const colors = data.map((bar) => seriesColor(bar.color ?? color));
+  // Bars with colours of their own get a legend, because the axis drops names that do not fit.
+  const legend = data.some((bar) => bar.color)
+    ? data.map(({ key, label: name }, index) => ({ key, label: name, color: colors[index] ?? '' }))
+    : undefined;
   return (
     <ChartFrame
       {...props}
       isEmpty={isBlank([group])}
-      headings={['Period', 'Value']}
-      rows={toTable(data, [group], formatValue, onSelect && (({ period }) => onSelect(period)))}
+      legend={legend}
+      headings={[heading, 'Value']}
+      rows={[
+        ...toTable(data, [group], formatValue, onSelect && (({ period }) => onSelect(period))),
+        ...(target
+          ? [
+              {
+                key: 'target-line',
+                label: target.label,
+                cells: [{ key: 'value', text: formatValue(target.value) }],
+              },
+            ]
+          : []),
+      ]}
       chart={
         <BarChart
-          data={toChartData(data, [group])}
+          data={toChartData(data, [group]).map((bar, index) => ({
+            ...bar,
+            fill: colors[index],
+          }))}
           accessibilityLayer={false}
           className={select && 'cursor-pointer'}
           {...clickAnywhere}
@@ -127,11 +158,24 @@ export function BarSeries({ data, color = 'blue', onSelect, ...props }: BarSerie
           <Bar
             dataKey="s0"
             name={label}
-            fill={seriesColor(color)}
             radius={[4, 4, 0, 0]}
             maxBarSize={32}
             isAnimationActive={false}
           />
+          {target && (
+            <ReferenceLine
+              y={target.value}
+              ifOverflow="extendDomain"
+              stroke="var(--foreground)"
+              strokeWidth={1.5}
+              strokeDasharray="6 4"
+              label={{
+                value: `${target.label} ${formatTick(target.value)}`,
+                position: 'insideBottomRight',
+                fill: 'var(--foreground)',
+              }}
+            />
+          )}
         </BarChart>
       }
     />
@@ -143,6 +187,11 @@ export interface StackedBarsProps extends ChartProps {
   groups: readonly ChartGroup[];
   /** How many groups to show before the rest become "Everything else". */
   topN?: number;
+  /**
+   * `grouped` puts the bars side by side, to compare a few groups such as this year and last. It
+   * shows every group in the order given.
+   */
+  layout?: 'stacked' | 'grouped';
   onSelect?: (selection: ChartSelection) => void;
 }
 
@@ -151,11 +200,13 @@ export function StackedBars({
   periods,
   groups,
   topN = TOP_N,
+  layout = 'stacked',
   onSelect,
   ...props
 }: StackedBarsProps) {
   const { formatValue, formatTick = formatValue } = props;
-  const { shown, other } = foldGroups(groups, topN);
+  const stacked = layout === 'stacked';
+  const { shown, other } = stacked ? foldGroups(groups, topN) : { shown: groups };
   const stacks = other ? [...shown, other] : shown;
   const colors = seriesColors(shown).set(OTHER_KEY, neutralColor);
   return (
@@ -174,7 +225,8 @@ export function StackedBars({
               key={group.key}
               dataKey={`s${index}`}
               name={group.label}
-              stackId="all"
+              stackId={stacked ? 'all' : undefined}
+              radius={stacked ? 0 : [4, 4, 0, 0]}
               fill={colors.get(group.key)}
               stroke="var(--card)"
               maxBarSize={32}
@@ -191,6 +243,15 @@ export function StackedBars({
     />
   );
 }
+
+/** A point between two gaps has no line to show it, so it gets a dot. */
+const isolatedDot =
+  (values: ChartGroup['values'], color: string) =>
+  ({ cx, cy, index = 0 }: { cx?: number; cy?: number; index?: number }) => {
+    const known = [index - 1, index, index + 1].map((at) => (values[at] ?? null) !== null);
+    const isolated = known[1] && !known[0] && !known[2];
+    return isolated ? <circle key={index} cx={cx} cy={cy} r={3} fill={color} /> : <g key={index} />;
+  };
 
 export interface LineSeriesProps extends ChartProps {
   periods: readonly ChartPeriod[];
@@ -230,7 +291,7 @@ export function LineSeries({ periods, lines, comparison, onSelect, ...props }: L
         >
           {axes(formatTick)}
           <ChartTooltip cursor={{ stroke: 'var(--input)' }} content={tooltipContent(formatValue)} />
-          {looks.map(({ key, label, color, dashed }, index) => (
+          {looks.map(({ key, label, color, dashed, values }, index) => (
             <Line
               key={key}
               dataKey={`s${index}`}
@@ -238,7 +299,7 @@ export function LineSeries({ periods, lines, comparison, onSelect, ...props }: L
               stroke={color}
               strokeWidth={2}
               strokeDasharray={dashed ? '5 4' : undefined}
-              dot={false}
+              dot={isolatedDot(values, color)}
               activeDot={{ r: 4, stroke: 'var(--card)', strokeWidth: 2 }}
               isAnimationActive={false}
             />

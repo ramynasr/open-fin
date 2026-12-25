@@ -5,13 +5,19 @@ interface ProgressBarProps {
   formatValue: (value: number) => string;
   /** Passing a `limit` is a warning; reaching a `goal` is good news. */
   kind?: 'limit' | 'goal';
+  /** From which share of a limit the bar warns, in percent. */
+  nearPercent?: number;
 }
 
-const NEAR = 0.9;
+const NEAR_PERCENT = 80;
 
-export function progressState(value: number, target: number): 'under' | 'near' | 'over' {
+export function progressState(
+  value: number,
+  target: number,
+  nearPercent = NEAR_PERCENT,
+): 'under' | 'near' | 'over' {
   if (value > target) return 'over';
-  return target > 0 && value >= target * NEAR ? 'near' : 'under';
+  return target > 0 && value * 100 >= target * nearPercent ? 'near' : 'under';
 }
 
 /** Progress to a target. Past the target, the bar rescales and a gap marks where the target was. */
@@ -21,8 +27,9 @@ export function ProgressBar({
   target,
   formatValue,
   kind = 'limit',
+  nearPercent,
 }: ProgressBarProps) {
-  const state = progressState(value, target);
+  const state = progressState(value, target, nearPercent);
   const over = state === 'over';
   const scale = Math.max(value, target, 0) || 1;
   const width = (amount: number) => `${(Math.max(amount, 0) / scale) * 100}%`;

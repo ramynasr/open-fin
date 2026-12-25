@@ -30,7 +30,9 @@ describe('change', () => {
 describe('progress', () => {
   it('tells near and over from under, also for a target of zero', () => {
     expect(progressState(50, 100)).toBe('under');
-    expect(progressState(90, 100)).toBe('near');
+    expect(progressState(79, 100)).toBe('under');
+    expect(progressState(80, 100)).toBe('near');
+    expect(progressState(80, 100, 95)).toBe('under');
     expect(progressState(100, 100)).toBe('near');
     expect(progressState(101, 100)).toBe('over');
     expect(progressState(0, 0)).toBe('under');

@@ -1,3 +1,5 @@
+import type { SwatchKey } from './chart-colors';
+
 export interface ChartPeriod {
   key: string;
   label: string;
@@ -7,8 +9,8 @@ export interface ChartPeriod {
 export interface ChartGroup {
   key: string;
   label: string;
-  /** A stored swatch key. Without one, the colour follows from `key`. */
-  color?: string;
+  /** The stored colour. Without one, the colour follows from `key`. */
+  color?: SwatchKey;
   values: readonly (number | null)[];
 }
 

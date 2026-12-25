@@ -27,7 +27,10 @@ describe('seriesColors', () => {
   });
 
   it('never moves a stored colour, and keeps the others off it', () => {
-    const colors = seriesColors([...payees.slice(0, 7), { key: 'groceries', color: 'blue' }]);
+    const colors = seriesColors([
+      ...payees.slice(0, 7),
+      { key: 'groceries', color: 'blue' as const },
+    ]);
     expect(colors.get('groceries')).toBe('var(--chart-1)');
     expect(new Set(colors.values()).size).toBe(8);
   });

@@ -1,11 +1,10 @@
-import { seriesColor } from '@/web/lib/chart-colors';
+import { type SwatchKey, seriesColor } from '@/web/lib/chart-colors';
 
 interface SparklineProps {
   /** Says what the line shows, for example "Rising since January". */
   label: string;
   values: readonly (number | null)[];
-  /** A stored swatch key. */
-  color?: string;
+  color?: SwatchKey;
 }
 
 const HEIGHT = 32;

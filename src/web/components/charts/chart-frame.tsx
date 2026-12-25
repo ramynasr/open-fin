@@ -40,24 +40,15 @@ interface ChartFrameProps extends ChartProps {
   rows: readonly ChartTableRow[];
 }
 
-/**
- * What all charts share: size, states, legend, and the same figures as a table. The drawing is
- * hidden from screen readers, which get the table. Moving to the chart with Tab shows that table on
- * screen, so everything a click on the drawing opens can also be opened from the keyboard.
- */
-export function ChartFrame({
+/** What stands in for a chart that is loading, failed or has nothing to show. */
+export function chartPlaceholder({
   label,
   status = 'ready',
   onRetry,
   emptyText = 'Nothing to chart for this period.',
-  className = 'h-56',
+  className,
   isEmpty,
-  chart,
-  overlay,
-  legend = [],
-  headings,
-  rows,
-}: ChartFrameProps) {
+}: Pick<ChartFrameProps, 'label' | 'status' | 'onRetry' | 'emptyText' | 'className' | 'isEmpty'>) {
   if (status === 'error') {
     return <ErrorState title={`${label} could not load`} onRetry={onRetry} />;
   }
@@ -81,6 +72,29 @@ export function ChartFrame({
       </p>
     );
   }
+  return null;
+}
+
+/**
+ * What all charts share: size, states, legend, and the same figures as a table. The drawing is
+ * hidden from screen readers, which get the table. Moving to the chart with Tab shows that table on
+ * screen, so everything a click on the drawing opens can also be opened from the keyboard.
+ */
+export function ChartFrame({
+  label,
+  status,
+  onRetry,
+  emptyText,
+  className = 'h-56',
+  isEmpty,
+  chart,
+  overlay,
+  legend = [],
+  headings,
+  rows,
+}: ChartFrameProps) {
+  const placeholder = chartPlaceholder({ label, status, onRetry, emptyText, className, isEmpty });
+  if (placeholder) return placeholder;
   return (
     <figure aria-label={label} className="relative flex min-w-0 flex-col gap-3">
       <div aria-hidden className={cn('relative', className)}>
