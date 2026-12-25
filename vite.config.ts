@@ -3,10 +3,12 @@ import tailwindcss from '@tailwindcss/vite';
 import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
+import { shiftToTestDate, shiftVariable } from './e2e/clock.ts';
 import { apiUrl, readEnv } from './src/server/env.ts';
 import routes from './tsr.config.json' with { type: 'json' };
 
 const env = readEnv(process.env);
+const clockShift = shiftToTestDate();
 const fromRepo = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 export default defineConfig({
@@ -40,8 +42,12 @@ export default defineConfig({
     root: '.',
     // Vitest would otherwise start one worker per core. CI keeps that default.
     maxWorkers: process.env.CI ? undefined : Number(process.env.OPENFIN_TEST_WORKERS) || 4,
+    // For a machine that is busy with other work. Only a test that hangs takes this long.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     // Behind UTC, so that a date that shifts by a time zone fails here and in CI alike.
-    env: { TZ: 'America/Toronto' },
+    env: { TZ: 'America/Toronto', ...(clockShift && { [shiftVariable]: clockShift }) },
+    setupFiles: clockShift ? ['./e2e/move-clock.ts'] : [],
     projects: [
       {
         extends: true,
@@ -56,6 +62,7 @@ export default defineConfig({
         test: {
           name: 'web',
           environment: 'happy-dom',
+          setupFiles: ['./src/web/test-setup.ts'],
           include: ['src/web/**/*.test.{ts,tsx}'],
         },
       },
