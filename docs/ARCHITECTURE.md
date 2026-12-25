@@ -417,6 +417,8 @@ form, and no message says "always".
   slices, so it is made of few statements, however many rules and rows there are. It is the longest
   that others wait: under a second for 30,000 rows, and one to three when each of them gets 10 tags.
   Tags of several rules add up, and so does that time.
+- A pattern on long texts in a script other than Latin takes more time for each step than others. A rule
+  with such patterns is refused too, only later.
 
 **Rules on an import or a sync.** *Before saving*, emit `import.normalise` with `{ db, drafts, slowRuleIds: [] }`. That runs the rules,
 in the phase `rules`, over the drafts as earlier phases left them.
@@ -443,11 +445,12 @@ in the phase `rules`, over the drafts as earlier phases left them.
 
 *What the owner chose in the preview* is set by hand. Put the value on the draft and its field in
 `manualFields`, for example `{ categoryId: null, manualFields: ['category'] }` for "no category". Rules
-leave such a field alone when the preview is made again, and `createTransaction` saves it as set by
-hand (`manual_fields`, and `category_source` `manual`) although the import adds the row. So a run of the
-rules keeps it later on. A choice for a whole category of the file, such as "their Groceries is our
-Food", is a mapping and no such choice. To tell whether the owner has worked on a row since, compare
-its `manual_fields` with those of the draft.
+leave such a field alone when the preview is made again, and `createTransaction` saves it as set by hand
+(`manual_fields`, and `category_source` `manual`) although the import adds the row. So a run of the rules
+keeps it later on. Tags are the exception, because they add up: a draft with `tagIds: []` as the owner's
+choice is saved without any, but a later run adds the tag of a rule. A choice for a whole category of the
+file, such as "their Groceries is our Food", is a mapping and no such choice. To tell whether the owner
+has worked on a row since, compare its `manual_fields` with those of the draft.
 
 *From a draft to a new row*, call `createTransaction(db, values, 'import')`, also for a sync, with the
 draft as `values` except:
