@@ -53,7 +53,8 @@ interface TagPickerProps extends ControlProps, OfferedTags {
   value: string[];
   onChange: (value: string[]) => void;
   /**
-   * Creates a tag and gives its id once the reference data has it, or null when that failed.
+   * Creates a tag and gives its id once the reference data has it, or null when that failed. It may
+   * also give a tag that exists.
    * Without it only existing tags are offered.
    */
   onCreate?: (name: string) => Promise<string | null>;
@@ -98,7 +99,8 @@ export function TagPicker({
 
   async function create(name: string) {
     const id = await onCreate?.(name);
-    if (id) change([...latest.current.value, id]);
+    // It can be a tag that was there under almost the same name, and is chosen already.
+    if (id && !latest.current.value.includes(id)) change([...latest.current.value, id]);
   }
 
   return (
