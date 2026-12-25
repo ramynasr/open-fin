@@ -25,12 +25,3 @@ export function sumByCurrency(items: readonly { amount: number; currency: Curren
 
 /** The button that opens the menu of a record, wherever its row is drawn by now. */
 export const menuId = (id: string) => `actions-${id}`;
-
-/**
- * Where the focus goes when the menu of a record or a dialog opened from it closes: to the table, whose
- * keys then work on, or to the button when it is not in one. Null when the record is gone.
- */
-export function focusAfter(id: string): HTMLElement | null {
-  const button = document.getElementById(menuId(id));
-  return button?.closest('table') ?? button;
-}

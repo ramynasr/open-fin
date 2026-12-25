@@ -165,3 +165,56 @@ test('a series is changed for one date, dismissed for another, and ended', async
   await expect(row(page, 'Iron Radish Gym')).toContainText('Ended');
   expect(await overflowOf(page)).toBe(0);
 });
+
+test('a dialog that a menu opens has the keyboard, and gives it back', async ({ page, app }) => {
+  const url = `${app.url}/recurring?view=series`;
+  await page.goto(url);
+  const grid = page.getByRole('grid', { name: 'Series' });
+  const dialog = page.getByRole('dialog');
+  // Not by its role, which it has no longer once a dialog covers it. It gives the focus back as it goes.
+  const menuIsGone = () => expect(page.locator('[role=menu]')).toHaveCount(0);
+  await grid.focus();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('m');
+  await expect(page.getByRole('menuitem', { name: 'Edit…' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  await menuIsGone();
+  // In the table behind it, Enter would open the page of the series.
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  expect(page.url()).toBe(url);
+  // The menu was opened from the table, so the keys of the table go on in the same row.
+  await expect(grid).toBeFocused();
+  await page.keyboard.press('m');
+  await expect(page.getByRole('menuitem', { name: 'Edit…' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await menuIsGone();
+  await expect(grid).toBeFocused();
+
+  const button = page.getByRole('button', { name: 'Actions for Rent' });
+  await button.click();
+  await page.getByRole('menuitem', { name: 'Edit…' }).click();
+  await expect(dialog).toBeVisible();
+  await menuIsGone();
+  await expect(dialog.locator(':focus')).toHaveCount(1);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(button).toBeFocused();
+});
+
+test('a menu keeps the keyboard when the one before it has faded out', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(`${freshApp.url}/recurring?view=series`);
+  await page.getByRole('link', { name: 'Iron Radish Gym' }).click();
+  const menus = page.locator('[role=menu]');
+  await page.addStyleTag({ content: '[role=menu][data-closed]{animation-duration:1s!important}' });
+  await act(page, /^Actions for Iron Radish Gym, /, 'Dismiss');
+  await page.getByRole('button', { name: /^Actions for Iron Radish Gym$/ }).click();
+  await expect(menus).toHaveCount(2);
+  await expect(menus).toHaveCount(1);
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menuitem', { name: 'Edit…' })).toBeFocused();
+});

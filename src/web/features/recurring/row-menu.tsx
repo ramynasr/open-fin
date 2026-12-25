@@ -1,55 +1,19 @@
-import { Ellipsis } from 'lucide-react';
-import type { ReactNode } from 'react';
 import type { Occurrence, Series } from '@/shared/recurring';
-import { Button } from '@/web/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/web/components/ui/dropdown-menu';
+import { DropdownMenuItem, DropdownMenuSeparator } from '@/web/components/ui/dropdown-menu';
 import { formatDate } from '@/web/lib/date-text';
+import { RowMenu } from '../records/parts';
 import type { Ask } from './dialogs';
-import { focusAfter, menuId } from './labels';
+import { menuId } from './labels';
 
-interface RowMenuProps {
-  id: string;
-  name: string;
-  children: ReactNode;
+interface SeriesMenuProps {
+  series: Series;
+  onAsk: Ask;
+  isInTable?: boolean;
 }
 
-/** In a table it is not a Tab stop, like everything there, and M opens it in the active row. */
-const RowMenu = ({ id, name, children }: RowMenuProps) => (
-  <DropdownMenu>
-    <DropdownMenuTrigger
-      id={menuId(id)}
-      render={
-        <Button
-          variant="ghost"
-          size="icon"
-          className="max-md:size-11"
-          title="More actions (M)"
-          aria-label={`Actions for ${name}`}
-          aria-keyshortcuts="M"
-        />
-      }
-    >
-      <Ellipsis />
-    </DropdownMenuTrigger>
-    <DropdownMenuContent
-      align="end"
-      finalFocus={() => focusAfter(id)}
-      className="w-56 max-md:[&_[role^=menuitem]]:min-h-10"
-    >
-      {children}
-    </DropdownMenuContent>
-  </DropdownMenu>
-);
-
-export function SeriesMenu({ series, onAsk }: { series: Series; onAsk: Ask }) {
+export function SeriesMenu({ series, onAsk, isInTable }: SeriesMenuProps) {
   return (
-    <RowMenu id={series.id} name={series.name}>
+    <RowMenu id={menuId(series.id)} name={series.name} isInTable={isInTable}>
       <DropdownMenuItem onClick={() => onAsk({ name: 'edit', series })}>Edit…</DropdownMenuItem>
       {/* For what falls due once, dismissing its only date says the same. */}
       {!series.ended && series.schedule?.every !== 'once' && (
@@ -79,7 +43,7 @@ export interface OccurrenceMenuProps {
 export function OccurrenceMenu({ occurrence, onAsk, ...on }: OccurrenceMenuProps) {
   const { id, name, dueDate, status, transaction } = occurrence;
   return (
-    <RowMenu id={id} name={`${name}, ${formatDate(dueDate)}`}>
+    <RowMenu id={menuId(id)} name={`${name}, ${formatDate(dueDate)}`} isInTable>
       {status === 'open' && (
         <>
           <DropdownMenuItem onClick={() => onAsk({ name: 'link', occurrence })}>

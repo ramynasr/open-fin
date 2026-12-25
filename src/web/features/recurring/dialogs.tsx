@@ -18,7 +18,7 @@ import { MoneyInput } from '@/web/components/money-input';
 import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
 import { formatDate } from '@/web/lib/date-text';
-import { focusAfter } from './labels';
+import { menuId } from './labels';
 import { LinkPaymentDialog } from './link-payment';
 import { useChangeOccurrence, useDeleteSeries, useEndSeries, usePay } from './queries';
 import { SeriesForm } from './series-form';
@@ -66,7 +66,10 @@ export function useRecurringDialogs({ restingPlace, onDeleted }: Options) {
     const dialog = {
       open: isOpen,
       onOpenChange: (open: boolean) => setState({ asked, count, isOpen: open }),
-      ...(id && { finalFocus: () => focusAfter(id) ?? restingPlace() }),
+      // Null is where it was before: in the table, or on the button of the menu that led here.
+      ...(id && {
+        finalFocus: () => (document.getElementById(menuId(id)) ? null : restingPlace()),
+      }),
     };
     switch (asked.name) {
       case 'add':

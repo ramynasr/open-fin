@@ -71,7 +71,7 @@ export function SeriesTable({ onAsk, onOpen, ...rest }: SeriesTableProps) {
         header: 'Actions',
         width: 72,
         align: 'end',
-        cell: (series) => <SeriesMenu series={series} onAsk={onAsk} />,
+        cell: (series) => <SeriesMenu series={series} onAsk={onAsk} isInTable />,
       },
     ],
     [onAsk],
@@ -100,7 +100,7 @@ export function SeriesTable({ onAsk, onOpen, ...rest }: SeriesTableProps) {
             </div>
           </div>
           <div className="shrink-0">{amountCell(series)}</div>
-          <SeriesMenu series={series} onAsk={onAsk} />
+          <SeriesMenu series={series} onAsk={onAsk} isInTable />
         </div>
       )}
       {...rest}
