@@ -38,6 +38,8 @@ export default defineConfig({
   },
   test: {
     root: '.',
+    // Vitest would otherwise start one worker per core. CI keeps that default.
+    maxWorkers: process.env.CI ? undefined : Number(process.env.OPENFIN_TEST_WORKERS) || 4,
     // Behind UTC, so that a date that shifts by a time zone fails here and in CI alike.
     env: { TZ: 'America/Toronto' },
     projects: [

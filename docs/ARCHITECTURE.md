@@ -432,6 +432,10 @@ pnpm build        # vite build
 pnpm e2e          # playwright, against the built app and seeded scratch databases
 ```
 
+- Outside CI the test runners are capped (4 Vitest workers, 3 Playwright workers), because
+  several checkouts often run their gates on one machine at once. Raise the caps with
+  `OPENFIN_TEST_WORKERS` and `OPENFIN_E2E_WORKERS` when the machine is otherwise idle. Each
+  Playwright worker has its own server, database and browser, about 0.7 GB together.
 - Pure domain logic (money, recurrence, matching, plan math, report aggregation) gets unit tests
   with worked examples.
 - API routes are tested in-process with `app.request()` against an in-memory database that runs

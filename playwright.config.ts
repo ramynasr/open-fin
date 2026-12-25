@@ -5,9 +5,14 @@ import { defineConfig, devices } from '@playwright/test';
 const timezoneId = 'America/Toronto';
 process.env.TZ = timezoneId;
 
-// Servers and databases are started per worker by the fixtures in e2e/test.ts.
+// Each worker starts its own server, database and browser (see e2e/test.ts), about 0.7 GB apiece.
+// Playwright would otherwise start one per two cores, which several checkouts running at once
+// cannot afford. CI keeps Playwright's default.
+const workers = process.env.CI ? undefined : Number(process.env.OPENFIN_E2E_WORKERS) || 3;
+
 export default defineConfig({
   testDir: './e2e',
+  workers,
   globalSetup: './e2e/global-setup.ts',
   outputDir: './test-results',
   forbidOnly: !!process.env.CI,
