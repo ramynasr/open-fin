@@ -37,7 +37,7 @@ test('a rule from a transaction shows its matches and changes them', async ({ pa
   await expect(form.getByLabel('Text', { exact: true })).toHaveValue('STRIPED CURB PARKING');
   await expect(form.getByRole('combobox', { name: 'Category: Parking' })).toBeVisible();
   // It is filed like that already, so there is nothing to change yet.
-  await expect(form.getByText(/would stay as/)).toBeVisible();
+  await expect(form.getByText(/needs? no change/)).toBeVisible();
 
   await choose(page, form, 'Category', 'getting around');
   await expect(samples(page).first()).toContainText('Category: Parking → Getting around');
@@ -149,12 +149,19 @@ test('a new category offers a rule for the payee', async ({ page, freshApp }) =>
   }
   await expect(page.getByText('Always categorise “Flannel Loaf Bakery” as Dining?')).toBeVisible();
   await page.getByRole('button', { name: 'Always', exact: true }).press('Enter');
-  await expect(page.getByText('“Flannel Loaf Bakery” is always Dining from now on')).toBeVisible();
+  const promise = 'Bank texts with “FLANNEL LOAF BAKERY” are always Dining from now on';
+  await expect(page.getByText(promise)).toBeVisible();
   await expect(page.getByRole('treegrid', { name: 'Transactions' })).toBeFocused();
 
-  await page.goto(`${freshApp.url}/settings/rules`);
+  await page.getByRole('button', { name: 'Open rule' }).click();
+  const form = page.getByRole('dialog', { name: 'Edit rule' });
+  await expect(form.getByLabel('Text', { exact: true })).toHaveValue('FLANNEL LOAF BAKERY');
+  await form.getByRole('button', { name: 'Cancel' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page).toHaveURL(`${freshApp.url}/settings/rules`);
+  await expect(page.getByRole('grid', { name: 'Rules' })).toBeFocused();
   const added = rows(page).first();
-  await expect(added).toContainText('Payee is exactly “Flannel Loaf Bakery”');
+  await expect(added).toContainText('Bank text contains “FLANNEL … LOAF … BAKERY”');
   await added.getByRole('button', { name: /^Actions for / }).click();
   await page.getByRole('menuitem', { name: 'Run on transactions so far…' }).click();
   const run = page.getByRole('dialog', { name: 'Run “Category: Dining”' });

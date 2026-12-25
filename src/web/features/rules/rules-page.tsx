@@ -26,7 +26,7 @@ type Dialog = { kind: 'form' | 'run'; rule?: RuleItem } | { kind: 'delete'; rule
 const noRules: RuleItem[] = [];
 
 export function RulesPage() {
-  const { data, error, isPending, refetch } = useQuery(rulesQuery);
+  const { data, error, isPending, isFetching, refetch } = useQuery(rulesQuery);
   const { rules, place, save, hold } = useRuleOrder(data ?? noRules);
   const lookup = useLookup();
   const { mutate: turn } = useSwitchRule();
@@ -37,10 +37,11 @@ export function RulesPage() {
   // A link to a rule opens it once, and leaves the address of the page itself.
   const { rule: linkedId } = useSearch({ from: '/settings/rules' });
   const navigate = useNavigate();
-  const isReady = !!data && lookup.categories.size > 0;
+  const linked = data?.find(({ id }) => id === linkedId);
+  // A rule that was just made is not in the list that is kept from before.
+  const isReady = (linked || !isFetching) && !isPending && lookup.categories.size > 0;
   const openLinked = useEffectEvent(() => {
-    const rule = data?.find(({ id }) => id === linkedId);
-    if (rule) open({ kind: 'form', rule });
+    if (linked) open({ kind: 'form', rule: linked });
     void navigate({ to: '/settings/rules', replace: true });
   });
   useEffect(() => {

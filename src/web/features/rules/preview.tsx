@@ -144,8 +144,8 @@ function Counts({ preview, isOneRule }: { preview: RulePreview; isOneRule: boole
     [kept, kept === 1 ? 'stays as you set it' : 'stay as you set them'],
     [
       unchanged,
-      // Also those with another note, or a transfer that keeps its category.
-      `would stay as ${unchanged === 1 ? 'it is' : 'they are'}${isOneRule ? ', also where a rule above decides' : ''}`,
+      // Those that are like that already or have another note, and transfers that keep their category.
+      `${unchanged === 1 ? 'needs' : 'need'} no change${isOneRule ? ', or a rule above decides' : ''}`,
     ],
   ] as const;
   return (
