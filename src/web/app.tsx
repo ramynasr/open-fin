@@ -12,7 +12,8 @@ export function App({ router }: { router: AppRouter }) {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider delay={300}>
         <RouterProvider router={router} />
-        <Toaster />
+        {/* At the top, because the bottom has the buttons: those of a selection, a form or a sheet. */}
+        <Toaster position="top-center" />
       </TooltipProvider>
     </QueryClientProvider>
   );

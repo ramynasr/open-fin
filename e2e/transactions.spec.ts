@@ -215,7 +215,8 @@ const clickIn = (page: Page, button: string) =>
   page.getByRole('dialog').getByRole('button', { name: button, exact: true }).click();
 
 test('three rows get another category and a tag in bulk', async ({ page, app }) => {
-  const account = addRows(app.databasePath, `Pebble Stop ${test.info().project.name}`, 5);
+  // More rows than fit, so that the selection bar is at the bottom of the screen.
+  const account = addRows(app.databasePath, `Pebble Stop ${test.info().project.name}`, 40);
   await page.goto(`/transactions?account=${account}`);
   for (const index of [0, 1, 3]) await selectRow(page, index);
   await expect(page.getByText('3 rows selected')).toBeVisible();
@@ -224,6 +225,18 @@ test('three rows get another category and a tag in bulk', async ({ page, app }) 
   await choose(page, 'Category', 'groceries');
   await clickIn(page, 'Change category');
   await expect(page.getByText('3 transactions changed')).toBeVisible();
+  // The message leaves the bar free for the next action, also when it has stopped moving.
+  const message = page.locator('[data-sonner-toast]');
+  await message.evaluate((toast) => Promise.all(toast.getAnimations().map((a) => a.finished)));
+  // A click would scroll the page until the button is free, so this looks at what is on top.
+  for (const name of ['Category', 'Tags', 'Mark reviewed', 'More']) {
+    const button = page.getByRole('button', { name, exact: true });
+    const isFree = await button.evaluate((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    });
+    expect(isFree, name).toBe(true);
+  }
   await expect(rows(page).filter({ hasText: 'Groceries' })).toHaveCount(3);
 
   await page.getByRole('button', { name: 'Tags', exact: true }).click();
@@ -235,7 +248,7 @@ test('three rows get another category and a tag in bulk', async ({ page, app }) 
   const own = `t.account_id = '${account}'`;
   expect(counts(app.databasePath, "coalesce(c.name, 'none')", own)).toEqual({
     Groceries: 3,
-    none: 2,
+    none: 37,
   });
   const tags = `(select group_concat(g.name) from transaction_tags tt
     join tags g on g.id = tt.tag_id where tt.transaction_id = t.id)`;
