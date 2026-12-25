@@ -146,6 +146,31 @@ export interface TransactionLinks {
   open: Occurrence[];
 }
 
+/** `GET /api/recurring/detected`: something that seems to repeat, and that no series is about. */
+export interface DetectedSeries {
+  /** Payee, account, direction and amount, for dismissing it. */
+  key: string;
+  payeeName: string;
+  kind: SeriesKind;
+  amount: number;
+  currency: Currency;
+  accountId: string;
+  categoryId: string | null;
+  schedule: Schedule;
+  startDate: string;
+  matchMode: MatchMode;
+  /** How many payments it was found in, and the latest of them. */
+  count: number;
+  lastDate: string;
+  /** The first date from today on. */
+  nextDate: string;
+}
+
+/** `POST /api/recurring/detected/dismiss` and `…/restore` */
+export const detectedKey = z.strictObject({
+  key: z.string().regex(/^[\da-f-]{36}:[\da-f-]{36}:(in|out):(any|-?\d+)$/, 'Not a pattern'),
+});
+
 export const occurrenceStatuses = ['open', 'paid', 'dismissed'] as const;
 export type OccurrenceStatus = (typeof occurrenceStatuses)[number];
 

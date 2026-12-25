@@ -4,6 +4,7 @@ import type { Db } from '../../../db/client.ts';
 import { today } from '../../../shared/dates.ts';
 import { idSchema } from '../../../shared/ids.ts';
 import {
+  detectedKey,
   occurrenceLink,
   occurrencePayment,
   occurrenceQuery,
@@ -16,6 +17,7 @@ import {
 import { emit, emitChanged, registerListener } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
 import { findOccurrences, findPayments } from './candidates.ts';
+import { detectSeries, dismissDetected, restoreDetected } from './detect.ts';
 import {
   dismissOccurrence,
   linkTransaction,
@@ -62,6 +64,15 @@ export const recurringRoutes = new Hono()
     const { id, changedIds } = createSeries(db, c.req.valid('json'), today());
     await announce(db, changedIds);
     return c.json(readSeries(db, id, today()), 201);
+  })
+  .get('/detected', (c) => c.json({ detected: detectSeries(c.var.db, today()) }))
+  .post('/detected/dismiss', validate('json', detectedKey), (c) => {
+    dismissDetected(c.var.db, c.req.valid('json').key);
+    return c.body(null, 204);
+  })
+  .post('/detected/restore', validate('json', detectedKey), (c) => {
+    restoreDetected(c.var.db, c.req.valid('json').key);
+    return c.body(null, 204);
   })
   .get('/occurrences', validate('query', occurrenceQuery), (c) =>
     c.json(listOccurrences(c.var.db, c.req.valid('query'), today())),
