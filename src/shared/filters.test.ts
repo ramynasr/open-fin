@@ -13,7 +13,8 @@ import {
 
 const [a, b] = ['01890000-0000-7000-8000-00000000000a', '01890000-0000-7000-8000-00000000000b'];
 
-const everything: Filter = {
+/** `Required`, so that a new field has to be added here, and is then known to survive the URL. */
+const everything: Required<Filter> = {
   text: 'café & co, "50%" off',
   accountIds: [a],
   categoryIds: [a, b],
@@ -89,8 +90,11 @@ describe('a filter in the URL', () => {
   });
 
   it('can be part of a longer query', () => {
-    const query = z.object({ cursor: z.string().optional() }).and(filterQuery);
-    expect(query.parse({ cursor: 'x', tag: 'none' })).toEqual({ cursor: 'x', untagged: true });
+    const query = z.object({ sort: z.array(z.string()) }).and(filterQuery);
+    // A param that is repeated arrives as a list. The filter's own are never repeated.
+    const sort = ['date', 'amount'];
+    expect(query.parse({ sort, tag: 'none' })).toEqual({ sort, untagged: true });
+    expect(query.safeParse({ sort, tag: ['none', a] }).success).toBe(false);
   });
 });
 
@@ -100,6 +104,17 @@ describe('filterSchema', () => {
     // A misspelt filter that was ignored would match every record.
     expect(filterSchema.safeParse({ accountId: [a] }).success).toBe(false);
     expect(filterSchema.safeParse({ minAmount: 2, maxAmount: 1 }).success).toBe(false);
+  });
+});
+
+describe('text in a filter', () => {
+  it.each(['', '   ', '\n'])('is none when it is %j', (text) => {
+    expect(filterSchema.parse({ text })).toEqual({});
+    expect(tidyFilter({ text })).toEqual({});
+  });
+
+  it('is stored as the URL and the chips have it', () => {
+    expect(filterSchema.parse({ text: ' green tea ' })).toEqual({ text: 'green tea' });
   });
 });
 

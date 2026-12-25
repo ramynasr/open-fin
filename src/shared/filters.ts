@@ -15,7 +15,12 @@ const excludable = ['accounts', 'categories', 'tags', 'payees'] as const;
  */
 export const filterSchema = z
   .strictObject({
-    text: z.string().optional(),
+    /** Only spaces is no text, which would otherwise find nothing. */
+    text: z
+      .string()
+      .trim()
+      .transform((text) => text || undefined)
+      .optional(),
     accountIds: ids,
     categoryIds: ids,
     uncategorised: z.boolean().optional(),
@@ -42,19 +47,25 @@ export const none = 'none';
 
 /**
  * How one part is written in the URL. Values are joined with dots, because commas and most other
- * signs would be escaped. `read` gives null for text it cannot read.
+ * signs would be escaped. `fields` are the parts of the filter in it. `read` gives null for text it
+ * cannot read.
  */
-interface Param {
+interface Param<Field extends keyof Filter = keyof Filter> {
+  fields: Field[];
   write: (filter: Filter) => string | undefined;
   read: (text: string) => Filter | null;
 }
 
-function picked(
+function picked<
+  Key extends 'accountIds' | 'categoryIds' | 'tagIds' | 'payeeIds',
+  NoneKey extends 'uncategorised' | 'untagged' = never,
+>(
   name: (typeof excludable)[number],
-  key: 'accountIds' | 'categoryIds' | 'tagIds' | 'payeeIds',
-  noneKey?: 'uncategorised' | 'untagged',
-): Param {
+  key: Key,
+  noneKey?: NoneKey,
+): Param<Key | NoneKey | 'exclude'> {
   return {
+    fields: [key, ...(noneKey ? [noneKey] : []), 'exclude'],
     write(filter) {
       const values = [...new Set(filter[key])].sort();
       if (noneKey && filter[noneKey]) values.push(none);
@@ -77,7 +88,8 @@ function picked(
   };
 }
 
-const oneOf = (key: 'reviewed' | 'flagged'): Param => ({
+const yesOrNo = <Key extends 'reviewed' | 'flagged'>(key: Key): Param<Key> => ({
+  fields: [key],
   write: ({ [key]: value }) => (value === undefined ? undefined : value ? 'yes' : 'no'),
   read: (text) => (text === 'yes' || text === 'no' ? { [key]: text === 'yes' } : null),
 });
@@ -110,17 +122,23 @@ function readDates(text: string): Filter | null {
   return data ? { dates: data } : null;
 }
 
-const params: Record<string, Param> = {
+const params = {
   q: {
+    fields: ['text'],
     write: ({ text }) => text?.trim() || undefined,
-    read: (text) => (text.trim() ? { text: text.trim() } : null),
+    read: (text) => ({ text }),
   },
   account: picked('accounts', 'accountIds'),
   category: picked('categories', 'categoryIds', 'uncategorised'),
   tag: picked('tags', 'tagIds', 'untagged'),
   payee: picked('payees', 'payeeIds'),
-  date: { write: ({ dates }) => dates && writeDates(dates), read: readDates },
+  date: {
+    fields: ['dates'],
+    write: ({ dates }) => dates && writeDates(dates),
+    read: readDates,
+  },
   amount: {
+    fields: ['minAmount', 'maxAmount'],
     write: ({ minAmount, maxAmount }) =>
       minAmount === undefined && maxAmount === undefined
         ? undefined
@@ -132,20 +150,29 @@ const params: Record<string, Param> = {
     },
   },
   status: {
+    fields: ['status'],
     write: ({ status }) => status,
     read: (text) => ({ status: text as Filter['status'] }),
   },
-  reviewed: oneOf('reviewed'),
-  flagged: oneOf('flagged'),
+  reviewed: yesOrNo('reviewed'),
+  flagged: yesOrNo('flagged'),
   kind: {
+    fields: ['kinds'],
     write: ({ kinds }) =>
       categoryKinds.filter((kind) => kinds?.includes(kind)).join('.') || undefined,
     read: (text) => ({ kinds: text.split('.') as Filter['kinds'] }),
   },
-};
+} satisfies Record<string, Param>;
+
+/** `never`, so a type error below, while a field of `Filter` is in no param and would be lost. */
+type ParamNames = [
+  Exclude<keyof Filter, (typeof params)[keyof typeof params]['fields'][number]>,
+] extends [never]
+  ? readonly string[]
+  : never;
 
 /** The search params a filter uses. A page must not use these names for anything else. */
-export const filterParamNames: readonly string[] = Object.keys(params);
+export const filterParamNames: ParamNames = Object.keys(params);
 
 /** The filter as search params, without the empty parts. The same filter gives the same text. */
 export function filterToParams(filter: Filter): Record<string, string> {
@@ -186,13 +213,19 @@ export const filterSearch = (values: Record<string, unknown>): Record<string, st
  * that cannot be read is an error, because leaving it out would find more records than were asked
  * for. Other names in the query are ignored, so it can be combined: `ownQuery.and(filterQuery)`.
  */
-export const filterQuery = z.record(z.string(), z.string()).transform((values, context) => {
-  const { filter, unreadable } = readParams(values);
-  for (const name of unreadable) {
-    context.addIssue({ code: 'custom', path: [name], message: 'Not a filter this can be read as' });
-  }
-  return filter;
-});
+export const filterQuery = z
+  .object(Object.fromEntries(filterParamNames.map((name) => [name, z.string().optional()])))
+  .transform((values, context) => {
+    const { filter, unreadable } = readParams(values);
+    for (const name of unreadable) {
+      context.addIssue({
+        code: 'custom',
+        path: [name],
+        message: 'Not a filter this can be read as',
+      });
+    }
+    return filter;
+  });
 
 /** The filter for `ledgerLines`, with the date rule worked out for the day `on`. */
 export function toLedgerFilter(
