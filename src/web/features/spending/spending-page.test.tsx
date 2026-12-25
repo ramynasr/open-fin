@@ -312,6 +312,26 @@ it.each([
   expect(texts(list)[0]).toBe('May 16, 2026 | Harbour Bakery | Uncategorised | -$30.00');
 });
 
+it('opens the lines of everything else, which has no page and no bar', async () => {
+  const many = Array.from({ length: 9 }, (_, index) =>
+    spent('2026-05-03', 100 * (index + 1), [], {
+      payeeId: testId(500 + index),
+      payeeName: `P${index}`,
+    }),
+  );
+  serve(many);
+  const { search } = open('?by=payee&view=shares');
+  const shares = await screen.findByRole('figure', { name: 'Spending by payee' });
+  const row = within(shares).getByRole('row', { name: /^Everything else/ });
+  // The two smallest of the nine.
+  fireEvent.click(within(row).getByRole('button', { name: '$3.00' }));
+  const panel = await screen.findByRole('dialog', { name: 'Spending: everything else' });
+  expect(await within(panel).findByText('2 lines')).toBeTruthy();
+  expect(within(panel).getByText('$3.00', { selector: 'p *' })).toBeTruthy();
+  expect(search().currency).toBe('CAD');
+  expect([search().bar, search().until]).toEqual([undefined, undefined]);
+});
+
 it('draws bars for a group below zero, and says why', async () => {
   serve([...base, spent('2026-05-04', -9000, [car])]);
   open('?view=shares');

@@ -8,10 +8,9 @@ import { expect, test } from './test';
 const thisMonth = periodOf(today(), 'month');
 const lastMonth = addPeriods(thisMonth, -1);
 const cad = (amount: number) => formatMoney(amount, 'CAD');
-// Not `toFixed`, which makes 26.4 of 26.45: the page rounds halves up.
-const percent = new Intl.NumberFormat('en-CA', { style: 'percent', minimumFractionDigits: 1 });
+/** Rounded once, to a tenth of a percent, halves up. The numbers are whole, so nothing is lost. */
 const share = (part: number, whole: number) =>
-  percent.format(Math.round((part * 10_000) / whole) / 10_000);
+  `${(Math.floor((part * 2000 + whole) / (whole * 2)) / 10).toFixed(1)}%`;
 
 const section = (page: Page) => page.getByRole('region', { name: 'Canadian dollars', exact: true });
 const card = (page: Page, label: RegExp) =>
@@ -162,16 +161,22 @@ test('one sub-category, a payee in it and a tag each have their own figures', as
   await expect(card(page, /^Spent, /)).toContainText(cad(part.amount));
   await expect(page.getByRole('link', { name, exact: true })).toBeVisible();
 
-  const own = last.filter(({ categoryPath }) => categoryPath.includes(part.key));
-  const [payee] = spentBy(own, ({ payeeId }) => [payeeId ?? 'none']);
-  if (!payee) throw new Error('No payee');
-  await row(page, payee.key).click();
-  await expect(page).toHaveURL(new RegExp(`/reports/payee/${payee.key}\\?`));
-  // Only its part in the sub-category, as the filter says.
-  await expect(card(page, /^Spent, /)).toContainText(cad(payee.amount));
+  // A payee with spending in another category as well, so that the filter makes a difference.
+  const pairs = last.flatMap(({ payeeId, categoryId }) => {
+    if (!payeeId || !categoryId) return [];
+    const whole = last.filter((line) => line.payeeId === payeeId);
+    const here = whole.filter(({ categoryPath }) => categoryPath.includes(categoryId));
+    return [{ payeeId, categoryId, whole: spent(whole), here: spent(here) }];
+  });
+  const payee = pairs.find(({ whole, here }) => here > 0 && whole > 0 && whole !== here);
+  if (!payee) throw new Error('No payee has spending in two categories');
+  await page.goto(`/reports/category/${payee.categoryId}?date=last-1-month`);
+  await row(page, payee.payeeId).click();
+  await expect(page).toHaveURL(new RegExp(`/reports/payee/${payee.payeeId}\\?`));
+  // Only its part in the category, as the filter says.
+  await expect(card(page, /^Spent, /)).toContainText(cad(payee.here));
   await page.getByRole('button', { name: 'Clear all' }).press('Enter');
-  const whole = last.filter(({ payeeId }) => (payeeId ?? 'none') === payee.key);
-  await expect(card(page, /^Spent, /)).toContainText(cad(spent(whole)));
+  await expect(card(page, /^Spent, /)).toContainText(cad(payee.whole));
 
   const [tag] = spentBy(
     all.filter(({ tagIds }) => tagIds.length > 0),
