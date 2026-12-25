@@ -7,6 +7,7 @@ import { Money } from '@/web/components/money';
 import { useDialogs } from '@/web/features/records/changes';
 import { formatMonth } from '@/web/lib/date-text';
 import { ItemForm, ItemMonthForm, type PlanDialogProps, type VersionedRow } from './item-forms';
+import { findPlace, itemPlace } from './kept-place';
 import { EstimateForm, IncomeForm } from './month-forms';
 import { usePlanChange } from './queries';
 
@@ -40,7 +41,10 @@ export function usePlanDialogs({ month, currency, nameOf, restingPlace }: Option
   /** A change makes another row of an item, whose menu is then another button. */
   const finalFocus = () => {
     if (shown && 'row' in shown) {
-      return document.getElementById(menuId(shown.row.id)) ?? restingPlace();
+      const { id, categoryId } = shown.row;
+      return (
+        document.getElementById(menuId(id)) ?? findPlace(itemPlace(categoryId)) ?? restingPlace()
+      );
     }
     return opener.current?.isConnected ? null : restingPlace();
   };

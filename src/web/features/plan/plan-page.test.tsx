@@ -215,6 +215,14 @@ it('says what is still open from before, and what the figures cannot know', asyn
     await screen.findByText(/^1 bill from before May 2026/, { selector: 'span' }),
   ).toBeTruthy();
   cleanup();
+  const paid = [303, 304].map((id) =>
+    occurrence(id, { kind: 'income', amount: 9_000, dueDate: '2026-04-10' }),
+  );
+  open(answerFor({ occurrences: [...base.occurrences, ...paid] }));
+  expect(
+    await screen.findByText(/^2 payments to you from before May 2026/, { selector: 'span' }),
+  ).toBeTruthy();
+  cleanup();
   const partly = { records: { since: '2026-04-12', covers: 'partly' } };
   open(answerFor({}, '2026-04', partly));
   expect(await screen.findByText(/^Your records begin on Apr 12, 2026/)).toBeTruthy();
@@ -337,6 +345,41 @@ it('puts back an item that was left out of the month', async () => {
   expect(await textOf('Planned spending')).toMatch(/Groceries is left out of this month/);
   press('Put Groceries back');
   await waitFor(() => expect(changes).toMatchObject([{ body: { skipped: false } }]));
+});
+
+it('keeps the focus on what was changed, wherever that is afterwards', async () => {
+  const focused = () => document.activeElement?.getAttribute('aria-label');
+  const month = { month: '2026-05', target: null, rolloverIn: null, released: false };
+  const skipped = [item(200, { months: [{ ...month, skipped: true }] })];
+  const counted = base.lines.map((each) =>
+    each.id === testId(103) ? { ...each, planSection: 'income' as const } : each,
+  );
+  let source: Partial<PlanSource> = {};
+  let next: Partial<PlanSource> = {};
+  open(() => answerFor(source), {
+    respond: () => {
+      source = next;
+      return null;
+    },
+  });
+  await region('Income');
+
+  next = { items: skipped };
+  screen.getByRole('button', { name: 'Actions for Groceries' }).focus();
+  await act('Groceries', 'Leave out this month');
+  await waitFor(() => expect(focused()).toBe('Put Groceries back'));
+  // A change from this month on makes another row of an item.
+  next = { items: [item(201)] };
+  press('Put Groceries back');
+  await waitFor(() => expect(focused()).toBe('Actions for Groceries'));
+
+  next = { ...next, lines: counted };
+  screen.getByRole('button', { name: 'Count Garage sale as income' }).focus();
+  press('Count Garage sale as income');
+  await waitFor(() => expect(focused()).toBe('Stop counting Garage sale as income'));
+  next = { ...next, lines: base.lines };
+  press('Stop counting Garage sale as income');
+  await waitFor(() => expect(document.activeElement?.textContent).toBe('Not counted (1)'));
 });
 
 it('says before an item goes what counts nowhere after that', async () => {

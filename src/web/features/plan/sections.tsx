@@ -14,6 +14,7 @@ import { formatDate, formatMonth } from '@/web/lib/date-text';
 import { plural } from '@/web/lib/plural';
 import { type Ask, menuId } from './dialogs';
 import type { VersionedRow } from './item-forms';
+import { itemPlace } from './kept-place';
 import type { Change } from './queries';
 import { type SectionName, sectionNames } from './summary';
 
@@ -138,6 +139,7 @@ function MoneyRows({
         return (
           <li
             key={`${key} ${leftOut}`}
+            data-place={`${section} ${key}`}
             className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5"
           >
             <div className="min-w-0 flex-1 basis-32">
@@ -364,6 +366,7 @@ export function PlannedSection(props: SectionProps) {
             return (
               <li
                 key={id}
+                data-place={itemPlace(categoryId)}
                 className="flex flex-wrap items-center gap-x-3 py-2 text-muted-foreground"
               >
                 <span className="min-w-0 flex-1">{title} is left out of this month</span>
@@ -414,7 +417,7 @@ function PlannedItem({
   });
   const format = (amount: number) => (isHidden ? '••••' : formatMoney(amount, currency));
   return (
-    <li className="flex items-start gap-2 py-3">
+    <li data-place={itemPlace(row.categoryId)} className="flex items-start gap-2 py-3">
       <div className="min-w-0 flex-1 space-y-1.5">
         <ProgressBar
           label={title}

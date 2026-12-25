@@ -17,6 +17,7 @@ import { plural } from '@/web/lib/plural';
 import { useReference } from '@/web/lib/reference';
 import { useOnePress } from '@/web/lib/use-one-press';
 import { usePlanDialogs } from './dialogs';
+import { useKeptPlace } from './kept-place';
 import { LinesPanel, type Opened } from './lines-panel';
 import { noDrill, type PlanSearch, usePlanSearch } from './plan-search';
 import { planQuery, usePlanChange } from './queries';
@@ -94,6 +95,7 @@ function Plan({
   });
   const { mutate, isPending } = usePlanChange();
   const { press } = useOnePress();
+  const keptPlace = useKeptPlace(data, isPending);
 
   /** What opened the panel, which a change made in it can take from the page. */
   const opener = useRef<Element | null>(null);
@@ -129,6 +131,7 @@ function Plan({
         // What is still shown belongs to the month from before.
         inert={isPlaceholderData}
         aria-busy={isPlaceholderData}
+        {...keptPlace}
         className={cn('space-y-5', isPlaceholderData && 'opacity-60')}
       >
         {currencies.length > 1 && (
@@ -204,19 +207,19 @@ function openedIn(
 function Notices({ data, plan }: { data: PlanAnswer; plan: MonthPlan }) {
   const { month, state, records, missingAfter } = data;
   const { earlier, currency } = plan;
-  const late = (what: { count: number; amount: number } | undefined, words: string) =>
+  const late = (what: { count: number; amount: number } | undefined, one: string, many: string) =>
     what !== undefined &&
     what.count > 0 && (
       <>
-        {plural(what.count, words)} from before {formatMonth(month)}, together{' '}
+        {plural(what.count, one, many)} from before {formatMonth(month)}, together{' '}
         <Money amount={what.amount} currency={currency} />, {what.count === 1 ? 'is' : 'are'} still
         open. {what.count === 1 ? 'It counts' : 'They count'} in the month{' '}
         {what.count === 1 ? 'it was' : 'they were'} due, and not here.
       </>
     );
   const notices: [string, ReactNode][] = [
-    ['bills', late(earlier?.bills, 'bill')],
-    ['income', late(earlier?.income, 'payment to you')],
+    ['bills', late(earlier?.bills, 'bill', 'bills')],
+    ['income', late(earlier?.income, 'payment to you', 'payments to you')],
     [
       'records',
       state === 'past' &&
