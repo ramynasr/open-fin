@@ -26,6 +26,7 @@ const saved = (id: number, name: string, rest: Partial<SavedReport> = {}): Saved
 const empty = {
   ...{ type: 'spending', by: 'category', level: 1, bucket: 'month', refunds: 'net' },
   ...{ range: { from: '2026-01-01', to: '2026-01-31' }, periods: ['2026-01'], currencies: [] },
+  leads: { income: null, spending: null, amount: null },
 } satisfies Report;
 
 /** The app on a list of saved reports that changes as the server's would. */

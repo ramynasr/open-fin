@@ -23,7 +23,13 @@ import { validate } from '../../lib/validate.ts';
 import { changeInBulk, checkRemoval, removeInBulk } from './bulk.ts';
 import { exportTarget, exportTransactions } from './export.ts';
 import { readSides } from './links.ts';
-import { ledgerFilterOf, listTransactions, readTransaction, totalTransactions } from './read.ts';
+import {
+  ledgerFilterOf,
+  listTransactions,
+  readTransaction,
+  recentTransactions,
+  totalTransactions,
+} from './read.ts';
 import {
   createSavedFilter,
   deleteSavedFilter,
@@ -54,6 +60,7 @@ export const transactionsRoutes = new Hono()
   .get('/totals', validate('query', transactionTotalsQuery.and(filterQuery)), (c) =>
     c.json(totalTransactions(c.var.db, c.req.valid('query'))),
   )
+  .get('/recent', (c) => c.json(recentTransactions(c.var.db)))
   .get('/export', validate('query', transactionTotalsQuery.and(filterQuery)), (c) => {
     const filter = ledgerFilterOf(c.req.valid('query'));
     return c.body(exportTransactions(c.var.db, filter), 200, fileHeaders());

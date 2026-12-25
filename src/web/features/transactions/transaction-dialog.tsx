@@ -215,8 +215,11 @@ export function TransactionDialog({
   const [unlinked, setUnlinked] = useState<string[]>([]);
   const [isDeleting, setDeleting] = useState(false);
 
-  const account = reference?.accounts.find(({ id }) => id === watch('accountId'));
-  const currency = account?.currency ?? defaultCurrency;
+  const chosenId = watch('accountId');
+  const account = reference?.accounts.find(({ id }) => id === chosenId);
+  // That of a transaction is known before the accounts are. A new one has none until one is chosen.
+  const storedCurrency = row?.accountId === chosenId ? row?.currency : undefined;
+  const currency = account?.currency ?? storedCurrency ?? defaultCurrency;
   const isSplit = watch('parts').length > 0;
   // The button that was pressed to split it, or not to, is gone by then.
   const wasSplit = useRef(isSplit);
