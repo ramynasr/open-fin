@@ -897,6 +897,7 @@ function describeSelection(value: RowSelection, loadedIds: readonly string[], to
   if (value.kind === 'matching') {
     const except = value.except.size;
     if (except > 0) return `All matching rows selected, except ${except.toLocaleString()}`;
+    if (total === 1) return 'The matching row is selected';
     return `All ${total === undefined ? '' : `${total.toLocaleString()} `}matching rows selected`;
   }
   const shown = loadedIds.filter((id) => value.ids.has(id)).length;

@@ -148,6 +148,12 @@ describe('selection', () => {
     expect(selection()).toEqual(noRows);
   });
 
+  it('says it in the singular when the query finds one row', () => {
+    showSelectable({ rows: rows.slice(0, 1) }, 1);
+    fireEvent.click(box('Select all loaded rows'));
+    expect(screen.getByText('The matching row is selected')).toBeTruthy();
+  });
+
   it('selects only rows from the header box while nobody knows how many there are', () => {
     const selection = showSelectable();
     fireEvent.click(box('Select all loaded rows'));
