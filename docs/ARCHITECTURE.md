@@ -369,7 +369,7 @@ invented data in all its states.
 - The pickers load their own records. They leave out closed and hidden ones unless `includeHidden` is
   set, but always show one that is already chosen. `CategoryPicker` adds transfer categories with
   `includeTransfers`; with `withDescendants` a chosen category covers everything under it. `allowNone`
-  offers "Uncategorised" or "Untagged", whose value is `none` from `src/shared/filters.ts`.
+  offers "Uncategorised", "Untagged" or "No payee", whose value is `none` from `src/shared/filters.ts`.
   `offers` leaves out more, for example the record that is being replaced.
   They take all that a `Controller` gives, like the fields below. To let one take the place of a
   text that was pressed, for example in a table cell, give it `defaultOpen` and `onClose`; a
@@ -456,11 +456,18 @@ validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 're
 - The page leaves out a part it cannot read. The API refuses it with a 400, because without it the
   request would match more records than were asked for. Use `filterQuery` for a query and
   `filterSchema` for a body or a stored filter; never `filterFromParams` on the server.
-- `types` chooses what the panel offers. A chip shows every active part all the same, so nothing
-  filters a page unseen.
+- The register says which parts it left out, from `unreadableParams`: a link with dates the wrong way
+  round must not pass for a list of every date. Its route keeps their names in a param `ignored`.
+- `types` chooses what the panel offers. Without it, that is everything but Direction, Counts in
+  reports as, and In reports, which are in `allFilterTypes`. A chip shows every active part all the
+  same, so nothing filters a page unseen.
 - No `date` means every date, also future ones; `all` ends today.
-- A URL holds about 420 ids, because the server refuses headers over 16 KB. Longer lists of ids, for
-  example the rows of a bulk action, go in the body of a request.
+- A filter names at most 300 records and has 300 characters of text, so that it fits in a URL. Over
+  that, the API answers 400 with the reason, and `tooMuchFor(filter)` gives it to a form beforehand.
+  Longer lists of ids, for example the rows of a bulk action, go in the body of a request. The server
+  takes headers up to 64 KB, or Node would drop such a request without a word.
+- On the page of an account, `inAccount(filter, id)` puts the account in every request, whatever the
+  filter says about accounts. The panel, the chips and the search do not offer any there.
 
 A new field of `Filter` needs a param in `src/shared/filters.ts`, and a type, a chip and a control in
 `filter-chips.ts` and `filter-bar.tsx`. It is a type error until it has them. What only one page
@@ -502,26 +509,27 @@ one `Filter`. `src/shared/search/` has no state and no requests:
 
 - `parseSearch(text, { names, today })` takes any text and gives `{ filter, problems }`. A problem has a
   `start`, an `end` and a message. What it does not understand is always a problem, never left out or
-  searched for as text. Do not run a search that has problems.
+  searched for as text: that goes for `(category:food)` and `amount:50 ..100` too. Do not run a search
+  that has problems.
 - `printSearch(filter, names)` writes a filter, and reading that gives the same filter. A name that is
-  not unique gets the category above it, or `#<id>` when that does not help either.
+  not unique gets the category above it, or `#<id>` when that does not help either. A closed or hidden
+  record is only meant when no visible one can be.
 - `searchNames(reference)` is the index of names. `suggest(text, caret, …)` completes what is typed.
 
 | Term | Meaning |
 |---|---|
 | `tea`, `"note: tea"` | Text, found as one piece. A quotation mark inside quotes is written twice |
-| `category:`, `payee:`, `tag:`, `account:` | Names, with commas for any of them. `none` is without one |
+| `category:`, `payee:`, `tag:`, `account:` | Names, with commas for any of them. `none` is without one, but not for `account:` |
 | `category:"Food > Other"`, `category:=food` | By its place in the tree; only what is directly in it |
 | `-category:fuel` | Everything but these. It can stand beside `category:` |
-| `amount:50`, `>50`, `<=20`, `50..100` | A size without a sign. Several terms narrow each other |
+| `amount:50`, `>50`, `<=20`, `50..100` | A size without a sign. Several terms narrow each other. `12,50` is 12.50 |
 | `date:this-month`, `last-3-months`, `recent-3-months`, `ytd`, `all` | Stored as a rule that moves with today |
 | `date:today`, `2026-03`, `2026-q1`, `2026`, `2026-01-15..`, `>2026-03-01` | Stored as dates. An open end is today |
 | `kind:income`, `spending`, `transfer` | The kind of category |
 | `is:pending`, `not:reviewed` | The states in `states` of `fields.ts`, which has every word there is |
 
 A new field of `Filter` needs a term here too, or `printSearch` would lose it. Add it to `randomFilter` in
-`search.test.ts`, which then fails until the parser and the printer agree. A search takes 300 records and
-300 characters of text at most, so that its URL stays within what the server accepts.
+`search.test.ts`, which then fails until the parser and the printer agree.
 
 ## Reports
 
@@ -562,7 +570,8 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - A `Drill` names one figure. `reportLines` gives exactly its lines and `sumLines` their amount.
   `registerFilter` makes the `filter` that shows them in the register. The register always lists
   splits whole. `isExact` is false when the filter finds other lines still: for two conditions on tags
-  that do not fit in one list, and for a figure without lines because the filter contradicts it.
+  that do not fit in one list, and for a figure without lines because the filter contradicts it. For a
+  period outside the range of the report it gives null, and there is no link to offer.
 - `GET /api/reports` takes the config and the shared filter as its query and gives a `Report`.
   `GET /api/reports/lines` takes a drill-down as well (`currency`, `period`, `part`, `group`), with
   `cursor` and `limit`. Both read the ledger once. Without a `date` they cover every date; the page
