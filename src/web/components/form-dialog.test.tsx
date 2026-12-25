@@ -153,6 +153,43 @@ it('keeps a form opened from another form from submitting both', () => {
   expect(outer).not.toHaveBeenCalled();
 });
 
+function GoneOpener({ kind }: { kind: 'form' | 'question' }) {
+  const [open, setOpen] = useState<boolean>();
+  const props = {
+    open: open ?? false,
+    onOpenChange: setOpen,
+    title: 'Edit tag',
+    finalFocus: () => screen.getByRole('main', { hidden: true }),
+  };
+  return (
+    <main tabIndex={-1}>
+      {open === undefined && (
+        <button type="button" onClick={() => setOpen(true)}>
+          Go
+        </button>
+      )}
+      {kind === 'form' ? (
+        <FormDialog {...props} onSubmit={() => {}}>
+          <input aria-label="Name" />
+        </FormDialog>
+      ) : (
+        <ConfirmDialog {...props} confirmLabel="Yes" onConfirm={() => {}} />
+      )}
+    </main>
+  );
+}
+
+it.each(['form', 'question'] as const)(
+  'gives the focus of a %s to what the caller names',
+  async (kind) => {
+    render(<GoneOpener kind={kind} />);
+    screen.getByRole('button', { name: 'Go' }).focus();
+    press('Go');
+    press('Cancel');
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main')));
+  },
+);
+
 it('locks a typed confirmation until the exact name is entered', () => {
   const onConfirm = vi.fn();
   render(
