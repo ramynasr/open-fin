@@ -62,6 +62,29 @@ describe('the tags page', () => {
     );
   });
 
+  it('leaves the focus in the form of another tag when the list comes late', async () => {
+    let refresh = (_: TagItem[]) => {};
+    let isSaved = false;
+    openPage('/settings/tags', ({ method, path }) => {
+      if (method !== 'GET') {
+        isSaved = true;
+        return null;
+      }
+      if (path.endsWith('/usage')) return unused;
+      return isSaved ? new Promise<TagItem[]>((resolve) => (refresh = resolve)) : list;
+    });
+    await act('Cottage', 'Edit…');
+    fireEvent.change(await name(), { target: { value: 'Cabin' } });
+    press('Save');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await act('Work', 'Edit…');
+    const field = await name();
+    field.focus();
+    refresh(list.map((tag) => (tag.name === 'Cottage' ? { ...tag, name: 'Cabin' } : tag)));
+    await screen.findByText('Cabin');
+    expect(document.activeElement).toBe(field);
+  });
+
   it('offers to merge into the tag that has the name', async () => {
     const taken = { id: cottage, name: 'Cottage' };
     let answer: unknown = refusal(409, 'name_taken', '“Cottage” already exists', taken);
