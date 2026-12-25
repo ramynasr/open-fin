@@ -355,7 +355,7 @@ describe('while an answer is on its way', () => {
     let isPaid = false;
     open('/recurring', {}, () => {
       isPaid = true;
-      return testOccurrence(210, '2026-03-06');
+      return { ...testOccurrence(210, '2026-03-06'), undo: { addedIds: [], linked: null } };
     });
     await ready();
     const { fetch } = globalThis;
@@ -596,6 +596,8 @@ describe('what was found', () => {
     const { changes } = open(path, { detected: [music] });
     const grid = await ready();
     fireEvent.focus(grid);
+    fireEvent.keyDown(grid, { key: 'd' });
+    // The row is there until the list is loaded again, and can be pressed.
     fireEvent.keyDown(grid, { key: 'd' });
     await screen.findByText('Humming Walnut is not proposed again');
     await press('Undo');

@@ -9,6 +9,7 @@ import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import type { Ask } from './dialogs';
 import { kindLabels } from './labels';
+import { heightFor } from './occurrence-table';
 import { useDismissDetected } from './queries';
 import { describeSchedule } from './schedule-text';
 
@@ -36,7 +37,7 @@ const amountCell = ({ amount, currency, matchMode }: DetectedSeries) => (
 /** What seems to repeat, to be added as a series or dismissed. */
 export function DetectedTable({ onAsk, ...rest }: DetectedTableProps) {
   const accounts = useReference().data?.accounts;
-  const { mutate: dismiss } = useDismissDetected();
+  const dismiss = useDismissDetected();
 
   const parts = useMemo(() => {
     const add = (found: DetectedSeries) => onAsk({ name: 'add', found });
@@ -116,7 +117,7 @@ export function DetectedTable({ onAsk, ...rest }: DetectedTableProps) {
       getRowLabel={({ payeeName }) => payeeName}
       getSection={({ kind }) => ({ key: kind, label: kindLabels[kind][1] })}
       density="comfortable"
-      className="max-h-none overscroll-auto"
+      className={heightFor(rest.rows)}
       onRowActivate={parts.add}
       keyHelp="A adds it as a series, and D dismisses it."
       empty={

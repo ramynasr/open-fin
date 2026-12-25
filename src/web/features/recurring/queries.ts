@@ -242,7 +242,8 @@ export function useOccurrenceActions() {
 export function useDismissDetected() {
   const client = useQueryClient();
   const again = () => invalidate(client, 'recurring');
-  return useMutation({
+  const busy = useRef(new Set<string>());
+  const { mutate } = useMutation({
     mutationFn: ({ key }: DetectedSeries) =>
       send(api.recurring.detected.dismiss.$post({ json: { key } })),
     onSuccess(_, { key, payeeName }) {
@@ -255,7 +256,16 @@ export function useDismissDetected() {
       toast.error(error.message);
       void again();
     },
+    onSettled: (_, __, { key }) => void busy.current.delete(key),
   });
+  return useCallback(
+    (found: DetectedSeries) => {
+      if (busy.current.has(found.key)) return;
+      busy.current.add(found.key);
+      mutate(found);
+    },
+    [mutate],
+  );
 }
 
 /** Adds a series, or changes the one with this id. */

@@ -1,12 +1,13 @@
+import { eq } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 import type { Db } from '../../../db/client.ts';
-import type { recurringSeries, transactions } from '../../../db/schema/index.ts';
+import { type recurringSeries, transactions } from '../../../db/schema/index.ts';
 import { addDays } from '../../../shared/dates.ts';
 import type { PaymentUndo } from '../../../shared/recurring.ts';
 import { suggestedWithin } from '../../../shared/transfers.ts';
 import { isTransfer, readCategoryTree } from '../../lib/category-tree.ts';
 import { createTransaction } from '../../lib/transactions.ts';
-import { linkLines, readUndo } from '../transfers/link.ts';
+import { linkWithUndo } from '../transfers/link.ts';
 import { findCandidates } from '../transfers/suggest.ts';
 import { findAccount } from './series.ts';
 
@@ -34,12 +35,12 @@ export function payOtherSide(
   const to = findAccount(db, toAccountId);
   if (to.closedAt || to.currency !== findAccount(db, payment.accountId).currency) return alone;
 
-  const there = findArrived(db, payment, toAccountId);
-  if (there) {
-    const linkedIds = link(db, [payment.id, there.id]);
-    if (!linkedIds) return alone;
-    const changedIds = linkedIds.filter((id) => id !== payment.id);
-    return { ...alone, changedIds, undo: { addedIds: [], linked: there.undo } };
+  const thereId = findArrived(db, payment, toAccountId);
+  if (thereId) {
+    const linked = link(db, [payment.id, thereId]);
+    if (!linked) return alone;
+    const changedIds = linked.changedIds.filter((id) => id !== payment.id);
+    return { ...alone, changedIds, undo: { addedIds: [], linked: linked.undo } };
   }
   const { date, status, payeeId, categoryId } = payment;
   const added = createTransaction(
@@ -66,16 +67,16 @@ function findArrived(db: Db, payment: typeof transactions.$inferSelect, toAccoun
     const isNear =
       side.date >= addDays(date, -suggestedWithin) && side.date <= addDays(date, suggestedWithin);
     if (!isNear || side.isRejected) continue;
-    const undo = readUndo(db, [id, side.id]);
-    const { chosenBy, categoryId } = undo.lines[1];
-    if (chosenBy !== 'manual' || isTransfer(tree, categoryId)) return { id: side.id, undo };
+    const row = db.select().from(transactions).where(eq(transactions.id, side.id)).get();
+    const isChosen = row?.categorySource === 'manual' || row?.manualFields.includes('category');
+    if (row && (!isChosen || isTransfer(tree, row.categoryId))) return row.id;
   }
 }
 
 /** Null when the two cannot be linked. The payment counts all the same. */
-function link(db: Db, lineIds: [string, string]): string[] | null {
+function link(db: Db, lineIds: [string, string]) {
   try {
-    return linkLines(db, lineIds, 'rule');
+    return linkWithUndo(db, lineIds, 'rule');
   } catch (error) {
     if (error instanceof HTTPException && error.status === 422) return null;
     throw error;

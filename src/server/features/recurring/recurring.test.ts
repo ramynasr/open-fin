@@ -694,6 +694,18 @@ describe('one occurrence', () => {
     expect(await links()).toMatchObject({ paid: { id: first?.id, amount: -7 }, open: [] });
     expect((await call('GET', `/transactions/${first?.id}`)).status).toBe(404);
   });
+
+  it('offers a transaction no date of a closed account, but still what was due before', async () => {
+    const card = addAccount(db, { name: 'Card', type: 'credit_card' }).id;
+    const weekly = { every: 'week', interval: 1 } as const;
+    await create({ accountId: card, startDate: '2026-03-04', schedule: weekly });
+    const id = pay('2026-03-18', -7);
+    const nearest = async () =>
+      ((await call('GET', `/transactions/${id}`)).body as TransactionLinks).open[0]?.dueDate;
+    expect(await nearest()).toBe('2026-03-18');
+    await requester(app, '/api/accounts')('PATCH', `/${card}`, { closed: true });
+    expect(await nearest()).toBe('2026-03-04');
+  });
 });
 
 describe('totals', () => {

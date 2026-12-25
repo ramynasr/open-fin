@@ -4,9 +4,10 @@ import type { TransactionRow } from '@/shared/transactions';
 import { FormDialog } from '@/web/components/form-dialog';
 import { Money } from '@/web/components/money';
 import { formatDate } from '@/web/lib/date-text';
+import { FormFields } from '../accounts/form-field';
 import type { DialogState } from './dialogs';
 import { Choices } from './link-payment';
-import { linksQuery, useLink, useOccurrenceActions } from './queries';
+import { linksQuery, useLink, useOccurrenceActions, useSendOnce } from './queries';
 
 /** For the register: `open` shows what a row pays or could pay, in `dialog`, drawn once beside it. */
 export function useLinkSeries() {
@@ -33,7 +34,7 @@ export function useLinkSeries() {
 function LinkTransactionDialog({ row, ...dialog }: DialogState & { row: TransactionRow }) {
   const [chosen, setChosen] = useState<string | null>(null);
   const links = useQuery({ ...linksQuery(row.id), enabled: dialog.open });
-  const link = useLink();
+  const link = useSendOnce(useLink());
   const { unlink } = useOccurrenceActions();
   const paid = links.data?.paid;
   const close = () => dialog.onOpenChange(false);
@@ -65,26 +66,28 @@ function LinkTransactionDialog({ row, ...dialog }: DialogState & { row: Transact
       description={`Choose what ${payee} of ${formatDate(row.date)} pays. Of each series you see the open date that is nearest.`}
       submitLabel="Link"
       submitDisabled={chosen === null}
-      pending={link.isPending}
+      pending={link.isSending}
       errors={link.error ? [link.error.message] : []}
       onSubmit={() =>
-        chosen && link.mutate({ id: chosen, transactionId: row.id }, { onSuccess: close })
+        chosen && link.send({ id: chosen, transactionId: row.id }, { onSuccess: close })
       }
     >
-      <Choices
-        label="Series"
-        source={links}
-        empty="No series in this currency and direction has an open date. Add one on the Recurring page."
-        value={chosen}
-        onChange={setChosen}
-        choices={(links.data?.open ?? []).map((each) => ({
-          value: each.id,
-          label: `${each.name}, due ${formatDate(each.dueDate)}`,
-          title: each.name,
-          detail: `Due ${formatDate(each.dueDate)}`,
-          amount: <Money amount={each.expected} currency={each.currency} tone="direction" />,
-        }))}
-      />
+      <FormFields locked={link.isSending}>
+        <Choices
+          label="Series"
+          source={links}
+          empty="No series in this currency and direction has an open date. Add one on the Recurring page."
+          value={chosen}
+          onChange={setChosen}
+          choices={(links.data?.open ?? []).map((each) => ({
+            value: each.id,
+            label: `${each.name}, due ${formatDate(each.dueDate)}`,
+            title: each.name,
+            detail: `Due ${formatDate(each.dueDate)}`,
+            amount: <Money amount={each.expected} currency={each.currency} tone="direction" />,
+          }))}
+        />
+      </FormFields>
     </FormDialog>
   );
 }

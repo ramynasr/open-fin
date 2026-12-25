@@ -19,11 +19,11 @@ import {
   requester,
   testApp,
 } from '../../lib/testing.ts';
-import { linkLines } from '../transfers/link.ts';
+import { linkWithUndo } from '../transfers/link.ts';
 
 vi.mock('../transfers/link.ts', async (original) => {
   const actual = await original<typeof import('../transfers/link.ts')>();
-  return { ...actual, linkLines: vi.fn(actual.linkLines) };
+  return { ...actual, linkWithUndo: vi.fn(actual.linkWithUndo) };
 });
 
 const today = '2026-03-10';
@@ -60,9 +60,9 @@ async function tryToPay(before = () => {}) {
     schedule: { every: 'month', interval: 1, days: [15] },
   });
   expect(made.status, JSON.stringify(made.body)).toBe(201);
-  before();
   const query = `seriesId=${made.body.id}&from=2026-03-15&to=2026-03-15`;
   const { occurrences } = (await request('GET', `/recurring/occurrences?${query}`)).body;
+  before();
   const values = { date: today, amount: -10_000 };
   return request('POST', `/recurring/occurrences/${occurrences[0].id}/pay`, values);
 }
@@ -146,7 +146,9 @@ const there = () =>
 describe('when the two cannot be linked', () => {
   it('keeps the payment and leaves a side that is there as it was', async () => {
     const id = there();
-    vi.mocked(linkLines).mockImplementationOnce(() => fail(422, 'No', { code: 'already_linked' }));
+    vi.mocked(linkWithUndo).mockImplementationOnce(() =>
+      fail(422, 'No', { code: 'already_linked' }),
+    );
     const paid = await pay();
     expect(paid.undo).toEqual({ addedIds: [], linked: null });
     expect(lines(accountId)).toMatchObject([{ id: paymentId(paid), amount: -10_000 }]);
@@ -155,7 +157,7 @@ describe('when the two cannot be linked', () => {
   });
 
   it('keeps the payment and the side that was added, and undoing takes back both', async () => {
-    vi.mocked(linkLines).mockImplementationOnce(() => fail(422, 'No', { code: 'other_amount' }));
+    vi.mocked(linkWithUndo).mockImplementationOnce(() => fail(422, 'No', { code: 'other_amount' }));
     const { undo } = await pay();
     expect(lines(savings)).toMatchObject([{ id: undo.addedIds[0], amount: 10_000 }]);
     expect(links()).toEqual([]);
@@ -163,7 +165,7 @@ describe('when the two cannot be linked', () => {
 
   it('pays nothing at all when something else goes wrong', async () => {
     vi.spyOn(console, 'error').mockImplementationOnce(() => {});
-    vi.mocked(linkLines).mockImplementationOnce(() => {
+    vi.mocked(linkWithUndo).mockImplementationOnce(() => {
       throw new Error('Broken');
     });
     expect((await tryToPay()).status).toBe(500);

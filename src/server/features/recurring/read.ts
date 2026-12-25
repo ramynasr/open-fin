@@ -27,8 +27,16 @@ import { expectedAmount } from './settle.ts';
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 
-/** In the order they are due. */
+/** In the order they are due, without what is not due any more; see `closed-accounts.ts`. */
 export function readOccurrences(db: Db, where: SQL | undefined, on: string): Occurrence[] {
+  const closedFrom = readClosings(db);
+  return readAll(db, where, on).filter((each) => {
+    const closed = each.status === 'open' && closedFrom(each);
+    return !closed || each.dueDate < closed;
+  });
+}
+
+function readAll(db: Db, where: SQL | undefined, on: string): Occurrence[] {
   const own = getTableColumns(occurrences);
   // Without the schedule, which would be read and checked again for each date.
   const { schedule: _, ...of } = getTableColumns(series);
@@ -77,10 +85,7 @@ export function readOccurrences(db: Db, where: SQL | undefined, on: string): Occ
     });
 }
 
-/**
- * Ask for what is overdue without `from`, because it can be from any time before. Nothing is open from
- * the day an account of its series was closed; see `closed-accounts.ts`.
- */
+/** Ask for what is overdue without `from`, because it can be from any time before. */
 export function listOccurrences(
   db: Db,
   { from, to, settledFrom, status, seriesId }: OccurrenceQuery,
@@ -103,11 +108,7 @@ export function listOccurrences(
     status && eq(occurrences.status, status),
     seriesId ? eq(occurrences.seriesId, seriesId) : undefined,
   );
-  const closedFrom = readClosings(db);
-  const found = readOccurrences(db, where, on).filter((each) => {
-    const closed = each.status === 'open' && closedFrom(each);
-    return !closed || each.dueDate < closed;
-  });
+  const found = readOccurrences(db, where, on);
   // A series has dates until it is deleted, so mostly there is nothing to look up.
   if (seriesId && found.length === 0) {
     const row = db.select({ id: series.id }).from(series).where(eq(series.id, seriesId)).get();
@@ -117,7 +118,7 @@ export function listOccurrences(
 }
 
 export const readOccurrence = (db: Db, id: string, on: string): Occurrence =>
-  readOccurrences(db, eq(occurrences.id, id), on)[0] ?? fail(404, 'No such occurrence');
+  readAll(db, eq(occurrences.id, id), on)[0] ?? fail(404, 'No such occurrence');
 
 const sum = (list: Occurrence[]) => list.reduce((total, { amount }) => total + amount, 0);
 const inRange = (list: Occurrence[], { from, to }: { from: string; to: string }) =>

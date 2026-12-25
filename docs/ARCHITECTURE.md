@@ -815,8 +815,9 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   the scheduled one. A payment for a date after the end can still be unlinked or deleted: that date is
   then dismissed instead of open.
 - **Nothing is due on a closed account**, on either side of a transfer, from the day it was closed. Lists,
-  `next` and totals leave those dates out, and the `problem` is `account_closed`. What was due before that
-  day, paid or dismissed stays. The dates are kept and only left out when they are read
+  `next` and totals leave those dates out, and the `problem` is `account_closed`. What was paid or
+  dismissed stays. What was due before that day stays open, and counts in its month until it is linked or
+  dismissed. The dates are kept and only left out when they are read
   (`closed-accounts.ts`), so opening the account again brings them back with what the owner changed about
   them. The ones whose day passed meanwhile are dropped then, and also when the series moves to another
   account. A bill that fell due once meanwhile is dismissed.
