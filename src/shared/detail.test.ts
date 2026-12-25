@@ -126,16 +126,17 @@ describe('the months of the chart', () => {
 describe('one category', () => {
   it('has its amount and share in the dates, with refunds taken off and its sub-categories in it', () => {
     const detail = build(lines);
-    expect(detail).toMatchObject({ key: 'food', isTypeFixed: true, config: { type: 'spending' } });
+    expect(detail).toMatchObject({ key: 'food', config: { type: 'spending' } });
     expect(detail.range).toEqual({ from: '2026-04-01', to: '2026-04-30' });
     // 50 + 9 - 4 + 5, of that and 50 for the home.
     expect(cad(detail)).toMatchObject({
       total: { amount: 6000, refunds: 400, count: 4 },
       share: 5455,
     });
-    expect(amounts(cad(detail).parts)).toEqual([
-      ['Groceries', 5500],
-      ['Food, no sub-category', 500],
+    // The parts are shares of the category, and not of everything.
+    expect(cad(detail).parts.map(({ name, amount, share }) => [name, amount, share])).toEqual([
+      ['Groceries', 5500, 9167],
+      ['Food, no sub-category', 500, 833],
     ]);
   });
 
@@ -207,7 +208,7 @@ describe('one category', () => {
 
   it('counts income as money that came in, whatever type was asked for', () => {
     const detail = build(lines, { key: 'pay', type: 'spending' });
-    expect(detail).toMatchObject({ isTypeFixed: true, config: { type: 'income' } });
+    expect(detail).toMatchObject({ config: { type: 'income' } });
     expect(cad(detail)).toMatchObject({ total: { amount: 89900, count: 2 }, share: 10_000 });
     expect(amounts(cad(detail).inside)).toEqual([['Employer', 89900]]);
     expect(cad(detail).largest.map(({ amount }) => amount)).toEqual([90000]);
@@ -224,7 +225,6 @@ describe('one category', () => {
 describe('a payee, a tag, or none', () => {
   it('has the categories of a payee', () => {
     const detail = build(lines, { by: 'payee', key: 'Corner' });
-    expect(detail.isTypeFixed).toBe(false);
     expect(cad(detail)).toMatchObject({ total: { amount: 6400 }, share: 5818, parts: [] });
     expect(amounts(cad(detail).inside)).toEqual([
       ['Home', 5000],
@@ -245,12 +245,10 @@ describe('a payee, a tag, or none', () => {
       ['income', 800],
     ] as const) {
       const detail = build(loose, { key: 'none', type });
-      expect([detail.isTypeFixed, cad(detail).total.amount]).toEqual([false, amount]);
+      expect([detail.config.type, cad(detail).total.amount]).toEqual([type, amount]);
     }
-    expect(build([], { key: 'moves' })).toMatchObject({
-      isTypeFixed: false,
-      config: { type: 'spending' },
-    });
+    const moves = (type?: 'income') => build([], { key: 'moves', type }).config.type;
+    expect([moves(), moves('income')]).toEqual(['spending', 'income']);
     expect(cad(build(loose, { by: 'payee', key: 'none' })).total.amount).toBe(300);
   });
 

@@ -14,7 +14,6 @@ import {
   type Report,
   type ReportConfig,
   type ReportGroup,
-  type ReportRange,
   type ReportRecords,
   reportLines,
   sumLines,
@@ -59,7 +58,7 @@ export interface DetailSection {
   months: (Figure | null)[];
   /** Per month, over the months of `span`, with the number of lines behind it. */
   average: { amount: number; count: number } | null;
-  /** The sub-categories within the dates, largest first. */
+  /** The sub-categories within the dates, largest first, as shares of this category. */
   parts: ReportGroup[];
   /** The payees in a category, or the categories of a payee or tag, within the dates. */
   inside: ReportGroup[];
@@ -72,8 +71,6 @@ export interface Detail {
   key: string;
   /** Asks the reports for the same figures, for example for their lines. */
   config: ReportConfig;
-  /** Whether it can only be spending, or only income, because its category is of that kind. */
-  isTypeFixed: boolean;
   /** What `inside` is grouped by. */
   insideBy: 'payee' | 'category';
   /** The dates of everything but the months. */
@@ -119,8 +116,8 @@ export function historyRange({ from, to }: Dates, on: string): Dates {
   };
 }
 
-/** What a category of this kind can only be, if it can only be one. */
-const typeOf = (kind: CategoryKind | undefined): DetailType | undefined =>
+/** What a category of this kind can only be, whatever was asked for. Transfers can be either. */
+export const fixedType = (kind: CategoryKind | undefined): DetailType | undefined =>
   kind === 'income' ? 'income' : kind === 'expense' ? 'spending' : undefined;
 
 /** The group with a key, wherever it is in the tree. */
@@ -161,9 +158,8 @@ export function buildDetail(
   const key = hasParts ? asked : categoryId;
   const category =
     by === 'category' ? records.categories.find(({ id }) => id === categoryId) : undefined;
-  const fixedType = typeOf(category?.kind);
   const config: ReportConfig = {
-    type: fixedType ?? askedType ?? 'spending',
+    type: fixedType(category?.kind) ?? askedType ?? 'spending',
     ...{ by, level: 1, bucket: 'month', refunds: 'net', excluded },
   };
 
@@ -173,11 +169,12 @@ export function buildDetail(
   const covered = since && (!shown.from || since > shown.from) ? since : shown.from;
   const span = since ? fullPeriods({ ...history, range: { ...shown, from: covered } }, on) : null;
   const insideBy = by === 'category' ? 'payee' : 'category';
-  const insideOf = (own: readonly LedgerLine[], dates: ReportRange) =>
-    buildReport(own, { ...config, by: insideBy }, records, dates).currencies[0]?.groups ?? [];
+  /** The groups of a report about only these lines, so that they are shares of nothing else. */
+  const groupsOf = (own: readonly LedgerLine[], groupedBy: DetailGrouping) =>
+    buildReport(own, { ...config, by: groupedBy }, records, range).currencies[0]?.groups ?? [];
 
   return {
-    ...{ key, config, isTypeFixed: fixedType !== undefined, insideBy, range, span, since },
+    ...{ key, config, insideBy, range, span, since },
     months: history.periods,
     currencies: history.currencies.flatMap(({ currency, groups }) => {
       const past = groupWith(groups, key);
@@ -192,8 +189,8 @@ export function buildDetail(
         share: group?.share ?? null,
         months: past.periods,
         average: span && averageOfRow(past.periods, history.periods, span),
-        parts: group?.children ?? [],
-        inside: insideOf(own, range),
+        parts: by === 'category' ? (groupWith(groupsOf(own, by), key)?.children ?? []) : [],
+        inside: groupsOf(own, insideBy),
         largest: largestOf(own, config),
       };
     }),

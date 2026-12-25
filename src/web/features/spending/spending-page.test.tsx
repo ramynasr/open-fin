@@ -1,6 +1,8 @@
 import { createMemoryHistory } from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { resolveRange } from '@/shared/dates';
+import { buildDetail, detailQuery } from '@/shared/detail';
 import { filterQuery } from '@/shared/filters';
 import type { LedgerLine } from '@/shared/ledger';
 import {
@@ -75,9 +77,14 @@ function serve(lines: LedgerLine[], since: string | null = '2025-01-01') {
       const query = spendingQuery.parse(params);
       return Response.json(buildSpending(lines, query, testReference, { on, since }));
     }
+    const { dates } = filterQuery.parse(params);
+    if (url.pathname === '/api/reports/detail') {
+      const range = resolveRange(dates ?? { kind: 'all' }, on);
+      const query = detailQuery.parse(params);
+      return Response.json(buildDetail(lines, query, testReference, { range, on, since }));
+    }
     const config = reportQuery.parse(params);
     const drill = drillQuery.parse(params);
-    const { dates } = filterQuery.parse(params);
     if (dates?.kind !== 'fixed') throw new Error('Expected fixed dates');
     const items = reportLines(lines, config, testReference, drill, dates).reverse();
     const page: ReportLinesPage = {
@@ -102,6 +109,7 @@ function open(search = '', isHidden = false) {
   );
   return {
     search: () => router.state.location.search as Record<string, string | undefined>,
+    path: () => router.state.location.pathname,
     back: () => router.history.back(),
   };
 }
@@ -271,12 +279,12 @@ it.each([
   ['tag', 'Tag', 'Cottage', '$80.00'],
 ])('shows each view by %s, with figures that open their lines', async (by, name, group, amount) => {
   serve(base);
-  const { search } = open(`?by=${by}`);
+  const { search, path, back } = open(`?by=${by}`);
   const over = await screen.findByRole('figure', { name: `Spending by ${by} over time` });
   expect(within(over).getAllByRole('row')).toHaveLength(13);
   const last = within(over).getAllByRole('row').at(-1) as HTMLElement;
   fireEvent.click(within(last).getAllByRole('button', { name: amount })[0] as HTMLElement);
-  let panel = await screen.findByRole('dialog', { name: `Spending: ${group}` });
+  const panel = await screen.findByRole('dialog', { name: `Spending: ${group}` });
   expect(await within(panel).findByText(amount, { selector: 'p *' })).toBeTruthy();
   expect(search()).toMatchObject({ currency: 'CAD', bar: '2026-05' });
   fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
@@ -292,11 +300,11 @@ it.each([
   expect(screen.queryByText(/^Drawn as bars/) !== null).toBe(by === 'tag');
   const row = within(shares).getByRole('row', { name: new RegExp(`^${group}`) });
   fireEvent.click(within(row).getByRole('button', { name: amount }));
-  panel = await screen.findByRole('dialog', { name: `Spending: ${group}` });
-  expect(await within(panel).findByText(amount, { selector: 'p *' })).toBeTruthy();
-  expect(search().view).toBe('shares');
-  fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await screen.findByRole('heading', { level: 1, name: group });
+  expect(path()).toContain(`/reports/${by}/`);
+  expect(search().date).toBe('recent-1-month');
+  back();
+  await screen.findByRole('figure', { name: `Spending by ${by}` });
 
   choose('List');
   const list = await table('Spending in May 2026, CAD');
@@ -314,21 +322,21 @@ it('draws bars for a group below zero, and says why', async () => {
   ).toBeTruthy();
 });
 
-it('opens the lines behind a row of the table, and none behind an empty one', async () => {
+it('opens the page of a group from the table, with something in the period or not', async () => {
   serve(base);
-  const { search } = open('?view=shares');
+  const { path, back } = open('?view=shares');
+  fireEvent.click(within(await table('Spending by category, CAD')).getByText('Car'));
+  await screen.findByRole('heading', { level: 1, name: 'Car' });
+  expect(await screen.findByText('There is no spending here in these dates.')).toBeTruthy();
+  back();
   const grid = await table('Spending by category, CAD');
-  fireEvent.click(within(grid).getByText('Car'));
-  expect(search().group).toBeUndefined();
   fireEvent.click(within(grid).getByRole('button', { name: 'Show parts of Food' }));
   fireEvent.click(within(grid).getByText('Groceries'));
-  const panel = await screen.findByRole('dialog', { name: 'Spending: Groceries' });
-  expect(await within(panel).findByText('1 line')).toBeTruthy();
-  expect(search()).toMatchObject({ currency: 'CAD', group: groceries });
-  expect(search().bar).toBeUndefined();
+  await screen.findByRole('heading', { level: 1, name: 'Groceries' });
+  expect(path()).toBe(`/reports/category/${groceries}`);
 });
 
-it('opens lines directly in a category that has parts only in the other period', async () => {
+it('opens what is directly in a category that has parts only in the other period', async () => {
   // A year ago is before the twelve months of the chart.
   serve([spent('2025-05-03', 700, [food, groceries]), spent('2026-05-02', 1000, [food])]);
   open('?compare=last-year');
@@ -339,8 +347,8 @@ it('opens lines directly in a category that has parts only in the other period',
     'Groceries | $0.00 | 0.0% | $7.00 | Down $7.00 (100.0%)',
   ]);
   fireEvent.click(within(grid).getByText('Food, no sub-category'));
-  const panel = await screen.findByRole('dialog', { name: 'Spending: Food, no sub-category' });
-  expect(await within(panel).findByText('1 line')).toBeTruthy();
+  await screen.findByRole('heading', { level: 1, name: 'Food, no sub-category' });
+  expect(await screen.findByRole('button', { name: 'See the line' })).toBeTruthy();
 });
 
 it('draws how the total grew, and opens what was spent up to a day', async () => {
@@ -412,8 +420,9 @@ it('asks for the lines of a figure, and for the list, with the filter of the pag
       .filter((url) => url.startsWith('/api/reports/lines'))
       .map((url) => Object.fromEntries(new URL(url, 'http://localhost').searchParams));
   open(`?q=bakery&category=${food}`);
-  const grid = await table('Spending by category, CAD');
-  fireEvent.click(within(grid).getByText('Food'));
+  const chart = await screen.findByRole('figure', { name: 'Spending by category over time' });
+  const last = within(chart).getAllByRole('row').at(-1) as HTMLElement;
+  fireEvent.click(within(last).getByRole('button', { name: '$90.00' }));
   const panel = await screen.findByRole('dialog', { name: 'Spending: Food' });
   await within(panel).findByText('$90.00', { selector: 'p *' });
   const kept = { q: 'bakery', category: food };

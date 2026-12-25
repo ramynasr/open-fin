@@ -7,6 +7,7 @@ import {
 } from '@/shared/comparison';
 import {
   type DateRange,
+  type DateRangeSpec,
   daysInRange,
   type PeriodUnit,
   periodOf,
@@ -14,9 +15,10 @@ import {
   periodUnit,
 } from '@/shared/dates';
 import { type Filter, filterFromParams, filterSearch } from '@/shared/filters';
-import { type Currency, currencies } from '@/shared/money';
+import { currencies } from '@/shared/money';
 import { type Drill, drillQuery, drillToParams } from '@/shared/reports';
 import { historyRange, type Spending, spendingGroupings, spendingQuery } from '@/shared/spending';
+import type { DetailTarget } from '@/web/features/reports/detail-search';
 import { periodLabel } from '@/web/features/reports/report-search';
 import { ownSearch } from '@/web/lib/search-params';
 import type { OwnParams } from '@/web/lib/url-filter';
@@ -91,6 +93,8 @@ export function readSearch(search: SpendingSearch, on: string) {
   return { query, unit, filter, view: search.view ?? 'bars', open: readOpen(search, query, on) };
 }
 
+export type SpendingState = ReturnType<typeof readSearch>;
+
 /** The figure whose lines are open, and the filter with the dates that go with it. */
 function readOpen(search: SpendingSearch, { period }: { period: string }, on: string) {
   const { currency, bar, group: text, until } = search;
@@ -116,11 +120,20 @@ export const openFigure = ({ period, ...drill }: Drill, until?: string): OwnPara
 });
 
 /**
- * What pressing a group opens: the lines behind it, in the panel. F13 changes this function, and only
- * this, to lead to the page of that category, payee or tag.
+ * What pressing a group opens: the page of that category, payee or tag, over the same period. The one
+ * in progress stays a rule, so that a link to it moves with today.
  */
-export const groupTarget = (currency: Currency, key: string): OwnParams =>
-  openFigure({ currency, group: { keys: [key] } });
+export function groupTarget(
+  { query: { by, period }, unit, filter }: Pick<SpendingState, 'query' | 'unit' | 'filter'>,
+  key: string,
+  on: string,
+): DetailTarget {
+  const isCurrent = period === periodOf(on, unit);
+  const dates: DateRangeSpec = isCurrent
+    ? { kind: 'recent', count: 1, unit }
+    : { kind: 'fixed', ...periodRange(period) };
+  return { by, key, type: 'spending', filter: { ...filter, dates } };
+}
 
 export const withDates = (filter: Filter, { from, to }: DateRange): Filter => ({
   ...filter,

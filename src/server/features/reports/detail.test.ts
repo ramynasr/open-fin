@@ -186,7 +186,7 @@ describe('the seeded records, against separate SQL', () => {
       const [{ kind } = { kind: null }] = query(`select kind from categories where id = '${key}'`);
       const type = kind === 'income' ? 'income' : 'spending';
       const detail = await expectAsInSql('category', key, type, usual);
-      expect(detail.isTypeFixed).toBe(kind === 'income' || kind === 'expense');
+      expect(detail.config.type).toBe(type);
       for (const part of detail.currencies[0]?.parts ?? []) {
         await expectAsInSql('category', part.key, type, 'last-1-year');
         parts += 1;

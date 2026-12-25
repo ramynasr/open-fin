@@ -17,6 +17,7 @@ import { PageShell } from '@/web/components/page-shell';
 import { StatCard } from '@/web/components/stat-card';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { buttonVariants } from '@/web/components/ui/button';
+import { useOpenDetail, wholeGroup } from '@/web/features/reports/detail-search';
 import { LinesPanel, LinesTable } from '@/web/features/reports/lines-panel';
 import { reportLinesOptions } from '@/web/features/reports/queries';
 import { ReportChart } from '@/web/features/reports/report-chart';
@@ -125,6 +126,8 @@ function CurrencySection({ state, spending, section, show }: SectionProps) {
   const { query, unit, filter, view } = state;
   const { range, comparison: other, current } = spending;
   const { currency, total, compared } = section;
+  const openDetail = useOpenDetail();
+  const openGroup = (key: string) => openDetail(groupTarget(state, key, today()));
   const change = useChange(currency, other.partlySince !== null)(total.amount, compared);
   const suffix = current.currencies.length > 1 ? `, ${currency}` : '';
   const isCompared = query.compare !== 'none';
@@ -176,7 +179,7 @@ function CurrencySection({ state, spending, section, show }: SectionProps) {
         <SpendingList state={state} spending={spending} currency={currency} />
       ) : (
         <>
-          <GroupChart state={state} spending={spending} section={section} show={show} />
+          <GroupChart {...{ state, spending, section, show }} onOpenGroup={openGroup} />
           <SpendingTable
             section={section}
             label={`Spending by ${query.by}, ${currency}`}
@@ -184,7 +187,7 @@ function CurrencySection({ state, spending, section, show }: SectionProps) {
             comparedWith={isCompared ? comparison : null}
             isPartly={other.partlySince !== null}
             isByTag={query.by === 'tag'}
-            onOpenGroup={(key) => show(groupTarget(currency, key))}
+            onOpenGroup={openGroup}
           />
         </>
       )}
@@ -193,7 +196,13 @@ function CurrencySection({ state, spending, section, show }: SectionProps) {
 }
 
 /** The groups over the last twelve periods, or their shares of this one. */
-function GroupChart({ state, spending, section, show }: SectionProps) {
+function GroupChart({
+  state,
+  spending,
+  section,
+  show,
+  onOpenGroup,
+}: SectionProps & { onOpenGroup: (key: string) => void }) {
   const { currency } = section;
   const isShares = state.view === 'shares';
   const { history } = spending;
@@ -202,9 +211,9 @@ function GroupChart({ state, spending, section, show }: SectionProps) {
   const report: Report = isShares ? spending.current : history;
   const drawn = isShares ? now : history.currencies.find((other) => other.currency === currency);
   const onDrill = (drill: Drill) => {
-    const [key, ...others] = drill.group?.keys ?? [];
-    const isGroup = key && others.length === 0 && !drill.group?.except && !drill.period;
-    show(isGroup ? groupTarget(currency, key) : openFigure(drill));
+    const key = wholeGroup(drill);
+    if (key) onOpenGroup(key);
+    else show(openFigure(drill));
   };
   return (
     <div className="space-y-3 rounded-xl border bg-card p-4">
