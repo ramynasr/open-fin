@@ -8,18 +8,18 @@ import {
 } from '@/shared/reports';
 import type { ChartKind } from '@/shared/saved-reports';
 import { BarSeries, Donut, LineSeries, StackedBars } from '@/web/components/charts/charts';
-import { useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, useAmountsHidden } from '@/web/components/money';
 import { type ChartGroup, type FoldedGroup, foldGroups } from '@/web/lib/chart-groups';
 import { canBeDonut, groupingLabels, periodLabel, typeLabels } from './report-search';
 
 /** As many as have a colour of their own beside "Everything else". */
-const shownGroups = 7;
+export const shownGroups = 7;
 
 export interface FigureProps {
   report: Report;
   section: CurrencyReport;
-  /** Opens the lines behind a figure. */
-  onDrill: (drill: Drill) => void;
+  /** Opens the lines behind a figure, or behind the same one in the dates compared with. */
+  onDrill: (drill: Drill, isOther?: boolean) => void;
 }
 
 /**
@@ -34,7 +34,7 @@ export function ReportChart({
 }: FigureProps & { chart: ChartKind }) {
   const isHidden = useAmountsHidden();
   const { currency, groups, total } = section;
-  const format = (amount: number) => (isHidden ? '••••' : formatMoney(amount, currency));
+  const format = (amount: number) => (isHidden ? hiddenAmount : formatMoney(amount, currency));
   const suffix = report.currencies.length > 1 ? `, ${currency}` : '';
   const periods = report.periods.map((key) => ({ key, label: periodLabel(key) }));
   const look = {

@@ -18,7 +18,7 @@ import { PrivacyProvider } from '@/web/components/money';
 import { testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 
-const on = '2026-05-17';
+const pageDay = '2026-05-17';
 const food = testId(10);
 const groceries = testId(11);
 const car = testId(13);
@@ -66,8 +66,11 @@ const base = [
   spent('2026-05-16', 3000, [], { reviewed: false }),
 ];
 
-/** Answers as the server does, from these lines. Only the dates of the filter are applied. */
-function serve(lines: LedgerLine[], since: string | null = '2025-01-01') {
+/**
+ * Answers as the server does, from these lines. Only the dates of the filter are applied. Its clock is
+ * that of the page unless `on` differs.
+ */
+function serve(lines: LedgerLine[], since: string | null = '2025-01-01', on = pageDay) {
   const asked: string[] = [];
   vi.stubGlobal('fetch', async (input: string) => {
     const url = new URL(input, 'http://localhost');
@@ -164,7 +167,7 @@ it('starts with this month so far, against the same days of the month before', a
   expect(total.textContent).toMatch(/Down \$20\.00 \(14\.3%\)/);
   expect((await card(/^Prior month/)).textContent).toMatch(/Apr 1 – 17, 2026.*\$140\.00/);
   expect(asked.filter((url) => url.startsWith('/api/spending'))).toEqual([
-    '/api/spending?period=2026-05&by=category&compare=prior',
+    '/api/spending?by=category&compare=prior',
   ]);
   expect(Object.values(search()).filter(Boolean)).toEqual([]);
   expect(texts(await table('Spending by category, CAD'))).toEqual([
@@ -267,6 +270,49 @@ it('says when there are no records to compare with', async () => {
   expect((await card(/^Total spent/)).textContent).toMatch(/No comparison/);
 });
 
+it('is about the day it is to the server, whatever the clock of the page says', async () => {
+  vi.setSystemTime(new Date(2026, 5, 1, 0, 5));
+  const asked = serve(base, undefined, '2026-05-31');
+  const { search } = open();
+  await card(/^Total spent, May 2026/);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next month' }).disabled).toBe(true);
+  choose('Quarter');
+  await card(/^Total spent, Apr 1 – May 31, 2026/);
+  fireEvent.click(screen.getByRole('button', { name: 'Previous quarter' }));
+  await waitFor(() => expect(search().period).toBe('2026-Q1'));
+  await card(/^Total spent, Q1 2026/);
+  expect(asked.filter((url) => url.startsWith('/api/spending'))).toEqual([
+    '/api/spending?by=category&compare=prior',
+    '/api/spending?per=quarter&by=category&compare=prior',
+    '/api/spending?period=2026-Q1&by=category&compare=prior',
+  ]);
+});
+
+it('opens the lines of a link for the days that the server counts', async () => {
+  vi.setSystemTime(new Date(2026, 5, 1, 0, 5));
+  const asked = serve(base, undefined, '2026-05-31');
+  open('?currency=CAD');
+  expect(await screen.findByRole('dialog')).toBeTruthy();
+  await waitFor(() => expect(asked.some((url) => url.includes('/lines?'))).toBe(true));
+  for (const url of asked.filter((each) => each.includes('/lines?'))) {
+    expect(url).toContain('period=2026-05');
+    expect(url).toContain('2026-05-31');
+  }
+});
+
+it('moves on with today in every length, until a period is chosen', async () => {
+  serve(base);
+  const { search } = open();
+  await card(/^Total spent/);
+  choose('Quarter');
+  await card(/^Total spent, Apr 1 – May 17, 2026/);
+  expect(search()).toMatchObject({ per: 'quarter' });
+  expect(search().period).toBeUndefined();
+  choose('Month');
+  await waitFor(() => expect(search().per).toBeUndefined());
+  expect(search().period).toBeUndefined();
+});
+
 it('goes from period to period, and keeps the place when the length changes', async () => {
   serve(base);
   const { search, back } = open();
@@ -276,10 +322,12 @@ it('goes from period to period, and keeps the place when the length changes', as
   await waitFor(() => expect(search().period).toBe('2026-04'));
   // A finished month is compared whole.
   expect((await card(/^Total spent, Apr 2026/)).textContent).toMatch(/\$200\.00/);
+  fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+  // One that was chosen stays, also when it is the current one.
+  await waitFor(() => expect(search().period).toBe('2026-05'));
   choose('Quarter');
-  await waitFor(() => expect(search()).toMatchObject({ per: 'quarter' }));
+  await waitFor(() => expect(search().period).toBe('2026-Q2'));
   expect((await card(/^Total spent, Apr 1 – May 17, 2026/)).textContent).toMatch(/\$320\.00/);
-  expect(search().period).toBeUndefined();
   fireEvent.click(screen.getByRole('button', { name: 'Previous quarter' }));
   await card(/^Total spent, Q1 2026/);
   choose('Year');
@@ -897,7 +945,10 @@ it('ignores search params it cannot read, and a period that has not begun', asyn
   open('?period=2027-01&date=2001-01-01..2001-01-02');
   await card(/^Total spent, May 1 – 17, 2026/);
   expect(new Set(asked.filter((url) => url.startsWith('/api/spending')))).toEqual(
-    new Set(['/api/spending?period=2026-05&by=category&compare=prior']),
+    new Set([
+      '/api/spending?by=category&compare=prior',
+      '/api/spending?period=2027-01&by=category&compare=prior',
+    ]),
   );
   expect(screen.queryByText(/^Date:/)).toBeNull();
 });

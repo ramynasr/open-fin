@@ -46,8 +46,11 @@ export interface HookEvents {
     transactionIds: string[];
     /** What made the change, so that a listener can tell its own work from the owner's. */
     source: 'manual' | 'import' | 'sync' | 'rule' | 'recurring';
-    /** The owner has just entered them. Rules for entries by hand run now, and never on an edit. */
-    isNew?: boolean;
+    /**
+     * Those of them that the owner has just entered. Rules for entries by hand run on these now, and
+     * never on an edit.
+     */
+    newIds?: string[];
     /**
      * The rules to count, one after another with repeats: `ruleIds` of each draft that became a new
      * row, and what `fillFromDraft` returned for each that matched one.
@@ -100,14 +103,17 @@ export function registerListener<E extends HookEvent>(
 const logFailure = (event: string, name: string, error: unknown) =>
   console.error(`The ${event} listener "${name}" failed:`, error);
 
+/** Refuses a field that the event does not have, also one from a spread, which would do nothing. */
+type OnlyKnown<P, Known> = { [K in Exclude<keyof P, keyof Known>]: never };
+
 /**
  * Runs the listeners one after another. Emit outside a database transaction, once the change is
  * saved: a listener that fails is then logged and does not undo it. Only `import.normalise`, which
  * runs before anything is saved, passes the failure on.
  */
-export async function emit<E extends Exclude<HookEvent, 'daily'>>(
+export async function emit<E extends Exclude<HookEvent, 'daily'>, P extends object>(
   event: E,
-  payload: HookEvents[E],
+  payload: HookEvents[E] & P & OnlyKnown<P, HookEvents[E]>,
 ) {
   for (const { name, listener } of [...registrations[event]]) {
     try {
@@ -129,6 +135,9 @@ const dailyKey = 'server.daily';
 const minute = 60 * 1000;
 const hour = 60 * minute;
 const dailyLimit = 10 * minute;
+
+/** Whose work has to be in the settings before that of today is done. */
+export const dailyNames = () => registrations.daily.map(({ name }) => name);
 
 /** Settles like the listener, or fails once the limit is up. The listener itself is not stopped. */
 async function withinLimit(work: void | Promise<void>) {
@@ -171,16 +180,17 @@ async function runDaily(db: Db) {
 /**
  * Runs the daily work now and checks again every hour. A listener that failed, took more than ten
  * minutes or was cut short by a restart runs again at the next check, so it must cope with being
- * repeated, even while a slow earlier run is still going.
+ * repeated, even while a slow earlier run is still going. `withDb` lends the database for each check,
+ * because a restore may have put another one in its place since the last.
  * Returns a way to stop.
  */
-export function startDailyTimer(db: Db) {
+export function startDailyTimer(withDb: (work: (db: Db) => Promise<void>) => Promise<void>) {
   let isRunning = false;
   const check = async () => {
     if (isRunning) return;
     isRunning = true;
     try {
-      await runDaily(db);
+      await withDb(runDaily);
     } catch (error) {
       console.error('The daily work could not run:', error);
     } finally {

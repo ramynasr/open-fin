@@ -417,14 +417,27 @@ async function reserveName(folder: string, fileName: string): Promise<string> {
   }
 }
 
-/** Looks at the folder every few seconds. Returns a way to stop. */
-export function startFolderWatch(db: Db, look: (db: Db) => Promise<void> = scanFolder) {
+type WithDb = <T>(work: (db: Db) => T | Promise<T>) => Promise<T>;
+
+/**
+ * Looks at the folder every few seconds. Returns a way to stop. Each look asks for the database
+ * again, as a restore can put another one in its place.
+ */
+export function startFolderWatch(
+  withDb: WithDb,
+  { look = scanFolder, reach = readdir }: Partial<Watching> = {},
+) {
   let timer: NodeJS.Timeout;
   let isStopped = false;
   let lastFailure = '';
   const run = async () => {
     try {
-      await look(db);
+      const path = await withDb((db) => readFolder(db).path);
+      if (path) {
+        // A network drive can take long to answer, and a restore waits for whoever has the database.
+        await reach(path).catch(() => null);
+        if (!isStopped) await withDb((db) => look(db));
+      }
       lastFailure = '';
     } catch (error) {
       if (!isStopped && String(error) !== lastFailure) {
@@ -440,4 +453,10 @@ export function startFolderWatch(db: Db, look: (db: Db) => Promise<void> = scanF
     isStopped = true;
     clearTimeout(timer);
   };
+}
+
+/** What a watch does, for tests. */
+interface Watching {
+  look: (db: Db) => Promise<void>;
+  reach: (path: string) => Promise<unknown>;
 }

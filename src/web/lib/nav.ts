@@ -1,5 +1,6 @@
 import type { LinkProps } from '@tanstack/react-router';
 import {
+  Bell,
   CalendarDays,
   CalendarSync,
   ChartColumn,
@@ -13,6 +14,7 @@ import {
   ListTree,
   type LucideIcon,
   ReceiptText,
+  Scale,
   Settings,
   ShoppingBasket,
   SlidersHorizontal,
@@ -66,6 +68,12 @@ export const mainNav = [
     label: 'Accounts',
     icon: Wallet,
     summary: 'What you hold and what you owe, account by account.',
+  },
+  {
+    to: '/net-worth',
+    label: 'Net worth',
+    icon: Scale,
+    summary: 'What your accounts hold, less what you owe, and how that moves.',
   },
   {
     to: '/recurring',
@@ -137,10 +145,16 @@ export const settingsNav = [
     summary: 'Links that fetch transactions from your bank for you.',
   },
   {
+    to: '/settings/notifications',
+    label: 'Notifications',
+    icon: Bell,
+    summary: 'What Open Fin tells you about, and from which amount.',
+  },
+  {
     to: '/settings/data',
     label: 'Data',
     icon: Database,
-    summary: 'Back up, export or remove your records.',
+    summary: 'Back up, restore or export your records.',
   },
   {
     to: '/settings/preferences',

@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useState } from 'react';
 import { Controller, type Resolver, useForm } from 'react-hook-form';
-import { type Currency, currencies, defaultCurrency } from '@/shared/money';
+import { type Currency, currencies } from '@/shared/money';
 import type { Reference } from '@/shared/reference';
 import {
   averageMonths,
@@ -17,6 +17,7 @@ import { AccountPicker } from '@/web/components/account-picker';
 import { CategoryPicker } from '@/web/components/category-picker';
 import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
+import { LabelledSelect } from '@/web/components/labelled-select';
 import { MoneyInput } from '@/web/components/money-input';
 import { PayeePicker } from '@/web/components/payee-input';
 import { SegmentedControl } from '@/web/components/segmented-control';
@@ -25,7 +26,6 @@ import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
 import type { DialogProps } from '@/web/features/records/changes';
 import { currencyNames } from '@/web/features/reports/report-search';
-import { LabelledSelect } from '@/web/features/spending/labelled-select';
 import { ApiError } from '@/web/lib/api';
 import { useSaveTracker } from './queries';
 import { existing, kindLabels } from './words';
@@ -49,7 +49,7 @@ function valuesOf(tracker: Tracker | undefined, reference: Reference): TrackerSe
     itemIds: [],
     // Nobody knows whether one that cannot be read counted every account, so the form asks.
     accountIds: tracker ? [] : null,
-    currency: defaultCurrency,
+    currency: reference.defaultCurrency,
     monthlyTarget: null,
     averageMonths: 6,
   };

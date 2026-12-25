@@ -338,6 +338,26 @@ it('counts what it takes to look for words in a text that repeats itself', () =>
   expect(steps('teal '.repeat(1000)).making, 'cut first').toBe(steps('teal '.repeat(200)).making);
 });
 
+it('counts the letters of a text that only differs at its end from how a row starts', () => {
+  const start = 'maple bean by the quay '.repeat(8);
+  const steps = (originalDescription: string) => {
+    const texts = Array.from({ length: 50 }, (_, index) => [`${start}${index}`]);
+    const conditions = ruleConditions.parse(text('starts_with', texts));
+    const [ready] = book(rule('a', conditions, { reviewed: true })).rules;
+    const own = row({ originalDescription });
+    const work = { done: 0 };
+    const matched = ready?.matches(own, textsOf(own, { done: 0 }), work);
+    return { matched, work: work.done };
+  };
+  // Measured at some 300 ns for each text of 190 letters, and 6 ns when the first one differs.
+  const close = steps(`${start}zz`);
+  expect(close.matched).toBe(false);
+  expect(close.work).toBeGreaterThan(50 * start.length);
+  expect(steps(`x${start}zz`)).toMatchObject({ matched: false });
+  expect(steps(`x${start}zz`).work).toBeLessThan(50 * 10);
+  expect(steps(`${start}0`)).toMatchObject({ matched: true });
+});
+
 it('leaves the tags alone that the owner chose for a row on its way in', () => {
   const rules = book(rule('a', anywhere, { addTagIds: [trip], reviewed: true }));
   const chosen = { manualFields: ['tags' as const], tagIds: [] };

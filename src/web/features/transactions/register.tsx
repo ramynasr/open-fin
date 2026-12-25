@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { cn } from 'cn';
-import { CircleCheck, ReceiptText, SearchX } from 'lucide-react';
-import { useCallback, useMemo, useRef } from 'react';
+import { CircleCheck, Download, ReceiptText, SearchX } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { type Filter, filterToParams } from '@/shared/filters';
 import {
   inAccount,
@@ -12,7 +12,7 @@ import {
 import { DataTable, type SortState } from '@/web/components/data-table';
 import { type ExtraFilter, FilterBar } from '@/web/components/filter-bar';
 import { EmptyState, ErrorState } from '@/web/components/states';
-import { Button } from '@/web/components/ui/button';
+import { Button, buttonVariants } from '@/web/components/ui/button';
 import { Checkbox } from '@/web/components/ui/checkbox';
 import {
   Select,
@@ -25,6 +25,7 @@ import { formatDate, formatMonth } from '@/web/lib/date-text';
 import { allFilterTypes, withoutFilter } from '@/web/lib/filter-chips';
 import type { FilterChange, OwnParams } from '@/web/lib/url-filter';
 import { useMediaQuery } from '@/web/lib/use-media-query';
+import { useLinkSeries } from '../recurring/link-series';
 import { useRuleFrom } from '../rules/use-rule-from';
 import { BulkBar } from './bulk-bar';
 import { payeeText } from './cells';
@@ -32,6 +33,7 @@ import { registerColumns, TransactionCard } from './columns';
 import { useLookup } from './lookup';
 import { partRows, type RegisterRow } from './part-rows';
 import {
+  exportUrl,
   queryName,
   type RegisterSort,
   totalsQuery,
@@ -39,6 +41,7 @@ import {
   useEditRow,
 } from './queries';
 import { TransactionMenu } from './row-menu';
+import { PinnedFilters, SavedFilters } from './saved-filters';
 import { SearchBox } from './search-box';
 import { RegisterTotals } from './totals';
 import { readSelection, useSelection } from './use-selection';
@@ -116,15 +119,21 @@ export function Register({
   const isOneAccount = onlyAccount(query) !== undefined;
   const { mutate: editRow } = useEditRow();
   const box = useRef<HTMLDivElement>(null);
-  const rule = useRuleFrom(() => box.current?.querySelector('table') ?? null);
+  const toTable = () => box.current?.querySelector('table') ?? null;
+  const rule = useRuleFrom(toTable);
+  const { open: linkSeries, dialog: linkDialog } = useLinkSeries(toTable);
   // Always the same function, or every render would make the columns anew.
   const createRule = useRef(rule.create);
   createRule.current = rule.create;
   const renderMenu = useCallback(
     (row: TransactionRow) => (
-      <TransactionMenu row={row} onCreateRule={(row) => createRule.current(row)} />
+      <TransactionMenu
+        row={row}
+        onCreateRule={(row) => createRule.current(row)}
+        onLinkSeries={linkSeries}
+      />
     ),
-    [],
+    [linkSeries],
   );
   const columns = useMemo(
     () =>
@@ -148,12 +157,25 @@ export function Register({
   // failed page counts as failed until its next answer, also while that is on its way.
   const more = isFetching ? 'loading' : list.isFetchNextPageError ? 'error' : 'idle';
 
+  // Another filter takes the place of all of this one, and of what is being typed too.
+  const [searchKey, setSearchKey] = useState(0);
+  const replaceFilter = ({ view, ...next }: RegisterFilter) => {
+    setSearchKey((key) => key + 1);
+    onFilterChange(next, { view });
+  };
+  // They are for all accounts, so on the page of one they would not find what they say.
+  const savedOnes = !accountId && {
+    value: { ...filter, view },
+    onApply: replaceFilter,
+  };
+
   return (
     <div
       ref={box}
       aria-busy={isPlaceholderData}
-      className={cn(isPlaceholderData && '**:[tbody]:opacity-60')}
+      className={cn('space-y-3', isPlaceholderData && '**:[tbody]:opacity-60')}
     >
+      {savedOnes && <PinnedFilters {...savedOnes} />}
       <DataTable<RegisterRow>
         label="Transactions"
         rows={rows}
@@ -202,7 +224,7 @@ export function Register({
               title="Nothing left to review"
               description="Every transaction is reviewed and has a category."
               action={
-                <Button variant="outline" onClick={() => onFilterChange({}, { view: undefined })}>
+                <Button variant="outline" onClick={() => replaceFilter({})}>
                   Show all transactions
                 </Button>
               }
@@ -213,7 +235,7 @@ export function Register({
               title="Nothing matches"
               description="No transaction fits this search and these filters."
               action={
-                <Button variant="outline" onClick={() => onFilterChange({}, { view: undefined })}>
+                <Button variant="outline" onClick={() => replaceFilter({})}>
                   Clear the search and filters
                 </Button>
               }
@@ -230,6 +252,7 @@ export function Register({
         toolbar={
           <>
             <SearchBox
+              key={searchKey}
               value={filter}
               onChange={onFilterChange}
               isOneAccount={accountId !== undefined}
@@ -241,6 +264,15 @@ export function Register({
               types={accountId ? typesInAccount : panelTypes}
               extra={[viewFilter(view)]}
             />
+            {savedOnes && <SavedFilters {...savedOnes} />}
+            <a
+              href={exportUrl(query)}
+              download
+              title="Download the transactions of this list as a CSV file"
+              className={cn(buttonVariants({ variant: 'outline' }))}
+            >
+              <Download aria-hidden /> Export
+            </a>
           </>
         }
         footer={<RegisterTotals filter={query} />}
@@ -249,6 +281,7 @@ export function Register({
         )}
       />
       {rule.dialog}
+      {linkDialog}
     </div>
   );
 }

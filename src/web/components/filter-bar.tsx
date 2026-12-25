@@ -33,6 +33,7 @@ import { CategoryPicker } from './category-picker';
 import { ChipRow } from './chip-row';
 import { DateRangePicker } from './date-range-picker';
 import { FormDialog } from './form-dialog';
+import { useAmountsHidden } from './money';
 import { MoneyInput } from './money-input';
 import { PayeePicker } from './payee-input';
 import { SegmentedControl } from './segmented-control';
@@ -86,8 +87,9 @@ export function FilterBar({ value, onChange, types = filterTypes, extra = [] }: 
     setOpen(false);
   }
 
+  const isHidden = useAmountsHidden();
   const chips = [
-    ...filterChips(value, data).map(({ type, label }) => ({
+    ...filterChips(value, data, isHidden).map(({ type, label }) => ({
       key: type as string,
       label,
       remove: () => onChange((previous) => withoutFilter(previous, type), {}),

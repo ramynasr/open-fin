@@ -3,7 +3,7 @@ import { CircleCheck, Info, TrendingUp, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { type Currency, formatMoney } from '@/shared/money';
 import type { OtherCurrency, Tracker, TrackerFigures } from '@/shared/trackers';
-import { Money, useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { ProgressBar } from '@/web/components/progress-bar';
 import { Badge } from '@/web/components/ui/badge';
 import { describeGone, describeProblem, linesOf } from './words';
@@ -12,7 +12,7 @@ import { describeGone, describeProblem, linesOf } from './words';
 export function useMoneyText(currency: Currency) {
   const isHidden = useAmountsHidden();
   return (cents: boolean) => (amount: number) =>
-    isHidden ? '••••' : formatMoney(amount, currency, { cents });
+    isHidden ? hiddenAmount : formatMoney(amount, currency, { cents });
 }
 
 /** How this month stands against the target, in words as well as in colour. */
@@ -121,6 +121,18 @@ function OtherCurrencies({ others, when }: { others: OtherCurrency[]; when: stri
   );
 }
 
+/** What was deleted, so that there are no figures or they count less. */
+export function MissingNotes({ tracker }: { tracker: Tracker }) {
+  const { problem } = tracker;
+  const gone = describeGone(tracker);
+  return (
+    <>
+      {problem && <Note isUrgent>{describeProblem(problem)}</Note>}
+      {gone && <Note isUrgent>{gone}</Note>}
+    </>
+  );
+}
+
 /** What the owner should know: what is missing, and what is not in the figures. */
 export function TrackerNotes({
   tracker,
@@ -129,12 +141,10 @@ export function TrackerNotes({
   tracker: Tracker;
   isDetail?: boolean;
 }) {
-  const { problem, figures } = tracker;
-  const gone = describeGone(tracker);
+  const { figures } = tracker;
   return (
     <>
-      {problem && <Note isUrgent>{describeProblem(problem)}</Note>}
-      {gone && <Note isUrgent>{gone}</Note>}
+      <MissingNotes tracker={tracker} />
       {figures && <OtherCurrencies others={figures.others.month} when="this month" />}
       {isDetail && figures && (
         <OtherCurrencies others={figures.others.year} when="in the last twelve months" />

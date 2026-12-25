@@ -22,6 +22,7 @@ import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
 import { categoryIcon } from '@/web/lib/category-icons';
 import type { SwatchKey } from '@/web/lib/chart-colors';
+import { CardsDemo } from './cards-demo';
 import { demoGroups, demoPeriods, demoTotals, formatCents, formatCentsShort } from './demo-data';
 import { DateDemo, FormDemo, MoneyDemo } from './inputs-demo';
 import { FilterDemo, PickerDemo } from './records-demo';
@@ -37,6 +38,9 @@ export default function Gallery() {
       <div className="space-y-10">
         <Section title="Figures">
           <FigureDemo />
+        </Section>
+        <Section title="Cards of the overview">
+          <CardsDemo />
         </Section>
         <Section title="Table">
           <TableDemo />
@@ -433,6 +437,27 @@ function ChartDemo() {
             layout="grouped"
             periods={periods.slice(0, 6)}
             groups={groups.slice(1, 3)}
+            onSelect={openCell}
+          />
+        </div>
+        <div>
+          <h3 className="mb-3">Two months compared</h3>
+          <StackedBars
+            {...shared}
+            label="Two months compared"
+            layout="grouped"
+            heading="Category"
+            periods={groups.slice(0, 5)}
+            groups={[
+              {
+                ...{ key: 'now', label: 'February', color: 'blue' },
+                values: groups.slice(0, 5).map(({ values }) => values[1] ?? 0),
+              },
+            ]}
+            comparison={{
+              ...{ key: 'other', label: 'January' },
+              values: groups.slice(0, 5).map(({ values }) => values[0] ?? 0),
+            }}
             onSelect={openCell}
           />
         </div>

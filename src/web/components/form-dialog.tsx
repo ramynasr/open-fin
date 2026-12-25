@@ -10,6 +10,7 @@ import {
 import { Button } from '@/web/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/web/components/ui/dialog';
 import { SheetContent } from '@/web/components/ui/sheet';
+import { useOnePress } from '@/web/lib/use-one-press';
 import { ConfirmDialog } from './confirm-dialog';
 
 export interface FormDialogProps {
@@ -17,14 +18,18 @@ export interface FormDialogProps {
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: ReactNode;
-  /** Takes `form.handleSubmit(save)`. Close the dialog yourself once the record is saved. */
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  /**
+   * Takes `form.handleSubmit(save)`. Close the dialog yourself once the record is saved. A function of
+   * your own returns the promise of `handleSubmit`: until that is done, no second press counts.
+   */
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void | Promise<void>;
   submitLabel?: string;
   /** For a form that removes something. */
   destructive?: boolean;
   /**
-   * While saving, the dialog can be neither closed nor submitted. That starts with the press: a form
-   * that waits for something before it sends the record adds `form.formState.isSubmitting`.
+   * While saving, the dialog can be neither closed nor submitted. It is held from the press on, but a
+   * form that waits for something before it sends the record adds `form.formState.isSubmitting`, to
+   * show that too.
    */
   pending?: boolean;
   /** Until there is something to submit, for example while the dialog still loads. */
@@ -39,6 +44,8 @@ export interface FormDialogProps {
   size?: 'sm' | 'md' | 'lg';
   /** Buttons at the start of the footer, for example "Delete". */
   extraActions?: ReactNode;
+  /** Where the focus goes on opening. Without it, or for null, to the first thing that takes it. */
+  initialFocus?: () => HTMLElement | null;
   /** Where the focus goes on closing, for when the opener may be gone. Null: back to the opener. */
   finalFocus?: () => HTMLElement | null;
   children: ReactNode;
@@ -76,15 +83,17 @@ export function FormDialog({
   variant = 'dialog',
   size = 'md',
   extraActions,
+  initialFocus,
   finalFocus,
   children,
 }: FormDialogProps) {
   const [confirming, setConfirming] = useState(false);
+  const { press, isAtWork } = useOnePress();
   // What is on its way to the server can no longer be dropped.
   if (pending && confirming) setConfirming(false);
 
   function requestClose() {
-    if (pending) return;
+    if (pending || isAtWork()) return;
     if (dirty) setConfirming(true);
     else onOpenChange(false);
   }
@@ -94,7 +103,7 @@ export function FormDialog({
     // React passes the event on to a form around the component that opened the dialog.
     event.stopPropagation();
     // The form can still be pressed while the dialog fades out.
-    if (open && !pending && !submitDisabled) onSubmit(event);
+    if (open && !pending && !submitDisabled) press(() => onSubmit(event));
   }
 
   const form = (
@@ -154,7 +163,11 @@ export function FormDialog({
         else requestClose();
       }}
     >
-      <Content finalFocus={finalFocus} className={cn('gap-0 p-0', look, widths[variant][size])}>
+      <Content
+        initialFocus={initialFocus && (() => initialFocus() ?? true)}
+        finalFocus={finalFocus}
+        className={cn('gap-0 p-0', look, widths[variant][size])}
+      >
         {form}
       </Content>
       <ConfirmDialog

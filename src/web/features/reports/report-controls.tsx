@@ -11,6 +11,7 @@ import { categoriesAbove } from '@/web/lib/category-path';
 import { filterTypes } from '@/web/lib/filter-chips';
 import { useReference } from '@/web/lib/reference';
 import type { FilterChange, OwnParams } from '@/web/lib/url-filter';
+import { CompareControl } from './compare-control';
 import { groupingLabels, type ReportState, typeLabels } from './report-search';
 
 /** The report has a control of its own for the dates, and its type stands for the kind. */
@@ -30,14 +31,16 @@ const optionsOf = <V extends string>(values: readonly V[], labels: Record<V, str
 
 interface ReportControlsProps {
   state: ReportState;
+  /** Whether two periods are side by side, which takes the place of any other chart and table. */
+  isCompared: boolean;
   /** Changes the filter, some of the page's own search params, or both in one step. */
   onChange: (change: FilterChange, own?: OwnParams) => void;
 }
 
 /** Everything that decides what a report shows. Controls that would change nothing are left out. */
-export function ReportControls({ state, onChange }: ReportControlsProps) {
+export function ReportControls({ state, isCompared, onChange }: ReportControlsProps) {
   const { data: reference } = useReference();
-  const { config, filter, view, charts, chart, isOneMonth } = state;
+  const { config, filter, view, charts, chart, compare, isOneMonth, today } = state;
   const { type, by, level, bucket, refunds, excluded } = config;
   const set = (own: OwnParams) => onChange((previous) => previous, own);
 
@@ -79,6 +82,13 @@ export function ReportControls({ state, onChange }: ReportControlsProps) {
             />
           </div>
         </Setting>
+        <Setting label="Compare with">
+          <CompareControl
+            {...{ dates, today }}
+            value={compare}
+            onChange={(compare) => set({ compare })}
+          />
+        </Setting>
         {type !== 'net' && (
           <Setting label="Group by">
             <SegmentedControl
@@ -99,7 +109,7 @@ export function ReportControls({ state, onChange }: ReportControlsProps) {
             />
           </Setting>
         )}
-        {type !== 'net' && (
+        {type !== 'net' && !isCompared && (
           <Setting label="Chart">
             <SegmentedControl
               label="Chart"
@@ -109,7 +119,7 @@ export function ReportControls({ state, onChange }: ReportControlsProps) {
             />
           </Setting>
         )}
-        {type !== 'net' && (
+        {type !== 'net' && !isCompared && (
           <Setting label="Table">
             <SegmentedControl
               label="Table"
@@ -119,16 +129,17 @@ export function ReportControls({ state, onChange }: ReportControlsProps) {
             />
           </Setting>
         )}
-        {(type === 'net' || view === 'matrix' || (chart === 'time' && !isOneMonth)) && (
-          <Setting label="Per">
-            <SegmentedControl
-              label="Per"
-              options={optionsOf(reportBuckets, bucketLabels)}
-              value={bucket}
-              onChange={(bucket) => set({ bucket })}
-            />
-          </Setting>
-        )}
+        {!isCompared &&
+          (type === 'net' || view === 'matrix' || (chart === 'time' && !isOneMonth)) && (
+            <Setting label="Per">
+              <SegmentedControl
+                label="Per"
+                options={optionsOf(reportBuckets, bucketLabels)}
+                value={bucket}
+                onChange={(bucket) => set({ bucket })}
+              />
+            </Setting>
+          )}
         {type !== 'income' && (
           <Setting label="Refunds">
             <SegmentedControl

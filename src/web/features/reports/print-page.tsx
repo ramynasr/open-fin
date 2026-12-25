@@ -3,40 +3,52 @@ import { Link, useSearch } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { ArrowLeft, Printer } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { today } from '@/shared/dates';
 import { formatMoney } from '@/shared/money';
-import { averageOfRow, fullPeriods, type ReportRow, reportRows } from '@/shared/report-table';
+import {
+  averageOfRow,
+  changeOfRow,
+  fullPeriods,
+  type ReportRow,
+  reportRows,
+} from '@/shared/report-table';
 import type { CurrencyReport, Report, ReportGroup } from '@/shared/reports';
 import type { ReportView } from '@/shared/saved-reports';
-import { Money } from '@/web/components/money';
+import { Money, useAmountsHidden } from '@/web/components/money';
 import { ErrorState, LoadingState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { describeRange, formatDate } from '@/web/lib/date-text';
 import { referenceQueryOptions } from '@/web/lib/reference';
-import { LeftOutMark, LeftOutNotice, leftOutIn } from './left-out';
+import { ComparisonChart, ComparisonNote } from './comparison';
+import { LeftOutMark, LeftOutNotice, leftOutIn, leftOutInBoth } from './left-out';
 import { useReport } from './queries';
 import { ReportChart } from './report-chart';
 import { MatrixNotes } from './report-matrix';
 import {
+  compareLabel,
   currencyNames,
   datesOf,
+  dayOf,
   describeFilter,
   describeReport,
   groupingLabels,
   periodLabel,
+  readRequest,
   readSearch,
   typeLabels,
 } from './report-search';
-import { shareText } from './report-table';
+import { changeText, shareText } from './report-table';
 import { useOpenReport } from './saved-actions';
 
 /** A report as one sheet for paper or a PDF: light, whole, and without anything to press. */
 export function PrintPage() {
+  const isHidden = useAmountsHidden();
   const search = useSearch({ from: '/reports/print' });
-  const { config, filter, view, chart, saved: settings } = readSearch(search);
+  const { config, filter, view, compare } = readRequest(search);
+  const report = useReport(config, filter, compare);
+  const today = dayOf(report.data);
+  const { chart, saved: settings } = readSearch(search, today);
   const { saved } = useOpenReport(search.saved);
   const reference = useQuery(referenceQueryOptions);
-  const report = useReport(config, filter);
   const title = saved?.name ?? describeReport(settings);
   return (
     <div className="px-4 py-5 md:px-8 print:p-0">
@@ -65,12 +77,13 @@ export function PrintPage() {
               {report.data && <>: {datesOf(report.data)}</>}
             </p>
             <p className="text-muted-foreground">
-              {`${describeFilter(filter, reference.data)}. Printed ${formatDate(today())}.`}
+              {`${describeFilter(filter, reference.data, isHidden)}. Printed ${formatDate(today)}.`}
             </p>
           </header>
           {report.data ? (
             <>
               {report.data.excluded === 'show' && <LeftOutNotice report={report.data} />}
+              <ComparisonNote report={report.data} />
               {report.data.currencies.length === 0 && (
                 <p>No lines match these dates and filters.</p>
               )}
@@ -82,12 +95,16 @@ export function PrintPage() {
                 >
                   <h2 className="text-lg">{currencyNames[section.currency]}</h2>
                   <div inert className="break-inside-avoid">
-                    <ReportChart
-                      report={report.data}
-                      section={section}
-                      chart={chart}
-                      onDrill={() => {}}
-                    />
+                    {report.data.comparison?.other ? (
+                      <ComparisonChart report={report.data} section={section} onDrill={() => {}} />
+                    ) : (
+                      <ReportChart
+                        report={report.data}
+                        section={section}
+                        chart={chart}
+                        onDrill={() => {}}
+                      />
+                    )}
                   </div>
                   <PaperTables report={report.data} section={section} view={view} />
                 </section>
@@ -114,12 +131,74 @@ interface PaperProps {
 function PaperTables({ report, section, view }: PaperProps) {
   const { currency } = section;
   const { type, by, bucket, refunds } = report;
-  const span = fullPeriods(report, today(), report.since ?? null);
+  const span = fullPeriods(report, dayOf(report), report.since ?? null);
   const money = (amount: number) => <Money amount={amount} currency={currency} />;
   const rows = reportRows(report, section);
-  const label = `${describeReport({ ...report, view })}, ${currency}`;
+  const { comparison } = report;
+  const isNet = type === 'net';
+  // Beside totals refunds are a column, and in a table by period a row, as on screen.
+  const isApart =
+    type === 'spending' &&
+    refunds === 'separate' &&
+    (view !== 'matrix' || Boolean(comparison?.other));
+  const withoutRefunds = isApart ? rows.filter(({ kind }) => kind !== 'Refunds') : rows;
+  const shareOfRow = ({ total }: ReportRow) =>
+    shareText('share' in total ? (total as ReportGroup).share : null);
+  const label = `${describeReport({ ...report, view, compare: comparison?.other ? comparison.compare : undefined })}, ${currency}`;
 
-  if (type === 'net') {
+  if (comparison?.other) {
+    return (
+      <>
+        <PaperTable
+          label={label}
+          headings={[
+            isNet ? 'Net income' : groupingLabels[by],
+            'This period',
+            ...(isNet || isApart ? [] : ['Share of total']),
+            compareLabel(comparison.compare),
+            'Difference',
+            'In percent',
+            ...(isApart ? ['Refunds', 'Refunds, other period'] : []),
+            ...(isNet ? [] : ['Lines', 'Lines, other period']),
+          ]}
+          rows={withoutRefunds.map((row) => {
+            const { total, other, amountOf, hasCount } = row;
+            const change = changeOfRow(row, report);
+            const lines = [total, other].map((figure) =>
+              hasCount ? (figure?.count ?? 0).toLocaleString() : '',
+            );
+            return {
+              name: (
+                <>
+                  {row.name}
+                  {row.key && <LeftOutMark count={leftOutInBoth({ ...total, other })} />}
+                </>
+              ),
+              depth: row.level - 1,
+              isTotal: row.kind === 'Total',
+              cells: [
+                money(amountOf(total)),
+                ...(isNet || isApart ? [] : [shareOfRow(row)]),
+                money(other ? amountOf(other) : 0),
+                <Money
+                  key="change"
+                  amount={change?.amount ?? 0}
+                  currency={currency}
+                  sign="always"
+                />,
+                changeText(change?.share ?? null),
+                ...(isApart ? [money(total.refunds), money(other?.refunds ?? 0)] : []),
+                ...(isNet ? [] : lines),
+              ],
+            };
+          })}
+        />
+        {by === 'tag' && !isNet && <TagNote />}
+      </>
+    );
+  }
+
+  if (isNet) {
     const averages = span && {
       name: `Average per full ${bucket}`,
       cells: rows.map(({ periods, amountOf }) =>
@@ -153,9 +232,7 @@ function PaperTables({ report, section, view }: PaperProps) {
   }
 
   const isMatrix = view === 'matrix';
-  // Beside the totals refunds are a column, and in a table by period a row, as on screen.
-  const isApart = !isMatrix && type === 'spending' && refunds === 'separate';
-  const shown = isMatrix ? rows : rows.filter(({ kind }) => kind !== 'Refunds');
+  const shown = isMatrix ? rows : withoutRefunds;
   const leftOutOf = ({ kind, total }: ReportRow) => {
     if (!isMatrix) return leftOutIn(total);
     return kind === 'Refunds' ? total.leftOutRefunds : total.leftOut;
@@ -188,7 +265,7 @@ function PaperTables({ report, section, view }: PaperProps) {
             ? span
               ? money(averageOfRow(row.periods, report.periods, span, row.amountOf).amount)
               : '–'
-            : shareText('share' in row.total ? (row.total as ReportGroup).share : null),
+            : shareOfRow(row),
           ...(isApart ? [money(row.total.refunds)] : []),
           row.hasCount ? row.total.count.toLocaleString() : '',
         ],
@@ -199,11 +276,7 @@ function PaperTables({ report, section, view }: PaperProps) {
     return (
       <>
         {totals}
-        {by === 'tag' && (
-          <p className="text-xs text-muted-foreground">
-            A line with several tags is listed under each of them, but counts once in the total.
-          </p>
-        )}
+        {by === 'tag' && <TagNote />}
       </>
     );
   }
@@ -227,6 +300,12 @@ function PaperTables({ report, section, view }: PaperProps) {
     </>
   );
 }
+
+const TagNote = () => (
+  <p className="text-xs text-muted-foreground">
+    A line with several tags is listed under each of them, but counts once in the total.
+  </p>
+);
 
 /** Splits the periods over as many tables as it takes for the longest amount to fit the paper. */
 export function periodChunks(

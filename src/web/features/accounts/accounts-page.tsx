@@ -11,6 +11,7 @@ import {
 import { Sparkline } from '@/web/components/charts/sparkline';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { Money } from '@/web/components/money';
+import { MoveHandle } from '@/web/components/move-handle';
 import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState } from '@/web/components/states';
 import { Badge } from '@/web/components/ui/badge';
@@ -22,7 +23,6 @@ import { AccountFormDialog } from './account-form';
 import { AccountMenu } from './account-menu';
 import { ImportReminder } from './import-notes';
 import { describeAccount, kindLabels } from './labels';
-import { MoveHandle } from './move-handle';
 import { accountsQuery, useReorder } from './queries';
 import { useKeptFocus } from './use-kept-focus';
 
@@ -104,6 +104,7 @@ export function AccountsPage() {
           <>
             <Money amount={account.balance} currency={account.currency} className="font-semibold" />
             <CreditLeft account={account} />
+            <LeftByGoals account={account} />
           </>
         ),
       },
@@ -259,6 +260,15 @@ function CreditLeft({ account }: { account: Account }) {
   );
 }
 
+function LeftByGoals({ account: { setAside, available, currency } }: { account: Account }) {
+  if (setAside === 0) return null;
+  return (
+    <span className="block whitespace-normal text-xs text-muted-foreground">
+      <Money amount={available} currency={currency} className="text-foreground" /> available
+    </span>
+  );
+}
+
 function Trend({ values }: { values: readonly (number | null)[] }) {
   return (
     <span className="block h-7">
@@ -280,6 +290,7 @@ function AccountCard({ account, actions }: { account: ListedAccount; actions: Re
           <p className="truncate">{describeAccount(account)}</p>
           <CreditLeft account={account} />
           <ImportReminder account={account} />
+          <LeftByGoals account={account} />
         </div>
         <span className="w-16 shrink-0">
           <Trend values={trend} />

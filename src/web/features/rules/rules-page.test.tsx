@@ -6,7 +6,6 @@ import type { RuleItem, RulePreview } from '@/shared/rules';
 import { testId } from '@/web/lib/testing';
 import { act, choose, openPage, press, refusal } from '../records/testing';
 import { testRow } from '../transactions/testing';
-import { ruleTemplates } from './templates';
 
 afterEach(() => {
   // Messages outlive the page.
@@ -112,37 +111,6 @@ describe('the list', () => {
     expect(await screen.findByText('No rules yet')).toBeTruthy();
     press('Add rule');
     expect(await screen.findByRole('dialog', { name: 'Add a rule' })).toBeTruthy();
-  });
-
-  it('offers ready-made rules, which open in the form with what they find', async () => {
-    const { changes, asked } = await open({ 'POST /api/rules': rule(63) }, []);
-    await screen.findByText('No rules yet');
-    press('Ready-made');
-    const items = await screen.findAllByRole('menuitem');
-    expect(items).toHaveLength(ruleTemplates.length);
-    fireEvent.click(screen.getByRole('menuitem', { name: /^Pay What an employer/ }));
-    expect(await screen.findByRole('dialog', { name: 'Add a rule' })).toBeTruthy();
-    const conditions = {
-      payee: {
-        ...{ field: 'original', match: 'regex' },
-        groups: [['\\bpayroll\\b'], ['\\bpaie\\b']],
-      },
-      amount: { direction: 'in' },
-    };
-    const actions = { categoryId: testId(16) };
-    await waitFor(() => expect(asked()).toMatchObject({ draft: { conditions, actions } }));
-    // Nothing is saved before the owner says so.
-    expect(changes()).toEqual([]);
-    press('Save');
-    await waitFor(() => expect(changes()).toHaveLength(1));
-    expect(changes()[0]?.body).toMatchObject({ name: 'Pay', conditions, actions });
-  });
-
-  it('has them next to the button for a rule of one’s own too', async () => {
-    await open();
-    await screen.findByText('Bread');
-    press('Ready-made');
-    expect(await screen.findByRole('menuitem', { name: /^e-Transfers/ })).toBeTruthy();
   });
 
   it('moves a rule with the keyboard and keeps the focus on it', async () => {
@@ -538,6 +506,8 @@ describe('the form', () => {
       press('Look in every account');
       expect(screen.queryByText(error)).toBeNull();
       expect(document.activeElement).toBe(screen.getByRole('combobox', { name: /^Accounts/ }));
+      // Only one press counts in one moment, and nobody is this quick.
+      await new Promise((resolve) => setTimeout(resolve, 10));
       press('Save');
       await waitFor(() => expect(changes()).toHaveLength(1));
       expect(changes()[0]?.body).toMatchObject({ name: 'Found', conditions });

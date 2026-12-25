@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { type ReactNode, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmDialog } from './confirm-dialog';
@@ -6,9 +7,46 @@ import { FormDialog, type FormDialogProps } from './form-dialog';
 
 afterEach(cleanup);
 
+const withQueries = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+);
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const submit = () =>
   fireEvent.submit(screen.getByRole('textbox').closest('form') as HTMLFormElement);
+
+type SavedFormProps = Pick<FormDialogProps, 'variant'> & { save: () => Promise<void> };
+function SavedForm({ variant, save }: SavedFormProps) {
+  const { mutate, isPending, error } = useMutation({ mutationFn: save });
+  return (
+    <FormDialog
+      open
+      title="Edit"
+      {...{ variant, pending: isPending, errors: error ? [error.message] : [] }}
+      onOpenChange={() => {}}
+      onSubmit={() => mutate()}
+    >
+      <input aria-label="Name" />
+    </FormDialog>
+  );
+}
+
+interface QuestionProps {
+  remove: () => Promise<void>;
+  onOpenChange: (open: boolean) => void;
+}
+function Question({ remove, onOpenChange }: QuestionProps) {
+  const { mutate, isPending } = useMutation({ mutationFn: remove });
+  return (
+    <ConfirmDialog
+      open
+      pending={isPending}
+      title="Merge tags"
+      confirmLabel="Merge"
+      onConfirm={() => mutate()}
+      onOpenChange={onOpenChange}
+    />
+  );
+}
 
 describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
   function open(props: Partial<FormDialogProps> = {}) {
@@ -28,6 +66,18 @@ describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
     );
     return { onOpenChange, onSubmit };
   }
+
+  it('opens with the focus in its first field, or where it is told to', async () => {
+    const focused = () => document.activeElement;
+    open();
+    await waitFor(() => expect(focused()).toBe(screen.getByLabelText('Name')));
+    cleanup();
+    open({ initialFocus: () => null });
+    await waitFor(() => expect(focused()).toBe(screen.getByLabelText('Name')));
+    cleanup();
+    open({ initialFocus: () => screen.getByRole('button', { name: 'Save' }) });
+    await waitFor(() => expect(focused()).toBe(screen.getByRole('button', { name: 'Save' })));
+  });
 
   it('closes at once when nothing was changed', () => {
     const { onOpenChange } = open();
@@ -82,6 +132,41 @@ describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
     await screen.findByRole('alertdialog');
     press('Discard changes');
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('takes one press at a time, from the press until what it does is done', async () => {
+    let finish = () => {};
+    const work = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    const { onOpenChange } = open({ onSubmit: work });
+    submit();
+    submit();
+    await act(async () => {});
+    submit();
+    press('Cancel');
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
+    expect(work).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    // For example with something missing in the form, so that nothing is sent.
+    finish();
+    await waitFor(() => {
+      submit();
+      expect(work).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('sends a record once for two presses in one moment, and again after a refusal', async () => {
+    const save = vi.fn(async () => {
+      throw new Error('Not like that');
+    });
+    render(<SavedForm variant={variant} save={save} />, { wrapper: withQueries });
+    submit();
+    submit();
+    await screen.findByText('Not like that');
+    expect(save).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      submit();
+      expect(save).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('can be neither closed nor sent twice while saving', () => {
@@ -199,6 +284,19 @@ it('confirms once when the button is pressed again while the dialog closes', () 
   expect(onConfirm).toHaveBeenCalledOnce();
 });
 
+it('confirms once for two presses in one moment, and is not closed by Escape in that moment', async () => {
+  const [remove, onOpenChange] = [vi.fn(async () => {}), vi.fn()];
+  render(<Question {...{ remove, onOpenChange }} />, { wrapper: withQueries });
+  const dialog = screen.getByRole('alertdialog');
+  const form = dialog.querySelector('form') as HTMLFormElement;
+  fireEvent.submit(form);
+  fireEvent.submit(form);
+  fireEvent.keyDown(dialog, { key: 'Escape' });
+  await act(async () => {});
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(onOpenChange).not.toHaveBeenCalled();
+});
+
 it('neither confirms nor closes a confirmation that is under way', () => {
   const [onConfirm, onOpenChange] = [vi.fn(), vi.fn()];
   render(
@@ -269,6 +367,18 @@ it.each(['form', 'question'] as const)(
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main')));
   },
 );
+
+it('dims the form behind the question that it asks', () => {
+  const dimmed = () => document.querySelectorAll('[data-slot="dialog-overlay"]').length;
+  render(
+    <FormDialog open dirty title="Edit tag" onOpenChange={vi.fn()} onSubmit={vi.fn()}>
+      <input aria-label="Name" />
+    </FormDialog>,
+  );
+  expect(dimmed()).toBe(1);
+  press('Cancel');
+  expect(dimmed()).toBe(2);
+});
 
 it('locks a typed confirmation until the exact name is entered', () => {
   const onConfirm = vi.fn();

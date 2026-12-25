@@ -1,11 +1,13 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
+import { compareQuery } from '../../../shared/comparison.ts';
 import { detailQuery } from '../../../shared/detail.ts';
-import { filterQuery } from '../../../shared/filters.ts';
+import { type Filter, filterQuery } from '../../../shared/filters.ts';
 import { idSchema } from '../../../shared/ids.ts';
 import { exportLayouts } from '../../../shared/report-table.ts';
 import { drillQuery, pageQuery, type ReportConfig, reportQuery } from '../../../shared/reports.ts';
 import { savedReportCreate, savedReportUpdate } from '../../../shared/saved-reports.ts';
+import { summaryQuery } from '../../../shared/summary.ts';
 import { validate } from '../../lib/validate.ts';
 import {
   createSavedReport,
@@ -13,7 +15,7 @@ import {
   listSavedReports,
   updateSavedReport,
 } from './saved.ts';
-import { exportReport, readDetail, readReport, readReportLines } from './service.ts';
+import { exportReport, readDetail, readReport, readReportLines, readSummary } from './service.ts';
 
 /** Takes what the report is about out of a query, and leaves the rest. */
 function split<Query extends ReportConfig>(query: Query) {
@@ -21,13 +23,23 @@ function split<Query extends ReportConfig>(query: Query) {
   return { config: { type, by, level, bucket, refunds, excluded }, rest };
 }
 
-const exportQuery = z.object({ layout: z.enum(exportLayouts) });
+/** Without dates a report also counts what is still to come, which no other dates can be set beside. */
+const hasDates = ({ compare, dates }: Filter & z.infer<typeof compareQuery>) => !compare || !!dates;
+const datesMissing = {
+  message: 'Give the dates of the report too, such as date=recent-1-month, or date=all',
+  path: ['date'],
+};
+
+const reportRequest = reportQuery.and(compareQuery).and(filterQuery).refine(hasDates, datesMissing);
+const exportQuery = compareQuery.extend({ layout: z.enum(exportLayouts) });
+const exportRequest = reportQuery.and(exportQuery).and(filterQuery).refine(hasDates, datesMissing);
 const param = validate('param', z.object({ id: idSchema }));
 
 export const reportsRoutes = new Hono()
-  .get('/', validate('query', reportQuery.and(filterQuery)), (c) => {
-    const { config, rest: filter } = split(c.req.valid('query'));
-    return c.json(readReport(c.var.db, config, filter));
+  .get('/', validate('query', reportRequest), (c) => {
+    const { config, rest } = split(c.req.valid('query'));
+    const { compare, ...filter } = rest;
+    return c.json(readReport(c.var.db, config, filter, compare));
   })
   .get(
     '/lines',
@@ -43,10 +55,13 @@ export const reportsRoutes = new Hono()
     const { by, key, type, excluded, ...filter } = c.req.valid('query');
     return c.json(readDetail(c.var.db, { by, key, type, excluded }, filter));
   })
-  .get('/export', validate('query', reportQuery.and(exportQuery).and(filterQuery)), (c) => {
+  .get('/summary', validate('query', summaryQuery), (c) =>
+    c.json(readSummary(c.var.db, c.req.valid('query'))),
+  )
+  .get('/export', validate('query', exportRequest), (c) => {
     const { config, rest } = split(c.req.valid('query'));
-    const { layout, ...filter } = rest;
-    const { name, text } = exportReport(c.var.db, config, filter, layout);
+    const { layout, compare, ...filter } = rest;
+    const { name, text } = exportReport(c.var.db, config, filter, layout, compare);
     return c.body(text, 200, {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="${name}"`,

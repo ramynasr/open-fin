@@ -17,6 +17,7 @@ import {
 import { isTransfer, readCategoryTree } from '../../lib/category-tree.ts';
 import { fail } from '../../lib/errors.ts';
 import { payeeIdFor } from '../../lib/payees.ts';
+import { dropPassed, dropWhileClosed, readClosings } from './closed-accounts.ts';
 import {
   changeOnce,
   dropAfterEnd,
@@ -69,6 +70,13 @@ const nameAfter = (payeeName: string) =>
 function check(db: Db, values: Values, before?: Values): Values {
   const { kind, amount, accountId, toAccountId, categoryId } = values;
   const from = findAccount(db, accountId);
+  for (const id of [accountId, toAccountId]) {
+    if (!id || id === before?.accountId || id === before?.toAccountId) continue;
+    if (findAccount(db, id).closedAt) {
+      const message = 'That account is closed. Open it again, or choose another one.';
+      fail(422, message, { code: 'account_closed' });
+    }
+  }
   if (Math.sign(amount) !== directionOf(kind)) {
     const message = kind === 'income' ? 'Income is above zero' : 'Money going out is below zero';
     fail(422, message, { code: 'wrong_direction' });
@@ -194,9 +202,20 @@ export function updateSeries(
     const timing = ({ schedule, startDate, endDate }: SeriesRow) =>
       JSON.stringify([schedule, startDate, endDate]);
     const isRetimed = timing(saved) !== timing(row);
+    const closedFrom = readClosings(tx);
+    const before = closedFrom(row);
+    const after = closedFrom(saved);
+    // What passed while an account was closed is no date that a new one could give way to.
+    if (before && isRetimed && !(isOnce(row) && isOnce(saved))) {
+      dropWhileClosed(tx, isOnce(row) ? saved : row, before, on);
+    }
     if (isOnce(saved)) changeOnce(tx, saved, row, on);
     else if (isRetimed) regenerate(tx, saved, on);
     if (isRetimed) dropAfterEnd(tx, saved);
+    // Only now, because the only date of a bill may just have got another day. A day that the owner
+    // chose together with an open account is due, even when it has passed.
+    const isChosen = isOnce(saved) && saved.startDate !== row.startDate;
+    if (!isChosen) dropPassed(tx, saved, { before, after, on });
     return settle(tx);
   });
 }
@@ -210,7 +229,7 @@ function payeeNameOf(db: Db, { payeeId, name }: SeriesRow) {
 function keepPastAmounts(db: Db, { id, amount }: SeriesRow, on: string) {
   const isPast = and(lt(occurrences.dueDate, on), isNull(occurrences.amount));
   db.update(occurrences)
-    .set({ amount })
+    .set({ amount, amountIsKept: true })
     .where(and(eq(occurrences.seriesId, id), isPast))
     .run();
 }

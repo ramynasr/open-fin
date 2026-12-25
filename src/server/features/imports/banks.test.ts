@@ -9,6 +9,7 @@ import { askAboutBank, readOfxAsBank } from './banks.ts';
 import { readCsv, readTable } from './csv.ts';
 import { decode } from './decode.ts';
 import { detectCsv } from './detect.ts';
+import { routeKey } from './keys.ts';
 import { fixture, importCalls, nothing, openIn, statement } from './testing.ts';
 
 const today = '2026-06-01';
@@ -373,6 +374,56 @@ describe('an account in the file', () => {
     await confirm(id);
     await commit(id);
     expect(keys()).toEqual(['0001#OBO', 'OTHER']);
+  });
+
+  it('is refused with another one that would look the same', async () => {
+    const [one, two] = ['9000005780874242', '9000010928224242'];
+    expect(routeKey(one)).toBe(routeKey(two));
+    const row = (number: string) => `Visa,${number},3/16/2026,,CAFE,,-4.75,`;
+    const bank = (number: string) =>
+      statement([['T1', '2026-03-16', '-4.75', 'CAFE']], { account: number });
+    const both = (bank(one) + bank(two)).replaceAll('</OFX><OFX>', '');
+    for (const text of [file(row(one), row(two)), both]) {
+      const response = await send(new TextEncoder().encode(text), 'cards', null);
+      expect(response.status).toBe(422);
+      const { error } = (await response.json()) as { error: { message: string } };
+      expect(error.message).toContain('Two accounts in this file end in 4242');
+    }
+    // One number is one account, however it is written.
+    const same = file(row(one), row('9000 0057 8087 4242'));
+    expect((await upload(same, null)).routes).toMatchObject([{ rows: 2 }]);
+  });
+
+  it('is not shown with its whole number before it is saved, whatever its column is', async () => {
+    const preview = await upload('ca/rbc.csv', null);
+    expect(preview.columns[1]?.samples).toContain('4242#NCL');
+    const mapping = { ...preview.mapping, accountKey: [], accountName: null };
+    for (const shown of [preview, await setUp(preview.id, { mapping })]) {
+      expect(JSON.stringify(shown)).not.toMatch(/0000000000004242|1110001/);
+    }
+  });
+
+  it('is not shown or kept whole either when its column has no name and another role', async () => {
+    const whole = /0000000000004242|0000000000015151|1110001|2220002|3330003|9000005780874242/;
+    const roles = [{ notes: 1 }, { memo: [1] }, { payee: [1] }, { category: 1 }, { tags: 1 }];
+    for (const role of [{}, ...roles, { externalId: 1 }, { currency: 1 }, { accountName: 1 }]) {
+      const { id, mapping } = await upload('ca/rbc-no-names.csv');
+      const none = { accountKey: [], accountName: null, payee: [4], memo: [] };
+      const shown = await setUp(id, { mapping: { ...mapping, ...none, ...role } });
+      const { preview } =
+        db.select().from(importBatches).where(eq(importBatches.id, id)).get() ?? {};
+      const { content: _, ...kept } = preview as { content: string };
+      const all = JSON.stringify([shown, await rowsOf(id), kept]);
+      expect(all, JSON.stringify(role)).not.toMatch(whole);
+    }
+    // No bank is known by these, but the number of a card is as long as no other is.
+    const plain = file(...['1', '2'].map((day) => `3/1${day}/2026,CAFE,9000-0057-8087-4242,-4.75`));
+    const { id, mapping, columns } = await upload(plain.split('\n').slice(1).join('\n'));
+    expect(columns[2]).toMatchObject({ samples: ['4242#EML'], words: [] });
+    await confirm(id, { mapping: { ...mapping, notes: 2, memo: [] } });
+    await commit(id);
+    const notes = db.select({ notes: transactions.notes }).from(transactions).all();
+    expect(notes).toEqual([{ notes: '4242#EML' }, { notes: '4242#EML' }]);
   });
 
   it('is never written down with its whole number, and is not logged', async () => {

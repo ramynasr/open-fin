@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allocate, formatMoney, parseMoney, toDecimal } from './money.ts';
+import { allocate, formatMoney, leadingFirst, parseMoney, toDecimal } from './money.ts';
 
 describe('parseMoney', () => {
   it.each([
@@ -130,4 +130,13 @@ describe('allocate', () => {
     expect(() => allocate(100, [0, 0])).toThrow(RangeError);
     expect(() => allocate(100, [2, -1])).toThrow(RangeError);
   });
+});
+
+it('puts first the currencies with something to show, then the default one', () => {
+  expect(leadingFirst(() => false)).toEqual(['CAD', 'USD']);
+  expect(leadingFirst(() => true)).toEqual(['CAD', 'USD']);
+  expect(leadingFirst((currency) => currency === 'USD')).toEqual(['USD', 'CAD']);
+  // The default of the owner leads among equals, but never without a figure while another has one.
+  expect(leadingFirst(() => true, 'USD')).toEqual(['USD', 'CAD']);
+  expect(leadingFirst((currency) => currency === 'CAD', 'USD')).toEqual(['CAD', 'USD']);
 });

@@ -6,9 +6,10 @@ import { today } from '@/shared/dates';
 import type { Filter } from '@/shared/filters';
 import { searchNames } from '@/shared/search/names';
 import { parseSearch } from '@/shared/search/parse';
+import { PrivacyProvider } from '@/web/components/money';
 import { referenceQueryOptions } from '@/web/lib/reference';
 import { renderWithReference, testId, testReference, typeInto } from '@/web/lib/testing';
-import { SearchBox } from './search-box';
+import { SearchBox, withoutAmounts } from './search-box';
 import { examples } from './search-help';
 
 beforeEach(() => {
@@ -24,7 +25,13 @@ const type = (text: string) => typeInto(box(), text);
 const press = (key: string) => fireEvent.keyDown(box(), { key });
 const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
 
-function Page({ initial, onAsk }: { initial: Filter; onAsk: (filter: Filter) => void }) {
+interface PageProps {
+  initial: Filter;
+  onAsk: (filter: Filter) => void;
+  isOneAccount?: boolean;
+}
+
+function Page({ initial, onAsk, isOneAccount = false }: PageProps) {
   const [filter, setFilter] = useState(initial);
   const change = (next: Filter) => {
     onAsk(next);
@@ -32,7 +39,11 @@ function Page({ initial, onAsk }: { initial: Filter; onAsk: (filter: Filter) => 
   };
   return (
     <>
-      <SearchBox value={filter} onChange={(make) => change(make(filter))} />
+      <SearchBox
+        value={filter}
+        onChange={(make) => change(make(filter))}
+        isOneAccount={isOneAccount}
+      />
       <button type="button" onClick={() => setFilter({ text: 'tea', flagged: true })}>
         Change elsewhere
       </button>
@@ -148,6 +159,28 @@ it('runs a search once a new record puts its mistake right', () => {
   expect(asked).toEqual([{ tagIds: [testId(39)] }]);
 });
 
+it('runs a search again once a new record gives its text another meaning', () => {
+  const asked: Filter[] = [];
+  const client = new QueryClient();
+  const know = (...names: string[]) => {
+    const tags = names.map((name, index) => ({ id: testId(38 + index), name, colour: null }));
+    client.setQueryData(referenceQueryOptions.queryKey, { ...testReference, tags });
+    wait(1);
+  };
+  renderWithReference(<Page initial={{}} onAsk={(filter) => asked.push(filter)} />, client);
+  know('Crème');
+  type('tag:creme');
+  wait(300);
+  expect(asked).toEqual([{ tagIds: [testId(38)] }]);
+  // Now there is one of exactly that name.
+  know('Crème', 'Creme');
+  wait(300);
+  expect(asked.slice(1)).toEqual([{ tagIds: [testId(39)] }]);
+  expect(box().value).toBe('tag:creme');
+  wait(2000);
+  expect(asked).toHaveLength(2);
+});
+
 it('keeps what is typed while its own search comes back', () => {
   const asked: Filter[] = [];
   const withValue = (value: Filter) => (
@@ -239,4 +272,46 @@ it('explains itself with examples that work', () => {
     expect(within(help).getByText(search)).toBeTruthy();
     expect(parseSearch(search, { names, today: today() }).problems, search).toEqual([]);
   }
+});
+
+it('shows the amounts of a search only while it is changed, when amounts are hidden', () => {
+  const asked: Filter[] = [];
+  renderWithReference(
+    <PrivacyProvider hidden>
+      <Page initial={{ text: 'tea', minAmount: 5000 }} onAsk={(filter) => asked.push(filter)} />
+    </PrivacyProvider>,
+  );
+  expect(box().value).toBe('tea amount:••••');
+  fireEvent.focus(box());
+  expect(box().value).toBe('tea amount:>=50');
+  type('tea amount:20..30 category:grocer');
+  wait(2000);
+  expect(screen.getByText(/still the one for “tea amount:••••”/)).toBeTruthy();
+  type('tea amount:20..30');
+  wait(300);
+  fireEvent.blur(box());
+  expect(box().value).toBe('tea amount:••••');
+  expect(asked.at(-1)).toEqual({ text: 'tea', minAmount: 2000, maxAmount: 3000 });
+});
+
+it('does not offer the account on the page of one, where it is refused', () => {
+  renderWithReference(<Page initial={{}} onAsk={() => {}} isOneAccount />);
+  fireEvent.click(screen.getByRole('button', { name: 'How to search' }));
+  const help = screen.getByRole('dialog', { name: 'How to search' });
+  expect(within(help).getByText('category:groceries')).toBeTruthy();
+  expect(help.textContent).not.toMatch(/account/i);
+});
+
+it.each([
+  ['tea amount:50..100 is:pending', 'tea amount:•••• is:pending'],
+  ['amount>1234', 'amount:••••'],
+  ['tea amount<= 1234', 'tea amount:••••'],
+  ['-Amount:"1 234" tea', '-amount:•••• tea'],
+  ['amount:> 12 amount<99', 'amount:•••• amount:••••'],
+  ['amount:50 to 100', 'amount:••••'],
+  ['amount:1 234', 'amount:••••'],
+  ['amount: tea', 'amount:•••• tea'],
+  ['the amount 5', 'the amount 5'],
+])('hides the amounts of "%s"', (search, shown) => {
+  expect(withoutAmounts(search)).toBe(shown);
 });

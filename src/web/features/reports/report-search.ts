@@ -1,3 +1,9 @@
+import {
+  chosenDates,
+  compareQuery,
+  type RangeComparison,
+  rangeComparison,
+} from '@/shared/comparison';
 import { type DateRangeSpec, periodOf, resolveRange, today } from '@/shared/dates';
 import { type Filter, filterFromParams, filterSearch, filterToParams } from '@/shared/filters';
 import { idSchema } from '@/shared/ids';
@@ -23,7 +29,7 @@ import {
   reportViews,
   type SavedReportConfig,
 } from '@/shared/saved-reports';
-import { formatDate, formatMonth } from '@/web/lib/date-text';
+import { describeRange, formatDate, formatMonth } from '@/web/lib/date-text';
 import { filterChips, withoutFilter } from '@/web/lib/filter-chips';
 import { ownSearch } from '@/web/lib/search-params';
 
@@ -38,6 +44,7 @@ const ownParams = ownSearch({
   excluded: ['show'],
   chart: chartKinds,
   view: reportViews,
+  compare: (text) => rangeComparison.safeParse(text).success,
   /** The saved report this was opened from. */
   saved: (text) => idSchema.safeParse(text).success,
   // The figure whose lines are open beside the report.
@@ -45,6 +52,8 @@ const ownParams = ownSearch({
   period: (text) => period.safeParse(text).success,
   part: reportParts,
   group: (text) => group.safeParse(text).success,
+  /** The figure is that of the dates compared with. */
+  of: ['other'],
 });
 
 /** For the route: everything about a report is in the URL, so that a link or a reload shows it again. */
@@ -60,14 +69,20 @@ export const noDrill = {
   period: undefined,
   part: undefined,
   group: undefined,
+  of: undefined,
 };
 
 const lastMonth: DateRangeSpec = { kind: 'last-full', count: 1, unit: 'month' };
 const lastYear: DateRangeSpec = { kind: 'recent', count: 12, unit: 'month' };
 
-/** What the search params ask for, with the defaults filled in. */
-export function readSearch(search: ReportSearch) {
+/** The day it was to the server when it made a report. Until there is one, that of the browser. */
+export const dayOf = (report: Pick<Report, 'today'> | undefined): string =>
+  report?.today ?? today();
+
+/** What to ask the server for. */
+export function readRequest(search: ReportSearch) {
   const config = reportQuery.parse(search);
+  const { compare } = compareQuery.parse(search);
   // Net income always is a table of periods, with a row for each.
   const view = config.type === 'net' ? 'totals' : (search.view ?? 'totals');
   const isOverTime = config.type === 'net' || view === 'matrix';
@@ -75,7 +90,13 @@ export function readSearch(search: ReportSearch) {
     dates: isOverTime ? lastYear : lastMonth,
     ...filterFromParams(search),
   };
-  const { from, to } = resolveRange(filter.dates, today());
+  return { config, filter, view, compare };
+}
+
+/** What the search params ask for on the day `today`, with the defaults filled in. See `dayOf`. */
+export function readSearch(search: ReportSearch, today: string) {
+  const { config, filter, view, compare } = readRequest(search);
+  const { from, to } = resolveRange(filter.dates, today);
   const isOneMonth = from !== null && periodOf(from, 'month') === periodOf(to, 'month');
   const charts = chartKinds.filter(
     // Tags overlap, so they are no shares of a whole.
@@ -83,11 +104,29 @@ export function readSearch(search: ReportSearch) {
   );
   const chart =
     charts.find((kind) => kind === search.chart) ?? (isOneMonth ? 'bars' : ('time' as ChartKind));
-  const drill = search.currency ? drillQuery.parse(search) : null;
+  const isOther = search.of === 'other';
+  const drill = search.currency && (compare || !isOther) ? drillQuery.parse(search) : null;
   /** For saving it. The dates are a rule, and the chart is only named when the owner chose one. */
-  const saved: SavedReportConfig = { ...config, view, chart: search.chart, filter };
-  return { config, filter, view, charts, chart, drill, isOneMonth, saved };
+  const saved: SavedReportConfig = { ...config, view, chart: search.chart, compare, filter };
+  return {
+    ...{ config, filter, view, charts, chart, compare, isOneMonth, saved },
+    ...{ drill, isOther, today },
+  };
 }
+
+/**
+ * The filter for the lines of a figure in a report that compares. Its dates are those that the server
+ * counted: worked out again here, on another day or in another time zone, they could be others. Null
+ * when the report has no such dates.
+ */
+export function drillFilter(filter: Filter, report: Report, isOther: boolean): Filter | null {
+  const range = isOther ? report.comparison?.other : report.range;
+  if (!range) return null;
+  const { from, to } = range;
+  // All time has no first day to name. The server counts it up to its own today both times.
+  return from && to ? { ...filter, dates: { kind: 'fixed', from, to } } : filter;
+}
+
 export type ReportState = ReturnType<typeof readSearch>;
 
 /** The search params that show a saved report. */
@@ -101,25 +140,50 @@ export const searchFor = (
 export const isSameReport = (a: SavedReportConfig, b: SavedReportConfig) =>
   JSON.stringify(searchFor(a)) === JSON.stringify(searchFor(b));
 
-/** For example "Spending by category, per month". */
+/** What a comparison is called in a choice, a chart and a table. */
+export const compareLabels = {
+  prior: 'Prior period',
+  'last-year': 'Same period last year',
+  chosen: 'Other dates',
+} as const;
+export const compareLabel = (compare: RangeComparison) =>
+  compare === 'prior' || compare === 'last-year' ? compareLabels[compare] : compareLabels.chosen;
+
+/** For the middle of a sentence. The rest may hold names of months. */
+export const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
+/** For example "Spending by category, per month". With a comparison there are no periods. */
 export function describeReport({
   type,
   by,
   bucket,
   view,
-}: Pick<SavedReportConfig, 'type' | 'by' | 'bucket' | 'view'>): string {
+  compare,
+}: Pick<SavedReportConfig, 'type' | 'by' | 'bucket' | 'view' | 'compare'>): string {
+  if (compare) {
+    const dates = chosenDates(compare);
+    const other = dates
+      ? describeRange({ kind: 'fixed', ...dates })
+      : `the ${compareLabel(compare).toLowerCase()}`;
+    const what = describeReport({ type, by, bucket, view: 'totals' });
+    return `${type === 'net' ? typeLabels.net : what}, compared with ${other}`;
+  }
   if (type === 'net') return `${typeLabels.net}, per ${bucket}`;
   const what = `${typeLabels[type]} by ${groupingLabels[by].toLowerCase()}`;
   return view === 'matrix' ? `${what}, per ${bucket}` : what;
 }
 
 /** The first and last day a report covers. */
-export const datesOf = ({ range: { from, to } }: Pick<Report, 'range'>) =>
-  `${from ? formatDate(from) : 'the first line'} to ${formatDate(to ?? today())}`;
+export const datesOf = ({ range: { from, to }, ...report }: Pick<Report, 'range' | 'today'>) =>
+  `${from ? formatDate(from) : 'the first line'} to ${formatDate(to ?? dayOf(report))}`;
 
 /** What a report is narrowed to besides its dates, for paper, where the filter bar is not. */
-export function describeFilter(filter: Filter, reference: Reference | undefined): string {
-  const chips = filterChips(withoutFilter(filter, 'date'), reference);
+export function describeFilter(
+  filter: Filter,
+  reference: Reference | undefined,
+  isHidden: boolean,
+): string {
+  const chips = filterChips(withoutFilter(filter, 'date'), reference, isHidden);
   return chips.length > 0 ? chips.map(({ label }) => label).join('. ') : 'No filters';
 }
 

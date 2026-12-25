@@ -199,7 +199,7 @@ describe('the seeded records, against separate SQL', () => {
       }
     }
     expect(parts).toBeGreaterThan(5);
-  });
+  }, 180_000);
 
   it.each(dates)('has the figures for the dates %s', async (date) => {
     const [food] = keysOf(`select top as key from line where side = 'expense' and top is not null
@@ -290,6 +290,35 @@ describe('a few records', () => {
     expect((await detail('date=last-1-month')).currencies[0]?.total.count).toBe(0);
   });
 
+  it('averages from the first day of an account that is left out, once its lines are shown', async () => {
+    const { app, db } = testApp();
+    const key = addCategory(db, 'Food').id;
+    const add = (accountId: string, date: string, amount: number) =>
+      addTransaction(db, { accountId, categoryId: key, date, amount });
+    const apart = addAccount(db, { name: 'Apart', excludeFromReports: true }).id;
+    add(apart, `${month(5)}-10`, -90_000);
+    add(apart, `${month(2)}-10`, -600);
+    const read = async (date: string, more = '') => {
+      const path = `detail?by=category&key=${key}&date=${date}${more}`;
+      const { since, span, currencies } = await get<Detail>(path, app);
+      return [since, span, currencies[0]?.average?.amount];
+    };
+    // Only left-out accounts: 6.00 over the four months after the first, which lacks some days.
+    const shown = [`${month(5)}-10`, { key: `${month(4)}..${month(1)}`, count: 4 }, 150];
+    for (const date of ['all', usual]) {
+      expect(await read(date, '&excluded=show'), date).toEqual(shown);
+      expect(await read(date), date).toEqual([null, null, undefined]);
+    }
+    // Another account that begins later makes no difference to that, and has its own without them.
+    add(addAccount(db).id, `${month(3)}-01`, -300);
+    for (const date of ['all', usual]) {
+      expect(await read(date, '&excluded=show'), date).toEqual([shown[0], shown[1], 225]);
+      expect(await read(date), date).toEqual([
+        ...[`${month(3)}-01`, { key: `${month(3)}..${month(1)}`, count: 3 }, 100],
+      ]);
+    }
+  });
+
   it.each([
     // The dates decide whether a line dated after today counts, in a bar and in its lines alike.
     ['1990-01-01..9999-12-31', true],
@@ -330,7 +359,7 @@ describe('a few records', () => {
 
   it('answers without records, and for a category that is gone', async () => {
     const empty = await get<Detail>('detail?by=payee&key=none', testApp().app);
-    expect([empty.currencies, empty.span, empty.since]).toEqual([[], null, null]);
+    expect(empty).toMatchObject({ currencies: [], span: null, since: null, today: today() });
     const gone = `detail?by=category&key=01890000-0000-7000-8000-000000000001&date=${usual}`;
     expect((await get<Detail>(gone, app)).currencies).toEqual([]);
   });

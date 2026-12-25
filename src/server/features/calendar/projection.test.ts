@@ -143,6 +143,20 @@ describe('what counts', () => {
     ]);
   });
 
+  it('still calls it an estimate when a series with another amount left it as it was', async () => {
+    const { id: accountId } = opened({}, 10_000);
+    const { seriesId, occurrenceId } = await addSeries(accountId, {
+      ...{ startDate: inDays(-5), schedule: { every: 'week', interval: 4 }, matchMode: 'any' },
+    });
+    const overdue = async () => only(await read()).events.filter(({ date }) => date < on);
+    await call('PATCH', `/recurring/${seriesId}`, { amount: -6000 });
+    expect(await overdue()).toMatchObject([{ amount: -5000, isEstimate: true }]);
+    await call('PATCH', `/recurring/occurrences/${occurrenceId}`, { amount: -5500 });
+    expect(await overdue()).toMatchObject([{ amount: -5500, isEstimate: false }]);
+    await call('PATCH', `/recurring/${seriesId}`, { amount: -7000 });
+    expect(await overdue()).toMatchObject([{ amount: -5500, isEstimate: false }]);
+  });
+
   it('counts a split once, and nothing that is deleted', async () => {
     const { id: accountId } = opened({}, 0);
     const split = addTransaction(db, { accountId, amount: -300, date: inDays(2) });
@@ -273,6 +287,10 @@ describe('accounts', () => {
       ['CAD', 5],
       ['USD', 70],
     ]);
+    // The owner's own comes first.
+    await call('PATCH', '/data/preferences', { currency: 'USD' });
+    const after = (await read()).currencies;
+    expect(after.map(({ currency }) => currency)).toEqual(['USD', 'CAD']);
   });
 
   it('says when cash goes below zero and a card past its limit', async () => {

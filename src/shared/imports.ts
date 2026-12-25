@@ -442,6 +442,8 @@ export interface UndoPlan {
   edited: number;
   /** Stands for those as they are. Whoever says what happens to them names it. */
   editedPlan: string;
+  /** Entries of goals that name one of those. They stay without that link when it goes. */
+  goalEntries: { withdrawals: number; contributions: number };
   /** Existing ones that lose what the import gave them. */
   restored: number;
   /** Deleted ones that are deleted again. */

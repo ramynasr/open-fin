@@ -20,12 +20,13 @@ import type { DateRange } from '@/shared/dates';
 import { api, send } from '@/web/lib/api';
 import { formatDate } from '@/web/lib/date-text';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
+import { preferencesQuery } from '@/web/lib/preferences';
 import { focusPage } from './use-kept-focus';
 
 export const accountsQuery = (showHidden: boolean) =>
   featureQuery({
     queryKey: ['accounts', 'list', showHidden],
-    dependsOn: ['transactions'],
+    dependsOn: ['transactions', 'goals'],
     queryFn: () => send(api.accounts.$get({ query: showHidden ? { include: 'hidden' } : {} })),
     placeholderData: keepPreviousData,
   });
@@ -33,7 +34,7 @@ export const accountsQuery = (showHidden: boolean) =>
 export const accountQuery = (accountId: string, range: Partial<DateRange>) =>
   featureQuery({
     queryKey: ['accounts', 'detail', accountId, range],
-    dependsOn: ['transactions'],
+    dependsOn: ['transactions', 'goals'],
     queryFn: () => send(api.accounts[':accountId'].$get({ param: { accountId }, query: range })),
   });
 
@@ -50,7 +51,13 @@ function changeLists(
 const isOut = (account: Account | null) => account !== null && (account.closed || account.hidden);
 
 /** The list with an account as it is now, or without it. It gets its trend with the next answer. */
-function withSaved(list: AccountList, id: string, saved: Account | null, all: boolean) {
+function withSaved(
+  client: QueryClient,
+  list: AccountList,
+  id: string,
+  saved: Account | null,
+  all: boolean,
+) {
   const accounts = list.groups.flatMap((group) => group.accounts);
   const old = accounts.find((account) => account.id === id);
   if (!old) return list;
@@ -61,12 +68,13 @@ function withSaved(list: AccountList, id: string, saved: Account | null, all: bo
       : // The server puts it at the end of its new group.
         [...accounts.filter((account) => account !== old), ...shown];
   const hiddenCount = list.hiddenCount - Number(isOut(old)) + Number(isOut(saved));
-  return { groups: groupAccounts(next), hiddenCount };
+  const { currency } = client.getQueryData(preferencesQuery.queryKey) ?? {};
+  return { groups: groupAccounts(next, currency), hiddenCount };
 }
 
 /** Shows the answer to a save at once, whether or not the pages can load again. */
 export function showSaved(client: QueryClient, account: Account) {
-  changeLists(client, (list, all) => withSaved(list, account.id, account, all));
+  changeLists(client, (list, all) => withSaved(client, list, account.id, account, all));
   client.setQueriesData<AccountDetail>(
     { queryKey: ['accounts', 'detail', account.id] },
     (detail) => detail && { ...detail, account },
@@ -123,7 +131,7 @@ export function useDeleteAccount(accountId: string, onDeleted?: () => Promise<vo
       toast.success(`${name} is deleted`);
       await onDeleted?.();
       client.removeQueries({ queryKey: ['accounts', 'detail', accountId] });
-      changeLists(client, (list, all) => withSaved(list, accountId, null, all));
+      changeLists(client, (list, all) => withSaved(client, list, accountId, null, all));
       // Everything the database removes along with an account, or that names one.
       void invalidate(
         client,
@@ -177,6 +185,8 @@ export function useReorder(loaded: AccountGroup[]) {
   latest.current = { groups, orders };
   const place = (kind: AccountOrder['kind'], ids: string[] | undefined) =>
     setOrders((current) => ({ ...current, [kind]: ids }));
+  /** The orders that are being saved. */
+  const saving = useRef(new Set<string[]>());
 
   const { mutate } = useMutation({
     // One after another, so that the last order sent is the one that stays.
@@ -191,6 +201,7 @@ export function useReorder(loaded: AccountGroup[]) {
       })),
     onError: showError,
     onSettled: (_data, _error, { kind, accountIds }) => {
+      saving.current.delete(accountIds);
       // A newer order stays.
       setOrders((current) =>
         current[kind] === accountIds ? { ...current, [kind]: undefined } : current,
@@ -201,6 +212,7 @@ export function useReorder(loaded: AccountGroup[]) {
   });
   function store(kind: AccountOrder['kind'], accountIds: string[]) {
     place(kind, accountIds);
+    saving.current.add(accountIds);
     mutate({ kind, accountIds });
   }
 
@@ -219,8 +231,8 @@ export function useReorder(loaded: AccountGroup[]) {
     /** Returns what puts the group back in the order it has now. */
     hold(kind: AccountOrder['kind']) {
       const before = latest.current.orders[kind];
-      // An order still on its way is sent once more, which also ends it being held here.
-      return () => (before ? store(kind, before) : place(kind, undefined));
+      // By then it may be saved or refused, and the list has what is stored.
+      return () => place(kind, before && saving.current.has(before) ? before : undefined);
     },
   };
 }

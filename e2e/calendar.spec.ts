@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
-import { addDays, addMonths, today } from '../src/shared/dates';
+import type { CalendarDay, CalendarMonth } from '../src/shared/calendar';
+import { addDays, addMonths, addPeriods, periodOf, today } from '../src/shared/dates';
 import type { Reference } from '../src/shared/reference';
 import { expect, test } from './test';
 
@@ -218,4 +219,231 @@ test('the focus stays in the panel after a deletion or another date, and goes ba
   await expect(section(page).getByText(/^At the end of each day/)).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(section(page).getByRole('figure').locator(':focus')).toHaveCount(1);
+});
+
+const fullDate = new Intl.DateTimeFormat('en-CA', { dateStyle: 'full', timeZone: 'UTC' });
+const monthText = new Intl.DateTimeFormat('en-CA', {
+  ...{ month: 'long', year: 'numeric', timeZone: 'UTC' },
+});
+const formatMonth = (month: string) => monthText.format(new Date(`${month}-01`));
+const rentMonth = periodOf(rentDay, 'month');
+/** A day of the month: a cell of the grid, or an item of the list on a phone. */
+function monthDay(page: Page, date: string) {
+  const isPhone = (page.viewportSize()?.width ?? 0) < 640;
+  const name = fullDate.format(new Date(date));
+  if (!isPhone) return page.locator(`[role=gridcell][data-date="${date}"]`);
+  const button = page.getByRole('button', { name });
+  return page
+    .getByRole('list', { name: formatMonth(date.slice(0, 7)) })
+    .getByRole('listitem')
+    .filter({ has: button });
+}
+/** What takes the focus of that day. */
+const dayStop = (page: Page, date: string) =>
+  monthDay(page, date).and(page.getByRole('gridcell')).or(monthDay(page, date).getByRole('button'));
+
+test('the month has the rent on its day, and opens it by keyboard', async ({ page }) => {
+  await page.goto('/calendar');
+  await page.getByRole('tab', { name: 'Month' }).click();
+  await expect(page).toHaveURL(/view=month/);
+  await page.getByRole('button', { name: 'Next month' }).click();
+  await expect(
+    page.getByRole('heading', { name: `In and out in ${formatMonth(rentMonth)}` }),
+  ).toBeVisible();
+  await expect(monthDay(page, rentDay)).toContainText('Upcoming:Rent');
+  expect(await overflow(page)).toBe(0);
+
+  const stop = dayStop(page, rentDay);
+  await stop.focus();
+  await page.keyboard.press('Enter');
+  await expect(panel(page)).toHaveAccessibleName(formatDate(rentDay));
+  await expect(panel(page).getByRole('listitem').filter({ hasText: 'Rent' })).toContainText(
+    'Bill · Bills Chequing',
+  );
+  await page.keyboard.press('Escape');
+  await expect(panel(page)).toHaveCount(0);
+  await expect(stop).toBeFocused();
+});
+
+test('the arrow keys move between the days of the grid', async ({ page }) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 640, 'a phone has a list of days');
+  await page.goto(`/calendar?view=month&month=${rentMonth}`);
+  const tenth = addDays(rentDay, 9);
+  await monthDay(page, tenth).focus();
+  for (const [key, days] of [
+    ['ArrowRight', 1],
+    ['ArrowDown', 8],
+    ['ArrowLeft', 7],
+    ['ArrowUp', 0],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect(monthDay(page, addDays(tenth, days))).toBeFocused();
+  }
+});
+
+test('the keys lead to the ends of a week and to other months, and Tab skips the panels', async ({
+  page,
+}) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 640, 'a phone has a list of days');
+  await page.goto('/calendar?view=month&month=2026-01');
+  const focused = page.locator(':focus');
+  await monthDay(page, '2026-01-31').focus();
+  const scroll = await page.evaluate(() => window.scrollY);
+  for (const [key, date] of [
+    ['Home', '2026-01-25'],
+    ['End', '2026-01-31'],
+    ['PageDown', '2026-02-28'],
+    ['PageUp', '2026-01-28'],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect(focused).toHaveAttribute('data-date', date);
+    // February 2026 has a week less, which makes the page shorter.
+    if (key === 'End') expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
+  }
+  await expect(page).toHaveURL(/month=2026-01/);
+  await expect(page.getByRole('grid')).toHaveAccessibleDescription(/Page Up and Page Down/);
+
+  for (const name of ['Month', 'Projected balance']) {
+    await page.getByRole('tab', { name }).click();
+    await expect(page.locator('[aria-busy=false]')).toBeVisible();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('combobox', { name: /Accounts/ })).toBeFocused();
+  }
+});
+
+test('keys go on from a month that is loading, and the focus survives one that fails', async ({
+  page,
+  consoleErrors,
+}) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 640, 'a phone has a list of days');
+  let answer: 'now' | 'later' | 'never' = 'now';
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/calendar/month?*', async (route) => {
+    if (answer === 'later') await released;
+    if (answer !== 'never') return route.continue();
+    const error = { code: 'validation', message: 'Refused by the test' };
+    return route.fulfill({ status: 400, json: { error } });
+  });
+  // One where the grid is taller than the window, so that there is something to scroll.
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await page.goto('/calendar?view=month&month=2026-01');
+  const focused = page.locator(':focus');
+  await monthDay(page, '2026-01-21').focus();
+  answer = 'later';
+  await page.keyboard.press('PageDown');
+  await expect(page.locator('[aria-busy=true]')).toBeVisible();
+  // The browser takes the focus from what is inert.
+  await expect(focused).toHaveCount(0);
+  const scroll = await page.evaluate(() => window.scrollY);
+  await page.keyboard.press('PageDown');
+  await expect(page).toHaveURL(/month=2026-03/);
+  expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
+  answer = 'now';
+  release();
+  await expect(focused).toHaveAttribute('data-date', '2026-03-21');
+  await expect(page.getByRole('grid')).toHaveAccessibleName(/^March 2026/);
+
+  answer = 'never';
+  await page.keyboard.press('PageDown');
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeFocused();
+  answer = 'now';
+  await page.keyboard.press('Enter');
+  await expect(focused).toHaveAttribute('data-date', '2026-04-21');
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 400')]);
+});
+
+test('no amount is cut in the narrowest grid, a long name is', async ({ page, freshApp }) => {
+  const { accounts } = (await (
+    await page.request.get(`${freshApp.url}/api/reference`)
+  ).json()) as Reference;
+  const everyday = accounts.find(({ name }) => name === 'Everyday Chequing');
+  const [month, ordinary] = [3, 4].map((count) =>
+    addPeriods(periodOf(today(), 'month'), count),
+  ) as [string, string];
+  for (const [date, amount] of [
+    [`${month}-10`, -345_678],
+    [`${month}-10`, 1_234_567],
+    [`${month}-11`, -12_345_678],
+    [`${month}-12`, -8_697],
+    // What a screen reader hears about these must not widen the page.
+    ...[17, 18, 19, 20, 21, 22, 23].map((day) => [`${month}-${day}`, -5_432_109_876] as const),
+    // Money in on each day of a week, in the thousands: the sign makes it wider than money out.
+    ...[17, 18, 19, 20, 21, 22, 23].map((day) => [`${ordinary}-${day}`, 888_888] as const),
+  ] as const) {
+    const added = await page.request.post(`${freshApp.url}/api/transactions`, {
+      headers: { origin: freshApp.url },
+      data: {
+        ...{ accountId: everyday?.id, date, amount },
+        payeeName: 'The Extraordinarily Long Company of Cardboard Moose Repairs',
+      },
+    });
+    expect(added.ok(), await added.text()).toBe(true);
+  }
+  for (const width of [640, 768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${freshApp.url}/calendar?view=month&month=${month}`);
+    const cell = page.locator(`[role=gridcell][data-date="${month}-10"]`);
+    await expect(cell).toContainText('$12,345.67');
+    const cut = await page.getByRole('grid').evaluate((grid) => {
+      return [...grid.querySelectorAll('.whitespace-nowrap')].flatMap((amount) => {
+        const [own, cell] = [amount, amount.closest('td') as Element].map((element) =>
+          element.getBoundingClientRect(),
+        ) as [DOMRect, DOMRect];
+        return own.left >= cell.left && own.right <= cell.right ? [] : [amount.textContent];
+      });
+    });
+    expect(cut, `${width} px`).toEqual([]);
+    const name = cell.getByText(/^The Extraordinarily Long/).first();
+    expect(await name.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+    expect(await overflow(page)).toBe(0);
+  }
+
+  // With ordinary amounts nothing has to scroll, also where the menu takes some room.
+  await page.setViewportSize({ width: 768, height: 900 });
+  const around = [-2, -1, 1].map((count) => addPeriods(periodOf(today(), 'month'), count));
+  for (const shown of [ordinary, ...around]) {
+    await page.goto(`${freshApp.url}/calendar?view=month&month=${shown}`);
+    const grid = page.getByRole('grid', { name: formatMonth(shown) });
+    await expect(grid).toBeVisible();
+    expect(
+      await grid.evaluate(({ parentElement: box }) =>
+        box ? box.scrollWidth - box.clientWidth : -1,
+      ),
+      shown,
+    ).toBe(0);
+  }
+});
+
+test('a day of the month leads to exactly its transactions, a year back too', async ({ page }) => {
+  const lastMonth = addPeriods(periodOf(today(), 'month'), -1);
+  const response = await page.request.get(`/api/calendar/month?month=${lastMonth}`);
+  const { days } = (await response.json()) as CalendarMonth;
+  const countOf = ({ entries }: CalendarDay) =>
+    entries.filter(({ source }) => source === 'transaction').length;
+  const [busiest] = days
+    .filter(({ isOutside }) => !isOutside)
+    .toSorted((a, b) => countOf(b) - countOf(a));
+  if (!busiest) throw new Error('Last month has no days');
+  expect(countOf(busiest)).toBeGreaterThan(3);
+
+  await page.goto(`/calendar?view=month&month=${lastMonth}`);
+  await dayStop(page, busiest.date).click();
+  await expect(panel(page).getByRole('button', { name: /^Open transaction: / })).toHaveCount(
+    countOf(busiest),
+  );
+  await panel(page).getByRole('link', { name: 'Open in Transactions' }).click();
+  await expect(page.locator('tr[data-row]')).toHaveCount(countOf(busiest));
+
+  for (const months of [-12, 12]) {
+    const month = addPeriods(periodOf(today(), 'month'), months);
+    await page.goto(`/calendar?view=month&month=${month}`);
+    await expect(
+      page.getByRole('heading', { name: `In and out in ${formatMonth(month)}` }),
+    ).toBeVisible();
+    await expect(page.getByText(/is worked out up to/)).toHaveCount(0);
+    await expect(page.getByText('Nothing in or out')).toHaveCount(0);
+  }
 });

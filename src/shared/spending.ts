@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { type AlignedGroup, alignGroups, emptyFigure } from './aligned-groups.ts';
 import {
   averageOf,
   comparePeriod,
@@ -7,13 +8,20 @@ import {
   isInProgress,
   type PeriodComparison,
 } from './comparison.ts';
-import { addPeriods, type DateRange, daysInRange, periodRange, periodUnit } from './dates.ts';
+import {
+  addPeriods,
+  type DateRange,
+  daysInRange,
+  periodOf,
+  periodRange,
+  periodUnit,
+} from './dates.ts';
 import type { LedgerLine } from './ledger.ts';
-import { type Currency, currencies, defaultCurrency } from './money.ts';
+import { type Currency, leadingFirst } from './money.ts';
 import {
   buildReport,
   type CurrencyReport,
-  ownPart,
+  type Figure,
   type Report,
   type ReportConfig,
   type ReportGroup,
@@ -23,14 +31,31 @@ import {
 
 export const spendingGroupings = ['category', 'payee', 'tag'] as const;
 
+export const spendingUnits = ['month', 'quarter', 'year'] as const;
+
 /** `GET /api/spending`, together with the shared filter. The period takes the place of its dates. */
 export const spendingQuery = z.object({
   /** A month, quarter or year. Not before 1900, because the periods before it are looked at too. */
-  period: z.string().regex(/^(19|2\d)\d{2}(-Q[1-4]|-(0[1-9]|1[0-2]))?$/, 'Expected a period'),
+  period: z
+    .string()
+    .regex(/^(19|2\d)\d{2}(-Q[1-4]|-(0[1-9]|1[0-2]))?$/, 'Expected a period')
+    .optional(),
+  /** Without a `period`: how long the current one is to be. */
+  per: z.enum(spendingUnits).optional(),
   by: z.enum(spendingGroupings).default('category'),
   compare: z.enum(comparisons).default('prior'),
 });
-export type SpendingQuery = z.infer<typeof spendingQuery>;
+export type SpendingRequest = z.infer<typeof spendingQuery>;
+export type SpendingQuery = SpendingRequest & { period: string };
+
+/** The period a request is about on the day `on`: the current one without any, or before it begins. */
+export function spendingPeriod(
+  { period, per = 'month' }: Pick<SpendingRequest, 'period' | 'per'>,
+  on: string,
+): string {
+  const current = periodOf(on, period ? periodUnit(period) : per);
+  return period && period < current ? period : current;
+}
 
 export interface SpendingGroup extends ReportGroup {
   /** What it is compared with, in minor units. Null when there is nothing to compare with. */
@@ -57,6 +82,10 @@ export interface SpendingSection extends CurrencyReport {
 }
 
 export interface Spending {
+  /** That of `spendingPeriod`. */
+  period: string;
+  /** The day it is to the server. */
+  today: string;
   /** Up to today while the period is in progress. */
   range: DateRange;
   isInProgress: boolean;
@@ -64,7 +93,10 @@ export interface Spending {
   comparison: PeriodComparison;
   /** The day the records begin. Null without any. */
   since: string | null;
-  /** The spending report of the period, with a section for each currency in any of the reports. */
+  /**
+   * The spending report of the period, with a section for each currency in any of the reports. Those
+   * with something in the period come first.
+   */
   current: Omit<Report, 'currencies'> & { currencies: SpendingSection[] };
   /** The income report of the period. See `incomeConfig`. */
   income: Report;
@@ -103,52 +135,28 @@ export const incomeConfig = (query: Pick<SpendingQuery, 'period' | 'by'>): Repor
 
 /** The dates of all the lines that `buildSpending` needs, so that one read is enough. */
 export function spendingRange(
-  { period, compare }: SpendingQuery,
+  request: SpendingRequest,
   on: string,
   since: string | null,
 ): DateRange {
+  const { compare } = request;
+  const period = spendingPeriod(request, on);
   const range = historyRange(period, on);
   const earliest = comparePeriod(period, compare, on, since).spans.at(-1);
   return earliest && earliest.from < range.from ? { ...range, from: earliest.from } : range;
 }
 
 /** Puts beside each group what it is compared with: the average over the same group in `before`. */
-function compareGroups(now: ReportGroup[], before: ReportGroup[][]): SpendingGroup[] {
-  const others = before.map((groups) => new Map(groups.map((group) => [group.key, group])));
-  const known = new Set(now.map(({ key }) => key));
-  const gone = new Map(
-    before.flat().flatMap((group) => (known.has(group.key) ? [] : [[group.key, group]])),
-  );
-  const compared = (key: string) => averageOf(others.map((map) => map.get(key)?.amount ?? 0));
-  /** Of the group now and in each period before. If any has parts, lines directly in it are one too. */
-  const partsOf = (key: string, group?: ReportGroup) => {
-    const sides = [group, ...others.map((map) => map.get(key))];
-    const hasParts = sides.some((side) => side && side.children.length > 0);
-    const [parts = [], ...partsBefore] = sides.map((side) =>
-      hasParts && side?.children.length === 0 ? [ownPart(side)] : (side?.children ?? []),
-    );
-    return compareGroups(parts, partsBefore);
-  };
-  return [
-    ...now.map((group) => ({
-      ...group,
-      compared: compared(group.key),
-      children: partsOf(group.key, group),
-    })),
-    ...[...gone.values()]
-      .map((group) => ({
-        ...group,
-        ...nothing,
-        share: 0,
-        periods: [null],
-        compared: compared(group.key),
-        children: partsOf(group.key),
-      }))
-      .sort((a, b) => (b.compared ?? 0) - (a.compared ?? 0)),
-  ];
-}
+export const compareGroups = (now: ReportGroup[], before: ReportGroup[][]): SpendingGroup[] =>
+  alignGroups(now, before, 1).map(withAverage);
 
-const nothing = { amount: 0, income: 0, spending: 0, refunds: 0, count: 0 };
+const withAverage = ({ others, ...group }: AlignedGroup): SpendingGroup => ({
+  ...group,
+  compared: averageOf(others.map((figure) => figure?.amount ?? 0)),
+  children: group.children.map(withAverage),
+});
+
+const nothing = emptyFigure();
 
 /**
  * Everything the spending page shows of a period, from one read of `spendingRange` with scope
@@ -156,10 +164,11 @@ const nothing = { amount: 0, income: 0, spending: 0, refunds: 0, count: 0 };
  */
 export function buildSpending(
   lines: readonly LedgerLine[],
-  query: SpendingQuery,
+  request: SpendingRequest,
   records: ReportRecords,
   { on, since }: { on: string; since: string | null },
 ): Spending {
+  const query = { ...request, period: spendingPeriod(request, on) };
   const { period, compare } = query;
   const config = spendingConfig(query);
   const range = currentSpan(period, on);
@@ -179,13 +188,19 @@ export function buildSpending(
   const sectionOf = (report: Pick<Report, 'currencies'>, currency: Currency) =>
     report.currencies.find((section) => section.currency === currency);
   // The months before count as a whole: a line in the rest of the oldest one is in no other report.
-  const present = currencies
-    .filter((currency) =>
-      [history, income, ...before, ...daysBefore].some((report) => sectionOf(report, currency)),
-    )
-    .sort((a, b) => Number(b === defaultCurrency) - Number(a === defaultCurrency));
+  const isIn = (currency: Currency) =>
+    [history, income, ...before, ...daysBefore].some((report) => sectionOf(report, currency));
+  const hasFigure = (figures: Figure[] = []) => figures.some(({ amount }) => amount !== 0);
+  // The page draws the days and the groups of the period, so either is something to begin with.
+  const isShown = (currency: Currency) =>
+    hasFigure(sectionOf(daysNow, currency)?.periods) ||
+    hasFigure(sectionOf(current, currency)?.groups);
+  const present = leadingFirst(isShown, records.defaultCurrency).filter(isIn);
+  const lead = present.find(isShown) ?? null;
 
   return {
+    period,
+    today: on,
     range,
     isInProgress: isInProgress(period, on),
     comparison,
@@ -194,6 +209,7 @@ export function buildSpending(
     history,
     current: {
       ...current,
+      leads: { income: null, spending: lead, amount: lead },
       currencies: present.map((currency): SpendingSection => {
         const section = sectionOf(current, currency);
         const others = before.map((report) => sectionOf(report, currency));

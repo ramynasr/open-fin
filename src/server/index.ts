@@ -1,17 +1,24 @@
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
-import { closeDatabase, openDatabase } from '../db/client.ts';
+import { openDatabase } from '../db/client.ts';
 import { addDefaultCategories } from '../db/default-categories.ts';
 import { createApp } from './app.ts';
 import { apiUrl, readEnv } from './env.ts';
+import { removeLeftovers } from './features/data/files.ts';
 import { startFolderWatch } from './features/imports/folder.ts';
+import { createHttpClient } from './features/sync/http.ts';
+import { configureSync } from './features/sync/setup.ts';
+import { clearLeftovers } from './features/sync/store.ts';
 import { startDailyTimer } from './lib/hooks.ts';
+import { LiveDatabase } from './lib/live-db.ts';
 
 const env = readEnv(process.env);
 const webRoot =
   process.env.NODE_ENV === 'production'
     ? fileURLToPath(new URL('../../dist', import.meta.url))
     : undefined;
+
+configureSync({ http: env.demoBanks ? null : createHttpClient() });
 
 const db = open(env.databasePath);
 const app = createApp({ db, webRoot, allowedHosts: env.allowedHosts });
@@ -25,8 +32,8 @@ const options = {
 let stopFolderWatch = () => {};
 const server = serve(options, () => {
   console.log(`Open Fin is listening on ${apiUrl(env)}`);
-  startDailyTimer(db);
-  stopFolderWatch = startFolderWatch(db);
+  startDailyTimer((work) => db.use(work));
+  stopFolderWatch = startFolderWatch((work) => db.use(work));
 });
 
 server.on('error', stopWith);
@@ -35,7 +42,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {
     stopFolderWatch();
     server.close(() => {
-      closeDatabase(db);
+      db.close();
       process.exit(0);
     });
   });
@@ -45,7 +52,10 @@ function open(path: string) {
   try {
     const db = openDatabase(path);
     addDefaultCategories(db);
-    return db;
+    clearLeftovers(db);
+    const live = new LiveDatabase(db);
+    removeLeftovers(live.path);
+    return live;
   } catch (error) {
     return stopWith(error as Error);
   }

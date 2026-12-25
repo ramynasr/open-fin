@@ -1,7 +1,7 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { List } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useRef } from 'react';
-import { type DateRange, periodOf, periodRange, today } from '@/shared/dates';
+import { type DateRange, periodOf, periodRange } from '@/shared/dates';
 import type { Detail, DetailSection as Section } from '@/shared/detail';
 import { filterToParams } from '@/shared/filters';
 import type { LedgerLine } from '@/shared/ledger';
@@ -9,7 +9,7 @@ import { type Currency, formatMoney } from '@/shared/money';
 import type { Reference } from '@/shared/reference';
 import type { Drill, Report, ReportGroup } from '@/shared/reports';
 import { BarSeries } from '@/web/components/charts/charts';
-import { Money, useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { StatCard } from '@/web/components/stat-card';
 import { Button } from '@/web/components/ui/button';
 import { formatDate } from '@/web/lib/date-text';
@@ -63,7 +63,8 @@ export function DetailSection(props: SectionProps) {
     groups: ReportGroup[],
     openAs: (key: string) => DetailTarget,
   ) => {
-    const report: Report = { ...config, by: groupedBy, range, periods: [], currencies: [] };
+    const leads = { income: null, spending: null, amount: null };
+    const report: Report = { ...config, by: groupedBy, range, periods: [], currencies: [], leads };
     return (
       <GroupTable
         report={report}
@@ -83,7 +84,7 @@ export function DetailSection(props: SectionProps) {
               label={
                 range.from
                   ? `${verbs[type]}, ${datesOf(detail)}`
-                  : `${verbs[type]} up to ${formatDate(range.to ?? today())}`
+                  : `${verbs[type]} up to ${formatDate(range.to ?? detail.today)}`
               }
               value={<Money amount={total.amount} currency={currency} />}
             />
@@ -152,9 +153,10 @@ export function DetailSection(props: SectionProps) {
 }
 
 /** With several currencies, each has a heading above those of its blocks. */
-const Level = createContext<'h2' | 'h3'>('h2');
+export const Level = createContext<'h2' | 'h3'>('h2');
 
-function Block({ title, children }: { title: string; children: ReactNode }) {
+/** A part of a section, under a heading of its own. */
+export function Block({ title, children }: { title: string; children: ReactNode }) {
   const Heading = useContext(Level);
   return (
     <div className="min-w-0 space-y-3">
@@ -166,7 +168,7 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
 
 /** What the figures above the chart do and do not cover. */
 function Notes({
-  detail: { span, since, months, range },
+  detail: { span, since, today, months, range },
   refunds,
   currency,
 }: {
@@ -176,7 +178,7 @@ function Notes({
 }) {
   const [first, last] = [months[0], months.at(-1)];
   const isCutShort = since !== null && first !== undefined && since > periodRange(first).from;
-  const isWhole = first && last && isSame(range, { from: first, to: last });
+  const isWhole = first && last && isSame(range, { from: first, to: last }, today);
   return (
     <div className="space-y-1 text-xs text-muted-foreground">
       {refunds > 0 && (
@@ -188,7 +190,7 @@ function Notes({
         {span
           ? `The average is over ${span.count === 1 ? 'one full month' : `${span.count} full months`}, ${spanLabel(span.key)}.`
           : 'There is no average yet, because the chart has no full month of records.'}
-        {last === periodOf(today(), 'month') && ` ${periodLabel(last)} is still in progress.`}
+        {last === periodOf(today, 'month') && ` ${periodLabel(last)} is still in progress.`}
         {isCutShort && ` Records begin on ${formatDate(since)}.`}
       </p>
       {!isWhole && <p>The bars are whole months. The other figures are for the dates above.</p>}
@@ -197,9 +199,9 @@ function Notes({
 }
 
 /** Whether some dates are those of whole months, the last of which may stop today. */
-const isSame = ({ from, to }: Detail['range'], months: DateRange) =>
+const isSame = ({ from, to }: Detail['range'], months: DateRange, today: string) =>
   (from === null || from === periodRange(months.from).from) &&
-  (to === periodRange(months.to).to || to === today());
+  (to === periodRange(months.to).to || to === today);
 
 function MonthChart({
   item,
@@ -223,7 +225,7 @@ function MonthChart({
       }))}
       color={item.color}
       target={span && average ? { label: 'Average', value: average.amount } : undefined}
-      formatValue={(amount) => (isHidden ? '••••' : formatMoney(amount, currency))}
+      formatValue={(amount) => (isHidden ? hiddenAmount : formatMoney(amount, currency))}
       formatTick={(amount) => (isHidden ? '••' : formatMoney(amount, currency, { cents: false }))}
       onSelect={({ key }) => onSelect(key)}
       canSelect={({ key }) => figures[months.indexOf(key)] != null}
@@ -238,7 +240,7 @@ interface LargestLinesProps {
   reference: Reference;
 }
 
-function LargestLines({ lines, currency, reference }: LargestLinesProps) {
+export function LargestLines({ lines, currency, reference }: LargestLinesProps) {
   const names = new Map(reference.categories.map(({ id, name }) => [id, name]));
   return (
     <ol

@@ -671,12 +671,16 @@ describe('the folder', () => {
   });
 
   it('is looked at again and again, and after a failure too, until it is stopped', async () => {
+    await watch();
     vi.useFakeTimers();
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const looked = vi.fn(async () => {
       throw new Error('Broken');
     });
-    const stop = startFolderWatch(db, looked);
+    const stop = startFolderWatch(async (work) => work(db), {
+      look: looked,
+      reach: async () => {},
+    });
     await vi.advanceTimersByTimeAsync(16_000);
     expect(looked.mock.calls.length).toBeGreaterThanOrEqual(3);
     // The same failure is only worth one line.
@@ -688,15 +692,50 @@ describe('the folder', () => {
   });
 
   it('is never looked at twice at once', async () => {
+    await watch();
     vi.useFakeTimers();
     let release = () => {};
     const looked = vi.fn(() => new Promise<void>((resolve) => (release = resolve)));
-    const stop = startFolderWatch(db, looked);
+    const stop = startFolderWatch(async (work) => work(db), {
+      look: looked,
+      reach: async () => {},
+    });
     await vi.advanceTimersByTimeAsync(60_000);
     expect(looked).toHaveBeenCalledTimes(1);
     release();
     await vi.advanceTimersByTimeAsync(6000);
     expect(looked).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
+  it('takes the database that is in place at that moment, and not while it waits for a drive', async () => {
+    await watch();
+    vi.useFakeTimers();
+    let answer = () => {};
+    let inUse = 0;
+    let current = db;
+    const looked: unknown[] = [];
+    const stop = startFolderWatch(
+      async (work) => {
+        inUse++;
+        try {
+          return await work(current);
+        } finally {
+          inUse--;
+        }
+      },
+      {
+        look: async (own) => void looked.push(own),
+        reach: () => new Promise<void>((resolve) => (answer = resolve)),
+      },
+    );
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect([inUse, looked.length]).toEqual([0, 0]);
+    current = testApp().db;
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(looked.length).toBe(1);
+    expect(looked[0] === current).toBe(true);
     stop();
   });
 });

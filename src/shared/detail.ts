@@ -4,7 +4,7 @@ import { none, ownPrefix } from './filters.ts';
 import { idSchema } from './ids.ts';
 import type { LedgerLine } from './ledger.ts';
 import type { CategoryKind } from './lists.ts';
-import type { Currency } from './money.ts';
+import { type Currency, leadingFirst } from './money.ts';
 import { averageOfRow, fullPeriods, type PeriodSpan } from './report-table.ts';
 import {
   buildReport,
@@ -83,7 +83,9 @@ export interface Detail {
   span: PeriodSpan | null;
   /** The day the records begin. Null without any. */
   since: string | null;
-  /** Only currencies with lines of it in these months, the default one first. */
+  /** The day it is to the server. */
+  today: string;
+  /** Only currencies with lines of it in these months. Those with a figure in the dates come first. */
   currencies: DetailSection[];
 }
 
@@ -157,7 +159,7 @@ function groupWith(groups: readonly ReportGroup[], key: string): ReportGroup | u
 }
 
 /** The largest first, and the newest of equal ones. `lines` are oldest first. */
-const largestOf = (lines: readonly LedgerLine[], config: ReportConfig) =>
+export const largestOf = (lines: readonly LedgerLine[], config: ReportConfig) =>
   lines
     .toReversed()
     .map((line) => ({ line, size: sumLines([line], config) }))
@@ -197,16 +199,15 @@ export function buildDetail(
   const groupsOf = (own: readonly LedgerLine[], groupedBy: DetailGrouping) =>
     buildReport(own, { ...config, by: groupedBy }, records, range, []).currencies[0]?.groups ?? [];
 
-  return {
-    ...{ key, config, insideBy, range, months, bars, span, since },
-    currencies: history.currencies.flatMap(({ currency, groups }) => {
-      const past = groupWith(groups, key);
-      if (!past) return [];
-      const section = now.currencies.find((other) => other.currency === currency);
-      const group = groupWith(section?.groups ?? [], key);
-      const drill = { currency, group: { keys: [key] } };
-      const own = reportLines(lines, config, records, drill, range);
-      return {
+  const sections = history.currencies.flatMap(({ currency, groups }): DetailSection[] => {
+    const past = groupWith(groups, key);
+    if (!past) return [];
+    const section = now.currencies.find((other) => other.currency === currency);
+    const group = groupWith(section?.groups ?? [], key);
+    const drill = { currency, group: { keys: [key] } };
+    const own = reportLines(lines, config, records, drill, range);
+    return [
+      {
         currency,
         total: group ? figureOf(group) : nothing,
         share: group?.share ?? null,
@@ -215,8 +216,17 @@ export function buildDetail(
         parts: by === 'category' ? (groupWith(groupsOf(own, by), key)?.children ?? []) : [],
         inside: groupsOf(own, insideBy),
         largest: largestOf(own, config),
-      };
-    }),
+      },
+    ];
+  });
+  const order = leadingFirst(
+    (currency) =>
+      sections.some(({ currency: other, total }) => other === currency && total.amount !== 0),
+    records.defaultCurrency,
+  );
+  return {
+    ...{ key, config, insideBy, range, months, bars, span, since, today: on },
+    currencies: sections.sort((a, b) => order.indexOf(a.currency) - order.indexOf(b.currency)),
   };
 }
 

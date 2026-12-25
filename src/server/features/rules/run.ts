@@ -38,7 +38,8 @@ import { readKnown, readStored } from './service.ts';
 
 const mostSamples = 25;
 
-const rowsInSlice = 5000;
+/** Of rows and the rules that match them, which together also take some 20 ms to decide on. */
+const decidedInSlice = 100_000;
 
 interface Run {
   ruleId?: string;
@@ -161,6 +162,17 @@ async function findRules(
   return matching;
 }
 
+/** Call it before deciding on a row, with how many rules match it. */
+function turnsForOthers() {
+  let decided = 0;
+  return async (matching: number) => {
+    decided += 20 + matching;
+    if (decided <= decidedInSlice) return;
+    decided = 0;
+    await breathe();
+  };
+}
+
 interface Found {
   matches: Match[];
   changing: Match[];
@@ -187,11 +199,13 @@ async function findMatches(
     slowRuleIds.push(slowId);
   };
   const matching = await findRules(book, rows, onSlow, { only: ruleId, signal });
+  const letOthers = turnsForOthers();
   const matches: Match[] = [];
   const hash = createHash('sha256').update(JSON.stringify([overwriteManual, slowRuleIds]));
   for (const [index, row] of rows.entries()) {
-    if (index % rowsInSlice === rowsInSlice - 1) await breathe();
-    const outcome = decide(book, row, matching[index] ?? [], { overwriteManual, only: ruleId });
+    const rulesOf = matching[index] ?? [];
+    await letOthers(rulesOf.length);
+    const outcome = decide(book, row, rulesOf, { overwriteManual, only: ruleId });
     if (!outcome) continue;
     const match = { row, outcome };
     matches.push(match);
@@ -388,12 +402,14 @@ export async function runOnDrafts(
     slowRuleIds.push(ruleId);
     logSlow(ruleId);
   });
-  drafts.forEach((draft, index) => {
+  const letOthers = turnsForOthers();
+  for (const [index, draft] of drafts.entries()) {
     const rulesOf = matching[index] ?? [];
+    await letOthers(rulesOf.length);
     const outcome = decide(book, rows[index] as RuleRow, rulesOf);
     draft.ruleExclusions = namedExclusions(rulesOf, draft);
     draft.ruleIds = outcome ? rulesBehind(outcome.by) : [];
-    if (!outcome) return;
+    if (!outcome) continue;
     const { addTagIds = [], ...values } = outcome.set;
     Object.assign(draft, values, values.categoryId && { categorySource: 'rule' });
     draft.tagIds = [...draft.tagIds, ...addTagIds];
@@ -402,5 +418,5 @@ export async function runOnDrafts(
     for (const field of exclusionFields.filter(isGiven)) {
       draft[field] = outcome.changes[field] ?? draft[field];
     }
-  });
+  }
 }

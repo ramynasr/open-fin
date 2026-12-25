@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { compareReports } from './compared-report.ts';
 import { mostRecords } from './filters.ts';
 import type { LedgerLine } from './ledger.ts';
 import {
@@ -260,6 +261,75 @@ it('rounds the share of a group once, to the tenth of a percent that is shown', 
 });
 
 describe('currencies', () => {
+  const abroad = { currency: 'USD' } as const;
+  const range = { from: '2026-02-01', to: '2026-03-31' };
+  const order = (report: Report) => report.currencies.map(({ currency }) => currency);
+
+  it('begin with one that has something to show, for each side of its own', () => {
+    const lines = [
+      line('food', -500),
+      // Taken back in the same month, so nothing of it shows.
+      line('pay', 900),
+      line('pay', -900),
+      line('pay', 700, abroad),
+    ];
+    const net = build(lines, { type: 'net' }, range);
+    expect(net.leads).toEqual({ income: 'USD', spending: 'CAD', amount: 'CAD' });
+    expect(order(net)).toEqual(['CAD', 'USD']);
+    // The page that a figure of the net report leads to begins with the same one.
+    const income = build(lines, { type: 'income' }, range);
+    expect(order(income)).toEqual(['USD', 'CAD']);
+    expect(income.leads.amount).toBe('USD');
+    expect(order(build(lines, { type: 'spending' }, range))).toEqual(['CAD']);
+  });
+
+  it('count one whose months cancel out, and have no lead when nothing shows', () => {
+    const lines = [
+      line('food', -500, { date: '2026-02-10' }),
+      line('food', 500),
+      line('home', -100, abroad),
+    ];
+    expect(order(build(lines, { type: 'spending' }, range))).toEqual(['CAD', 'USD']);
+    const nothing = build([line('food', -500), line('food', 500)], { type: 'net' }, range);
+    expect(nothing.leads).toEqual({ income: null, spending: null, amount: null });
+    expect(order(nothing)).toEqual(['CAD']);
+  });
+
+  it('count refunds that are shown apart', () => {
+    const lines = [line('food', 500), line('home', -100, abroad)];
+    const config = { type: 'spending', refunds: 'separate' } as const;
+    expect(order(build(lines, config, range))).toEqual(['CAD', 'USD']);
+  });
+
+  it('begin with one that has something in either period, when two are compared', () => {
+    const compared = (now: LedgerLine[], before: LedgerLine[], type: ReportConfig['type']) => {
+      const reports = [now, before].map((lines) => build(lines, { type }, range));
+      const [report, other] = reports as [Report, Report];
+      return compareReports(report, other, {
+        ...{ compare: { with: 'prior' }, cutFrom: null, missing: null, partlySince: null },
+        ...{ inProgress: null, other: { from: '2025-12-01', to: '2026-01-31' } },
+      } as never);
+    };
+    // Bought and taken back: the default currency has lines in both, and nothing to show.
+    const undone = [line('food', -500), line('food', 500)];
+    const usd = [line('home', -100, abroad)];
+    for (const report of [
+      compared([...undone, ...usd], undone, 'spending'),
+      compared(undone, [...undone, ...usd], 'spending'),
+    ]) {
+      expect(order(report)).toEqual(['USD', 'CAD']);
+      expect(report.leads).toEqual({ income: null, spending: 'USD', amount: 'USD' });
+    }
+    const gone = compared(usd, [line('food', -500)], 'spending');
+    expect(order(gone), 'the default one, though only the other dates have it').toEqual([
+      'CAD',
+      'USD',
+    ]);
+    const net = compared([line('food', -500)], [line('pay', 700, abroad)], 'net');
+    expect(net.leads).toEqual({ income: 'USD', spending: 'CAD', amount: 'CAD' });
+    expect(compared(undone, undone, 'spending').leads.amount).toBeNull();
+  });
+
   it('are kept apart, the default one first', () => {
     const { currencies } = build([
       line('food', -9000, { currency: 'USD' }),
@@ -277,6 +347,7 @@ describe('currencies', () => {
     const report = build([line('food', -10), line('pay', 500, { currency: 'USD' })]);
     expect(only(report).currency).toBe('CAD');
     expect(build([]).currencies).toEqual([]);
+    expect(build([]).leads).toEqual({ income: null, spending: null, amount: null });
   });
 });
 
