@@ -336,6 +336,14 @@ describe('periods', () => {
     expect(count('2010-01-01', '2030-01-31')).toBe(4);
   });
 
+  it('lists every period between the first line and the last, however many there are', () => {
+    const old = [line('food', -1, { date: '1990-01-05' }), ...lines];
+    const range = { from: null, to: '2026-04-30' };
+    expect(build(old, {}, range).periods).toHaveLength(36 * 12 + 4);
+    const daily = buildReport(old, { ...defaults, bucket: 'day' }, records, range);
+    expect(daily.periods).toHaveLength(13_265);
+  });
+
   it('counts only the lines in the range, so that one read can serve several reports', () => {
     const all = [
       line('food', -1000, { date: '2026-10-31' }),
@@ -355,6 +363,35 @@ describe('periods', () => {
     expect(found({ to: '2026-10-31' })).toEqual([-1000]);
     expect(found()).toHaveLength(4);
     expect(only(build(all, {}, { from: '2026-12-01' })).total.amount).toBe(400);
+  });
+});
+
+describe('days', () => {
+  const lines = [
+    line('food', -1, { date: '2026-02-27' }),
+    line('food', -2, { date: '2026-03-01' }),
+    line('home', -4, { date: '2026-03-01' }),
+  ];
+  const daily = { ...defaults, bucket: 'day' as const };
+
+  it('can be the periods of a report', () => {
+    const range = { from: '2026-02-27', to: '2026-03-02' };
+    const report = buildReport(lines, daily, records, range);
+    expect(report.periods).toEqual(['2026-02-27', '2026-02-28', '2026-03-01', '2026-03-02']);
+    expect(report.currencies[0]?.periods.map(({ amount }) => amount)).toEqual([1, 0, 6, 0]);
+    const drill: Drill = { currency: 'CAD', period: '2026-03-01', group: { keys: ['home'] } };
+    expect(reportLines(lines, daily, records, drill).map(({ amount }) => amount)).toEqual([-4]);
+  });
+
+  it('are listed for a leap year, and for a longer range from its first line to its last', () => {
+    const count = (from: string, to: string) =>
+      buildReport(lines, daily, records, { from, to }).periods.length;
+    expect(count('2028-01-01', '2028-12-31')).toBe(366);
+    expect(count('0001-01-01', '9999-12-31')).toBe(3);
+  });
+
+  it('are not offered by the API, which gives every group a figure for each period', () => {
+    expect(reportQuery.safeParse({ bucket: 'day' }).success).toBe(false);
   });
 });
 

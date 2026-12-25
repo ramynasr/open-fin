@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import {
+  addDays,
   countPeriods,
+  type DateRange,
   type DateRangeSpec,
+  daysInRange,
   type PeriodUnit,
   periodOf,
   periodRange,
@@ -32,7 +35,13 @@ export const reportQuery = z.object({
   bucket: z.enum(reportBuckets).default('month'),
   refunds: z.enum(refundPolicies).default('net'),
 });
-export type ReportConfig = z.infer<typeof reportQuery>;
+/** Reports made in code can also be by day, for example to draw how a month adds up. */
+export type ReportBucket = (typeof reportBuckets)[number] | 'day';
+export type ReportConfig<Bucket extends ReportBucket = (typeof reportBuckets)[number]> = Omit<
+  z.infer<typeof reportQuery>,
+  'bucket'
+> & { bucket: Bucket };
+type AnyConfig = ReportConfig<ReportBucket>;
 export type ReportPart = (typeof reportParts)[number];
 
 /** One figure of a report: a drill-down with only a currency is its total. */
@@ -139,7 +148,8 @@ export interface CurrencyReport {
 /** The dates of a report as `resolveRange` gives them; null or missing where it has no limit. */
 export type ReportRange = Partial<Report['range']>;
 
-export interface Report extends ReportConfig {
+export interface Report<Bucket extends ReportBucket = (typeof reportBuckets)[number]>
+  extends ReportConfig<Bucket> {
   range: { from: string | null; to: string | null };
   /** The keys of the buckets, in order and without gaps. */
   periods: string[];
@@ -162,11 +172,26 @@ const { compare } = new Intl.Collator('en-CA', { numeric: true });
 const ownPrefix = 'own_';
 /** A range with more periods than this is shown from its first line to its last: it may be "since year 1". */
 const manyPeriods = 240;
+const manyDays = 366;
+
+const bucketOf = (date: string, bucket: ReportBucket) =>
+  bucket === 'day' ? date : periodOf(date, bucket);
+
+const isLong = (range: DateRange, bucket: ReportBucket) =>
+  bucket === 'day' ? daysInRange(range) > manyDays : countPeriods(range, bucket) > manyPeriods;
+
+/** Every bucket a range touches, in order and without gaps. */
+const bucketsIn = (range: DateRange, bucket: ReportBucket): string[] =>
+  bucket === 'day'
+    ? Array.from({ length: Math.max(0, daysInRange(range)) }, (_, index) =>
+        addDays(range.from, index),
+      )
+    : periodsIn(range, bucket);
 
 const isRefund = ({ countsAs, amount }: LedgerLine) => countsAs === 'expense' && amount > 0;
 
 /** Whether a line is part of what a report is about, or of one part of that. */
-function isIn(line: LedgerLine, { type, refunds }: ReportConfig, part?: ReportPart): boolean {
+function isIn(line: LedgerLine, { type, refunds }: AnyConfig, part?: ReportPart): boolean {
   if (line.countsAs === null) return false;
   if (part === 'refunds') return type !== 'income' && isRefund(line);
   const wanted = part ?? type;
@@ -178,13 +203,12 @@ function isIn(line: LedgerLine, { type, refunds }: ReportConfig, part?: ReportPa
 const isWithin = ({ date }: LedgerLine, { from, to }: ReportRange) =>
   (!from || date >= from) && (!to || date <= to);
 
-const signOf = ({ type }: ReportConfig, part?: ReportPart) =>
-  (part ?? type) === 'spending' ? -1 : 1;
+const signOf = ({ type }: AnyConfig, part?: ReportPart) => ((part ?? type) === 'spending' ? -1 : 1);
 
 /** The amount of the figure that these lines are behind, as the report shows it. */
 export const sumLines = (
   lines: readonly LedgerLine[],
-  config: ReportConfig,
+  config: AnyConfig,
   part?: ReportPart,
 ): number => {
   const sum = lines.reduce((total, { amount }) => total + amount, 0);
@@ -208,7 +232,7 @@ function getOrAdd<K, V>(map: Map<K, V>, key: K, make: () => V): V {
   return value;
 }
 
-function addTo(figure: Figure, line: LedgerLine, config: ReportConfig) {
+function addTo(figure: Figure, line: LedgerLine, config: AnyConfig) {
   const { amount } = line;
   if (isIn(line, config)) {
     figure.amount += amount * signOf(config);
@@ -224,7 +248,7 @@ function addTo(figure: Figure, line: LedgerLine, config: ReportConfig) {
 /** The groups a line is in, each with the groups inside it that the line is in, outermost first. */
 function trailsOf(
   { categoryPath, tagIds, payeeId, accountId }: LedgerLine,
-  { by, level }: ReportConfig,
+  { by, level }: AnyConfig,
   parents: ReadonlySet<string | null>,
 ): string[][] {
   if (by === 'account') return [[accountId]];
@@ -245,12 +269,12 @@ const parentsIn = (categories: readonly ReportCategory[]) =>
  * scope `reports`: it sorts out by itself which ones count and in which period they fall. Lines
  * outside the range are left out, so one read can serve reports about several parts of it.
  */
-export function buildReport(
+export function buildReport<Bucket extends ReportBucket>(
   lines: readonly LedgerLine[],
-  config: ReportConfig,
+  config: ReportConfig<Bucket>,
   records: ReportRecords,
   { from = null, to = null }: ReportRange,
-): Report {
+): Report<Bucket> {
   const parents = parentsIn(records.categories);
   const tallies = new Map<Currency, Tally>();
   const dates: string[] = [];
@@ -258,7 +282,7 @@ export function buildReport(
     if (!isWithin(line, { from, to })) continue;
     if (!isIn(line, config) && !isIn(line, config, 'refunds')) continue;
     dates.push(line.date);
-    const period = periodOf(line.date, config.bucket);
+    const period = bucketOf(line.date, config.bucket);
     const total = getOrAdd(tallies, line.currency, newTally);
     const count = (tally: Tally) => {
       addTo(tally.figure, line, config);
@@ -312,19 +336,17 @@ export function buildReport(
 }
 
 /** The buckets of a range, which without a limit is as long as the lines need. `dates` are sorted. */
-function periodsOf(dates: string[], range: ReportRange, bucket: PeriodUnit): string[] {
+function periodsOf(dates: string[], range: ReportRange, bucket: ReportBucket): string[] {
   const [first, last] = [dates[0], dates.at(-1)];
   const [from, to] = [range.from ?? first, range.to ?? last];
-  if (from && to && countPeriods({ from, to }, bucket) <= manyPeriods) {
-    return periodsIn({ from, to }, bucket);
-  }
-  return first && last ? periodsIn({ from: first, to: last }, bucket) : [];
+  if (from && to && !isLong({ from, to }, bucket)) return bucketsIn({ from, to }, bucket);
+  return first && last ? bucketsIn({ from: first, to: last }, bucket) : [];
 }
 
 /** Gives the name and colour that go with the key of a group. */
 function labeller(
   lines: readonly LedgerLine[],
-  { by }: ReportConfig,
+  { by }: AnyConfig,
   { accounts, categories, tags }: ReportRecords,
 ): (key: string) => Pick<ReportGroup, 'name' | 'colour'> {
   const labels = new Map<string, Pick<ReportGroup, 'name' | 'colour'>>();
@@ -355,7 +377,7 @@ function labeller(
  */
 export function reportLines(
   lines: readonly LedgerLine[],
-  config: ReportConfig,
+  config: AnyConfig,
   { categories }: Pick<ReportRecords, 'categories'>,
   { currency, period, part, group }: Drill,
   range: ReportRange = {},
@@ -376,7 +398,7 @@ export function reportLines(
       line.currency === currency &&
       isWithin(line, range) &&
       isIn(line, config, part) &&
-      (!period || periodOf(line.date, config.bucket) === period) &&
+      (!period || bucketOf(line.date, config.bucket) === period) &&
       (!group || isInGroup(line)),
   );
 }
