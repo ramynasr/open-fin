@@ -1,0 +1,197 @@
+import type { Page } from '@playwright/test';
+import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing';
+import { addDays, addMonths, today } from '../src/shared/dates';
+import {
+  editor,
+  expectNoSidewaysScroll,
+  pick,
+  register,
+  row,
+  tabTo,
+  withDatabase,
+} from './register';
+import { expect, test } from './test';
+
+/** Two accounts of this test alone, with one transaction in the first. */
+function twoAccounts(path: string, name: string, amount = -8000) {
+  const own = `${name} ${test.info().project.name}`;
+  return withDatabase(path, (db) => {
+    const [from, to] = [`${own} daily`, `${own} reserve`].map((name) => addAccount(db, { name }));
+    if (!from || !to) throw new Error('There are no accounts');
+    const date = `${addMonths(today(), -1).slice(0, 7)}-10`;
+    const payee = `${own} move`;
+    const payeeId = addPayee(db, payee).id;
+    addTransaction(db, { accountId: from.id, date, amount, payeeId });
+    return { from, to, date, payee, payeeId };
+  });
+}
+
+/** Every row of an account that is not deleted, as it is stored, with what it is linked to. */
+const stored = (path: string, accountId: string) =>
+  withDatabase(path, (db) =>
+    db.$client
+      .prepare(
+        `select t.date, t.amount, c.name as category, count(l.id) as links
+         from transactions t
+         left join categories c on c.id = t.category_id
+         left join transfers l on t.id in (l.out_transaction_id, l.in_transaction_id)
+         where t.account_id = ? and t.deleted_at is null
+         group by t.id order by t.date, t.id`,
+      )
+      .all(accountId),
+  );
+const totals = (page: Page) => page.getByRole('group', { name: 'Totals' });
+const save = async (page: Page) => {
+  await editor(page).getByRole('button', { name: 'Save' }).click();
+  await expect(editor(page)).toHaveCount(0);
+};
+
+test('a transfer is made with the keyboard, and shows on both sides', async ({ page, app }) => {
+  const { from, to, date, payee } = twoAccounts(app.databasePath, 'Harbour');
+  await page.goto(`/transactions?account=${from.id}.${to.id}`);
+  await expect(row(page, payee)).toBeVisible();
+  await register(page).focus();
+  await page.keyboard.press('Enter');
+  const dialog = editor(page);
+  await tabTo(page, dialog.getByRole('button', { name: 'Transfer to another account' }));
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('combobox', { name: /^Transfer to: / })).toBeFocused();
+  await pick(page, 'Transfer to', to.name);
+  await expect(dialog.getByText(`Adds the other side to ${to.name}.`)).toBeVisible();
+  await expectNoSidewaysScroll(page, dialog);
+  await tabTo(page, dialog.getByRole('button', { name: 'Save' }));
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect(register(page)).toBeFocused();
+
+  await expect(row(page, '-$80.00')).toHaveCount(1);
+  await expect(register(page).locator('tr[data-row]')).toHaveCount(2);
+  await expect(totals(page)).toContainText('2 transactions');
+  await expectNoSidewaysScroll(page);
+  const side = { date, category: 'Transfers', links: 1 };
+  expect(stored(app.databasePath, from.id)).toEqual([{ ...side, amount: -8000 }]);
+  expect(stored(app.databasePath, to.id)).toEqual([{ ...side, amount: 8000 }]);
+
+  // Neither side is income or spending.
+  await page.goto(`/reports?account=${from.id}.${to.id}`);
+  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Canadian dollars' })).toHaveCount(0);
+});
+
+test('a change goes to the other side until the two are unlinked', async ({ page, app }) => {
+  const { from, to, date, payee } = twoAccounts(app.databasePath, 'Millpond');
+  await page.goto(`/transactions?account=${from.id}`);
+  const open = () => row(page, payee).getByText(payee).click();
+  const dialog = editor(page);
+  const sides = () => [...stored(app.databasePath, from.id), ...stored(app.databasePath, to.id)];
+  await open();
+  await dialog.getByRole('button', { name: 'Transfer to another account' }).click();
+  await dialog.getByRole('combobox', { name: /^Transfer to: / }).click();
+  await page.getByRole('option', { name: to.name }).click();
+  await save(page);
+
+  await open();
+  await dialog.getByLabel('Amount', { exact: true }).fill('95.50');
+  await dialog.getByLabel('Date', { exact: true }).fill(addDays(date, 3));
+  await save(page);
+  const side = { date: addDays(date, 3), category: 'Transfers', links: 1 };
+  expect(sides()).toEqual([
+    { ...side, amount: -9550 },
+    { ...side, amount: 9550 },
+  ]);
+
+  // The other side is one step away, in an account that this list does not show.
+  await open();
+  await dialog.getByRole('button', { name: 'Open the other side' }).click();
+  await expect(dialog.getByText(`Linked to the transfer in ${from.name}.`)).toBeVisible();
+  await expect(dialog.getByLabel('Amount', { exact: true })).toHaveValue('95.50');
+  await expectNoSidewaysScroll(page, dialog);
+  await dialog.getByRole('button', { name: 'Unlink' }).click();
+  await expect(dialog.getByText('Linked to the transfer')).toHaveCount(0);
+  await dialog.getByLabel('Amount', { exact: true }).fill('90');
+  await save(page);
+  expect(sides()).toEqual([
+    { ...side, links: 0, amount: -9550 },
+    { ...side, links: 0, amount: 9000 },
+  ]);
+});
+
+test('deleting one side asks about the other', async ({ page, app }) => {
+  const { from, to, date, payee, payeeId } = twoAccounts(app.databasePath, 'Orchard');
+  withDatabase(app.databasePath, (db) =>
+    addTransaction(db, { accountId: to.id, date: addDays(date, 1), amount: 8000, payeeId }),
+  );
+  await page.goto(`/transactions?account=${from.id}.${to.id}`);
+  // Two that are there already are linked from the bar for the rows picked.
+  await page.getByRole('checkbox', { name: 'Select all loaded rows' }).click();
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Link as transfer' }).click();
+  await expect(page.getByText('Linked as a transfer')).toBeVisible();
+  const count = () =>
+    [from, to].flatMap(({ id }) => stored(app.databasePath, id)) as { links: number }[];
+  expect(count().map(({ links }) => links)).toEqual([1, 1]);
+
+  const question = page.getByRole('alertdialog');
+  const remove = async (choice: string) => {
+    await row(page, '-$80.00').getByText(payee).click();
+    await editor(page).getByRole('button', { name: 'Delete' }).click();
+    await expect(question).toContainText(`This is linked to a transfer in ${to.name}.`);
+    await expectNoSidewaysScroll(page, question);
+    await question.getByRole('button', { name: choice }).click();
+    await expect(question).toHaveCount(0);
+  };
+  await remove('Delete both sides');
+  await expect(register(page).locator('tr[data-row]')).toHaveCount(0);
+  expect(count()).toEqual([]);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(register(page).locator('tr[data-row]')).toHaveCount(2);
+  expect(count().map(({ links }) => links)).toEqual([1, 1]);
+
+  await remove('Delete only this');
+  await expect(register(page).locator('tr[data-row]')).toHaveCount(1);
+  expect(stored(app.databasePath, to.id)).toMatchObject([{ amount: 8000 }]);
+});
+
+test('a suggested pair is linked, another is turned down, and both stay that way', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(`${freshApp.url}/transactions`);
+  const way = page.getByRole('link', { name: 'Suggested transfers 2' });
+  await way.click();
+  await expect(page.getByRole('heading', { name: 'Suggested transfers' })).toBeVisible();
+  const pairs = page.getByRole('list', { name: 'Suggested transfers' }).getByRole('listitem');
+  // The two that the demo data leaves for the owner to link.
+  await expect(pairs).toHaveCount(2);
+  await expect(pairs.first()).toContainText('$400.00');
+  await expect(pairs.last()).toContainText('$550.00');
+  await expectNoSidewaysScroll(page);
+
+  await tabTo(page, pairs.first().getByRole('button', { name: /^Link / }));
+  await page.keyboard.press('Enter');
+  await expect(pairs).toHaveCount(1);
+  await expect(pairs.first().getByRole('button', { name: /^Link / })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(pairs.first().getByRole('button', { name: /^Not a transfer/ })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('No pairs left to check')).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText('No pairs left to check')).toBeVisible();
+  await page.getByRole('link', { name: 'All transactions' }).click();
+  await expect(register(page)).toBeVisible();
+  await expect(way).toHaveCount(0);
+  const linked = withDatabase(freshApp.databasePath, (db) =>
+    db.$client
+      .prepare(
+        `select o.amount, i.amount as received,
+           (select count(*) from transfer_rejections) as rejected
+         from transfers l
+         join transactions o on o.id = l.out_transaction_id
+         join transactions i on i.id = l.in_transaction_id
+         order by l.id desc limit 1`,
+      )
+      .get(),
+  );
+  expect(linked).toEqual({ amount: -40_000, received: 40_000, rejected: 1 });
+});
