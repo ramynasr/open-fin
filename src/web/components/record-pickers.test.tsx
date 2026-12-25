@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { none } from '@/shared/filters';
-import { Held, renderWithReference, testId, typeInto } from '@/web/lib/testing';
+import { Held, renderWithReference, testId, testReference, typeInto } from '@/web/lib/testing';
 import { AccountPicker } from './account-picker';
 import { CategoryPicker } from './category-picker';
 import { PayeeInput, PayeePicker } from './payee-input';
@@ -205,6 +205,14 @@ describe('payees', () => {
     fireEvent.click(option(/Northside Fuel/));
     expect(onChange).toHaveBeenCalledWith([testId(41)]);
   });
+});
+
+it('says so when there is nothing to choose from', async () => {
+  const client = new QueryClient();
+  renderWithReference(<PayeePicker label="Payee" value={null} onChange={() => {}} />, client);
+  act(() => client.setQueryData(['reference'], { ...testReference, payees: [] }));
+  fireEvent.click(screen.getByRole('combobox'));
+  expect(await screen.findByText('Nothing to choose from yet')).toBeTruthy();
 });
 
 it('says so when the lists cannot be loaded, and tries again', async () => {

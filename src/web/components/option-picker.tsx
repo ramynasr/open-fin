@@ -114,7 +114,11 @@ export function OptionPicker(props: OptionPickerProps) {
             {text || placeholder}
           </span>
         </Combobox.Trigger>
-        <OptionPopup label={label} empty={`Nothing matches “${name}”`} hasSearch>
+        <OptionPopup
+          label={label}
+          empty={name ? `Nothing matches “${name}”` : 'Nothing to choose from yet'}
+          hasSearch
+        >
           {(group: (typeof groups)[number]) => (
             <Combobox.Group key={group.heading ?? ''} items={group.items}>
               {group.heading && (
@@ -193,7 +197,7 @@ export function OptionRow({ option, isSearching }: { option: Option; isSearching
       value={option}
       disabled={isCovered}
       className={cn(
-        'group flex min-h-8 cursor-default items-center gap-2 rounded-md px-2 py-1 outline-hidden select-none data-highlighted:bg-muted pointer-coarse:min-h-10',
+        'flex min-h-8 cursor-default items-center gap-2 rounded-md px-2 py-1 outline-hidden select-none data-highlighted:bg-muted pointer-coarse:min-h-10',
         // Matches are shown without the rows they are under, so the indent would mean nothing.
         !isSearching && indents[Math.min(path.length, indents.length - 1)],
       )}
@@ -205,13 +209,15 @@ export function OptionRow({ option, isSearching }: { option: Option; isSearching
       )}
       <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
         {detail}
-        <Check
-          aria-hidden
-          className={cn(
-            'size-4 text-foreground',
-            isCovered ? 'opacity-40' : 'opacity-0 group-data-selected:opacity-100',
+        <span aria-hidden className="size-4 text-foreground">
+          {isCovered ? (
+            <Check className="size-4 opacity-40" />
+          ) : (
+            <Combobox.ItemIndicator>
+              <Check className="size-4" />
+            </Combobox.ItemIndicator>
           )}
-        />
+        </span>
       </span>
     </Combobox.Item>
   );
