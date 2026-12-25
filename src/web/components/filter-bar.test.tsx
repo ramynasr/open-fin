@@ -105,7 +105,12 @@ describe('FilterBar', () => {
     expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Money in' }).checked).toBe(true);
     fireEvent.click(screen.getByRole('radio', { name: 'Money out' }));
     press('Apply');
-    expect(onChange).toHaveBeenCalledWith({ direction: 'out' });
+    expect(onChange).toHaveBeenLastCalledWith({ direction: 'out' });
+    press(/^Filters/);
+    const choice = within(await panel()).getByRole('group', { name: 'In or out' });
+    fireEvent.click(within(choice).getByRole('radio', { name: 'Any' }));
+    press('Apply');
+    expect(onChange).toHaveBeenLastCalledWith({});
   });
 
   it('keeps an amount it cannot read, and does not apply without it', async () => {
