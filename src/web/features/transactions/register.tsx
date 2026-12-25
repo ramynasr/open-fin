@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { CircleCheck, Download, ReceiptText, SearchX } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { type Filter, filterToParams } from '@/shared/filters';
 import {
   inAccount,
@@ -136,10 +136,16 @@ export function Register({
   // failed page counts as failed until its next answer, also while that is on its way.
   const more = isFetching ? 'loading' : list.isFetchNextPageError ? 'error' : 'idle';
 
+  // Another filter takes the place of all of this one, and of what is being typed too.
+  const [searchKey, setSearchKey] = useState(0);
+  const replaceFilter = ({ view, ...next }: RegisterFilter) => {
+    setSearchKey((key) => key + 1);
+    onFilterChange(next, { view });
+  };
   // They are for all accounts, so on the page of one they would not find what they say.
   const savedOnes = !accountId && {
     value: { ...filter, view },
-    onApply: ({ view, ...saved }: RegisterFilter) => onFilterChange(saved, { view }),
+    onApply: replaceFilter,
   };
 
   return (
@@ -196,7 +202,7 @@ export function Register({
               title="Nothing left to review"
               description="Every transaction is reviewed and has a category."
               action={
-                <Button variant="outline" onClick={() => onFilterChange({}, { view: undefined })}>
+                <Button variant="outline" onClick={() => replaceFilter({})}>
                   Show all transactions
                 </Button>
               }
@@ -207,7 +213,7 @@ export function Register({
               title="Nothing matches"
               description="No transaction fits this search and these filters."
               action={
-                <Button variant="outline" onClick={() => onFilterChange({}, { view: undefined })}>
+                <Button variant="outline" onClick={() => replaceFilter({})}>
                   Clear the search and filters
                 </Button>
               }
@@ -224,6 +230,7 @@ export function Register({
         toolbar={
           <>
             <SearchBox
+              key={searchKey}
               value={filter}
               onChange={onFilterChange}
               isOneAccount={accountId !== undefined}

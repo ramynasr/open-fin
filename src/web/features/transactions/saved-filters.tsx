@@ -1,20 +1,14 @@
-import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bookmark, ChevronDown, Ellipsis, Pin } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
-import { z } from 'zod';
-import { recordName } from '@/shared/records';
 import type { SavedFilter, SavedFilterUpdate } from '@/shared/saved-filters';
 import type { SearchNames } from '@/shared/search/names';
 import { printSearch } from '@/shared/search/print';
 import type { RegisterFilter } from '@/shared/transactions';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
-import { Field } from '@/web/components/field';
-import { FormDialog } from '@/web/components/form-dialog';
+import { NameDialog } from '@/web/components/name-dialog';
 import { Button } from '@/web/components/ui/button';
-import { Checkbox } from '@/web/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/web/components/ui/dialog';
 import {
   DropdownMenu,
@@ -23,9 +17,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/web/components/ui/dropdown-menu';
-import { Input } from '@/web/components/ui/input';
-import { ApiError, api, send } from '@/web/lib/api';
-import { invalidate } from '@/web/lib/invalidation';
+import { api, send } from '@/web/lib/api';
 import { paramsOf, savedFiltersQuery } from './queries';
 import { useSearchNames } from './search-names';
 
@@ -33,12 +25,17 @@ const keyOf = (filter: RegisterFilter) => JSON.stringify(paramsOf(filter));
 const unreadable =
   'This filter can no longer be read. Replace it with the current one, or delete it.';
 
-/** Sends a change to the saved filters: `change.mutate(() => send(…))`. */
+/**
+ * Sends a change to the saved filters: `change.mutate(() => send(…))`. Only their list is read again.
+ * No transaction changes with it, so the dialog must not wait for the register.
+ */
 function useSavedChange() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (request: () => Promise<unknown>) => request(),
-    onSuccess: () => invalidate(client, 'transactions'),
+    mutationFn: async (request: () => Promise<unknown>) => {
+      await request();
+      await client.invalidateQueries({ queryKey: savedFiltersQuery.queryKey });
+    },
   });
 }
 
@@ -112,7 +109,7 @@ export function SavedFilters({ value, onApply }: SavedFiltersProps) {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <NameDialog open={isNaming} onOpenChange={setIsNaming} filter={value} />
+      <SaveDialog open={isNaming} onOpenChange={setIsNaming} filter={value} />
       <ManageDialog
         open={isManaging}
         onOpenChange={setIsManaging}
@@ -123,9 +120,7 @@ export function SavedFilters({ value, onApply }: SavedFiltersProps) {
   );
 }
 
-const formSchema = z.object({ name: recordName, pinned: z.boolean() });
-
-interface NameDialogProps {
+interface SaveDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The one to rename. Without it, `filter` is saved as a new one. */
@@ -134,65 +129,36 @@ interface NameDialogProps {
   finalFocus?: () => HTMLElement | null;
 }
 
-function NameDialog({ open, onOpenChange, ...form }: NameDialogProps) {
+function SaveDialog({ open, saved, filter, ...dialog }: SaveDialogProps) {
   // The form is made anew each time it opens, and stays while the dialog fades out.
   const [[wasOpen, key], setShown] = useState([open, 0]);
   if (open !== wasOpen) setShown([open, open ? key + 1 : key]);
-  return <NameForm key={key} open={open} onOpenChange={onOpenChange} {...form} />;
-}
-
-function NameForm({ saved, filter, ...dialog }: NameDialogProps) {
-  const { register, handleSubmit, formState, watch, setValue } = useForm({
-    defaultValues: { name: saved?.name ?? '', pinned: saved?.pinned ?? false },
-    resolver: zodResolver(formSchema),
-  });
   const { names } = useSearchNames();
   const change = useSavedChange();
-  const isTaken = change.error instanceof ApiError && change.error.code === 'name_taken';
-  const submit = handleSubmit((values) =>
-    change.mutate(
-      () =>
-        saved
-          ? send(api.transactions.saved[':id'].$patch({ param: { id: saved.id }, json: values }))
-          : send(api.transactions.saved.$post({ json: { ...values, filter: filter ?? {} } })),
-      {
-        onSuccess: () => {
-          toast.success(`${values.name} is saved`);
-          dialog.onOpenChange(false);
-        },
-      },
-    ),
-  );
   return (
-    <FormDialog
+    <NameDialog
+      key={key}
+      open={open}
       {...dialog}
       title={saved ? 'Rename the filter' : 'Save this filter'}
-      size="sm"
-      onSubmit={submit}
-      pending={change.isPending}
-      dirty={formState.isDirty}
-      errors={change.error && !isTaken ? [change.error.message] : []}
+      name={saved?.name ?? ''}
+      pinned={saved?.pinned ?? false}
+      pinLabel="Pin it above the list"
+      save={async (values) => {
+        await change.mutateAsync(() =>
+          saved
+            ? send(api.transactions.saved[':id'].$patch({ param: { id: saved.id }, json: values }))
+            : send(api.transactions.saved.$post({ json: { ...values, filter: filter ?? {} } })),
+        );
+        toast.success(`${values.name} is saved`);
+      }}
     >
-      <Field
-        label="Name"
-        error={formState.errors.name?.message ?? (isTaken && change.error?.message)}
-      >
-        {(tied) => <Input autoComplete="off" {...register('name')} {...tied} />}
-      </Field>
       {filter && (
         <p className="text-muted-foreground">
           Finds <FilterText filter={filter} names={names} />
         </p>
       )}
-      {/* biome-ignore lint/a11y/noLabelWithoutControl: the checkbox is the control */}
-      <label className="flex items-center gap-2">
-        <Checkbox
-          checked={watch('pinned')}
-          onCheckedChange={(isOn) => setValue('pinned', isOn, { shouldDirty: true })}
-        />
-        Pin it above the list
-      </label>
-    </FormDialog>
+    </NameDialog>
   );
 }
 
@@ -310,7 +276,7 @@ function ManageDialog({ open, onOpenChange, list, current }: ManageDialogProps) 
             </li>
           ))}
         </ul>
-        <NameDialog
+        <SaveDialog
           open={isAsking && asked?.what === 'rename'}
           onOpenChange={setIsAsking}
           saved={asked?.saved}

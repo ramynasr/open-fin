@@ -466,8 +466,8 @@ validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 're
 - No `date` means every date, also future ones; `all` ends today.
 - A filter in a query names at most 300 records and has 300 characters of text, so that it fits in a
   URL. Over that, `filterQuery` answers 400 with the reason, and `tooMuchFor(filter)` gives it to a form
-  beforehand. A body does not have this limit: `filterSchema` takes a longer filter, so a saved report
-  can hold one, but a request for its figures is refused.
+  beforehand. A schema for a filter to store has the same limit, with `.superRefine(refuseTooMuch)`. What
+  is stored is read whatever its length: deleting a category puts the ones under it in its place.
   Longer lists of ids, for example the rows of a bulk action, go in the body of a request. The server
   takes headers up to 64 KB, or Node would drop such a request without a word.
 - On the page of an account, `inAccount(filter, id)` puts the account in every request, whatever the
@@ -537,9 +537,11 @@ A new field of `Filter` needs a term here too, or `printSearch` would lose it. A
 `search.test.ts`, which then fails until the parser and the printer agree.
 
 **Saved filters** are kept in `saved_filters` as `registerFilterSchema` has them: dates as a rule, and with
-the view of what is left to review. One that can no longer be read is listed with `filter: null`, to be replaced or deleted. `storedIds` in `src/server/lib/reassign.ts` keeps
-their ids up to date; a deleted account goes from them with `forgetAccount`. The page of one account does not
-offer them, because they are for all accounts.
+the view of what is left to review. One that can no longer be read is listed with `filter: null`, to be
+replaced or deleted. `storedIds` in `src/server/lib/reassign.ts` keeps their ids up to date; a deleted
+account goes from them with `forgetAccount`. When what a filter leaves out is merged into what it wants,
+it no longer leaves that out. The page of one account does not offer them, because they are for all
+accounts. `NameDialog` in `src/web/components/` asks for the name of a filter or a report.
 
 **The export** is described in `docs/transaction-export.md`. `exportTransactions` takes a filter and
 `exportTarget` the target of a bulk action. `src/shared/csv.ts` writes every CSV file of the app.
