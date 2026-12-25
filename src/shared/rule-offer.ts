@@ -56,5 +56,7 @@ export type RuleOffer =
   | {
       kind: 'add';
       rule: Pick<RuleCreate, 'conditions' | 'actions' | 'applyToManual' | 'place'>;
+      /** Rules for some amounts or accounts that no longer decide on the category of these. */
+      over: Pick<RuleItem, 'name' | 'actions'>[];
     }
   | { kind: 'form' };

@@ -58,7 +58,9 @@ export async function planOffer(
     isDraft: !isManual,
   };
   const text = originalDescription?.trim() ? originalDescription : null;
-  const names = text === null ? [payeeName] : possibleNames(db, text, payeeName, rules);
+  // An import that has no text for it has no name for it either: the owner gave it the payee.
+  const unread = isManual ? [payeeName] : [payeeName, null];
+  const names = text === null ? unread : possibleNames(db, text, payeeName, rules);
   const about: Case = { db, known, next, names, categoryId };
   if (await isRight(about, rules)) return null;
 
@@ -81,7 +83,7 @@ export async function planOffer(
   const added = { conditions, actions: { categoryId }, applyToManual: isManual };
   const trial = { ...added, id: 'new', enabled: true, stopProcessing: false };
   if (rules.length < mostRules && (await isRight(about, [trial, ...rules]))) {
-    return { kind: 'add', rule: { ...added, place: 'first' } };
+    return { kind: 'add', rule: { ...added, place: 'first' }, over: findOverruled(about, rules) };
   }
   return { kind: 'form' };
 }
@@ -117,15 +119,40 @@ function isRightForAny({ known, next, names, categoryId }: Case, rules: Rule[]):
       const { payee, accountIds, amount } = (rule.conditions ?? {}) as RuleConditions;
       const conditions = { payee, accountIds: [next.accountId] };
       const [ready] = prepareRules([{ ...rule, conditions }], known).rules;
-      if (!ready?.matches(row, texts, { done: 0 })) continue;
+      // A pattern can fit a name that the import makes of the text, and that nobody knows yet.
+      const isUnsure = !next.isManual && payee?.field === 'payee' && payee.match === 'regex';
+      if (!ready || (!isUnsure && !ready.matches(row, texts, { done: 0 }))) continue;
       const given = ready.actions.categoryId;
       if (given) {
         if (given !== categoryId) return false;
-        if (!accountIds && !amount) return true;
+        if (!accountIds && !amount && !isUnsure) return true;
       } else if (ready.stops) return false;
     }
     return false;
   });
+}
+
+/**
+ * The rules for some amounts or accounts that gave such a one another category, and will not once
+ * there is a rule above them. The owner made them for that, so the offer names them.
+ */
+function findOverruled({ known, next, names, categoryId }: Case, rules: RuleItem[]) {
+  const over = new Set<RuleItem>();
+  for (const payeeName of names) {
+    const row = { ...next, payeeName };
+    const texts = textsOf(row, { done: 0 });
+    for (const rule of rules.filter(({ enabled }) => enabled)) {
+      const { payee, accountIds, amount } = rule.conditions ?? {};
+      const conditions = { payee, accountIds: [next.accountId] };
+      const [ready] = prepareRules([{ ...rule, conditions }], known).rules;
+      if (!ready?.matches(row, texts, { done: 0 })) continue;
+      const given = ready.actions.categoryId;
+      const isForAll = !accountIds && !amount;
+      if (isForAll && (given || ready.stops)) break;
+      if (given && given !== categoryId) over.add(rule);
+    }
+  }
+  return rules.filter((rule) => over.has(rule)).map(({ name, actions }) => ({ name, actions }));
 }
 
 /**
@@ -183,6 +210,8 @@ function isPlain(rule: RuleItem, allowed: (keyof RuleActions)[]): boolean {
     enabled &&
     !stopProcessing &&
     !!hasOnlyText(conditions) &&
+    // A pattern can take so long that a large import leaves the rule out.
+    conditions?.payee?.match !== 'regex' &&
     does.every(([key]) => allowed.includes(key as keyof RuleActions))
   );
 }

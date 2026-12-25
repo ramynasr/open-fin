@@ -382,9 +382,15 @@ form, and no message says "always".
 - A rule there is only gets another category, and only when it is on, looks for a text alone, does not
   stop the others and does nothing else than give a category, or a name to the payee, which the message
   then says. Otherwise there is a new rule above all others. "Always" never turns a rule on or moves one.
+- The new rule also wins over an older one for some amounts or accounts. The message says that it goes to
+  the top, and names those rules (`over`).
+- A rule with a pattern is never changed, because a large import may leave it out. One that looks for a
+  pattern in the payee is taken to fit, because the import can give a name that no one knows yet.
 - With a bank text the rule looks for that. One for the payee is only made where there is no text.
 - After an entry by hand the offer is about entries by hand, and says so. It changes no rule that names
   payees for imports; the next import that files such a row otherwise has an offer of its own.
+  The rule also looks at imports that come with that name, and the message says that too.
+- An imported row without any text gets the form: the next one like it has no payee to go by.
 - It is worked out again when the owner says yes. If another rule is needed by then, it asks once more.
 
 **Rules never hold up the server.** They run over every transaction, on the one thread there is.

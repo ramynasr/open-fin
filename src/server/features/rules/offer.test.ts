@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { payeeAliases, rules } from '../../../db/schema/index.ts';
+import { importBatches, payeeAliases, rules } from '../../../db/schema/index.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import { nameKey } from '../../../shared/names.ts';
 import { conditionsLike, type RuleOffer } from '../../../shared/rule-offer.ts';
@@ -180,6 +180,56 @@ describe('after “Always”, the next import', () => {
     // The rule above does not find this one, but it would find a smaller one.
     expect(await accept({ text, amount: -450 }, dining)).toMatchObject({ kind: 'add' });
     expect(await broughtIn(text, [text], { amount: -100 })).toEqual([dining]);
+  });
+
+  it('says which rule for some amounts or accounts no longer decides', async () => {
+    const { coffee, dining, transit, accountId, other, add, plan } = open();
+    const amount = { direction: 'out', compare: { is: 'greater', value: 10_000 } };
+    const maple = looksFor('original', 'contains', 'maple');
+    const rule = (name: string, conditions: object, categoryId = transit, more: object = {}) =>
+      add({ name, conditions, actions: { categoryId }, ...more });
+    await rule('Large', { ...maple, amount });
+    await rule('Other card', { ...maple, accountIds: [other] });
+    await rule('The same category', { ...maple, amount }, dining);
+    await rule('Off', { ...maple, amount }, transit, { enabled: false });
+    await rule('Another text', { ...looksFor('original', 'contains', 'quay'), amount });
+    await rule('For all', maple, coffee);
+    await rule('Never got a turn', { ...maple, accountIds: [accountId, other] });
+    const offer = await plan({ text }, dining);
+    expect(offer).toMatchObject({ kind: 'add', over: [{ name: 'Large' }, { name: 'Other card' }] });
+  });
+
+  it('has it below a pattern that fits a name no one knows yet', async () => {
+    const { coffee, dining, add, accept, broughtIn } = open();
+    await add({
+      conditions: looksFor('payee', 'regex', '^maple'),
+      actions: { categoryId: coffee },
+    });
+    await add({ ...naming('maple'), actions: { payeeName: 'The Corner' } });
+    const row = { text: 'SQ *MAPLE BEAN 22', payee: 'The Corner' };
+    expect(await accept(row, dining)).toMatchObject({ kind: 'add' });
+    expect(await broughtIn(row.text)).toEqual([dining]);
+  });
+
+  it('leaves alone a pattern, which a large import may leave out', async () => {
+    const { coffee, dining, add, accept } = open();
+    const conditions = looksFor('original', 'regex', 'maple');
+    await add({ conditions, actions: { payeeName: 'Maple Bean', categoryId: coffee } });
+    expect(await accept({ text }, dining)).toMatchObject({ kind: 'add' });
+  });
+
+  it('is not promised for an import without a text, whose next one has no payee', async () => {
+    const { db, call, accountId, dining } = open();
+    const payeeId = addPayee(db, 'Maple Bean').id;
+    const values = { accountId, fileName: 'a.csv', source: 'file', status: 'committed' } as const;
+    const batch = db.insert(importBatches).values(values).returning().get();
+    const { id } = addTransaction(db, {
+      accountId,
+      amount: -450,
+      payeeId,
+      importBatchId: batch.id,
+    });
+    expect((await call('GET', offerOf(id, dining))).body).toEqual({ kind: 'form' });
   });
 
   it('has it once more when that changes, with one rule for each text', async () => {

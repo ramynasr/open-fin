@@ -40,6 +40,7 @@ const added = (
 ): Extract<RuleOffer, { kind: 'add' }> => ({
   kind: 'add',
   rule: { conditions, actions: { categoryId: testId(11) }, applyToManual, place: 'first' },
+  over: [],
 });
 const onText = added(looksFor('original', 'contains', 'HB', 'QUAY'));
 const onPayee = (applyToManual: boolean) =>
@@ -82,7 +83,11 @@ describe('the offer of a rule', () => {
   it('adds the rule that the server has tried, and says what is so from now on', async () => {
     const { sent, asked } = await offer(testRow(100), [onText]);
     await screen.findByText(like);
-    expect(screen.getByText('This makes a rule for bank texts with “HB QUAY”.')).toBeTruthy();
+    expect(
+      screen.getByText(
+        'This makes a rule for bank texts with “HB QUAY”, at the top of your rules.',
+      ),
+    ).toBeTruthy();
     press('Always');
     await screen.findByText('Bank texts with “HB QUAY” are always Groceries from now on');
     expect(sent).toEqual([{ method: 'POST', path: '/api/rules', body: onText.rule }]);
@@ -100,9 +105,21 @@ describe('the offer of a rule', () => {
   ])('about the payee says whether it is for entries by hand: %s', async (isManual, ask, done) => {
     await offer(testRow(100), [onPayee(isManual)]);
     await screen.findByText(ask);
-    expect(screen.getByText('This makes a rule for this payee.')).toBeTruthy();
+    const more = isManual ? ' It also files imports that come with this name.' : '';
+    const makes = `This makes a rule for this payee, at the top of your rules.${more}`;
+    expect(screen.getByText(makes)).toBeTruthy();
     press('Always');
     await screen.findByText(done);
+  });
+
+  it('names a rule for some amounts or accounts that will no longer decide', async () => {
+    const rule = { name: 'Catering', actions: { categoryId: testId(14) } };
+    await offer(testRow(100), [{ ...onText, over: [rule] }]);
+    await screen.findByText(/It wins over “Catering”, whatever the amount or account\.$/);
+    await offerRule(client, testRow(100), pages);
+    cleanup();
+    await offer(testRow(100), [{ ...onText, over: [rule, rule, rule] }]);
+    await screen.findByText(/It wins over “Catering” and 2 more, whatever/);
   });
 
   it('changes a rule and nothing else about it, and opens it', async () => {
@@ -137,7 +154,9 @@ describe('the offer of a rule', () => {
     const actions = { categoryId: testId(11) };
     const change = { kind: 'change', rule: stored(), actions, givesPayee: false } as const;
     const { sent } = await offer(testRow(100), [onText, change]);
-    await screen.findByText('This makes a rule for bank texts with “HB QUAY”.');
+    await screen.findByText(
+      'This makes a rule for bank texts with “HB QUAY”, at the top of your rules.',
+    );
     press('Always');
     await screen.findByText('This changes your rule for bank texts with “HB QUAY”.');
     expect(sent).toEqual([]);

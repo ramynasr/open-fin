@@ -51,9 +51,16 @@ function describe(offer: Tried, { lookup }: Names): string {
     return `This changes your rule “${ruleTitle(offer.rule, lookup)}”, which gives this payee its name.`;
   }
   const what = sayText(offer.rule.conditions) ?? 'this payee';
-  return offer.kind === 'change'
-    ? `This changes your rule for ${what}.`
-    : `This makes a rule for ${what}.`;
+  if (offer.kind === 'change') return `This changes your rule for ${what}.`;
+  const [first, ...more] = offer.over;
+  const others = more.length > 0 ? ` and ${more.length} more` : '';
+  return [
+    `This makes a rule for ${what}, at the top of your rules.`,
+    ...(offer.rule.applyToManual ? ['It also files imports that come with this name.'] : []),
+    ...(first
+      ? [`It wins over “${ruleTitle(first, lookup)}”${others}, whatever the amount or account.`]
+      : []),
+  ].join(' ');
 }
 
 /** What is so from now on, and no more than was tried. */
