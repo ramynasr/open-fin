@@ -3,6 +3,7 @@ import { addMonths, type DateRange, isoDate, periodOf, periodRange } from './dat
 import { idSchema } from './ids.ts';
 import { type Currency, moneySchema } from './money.ts';
 import { type Schedule, scheduleSchema } from './recurrence.ts';
+import type { TransferUndo } from './transfers.ts';
 
 /** The order they are listed in. */
 export const seriesKinds = ['income', 'bill', 'subscription', 'transfer'] as const;
@@ -119,16 +120,87 @@ export type OccurrenceUpdate = z.infer<typeof occurrenceUpdate>;
 export const occurrencePayment = z.strictObject({ date: seriesDay, amount });
 export type OccurrencePayment = z.infer<typeof occurrencePayment>;
 
+/** What to take back, besides the payment itself, when paying is undone. */
+export interface PaymentUndo {
+  /** The side of a transfer that arrives, when it was added too. */
+  addedIds: string[];
+  /** That side was there already. For `POST /api/transfers/undo`. */
+  linked: TransferUndo | null;
+}
+export interface PaidOccurrence extends Occurrence {
+  undo: PaymentUndo;
+}
+
 /** `POST /api/recurring/occurrences/:id/link` */
 export const occurrenceLink = z.strictObject({ transactionId: idSchema });
+
+/** `POST /api/recurring/occurrences/:id/unlink`: only this transaction, or whichever pays it now. */
+export const occurrenceUnlink = z.object({ transactionId: idSchema.optional() });
+
+/** `GET /api/recurring/occurrences/:id/payments`: what could be linked to it, or only what has a text. */
+export const paymentQuery = z.object({ text: z.string().max(200).optional() });
+
+/** A transaction that an occurrence can be linked to. */
+export interface PaymentCandidate {
+  id: string;
+  date: string;
+  amount: number;
+  accountId: string;
+  /** Its payee, or else the bank's own text. */
+  name: string | null;
+}
+
+/** `GET /api/recurring/transactions/:id` */
+export interface TransactionLinks {
+  /** What it pays already. */
+  paid: Occurrence | null;
+  /** Otherwise what it could pay: of each series the open occurrence nearest to its date. */
+  open: Occurrence[];
+}
+
+/** `GET /api/recurring/detected`: something that seems to repeat, and that no series is about. */
+export interface DetectedSeries {
+  /** Payee, account, direction and amount, for dismissing it. */
+  key: string;
+  payeeName: string;
+  kind: SeriesKind;
+  amount: number;
+  currency: Currency;
+  accountId: string;
+  categoryId: string | null;
+  schedule: Schedule;
+  startDate: string;
+  matchMode: MatchMode;
+  /** As its latest payment is, by itself or with its account. What is out of reports is out of the plan. */
+  excludeFromPlan: boolean;
+  excludeFromReports: boolean;
+  /** How many payments it was found in, and the latest of them. */
+  count: number;
+  lastDate: string;
+  /** The first date from today on that is not paid yet. */
+  nextDate: string;
+}
+
+/** `POST /api/recurring/detected/dismiss` and `…/restore` */
+export const detectedKey = z.strictObject({
+  key: z.string().regex(/^[\da-f-]{36}:[\da-f-]{36}:(in|out):(any|-?\d+)$/, 'Not a pattern'),
+});
 
 export const occurrenceStatuses = ['open', 'paid', 'dismissed'] as const;
 export type OccurrenceStatus = (typeof occurrenceStatuses)[number];
 
-/** `GET /api/recurring/occurrences`: those due in a range, both ends included. */
+/**
+ * `GET /api/recurring/occurrences`: those due in a range, both ends included. Without open ones from the
+ * day an account of their series was closed.
+ */
 export const occurrenceQuery = z.object({
   from: isoDate.optional(),
   to: isoDate.optional(),
+  /**
+   * Leaves out what was settled before this date: dismissed ones by the day they were due, and paid
+   * ones by the day they were paid. Those are in the answer whatever day they were due, also after `to`.
+   */
+  settledFrom: isoDate.optional(),
   status: z.enum(occurrenceStatuses).optional(),
   seriesId: idSchema.optional(),
 });
@@ -176,6 +248,11 @@ export interface Occurrence {
    * restored (409 `after_end`).
    */
   afterEnd: boolean;
+  /**
+   * An account of its series was closed by this day, so nothing is due. It cannot be restored either
+   * (409 `account_closed`), until that account is open again.
+   */
+  accountClosed: boolean;
   /** Its own choice, or that of the series. Neither knows about the account or the transaction. */
   excludeFromPlan: boolean;
   /** That of the series. */
@@ -208,8 +285,8 @@ export interface Series {
   ended: boolean;
   /**
    * Why no more dates are made (`schedule_unreadable`, until it gets another schedule), no transaction
-   * can be matched (`no_payee`), or nothing should fall due any more (`account_closed`, which is either
-   * account of a transfer).
+   * can be matched (`no_payee`), or nothing is due from the day an account was closed (`account_closed`,
+   * which is either account of a transfer).
    */
   problem: 'schedule_unreadable' | 'account_closed' | 'no_payee' | null;
   /** The first open occurrence from today on. */

@@ -30,6 +30,7 @@ import {
   groupingLabels,
   periodLabel,
 } from '@/web/features/reports/report-search';
+import { useChange } from '@/web/features/reports/use-change';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { type OwnParams, useUrlFilter } from '@/web/lib/url-filter';
@@ -48,8 +49,9 @@ import {
   readSearch,
   spanLabel,
   withDates,
+  withoutIncomeAlone,
 } from './spending-search';
-import { SpendingTable, useChange } from './spending-table';
+import { SpendingTable } from './spending-table';
 
 export function SpendingPage() {
   const on = today();
@@ -109,17 +111,6 @@ export function SpendingPage() {
   );
 }
 
-/** Leaves out currencies in which nothing was spent. They have only income, which the flow shows. */
-function withoutIncomeAlone(spending: Spending): Spending {
-  const { current, history } = spending;
-  const isSpentIn = ({ currency, groups, running }: SpendingSection) =>
-    groups.length > 0 ||
-    history.currencies.some((section) => section.currency === currency) ||
-    // In the rest of a month before, which only the line of the comparison has.
-    running.compared?.some((amount) => amount !== 0);
-  return { ...spending, current: { ...current, currencies: current.currencies.filter(isSpentIn) } };
-}
-
 /** The groups of the period have parts that the twelve periods can be without, and the other way round. */
 function titleOf(drill: Drill, spending: Spending | undefined): string {
   const unnamed = drillTitle({ ...drill, group: undefined }, undefined, 'Spending');
@@ -146,7 +137,10 @@ function CurrencySection({ state, spending, section, show }: SectionProps) {
   const openDetail = useOpenDetail();
   const openGroup: OpenGroup = (key, options) =>
     openDetail(groupTarget(state, key, today(), options));
-  const change = useChange(currency, other.partlySince !== null)(total.amount, compared);
+  const change = useChange(currency, other.partlySince !== null, { marksNew: true })(
+    total.amount,
+    compared,
+  );
   const suffix = current.currencies.length > 1 ? `, ${currency}` : '';
   const isCompared = query.compare !== 'none';
   const comparison = compareLabel(query.compare, unit);

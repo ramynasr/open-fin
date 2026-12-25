@@ -186,6 +186,13 @@ bits of a hash are, such as `4242#NCL` (`keys.ts`). That tells the accounts of o
 too little to work the number out from. The text of a file has the whole number, and is kept only
 while the import waits.
 
+The same goes for a cell that is not read as an account: in a column that is called an account or a card
+or that a built-in profile knows as one, and anywhere for a cell of 13 to 19 digits. It is shown and
+kept in the short form. The bank's id of a row stays whole, as it can have that many digits. A column of
+accounts gives no ids.
+
+Two numbers in one file with the same short form are refused, because their rows would go to one account.
+
 The owner chooses when there is no account with that key, or more than one. Nothing of a file is
 imported before each of its accounts is chosen or left out, also not the rows of those that are known.
 

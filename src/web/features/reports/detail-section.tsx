@@ -63,7 +63,8 @@ export function DetailSection(props: SectionProps) {
     groups: ReportGroup[],
     openAs: (key: string) => DetailTarget,
   ) => {
-    const report: Report = { ...config, by: groupedBy, range, periods: [], currencies: [] };
+    const leads = { income: null, spending: null, amount: null };
+    const report: Report = { ...config, by: groupedBy, range, periods: [], currencies: [], leads };
     return (
       <GroupTable
         report={report}

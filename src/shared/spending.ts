@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { type AlignedGroup, alignGroups, emptyFigure } from './aligned-groups.ts';
 import {
   averageOf,
   comparePeriod,
@@ -9,11 +10,11 @@ import {
 } from './comparison.ts';
 import { addPeriods, type DateRange, daysInRange, periodRange, periodUnit } from './dates.ts';
 import type { LedgerLine } from './ledger.ts';
-import { type Currency, currencies, defaultCurrency } from './money.ts';
+import { type Currency, leadingFirst } from './money.ts';
 import {
   buildReport,
   type CurrencyReport,
-  ownPart,
+  type Figure,
   type Report,
   type ReportConfig,
   type ReportGroup,
@@ -64,7 +65,10 @@ export interface Spending {
   comparison: PeriodComparison;
   /** The day the records begin. Null without any. */
   since: string | null;
-  /** The spending report of the period, with a section for each currency in any of the reports. */
+  /**
+   * The spending report of the period, with a section for each currency in any of the reports. Those
+   * with something in the period come first.
+   */
   current: Omit<Report, 'currencies'> & { currencies: SpendingSection[] };
   /** The income report of the period. See `incomeConfig`. */
   income: Report;
@@ -113,42 +117,16 @@ export function spendingRange(
 }
 
 /** Puts beside each group what it is compared with: the average over the same group in `before`. */
-function compareGroups(now: ReportGroup[], before: ReportGroup[][]): SpendingGroup[] {
-  const others = before.map((groups) => new Map(groups.map((group) => [group.key, group])));
-  const known = new Set(now.map(({ key }) => key));
-  const gone = new Map(
-    before.flat().flatMap((group) => (known.has(group.key) ? [] : [[group.key, group]])),
-  );
-  const compared = (key: string) => averageOf(others.map((map) => map.get(key)?.amount ?? 0));
-  /** Of the group now and in each period before. If any has parts, lines directly in it are one too. */
-  const partsOf = (key: string, group?: ReportGroup) => {
-    const sides = [group, ...others.map((map) => map.get(key))];
-    const hasParts = sides.some((side) => side && side.children.length > 0);
-    const [parts = [], ...partsBefore] = sides.map((side) =>
-      hasParts && side?.children.length === 0 ? [ownPart(side)] : (side?.children ?? []),
-    );
-    return compareGroups(parts, partsBefore);
-  };
-  return [
-    ...now.map((group) => ({
-      ...group,
-      compared: compared(group.key),
-      children: partsOf(group.key, group),
-    })),
-    ...[...gone.values()]
-      .map((group) => ({
-        ...group,
-        ...nothing,
-        share: 0,
-        periods: [null],
-        compared: compared(group.key),
-        children: partsOf(group.key),
-      }))
-      .sort((a, b) => (b.compared ?? 0) - (a.compared ?? 0)),
-  ];
-}
+const compareGroups = (now: ReportGroup[], before: ReportGroup[][]): SpendingGroup[] =>
+  alignGroups(now, before, 1).map(withAverage);
 
-const nothing = { amount: 0, income: 0, spending: 0, refunds: 0, count: 0 };
+const withAverage = ({ others, ...group }: AlignedGroup): SpendingGroup => ({
+  ...group,
+  compared: averageOf(others.map((figure) => figure?.amount ?? 0)),
+  children: group.children.map(withAverage),
+});
+
+const nothing = emptyFigure();
 
 /**
  * Everything the spending page shows of a period, from one read of `spendingRange` with scope
@@ -179,11 +157,15 @@ export function buildSpending(
   const sectionOf = (report: Pick<Report, 'currencies'>, currency: Currency) =>
     report.currencies.find((section) => section.currency === currency);
   // The months before count as a whole: a line in the rest of the oldest one is in no other report.
-  const present = currencies
-    .filter((currency) =>
-      [history, income, ...before, ...daysBefore].some((report) => sectionOf(report, currency)),
-    )
-    .sort((a, b) => Number(b === defaultCurrency) - Number(a === defaultCurrency));
+  const isIn = (currency: Currency) =>
+    [history, income, ...before, ...daysBefore].some((report) => sectionOf(report, currency));
+  const hasFigure = (figures: Figure[] = []) => figures.some(({ amount }) => amount !== 0);
+  // The page draws the days and the groups of the period, so either is something to begin with.
+  const isShown = (currency: Currency) =>
+    hasFigure(sectionOf(daysNow, currency)?.periods) ||
+    hasFigure(sectionOf(current, currency)?.groups);
+  const present = leadingFirst(isShown).filter(isIn);
+  const lead = present.find(isShown) ?? null;
 
   return {
     range,
@@ -194,6 +176,7 @@ export function buildSpending(
     history,
     current: {
       ...current,
+      leads: { income: null, spending: lead, amount: lead },
       currencies: present.map((currency): SpendingSection => {
         const section = sectionOf(current, currency);
         const others = before.map((report) => sectionOf(report, currency));

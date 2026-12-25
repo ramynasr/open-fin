@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, gte, isNull, lt, max, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, isNull, lt, max, type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   recurringOccurrences as occurrences,
@@ -222,7 +222,7 @@ export function changeOnce(db: Db, row: SeriesRow, before: SeriesRow, on: string
         scheduledDate: startDate,
         dueDate,
         ...(isBack && { status: 'open' }),
-        ...(row.amount !== before.amount && { amount: null }),
+        ...(row.amount !== before.amount && { amount: null, amountIsKept: false }),
         ...(row.excludeFromPlan !== before.excludeFromPlan && { excludeFromPlan: null }),
       })
       .where(eq(occurrences.id, only.id))
@@ -242,18 +242,17 @@ export const isOver = (
 
 /**
  * Once a series is over, nothing is due after its last day, not even what was changed by hand. The day
- * something is due counts, and not the one it was scheduled for. The only date of a bill that falls due
- * once is not deleted but dismissed.
+ * something is due counts, and not the one it was scheduled for.
  */
 export function dropAfterEnd(db: Db, row: SeriesRow) {
-  if (row.endDate === null) return;
-  const isAfter = and(
-    eq(occurrences.seriesId, row.id),
-    eq(occurrences.status, 'open'),
-    gt(occurrences.dueDate, row.endDate),
-  );
-  if (isOnce(row)) db.update(occurrences).set({ status: 'dismissed' }).where(isAfter).run();
-  else keepingRefusals(db, row.id, () => db.delete(occurrences).where(isAfter).run());
+  if (row.endDate !== null) dropOpen(db, row, gt(occurrences.dueDate, row.endDate));
+}
+
+/** Drops open dates for good, also those changed by hand. The only date of a bill is dismissed. */
+export function dropOpen(db: Db, row: SeriesRow, which: SQL | undefined) {
+  const isOpen = and(eq(occurrences.seriesId, row.id), eq(occurrences.status, 'open'), which);
+  if (isOnce(row)) db.update(occurrences).set({ status: 'dismissed' }).where(isOpen).run();
+  else keepingRefusals(db, row.id, () => db.delete(occurrences).where(isOpen).run());
 }
 
 /**

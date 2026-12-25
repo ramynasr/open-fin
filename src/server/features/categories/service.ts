@@ -10,12 +10,20 @@ import {
   treeOf,
 } from '../../../shared/categories.ts';
 import { named } from '../../../shared/names.ts';
-import { isUsed, type Usage } from '../../../shared/records.ts';
+import {
+  type AdjustedFilter,
+  isUsed,
+  type Usage,
+  type WidenedItem,
+} from '../../../shared/records.ts';
 import type { CategoryRef } from '../../../shared/reference.ts';
+import { readCategoryTree } from '../../lib/category-tree.ts';
 import { fail } from '../../lib/errors.ts';
 import { refuseTakenName } from '../../lib/names.ts';
-import { reassignCategory } from '../../lib/reassign.ts';
+import { emptiedFilters, reassignCategory } from '../../lib/reassign.ts';
 import { readUsage, transactionsByCategory } from '../../lib/usage.ts';
+import { widenedItems } from '../plan/after-merge.ts';
+import { readItems } from '../plan/read.ts';
 import { readCategories } from '../reference/service.ts';
 
 export function listCategories(db: Db): CategoryItem[] {
@@ -100,8 +108,17 @@ export function updateCategory(db: Db, id: string, { name, ...changes }: Categor
   });
 }
 
-export function placeCategory(db: Db, id: string, { parentId, beforeId }: CategoryPlace) {
-  db.transaction((tx) => {
+/**
+ * Gives the saved filters and reports that find nothing any more, because what they ask for is now
+ * under what they leave out. Nothing in them changes: the owner can move the category back.
+ */
+export function placeCategory(
+  db: Db,
+  id: string,
+  { parentId, beforeId }: CategoryPlace,
+): AdjustedFilter[] {
+  return db.transaction((tx) => {
+    const before = readCategoryTree(tx);
     const tree = readTree(tx);
     const category = find(tree, id);
     refuseSystem(category, 'moved');
@@ -114,6 +131,7 @@ export function placeCategory(db: Db, id: string, { parentId, beforeId }: Catego
     if (index === -1) fail(422, 'The next category is not in that place', { code: 'wrong_place' });
     tx.update(categories).set({ parentId }).where(eq(categories.id, id)).run();
     setOrder(tx, order.toSpliced(index, 0, id));
+    return parentId === category.parentId ? [] : emptiedFilters(tx, before);
   });
 }
 
@@ -144,9 +162,16 @@ export function readCategoryUsage(db: Db, id: string): Usage {
  * null for none. What is under it moves up into its place. Deleted transactions of a transfer category
  * go to the one the app has for transfers.
  *
- * Like `mergeCategory`, it returns the ids for `emit('transactions.changed')`.
+ * Like `mergeCategory`, it returns the ids for `emit('transactions.changed')`, and adds to `adjusted`
+ * what the owner should look at.
  */
-export function deleteCategory(db: Db, id: string, replacementId?: string | null): string[] {
+export function deleteCategory(
+  db: Db,
+  id: string,
+  replacementId?: string | null,
+  adjusted: AdjustedFilter[] = [],
+  planned: WidenedItem[] = [],
+): string[] {
   return db.transaction((tx) => {
     const tree = readTree(tx);
     const category = find(tree, id);
@@ -175,19 +200,29 @@ export function deleteCategory(db: Db, id: string, replacementId?: string | null
     const order = idsUnder(tree, parentId).flatMap((other) => (other === id ? rising : other));
     // Under a replacement that is above it, they stay covered.
     const released = toId && tree.isWithin(parentId, toId) ? [] : rising;
-    return replaceCategory(tx, tree, id, { replacementId: toId, parentId, order, released });
+    return replaceCategory(tx, tree, id, {
+      ...{ replacementId: toId, parentId, order, released, adjusted, planned },
+    });
   });
 }
 
 /** Moves everything of a category to another one, with what is under it, and deletes it. */
-export function mergeCategory(db: Db, id: string, toId: string): string[] {
+export function mergeCategory(
+  db: Db,
+  id: string,
+  toId: string,
+  adjusted: AdjustedFilter[] = [],
+  planned: WidenedItem[] = [],
+): string[] {
   return db.transaction((tx) => {
     const tree = readTree(tx);
     const category = find(tree, id);
     refuseSystem(category, 'merged into another');
     checkTarget(tree, category, 'merge', toId);
     const order = [...idsUnder(tree, toId).filter((other) => other !== id), ...idsUnder(tree, id)];
-    return replaceCategory(tx, tree, id, { replacementId: toId, parentId: toId, order });
+    return replaceCategory(tx, tree, id, {
+      ...{ replacementId: toId, parentId: toId, order, adjusted, planned },
+    });
   });
 }
 
@@ -199,16 +234,20 @@ interface Replacement {
   order: string[];
   /** Those of them that do not go under the replacement, so that filters name them as well. */
   released?: string[];
+  adjusted: AdjustedFilter[];
+  planned: WidenedItem[];
 }
 
 function replaceCategory(
   db: Db,
   tree: Tree,
   id: string,
-  { replacementId, parentId, order, released }: Replacement,
+  { replacementId, parentId, order, released, adjusted, planned }: Replacement,
 ): string[] {
   const isGoing = eq(categories.id, id);
   const parent = parentId === null ? null : find(tree, parentId);
+  const before = readCategoryTree(db);
+  const planBefore = { items: readItems(db), tree: before };
   // Its own name is free from here on, also for one under it.
   db.update(categories).set({ nameKey: id }).where(isGoing).run();
   for (const child of tree.children(id)) {
@@ -228,7 +267,8 @@ function replaceCategory(
       .run();
   }
   setOrder(db, order);
-  const changed = reassignCategory(db, id, replacementId, released);
+  const changed = reassignCategory(db, id, replacementId, released, { adjusted, before });
   db.delete(categories).where(isGoing).run();
+  if (replacementId) planned.push(...widenedItems(db, planBefore, id, replacementId));
   return changed;
 }

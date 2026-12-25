@@ -218,6 +218,36 @@ describe('a deleted transaction whose id comes again', () => {
 });
 type Sent = [id: string, day: string, amount: string, name: string];
 
+describe('another purchase that was added under an id of the bank', () => {
+  const cafe: Sent = ['K1', '2026-03-03', '-5.00', 'CAFE'];
+  const garage: Sent = ['K1', '2026-03-20', '-5.00', 'GARAGE'];
+  const names = () => live().map((row) => row.originalDescription);
+  async function add(row: Sent) {
+    const { id, reusedIds } = await upload(statement([row]));
+    expect(reusedIds).toBe(1);
+    await decide(id, { action: 'add', rows: { lines: [1] } });
+    await commit(id);
+  }
+
+  it('is known in the next file, and no other row is taken for it', async () => {
+    await importFile(statement([cafe]));
+    await add(garage);
+    const next = await upload(statement([garage, ['K2', '2026-03-21', '-5.00', 'BOOKS']]));
+    expect(next).toMatchObject({ counts: { duplicate: 1, added: 1, matched: 0 }, reusedIds: 0 });
+    await commit(next.id);
+    expect(names()).toEqual(['CAFE', 'GARAGE', 'BOOKS']);
+  });
+
+  it('does not bring back the one whose import was undone', async () => {
+    const first = await importFile(statement([cafe]));
+    change(live()[0]?.id, { deletedAt });
+    await undo(first.id);
+    await add(['K1', '2026-03-20', '-9.00', 'GARAGE']);
+    expect((await importFile(statement([cafe]))).counts).toMatchObject({ added: 0, restored: 0 });
+    expect(names()).toEqual(['GARAGE']);
+  });
+});
+
 it('knows a purchase entered by hand again when it posts under another id', async () => {
   const mine = createTransaction(db, { accountId, date: '2026-03-02', amount: -4210 }, 'manual');
   const file = (row: string) => lines('Date,Description,Amount,Reference,Status', row);

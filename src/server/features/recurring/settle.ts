@@ -9,6 +9,8 @@ import {
 } from '../../../db/schema/index.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { linkOccurrences } from '../../lib/transactions.ts';
+import { readClosings } from './closed-accounts.ts';
+import type { SeriesRow } from './generate.ts';
 import { type Match, matchPayments, type OpenOccurrence, type Payment } from './matching.ts';
 
 const isLive = and(isNull(transactions.deletedAt), isNull(transactions.parentId));
@@ -70,8 +72,7 @@ export function settle(db: Db): string[] {
       .where(and(ne(occurrences.status, 'paid'), isBack))
       .run();
 
-    const refused = readRefusals(tx);
-    const matches = matchPayments(readPayments(tx), readOpen(tx), refused);
+    const matches = matchOpen(tx, readPayments(tx));
     payOccurrences(tx, matches);
     return [...new Set([...released, ...matches.map((match) => match.transactionId)])];
   });
@@ -127,10 +128,7 @@ function reopenUnpaid(db: Db) {
     .where(inIds(transactions.recurringOccurrenceId, reopened))
     .all();
   const found = new Map(
-    matchPayments(deleted, readOpen(db), readRefusals(db)).map((match) => [
-      match.transactionId,
-      match.occurrenceId,
-    ]),
+    matchOpen(db, deleted).map((match) => [match.transactionId, match.occurrenceId]),
   );
   const foundAgain = deleted.filter(({ id, occurrenceId }) => found.get(id) === occurrenceId);
   linkOccurrences(
@@ -139,12 +137,27 @@ function reopenUnpaid(db: Db) {
   );
 }
 
-const readOpen = (db: Db): OpenOccurrence[] =>
+/** What is left out because an account is closed only gets what nothing else can have. */
+function matchOpen(db: Db, payments: Payment[]): Match[] {
+  const closedFrom = readClosings(db);
+  const isRefused = readRefusals(db);
+  const { due = [], hidden = [] } = Object.groupBy(readOpen(db), (each) => {
+    const closed = closedFrom(each);
+    return closed && each.dueDate >= closed ? 'hidden' : 'due';
+  });
+  const matches = matchPayments(payments, due, isRefused);
+  const used = new Set(matches.map(({ transactionId }) => transactionId));
+  const left = payments.filter(({ id }) => !used.has(id));
+  return [...matches, ...matchPayments(left, hidden, isRefused)];
+}
+
+const readOpen = (db: Db): (OpenOccurrence & Pick<SeriesRow, 'toAccountId'>)[] =>
   db
     .select({
       id: occurrences.id,
       seriesId: series.id,
       accountId: series.accountId,
+      toAccountId: series.toAccountId,
       payeeId: series.payeeId,
       dueDate: occurrences.dueDate,
       expected: expectedAmount,

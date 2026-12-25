@@ -21,6 +21,7 @@ import { type Drill, drillQuery, drillToParams } from '@/shared/reports';
 import {
   historyRange,
   type Spending,
+  type SpendingSection,
   shownPeriods,
   spendingGroupings,
   spendingQuery,
@@ -215,4 +216,15 @@ export function missingText(
   return compare === 'prior' || compare === 'last-year'
     ? 'There are no records from those days'
     : `The records cover none of these ${unit}s in full`;
+}
+
+/** Leaves out currencies in which nothing was spent. They have only income, and only the flow shows it. */
+export function withoutIncomeAlone(spending: Spending): Spending {
+  const { current, history } = spending;
+  const isSpentIn = ({ currency, groups, running }: SpendingSection) =>
+    groups.length > 0 ||
+    history.currencies.some((section) => section.currency === currency) ||
+    // In the rest of a month before, which only the line of the comparison has.
+    running.compared?.some((amount) => amount !== 0);
+  return { ...spending, current: { ...current, currencies: current.currencies.filter(isSpentIn) } };
 }

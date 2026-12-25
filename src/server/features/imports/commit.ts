@@ -220,7 +220,9 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
       back.add(verdict.existing.id);
       continue;
     }
-    if (verdict?.tombstone) goneRows.set(added.length, verdict.tombstone.id);
+    // Another purchase with the same id leaves the removed one as it is.
+    if (verdict?.tombstone && !verdict.notes.includes('id_reused'))
+      goneRows.set(added.length, verdict.tombstone.id);
     const {
       payeeName: _,
       externalId: __,

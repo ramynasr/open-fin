@@ -41,8 +41,11 @@ export function useTransactionEditor({
   return {
     add: (accountId?: string) => show({ accountId }),
     edit: (row: Transaction) => show({ row }),
-    /** For a page that knows only the id of a transaction. */
-    open: (id: string) => void open(id),
+    /**
+     * For a page that knows only the id of a transaction. `mayReplace` says when the answer is here
+     * whether it can still be shown, for a page with dialogs of its own.
+     */
+    open: (id: string, mayReplace?: () => boolean) => void open(id, mayReplace),
     /** Drops what `open` still waits for, for when the place it was asked from is closed. */
     forget,
     isOpen: props.open,

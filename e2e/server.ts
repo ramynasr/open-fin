@@ -3,7 +3,12 @@ import { once } from 'node:events';
 import { copyFileSync, mkdtempSync } from 'node:fs';
 import { type AddressInfo, createServer } from 'node:net';
 import { basename, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import SqliteDatabase from 'better-sqlite3';
+// Every feature registers its daily work when the app is loaded.
+import '../src/server/app';
+import { dailyNames } from '../src/server/lib/hooks';
 
 export const scratchVariable = 'OPENFIN_E2E_SCRATCH';
 
@@ -59,6 +64,27 @@ export async function stop(child: ChildProcess) {
   await exited;
 }
 
+/**
+ * Waits for the daily work, which the server starts right after it is listening and which would
+ * otherwise write in the middle of what a test does.
+ */
+async function dailyWorkDone(databasePath: string) {
+  const names = dailyNames();
+  if (names.length === 0) throw new Error('No feature has any daily work');
+  const db = new SqliteDatabase(databasePath, { readonly: true });
+  const read = db.prepare("select value from settings where key = 'server.daily'").pluck();
+  try {
+    for (let waited = 0; waited < 30_000; waited += 20) {
+      const { done } = JSON.parse((read.get() as string | undefined) ?? '{"done":[]}');
+      if (names.every((name) => done.includes(name))) return;
+      await sleep(20);
+    }
+  } finally {
+    db.close();
+  }
+  throw new Error(`The daily work was not done within 30 s: ${names.join(', ')}`);
+}
+
 /** Starts the built app on a free port, with a fresh copy of the seeded database. */
 export async function startApp() {
   const databasePath = join(mkdtempSync(join(scratchFolder(), 'app-')), 'openfin.db');
@@ -70,5 +96,11 @@ export async function startApp() {
     child.stdout.on('data', () => output().includes('is listening on') && resolve());
     child.once('exit', () => reject(new Error(`pnpm start ended early:\n${output()}`)));
   });
+  try {
+    await dailyWorkDone(databasePath);
+  } catch (error) {
+    await stop(child);
+    throw new Error(`${(error as Error).message}\n${output()}`, { cause: error });
+  }
   return { url: `http://127.0.0.1:${port}`, databasePath, stop: () => stop(child) };
 }

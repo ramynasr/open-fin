@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import type { SavedFilter } from '@/shared/saved-filters';
 import type { TransactionPart, TransactionRow } from '@/shared/transactions';
 import { testId, testReference } from '@/web/lib/testing';
 
@@ -8,6 +9,7 @@ export const testRow = (number: number, rest: Partial<TransactionRow> = {}): Tra
   return {
     id: testId(number),
     accountId: testId(1),
+    currency: 'CAD',
     date: '2026-03-09',
     amount,
     matchedAmount: amount,
@@ -68,14 +70,18 @@ export const partlyFound = (number: number): Partial<TransactionRow> => ({
 
 /**
  * Stands in for the server and keeps what it was sent, apart from requests for the reference data
- * and the rules, of which there are none.
- * An answer of null is a 204, and a promise that never settles is a slow network.
+ * and the rules, of which there are none. An answer of null is a 204, and a promise that never
+ * settles is a slow network. The saved filters are those in `saved`, which a test can change.
  */
-export function stubServer(answer: (request: SentRequest) => object | null) {
+export function stubServer(
+  answer: (request: SentRequest) => object | null,
+  saved: SavedFilter[] = [],
+) {
   const sent: SentRequest[] = [];
   vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
     const { pathname, searchParams } = new URL(input, 'http://localhost');
     if (pathname === '/api/reference') return Response.json(testReference);
+    if (pathname === '/api/transactions/saved' && !init.body) return Response.json(saved);
     if (pathname === '/api/rules/offer') return Response.json(null);
     const request = {
       method: init.method ?? 'GET',

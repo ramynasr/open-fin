@@ -14,13 +14,15 @@ export const balanceNames = new RegExp(
   `^(?:(?:${balanceWords}) )*(?:balance|solde)(?: (?:${balanceWords}))*$`,
 );
 /** The balance before a row, which says nothing about that row. */
-const earlierNames =
+export const earlierNames =
   /\b(?:open\w*|start\w*|begin\w*|prior|previous|before|initial\w*|ouverture|avant|precedent|depart|debut)\b/;
 export const isBalanceName = (header: string) =>
   balanceNames.test(header) || (/\b(?:balance|solde)\b/.test(header) && earlierNames.test(header));
 /** Names of columns with numbers that are not amounts, as long as they look like it. */
 const codeNames =
   /\b(?:id|no|number|numero|ref|reference|code|card|carte|account|acct|compte|cheque|check|branch|transit|sequence|fitid)\b/;
+/** Of these, the ones that can hold the number of an account or a card. */
+export const accountNames = /\b(?:card|carte|account|acct|compte)\b/;
 export const amountNames = /amount|montant|^amt$|^value$|^sum$/;
 /** Other names with such a word can be of a fee, or of the amount in another currency. */
 export const plainAmountNames =

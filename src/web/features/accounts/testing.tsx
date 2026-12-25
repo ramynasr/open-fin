@@ -24,8 +24,11 @@ export const testAccount = (
   hidden: false,
   transactionCount: 0,
   recurring: [],
+  goals: [],
   balance: 0,
   imported: null,
+  setAside: 0,
+  available: rest.balance ?? 0,
   trend: [null, 0, 0],
   ...rest,
 });

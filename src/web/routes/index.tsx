@@ -1,6 +1,4 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { PlaceholderPage } from '@/web/components/placeholder-page';
+import { OverviewPage } from '@/web/features/overview/overview-page';
 
-export const Route = createFileRoute('/')({
-  component: () => <PlaceholderPage section="/" />,
-});
+export const Route = createFileRoute('/')({ component: OverviewPage });

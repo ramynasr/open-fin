@@ -5,7 +5,7 @@ import { afterEach, expect, expectTypeOf, it, vi } from 'vitest';
 import { z } from 'zod';
 import { fail, handleError } from '@/server/lib/errors';
 import { validate } from '@/server/lib/validate';
-import { ApiError, api, createQueryClient, send } from './api';
+import { ApiError, api, createQueryClient, send, sendForFile } from './api';
 import { referenceQueryOptions } from './reference';
 
 const answer = (body: string | null, status: number, type: string) => {
@@ -156,4 +156,15 @@ it('asks for closed and hidden records, which old transactions still name', asyn
   const fetch = answer(JSON.stringify(lists), 200, 'application/json');
   expect(await createQueryClient().fetchQuery(referenceQueryOptions)).toEqual(lists);
   expect(fetch.mock.calls[0]?.[0]).toMatch(/\/api\/reference\?include=hidden$/);
+});
+
+it('gives a file as it is, and says what went wrong instead of saving that', async () => {
+  const file = await sendForFile(client.csv.$get());
+  expect([file.type, await file.text()]).toEqual(['text/csv', 'date,amount']);
+  expect(await problemOf(sendForFile(client.missing.$get()))).toMatchObject({
+    status: 404,
+    message: 'No such tag',
+  });
+  const nobody = Promise.reject(new TypeError('fetch failed'));
+  expect(await problemOf(sendForFile(nobody))).toMatchObject({ code: 'unreachable' });
 });

@@ -43,7 +43,7 @@ import {
   waitsFor,
 } from './answers.ts';
 import { askAboutBank, isReadAs, readOfxAsBank } from './banks.ts';
-import { columnsOf } from './columns.ts';
+import { accountNames, clean, columnsOf } from './columns.ts';
 import type { BatchChanges } from './commit.ts';
 import { readCsv, readTable } from './csv.ts';
 import { decode } from './decode.ts';
@@ -202,6 +202,7 @@ function hasColumns(text: string, mapping: ImportMapping) {
 function readFile(
   content: string,
   mapping: ImportMapping,
+  bank: PreviewState['bank'],
 ): {
   source: ParsedSource;
   look: (kinds: Kinds, isSettled: Parameters<typeof examine>[5]) => Examined;
@@ -215,7 +216,12 @@ function readFile(
     return { source, look: () => ({ questions, columns: [], proven: [], signs }) };
   }
   const table = readTable(content, mapping.delimiter);
-  const reading = readCsv(table, mapping);
+  const names = mapping.hasHeader ? (table[mapping.skipRows] ?? []) : [];
+  const accountColumns = [
+    ...names.flatMap((name, index) => (accountNames.test(clean(name)) ? index : [])),
+    ...(bank?.mapping.format === 'csv' ? bank.mapping.accountKey : []),
+  ];
+  const reading = readCsv(table, mapping, accountColumns);
   return {
     source: reading.source,
     look: (kinds, isSettled) => examine(table, mapping, today(), kinds, reading, isSettled),
@@ -230,7 +236,7 @@ async function fill(
 ): Promise<PreviewState> {
   const { content, mapping } = state;
   if (content === null || !mapping) return state;
-  const { source, look } = readFile(content, mapping);
+  const { source, look } = readFile(content, mapping, state.bank);
   const next = { ...state, ...facts(source), ...(await prepare(db, source, state)) };
   const accounts = readAccounts(db, next);
   const isWanted = ({ account }: ImportQuestion) =>

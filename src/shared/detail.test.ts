@@ -346,6 +346,18 @@ describe('a payee, a tag, or none', () => {
     ]);
     expect(totals({ excluded: 'show' })[0]).toEqual(['CAD', 6070]);
   });
+
+  it('opens on the currency with figures in the chosen dates', () => {
+    const abroad = [
+      line('2026-03-02', -500, ['food']),
+      line('2026-04-02', -100, ['food'], { currency: 'USD' }),
+    ];
+    const totals = build(abroad).currencies.map(({ currency, total }) => [currency, total.amount]);
+    expect(totals).toEqual([
+      ['USD', 100],
+      ['CAD', 0],
+    ]);
+  });
 });
 
 it('reads what a detail is of from a query, and refuses anything else', () => {
