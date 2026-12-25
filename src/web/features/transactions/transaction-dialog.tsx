@@ -34,6 +34,7 @@ import { useReference } from '@/web/lib/reference';
 import { today } from '@/web/lib/today';
 import { useIsHere } from '@/web/lib/use-is-here';
 import { useOnePress } from '@/web/lib/use-one-press';
+import { AttachmentsField } from '../attachments/attachments-field';
 import { useCreateTag, useIsCreatingTag } from '../tags/api';
 import { DeleteTransferDialog } from '../transfers/delete-dialog';
 import { LinkedNote } from '../transfers/linked-note';
@@ -678,6 +679,7 @@ export function TransactionDialog({
         <Field label="Notes" error={formState.errors.notes?.message}>
           {(props) => <Textarea rows={2} {...register('notes')} {...props} />}
         </Field>
+        {row && <AttachmentsField transactionId={row.id} />}
         <Controller
           control={control}
           name="status"

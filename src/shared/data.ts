@@ -47,6 +47,9 @@ export interface CheckedBackup {
   to: string | null;
   /** It came from an older version of the app and was brought up to date. */
   isUpgraded: boolean;
+  /** The files attached to its transactions, and how many of them are neither in it nor here. */
+  files: number;
+  missingFiles: number;
 }
 
 /** The records that a restore replaced, kept in a file beside the database. */

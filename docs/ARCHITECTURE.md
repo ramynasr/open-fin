@@ -155,7 +155,7 @@ Requests for any other host name are refused, and so are changes sent by another
   this one after its answer: a restore replaces it. See "Backup and restore".
 - Lists that can grow (transactions) are cursor-paginated: `{ items, nextCursor }`.
 - Money crosses the wire as integer minor units; formatting happens in the web layer with
-  `formatMoney()`.
+  `formatMoney()`. It writes no currency when that is not known; never guess one.
 - `GET` and `HEAD` handlers never change state. The check that refuses other sites' requests does
   not cover them, so a link or image on any page could trigger the change.
 - Never add permissive CORS headers to the API. The browser's refusal to let other sites read
@@ -1808,6 +1808,29 @@ when the row is unreadable.
 what is spent in other currencies and what was deleted, so that no figure is lower than expected without
 a word. Each leads to its own page, which has the lines of this month and the way to the register.
 
+## Attached files
+
+`src/server/features/attachments/`. A transaction can have up to 20 files of 20 MB each; its parts and new
+transactions that are not saved yet have none. They are added and deleted at once, not when the form is saved.
+
+- **Where.** In `<database>.files/`, each named after the SHA-256 of its contents, so a file never changes
+  and two attachments can share it. `storage_key` is that name, a dot, and the id of the attachment.
+  `contentOf` in `storage.ts` is the only way from a key to a path, and gives null for any other text. The
+  name that the owner's file had is only shown, and never used as a path.
+- **What.** PDF and images, told by their first bytes (`names.ts`) and not by what the upload says. No SVG
+  and nothing that a browser would run.
+- **Out.** `GET /api/attachments/:id/file` is always a download, with a type from the list, `nosniff` and a
+  sandbox, because a file that opens under the app's own address could act for the owner. Do not
+  show one in a page.
+- **Deleting.** Whatever deletes transactions for good takes the contents of their files first and calls
+  `deleteUnused` after its database transaction, as undoing an import does. A transaction in the bin keeps
+  its files. `deleteUnused` and `cleanUp` leave a file alone when these records or any that a restore
+  replaced refer to it, and do nothing when one of those cannot be read.
+- **`cleanUp`** runs at the start and once a day. It renames a file that nothing refers to, to
+  `<sha256>.unused`, deletes it thirty days later, and gives it its name back when it is needed again. So an owner
+  who puts another database in place by hand does not lose every file at once.
+- Adding a file and cleaning up both hold the write lock of the database, for two copies of the app.
+
 ## Backup and restore
 
 `docs/data-export.md` describes the files for the owner. The code is in `src/server/features/data/`.
@@ -1817,12 +1840,13 @@ a word. Each leads to its own page, which has the lines of this month and the wa
   does. Never keep a `Db` between two pieces of work, nor anything in memory that was read from it, unless
   a `WeakMap` has the database as its key.
 - **A backup** is a copy that SQLite makes with its online backup, never a copy of the file: what was
-  written last can still be in the `-wal` file. It is a `.tar.gz` with a manifest, so that files can go
-  with it. A new kind of file raises the version of the format, which older versions of the app refuse.
+  written last can still be in the `-wal` file. It is a `.tar.gz` with a manifest, the database and the
+  attached files, which are given a second name (a hard link) first, so that none goes during the download.
+  A new kind of file raises the version of the format, which older versions of the app refuse.
 - **A restore has two steps.** The upload is unpacked and checked in a folder beside the database:
   whether it is sound, has the tables, indexes and triggers that this app's own migrations make, and is
-  not from a newer version. An older one is brought up to date there. The second step waits up to ten
-  seconds for other work to end, keeps the current file under `<database>.replaced/` and renames the
+  not from a newer version. An older one is brought up to date there. An attached file has to match its name. The second step waits up to ten
+  seconds for other work to end, puts the attached files in place, keeps the current database under `<database>.replaced/` and renames the
   checked one into its place. A server that is cut off at any moment starts with either the old records or the new ones.
 - **No name from an upload is ever used as a path**, and an id in a request is only looked up in a list.
 - **Open pages.** Every answer has the header `Open-Fin-Data`, which changes with a restore. A page that

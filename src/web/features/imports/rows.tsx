@@ -54,7 +54,7 @@ export function Rows({
   const hasCategories = rows.some((row) => row.categoryId || row.newCategory);
   const currencyOf = useCallback(
     (row: ImportRow) =>
-      reference?.accounts.find((account) => account.id === row.accountId)?.currency ?? 'CAD',
+      reference?.accounts.find((account) => account.id === row.accountId)?.currency,
     [reference],
   );
   const columns = useMemo(() => {
@@ -212,7 +212,13 @@ const DateText = ({ row: { date, pending } }: { row: ImportRow }) => (
   </>
 );
 
-const Amount = ({ row: { amount }, currency }: { row: ImportRow; currency: Currency }) =>
+interface AmountProps {
+  row: ImportRow;
+  /** Undefined while the accounts are loading, or when its account is gone. */
+  currency: Currency | undefined;
+}
+
+const Amount = ({ row: { amount }, currency }: AmountProps) =>
   amount === null ? '–' : <Money amount={amount} currency={currency} tone="direction" />;
 
 const ProposalBadge = ({ proposal }: { proposal: Proposal }) => (
@@ -226,7 +232,7 @@ const ProposalBadge = ({ proposal }: { proposal: Proposal }) => (
 );
 
 /** Why a row is not simply new. */
-function Explanation({ row, currency }: { row: ImportRow; currency: Currency }) {
+function Explanation({ row, currency }: AmountProps) {
   const { proposal, existing, problem, rowNotes, description, payeeName, amount } = row;
   const notes = rowNotes.flatMap((note) => (note === 'amount_changed' ? [] : noteLabels[note]));
   const isPlain = proposal !== 'match' && !problem && notes.length === 0;

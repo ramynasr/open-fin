@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { HTTPException } from 'hono/http-exception';
 import type { ReplacedDatabase } from '../../../shared/data.ts';
 import { newId } from '../../../shared/ids.ts';
 import { fail } from '../../lib/errors.ts';
@@ -78,3 +79,12 @@ export function listReplaced(databasePath: string): (ReplacedDatabase & { file: 
 export const findReplaced = (databasePath: string, id: string) =>
   listReplaced(databasePath).find((kept) => kept.id === id) ??
   fail(404, 'Those records are not kept any more');
+
+export const noRoom = () =>
+  new HTTPException(507, { message: 'There is not enough room on the disk of the server' });
+
+/** The error to answer with: a full disk is no fault of the app. */
+export function withoutRoom(error: unknown): unknown {
+  const { code } = error as NodeJS.ErrnoException;
+  return code === 'ENOSPC' || code === 'SQLITE_FULL' ? noRoom() : error;
+}
