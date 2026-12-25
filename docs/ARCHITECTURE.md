@@ -564,8 +564,27 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - `/reports` keeps all of this in its URL under the same names, with `chart` for the drawing,
   `view=matrix` for a table with a column per period and `saved` for the saved report it came from.
   `src/web/features/reports/` has `useReport` and `reportLinesOptions` in `queries.ts`, `LinesPanel` in
-  `lines-panel.tsx`, and `ReportChart`, `GroupTable`, `ReportMatrix` and `NetTable`, which draw one
+  `lines-panel.tsx` with the `RegisterLink` from a figure to the register, and `ReportChart`, `GroupTable`, `ReportMatrix` and `NetTable`, which draw one
   currency of a report.
+
+### One category, payee or tag
+
+`/reports/category/<id>`, `/reports/payee/<id>` and `/reports/tag/<id>` show everything about one group.
+In place of an id there can be any other key of a group: `none`, or `own_<id>`. To open the page use
+`useOpenDetail` from `src/web/features/reports/detail-search.ts`, which remembers where it came from in
+`back`, or `detailLink` for a link on the page itself.
+
+- `GET /api/reports/detail` takes `by`, `key`, `type`, `excluded` and the shared filter. `buildDetail` in
+  `src/shared/detail.ts` makes the answer from one read of the ledger, with `buildReport` for every
+  figure. The item itself is no part of the filter: the share needs everything beside it.
+- The figures are for the chosen dates. The bars are whole months: those of the dates, but at least
+  twelve that are over, and the month in progress when the dates reach it (`historyRange`). The average
+  is over the full months among them from the day the records begin; `span` says which they are.
+- A category has its sub-categories in it, and each of them has a page as well. Its kind says whether it
+  is about spending or income. For a payee, a tag or no category, `type` does, and is spending without.
+- Refunds always come off here, also when the report it was opened from has them apart.
+- The shares of sub-categories, payees and categories inside it are of the item, not of everything.
+- `isDetailKey` checks a key. An account has no page: pressing one opens its lines.
 
 ## Comparing periods
 
@@ -607,7 +626,8 @@ makes the whole answer from one read of the ledger: `current` is the spending re
 compared with, the running total per day, and what is uncategorised or not reviewed.
 
 `/spending` keeps its settings in its URL. Without `period` a link moves with today. Pressing a group
-goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in.
+goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in,
+and opens [its page](#one-category-payee-or-tag) with the dates of the period.
 
 ## Testing and gates
 
