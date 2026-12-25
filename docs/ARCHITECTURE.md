@@ -713,7 +713,8 @@ and the web app never works one out.
 - **A transaction dated after today** counts on its date, a split once with its total, a deleted one not.
 - **A transfer** that repeats gives an event on both sides. In a group with both they cancel, and the list
   shows the pair. When either account is closed it counts on neither side, like any series of a closed
-  account. Once one is marked as paid ahead, only the side that was recorded counts, because marking
+  account: the series then has the `problem` `account_closed`, which means that nothing should fall due
+  any more. Its dates are kept, so they count again once the account is open. Once one is marked as paid ahead, only the side that was recorded counts, because marking
   creates no other.
 - **A known balance** for a day to come, such as the opening of an account next month, is an event with
   the source `balance` when it differs from what leads up to it. So each day is what the accounts pages
