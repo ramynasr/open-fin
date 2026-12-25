@@ -1811,6 +1811,12 @@ counts for, and they add up to it. Rows of planned items and groups of other spe
 It is `isExact` when the register shows just those lines with those amounts. It is not when the category also has
 a line that is out of the plan, counts as a bill, or was paid from a goal: show the lines in a panel then.
 
+**The page** is `src/web/features/plan/plan-page.tsx`. The URL holds the month, the currency and the figure that is
+open (`plan-search.ts`), so each of them can be linked to. `Summary` shows the sum with the totals of the server and
+adds nothing up itself. Every change goes through `usePlanChange` in `queries.ts`, which refreshes the plan also
+when something was refused, because the page is usually out of date then. The dialogs keep the month they were opened
+in. The figures wait for the names of the categories.
+
 ## Testing and gates
 
 The six gates:

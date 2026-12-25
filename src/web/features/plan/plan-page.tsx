@@ -37,9 +37,11 @@ export function PlanPage() {
   const search = useSearch({ from: '/plan' });
   const change = usePlanSearch();
   const { data, error, refetch, isPlaceholderData } = useQuery(planQuery(search.month));
+  // Without the names of categories, everything would look uncategorised for a moment.
+  const { isPending: areNamesPending } = useReference();
   // A link can be older than the year that has a plan.
   const isOutOfReach = error instanceof ApiError && error.code === 'out_of_reach';
-  if (data && !isOutOfReach) {
+  if (data && !isOutOfReach && !areNamesPending) {
     return <Plan {...{ data, search, isPlaceholderData }} />;
   }
   return (
