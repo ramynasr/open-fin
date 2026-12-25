@@ -22,7 +22,8 @@ export type MergeRequest = z.infer<typeof mergeRequest>;
 /**
  * A saved filter or report that left out what a merge put into what it asks for, and lost that part.
  * The answer to a merge, and to a deletion with a replacement, names them for the owner to look at. It
- * is a 204 when there are none.
+ * is a 204 when there are none. Moving a category changes no filter, and names in `emptied` those that
+ * find nothing any more.
  */
 export interface AdjustedFilter {
   use: 'savedFilters' | 'savedReports';

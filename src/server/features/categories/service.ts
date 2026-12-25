@@ -15,7 +15,7 @@ import type { CategoryRef } from '../../../shared/reference.ts';
 import { readCategoryTree } from '../../lib/category-tree.ts';
 import { fail } from '../../lib/errors.ts';
 import { refuseTakenName } from '../../lib/names.ts';
-import { reassignCategory } from '../../lib/reassign.ts';
+import { emptiedFilters, reassignCategory } from '../../lib/reassign.ts';
 import { readUsage, transactionsByCategory } from '../../lib/usage.ts';
 import { readCategories } from '../reference/service.ts';
 
@@ -101,8 +101,17 @@ export function updateCategory(db: Db, id: string, { name, ...changes }: Categor
   });
 }
 
-export function placeCategory(db: Db, id: string, { parentId, beforeId }: CategoryPlace) {
-  db.transaction((tx) => {
+/**
+ * Gives the saved filters and reports that find nothing any more, because what they ask for is now
+ * under what they leave out. Nothing in them changes: the owner can move the category back.
+ */
+export function placeCategory(
+  db: Db,
+  id: string,
+  { parentId, beforeId }: CategoryPlace,
+): AdjustedFilter[] {
+  return db.transaction((tx) => {
+    const before = readCategoryTree(tx);
     const tree = readTree(tx);
     const category = find(tree, id);
     refuseSystem(category, 'moved');
@@ -115,6 +124,7 @@ export function placeCategory(db: Db, id: string, { parentId, beforeId }: Catego
     if (index === -1) fail(422, 'The next category is not in that place', { code: 'wrong_place' });
     tx.update(categories).set({ parentId }).where(eq(categories.id, id)).run();
     setOrder(tx, order.toSpliced(index, 0, id));
+    return parentId === category.parentId ? [] : emptiedFilters(tx, before);
   });
 }
 

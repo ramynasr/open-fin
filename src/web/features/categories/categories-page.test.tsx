@@ -72,6 +72,15 @@ describe('the tree', () => {
     ]);
   });
 
+  it('names the saved filters that find nothing after a move', async () => {
+    openPage('/settings/categories', ({ method }) =>
+      method === 'GET' ? list : { emptied: [{ use: 'savedFilters', name: 'Weekends' }] },
+    );
+    await act('Crêperies', 'Move up');
+    expect(await screen.findByText('Have a look at the saved filter “Weekends”')).toBeTruthy();
+    expect(screen.getByText(/It finds nothing now/)).toBeTruthy();
+  });
+
   it('waits with the next change until the rows show the last one', async () => {
     let release = () => {};
     let rows: Promise<CategoryItem[]> | CategoryItem[] = list;

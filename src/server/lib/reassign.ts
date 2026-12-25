@@ -25,7 +25,7 @@ import type { AdjustedFilter, Usage } from '../../shared/records.ts';
 import { matchText, mostGroups, type RuleConditions, ruleConditions } from '../../shared/rules.ts';
 import { type CategoryTree, readCategoryTree } from './category-tree.ts';
 import { fail } from './errors.ts';
-import { ownCategories, withoutConflicts } from './filter-conflicts.ts';
+import { findsNothing, ownCategories, withoutConflicts } from './filter-conflicts.ts';
 import { inIds } from './in-ids.ts';
 import { updateTransactions } from './transactions.ts';
 
@@ -314,6 +314,27 @@ export const storedIds: StoredIds[] = [
     name: savedReports.name,
   },
 ];
+
+/** The saved filters and reports that find nothing any more since categories moved in the tree. */
+export function emptiedFilters(db: Db, before: CategoryTree): AdjustedFilter[] {
+  const after = readCategoryTree(db);
+  return ([savedFilters, savedReports] as const).flatMap((table) => {
+    const [use, value] =
+      table === savedFilters
+        ? (['savedFilters', savedFilters.filter] as const)
+        : (['savedReports', savedReports.config] as const);
+    return db
+      .select({ name: table.name, text: sql<string>`${value}` })
+      .from(table)
+      .where(sql`json_valid(${value})`)
+      .all()
+      .filter(({ text }) => {
+        const stored: unknown = JSON.parse(text);
+        return findsNothing(stored, after) && !findsNothing(stored, before);
+      })
+      .map(({ name }) => ({ use, name }));
+  });
+}
 
 /** Whether the JSON in a column has the id anywhere. */
 export const holdsId = (column: SQLiteColumn, id: string) => sql`instr(${column}, ${id}) > 0`;
