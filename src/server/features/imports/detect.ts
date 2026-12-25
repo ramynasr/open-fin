@@ -44,8 +44,6 @@ export interface Detection extends Examined {
   signature: string;
   /** The bank whose files look like this one. */
   bank: BankReading | null;
-  /** The signatures it would have as a file of another bank that writes the same. */
-  alike: string[];
 }
 
 /** What else is known about a file, or which profiles there are, for tests. */
@@ -74,10 +72,7 @@ export function detectCsv(
   const readDecimal = ({ amount, balance }: Pick<CsvMapping, 'amount' | 'balance'>) =>
     detectDecimal([...amountColumns(amount), balance].flatMap((index) => cellsIn(body, index)))
       .decimal;
-  const { bank, alike } = readAsBank(
-    { delimiter, ...layout },
-    ...[columns, body, institutions, profiles],
-  );
+  const bank = readAsBank({ delimiter, ...layout }, ...[columns, body, institutions, profiles]);
   if (bank) {
     // What the file proves goes before what the profile says.
     const dates = readDates(bank.mapping.date);
@@ -124,7 +119,6 @@ export function detectCsv(
     ...examine(table, mapping, today, kinds, reading),
     signature: signatureOf(mapping, columns, bank?.id),
     bank,
-    alike: alike.map((id) => signatureOf(mapping, columns, id)),
   };
 }
 

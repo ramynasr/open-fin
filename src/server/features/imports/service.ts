@@ -147,20 +147,18 @@ function detectMapping(
     mapping,
     signature,
     bank,
-    alike,
   }: Pick<Detected, 'bank'> & {
     mapping: ImportMapping;
     signature: string;
-    alike: string[];
   } =
     format === 'csv'
       ? detectCsv(text, today(), kinds, {
           institutions: institutions.flatMap((name) => name ?? []),
         })
       : detectOfx(text, institutions);
-  // Until the account is known, the file can be one that only its bank tells apart.
-  const signatures = accountIds.some(Boolean) ? [signature] : [signature, ...alike];
-  const profiles = readProfiles(db, inArray(importProfiles.headerHash, signatures));
+  // Rows without names that many banks write say neither whose file it is nor which way its signs
+  // go. So before the account is known, they find nothing that was saved for one of those banks.
+  const profiles = readProfiles(db, eq(importProfiles.headerHash, signature));
   const profile = pickProfile(profiles, only(accountIds));
   const settled = profiles.flatMap(({ answers }) => answers.filter(isPerAccount));
   if (!profile || profile.mapping.format !== format || !hasColumns(text, profile.mapping)) {
@@ -184,7 +182,7 @@ function detectOfx(text: string, institutions: (string | null)[]) {
     .update(JSON.stringify(['ofx', ...parts]))
     .digest('hex');
   const plain = { format: 'ofx', negate: false, idsUnstable: false, memoAsPayee: false } as const;
-  return { mapping: bank?.mapping ?? plain, signature, bank, alike: [] };
+  return { mapping: bank?.mapping ?? plain, signature, bank };
 }
 
 /** Whether the file has all the columns that the mapping names. */

@@ -68,8 +68,7 @@ function placesOf(
 /**
  * Finds the profile by the names of the columns, and without names by what the rows look like. Files
  * of two banks can look alike, so the latter proves nothing, whichever profile it is. The bank of the
- * account comes first. Without it, a file that fits two profiles gets neither, and `alike` has those
- * that would do for an account at their bank.
+ * account comes first. Without it, a file that fits two profiles gets neither.
  */
 export function readAsBank(
   layout: Layout,
@@ -77,7 +76,7 @@ export function readAsBank(
   body: string[][],
   institutions: string[] = [],
   profiles = csvProfiles,
-): { bank: (BankReading & { mapping: CsvMapping }) | null; alike: string[] } {
+): (BankReading & { mapping: CsvMapping }) | null {
   const fitting = profiles.flatMap((profile) => {
     const places = placesOf(profile, layout, columns, body);
     return places ? [{ profile, places }] : [];
@@ -85,11 +84,11 @@ export function readAsBank(
   const own = fitting.filter(({ profile }) => isAt(profile, institutions));
   const sure = fitting.filter(({ profile }) => !profile.isCommon);
   const found = own[0] ?? (sure.length === 1 ? sure[0] : undefined);
-  if (!found) return { bank: null, alike: fitting.map(({ profile }) => profile.id) };
+  if (!found) return null;
   const { profile, places } = found;
   const read = profile.read(...places);
   const mapping = csvMapping.parse({ format: 'csv', decimal: '.', ...layout, ...read });
-  return { bank: { ...readingOf(profile, mapping, layout.hasHeader), mapping }, alike: [] };
+  return { ...readingOf(profile, mapping, layout.hasHeader), mapping };
 }
 
 /** Whether one of these is what the owner or a file calls the bank. */
