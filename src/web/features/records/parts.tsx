@@ -132,10 +132,10 @@ export function RowMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
+        id={id}
         render={
           <Button
             ref={button}
-            id={id}
             variant="ghost"
             size="icon"
             className="max-md:size-10"

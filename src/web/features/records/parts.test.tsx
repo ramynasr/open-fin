@@ -39,6 +39,16 @@ it('is a Tab stop, with no key of its own, outside a table that has one', () => 
   expect(button.hasAttribute('aria-keyshortcuts')).toBe(false);
 });
 
+it.each([undefined, 'actions-1'])('names its menu after the button, with the id %s', async (id) => {
+  render(
+    <RowMenu id={id} name="Hosting">
+      <DropdownMenuItem>Rename</DropdownMenuItem>
+    </RowMenu>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Hosting' }));
+  await screen.findByRole('menu', { name: 'Actions for Hosting' });
+});
+
 it('leaves the Tab stop to the table it is in, and names the key that opens it', () => {
   const { button } = draw(true);
   expect(button.tabIndex).toBe(-1);
