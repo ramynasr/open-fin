@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Account, AccountDetail, AccountGroup, AccountList } from '@/shared/accounts';
 import { today } from '@/shared/dates';
 import { App } from '@/web/app';
-import { testId } from '@/web/lib/testing';
+import { testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { refusal, type SentRequest, stubServer, testAccount } from './testing';
 
@@ -45,11 +45,18 @@ const list: AccountList = {
   hiddenCount: 1,
 };
 
+/** `answer` is for the requests of this feature. The register gets what an empty one gets. */
 function open(answer: Parameters<typeof stubServer>[0], path = '/accounts') {
-  const sent = stubServer(answer);
+  const sent = stubServer((request) => {
+    if (request.path.startsWith('/api/reference')) return testReference;
+    if (request.path.startsWith('/api/transactions/totals')) return noTotals;
+    if (request.path.startsWith('/api/transactions')) return { items: [], nextCursor: null };
+    return answer(request);
+  });
   render(<App router={createAppRouter(createMemoryHistory({ initialEntries: [path] }))} />);
   return sent;
 }
+const noTotals = { count: 0, partly: 0, currencies: [] };
 const names = () =>
   screen
     .getAllByRole('link', { name: /^(Everyday|Dollars|Card|Store card)$/ })
@@ -454,6 +461,18 @@ describe('the page of an account', () => {
   it('says so when it does not exist', async () => {
     open(() => refusal(404, 'not_found', 'No such account'), path);
     expect(await screen.findByRole('heading', { name: 'No such account' })).toBeTruthy();
+  });
+
+  it('lists the transactions of the account, and adds one to it', async () => {
+    const sent = open(() => detail, path);
+    const register = within(await screen.findByRole('region', { name: 'Transactions' }));
+    await register.findByText('No transactions yet');
+    fireEvent.click(register.getAllByRole('button', { name: 'Add transaction' })[0] as HTMLElement);
+    const dialog = await screen.findByRole('dialog', { name: 'Add a transaction' });
+    expect(within(dialog).getByLabelText(/^Account: /).textContent).toContain('Everyday');
+    const requests = sent.filter((request) => request.path.startsWith('/api/transactions'));
+    expect(requests.length).toBeGreaterThan(0);
+    for (const request of requests) expect(request.path).toContain(`account=${account.id}`);
   });
 
   it('keeps everything but the chart when a period cannot load', async () => {
