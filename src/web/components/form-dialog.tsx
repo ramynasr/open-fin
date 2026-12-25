@@ -22,7 +22,10 @@ export interface FormDialogProps {
   submitLabel?: string;
   /** For a form that removes something. */
   destructive?: boolean;
-  /** While saving, the dialog can be neither closed nor submitted. */
+  /**
+   * While saving, the dialog can be neither closed nor submitted. That starts with the press: a form
+   * that waits for something before it sends the record adds `form.formState.isSubmitting`.
+   */
   pending?: boolean;
   /** Until there is something to submit, for example while the dialog still loads. */
   submitDisabled?: boolean;
@@ -77,6 +80,8 @@ export function FormDialog({
   children,
 }: FormDialogProps) {
   const [confirming, setConfirming] = useState(false);
+  // What is on its way to the server can no longer be dropped.
+  if (pending && confirming) setConfirming(false);
 
   function requestClose() {
     if (pending) return;
@@ -123,6 +128,9 @@ export function FormDialog({
           type="submit"
           variant={destructive ? 'destructive' : 'default'}
           disabled={pending || submitDisabled}
+          // It has the focus when it was pressed, and keeps it for when saving fails.
+          focusableWhenDisabled={pending}
+          className="data-disabled:opacity-50"
         >
           {pending ? 'Saving…' : submitLabel}
         </Button>
