@@ -147,6 +147,8 @@ export interface TransactionDialogProps {
    * since.
    */
   onOpen?: (id: string, mayReplace: () => boolean) => void;
+  /** Where the focus goes on closing, for when the opener may be gone. Null: back to the opener. */
+  finalFocus?: () => HTMLElement | null;
 }
 
 /**
@@ -159,6 +161,7 @@ export function TransactionDialog({
   row,
   accountId,
   onOpen,
+  finalFocus,
 }: TransactionDialogProps) {
   const client = useQueryClient();
   const reference = useReference().data;
@@ -444,6 +447,7 @@ export function TransactionDialog({
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
+      finalFocus={finalFocus}
       variant="sheet"
       title={row ? 'Edit transaction' : 'Add a transaction'}
       onSubmit={submit}
