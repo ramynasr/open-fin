@@ -53,9 +53,11 @@ describe('spending this month and its top categories', () => {
       db,
       `select coalesce(top, 'none') as key, sum(size) as total from line
         where side = 'expense' and currency = 'CAD' and ${upToToday}
-        group by 1 order by 2 desc limit 5`,
+        group by 1 having total > 0 order by 2 desc limit 5`,
     );
-    const top = sectionOf(current.currencies, 'CAD').groups.slice(0, 5);
+    // As the card does: without the groups that only the month before has.
+    const { groups } = sectionOf(current.currencies, 'CAD');
+    const top = groups.filter(({ count, amount }) => count > 0 && amount > 0).slice(0, 5);
     expect(top.map(({ key, amount }) => ({ key, total: amount }))).toEqual(rows);
   });
 });
