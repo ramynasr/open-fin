@@ -91,12 +91,12 @@ function ItemPage({ item, reference }: { item: DetailItem; reference: Reference 
           <Link
             to={origin.to}
             search={origin.search}
-            className={buttonVariants({ variant: 'outline' })}
+            className={cn(buttonVariants({ variant: 'outline' }))}
           >
             <ArrowLeft aria-hidden /> {origin.label}
           </Link>
         ) : (
-          <Link {...wholeReport(target)} className={buttonVariants({ variant: 'outline' })}>
+          <Link {...wholeReport(target)} className={cn(buttonVariants({ variant: 'outline' }))}>
             All {type} by {by}
           </Link>
         )

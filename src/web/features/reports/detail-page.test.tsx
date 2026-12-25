@@ -207,6 +207,14 @@ describe('a category', () => {
     expect(screen.getByText(/May 2026 is still in progress/)).toBeTruthy();
   });
 
+  it('says up to when it is without a first day', async () => {
+    serve(base);
+    openFood('?date=all');
+    await chart();
+    expect(card(/^Spent up to May 17, 2026$/)).toContain('$230.00');
+    expect(screen.queryByText(/The bars are whole months/)).toBeNull();
+  });
+
   it('opens the lines of a month, and nothing for a month without any', async () => {
     serve(base);
     const page = openFood();

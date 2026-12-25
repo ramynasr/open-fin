@@ -80,7 +80,11 @@ export function DetailSection(props: SectionProps) {
         <div className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-3">
             <StatCard
-              label={`${verbs[type]}, ${datesOf(detail)}`}
+              label={
+                range.from
+                  ? `${verbs[type]}, ${datesOf(detail)}`
+                  : `${verbs[type]} up to ${formatDate(range.to ?? today())}`
+              }
               value={<Money amount={total.amount} currency={currency} />}
             />
             <StatCard
@@ -116,7 +120,7 @@ export function DetailSection(props: SectionProps) {
                 {table('category', parts, (key) => ({ ...target, key }))}
               </Block>
             )}
-            <div className="grid gap-6 lg:grid-cols-[3fr_2fr]">
+            <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_19rem]">
               <Block title={insideBy === 'payee' ? 'Payees' : 'Categories'}>
                 {table(insideBy, inside, (key) => ({
                   ...{ ...target, by: insideBy, key },
