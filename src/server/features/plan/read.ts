@@ -7,7 +7,7 @@ import {
   plannedItems,
   planSettings,
 } from '../../../db/schema/index.ts';
-import { addPeriods, periodOf, periodRange, today, toIsoDate } from '../../../shared/dates.ts';
+import { addPeriods, periodOf, periodRange, today } from '../../../shared/dates.ts';
 import type { Currency } from '../../../shared/money.ts';
 import {
   buildPlan,
@@ -90,40 +90,29 @@ export const settingsVersion = (settings: PlanSettings): string =>
 
 export const monthVersion = (customIncome: number | null): string => versionOf([customIncome]);
 
-/**
- * The dates that lines pay, and those that are open up to a day, however long ago. Nothing falls due on
- * an account from the day it was closed, on either side of a transfer. What was due before that stays
- * open in its month.
- */
+/** The dates that lines pay, and those that are open up to a day, however long ago. */
 function readOccurrences(
   db: Db,
   to: string,
   on: string,
 ): { horizon: string; occurrences: PlanOccurrence[] } {
-  const byId = new Map(
+  const isOut = eq(accounts.excludeFromPlan, true);
+  const outside = new Set(
     db
-      .select()
+      .select({ id: accounts.id })
       .from(accounts)
+      .where(isOut)
       .all()
-      .map((account) => [account.id, account]),
+      .map(({ id }) => id),
   );
-  const isWhileClosed = (accountId: string | null, day: string) => {
-    const closedAt = accountId && byId.get(accountId)?.closedAt;
-    return Boolean(closedAt) && day >= toIsoDate(new Date(closedAt || 0));
-  };
-  const { horizon, occurrences: open } = listOccurrences(db, { status: 'open', to }, on);
-  const due = open.filter(
-    ({ accountId, toAccountId, dueDate }) =>
-      !isWhileClosed(accountId, dueDate) && !isWhileClosed(toAccountId, dueDate),
-  );
+  const { horizon, occurrences: due } = listOccurrences(db, { status: 'open', to }, on);
   // A payment can be from any month, whatever day it was due.
   const { occurrences: paid } = listOccurrences(db, { status: 'paid' }, on);
   const occurrences = [...due, ...paid].map((each): PlanOccurrence => {
     const { id, seriesId, name, kind, currency, status, dueDate, amount, isEstimate } = each;
     const isLeftOut =
       // The account of a payment is judged with its line: it can be another one than that of the series.
-      each.excludeFromPlan ||
-      (status === 'open' && (byId.get(each.accountId)?.excludeFromPlan ?? false));
+      each.excludeFromPlan || (status === 'open' && outside.has(each.accountId));
     return { id, seriesId, name, kind, currency, status, dueDate, amount, isEstimate, isLeftOut };
   });
   return { horizon, occurrences };
