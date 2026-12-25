@@ -217,6 +217,27 @@ export interface OccurrenceList {
   occurrences: Occurrence[];
 }
 
+/** How many days ahead the card on the overview looks. */
+export const upcomingDays = 14;
+
+/** `GET /api/recurring/upcoming`: what is overdue, and what falls due in the next `upcomingDays`. */
+export interface Upcoming {
+  /** The day it was worked out for, which the browser's own can differ from. */
+  today: string;
+  /** How many there are. `first` has the first few of them, in the order they are due. */
+  count: number;
+  first: UpcomingOccurrence[];
+}
+
+export interface UpcomingOccurrence
+  extends Pick<
+    Occurrence,
+    'id' | 'seriesId' | 'name' | 'dueDate' | 'currency' | 'amount' | 'overdue'
+  > {
+  /** It can well be another amount: its series takes any, or some more or less. */
+  isEstimate: boolean;
+}
+
 /** One due date of a series. */
 export interface Occurrence {
   id: string;

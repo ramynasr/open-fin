@@ -265,10 +265,15 @@ export function reassignTag(
 
 /**
  * For deleting an account, which the database does with all that hangs on it. A stored filter goes on
- * without the account, and one about no other account finds nothing.
+ * without the account, and one about no other account finds nothing. What was dismissed about its
+ * payments goes too: an account does not come back.
  */
-export const forgetAccount = (db: Db, id: string) =>
+export function forgetAccount(db: Db, id: string) {
+  db.delete(recurringDismissals)
+    .where(like(recurringDismissals.signature, `%:${id}:%`))
+    .run();
   replaceStoredId(db, id, null, { places: storedIds.filter(({ isFilter }) => isFilter) });
+}
 
 interface StoredIds {
   table: SQLiteTable;

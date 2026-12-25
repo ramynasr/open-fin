@@ -67,6 +67,18 @@ describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
     return { onOpenChange, onSubmit };
   }
 
+  it('opens with the focus in its first field, or where it is told to', async () => {
+    const focused = () => document.activeElement;
+    open();
+    await waitFor(() => expect(focused()).toBe(screen.getByLabelText('Name')));
+    cleanup();
+    open({ initialFocus: () => null });
+    await waitFor(() => expect(focused()).toBe(screen.getByLabelText('Name')));
+    cleanup();
+    open({ initialFocus: () => screen.getByRole('button', { name: 'Save' }) });
+    await waitFor(() => expect(focused()).toBe(screen.getByRole('button', { name: 'Save' })));
+  });
+
   it('closes at once when nothing was changed', () => {
     const { onOpenChange } = open();
     press('Cancel');

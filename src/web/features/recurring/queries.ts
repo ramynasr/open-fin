@@ -39,6 +39,13 @@ export const occurrencesQuery = (query: OccurrenceQuery) =>
     placeholderData: keepPreviousData,
   });
 
+/** For the card on the overview. */
+export const upcomingQuery = featureQuery({
+  queryKey: ['recurring', 'upcoming'],
+  dependsOn,
+  queryFn: () => send(api.recurring.upcoming.$get()),
+});
+
 /** The transactions that could pay an occurrence. */
 export const paymentsQuery = (id: string, text: string) =>
   featureQuery({
