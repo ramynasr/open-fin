@@ -306,17 +306,26 @@ preview showed. `runRules` does the same for a single row, without the pauses an
   preview. The demo data makes these counts up, like everything else in it.
 
 In the browser, `src/web/features/rules/` has the page, the form and the preview. `useRuleFrom` opens
-the form for a rule like a transaction, and `offerRule(client, saved)` offers one after the owner has
-given a transaction another category. Whatever changes existing transactions shows a preview first,
-and its button states the count; there is no undo.
+the form for a rule like a transaction, and `/settings/rules?rule=<id>` that of a stored one. Whatever
+changes existing transactions shows a preview first, and its button states the count; there is no undo.
+
+- The form sends only what the owner changed, because another window may have changed the rest. It never
+  drops a condition by itself: when all accounts of a rule are gone, it asks which to look in now.
+- `useOfferRule` gives a function to call after the owner has given a transaction another category, or
+  taken it away. `planOffer` in `src/shared/rule-offer.ts` says which rule to offer. Rules see a row as
+  the bank sends it, so a rule for a payee does not find a row that gets this payee from another rule:
+  then that other rule gets the category, and otherwise the new rule looks for the bank's text. What the
+  message says must be so for the next import, and `offer.test.ts` runs one.
 
 **Rules never hold up the server.** They run over every transaction, on the one thread there is.
 
 - What a rule costs is counted in steps (`Work`), not in time, so it does not depend on how busy the
   machine is. After every slice of about 20 ms other requests get their turn.
-- One rule may take a second or two and all of them together some ten. Beyond that a preview or a run
-  answers 422 `rule_too_slow` and names the rule in `details.ruleId`. An import leaves that rule out for
-  all of its rows, not only for those that were left, and goes on.
+- One rule may take a second or two and all of them together some ten. A rule that needs more is left
+  out for all rows, not only for those that were left, and the others go on: in an import, a preview
+  and a run alike. `slowRuleIds` names it. Only when it is the one that is previewed or run by itself is
+  the answer 422 `rule_too_slow`, with its id in `details.ruleId`; that one always gets its own second
+  or two, whatever the others took.
 - A preview stops when whoever asked for it has left. Give `previewRules` the signal of the request.
 - A rule is refused when it is saved with patterns that are too large, by themselves or together. There
   is room for 300 rules, and the lists in a rule have limits too. It adds at most 10 tags, because each
@@ -468,7 +477,9 @@ change their amounts, dates or categories, because the other modules rely on the
 - Accounts, categories, tags and payees for pickers and names come from `useReference()`, one query
   for the whole app; never fetch these lists again. It includes closed and hidden records, so that
   an old transaction can name them: leave those out wherever something new is chosen.
-- Forms: `react-hook-form` + zod resolver using the shared schema.
+- Forms: `react-hook-form` + zod resolver using the shared schema. The form of a rule is an exception and
+  keeps its values itself: they are texts and choices that `readValues` turns into the nested conditions
+  and actions of a rule, and the preview needs that whole rule after every keystroke.
 - Search params are text: `?page=2` gives `'2'`, and nothing is taken for JSON. Keep them as text in
   `validateSearch` too, and convert them in the page: after a conversion there, a `Link` to the same
   URL is no longer marked as active. A page declares its own params with `ownSearch`

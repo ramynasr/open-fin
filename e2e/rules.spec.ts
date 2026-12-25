@@ -37,7 +37,7 @@ test('a rule from a transaction shows its matches and changes them', async ({ pa
   await expect(form.getByLabel('Text', { exact: true })).toHaveValue('STRIPED CURB PARKING');
   await expect(form.getByRole('combobox', { name: 'Category: Parking' })).toBeVisible();
   // It is filed like that already, so there is nothing to change yet.
-  await expect(form.getByText(/like that already/)).toBeVisible();
+  await expect(form.getByText(/would stay as/)).toBeVisible();
 
   await choose(page, form, 'Category', 'getting around');
   await expect(samples(page).first()).toContainText('Category: Parking → Getting around');
@@ -90,7 +90,8 @@ test('the order of the rules decides which one wins', async ({ page, freshApp })
     const answer = page.waitForResponse(/api\/rules\/preview/);
     await page.getByRole('button', { name: 'Run all rules…' }).click();
     const found: RulePreview = await (await answer).json();
-    await expect(samples(page).first()).toBeVisible();
+    // Until then it can show the preview from the last time.
+    await expect(page.locator('[aria-busy=false]').filter({ has: samples(page) })).toBeVisible();
     const text = (await samples(page).allTextContents()).join('\n');
     await page.getByRole('button', { name: 'Cancel' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
