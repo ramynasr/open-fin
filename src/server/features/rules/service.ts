@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { asc, eq, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { accounts, rules, tags } from '../../../db/schema/index.ts';
@@ -8,6 +9,7 @@ import {
   mostRules,
   type RuleCreate,
   type RuleItem,
+  type RuleMove,
   type RuleProblem,
   type RuleUpdate,
   readRule,
@@ -59,8 +61,15 @@ export function readStored(db: Db) {
       ...rule,
       conditions: parsed(rule.conditions),
       actions: parsed(rule.actions),
+      version: versionOf([
+        ...[rule.name, rule.stopProcessing, rule.applyToManual, rule.conditions, rule.actions],
+      ]),
     }));
 }
+
+/** From the contents, so that two changes in one millisecond do not look the same. */
+const versionOf = (contents: unknown[]) =>
+  createHash('sha256').update(JSON.stringify(contents)).digest('base64url').slice(0, 20);
 
 export function listRules(db: Db): RuleItem[] {
   const known = readKnown(db);
@@ -69,6 +78,12 @@ export function listRules(db: Db): RuleItem[] {
 
 const findRule = (db: Db, id: string): RuleItem =>
   listRules(db).find((rule) => rule.id === id) ?? fail(404, 'No such rule');
+
+/** Refuses a change that was made to a rule as it is no longer, which would undo what came since. */
+function refuseOutdated(rule: RuleItem, version: string) {
+  if (rule.version === version) return;
+  fail(409, 'This rule was changed somewhere else in the meantime', { code: 'rule_changed' });
+}
 
 const complaints: Partial<Record<RuleProblem, string>> = {
   account_gone: 'One of the accounts no longer exists',
@@ -103,9 +118,10 @@ export function createRule(db: Db, { place, ...values }: RuleCreate): RuleItem {
   });
 }
 
-export function updateRule(db: Db, id: string, changes: RuleUpdate): RuleItem {
+export function updateRule(db: Db, id: string, { version, ...changes }: RuleUpdate): RuleItem {
   return db.transaction((tx) => {
     const rule = findRule(tx, id);
+    refuseOutdated(rule, version);
     const { conditions, actions, stopProcessing } = changes;
     // What is wrong with the part that stays is no reason to refuse, for example, turning it off.
     checkRecords(tx, { conditions, actions });
@@ -129,8 +145,9 @@ export function deleteRule(db: Db, id: string) {
 }
 
 /** Puts a rule right below another, or first. The others keep their order. */
-export function moveRule(db: Db, id: string, after: string | null) {
+export function moveRule(db: Db, id: string, { after, version }: RuleMove) {
   db.transaction((tx) => {
+    refuseOutdated(findRule(tx, id), version);
     const { position } = rules;
     const all = tx
       .select({ id: rules.id, position })

@@ -190,7 +190,7 @@ export interface ReportLinesPage {
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 /** Starts the key of the lines directly in a category that has others under it. */
 export const ownPrefix = 'own_';
-const ownName = (name: string) => `${name}, no sub-category`;
+export const ownName = (name: string) => `${name}, no sub-category`;
 
 /**
  * The lines directly in a category, as a part of it. `buildReport` gives no parts to a category with
