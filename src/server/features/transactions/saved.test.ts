@@ -2,8 +2,10 @@ import { sql } from 'drizzle-orm';
 import { beforeEach, expect, it } from 'vitest';
 import type { Db } from '../../../db/client.ts';
 import { savedFilters } from '../../../db/schema/index.ts';
-import { type Filter, filterToParams, longestText } from '../../../shared/filters.ts';
+import { type Filter, filterToParams, longestText, mostRecords } from '../../../shared/filters.ts';
+import { newId } from '../../../shared/ids.ts';
 import type { SavedFilter } from '../../../shared/saved-filters.ts';
+import { reassignCategory } from '../../lib/reassign.ts';
 import {
   addAccount,
   addCategory,
@@ -136,6 +138,23 @@ it('follows records that are merged or deleted, and never finds more for it', as
   }
   // What was about a record that is gone finds nothing, not everything.
   expect(found).toEqual({ account: [], category: [id], payee: [id], tag: [] });
+});
+
+it('still lists one that a deletion made longer than what can be sent', async () => {
+  const top = addCategory(db, 'Food').id;
+  const under = ['Tea', 'Coffee', 'Bread'].map(
+    (name) => addCategory(db, name, { parentId: top }).id,
+  );
+  const payeeIds = Array.from({ length: mostRecords - 1 }, () => newId());
+  const { id } = (await save('Most', { categoryIds: [top], payeeIds })).body;
+  reassignCategory(db, top, null, under);
+  const [saved] = await list();
+  expect(saved?.filter?.payeeIds).toHaveLength(mostRecords - 1);
+  expect(saved?.filter?.categoryIds?.toSorted()).toEqual(under.toSorted());
+  // It can be renamed as it is, and what is sent instead has to fit.
+  const path = `/transactions/saved/${id}`;
+  expect((await call('PATCH', path, { name: 'Longer' })).status).toBe(204);
+  expect((await call('PATCH', path, { filter: saved?.filter })).status).toBe(400);
 });
 
 it('goes on finding what it wants when what it leaves out is merged into that', async () => {
