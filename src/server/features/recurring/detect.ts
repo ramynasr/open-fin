@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, isNotNull, isNull, lte, ne, notInArray } from 'drizzle-orm';
+import { and, asc, eq, gte, isNotNull, isNull, lte, ne, notInArray, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
@@ -9,7 +9,7 @@ import {
   transactions,
   transfers,
 } from '../../../db/schema/index.ts';
-import { addMonths } from '../../../shared/dates.ts';
+import { addDays, addMonths } from '../../../shared/dates.ts';
 import { nextOccurrences } from '../../../shared/recurrence.ts';
 import {
   amountFits,
@@ -23,6 +23,9 @@ import { findPatterns, type Pattern } from './patterns.ts';
 const monthsBack = 37;
 /** Money out that is always the same is called a subscription when it is less than this. */
 const smallAmount = 5_000;
+
+const isOut = (key: 'excludeFromPlan' | 'excludeFromReports') =>
+  sql`(${transactions[key]} or ${accounts[key]})`;
 
 /**
  * Whole transactions that pay nothing yet, by date. Not on closed accounts, where nothing more will
@@ -40,6 +43,10 @@ const readUnlinked = (db: Db, today: string) =>
       currency: accounts.currency,
       categoryId: transactions.categoryId,
       categoryKind: categories.kind,
+      excludeFromPlan: sql`(${isOut('excludeFromPlan')} or ${isOut('excludeFromReports')})`.mapWith(
+        Boolean,
+      ),
+      excludeFromReports: isOut('excludeFromReports').mapWith(Boolean),
     })
     .from(transactions)
     .innerJoin(payees, eq(payees.id, transactions.payeeId))
@@ -134,9 +141,11 @@ function describe(
   all: Unlinked[],
   today: string,
 ): DetectedSeries | null {
-  const { amount, isSteady, schedule, startDate, payments } = pattern;
+  const { amount, isSteady, schedule, startDate, paidUntil, payments } = pattern;
   const last = payments.at(-1);
-  const [nextDate] = nextOccurrences({ schedule, startDate, endDate: null }, today, 1);
+  // What is due today or soon can be paid already.
+  const unpaidFrom = paidUntil < today ? today : addDays(paidUntil, 1);
+  const [nextDate] = nextOccurrences({ schedule, startDate, endDate: null }, unpaidFrom, 1);
   if (!last || !nextDate) return null;
 
   // Other payments to the same payee that are about as high would be taken for this one.
@@ -155,6 +164,8 @@ function describe(
     schedule,
     startDate,
     matchMode: !isSteady ? 'any' : isMistakable && isAlwaysThis ? 'exact' : 'auto',
+    excludeFromPlan: last.excludeFromPlan,
+    excludeFromReports: last.excludeFromReports,
     count: payments.length,
     lastDate: last.date,
     nextDate,

@@ -35,6 +35,8 @@ export interface Pattern<Payment extends Paid> {
   schedule: Schedule;
   /** The first date of the schedule that was paid. */
   startDate: string;
+  /** The last date of the schedule that was paid, which can be still to come. */
+  paidUntil: string;
   /** The latest one if it is steady, otherwise the middle one. */
   amount: number;
   isSteady: boolean;
@@ -174,12 +176,15 @@ function explain(recurrence: Recurrence, dates: string[], slack: number, today: 
   }
   if (paid.size < share * Math.max(planned.length, dates.length)) return null;
   const unexplained = planned.length + dates.length - 2 * paid.size;
+  // They were added by date.
   const [firstPaid = 0] = paid;
-  return { unexplained, off: off / paid.size, startDate: planned[firstPaid] ?? first };
+  const paidUntil = planned[[...paid].at(-1) ?? 0] ?? last;
+  return { unexplained, off: off / paid.size, startDate: planned[firstPaid] ?? first, paidUntil };
 }
 
 interface Fit extends Pick<Cadence, 'days' | 'slack'> {
   recurrence: Recurrence;
+  paidUntil: string;
   /** How many dates were not paid, and payments that belong to none. */
   unexplained: number;
   /** How many days the payments are off on average. */
@@ -200,12 +205,12 @@ function findSchedule(dates: string[], today: string): Fit | undefined {
     for (const guess of guesses(dates)) {
       const found = explain(guess, dates, slack, today);
       if (!found) continue;
-      const { unexplained, off, startDate } = found;
+      const { startDate, ...fit } = found;
       const isBetter =
         !best ||
-        unexplained < best.unexplained ||
-        (unexplained === best.unexplained && off < best.off);
-      if (isBetter) best = { recurrence: { ...guess, startDate }, days, slack, unexplained, off };
+        fit.unexplained < best.unexplained ||
+        (fit.unexplained === best.unexplained && fit.off < best.off);
+      if (isBetter) best = { recurrence: { ...guess, startDate }, days, slack, ...fit };
     }
   }
   return best;
@@ -243,7 +248,8 @@ function findIn<Payment extends Paid>(
   if (!found || (!steady && !isOneThing(amounts, found))) return null;
   const { schedule, startDate } = found.recurrence;
   const amount = steady ? (amounts.at(-1) ?? 0) : middle(amounts.sort(ascending));
-  return { schedule, startDate, amount, isSteady: steady, payments };
+  const { paidUntil } = found;
+  return { schedule, startDate, paidUntil, amount, isSteady: steady, payments };
 }
 
 /** Those with about the same amount together. Two bills of one payee are told apart by that. */
