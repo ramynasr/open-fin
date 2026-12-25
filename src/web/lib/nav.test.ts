@@ -13,6 +13,7 @@ describe('navigation', () => {
       ['Reports', '/reports'],
       ['Trackers', '/trackers'],
       ['Accounts', '/accounts'],
+      ['Net worth', '/net-worth'],
       ['Recurring', '/recurring'],
       ['Plan', '/plan'],
       ['Goals', '/goals'],

@@ -12,6 +12,7 @@ import {
   ListTree,
   type LucideIcon,
   ReceiptText,
+  Scale,
   Settings,
   ShoppingBasket,
   SlidersHorizontal,
@@ -65,6 +66,12 @@ export const mainNav = [
     label: 'Accounts',
     icon: Wallet,
     summary: 'What you hold and what you owe, account by account.',
+  },
+  {
+    to: '/net-worth',
+    label: 'Net worth',
+    icon: Scale,
+    summary: 'What your accounts hold, less what you owe, and how that moves.',
   },
   {
     to: '/recurring',
