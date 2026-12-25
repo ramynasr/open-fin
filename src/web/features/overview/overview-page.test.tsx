@@ -282,7 +282,10 @@ describe('saving', () => {
     expect(shownCards(), 'both are still on their way').toEqual(['Apples', 'Plums']);
     await held.next();
     await within(panel).findByText('Saved');
-    await waitFor(() => expect(screen.queryByText('The disk is full')).toBeNull());
+    // By itself it would go after four seconds.
+    await waitFor(() => expect(screen.queryByText('The disk is full')).toBeNull(), {
+      timeout: 2000,
+    });
     expect(layout.cards.filter(({ visible }) => !visible)).toEqual(off('pears', 'figs'));
   });
 
