@@ -1,0 +1,35 @@
+import { EyeOff } from 'lucide-react';
+import type { Report } from '@/shared/reports';
+
+const linesOf = (count: number) => (count === 1 ? '1 line' : `${count.toLocaleString()} lines`);
+
+/** Marks a group with lines in it that reports normally leave out. */
+export function LeftOutMark({ count = 0 }: { count?: number }) {
+  if (count === 0) return null;
+  const text = `Has ${linesOf(count)} normally left out`;
+  return (
+    <span title={text} className="ml-1.5 inline-flex shrink-0 align-middle text-muted-foreground">
+      <EyeOff aria-hidden className="size-3.5" />
+      <span className="sr-only">{text}</span>
+    </span>
+  );
+}
+
+/** Says above a report, on screen and on paper, that it counts more than others do. */
+export function LeftOutNotice({ report }: { report: Report }) {
+  const count = report.currencies.reduce((sum, { total }) => sum + (total.leftOut ?? 0), 0);
+  return (
+    <p
+      role="note"
+      className="flex items-start gap-2 rounded-lg border border-signal bg-card px-3 py-2"
+    >
+      <EyeOff aria-hidden className="mt-0.5 size-4 shrink-0" />
+      <span>
+        <strong className="font-semibold">Counts what you leave out of reports.</strong>{' '}
+        {count === 0
+          ? 'There is nothing of that in these dates.'
+          : `${linesOf(count)} here, transfers among them, are normally not in these figures.`}
+      </span>
+    </p>
+  );
+}

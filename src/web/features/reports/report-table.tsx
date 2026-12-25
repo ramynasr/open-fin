@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { Figure, ReportGroup, ReportPart } from '@/shared/reports';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { Money } from '@/web/components/money';
+import { LeftOutMark } from './left-out';
 import type { FigureProps } from './report-chart';
 import { groupingLabels, partLabels, periodLabel, typeLabels } from './report-search';
 
@@ -38,6 +39,12 @@ export function GroupTable({ report, section, onDrill }: FigureProps) {
       id: 'name',
       header: groupingLabels[report.by],
       value: ({ name }) => name,
+      cell: ({ name, leftOut }) => (
+        <>
+          {name}
+          <LeftOutMark count={leftOut} />
+        </>
+      ),
       width: 240,
       footer: 'Total',
     },
@@ -90,7 +97,10 @@ export function GroupTable({ report, section, onDrill }: FigureProps) {
       onRowActivate={({ key }) => onDrill({ currency, group: { keys: [key] } })}
       renderCard={(group) => (
         <div className="flex justify-between gap-3">
-          <span className="min-w-0 truncate">{group.name}</span>
+          <span className="min-w-0 truncate">
+            {group.name}
+            <LeftOutMark count={group.leftOut} />
+          </span>
           <span className="text-right">
             <Money amount={group.amount} currency={currency} />
             <span className="block text-xs text-muted-foreground">
