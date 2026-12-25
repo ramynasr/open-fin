@@ -161,6 +161,75 @@ describe('the comparison', () => {
     ]);
   });
 
+  describe('of a category with lines of its own', () => {
+    /** Each part with its amount and what it is compared with. */
+    const partsOf = (lines: LedgerLine[], query: Partial<SpendingQuery> = {}) =>
+      cad(build(lines, query)).groups.map(({ children, ...group }) => {
+        const sum = (key: 'amount' | 'compared') =>
+          children.reduce((total, part) => total + (part[key] ?? 0), 0);
+        // Whatever is in the group is in its parts.
+        if (children.length > 0) {
+          expect(sum('amount')).toBe(group.amount);
+          expect(Math.abs(sum('compared') - (group.compared ?? 0))).toBeLessThan(children.length);
+        }
+        return children.map(({ key, amount, compared, count }) => [key, amount, compared, count]);
+      });
+
+    it('has a part for them when only the other period has sub-categories', () => {
+      const lines = [
+        spent('2026-05-02', 80, ['food']),
+        spent('2026-04-02', 50, ['food', 'groceries']),
+      ];
+      expect(partsOf(lines)).toEqual([
+        [
+          ['own_food', 80, 0, 1],
+          ['groceries', 0, 50, 0],
+        ],
+      ]);
+      expect(cad(build(lines)).groups[0]?.children[0]?.name).toBe('Food, no sub-category');
+    });
+
+    it('compares with a part for them when only this period has sub-categories', () => {
+      const lines = [
+        spent('2026-05-02', 50, ['food', 'groceries']),
+        spent('2026-04-02', 80, ['food']),
+      ];
+      expect(partsOf(lines)).toEqual([
+        [
+          ['groceries', 50, 0, 1],
+          ['own_food', 0, 80, 0],
+        ],
+      ]);
+    });
+
+    it('averages over periods with and without sub-categories', () => {
+      const lines = [
+        spent('2026-05-02', 90, ['food']),
+        spent('2026-04-02', 30, ['food']),
+        spent('2026-03-02', 60, ['food', 'groceries']),
+        spent('2026-03-03', 30, ['food']),
+      ];
+      expect(partsOf(lines, { compare: 'average-3' })).toEqual([
+        [
+          ['own_food', 90, 20, 1],
+          ['groceries', 0, 20, 0],
+        ],
+      ]);
+      // Also with nothing in it now, where only the periods before differ.
+      expect(partsOf(lines.slice(1), { compare: 'average-3' })).toEqual([
+        [
+          ['own_food', 0, 20, 0],
+          ['groceries', 0, 20, 0],
+        ],
+      ]);
+    });
+
+    it('has no parts when no period has sub-categories', () => {
+      const lines = [spent('2026-05-02', 80, ['food']), spent('2026-04-02', 50, ['food'])];
+      expect(partsOf(lines)).toEqual([[]]);
+    });
+  });
+
   it('counts a line once in the total, however many tags it has', () => {
     const tagged = [
       spent('2026-05-02', 40, ['food'], { tagIds: ['gift', 'work'] }),

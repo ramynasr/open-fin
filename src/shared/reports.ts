@@ -170,6 +170,19 @@ export interface ReportLinesPage {
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 const ownPrefix = 'own_';
+const ownName = (name: string) => `${name}, no sub-category`;
+
+/**
+ * The lines directly in a category, as a part of it. `buildReport` gives no parts to a category with
+ * no other lines, so this is for setting it beside one that has some.
+ */
+export const ownPart = (group: ReportGroup): ReportGroup => ({
+  ...group,
+  key: ownPrefix + group.key,
+  name: ownName(group.name),
+  children: [],
+});
+
 /** A range with more periods than this is shown from its first line to its last: it may be "since year 1". */
 const manyPeriods = 240;
 const manyDays = 366;
@@ -365,7 +378,7 @@ function labeller(
       // Sub-categories in the colour of the category above could not be told apart in a chart.
       const own = colour === byId.get(parentId ?? '')?.colour ? null : colour;
       labels.set(id, { name, colour: own });
-      labels.set(ownPrefix + id, { name: `${name}, no sub-category`, colour: own });
+      labels.set(ownPrefix + id, { name: ownName(name), colour: own });
     }
   }
   return (key) => labels.get(key) ?? { name: 'Unknown', colour: null };

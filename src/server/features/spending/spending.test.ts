@@ -2,9 +2,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import { comparisonSpans, comparisons } from '../../../shared/comparison.ts';
-import { addPeriods, periodOf, today } from '../../../shared/dates.ts';
+import { addPeriods, type DateRange, periodOf, today } from '../../../shared/dates.ts';
 import type { Report } from '../../../shared/reports.ts';
-import { type Spending, spendingGroupings } from '../../../shared/spending.ts';
+import { type Spending, type SpendingGroup, spendingGroupings } from '../../../shared/spending.ts';
 import { recordsBegin } from '../../lib/ledger.ts';
 import {
   addAccount,
@@ -86,6 +86,47 @@ describe.each(periods)('the total of %s', (period) => {
     }
   });
 });
+
+/** Whatever is in a category or, for `own_<id>`, directly in it. */
+const inGroup = (key: string) =>
+  key.startsWith('own_')
+    ? `category_id = '${key.slice(4)}'`
+    : `category_id in (
+        with recursive under(id) as (
+          select '${key}'
+          union all
+          select c.id from categories c join under on c.parent_id = under.id
+        )
+        select id from under)`;
+
+it('gives the parts of a category as separate SQL does, now and before', async () => {
+  let [direct, onlyBefore] = [0, 0];
+  for (const period of periods) {
+    for (const compare of ['prior', 'last-year', 'average-3'] as const) {
+      const { range, spans, current } = await spending(`period=${period}&compare=${compare}`);
+      for (const { currency, groups } of current.currencies) {
+        const check = (group: SpendingGroup) => {
+          const about = `${period}, ${compare}, ${currency}: ${group.name}`;
+          const between = ({ from, to }: DateRange) =>
+            Number(spentBetween(from, to, inGroup(group.key))[currency] ?? 0);
+          expect(group.amount, about).toBe(between(range));
+          const sum = spans.map(between).reduce((sum, amount) => sum + amount, 0);
+          expect(group.compared, about).toBe(
+            spans.length > 0 ? Math.round(sum / spans.length) || 0 : null,
+          );
+          if (group.key.startsWith('own_')) direct += 1;
+          if (group.count === 0) onlyBefore += 1;
+          if (group.children.length === 0) return;
+          const parts = group.children.reduce((sum, part) => sum + part.amount, 0);
+          expect(parts, about).toBe(group.amount);
+          group.children.forEach(check);
+        };
+        groups.filter(({ key }) => key !== 'none').forEach(check);
+      }
+    }
+  }
+  expect(Math.min(direct, onlyBefore)).toBeGreaterThan(5);
+}, 30_000);
 
 it('leaves out dates in the filter, and answers for the period', async () => {
   const period = addPeriods(periodOf(today(), 'month'), -2);

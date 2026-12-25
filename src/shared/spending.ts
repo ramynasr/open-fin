@@ -14,6 +14,7 @@ import { type Currency, currencies, defaultCurrency } from './money.ts';
 import {
   buildReport,
   type CurrencyReport,
+  ownPart,
   type Report,
   type ReportConfig,
   type ReportGroup,
@@ -109,12 +110,20 @@ function compareGroups(now: ReportGroup[], before: ReportGroup[][]): SpendingGro
     before.flat().flatMap((group) => (known.has(group.key) ? [] : [[group.key, group]])),
   );
   const compared = (key: string) => averageOf(others.map((map) => map.get(key)?.amount ?? 0));
-  const partsBefore = (key: string) => others.map((map) => map.get(key)?.children ?? []);
+  /** Of the group now and in each period before. If any has parts, lines directly in it are one too. */
+  const partsOf = (key: string, group?: ReportGroup) => {
+    const sides = [group, ...others.map((map) => map.get(key))];
+    const hasParts = sides.some((side) => side && side.children.length > 0);
+    const [parts = [], ...partsBefore] = sides.map((side) =>
+      hasParts && side?.children.length === 0 ? [ownPart(side)] : (side?.children ?? []),
+    );
+    return compareGroups(parts, partsBefore);
+  };
   return [
     ...now.map((group) => ({
       ...group,
       compared: compared(group.key),
-      children: compareGroups(group.children, partsBefore(group.key)),
+      children: partsOf(group.key, group),
     })),
     ...[...gone.values()]
       .map((group) => ({
@@ -123,7 +132,7 @@ function compareGroups(now: ReportGroup[], before: ReportGroup[][]): SpendingGro
         share: 0,
         periods: [null],
         compared: compared(group.key),
-        children: compareGroups([], partsBefore(group.key)),
+        children: partsOf(group.key),
       }))
       .sort((a, b) => (b.compared ?? 0) - (a.compared ?? 0)),
   ];
