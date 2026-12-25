@@ -81,6 +81,11 @@ export function EntryForm(props: EntryFormProps) {
   const held = goal.accounts.find((used) => used.accountId === accountId)?.setAside ?? 0;
   const { currency, id: goalId } = goal;
 
+  // What the server said was about what was sent before.
+  const forget = () => {
+    save.reset();
+    remove.reset();
+  };
   const submit = handleSubmit(({ kind, ...values }) => {
     remove.reset();
     if (!entry) {
@@ -97,7 +102,7 @@ export function EntryForm(props: EntryFormProps) {
     const json = Object.fromEntries(changes) as EntryUpdate;
     const param = { goalId, entryId: entry.id };
     save.mutate(() => send(api.goals[':goalId'].entries[':entryId'].$patch({ param, json })));
-  });
+  }, forget);
 
   const isIn = way === 'contribute';
   const isPending = save.isPending || remove.isPending;

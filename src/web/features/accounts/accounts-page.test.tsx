@@ -239,6 +239,31 @@ it('puts a dragged account back when the browser takes the pointer away', async 
   expect(puts(sent)).toEqual([]);
 });
 
+it('does not send an order again that was refused during a drag that is cancelled', async () => {
+  let refuse = () => {};
+  const sent = open((request) => {
+    if (request.method === 'GET') return list;
+    return new Promise((resolve) => {
+      refuse = () => resolve(refusal(500, 'unexpected', 'Not today'));
+    });
+  });
+  fireEvent.keyDown(await screen.findByRole('button', { name: 'Move Dollars' }), {
+    key: 'ArrowUp',
+  });
+  await waitFor(() => expect(puts(sent)).toHaveLength(1));
+  expect(names()[0]).toBe('Dollars');
+  document.elementFromPoint = () => screen.getByRole('link', { name: 'Everyday' });
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'Move Dollars' }), { button: 0 });
+  document.elementFromPoint = () => screen.getByRole('link', { name: 'Everyday' });
+  fireEvent.pointerMove(window);
+  refuse();
+  expect(await screen.findByText('Not today')).toBeTruthy();
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  await waitFor(() => expect(names()[0]).toBe('Everyday'));
+  fireEvent.pointerUp(window);
+  expect(puts(sent)).toHaveLength(1);
+});
+
 it('saves the order of the accounts that are left when one was deleted during the drag', async () => {
   let { groups } = list;
   const sent = open(({ method }) => {

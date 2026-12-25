@@ -199,6 +199,31 @@ describe('moving', () => {
     expect(await move(dining, home)).toMatchObject(refusal('name_taken', 409));
     expect((await outline()).slice(0, 3)).toEqual(['Food', '-Dining', '--Brunch']);
   });
+
+  it('names the filters and reports that find nothing now, and leaves them as they are', async () => {
+    const filter = { categoryIds: [dining], except: { categoryIds: [home] } };
+    const save = (name: string, saved: RegisterFilter) =>
+      db.insert(savedFilters).values({ name, filter: saved }).run();
+    save('Out', filter);
+    save('Both', { ...filter, categoryIds: [dining, food] });
+    save('Only', { categoryIds: [dining] });
+    const nothing = { categoryIds: [food], except: { categoryIds: [food] } };
+    save('Never', nothing);
+    const config = { type: 'spending', filter };
+    db.insert(savedReports).values({ name: 'Year', config }).run();
+    const before = db.select().from(savedFilters).all();
+    expect(await move(dining, home)).toEqual({
+      status: 200,
+      body: {
+        emptied: [
+          { use: 'savedFilters', name: 'Out' },
+          { use: 'savedReports', name: 'Year' },
+        ],
+      },
+    });
+    expect(db.select().from(savedFilters).all()).toEqual(before);
+    expect((await move(dining, food)).status, 'and back').toBe(204);
+  });
 });
 
 describe('deleting', () => {
@@ -381,7 +406,10 @@ describe('deleting', () => {
 
     it('leaves a planned item about the replacement alone', async () => {
       db.insert(plannedItems).values({ categoryId: food, target: 1, startMonth: '2026-01' }).run();
-      expect((await remove(food, { replacementId: home })).status).toBe(204);
+      expect(await remove(food, { replacementId: home })).toEqual({
+        status: 200,
+        body: { planned: [{ name: 'Home', overlaps: false }] },
+      });
       expect(db.select().from(plannedItems).all()).toMatchObject([{ categoryId: home }]);
     });
 
@@ -482,6 +510,41 @@ describe('merging', () => {
       expect(saved()).toEqual({ categoryIds: [groceries], except: { categoryIds: [food] } });
     });
 
+    it('goes on leaving out what was under a part that goes', async () => {
+      const [food, snacks] = [addCategory(db, 'Food').id, addCategory(db, 'Snacks').id];
+      const [chips, fuel] = [under(snacks, 'Chips').id, addCategory(db, 'Fuel').id];
+      const groceries = under(food, 'Groceries').id;
+      save({ categoryIds: [food], except: { categoryIds: [snacks] } });
+      expect(await merge(snacks, food)).toEqual(told);
+      expect(saved()).toEqual({ categoryIds: [food], except: { categoryIds: [chips] } });
+      // The other way round, what was in the target already.
+      save({ categoryIds: [fuel], except: { categoryIds: [food] } });
+      expect(await merge(fuel, food)).toEqual(told);
+      const rest = { categoryIds: expect.arrayContaining([groceries, chips]) };
+      expect(saved()).toEqual({ categoryIds: [food], except: rest });
+    });
+
+    it('does not bring back a part that found nothing before', async () => {
+      const [food, diesel] = [addCategory(db, 'Food').id, addCategory(db, 'Diesel').id];
+      const dining = under(food, 'Dining').id;
+      const [brunch, lunch] = [under(dining, 'Brunch').id, under(dining, 'Lunch').id];
+      save({ categoryIds: [dining, diesel], except: { categoryIds: [food] } });
+      expect(await merge(diesel, brunch)).toEqual(told);
+      expect(saved()).toEqual({
+        categoryIds: [dining, brunch],
+        except: { categoryIds: [lunch], ownCategoryIds: [dining] },
+      });
+    });
+
+    it('keeps the lines of the target when only what is directly in the other was left out', async () => {
+      const [food, snacks] = [addCategory(db, 'Food').id, addCategory(db, 'Snacks').id];
+      under(snacks, 'Chips');
+      const except = { ownCategoryIds: [snacks] };
+      save({ categoryIds: [food, snacks], except });
+      expect(await merge(snacks, food)).toEqual(told);
+      expect(saved()).toEqual({ categoryIds: [food] });
+    });
+
     it('never makes a filter find nothing, or lines it left out, without saying so', async () => {
       const random = randomFor('merged filters');
       const pick = <T>(items: T[]): T => items[Math.floor(random() * items.length)] as T;
@@ -516,6 +579,11 @@ describe('merging', () => {
         save({ ...parts(), except: { categoryIds: some(ids, 2), ...parts() } });
         const filter = JSON.stringify(saved());
         const before = found();
+        const { except = {}, ...asked } = saved() as RegisterFilter;
+        const lines = (filter: RegisterFilter) =>
+          ledgerLines(db, { scope: 'all', ...filter }).map(({ id }) => id);
+        const named = new Set(lines(asked));
+        const leftOut = lines(except).filter((id) => named.has(id));
         const [from, to] = [pick(ids), pick(ids)];
         const { status } = await merge(from, to);
         // Into itself, under itself, or too deep.
@@ -523,6 +591,8 @@ describe('merging', () => {
         const after = found();
         const what = `${filter}, ${from} into ${to}: ${JSON.stringify(saved())}`;
         if (before.size > 0) expect(after.size, what).toBeGreaterThan(0);
+        const mixed = new Set(lines({ ownCategoryIds: [to] }));
+        for (const id of leftOut) if (!mixed.has(id)) expect(after.has(id), what).toBe(false);
         if (status === 200) adjusted += 1;
         else {
           // Only lines of these two can be found now and not before.

@@ -1,8 +1,8 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { addDays, today } from '@/shared/dates';
 import type { Goal, GoalUpdate } from '@/shared/goals';
-import { api, send } from '@/web/lib/api';
+import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 
 export const goalsQuery = featureQuery({
@@ -28,6 +28,11 @@ export const recentTransactionsQuery = () => {
   });
 };
 
+/** The goal or the entry was deleted elsewhere: what the page still shows of it is not so any more. */
+function refreshIfGone(client: QueryClient, error: Error) {
+  if (error instanceof ApiError && error.status === 404) void invalidate(client, 'goals');
+}
+
 /** Sends a change to a goal or its entries: `change.mutate(() => send(…))`. */
 export function useGoalChange(onDone?: () => void | Promise<void>) {
   const client = useQueryClient();
@@ -38,6 +43,7 @@ export function useGoalChange(onDone?: () => void | Promise<void>) {
       void invalidate(client, 'goals');
     },
     onError: (error) => {
+      refreshIfGone(client, error);
       // A form shows the error itself.
       if (!onDone) toast.error(error.message);
     },
@@ -59,6 +65,9 @@ export function useGoalStatus({ id: goalId, name }: Pick<Goal, 'id' | 'name'>) {
       toast.success(`${name} ${statusTexts[status]}`);
       return invalidate(client, 'goals');
     },
-    onError: ({ message }) => toast.error(message),
+    onError: (error) => {
+      refreshIfGone(client, error);
+      toast.error(error.message);
+    },
   });
 }

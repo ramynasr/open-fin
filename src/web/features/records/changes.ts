@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { z } from 'zod';
-import type { AdjustedFilter } from '@/shared/records';
+import type { AdjustedFilter, WidenedItem } from '@/shared/records';
 import { ApiError } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
 import { useReference } from '@/web/lib/reference';
@@ -15,21 +15,43 @@ export const holders = [
   ...(['plan', 'recurring', 'refunds', 'notifications', 'imports'] as const),
 ];
 
-const adjustedAnswer = z.object({
-  adjusted: z.array(z.object({ use: z.enum(['savedFilters', 'savedReports']), name: z.string() })),
-}) satisfies z.ZodType<{ adjusted: AdjustedFilter[] }>;
+const named = z.array(
+  z.object({ use: z.enum(['savedFilters', 'savedReports']), name: z.string() }),
+) satisfies z.ZodType<AdjustedFilter[]>;
+const widened = z.array(z.object({ name: z.string(), overlaps: z.boolean() })) satisfies z.ZodType<
+  WidenedItem[]
+>;
+const changeAnswer = z.object({
+  adjusted: named.default([]),
+  emptied: named.default([]),
+  planned: widened.default([]),
+});
 
 const useNames = { savedFilters: 'filter', savedReports: 'report' } as const;
 const listed = new Intl.ListFormat('en-CA', { type: 'conjunction' });
 
-/** Names the saved filters and reports that a merge took a part from, for longer than other messages. */
-function tellAdjusted(adjusted: AdjustedFilter[]) {
+/** Names the saved filters and reports that a change was not good for, for longer than other messages. */
+function tellFilters(filters: AdjustedFilter[], description: string) {
+  if (filters.length === 0) return;
   const names = listed.format(
-    adjusted.map(({ use, name }) => `the saved ${useNames[use]} “${name}”`),
+    filters.map(({ use, name }) => `the saved ${useNames[use]} “${name}”`),
   );
   toast.warning(`Have a look at ${names}`, {
-    description:
-      'What it asks for and what it leaves out became the same, so one of the two is gone from it.',
+    description,
+    duration: 20_000,
+    closeButton: true,
+  });
+}
+
+/** Names the planned items that cover more spending since a merge. */
+function tellPlan(items: WidenedItem[]) {
+  if (items.length === 0) return;
+  const names = listed.format(items.map(({ name }) => `“${name}”`));
+  const doesOverlap = items.some(({ overlaps }) => overlaps);
+  toast.warning(`Have a look at ${names} in your plan`, {
+    description: doesOverlap
+      ? 'Two items are now for the same spending. Each transaction counts for one of them. Choose which to keep.'
+      : `${items.length === 1 ? 'It covers' : 'They cover'} more spending now, with that of both categories.`,
     duration: 20_000,
     closeButton: true,
   });
@@ -42,8 +64,20 @@ export function useRecordChange(feature: RecordFeature, onDone?: () => void) {
     mutationFn: (request: () => Promise<unknown>) => request(),
     onSuccess: (answer) => {
       onDone?.();
-      const { data } = adjustedAnswer.safeParse(answer);
-      if (data) tellAdjusted(data.adjusted);
+      const {
+        adjusted = [],
+        emptied = [],
+        planned = [],
+      } = changeAnswer.safeParse(answer).data ?? {};
+      tellFilters(
+        adjusted,
+        'What it asks for and what it leaves out became the same, so one of the two is gone from it.',
+      );
+      tellFilters(
+        emptied,
+        'It finds nothing now, because what it asks for is under something that it leaves out.',
+      );
+      tellPlan(planned);
       void invalidate(client, feature, ...holders);
     },
     onError: (error) => {

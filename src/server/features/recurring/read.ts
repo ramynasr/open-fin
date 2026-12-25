@@ -32,8 +32,11 @@ export interface ListedOccurrence extends Occurrence {
   isEstimate: boolean;
 }
 
-/** In the order they are due. */
-function readOccurrences(db: Db, where: SQL | undefined, on: string): ListedOccurrence[] {
+/** In the order they are due, without what is not due any more; see `closed-accounts.ts`. */
+export const readOccurrences = (db: Db, where: SQL | undefined, on: string): ListedOccurrence[] =>
+  readAll(db, where, on).filter(({ status, accountClosed }) => status !== 'open' || !accountClosed);
+
+function readAll(db: Db, where: SQL | undefined, on: string): ListedOccurrence[] {
   const own = getTableColumns(occurrences);
   // Without the schedule, which would be read and checked again for each date.
   const { schedule: _, ...of } = getTableColumns(series);
@@ -64,7 +67,9 @@ function readOccurrences(db: Db, where: SQL | undefined, on: string): ListedOccu
         ...{ status, scheduledDate, dueDate, expected, notes },
         amount: payment?.amount ?? expected,
         isEstimate:
-          !payment && own.amount === null && (of.matchMode === 'any' || of.matchMode === 'range'),
+          !payment &&
+          (own.amount === null || own.amountIsKept) &&
+          (of.matchMode === 'any' || of.matchMode === 'range'),
         overdue: status === 'open' && dueDate < on,
         edited:
           // A new amount of the series leaves the old one with what was due before; see `keepPastAmounts`.
@@ -86,10 +91,7 @@ function readOccurrences(db: Db, where: SQL | undefined, on: string): ListedOccu
     });
 }
 
-/**
- * Ask for what is overdue without `from`, because it can be from any time before. Nothing is open from
- * the day an account of its series was closed; see `closed-accounts.ts`.
- */
+/** Ask for what is overdue without `from`, because it can be from any time before. */
 export function listOccurrences(
   db: Db,
   { from, to, settledFrom, status, seriesId }: OccurrenceQuery,
@@ -112,9 +114,7 @@ export function listOccurrences(
     status && eq(occurrences.status, status),
     seriesId ? eq(occurrences.seriesId, seriesId) : undefined,
   );
-  const found = readOccurrences(db, where, on).filter(
-    ({ status, accountClosed }) => status !== 'open' || !accountClosed,
-  );
+  const found = readOccurrences(db, where, on);
   // A series has dates until it is deleted, so mostly there is nothing to look up.
   if (seriesId && found.length === 0) {
     const row = db.select({ id: series.id }).from(series).where(eq(series.id, seriesId)).get();
@@ -124,7 +124,7 @@ export function listOccurrences(
 }
 
 export const readOccurrence = (db: Db, id: string, on: string): Occurrence =>
-  readOccurrences(db, eq(occurrences.id, id), on)[0] ?? fail(404, 'No such occurrence');
+  readAll(db, eq(occurrences.id, id), on)[0] ?? fail(404, 'No such occurrence');
 
 const sum = (list: Occurrence[]) => list.reduce((total, { amount }) => total + amount, 0);
 const inRange = (list: Occurrence[], { from, to }: { from: string; to: string }) =>
