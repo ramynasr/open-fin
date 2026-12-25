@@ -575,25 +575,46 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
 - **Dates** come only from `src/shared/recurrence.ts`, which is pure: `occurrencesBetween(series, range)`
   and `nextOccurrences(series, from, count)`. The rules for short months, weeks and ends are at its top.
 - **Generation** keeps a row for each date up to 13 months ahead. It runs when a series is saved and in
-  the `daily` hook, which only adds what comes after the last date. A new series also gets the past
-  12 months, and keeps of those what matching finds paid and what is at most 10 days late.
+  the `daily` hook. The setting `recurring.horizon` holds the day every series has got to, and `extendAll`
+  starts after it. So nothing is missing when the app did not run for years, and a date that was dropped,
+  dismissed or moved never comes back. Whatever makes or changes a series calls `extendAll` first.
+- A new series also gets the past 12 months, and keeps of those what matching finds paid and what is at
+  most 10 days late. A bill that falls due **once** is there however old it is, and can be moved to a day
+  that has passed.
 - **A change of a series** applies to what is open and due from today on. An open occurrence is made
   again from the schedule unless it has values of its own. What is paid, dismissed, overdue or changed by
   hand stays, and the nearest new date gives way to it. What was due before today keeps its old amount.
-  Ending a series removes every open occurrence after the end.
+  Ending a series removes every open occurrence that is due after the end; the due date counts, and not
+  the scheduled one. A payment for a date after the end can still be unlinked or deleted: that date is
+  then dismissed instead of open.
+- **A stored schedule is checked whenever it is read.** One that cannot be read is null, gets no more
+  dates and has the `problem` `schedule_unreadable`. Every other series goes on, and it can still be ended,
+  deleted or given another schedule.
+- **A transfer** that repeats needs two accounts in the same currency (422 `other_currency`). Marking one as
+  paid creates only the side it leaves.
 - **Matching** is `settle(db)`, in the phase `match` of `transactions.changed` and `daily`. It looks at
   all open occurrences, so it needs no list of what changed and may run at any time. Rules are in
   `matching.ts` and in `amountFits` of `src/shared/recurring.ts`: same payee, same account, 10 days, the
-  amount of the occurrence. A split is matched by its total.
+  amount of the occurrence. A split is matched by its total. The closest date goes first, then the closest
+  amount, the oldest occurrence and the oldest payment. What is still equal goes by id, older first.
 - The link is `transactions.recurring_occurrence_id`, written with `linkOccurrences`. `status` is `paid`
-  exactly when a live transaction has the link. **Matching only ever adds links.** The owner takes one away, which
-  the whole series remembers, and so does deleting the transaction. On a deleted transaction the link
-  stays only if it was made by hand, so that restoring it brings the link back.
+  exactly when a live transaction has the link. The owner takes a link away, which the whole series
+  remembers, and so does deleting the transaction. **Matching itself only adds links**, with one exception:
+  it lets go of a transaction that was moved to an account in another currency. On a deleted transaction
+  the link stays only if it was made by hand, so that restoring it brings the link back.
 - A linked transaction changes in nothing else: its category and exclusions stay what they were.
 - Totals per month and year count occurrences by due date, with the real amount once paid.
   `totalRanges` says which: this month, and the 12 full months after it.
-- Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&status&seriesId`.
-  `amount` is what to count, and `overdue` is worked out from the day it is read.
+- Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&status&seriesId`. The
+  answer is `{ horizon, occurrences }`. No dates are made after `horizon`, so a list for a later range is
+  incomplete: work those dates out with `occurrencesBetween`. Ask for what is overdue without `from`,
+  because it can be from any time before.
+- `amount` is what to count, and `overdue` is worked out from the day it is read. `excludeFromPlan` and
+  `excludeFromReports` are what the occurrence and its series say. Whoever counts them, such as the plan,
+  also applies the exclusions of the account and of the transaction that paid it.
+- **Deleting an account** deletes the series from and into it for good, with their dates. There is no way to
+  restore an account. The transactions on other accounts stay and lose their link. Closing an account
+  changes nothing about its series except `problem`, so opening it again leaves them as they were.
 
 ## Comparing periods
 

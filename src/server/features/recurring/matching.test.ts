@@ -97,11 +97,21 @@ describe('matching', () => {
     });
   });
 
+  it('takes the older of two that are equally near, whatever order they come in', () => {
+    const rent = [due('march', '2026-03-15', -1000)];
+    const payments = [payment('1', '2026-03-15', -1050), payment('2', '2026-03-15', -950)];
+    expect(pairs(matchPayments(payments, rent))).toEqual({ 1: 'march' });
+    expect(pairs(matchPayments(payments.toReversed(), rent))).toEqual({ 1: 'march' });
+    const two = [due('b', '2026-03-15', -1000), due('a', '2026-03-15', -1000)];
+    expect(pairs(matchPayments([payment('1', '2026-03-15', -1000)], two))).toEqual({ 1: 'a' });
+  });
+
   it('gives the same, valid pairs in whatever order the rows come', () => {
     let state = 11;
     const random = (below: number) => {
       state = (Math.imul(state, 1_103_515_245) + 12_345) & 0x7fffffff;
-      return state % below;
+      // The high bits: the low ones of such a generator repeat after a few steps.
+      return Math.floor((state / 0x80000000) * below);
     };
     const shuffled = <T>(items: T[]) =>
       items

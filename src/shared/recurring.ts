@@ -46,6 +46,8 @@ export function amountFits(mode: MatchMode, expected: number, amount: number): b
   }
 }
 
+export const longestName = 80;
+
 const optionalText = (longest: number) =>
   z
     .string()
@@ -60,7 +62,7 @@ const amount = moneySchema.refine((value) => value !== 0, 'Enter an amount');
 
 const seriesFields = z.strictObject({
   /** Empty takes the name of the payee. */
-  name: optionalText(80),
+  name: optionalText(longestName),
   kind: z.enum(seriesKinds),
   /** Finds the payee with this name, or adds one. Transactions are matched by it. */
   payeeName: z
@@ -132,6 +134,17 @@ export const occurrenceQuery = z.object({
 });
 export type OccurrenceQuery = z.infer<typeof occurrenceQuery>;
 
+/** `GET /api/recurring/occurrences` */
+export interface OccurrenceList {
+  /**
+   * The last day for which dates have been made. What falls due after it is not in the answer, so an
+   * empty list for a later range does not say that nothing falls due.
+   */
+  horizon: string;
+  /** In the order they are due. */
+  occurrences: Occurrence[];
+}
+
 /** One due date of a series. */
 export interface Occurrence {
   id: string;
@@ -153,9 +166,15 @@ export interface Occurrence {
   amount: number;
   /** Open, and due before today. */
   overdue: boolean;
-  /** It has values of its own, so a change of the series leaves it alone. */
+  /**
+   * It was changed by hand, so a change of the series leaves it alone. An amount of its own does not
+   * count once it was due, because by then each one keeps the amount it had.
+   */
   edited: boolean;
+  /** Its own choice, or that of the series. Neither knows about the account or the transaction. */
   excludeFromPlan: boolean;
+  /** That of the series. */
+  excludeFromReports: boolean;
   notes: string | null;
   /** What paid it. */
   transaction: { id: string; date: string; amount: number; accountId: string } | null;
@@ -172,7 +191,8 @@ export interface Series {
   accountId: string;
   toAccountId: string | null;
   categoryId: string | null;
-  schedule: Schedule;
+  /** Null when what is stored cannot be read; see `problem`. */
+  schedule: Schedule | null;
   startDate: string;
   endDate: string | null;
   matchMode: MatchMode;
@@ -181,8 +201,12 @@ export interface Series {
   notes: string | null;
   /** Nothing falls due from today on. */
   ended: boolean;
-  /** Why no transaction can be matched, or nothing should fall due any more. */
-  problem: 'no_payee' | 'account_closed' | null;
+  /**
+   * Why no more dates are made (`schedule_unreadable`, until it gets another schedule), no transaction
+   * can be matched (`no_payee`), or nothing should fall due any more (`account_closed`, which is either
+   * account of a transfer).
+   */
+  problem: 'schedule_unreadable' | 'account_closed' | 'no_payee' | null;
   /** The first open occurrence from today on. */
   next: { id: string; dueDate: string; amount: number } | null;
   overdueCount: number;

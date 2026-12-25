@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { requester, testApp } from '../../server/lib/testing.ts';
 import { addDays, addMonths } from '../../shared/dates.ts';
-import type { Occurrence, RecurringList } from '../../shared/recurring.ts';
+import type { Occurrence, OccurrenceList, RecurringList } from '../../shared/recurring.ts';
 import { type Db, openDatabase } from '../client.ts';
 import { transactions } from '../schema/index.ts';
 import { seedBase } from './base.ts';
@@ -40,7 +40,8 @@ describe.each(['2026-12-24', '2027-03-01', '2026-12-31', '2028-02-29'])('on %s',
     const { series } = (await read('')) as RecurringList;
     const rent = series.find(({ name }) => name === 'Rent');
     expect(rent).toMatchObject({ kind: 'bill', ended: false, overdueCount: 0, problem: null });
-    const all = (await read(`/occurrences?seriesId=${rent?.id}`)) as Occurrence[];
+    const path = `/occurrences?seriesId=${rent?.id}`;
+    const { occurrences: all } = (await read(path)) as OccurrenceList;
     const isPaid = ({ dueDate }: Occurrence) => dueDate <= today;
     expect(all.filter(isPaid).length).toBeGreaterThanOrEqual(12);
     for (const each of all) {
@@ -51,10 +52,9 @@ describe.each(['2026-12-24', '2027-03-01', '2026-12-31', '2028-02-29'])('on %s',
   });
 
   it('has one bill that is overdue, and nothing else', async () => {
-    const overdue = (await read(
-      `/occurrences?status=open&to=${addDays(today, -1)}`,
-    )) as Occurrence[];
-    expect(overdue).toMatchObject([
+    const path = `/occurrences?status=open&to=${addDays(today, -1)}`;
+    const { occurrences } = (await read(path)) as OccurrenceList;
+    expect(occurrences).toMatchObject([
       { name: 'Careful Loon Window Cleaning', dueDate: addDays(today, -6), overdue: true },
     ]);
   });

@@ -1,6 +1,7 @@
-import { and, eq, exists, inArray, isNotNull, isNull, notExists, sql } from 'drizzle-orm';
+import { and, eq, exists, inArray, isNotNull, isNull, lt, ne, notExists, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
+  accounts,
   recurringOccurrences as occurrences,
   recurringMatchRejections as rejections,
   recurringSeries as series,
@@ -51,38 +52,69 @@ export function forgetPayments(db: Db, occurrenceIds: string[]): string[] {
  * It looks at everything and not only at what changed, so it can run at any time and as often as
  * needed; without anything to do it takes a few milliseconds.
  *
- * It never takes a link away while the transaction exists, whoever made it: an amount corrected by a
- * dollar must not make a paid bill overdue again. Only the owner unlinks, and deleting does.
+ * It takes no link away while the transaction exists, whoever made it: an amount corrected by a dollar
+ * must not make a paid bill overdue again. Only the owner unlinks, and deleting does. The exception is
+ * a transaction that is in another currency by now, because its amount says nothing about the bill.
  *
- * Returns the ids of the transactions that it linked.
+ * Returns the ids of the transactions that it linked or let go of.
  */
 export function settle(db: Db): string[] {
   return db.transaction((tx) => {
+    const released = releaseOtherCurrencies(tx);
     reopenUnpaid(tx);
-    // A transaction that was linked by hand, deleted and now restored.
+    // A transaction that was linked by hand, deleted and now restored. What was due after the end of
+    // its series is dismissed meanwhile, and nothing else that is dismissed still has one.
     const isBack = exists(tx.select().from(transactions).where(and(pays, isLive)));
     tx.update(occurrences)
       .set({ status: 'paid' })
-      .where(and(eq(occurrences.status, 'open'), isBack))
+      .where(and(ne(occurrences.status, 'paid'), isBack))
       .run();
 
     const refused = readRefusals(tx);
     const matches = matchPayments(readPayments(tx), readOpen(tx), refused);
     payOccurrences(tx, matches);
-    return matches.map((match) => match.transactionId);
+    return [...new Set([...released, ...matches.map((match) => match.transactionId)])];
   });
 }
 
+/** Lets go of payments that were moved to an account in another currency than that of the series. */
+function releaseOtherCurrencies(db: Db): string[] {
+  const currencyOf = (accountId: typeof series.accountId | typeof transactions.accountId) =>
+    sql`(select ${accounts.currency} from ${accounts} where ${accounts.id} = ${accountId})`;
+  const released = db
+    .select({ id: transactions.id })
+    .from(occurrences)
+    .innerJoin(series, eq(series.id, occurrences.seriesId))
+    .innerJoin(transactions, and(pays, isLive))
+    .where(
+      and(
+        eq(occurrences.status, 'paid'),
+        ne(transactions.accountId, series.accountId),
+        sql`${currencyOf(transactions.accountId)} <> ${currencyOf(series.accountId)}`,
+      ),
+    )
+    .all()
+    .map(({ id }) => id);
+  linkOccurrences(
+    db,
+    released.map((transactionId) => ({ transactionId, occurrenceId: null })),
+  );
+  return released;
+}
+
 /**
- * Opens what was paid by a transaction that is gone. A deleted transaction goes on remembering what it
+ * Opens what was paid by a transaction that is gone, or dismisses it after the end of its series,
+ * when nothing is due any more. A deleted transaction goes on remembering what it
  * paid only when matching would not find that again by itself, so that undoing the deletion brings a
  * link made by hand back, and any other one only if it still matches.
  */
 function reopenUnpaid(db: Db) {
   const paidBy = db.select().from(transactions).where(and(pays, isLive));
+  const isOver = and(eq(series.id, occurrences.seriesId), lt(series.endDate, occurrences.dueDate));
+  const ended = db.select().from(series).where(isOver);
   const reopened = db
     .update(occurrences)
-    .set({ status: 'open' })
+    .set({ status: sql`case when ${exists(ended)} then 'dismissed' else 'open' end` })
     .where(and(eq(occurrences.status, 'paid'), notExists(paidBy)))
     .returning({ id: occurrences.id })
     .all()

@@ -61,7 +61,7 @@ async function create(values: Partial<SeriesCreate> = {}): Promise<Series> {
 }
 async function list(query: OccurrenceQuery = {}): Promise<Occurrence[]> {
   const { body } = await call('GET', `/occurrences?${new URLSearchParams(query)}`);
-  return body;
+  return body.occurrences;
 }
 const dates = async (query: OccurrenceQuery = {}) =>
   (await list(query)).map((each) => each.dueDate);
@@ -116,7 +116,8 @@ describe('series', () => {
     expect((await code({ toAccountId: usd }))[0]).toBe(422);
     expect((await code({ accountId: missing }))[0]).toBe(422);
     expect((await code({ categoryId: missing }))[0]).toBe(422);
-    expect(await code({ kind: 'transfer', toAccountId: usd, categoryId: income })).toEqual([
+    const savings = addAccount(db, { name: 'Savings' }).id;
+    expect(await code({ kind: 'transfer', toAccountId: savings, categoryId: income })).toEqual([
       422,
       'wrong_category',
     ]);
