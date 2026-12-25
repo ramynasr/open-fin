@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { type ClientResponse, hc } from 'hono/client';
+import type { SuccessStatusCode } from 'hono/utils/http-status';
 import { z } from 'zod';
 import type { AppType } from '@/server/app';
 
@@ -7,7 +8,7 @@ import type { AppType } from '@/server/app';
 export const { api } = hc<AppType>('/');
 
 const errorBody = z.object({
-  error: z.object({ code: z.string(), message: z.string(), details: z.unknown() }),
+  error: z.object({ code: z.string(), message: z.string(), details: z.unknown().optional() }),
 });
 
 /** Every way a request can fail. The message can be shown to the owner. */
@@ -27,18 +28,32 @@ export class ApiError extends Error {
   }
 }
 
-/** The JSON a request was answered with. Throws an `ApiError` for anything but a success. */
-export async function send<T>(request: Promise<ClientResponse<T>>): Promise<T> {
-  let response: ClientResponse<T>;
+// biome-ignore lint/suspicious/noExplicitAny: stands for the answer of any endpoint
+type AnyResponse = ClientResponse<any, any, any>;
+
+/** What the successful answers of an endpoint hold. Answers with an error status are left out. */
+type Answer<R> =
+  R extends ClientResponse<infer T, infer Status, infer _Format>
+    ? [Extract<Status, SuccessStatusCode>] extends [never]
+      ? never
+      : T
+    : never;
+
+/**
+ * The body a request was answered with: JSON, text, or null for an answer without one. Throws an
+ * `ApiError` for anything but a success.
+ */
+export async function send<R extends AnyResponse>(request: Promise<R>): Promise<Answer<R>> {
+  let response: R;
   try {
     response = await request;
   } catch {
     throw new ApiError(0, 'unreachable', 'The Open Fin server did not answer');
   }
-  const body: unknown = await response.json().catch(() => undefined);
-  if (response.ok && (body !== undefined || response.status === 204)) return body as T;
+  const body = await readBody(response);
+  if (response.ok && body !== undefined) return body as Answer<R>;
   const { data } = errorBody.safeParse(body);
-  if (!data) {
+  if (response.ok || !data) {
     throw new ApiError(
       response.status,
       'unexpected',
@@ -49,13 +64,31 @@ export async function send<T>(request: Promise<ClientResponse<T>>): Promise<T> {
   throw new ApiError(response.status, code, message, details);
 }
 
-/** Repeats a failed read up to three times, unless the server refused it and would do so again. */
+/** Undefined for what the API never sends: broken JSON, or a page from something in between. */
+async function readBody(response: AnyResponse): Promise<unknown> {
+  if (response.status === 204) return null;
+  const type = response.headers.get('content-type') ?? '';
+  try {
+    if (type.startsWith('application/json')) return await response.json();
+    if (type.startsWith('text/') && !type.startsWith('text/html')) return await response.text();
+  } catch {}
+  return undefined;
+}
+
+/**
+ * Repeats a failed read up to three times, unless the server refused it and would do so again.
+ * The server is often this same machine, so requests are sent even when the browser is offline.
+ */
 export const createQueryClient = () =>
   new QueryClient({
     defaultOptions: {
       queries: {
+        networkMode: 'always',
+        // Off by default for a query that does not wait for the network.
+        refetchOnReconnect: true,
         retry: (count, error) =>
           count < 3 && !(error instanceof ApiError && error.status >= 400 && error.status < 500),
       },
+      mutations: { networkMode: 'always' },
     },
   });

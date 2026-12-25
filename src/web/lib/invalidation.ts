@@ -1,20 +1,45 @@
-import type { QueryClient } from '@tanstack/react-query';
+import {
+  type DefaultError,
+  type QueryClient,
+  queryOptions,
+  type UnusedSkipTokenOptions,
+} from '@tanstack/react-query';
+
+declare module '@tanstack/react-query' {
+  interface Register {
+    queryMeta: {
+      /** The other features whose records the answer is made from, by their query keys. */
+      dependsOn?: readonly string[];
+    };
+  }
+}
+
+/** Starts with the name of the feature the query belongs to. */
+type FeatureKey = readonly [feature: string, ...rest: unknown[]];
 
 /**
- * What else is out of date once a feature's records change: feature key to query keys. A feature
- * adds its line here, and its own key to the lines of the features it reads from.
+ * `queryOptions` for a feature. `dependsOn` names the other features whose records the answer is
+ * made from: a change to one of them makes this query out of date. Give an empty list for none.
  */
-const dependents = {
-  accounts: ['reference'],
-  categories: ['reference'],
-  tags: ['reference'],
-  payees: ['reference'],
-  // Payees come with how often they are used.
-  transactions: ['reference'],
-} satisfies Record<string, readonly string[]>;
+export function featureQuery<Answer, Data = Answer, const Key extends FeatureKey = FeatureKey>({
+  dependsOn,
+  ...options
+}: Omit<UnusedSkipTokenOptions<Answer, DefaultError, Data, Key>, 'meta'> & {
+  dependsOn: readonly string[];
+}) {
+  return queryOptions<Answer, DefaultError, Data, Key>({
+    ...options,
+    meta: { dependsOn },
+  } as UnusedSkipTokenOptions<Answer, DefaultError, Data, Key>);
+}
 
-/** Call this after every change: `onSuccess: () => invalidate(queryClient, 'tags')`. */
-export async function invalidate(client: QueryClient, feature: keyof typeof dependents) {
-  const keys = [feature, ...dependents[feature]];
-  await Promise.all(keys.map((key) => client.invalidateQueries({ queryKey: [key] })));
+/**
+ * Marks as out of date what the named features show, and every query that depends on them. Call it
+ * after each change: `onSuccess: () => invalidate(queryClient, 'tags')`.
+ */
+export function invalidate(client: QueryClient, ...changed: [string, ...string[]]): Promise<void> {
+  return client.invalidateQueries({
+    predicate: ({ queryKey: [feature], meta }) =>
+      [feature, ...(meta?.dependsOn ?? [])].some((name) => changed.includes(name as string)),
+  });
 }
