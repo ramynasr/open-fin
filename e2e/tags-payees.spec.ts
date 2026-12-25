@@ -186,6 +186,20 @@ test.describe('payees', () => {
     await expect(search(page)).toBeFocused();
   });
 
+  test('the keyboard goes on in the list when a new name sorts the row out of sight', async ({
+    page,
+  }) => {
+    const hardware = 'Bent Walnut Hardware';
+    await act(page, hardware, 'Edit…');
+    const form = page.getByRole('dialog', { name: 'Edit payee' });
+    await form.getByRole('textbox', { name: 'Name' }).fill('Zebra Hardware');
+    await form.getByRole('button', { name: 'Save' }).press('Enter');
+    await expect(form).toHaveCount(0);
+    await expect(actions(page, hardware)).toHaveCount(0);
+    await expect(actions(page, 'Zebra Hardware'), 'not drawn').toHaveCount(0);
+    await expect(page.getByRole('grid', { name: 'Payees' })).toBeFocused();
+  });
+
   test('a renamed payee keeps its transactions', async ({ page, freshApp }) => {
     const id = await idOf(page, freshApp.url, 'payees', cafe);
     const before = transactionsWith(freshApp.databasePath, { payeeIds: [id] });

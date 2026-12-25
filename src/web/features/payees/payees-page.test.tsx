@@ -61,6 +61,24 @@ it('draws only the rows in view of thousands', async () => {
   expect(names()).toEqual(['Shop 4999']);
 });
 
+it('keeps the focus in the list when a new name sorts the row out of sight', async () => {
+  let rows = Array.from({ length: 5000 }, (_, index) => payee(100 + index, `Shop ${index}`));
+  openPage('/settings/payees', ({ method, body }) => {
+    if (method === 'GET') return rows;
+    rows = rows.map((row) => (row.name === 'Shop 0' ? { ...row, ...(body as object) } : row));
+    return null;
+  });
+  await act('Shop 0', 'Edit…');
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), {
+    target: { value: 'Zebra' },
+  });
+  press('Save');
+  await waitFor(() => expect(names()[0]).toBe('Shop 1'));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(names()).not.toContain('Zebra');
+  expect(document.activeElement).toBe(screen.getByRole('grid', { name: 'Payees' }));
+});
+
 it('renames a payee and gives it a default category', async () => {
   const changes = open();
   await act('Northside Fuel', 'Edit…');

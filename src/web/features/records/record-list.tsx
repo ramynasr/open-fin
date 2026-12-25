@@ -96,8 +96,11 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
     [columns],
   );
 
-  /** These rows are about to go, and the one that had the focus would take it along. */
-  function handleGone(...ids: string[]) {
+  /**
+   * After a change, which can take the row that had the focus out of sight, and the focus with it.
+   * `ids` are those the list will not have any more.
+   */
+  function takeFocus(...ids: string[]) {
     // Without rows there is no grid either.
     const isLeft = rows.some(({ id }) => !ids.includes(id));
     const next = isLeft ? '[role=grid]' : 'input[type=search]';
@@ -106,7 +109,7 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
 
   function handleMerged(ids: string[]) {
     setSelection(noRows);
-    handleGone(...ids);
+    takeFocus(...ids);
   }
 
   // Of the rows in sight: a new name can take one out of what the search finds.
@@ -198,9 +201,10 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
         <Fragment key={key}>
           {props.form(shown.record, {
             ...dialogProps,
-            onSaved: (name) => {
-              if (!foldText(name).includes(wanted)) handleGone(shown.record.id);
-            },
+            // Any new name can take the row out of sight: out of the search, or to a place in the
+            // list that is not drawn.
+            onSaved: (name) =>
+              takeFocus(...(foldText(name).includes(wanted) ? [] : [shown.record.id])),
             onMerged: () => handleMerged([shown.record.id]),
           })}
         </Fragment>
@@ -231,7 +235,7 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
           usage={() => props.usage(shown.record.id)}
           consequence={props.consequence}
           remove={() => props.remove(shown.record.id)}
-          onDeleted={() => handleGone(shown.record.id)}
+          onDeleted={() => takeFocus(shown.record.id)}
         />
       )}
     </div>
