@@ -660,7 +660,8 @@ that took its money from there stays, without a usual account. An entry may poin
 remember it by: a change to the transaction never changes the entry, and a deleted transaction is not shown
 until it is restored.
 
-`GoalsCard` in `src/web/features/goals/goals-card.tsx` shows the active goals on their own, for the overview.
+`GoalsCard` in `src/web/features/goals/goals-card.tsx` is the content of a card with the active goals, for the overview. It
+takes no props and loads its own data with one query; the frame, title and link are the overview's.
 
 ## Testing and gates
 
