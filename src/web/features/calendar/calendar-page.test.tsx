@@ -157,6 +157,14 @@ it('opens a day from the chart, with each of its events', async () => {
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
+it('has what is overdue among the events of today', async () => {
+  serve(`/calendar?day=${on}&currency=CAD`);
+  const panel = await screen.findByRole('dialog', { name: 'May 17, 2026' });
+  expect(within(panel).getByRole('listitem').textContent).toMatch(
+    /^Phone.*Overdue since May 10, 2026$/,
+  );
+});
+
 it('leads from an entered transaction to it, and to exactly those of its day', async () => {
   serve(`/calendar?day=2026-06-05&currency=CAD`);
   const panel = await screen.findByRole('dialog', { name: 'Jun 5, 2026' });
@@ -181,12 +189,19 @@ it('says from which day on repeating items are missing', async () => {
 });
 
 it('shows an account as missing once it is gone, even when it was shown before', async () => {
-  const { state } = serve(`/calendar?account=${testId(1)}`);
+  const { asked, state } = serve(`/calendar?account=${testId(1)}`);
   await region();
   state.refusal = refusal(404, 'not_found', 'No such account');
   await lookAhead('Next 3 months');
   expect(await screen.findByText('No such account')).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Canadian dollars' })).toBeNull();
+  // The answer for a month is still at hand from before.
+  await lookAhead('Next month');
+  await waitFor(() => expect(asked).toHaveLength(3));
+  await waitFor(() =>
+    expect(screen.queryByRole('region', { name: 'Canadian dollars' })).toBeNull(),
+  );
+  expect(screen.getByText('No such account')).toBeTruthy();
   state.refusal = null;
   press('Look at the others');
   await region();

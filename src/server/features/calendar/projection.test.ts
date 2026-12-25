@@ -72,6 +72,7 @@ describe('what counts', () => {
       [inDays(1), -30, 98_770],
       [inDays(13), 4, 98_774],
     ]);
+    expect(events.map(({ source }) => source)).toEqual(['transaction', 'transaction']);
   });
 
   it('counts a bill until it is paid, and then the payment', async () => {
