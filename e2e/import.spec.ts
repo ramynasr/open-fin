@@ -1,0 +1,301 @@
+import type { Locator, Page } from '@playwright/test';
+import { expect, test } from './test';
+
+const overflowOf = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+const total = (page: Page, label: string) =>
+  page.locator('dl > div').filter({ hasText: label }).locator('dd > span').first();
+
+/** An empty account, so that nothing the other tests do can match what is imported. */
+async function addAccount(page: Page, url: string, name: string) {
+  const response = await page.request.post(`${url}/api/accounts`, {
+    data: { name, type: 'chequing' },
+  });
+  expect(response.ok()).toBe(true);
+}
+
+/** Chooses a fixture for the account that is open on the import page. */
+async function choose(page: Page, file: string) {
+  await page.getByLabel('Statement file').setInputFiles(`fixtures/imports/${file}`);
+  await expect(page.getByRole('heading', { name: file, level: 1 })).toBeVisible();
+}
+
+/** Chooses from a menu, and waits until it is gone: it would be in the way of the next one. */
+async function pick(page: Page, menu: Locator, option: string) {
+  await menu.click();
+  await page.getByRole('option', { name: option }).click();
+  await expect(page.getByRole('option')).toHaveCount(0);
+}
+
+async function openAccount(page: Page, name: string) {
+  await page.getByRole('link', { name, exact: true }).click();
+  // The page before it has a link to the import too.
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
+}
+
+/** Opens the import from the account's page, as an owner would. */
+async function importInto(page: Page, url: string, name: string, file: string) {
+  await page.goto(`${url}/accounts`);
+  await openAccount(page, name);
+  await page.getByRole('link', { name: 'Import' }).last().click();
+  await expect(page.getByRole('combobox', { name: 'Account' })).toContainText(name);
+  await choose(page, file);
+}
+
+async function balanceIs(page: Page, url: string, name: string, balance: string) {
+  await page.goto(`${url}/accounts`);
+  const row = page
+    .locator('[data-row]')
+    .filter({ has: page.getByRole('link', { name, exact: true }) });
+  await expect(row).toContainText(balance);
+}
+
+test('a CSV is mapped, flags the two rows that are already here, and can be undone', async ({
+  page,
+  freshApp: { url },
+}) => {
+  const name = 'Otter Chequing';
+  await addAccount(page, url, name);
+  await importInto(page, url, name, 'signed.csv');
+
+  await page.getByRole('button', { name: 'Change this' }).click();
+  await expect(page.getByText('2150.00 · -84.17 · -4.75')).toBeVisible();
+  // The rows follow the mapping: without its column the payee is gone, and back with it.
+  const payees = page.getByRole('combobox', { name: 'What Description holds' });
+  await payees.click();
+  await page.getByRole('option', { name: 'Not used' }).click();
+  await expect(page.getByText('Lantern Books, Upstairs')).toHaveCount(0);
+  await payees.click();
+  await page.getByRole('option', { name: 'Payee' }).click();
+  await expect(page.getByText('Lantern Books, Upstairs')).toBeVisible();
+  await expect(page.getByText('$4,300.00 in, $221.27 out')).toBeVisible();
+  expect(await overflowOf(page)).toBe(0);
+
+  await page.getByRole('checkbox', { name: 'Give this way to read a file a name' }).click();
+  await page.getByRole('textbox', { name: 'Name' }).fill('Otter download');
+  await page.getByRole('button', { name: 'Import 7 transactions' }).click();
+  await expect(page.getByText('7 added.')).toBeVisible();
+  await balanceIs(page, url, name, '$5,078.73');
+
+  await importInto(page, url, name, 'signed-later.csv');
+  await expect(page.getByText('Read with “Otter download”')).toContainText('for Otter Chequing.');
+  await expect(total(page, 'Added')).toHaveText('3');
+  await expect(total(page, 'Left out')).toHaveText('2');
+  await page.getByRole('radio', { name: 'Already here 2' }).click();
+  await expect(page.getByText('Copper Kite Cinema')).toHaveCount(0);
+  await expect(page.getByText('Mossy Pine Hydro').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Import 3 transactions' }).click();
+  await expect(page.getByText('3 added, 2 already here.')).toBeVisible();
+  await balanceIs(page, url, name, '$4,985.93');
+
+  await page.goto(`${url}/settings/import`);
+  await page.getByRole('button', { name: 'Undo signed-later.csv' }).click();
+  const question = page.getByRole('alertdialog', { name: 'Undo signed-later.csv?' });
+  await expect(question).toContainText(
+    '3 transactions will be removed. 1 balance from the file will be removed.',
+  );
+  await question.getByRole('button', { name: 'Undo import' }).click();
+  await expect(question).toHaveCount(0);
+  await expect(page.getByText('Undone', { exact: true })).toBeVisible();
+  await balanceIs(page, url, name, '$5,078.73');
+});
+
+test('an OFX file imported twice adds nothing the second time', async ({
+  page,
+  freshApp: { url },
+}) => {
+  const name = 'Heron Chequing';
+  await addAccount(page, url, name);
+  await importInto(page, url, name, 'bank-sgml.ofx');
+  await page.getByRole('button', { name: 'Import 4 transactions' }).click();
+  await expect(page.getByText('4 added.')).toBeVisible();
+  await balanceIs(page, url, name, '$2,840.50');
+
+  await importInto(page, url, name, 'bank-sgml.ofx');
+  await expect(page.getByText('You imported this same file on')).toBeVisible();
+  await expect(total(page, 'Added')).toHaveText('0');
+  await expect(total(page, 'Left out')).toHaveText('4');
+  await page.getByRole('button', { name: 'Finish without changes' }).click();
+  await expect(page.getByText('4 already here.')).toBeVisible();
+  await balanceIs(page, url, name, '$2,840.50');
+});
+
+test('what a file does not say is asked, and nothing is saved before', async ({
+  page,
+  freshApp: { url },
+}) => {
+  const name = 'Wren Chequing at the branch behind the old mill';
+  await addAccount(page, url, name);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${url}/settings/import`);
+  const lines = ['When,What,How much,Kind', '03/04/2026,LANTERN BOOKS,12.50,Achat'];
+  lines.push('05/04/2026,MACAREUX PAY,900.00,Virement', '06/04/2026,GRANITE GYM,45.00,Achat');
+  await page.getByLabel('Statement file').setInputFiles({
+    ...{ name: 'plain.csv', mimeType: 'text/csv', buffer: Buffer.from(lines.join('\n')) },
+  });
+  const open = page.getByRole('list', { name: 'Still open' });
+  await expect(open).toContainText('Choose an account');
+  await open.getByRole('button', { name: 'Choose an account' }).click();
+  await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeFocused();
+  await page.getByRole('combobox', { name: 'Account for This file' }).click();
+  await page.getByRole('option', { name }).click();
+
+  const card = (text: string) => page.getByRole('region', { name: text });
+  const days = card('These dates can be read in more than one way');
+  await expect(days).toContainText('Apr 3, 2026Lantern Books');
+  await days.getByRole('button', { name: 'This is right' }).click();
+  await expect(days).toHaveCount(0);
+  const ways = card('Nothing in this file proves which way the money went');
+  await expect(ways).toContainText('Apr 3, 2026Lantern Books$12.50 came in');
+  await expect(page.getByRole('button', { name: /^Import 3/ })).toBeDisabled();
+
+  // The word says which way, so the owner makes that column count.
+  await page.getByRole('button', { name: 'Change this' }).click();
+  await pick(page, page.getByRole('combobox', { name: 'What Kind holds' }), 'In or out');
+  const words = card('Which way did the money go in rows with these words?');
+  await pick(page, words.getByRole('combobox', { name: 'What Achat means' }), 'Money out');
+  await pick(page, words.getByRole('combobox', { name: 'What Virement means' }), 'Money in');
+  await expect(words).toHaveCount(0);
+  await expect(ways).toContainText('Lantern Books$12.50 went out');
+  await expect(ways).toContainText('Macareux Pay$900.00 came in');
+  expect(await overflowOf(page)).toBe(0);
+  await ways.getByRole('button', { name: 'This is right' }).click();
+  await expect(open).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'How the file is read' })).toBeFocused();
+
+  await page.getByRole('button', { name: 'Import 3 transactions' }).click();
+  await expect(page.getByText('3 added.')).toBeVisible();
+  expect(await overflowOf(page)).toBe(0);
+  await page.getByRole('link', { name: 'See them in' }).click();
+  await expect(page).toHaveURL(/transactions\?account=[\w-]+&date=2026-04-03\.\.2026-04-06/);
+  await expect(page.getByText('Granite Gym')).toBeVisible();
+  await expect(page.getByText('3 transactions')).toBeVisible();
+});
+
+test('the rows of a long file come as they are scrolled to, and follow a change', async ({
+  page,
+  freshApp: { url },
+}) => {
+  const name = 'Curlew Chequing';
+  await addAccount(page, url, name);
+  const day = (index: number) => new Date(Date.UTC(2025, 0, 1 + index)).toISOString().slice(0, 10);
+  // Letters, because numbers are left out of a payee.
+  const shop = (index: number) =>
+    `Kiosk ${[...String(index)].map((digit) => 'abcdefghij'[Number(digit)]).join('')}`;
+  const lines = Array.from({ length: 450 }, (_, i) => `${day(i)},${shop(i)},-1.00`);
+  await page.goto(`${url}/settings/import`);
+  await page.getByLabel('Statement file').setInputFiles({
+    ...{ name: 'long.csv', mimeType: 'text/csv' },
+    buffer: Buffer.from(['Date,Description,Amount', ...lines].join('\n')),
+  });
+  await page.getByRole('combobox', { name: 'Account for This file' }).click();
+  await page.getByRole('option', { name }).click();
+  const table = page.getByRole('grid', { name: 'Rows of the file' });
+  await expect(table.getByText('Kiosk a', { exact: true })).toBeVisible();
+  const bottom = () =>
+    table.evaluate((grid) => {
+      let box: Element | null = grid;
+      while (box && box.scrollHeight <= box.clientHeight) box = box.parentElement;
+      if (box) box.scrollTop = box.scrollHeight;
+    });
+  await expect(async () => {
+    await bottom();
+    await expect(table.getByText('Kiosk eej', { exact: true })).toBeVisible({ timeout: 200 });
+  }).toPass();
+  await table.getByRole('combobox', { name: 'What to do with Kiosk eej' }).click();
+  await page.getByRole('option', { name: 'Leave out' }).click();
+  await expect(total(page, 'Left out')).toHaveText('1');
+  await expect(table.getByRole('combobox', { name: 'What to do with Kiosk eej' })).toContainText(
+    'Leave out',
+  );
+});
+
+test('an import can be made and undone with the keyboard alone', async ({
+  page,
+  freshApp: { url },
+}) => {
+  const name = 'Plover Chequing';
+  await addAccount(page, url, name);
+  await page.goto(`${url}/accounts`);
+  await openAccount(page, name);
+  await page.getByRole('link', { name: 'Import' }).last().click();
+  await expect(page.getByRole('combobox', { name: 'Account' })).toContainText(name);
+
+  const press = async (role: 'button' | 'combobox', label: string, key = 'Enter') => {
+    const target = page.getByRole(role, { name: label });
+    for (let tabs = 0; tabs < 80; tabs++) {
+      if (await target.evaluate((element) => element === document.activeElement)) break;
+      await page.keyboard.press('Tab');
+    }
+    await expect(target).toBeFocused();
+    await page.keyboard.press(key);
+  };
+  const chooser = page.waitForEvent('filechooser');
+  await press('button', 'Choose a file');
+  await (await chooser).setFiles('fixtures/imports/decimal-comma.csv');
+  await expect(page.getByRole('heading', { name: 'decimal-comma.csv', level: 1 })).toBeVisible();
+  await expect(page.getByRole('main').last()).toBeFocused();
+
+  await press('button', 'Add Sorties > Cafés as a new category');
+  await expect(page.getByRole('button', { name: 'Do not add Sorties > Cafés' })).toBeFocused();
+  await press('combobox', 'What to do with Dépôt Paie Macareux');
+  await expect(page.getByRole('option', { name: 'Add' })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('option', { name: 'Leave out' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(total(page, 'Left out')).toHaveText('1');
+  await press('button', 'Import 2 transactions');
+  await expect(page.getByText('2 added, 1 left out.')).toBeVisible();
+  await expect(page.getByRole('main').last()).toBeFocused();
+  await press('button', 'Undo…');
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await press('button', 'Undo import');
+  await expect(page.getByText('What it added is gone')).toBeVisible();
+  await expect(page.getByRole('main').last()).toBeFocused();
+});
+
+test('an earlier import leads to the later one that has to be undone first', async ({
+  page,
+  freshApp: { url },
+}) => {
+  const name = 'Teal Chequing';
+  await addAccount(page, url, name);
+  await importInto(page, url, name, 'pending.csv');
+  const agree = page.getByRole('button', { name: 'This is right' });
+  while ((await agree.count()) > 0) {
+    await expect(agree.first()).toBeEnabled();
+    const before = await agree.count();
+    await agree.first().click();
+    await expect(agree).toHaveCount(before - 1);
+  }
+  await page.getByRole('button', { name: /^Import 3/ }).click();
+  await expect(page.getByText('3 added.')).toBeVisible();
+  await importInto(page, url, name, 'pending-posted.csv');
+  await page.getByRole('button', { name: /^Import \d/ }).click();
+  await expect(page.getByText(/matched/)).toBeVisible();
+
+  await page.goto(`${url}/settings/import`);
+  await page.getByRole('link', { name: 'pending.csv' }).click();
+  await page.getByRole('button', { name: 'Undo…' }).click();
+  await page.getByRole('button', { name: 'Open that import' }).click();
+  await expect(page.getByRole('heading', { name: 'pending-posted.csv', level: 1 })).toBeVisible();
+  await expect(page.getByRole('main').last()).toBeFocused();
+});
+
+test('a file that cannot be read says so and leaves nothing behind', async ({
+  page,
+  freshApp: { url },
+  consoleErrors,
+}) => {
+  await page.goto(`${url}/settings/import`);
+  await page.getByLabel('Statement file').setInputFiles({
+    name: 'broken.ofx',
+    mimeType: 'application/x-ofx',
+    buffer: Buffer.from([0, 1, 2, 3, 255, 0, 7]),
+  });
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByText('Nothing imported yet')).toBeVisible();
+  // The browser itself logs the refused request.
+  expect(consoleErrors.splice(0)).toHaveLength(1);
+});
