@@ -248,6 +248,8 @@ it('adds a tracker for two categories with a target', async () => {
   fireEvent.blur(field('Monthly target'));
   submit();
   expect(await screen.findByText('A target is more than zero')).toBeTruthy();
+  // Only one press counts in one moment, and nobody is this quick.
+  await new Promise((resolve) => setTimeout(resolve, 10));
   fill('Monthly target', '200');
   fireEvent.blur(field('Monthly target'));
   submit();

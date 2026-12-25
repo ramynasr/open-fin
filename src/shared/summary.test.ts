@@ -275,6 +275,15 @@ describe('the currencies', () => {
     expect(order([...found, spent('2026-03-04', 9, ['food'])])).toEqual(['CAD', 'USD']);
   });
 
+  it('begin with the default currency of the owner, compared or not', () => {
+    const found = [...lines, spent('2026-04-03', 77, ['trips'], usd)];
+    for (const since of ['2020-01-01', '2026-04-01']) {
+      const own = { ...records, defaultCurrency: 'USD' as const };
+      const summary = buildSummary(found, { period: '2026-04' }, own, { on: '2026-05-17', since });
+      expect(summary.currencies.map(({ currency }) => currency)).toEqual(['USD', 'CAD']);
+    }
+  });
+
   it('are kept apart', () => {
     const summary = build([...lines, spent('2026-04-03', 77, ['trips'], usd)]);
     const [first, second] = summary.currencies;

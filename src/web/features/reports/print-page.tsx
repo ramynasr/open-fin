@@ -14,7 +14,7 @@ import {
 } from '@/shared/report-table';
 import type { CurrencyReport, Report, ReportGroup } from '@/shared/reports';
 import type { ReportView } from '@/shared/saved-reports';
-import { Money } from '@/web/components/money';
+import { Money, useAmountsHidden } from '@/web/components/money';
 import { ErrorState, LoadingState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { describeRange, formatDate } from '@/web/lib/date-text';
@@ -40,6 +40,7 @@ import { useOpenReport } from './saved-actions';
 
 /** A report as one sheet for paper or a PDF: light, whole, and without anything to press. */
 export function PrintPage() {
+  const isHidden = useAmountsHidden();
   const search = useSearch({ from: '/reports/print' });
   const { config, filter, view, chart, compare, saved: settings } = readSearch(search);
   const { saved } = useOpenReport(search.saved);
@@ -73,7 +74,7 @@ export function PrintPage() {
               {report.data && <>: {datesOf(report.data)}</>}
             </p>
             <p className="text-muted-foreground">
-              {`${describeFilter(filter, reference.data)}. Printed ${formatDate(today())}.`}
+              {`${describeFilter(filter, reference.data, isHidden)}. Printed ${formatDate(today())}.`}
             </p>
           </header>
           {report.data ? (

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import { Calendar } from './ui/calendar';
+import { Calendar, WeekStartProvider } from './ui/calendar';
 
 afterEach(cleanup);
 
@@ -22,4 +22,18 @@ it('moves the focus between days with the arrow keys, also into the next month',
   }
   expect(focused()).toMatch(/March 1/);
   expect(screen.getByRole('grid', { name: 'March 2026' })).toBeTruthy();
+});
+
+it('begins the week on the day that was chosen', () => {
+  const firstDay = () =>
+    screen.getAllByRole('columnheader', { hidden: true })[0]?.getAttribute('aria-label');
+  render(<Calendar />);
+  expect(firstDay()).toBe('Sunday');
+  cleanup();
+  render(
+    <WeekStartProvider value="monday">
+      <Calendar />
+    </WeekStartProvider>,
+  );
+  expect(firstDay()).toBe('Monday');
 });

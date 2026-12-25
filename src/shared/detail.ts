@@ -217,8 +217,10 @@ export function buildDetail(
       },
     ];
   });
-  const order = leadingFirst((currency) =>
-    sections.some(({ currency: other, total }) => other === currency && total.amount !== 0),
+  const order = leadingFirst(
+    (currency) =>
+      sections.some(({ currency: other, total }) => other === currency && total.amount !== 0),
+    records.defaultCurrency,
   );
   return {
     ...{ key, config, insideBy, range, months, bars, span, since },

@@ -1,4 +1,5 @@
 import type { AccountRef } from '@/shared/reference';
+import { useDefaultCurrency } from '@/web/lib/preferences';
 import { useReference } from '@/web/lib/reference';
 import { chosenIn, OptionPicker, type PickerProps } from './option-picker';
 
@@ -21,6 +22,7 @@ export function AccountPicker({
   ...props
 }: AccountPickerProps) {
   const reference = useReference();
+  const usualCurrency = useDefaultCurrency();
   const chosen = chosenIn(props);
   const options = (reference.data?.accounts ?? [])
     .filter(
@@ -32,7 +34,7 @@ export function AccountPicker({
       value: id,
       label: name,
       group: kindLabels[kind],
-      detail: [currency !== 'CAD' && currency, closed ? 'Closed' : hidden && 'Hidden']
+      detail: [currency !== usualCurrency && currency, closed ? 'Closed' : hidden && 'Hidden']
         .filter(Boolean)
         .join(' · '),
     }));
