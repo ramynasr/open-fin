@@ -5,12 +5,16 @@ import type { PayeeRef } from '@/shared/reference';
 import { Input } from '@/web/components/ui/input';
 import { useReference } from '@/web/lib/reference';
 import {
+  chosenIn,
   type Option,
   OptionPicker,
   OptionPopup,
   OptionRow,
   type PickerProps,
 } from './option-picker';
+
+/** There can be thousands of payees, and nobody reads through them. */
+const shownAtOnce = 50;
 
 const toOption = ({ id, name, usageCount }: PayeeRef): Option => ({
   value: id,
@@ -36,7 +40,7 @@ export function PayeeInput({ value, onChange, ...props }: PayeeInputProps) {
       items={payees.map(toOption)}
       itemToStringValue={({ label }) => label}
       filter={({ label }, query) => foldText(label).includes(foldText(query.trim()))}
-      limit={50}
+      limit={shownAtOnce}
       value={value}
       onValueChange={(name, { reason }) => {
         // Escape would empty the field, also when it was pressed to close the form around it.
@@ -52,14 +56,17 @@ export function PayeeInput({ value, onChange, ...props }: PayeeInputProps) {
   );
 }
 
+type PayeePickerProps = PickerProps & {
+  /** Leaves out the payees it is false for, unless they are chosen already. */
+  offers?: (payee: PayeeRef) => boolean;
+};
+
 /** Known payees only, for example to filter by them. */
-export function PayeePicker(props: PickerProps) {
+export function PayeePicker({ offers = () => true, ...props }: PayeePickerProps) {
   const reference = useReference();
-  return (
-    <OptionPicker
-      {...props}
-      options={(reference.data?.payees ?? []).map(toOption)}
-      source={reference}
-    />
-  );
+  const chosen = chosenIn(props);
+  const options = (reference.data?.payees ?? [])
+    .filter((payee) => chosen.includes(payee.id) || offers(payee))
+    .map(toOption);
+  return <OptionPicker {...props} options={options} source={reference} limit={shownAtOnce} />;
 }

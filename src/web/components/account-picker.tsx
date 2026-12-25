@@ -8,15 +8,26 @@ const kindLabels: Record<AccountRef['kind'], string> = {
   loan: 'Loans',
 };
 
+type AccountPickerProps = PickerProps & {
+  includeHidden?: boolean;
+  /** Leaves out the accounts it is false for, unless they are chosen already. */
+  offers?: (account: AccountRef) => boolean;
+};
+
 /** Accounts by kind. Closed and hidden ones are left out, unless they are chosen already. */
 export function AccountPicker({
   includeHidden = false,
+  offers = () => true,
   ...props
-}: PickerProps & { includeHidden?: boolean }) {
+}: AccountPickerProps) {
   const reference = useReference();
   const chosen = chosenIn(props);
   const options = (reference.data?.accounts ?? [])
-    .filter(({ id, closed, hidden }) => includeHidden || !(closed || hidden) || chosen.includes(id))
+    .filter(
+      (account) =>
+        chosen.includes(account.id) ||
+        ((includeHidden || !(account.closed || account.hidden)) && offers(account)),
+    )
     .map(({ id, name, kind, currency, closed, hidden }) => ({
       value: id,
       label: name,

@@ -9,7 +9,7 @@ import { Held, renderWithReference, testId, testReference, typeInto } from '@/we
 import { AccountPicker } from './account-picker';
 import { CategoryPicker } from './category-picker';
 import { PayeeInput, PayeePicker } from './payee-input';
-import { TagPicker } from './tag-picker';
+import { SingleTagPicker, TagPicker } from './tag-picker';
 
 afterEach(() => {
   cleanup();
@@ -57,6 +57,30 @@ describe('AccountPicker', () => {
       <AccountPicker label="Accounts" multiple includeHidden value={value} onChange={change} />
     ));
     expect(options()).toHaveLength(3);
+  });
+
+  it('leaves out what a page does not offer, except what is chosen', async () => {
+    await open<string[]>([testId(1)], (value, change) => (
+      <AccountPicker
+        label="Accounts"
+        multiple
+        offers={({ kind }) => kind !== 'cash'}
+        value={value}
+        onChange={change}
+      />
+    ));
+    expect(options()).toEqual(['Everyday', 'Travel cardUSD']);
+    cleanup();
+    await open<string | null>(null, (value, change) => (
+      <AccountPicker
+        label="Account"
+        offers={({ kind }) => kind !== 'credit'}
+        value={value}
+        onChange={change}
+      />
+    ));
+    // Closed accounts stay out, whatever the page says.
+    expect(options()).toEqual(['Everyday']);
   });
 
   it('stays open while several are chosen', async () => {
@@ -135,6 +159,20 @@ describe('CategoryPicker', () => {
     expect(option('Groceries').textContent).toBe('Groceries');
     expect(option('Fuel').getAttribute('aria-disabled')).not.toBe('true');
   });
+
+  it('can go from a category to one under it where only one is chosen', async () => {
+    const onChange = await open<string | null>(testId(10), (value, change) => (
+      <CategoryPicker label="Category" withDescendants value={value} onChange={change} />
+    ));
+    fireEvent.click(option('Groceries'));
+    expect(onChange).toHaveBeenCalledWith(testId(11));
+  });
+
+  it('leaves out what a page does not offer', async () => {
+    await single({ offers: ({ id }) => id !== testId(11) });
+    expect(options()).not.toContain('Groceries');
+    expect(options()).toContain('Crêperies');
+  });
 });
 
 describe('TagPicker', () => {
@@ -159,6 +197,60 @@ describe('TagPicker', () => {
     expect(onCreate).toHaveBeenCalledWith('Lake');
     await waitFor(() => expect(onChange).toHaveBeenCalledWith([testId(30), testId(39)]));
     expect(onChange).toHaveBeenCalledOnce();
+  });
+
+  it('tells a new name from one that differs by its accents', async () => {
+    await open<string[]>([], (value, change) => (
+      <TagPicker label="Tags" value={value} onChange={change} onCreate={async () => null} />
+    ));
+    search('Côttage');
+    expect(options()).toEqual(['Cottage', 'Create “Côttage”']);
+    search('COTTAGE');
+    expect(options()).toEqual(['Cottage']);
+  });
+
+  it('keeps every tag when several are created at once, and none that failed', async () => {
+    const created = new Map<string, (id: string | null) => void>();
+    const onCreate = (name: string) =>
+      new Promise<string | null>((resolve) => created.set(name, resolve));
+    const onChange = await open<string[]>([testId(30)], (value, change) => (
+      <TagPicker label="Tags" value={value} onChange={change} onCreate={onCreate} />
+    ));
+    for (const name of ['Aaa', 'Bbb', 'Ccc']) {
+      search(name);
+      fireEvent.click(option(`Create “${name}”`));
+    }
+    await act(async () => {
+      created.get('Aaa')?.(testId(37));
+      created.get('Ccc')?.(null);
+      created.get('Bbb')?.(testId(38));
+    });
+    expect(onChange).toHaveBeenLastCalledWith([testId(30), testId(37), testId(38)]);
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('cannot be changed at all while it is disabled', () => {
+    renderWithReference(
+      <TagPicker label="Tags" disabled value={[testId(30)]} onChange={() => {}} />,
+    );
+    expect(screen.getByRole<HTMLFieldSetElement>('group', { name: 'Tags' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Remove Cottage' })).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('combobox').disabled).toBe(true);
+  });
+
+  it('can be a single tag, for example the one to merge others into', async () => {
+    const onChange = await open<string | null>(null, (value, change) => (
+      <SingleTagPicker
+        label="Merge into"
+        offers={({ id }) => id !== testId(30)}
+        value={value}
+        onChange={change}
+      />
+    ));
+    expect(options()).toEqual(['Work']);
+    fireEvent.click(option('Work'));
+    expect(onChange).toHaveBeenCalledWith(testId(31));
+    expect(screen.getByRole('combobox', { name: 'Merge into: Work', hidden: true })).toBeTruthy();
   });
 
   it('offers “Untagged” only where it is asked for', async () => {
@@ -206,6 +298,47 @@ describe('payees', () => {
     ));
     fireEvent.click(option(/Northside Fuel/));
     expect(onChange).toHaveBeenCalledWith([testId(41)]);
+  });
+
+  it('shows the first of thousands, those that are chosen before the others', async () => {
+    const payees = Array.from({ length: 1200 }, (_, index) => ({
+      id: testId(1000 + index),
+      name: `Shop ${index}`,
+      usageCount: 5,
+      defaultCategoryId: null,
+    }));
+    const client = new QueryClient();
+    renderWithReference(
+      <Held initial={[testId(1900)]} onChange={() => {}}>
+        {(value, change) => (
+          <PayeePicker
+            label="Payees"
+            multiple
+            offers={({ name }) => name !== 'Shop 0'}
+            value={value}
+            onChange={change}
+          />
+        )}
+      </Held>,
+      client,
+    );
+    act(() => client.setQueryData(referenceQueryOptions.queryKey, { ...testReference, payees }));
+    fireEvent.click(screen.getByRole('combobox'));
+    await screen.findByRole('listbox');
+    expect(options()).toHaveLength(50);
+    expect(options().slice(0, 2)).toEqual(['Shop 9005 times', 'Shop 15 times']);
+    const note = () => screen.queryByText(/^The first 50/)?.textContent;
+    expect(note()).toBe('The first 50 of 1,199. Search to find others.');
+
+    // A row does not move away when it is chosen.
+    fireEvent.click(option(/^Shop 3\b/));
+    expect(options()[3]).toBe('Shop 35 times');
+    search('shop 11');
+    expect(options()).toHaveLength(50);
+    expect(note()).toBe('The first 50 of 120. Search to find others.');
+    search('shop 1199');
+    expect(options()).toEqual(['Shop 11995 times']);
+    expect(note()).toBeUndefined();
   });
 });
 
@@ -331,4 +464,22 @@ it('says so when the lists cannot be loaded, and tries again', async () => {
   expect(screen.getByText('Loading…')).toBeTruthy();
   fireEvent.click(await screen.findByRole('button', { name: /could not load/ }));
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+});
+
+it('stays in use when a refresh of the lists fails', async () => {
+  vi.stubGlobal('fetch', async () => new Response('{}', { status: 400 }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  renderWithReference(
+    <>
+      <AccountPicker label="Account" value={testId(1)} onChange={() => {}} />
+      <TagPicker label="Tags" value={[testId(30)]} onChange={() => {}} />
+    </>,
+    client,
+  );
+  await act(() => client.refetchQueries());
+  expect(client.getQueryState(referenceQueryOptions.queryKey)?.status).toBe('error');
+  expect(screen.queryByText(/could not load/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Remove Cottage' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('combobox', { name: 'Account: Everyday' }));
+  expect(await screen.findByRole('option', { name: /Travel card/ })).toBeTruthy();
 });

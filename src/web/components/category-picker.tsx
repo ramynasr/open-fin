@@ -2,6 +2,7 @@ import { none } from '@/shared/filters';
 import type { CategoryRef } from '@/shared/reference';
 import { Badge } from '@/web/components/ui/badge';
 import { categoryIcon } from '@/web/lib/category-icons';
+import { categoriesAbove } from '@/web/lib/category-path';
 import { seriesColor } from '@/web/lib/chart-colors';
 import { kindLabels } from '@/web/lib/kind-labels';
 import { useReference } from '@/web/lib/reference';
@@ -14,8 +15,13 @@ type CategoryPickerProps = PickerProps & {
   includeTransfers?: boolean;
   /** Adds "Uncategorised", whose value is `none`. */
   allowNone?: boolean;
-  /** A category stands for everything under it as well, which then need not be chosen. */
+  /**
+   * With `multiple`: a category stands for everything under it as well, which then need not be
+   * chosen.
+   */
   withDescendants?: boolean;
+  /** Leaves out the categories it is false for, unless they are chosen already. */
+  offers?: (category: CategoryRef) => boolean;
 };
 
 /** The category tree. */
@@ -24,37 +30,34 @@ export function CategoryPicker({
   includeTransfers = false,
   allowNone = false,
   withDescendants = false,
+  offers = () => true,
   ...props
 }: CategoryPickerProps) {
   const reference = useReference();
   const chosen = chosenIn(props);
   const byId = new Map(reference.data?.categories.map((category) => [category.id, category]));
-
-  /** The categories above one, from the root down. */
-  function above({ parentId }: CategoryRef): CategoryRef[] {
-    const parent = byId.get(parentId ?? '');
-    return parent ? [...above(parent), parent] : [];
-  }
   const isCovered = (id: string, by: string[]) => {
     const category = byId.get(id);
-    return !!category && above(category).some((parent) => by.includes(parent.id));
+    return !!category && categoriesAbove(category, byId).some((parent) => by.includes(parent.id));
   };
 
   const options = [...byId.values()]
     .filter(
-      ({ id, kind, hidden }) =>
-        chosen.includes(id) ||
-        ((includeHidden || !hidden) && (includeTransfers || kind !== 'transfer')),
+      (category) =>
+        chosen.includes(category.id) ||
+        ((includeHidden || !category.hidden) &&
+          (includeTransfers || category.kind !== 'transfer') &&
+          offers(category)),
     )
     .map((category): Option => {
       const { id, name, kind, hidden } = category;
-      const path = above(category).map((parent) => parent.name);
+      const path = categoriesAbove(category, byId).map((parent) => parent.name);
       return {
         value: id,
         label: name,
         icon: <CategoryIcon category={category} />,
         path,
-        isCovered: withDescendants && isCovered(id, chosen),
+        isCovered: props.multiple && withDescendants && isCovered(id, chosen),
         detail: (
           <>
             {hidden && 'Hidden'}

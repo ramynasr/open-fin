@@ -6,12 +6,14 @@ interface ChipRowProps {
   label: string;
   chips: { key: string; label: string; icon?: ReactNode }[];
   onRemove: (key: string) => void;
+  /** Keeps the chips, and turns off every button in the row. */
+  disabled?: boolean;
   /** Controls after the chips. The focus goes there when the last chip is gone. */
   children?: ReactNode;
 }
 
 /** Things that were chosen, each with a button to take it off. */
-export function ChipRow({ label, chips, onRemove, children }: ChipRowProps) {
+export function ChipRow({ label, chips, onRemove, disabled, children }: ChipRowProps) {
   const row = useRef<HTMLFieldSetElement>(null);
 
   function remove(key: string, index: number) {
@@ -22,7 +24,7 @@ export function ChipRow({ label, chips, onRemove, children }: ChipRowProps) {
   }
 
   return (
-    <fieldset ref={row} className="flex min-w-0 flex-wrap items-center gap-1.5">
+    <fieldset ref={row} disabled={disabled} className="flex min-w-0 flex-wrap items-center gap-1.5">
       <legend className="sr-only">{label}</legend>
       {chips.map((chip, index) => (
         <span
@@ -36,7 +38,7 @@ export function ChipRow({ label, chips, onRemove, children }: ChipRowProps) {
           <button
             type="button"
             aria-label={`Remove ${chip.label}`}
-            className="grid size-6 shrink-0 place-content-center rounded-full outline-none hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring"
+            className="grid size-6 shrink-0 place-content-center rounded-full outline-none hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
             onClick={() => remove(chip.key, index)}
           >
             <X aria-hidden className="size-3.5" />

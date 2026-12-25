@@ -2,7 +2,7 @@ import { Combobox } from '@base-ui/react/combobox';
 import { cn } from 'cn';
 import { Check, Search } from 'lucide-react';
 import { type FocusEvent, type ReactNode, type Ref, useState } from 'react';
-import { foldText } from '@/shared/names';
+import { foldText, nameKey } from '@/shared/names';
 import { InputGroupInput } from '@/web/components/ui/input-group';
 import { PickerButton } from './picker-button';
 
@@ -48,11 +48,16 @@ export type PickerProps = ControlProps &
 type OptionPickerProps = PickerProps & {
   options: Option[];
   /** The query the options come from. */
-  source: { isPending: boolean; isError: boolean; refetch: () => unknown };
+  source: { data: unknown; isError: boolean; refetch: () => unknown };
   /** Offers to create what was searched for when no option has that name. */
   onCreate?: (name: string) => void;
   /** Replaces the chosen names on the button, for a picker that shows them elsewhere. */
   buttonText?: string;
+  /**
+   * The most rows to show at once, for a list of thousands. What was chosen when the list opened
+   * comes first, and the list says that there is more. Not for use with `onCreate`.
+   */
+  limit?: number;
 };
 
 export const chosenIn = ({ value }: Pick<Selection, 'value'>): string[] =>
@@ -71,15 +76,33 @@ function matches({ label, path = [], value }: Option, query: string): boolean {
 
 /** A button that opens a searchable list. The base for the pickers of accounts, categories, … */
 export function OptionPicker(props: OptionPickerProps) {
-  const { label, placeholder = 'Choose', disabled, options, source, onCreate, buttonText } = props;
+  const {
+    label,
+    placeholder = 'Choose',
+    disabled,
+    options,
+    source,
+    onCreate,
+    buttonText,
+    limit,
+  } = props;
   const [query, setQuery] = useState('');
+  const [chosenBefore, setChosenBefore] = useState<string[]>([]);
   const chosen = chosenIn(props).map(
     (value) => options.find((option) => option.value === value) ?? { value, label: 'Unknown' },
   );
   const name = query.trim();
-  const isNew = name && !options.some((option) => foldText(option.label) === foldText(name));
-  const offered =
-    onCreate && isNew ? [...options, { value: createValue, label: `Create “${name}”` }] : options;
+  // The server tells names apart by their accents, although a search does not.
+  const isNew = name && !options.some((option) => nameKey(option.label) === nameKey(name));
+  let offered = options;
+  if (onCreate && isNew) {
+    offered = [...options, { value: createValue, label: `Create “${name}”` }];
+  } else if (limit !== undefined && chosenBefore.length > 0) {
+    const isFirst = ({ value }: Option) => Number(chosenBefore.includes(value));
+    offered = options.toSorted((a, b) => isFirst(b) - isFirst(a));
+  }
+  const found =
+    limit !== undefined && name ? options.filter((option) => matches(option, name)) : options;
   const groups = [...Map.groupBy(offered, ({ group }) => group)].map(([heading, items]) => ({
     heading,
     items,
@@ -94,10 +117,11 @@ export function OptionPicker(props: OptionPickerProps) {
     },
   };
 
-  if (source.isPending || source.isError) {
+  // Lists that are there stay in use when a later refresh of them fails.
+  if (source.data === undefined) {
     return (
-      <PickerButton {...button} disabled={source.isPending} onClick={() => source.refetch()}>
-        {source.isPending ? 'Loading…' : `${label} could not load. Try again`}
+      <PickerButton {...button} disabled={!source.isError} onClick={() => source.refetch()}>
+        {source.isError ? `${label} could not load. Try again` : 'Loading…'}
       </PickerButton>
     );
   }
@@ -114,8 +138,10 @@ export function OptionPicker(props: OptionPickerProps) {
     items: groups,
     disabled,
     filter: matches,
+    limit,
     onInputValueChange: setQuery,
     onOpenChange(isOpen: boolean, { reason }: { reason: string }) {
+      if (isOpen) setChosenBefore(chosenIn(props));
       // Closed from elsewhere on the page: the focus does not come back to the button.
       if (!isOpen && (reason === 'outside-press' || reason === 'focus-out')) props.onBlur?.();
     },
@@ -136,6 +162,11 @@ export function OptionPicker(props: OptionPickerProps) {
         <OptionPopup
           label={label}
           empty={name ? `Nothing matches “${name}”` : 'Nothing to choose from yet'}
+          note={
+            limit !== undefined &&
+            found.length > limit &&
+            `The first ${limit} of ${found.length.toLocaleString('en-CA')}. Search to find others.`
+          }
           hasSearch
         >
           {(group: (typeof groups)[number]) => (
@@ -166,6 +197,8 @@ export function OptionPicker(props: OptionPickerProps) {
 interface OptionPopupProps {
   label: string;
   empty: ReactNode;
+  /** Said under the list, for example that it is cut short. */
+  note?: ReactNode;
   /** Puts the search field above the list, for a list opened from a button. */
   hasSearch?: boolean;
   // biome-ignore lint/suspicious/noExplicitAny: Base UI does not know the type of the items here
@@ -173,7 +206,7 @@ interface OptionPopupProps {
 }
 
 /** The floating list, also for fields that complete what is typed in them. */
-export function OptionPopup({ label, empty, hasSearch = false, children }: OptionPopupProps) {
+export function OptionPopup({ label, empty, note, hasSearch = false, children }: OptionPopupProps) {
   return (
     <Combobox.Portal>
       <Combobox.Positioner align="start" sideOffset={4} className="isolate z-50">
@@ -201,6 +234,9 @@ export function OptionPopup({ label, empty, hasSearch = false, children }: Optio
           >
             {children}
           </Combobox.List>
+          <Combobox.Status className="border-t px-3 py-2 text-xs text-muted-foreground empty:hidden">
+            {note}
+          </Combobox.Status>
         </Combobox.Popup>
       </Combobox.Positioner>
     </Combobox.Portal>
