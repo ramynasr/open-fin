@@ -1102,7 +1102,12 @@ invented data in all its states.
 - `DatePicker` takes `min` and `max`. A date from before that lies outside them is kept. `MoneyInput` refuses an amount typed in another currency than
   its `currency`.
 - The value of `DateRangePicker` is a rule (`DateRangeSpec`), such as "the last 3 full quarters". Store
-  the rule, and call `resolveRange(rule, today())` each time it is used. `describeRange` names it.
+  the rule, and call `resolveRange(rule, useToday())` each time it is used. `describeRange` names it.
+- **The server decides what day it is.** Every answer of the API has it in the header `Open-Fin-Today`, and
+  `useToday()` from `src/web/lib/today.ts` gives it to a component (`today()` from there to other code). `today()` from
+  `src/shared/dates.ts` is the clock of the machine it runs on: in the web app that is the browser's, which can be
+  in another time zone, so nothing there decides a figure, a period or a link by it. An answer that has a `today` of its
+  own comes first, as its figures are of that day. `browserAhead()` from `src/web/lib/testing.tsx` puts a test on a day the two disagree on.
 - Amounts are hidden under a `PrivacyProvider`, and until the preferences are known. An amount that
   `Money` cannot show, for example in a chart, a label or a field, asks `useAmountsHidden()` and gives
   `hiddenAmount` instead. Files that are downloaded always have the amounts. `e2e/privacy.spec.ts` opens
