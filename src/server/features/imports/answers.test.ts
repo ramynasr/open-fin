@@ -120,6 +120,21 @@ describe('the sign in a file of several accounts', () => {
     expect(signsOf(moved)).toEqual([['B-2', 'unproven', [5]]]);
   });
 
+  it('is asked for each number in the file, also when two go to one account', async () => {
+    const { id } = await upload(rows(1).replaceAll(/,1[35][05].00$/gm, ','), null);
+    const both = routes().map((route) => ({ ...route, accountId }));
+    expect(accountsOf(await setUp(id, { routes: both }))).toEqual(['A-1', 'B-2']);
+    const answered = await setUp(id, { answers: [{ ...sign, account: first }] });
+    expect(accountsOf(answered)).toEqual(['B-2']);
+  });
+
+  it('is asked again when the account has become a card since', async () => {
+    await save(file(1), false);
+    expect((await upload(file(2))).blockers).toEqual([]);
+    db.update(accounts).set({ type: 'credit_card' }).where(eq(accounts.id, accountId)).run();
+    expect(openIn(await upload(file(3)))).toEqual(['sign unproven']);
+  });
+
   it('is known from every import before, not only from the last', async () => {
     const third = addAccount(db, { name: 'Third' }).id;
     const two = (month: number) =>
