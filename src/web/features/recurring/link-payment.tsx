@@ -103,10 +103,10 @@ export function LinkPaymentDialog({
       submitDisabled={transactionId === null}
       pending={link.isSending}
       errors={link.error ? [link.error.message] : []}
-      onSubmit={() =>
-        transactionId &&
-        link.send({ id, transactionId }, { onSuccess: () => dialog.onOpenChange(false) })
-      }
+      onSubmit={() => {
+        if (!transactionId) return;
+        link.send({ id, transactionId }, { onSuccess: () => dialog.onOpenChange(false) });
+      }}
     >
       <FormFields locked={link.isSending}>
         <Field label="Search" hint="Every account in the same currency">
