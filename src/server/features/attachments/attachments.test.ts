@@ -267,6 +267,32 @@ describe('a backup', () => {
     expect(leftovers()).toEqual([]);
   });
 
+  it('has the files it promised, also when the kept records it is from are deleted meanwhile', async () => {
+    const { attach, backup, restore, data, stored } = setup();
+    const empty = await backup();
+    await attach(png('photo'));
+    await restore(empty);
+    const [kept] = (await data('GET', '/replaced')).body;
+    const { body: checked } = await data('POST', `/replaced/${kept.id}/check`);
+    expect(checked).toMatchObject({ files: 1, missingFiles: 0 });
+    expect((await data('DELETE', `/replaced/${kept.id}`)).status).toBe(204);
+    expect((await data('POST', `/restore/${checked.id}`)).status).toBe(204);
+    expect(stored()).toEqual([contentOf(png('photo'))]);
+  });
+
+  it('has a file that was put aside but is needed', async () => {
+    const { path, attach, backup, upload } = setup();
+    await attach(png('photo'));
+    const file = join(`${path}.files`, contentOf(png('photo')));
+    renameSync(file, `${file}.unused`);
+    const to = setup();
+    const checked = await (await to.upload(new Uint8Array(await backup()))).json();
+    expect(checked).toMatchObject({ files: 1, missingFiles: 0 });
+    expect(await (await upload(new Uint8Array(await backup()))).json()).toMatchObject({
+      missingFiles: 0,
+    });
+  });
+
   it('leaves out files that its records do not refer to', async () => {
     const from = setup();
     await from.attach(png('photo'));

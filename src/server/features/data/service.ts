@@ -150,7 +150,9 @@ async function check(
   try {
     const createdAt = await bring(folder, file);
     const found = prepareDatabase(file);
-    const files = countFiles(live.path, file, filesIn(folder));
+    // At once, so that what is found here is still there when the owner agrees to it.
+    gatherFiles(live.path, file, filesIn(folder));
+    const files = countFiles(file, filesIn(folder));
     forgetChecked(live);
     const id = newId();
     waiting.set(live, { id, folder, file });

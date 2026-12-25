@@ -148,33 +148,33 @@ function withLock(db: Db, work: (tx: Db) => void) {
   }
 }
 
-/** Gives the files that a copy of the database refers to a second name in `folder`. */
+/**
+ * Gives the files that a copy of the database refers to a second name in `folder`, so that they stay
+ * for as long as the copy does. Those that came with a backup are there already.
+ */
 export function gatherFiles(databasePath: string, copy: string, folder: string): string[] {
   const contents = [...contentsIn(copy)].sort();
-  if (contents.length > 0) mkdirSync(folder, { mode: 0o700 });
+  if (contents.length > 0) mkdirSync(folder, { recursive: true, mode: 0o700 });
   return contents.filter((content) => {
-    const file = join(filesFolder(databasePath), content);
-    if (!existsSync(file)) return false;
+    const own = join(folder, content);
+    if (existsSync(own)) return true;
+    const kept = join(filesFolder(databasePath), content);
+    const file = [kept, kept + unusedEnding].find((name) => existsSync(name));
+    if (!file) return false;
     try {
-      linkSync(file, join(folder, content));
+      linkSync(file, own);
     } catch {
       // Not every disk can do that.
-      copyFileSync(file, join(folder, content));
+      copyFileSync(file, own);
     }
     return true;
   });
 }
 
-/** How many files the database `copy` refers to, and how many are neither in `folder` nor here. */
-export function countFiles(databasePath: string, copy: string, folder: string) {
+/** How many files the database `copy` refers to, and how many of them are not in `folder`. */
+export function countFiles(copy: string, folder: string) {
   const contents = [...contentsIn(copy)];
-  const places = [folder, filesFolder(databasePath)];
-  const missing = contents.filter((content) =>
-    places.every(
-      (place) =>
-        !existsSync(join(place, content)) && !existsSync(join(place, content + unusedEnding)),
-    ),
-  );
+  const missing = contents.filter((content) => !existsSync(join(folder, content)));
   return { files: contents.length, missingFiles: missing.length };
 }
 
