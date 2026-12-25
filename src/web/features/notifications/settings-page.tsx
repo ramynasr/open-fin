@@ -9,6 +9,7 @@ import { ErrorState, LoadingState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { Switch } from '@/web/components/ui/switch';
 import { useReference } from '@/web/lib/reference';
+import { findPage, useKeptFocus } from '../accounts/use-kept-focus';
 import { useDialogs } from '../records/changes';
 import { KindForm } from './kind-form';
 import { noticeSettingsQuery, useKindUpdate, usePause } from './queries';
@@ -17,6 +18,8 @@ export function NoticeSettingsPage() {
   const { data, isError, refetch } = useQuery(noticeSettingsQuery);
   const { shown, key, open, props } = useDialogs<NoticeKindSettings>();
   const pause = usePause();
+  // For the button that goes once the settings are here again.
+  const keepsFocus = useKeptFocus([isError], findPage);
 
   return (
     <PageShell
@@ -26,7 +29,11 @@ export function NoticeSettingsPage() {
       {data ? (
         <div className="max-w-3xl space-y-6">
           {isError && (
-            <div role="alert" className="flex flex-wrap items-center gap-3 text-destructive">
+            <div
+              role="alert"
+              {...keepsFocus}
+              className="flex flex-wrap items-center gap-3 text-destructive"
+            >
               These settings could not be refreshed, so they may be out of date.
               <Button variant="outline" size="sm" onClick={() => void refetch()}>
                 Try again

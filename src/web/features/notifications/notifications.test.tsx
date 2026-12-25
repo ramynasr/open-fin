@@ -203,6 +203,26 @@ describe('the list of notifications', () => {
     ).toBeTruthy();
   });
 
+  it('says that the list could not be refreshed, and keeps the focus on the page once it is', async () => {
+    const { answer } = serve([notice(1), notice(2)]);
+    let isDown = false;
+    openPage('/notifications', (request) =>
+      isDown && request.path === '/api/notifications'
+        ? refusal(400, 'down', 'No')
+        : answer(request),
+    );
+    await link(1);
+    isDown = true;
+    press('Mark all as read');
+    await screen.findByText(/^This list could not be refreshed/);
+    expect(await link(1)).toBeTruthy();
+    isDown = false;
+    screen.getByRole('button', { name: 'Try again' }).focus();
+    press('Try again');
+    await waitFor(() => expect(screen.queryByText(/could not be refreshed/)).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+  });
+
   it('marks one without a page of its own by pressing it', async () => {
     const { answer } = serve([notice(2, { link: null })]);
     const changes = openPage('/notifications', answer);
@@ -296,6 +316,24 @@ describe('the notification settings', () => {
       ['/api/notifications/settings', { isPaused: true }],
       ['/api/notifications/settings/low_balance', { isOn: true }],
     ]);
+  });
+
+  it('says that the settings could not be refreshed, and keeps the focus once they are', async () => {
+    const { answer } = serveSettings();
+    let isDown = false;
+    openPage(path, (request) =>
+      isDown && request.method === 'GET' ? refusal(400, 'down', 'No') : answer(request),
+    );
+    const pause = await toggle('Pause all notifications');
+    isDown = true;
+    fireEvent.click(pause);
+    await screen.findByText(/^These settings could not be refreshed/);
+    isDown = false;
+    screen.getByRole('button', { name: 'Try again' }).focus();
+    press('Try again');
+    await waitFor(() => expect(screen.queryByText(/could not be refreshed/)).toBeNull());
+    expect((await toggle('Pause all notifications')).getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(screen.getByRole('main'));
   });
 
   it('leaves a switch where it was when saving fails', async () => {

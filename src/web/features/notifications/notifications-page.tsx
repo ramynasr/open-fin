@@ -5,6 +5,7 @@ import { type KeyboardEvent, useEffect, useId, useRef } from 'react';
 import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
+import { findPage, useKeptFocus } from '../accounts/use-kept-focus';
 import { NoticeRow } from './notice-row';
 import { noticeSettingsQuery, noticesQuery, unreadQuery, useMarkAllRead } from './queries';
 
@@ -71,6 +72,8 @@ function NoticeList() {
   const box = useRef<HTMLUListElement>(null);
   const { data, isError, isFetchNextPageError, isFetchingNextPage, hasNextPage, ...list } =
     useInfiniteQuery(noticesQuery);
+  // For the button that goes once the list is here again.
+  const keepsFocus = useKeptFocus([isError], findPage);
   const notices = data?.pages.flatMap(({ items }) => items) ?? [];
   const titles = () => [...(box.current?.querySelectorAll<HTMLElement>('[data-notice]') ?? [])];
 
@@ -119,7 +122,11 @@ function NoticeList() {
   return (
     <>
       {isError && !isFetchNextPageError && (
-        <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 text-destructive">
+        <div
+          role="alert"
+          {...keepsFocus}
+          className="mb-3 flex flex-wrap items-center gap-3 text-destructive"
+        >
           This list could not be refreshed, so it may be out of date.
           <Button variant="outline" size="sm" onClick={() => void list.refetch()}>
             Try again
