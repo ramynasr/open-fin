@@ -18,6 +18,7 @@ export const features = [
   'overview',
   'sync',
   'recurring',
+  'calendar',
   'goals',
   'plan',
   'notifications',

@@ -1,0 +1,803 @@
+import { createMemoryHistory } from '@tanstack/react-router';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { toast } from 'sonner';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { RuleItem, RulePreview } from '@/shared/rules';
+import { testId } from '@/web/lib/testing';
+import { act, choose, openPage, press, refusal } from '../records/testing';
+import { testRow } from '../transactions/testing';
+
+afterEach(() => {
+  // Messages outlive the page.
+  toast.dismiss();
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const rule = (id: number, rest: Partial<RuleItem> = {}): RuleItem => ({
+  id: testId(id),
+  name: '',
+  enabled: true,
+  stopProcessing: false,
+  applyToManual: false,
+  conditions: { payee: { field: 'original', match: 'contains', groups: [['fuel']] } },
+  actions: { categoryId: testId(14) },
+  matchCount: 0,
+  lastMatchedAt: null,
+  problems: [],
+  version: `v${id}`,
+  ...rest,
+});
+const list = [
+  rule(60, { name: 'Bread', matchCount: 1200, lastMatchedAt: '2026-03-09T17:00:00.000Z' }),
+  rule(61, { stopProcessing: true }),
+  rule(62, { name: 'Late', enabled: false }),
+];
+
+const preview = (rest: Partial<RulePreview> = {}): RulePreview => ({
+  ...{ matched: 5, changed: 3, partly: 1, kept: 1, unchanged: 1, token: 'agreed', slowRuleIds: [] },
+  samples: [
+    {
+      transactionId: testId(100),
+      date: '2026-03-09',
+      accountId: testId(1),
+      currency: 'CAD',
+      amount: -4150,
+      payeeName: 'Northside Fuel',
+      originalDescription: 'NORTHSIDE FUEL 88',
+      categoryId: testId(11),
+      changes: { categoryId: testId(14), addTagIds: [testId(31)] },
+      by: { category: testId(61), tags: { [testId(31)]: testId(60) } },
+      kept: ['payee'],
+    },
+  ],
+  ...rest,
+});
+
+type Answers = Partial<Record<`${'POST' | 'PATCH' | 'DELETE'} ${string}`, unknown>>;
+
+/** Opens the page. An answer may be a function, to give another one each time. */
+async function open(answers: Answers = {}, rules = list) {
+  const sent = openPage('/settings/rules', ({ method, path }) => {
+    if (method === 'GET') return rules;
+    const answer = answers[`${method} ${path}` as keyof Answers];
+    if (typeof answer === 'function') return answer();
+    return answer ?? (path === '/api/rules/preview' ? preview() : null);
+  });
+  await screen.findByRole('heading', { name: 'Rules' });
+  const changes = () => sent.filter(({ path }) => path !== '/api/rules/preview');
+  const asked = () => sent.filter(({ path }) => path === '/api/rules/preview').at(-1)?.body;
+  return { changes, asked };
+}
+const row = (text: string) => {
+  const found = screen.getByText(text).closest('tr');
+  if (!found) throw new Error(`No row with ${text}`);
+  return within(found);
+};
+const names = () =>
+  screen
+    .getAllByRole('button', { name: /^Move / })
+    .map((button) => button.getAttribute('aria-label')?.slice(5));
+const type = (label: string, text: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value: text } });
+const theRule = (id: number) => `/api/rules/${testId(id)}` as const;
+
+describe('the list', () => {
+  it('says what each rule looks for, does and has done', async () => {
+    await open();
+    await screen.findByText('Bread');
+    expect(row('Bread').getByText('Bank text contains “fuel”')).toBeTruthy();
+    expect(row('Bread').getByText(/1,200 times/).textContent).toContain('Mar 9, 2026');
+    const unnamed = row('Category: Fuel · Stop here for the rules below');
+    expect(unnamed.getByText('Not yet')).toBeTruthy();
+    expect(row('Late').getByRole('switch').getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('says what is wrong with a rule', async () => {
+    const unreadable = { conditions: null, actions: null, problems: ['unreadable' as const] };
+    await open({}, [
+      rule(60, { name: 'Old', ...unreadable }),
+      rule(61, { name: 'Lost', problems: ['category_gone', 'no_action'] }),
+    ]);
+    await screen.findByText('Old');
+    expect(row('Old').getByText(/cannot read this rule/)).toBeTruthy();
+    expect(row('Old').getByRole('switch').getAttribute('aria-disabled')).toBe('true');
+    expect(row('Lost').getByText(/category was deleted.*nothing left to do/)).toBeTruthy();
+  });
+
+  it('helps to start when there are none, and when they cannot be loaded', async () => {
+    await open({}, []);
+    expect(await screen.findByText('No rules yet')).toBeTruthy();
+    press('Add rule');
+    expect(await screen.findByRole('dialog', { name: 'Add a rule' })).toBeTruthy();
+  });
+
+  it('moves a rule with the keyboard and keeps the focus on it', async () => {
+    const { changes } = await open();
+    const handle = await screen.findByRole('button', { name: 'Move Late' });
+    handle.focus();
+    fireEvent.keyDown(handle, { key: 'ArrowUp' });
+    expect(names()).toEqual(['Bread', 'Late', 'Category: Fuel']);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Move Late');
+    expect(screen.getByText('Late is now 2 of 3')).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Move Late' }), { key: 'ArrowUp' });
+    expect(names()).toEqual(['Late', 'Bread', 'Category: Fuel']);
+    await waitFor(() =>
+      expect(changes()).toEqual([
+        {
+          method: 'POST',
+          path: `${theRule(62)}/move`,
+          body: { after: testId(60), version: 'v62' },
+        },
+        { method: 'POST', path: `${theRule(62)}/move`, body: { after: null, version: 'v62' } },
+      ]),
+    );
+  });
+
+  it('shows the stored order again when a move is refused', async () => {
+    await open({
+      [`POST ${theRule(61)}/move`]: () => refusal(409, 'order_changed', 'It was deleted'),
+    });
+    const handle = await screen.findByRole('button', { name: 'Move Category: Fuel' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    expect(names()).toEqual(['Bread', 'Late', 'Category: Fuel']);
+    expect(await screen.findByText('It was deleted')).toBeTruthy();
+    await waitFor(() => expect(names()).toEqual(['Bread', 'Category: Fuel', 'Late']));
+  });
+
+  it('keeps a drag while an earlier move is saved, and stores it', async () => {
+    let finish = () => {};
+    let stored = [...list];
+    const sent = openPage('/settings/rules', async ({ method, path }) => {
+      if (method === 'GET') return stored;
+      if (path === `${theRule(62)}/move`) {
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        stored = [list[0], list[2], list[1]] as RuleItem[];
+      }
+      return null;
+    });
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'Move Late' }), { key: 'ArrowUp' });
+    expect(names()).toEqual(['Bread', 'Late', 'Category: Fuel']);
+    await waitFor(() => expect(sent).toHaveLength(1));
+
+    // Happy-dom has no layout, so the row under the pointer is given.
+    document.elementFromPoint = () => screen.getByText('Late').closest('tr');
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Move Bread' }), { button: 0 });
+    fireEvent.pointerMove(window, { clientX: 1, clientY: 1 });
+    expect(names()).toEqual(['Late', 'Bread', 'Category: Fuel']);
+    finish();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(names(), 'still held').toEqual(['Late', 'Bread', 'Category: Fuel']);
+    fireEvent.pointerUp(window);
+    await waitFor(() =>
+      expect(sent.slice(1)).toEqual([
+        {
+          method: 'POST',
+          path: `${theRule(60)}/move`,
+          body: { after: testId(62), version: 'v60' },
+        },
+      ]),
+    );
+  });
+
+  it('shows every switch at once, while others are being saved', async () => {
+    const stored = new Map(list.map((one) => [one.id, one]));
+    const answers: (() => void)[] = [];
+    openPage('/settings/rules', async ({ method, path, body }) => {
+      if (method === 'GET') return [...stored.values()];
+      await new Promise<void>((resolve) => answers.push(resolve));
+      const id = path.slice('/api/rules/'.length);
+      const saved = { ...(stored.get(id) as RuleItem), ...(body as object) };
+      stored.set(id, saved);
+      return saved;
+    });
+    const switches = () =>
+      screen.getAllByRole('switch').map((one) => one.getAttribute('aria-checked'));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Late is on' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Bread is on' }));
+    await waitFor(() => expect(switches()).toEqual(['false', 'true', 'true']));
+    for (const count of [1, 2]) {
+      await waitFor(() => expect(answers).toHaveLength(count));
+      answers.at(-1)?.();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(switches()).toEqual(['false', 'true', 'true']);
+    }
+  });
+
+  it('shows the old state of a switch when it is refused', async () => {
+    await open({ [`PATCH ${theRule(62)}`]: () => refusal(404, 'not_found', 'No such rule') });
+    fireEvent.click(await screen.findByRole('switch', { name: 'Late is on' }));
+    expect(await screen.findByText('No such rule')).toBeTruthy();
+    expect(row('Late').getByRole('switch').getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('is one Tab stop, with a key for each control of a rule', async () => {
+    const { changes } = await open();
+    await screen.findByText('Bread');
+    const table = screen.getByRole('grid', { name: 'Rules' });
+    const controls = [...table.querySelectorAll<HTMLElement>('button, [role=switch]')];
+    expect(controls.length).toBeGreaterThan(8);
+    expect(controls.filter(({ tabIndex }) => tabIndex >= 0)).toEqual([]);
+
+    table.focus();
+    fireEvent.keyDown(table, { key: 'Home' });
+    fireEvent.keyDown(table, { key: 'o' });
+    await waitFor(() => expect(changes()).toMatchObject([{ body: { enabled: false } }]));
+    fireEvent.keyDown(table, { key: 'v' });
+    const handle = screen.getByRole('button', { name: 'Move Bread' });
+    expect(document.activeElement).toBe(handle);
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    expect(names()).toEqual(['Category: Fuel', 'Bread', 'Late']);
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Move Bread' }), { key: 'Escape' });
+    expect(document.activeElement).toBe(table);
+    fireEvent.keyDown(table, { key: 'm' });
+    await screen.findByRole('menuitem', { name: 'Edit…' });
+  });
+
+  it('gives the focus back to the list after each of its dialogs', async () => {
+    await open();
+    for (const action of ['Edit…', 'Run on transactions so far…', 'Delete…']) {
+      await act('Bread', action);
+      await screen.findByRole(action === 'Delete…' ? 'alertdialog' : 'dialog');
+      press('Cancel');
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull());
+      const table = screen.getByRole('grid', { name: 'Rules' });
+      await waitFor(() => expect(document.activeElement, action).toBe(table));
+    }
+    press('Run all rules…');
+    await screen.findByRole('dialog', { name: 'Run all rules' });
+    press('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Run all rules…' })),
+    );
+  });
+
+  it('opens the rule that a link names, once', async () => {
+    openPage(`/settings/rules?rule=${testId(62)}`, ({ method }) =>
+      method === 'GET' ? list : preview(),
+    );
+    await screen.findByRole('dialog', { name: 'Edit rule' });
+    expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('Late');
+    press('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('waits for the list as it is now before it opens that rule', async () => {
+    let loads = 0;
+    let finish = () => {};
+    const history = createMemoryHistory({ initialEntries: ['/settings/rules'] });
+    const answer = async ({ method, path }: { method: string; path: string }) => {
+      if (method !== 'GET') return preview();
+      if (path !== '/api/rules') return [];
+      if (++loads === 1) return [rule(62, { name: 'Before' })];
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return [rule(62, { name: 'After' })];
+    };
+    openPage('/settings/rules', answer, history);
+    await screen.findByText('Before');
+    history.push('/settings/tags');
+    await waitFor(() => expect(screen.queryByText('Before')).toBeNull());
+    history.push(`/settings/rules?rule=${testId(62)}`);
+    await waitFor(() => expect(loads).toBe(2));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    finish();
+    await screen.findByRole('dialog', { name: 'Edit rule' });
+    expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('After');
+  });
+
+  it('opens the form for a rule like a transaction that a link names', async () => {
+    const row = testRow(100, { originalDescription: 'HB 0231 QUAY' });
+    openPage(`/settings/rules?like=${row.id}`, ({ method, path }) => {
+      if (method !== 'GET') return preview();
+      return path === `/api/transactions/${row.id}` ? row : list;
+    });
+    await screen.findByRole('dialog', { name: 'Add a rule' });
+    expect(screen.getByLabelText<HTMLInputElement>('Text').value).toBe('HB QUAY');
+    expect(screen.getByRole('combobox', { name: 'Category: Groceries' })).toBeTruthy();
+  });
+
+  it('keeps a switch as it was left while a move is saved before it', async () => {
+    const stored = new Map(list.map((one) => [one.id, one]));
+    const answers: (() => void)[] = [];
+    let loads = 0;
+    openPage('/settings/rules', async ({ method, path, body }) => {
+      if (method === 'GET') {
+        if (path === '/api/rules') loads++;
+        return [...stored.values()];
+      }
+      await new Promise<void>((resolve) => answers.push(resolve));
+      if (path.endsWith('/move')) return null;
+      const saved = { ...(stored.get(testId(62)) as RuleItem), ...(body as object) };
+      stored.set(saved.id, saved);
+      return saved;
+    });
+    const late = () =>
+      screen.getByRole('switch', { name: 'Late is on' }).getAttribute('aria-checked');
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'Move Bread' }), {
+      key: 'ArrowDown',
+    });
+    fireEvent.click(screen.getByRole('switch', { name: 'Late is on' }));
+    await waitFor(() => expect(late()).toBe('true'));
+    const before = loads;
+    for (const count of [1, 2]) {
+      await waitFor(() => expect(answers).toHaveLength(count));
+      answers.at(-1)?.();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(late()).toBe('true');
+    }
+    await waitFor(() => expect(loads, 'once, after the last of them').toBe(before + 1));
+  });
+
+  it('turns a rule on, and deletes one', async () => {
+    const { changes } = await open();
+    fireEvent.click(await screen.findByRole('switch', { name: 'Late is on' }));
+    await waitFor(() =>
+      expect(changes()).toEqual([
+        { method: 'PATCH', path: theRule(62), body: { enabled: true, version: 'v62' } },
+      ]),
+    );
+    await act('Bread', 'Delete…');
+    expect(await screen.findByText('What it has changed so far stays as it is.')).toBeTruthy();
+    press('Delete rule');
+    await waitFor(() =>
+      expect(changes().at(-1)).toMatchObject({ method: 'DELETE', path: theRule(60) }),
+    );
+    expect(await screen.findByText('“Bread” is deleted')).toBeTruthy();
+  });
+});
+
+describe('the form', () => {
+  const fill = async () => {
+    press('Add rule');
+    await screen.findByRole('dialog', { name: 'Add a rule' });
+    type('Text', 'north "fuel stop"');
+    await choose(/^Category: /, /Fuel/);
+  };
+  const conditions = {
+    payee: { field: 'original', match: 'contains', groups: [['north', 'fuel stop']] },
+  };
+  const wanted = { conditions, actions: { categoryId: testId(14) } };
+
+  it('says what is missing, and takes the focus there', async () => {
+    const { changes } = await open();
+    await screen.findByText('Bread');
+    press('Add rule');
+    await screen.findByRole('dialog', { name: 'Add a rule' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    press('Save');
+    const alerts = () => screen.queryAllByRole('alert').map(({ textContent }) => textContent);
+    expect(alerts()).toEqual(['Choose what the rule looks for', 'Choose what the rule does']);
+    expect(document.activeElement).toBe(screen.getByLabelText('Text'));
+    type('Text', 'fuel');
+    expect(alerts()).toEqual(['Choose what the rule does']);
+    expect(changes()).toEqual([]);
+  });
+
+  it('shows what the rule would do, and changes nothing by saving it', async () => {
+    const { changes, asked } = await open({ 'POST /api/rules': rule(63) });
+    await screen.findByText('Bread');
+    await fill();
+    const found = await screen.findByRole('list', { name: 'Some of the matches' });
+    expect(asked()).toMatchObject({ overwriteManual: false, draft: wanted });
+    expect(screen.getByText('5 transactions match')).toBeTruthy();
+    expect(screen.getByText('3 would change')).toBeTruthy();
+    expect(found.textContent).toContain('Category: Groceries → Fuel · Add tag Work');
+    expect(found.textContent).toContain('Set by hand, so it stays: payee');
+    press('Save');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(changes()).toMatchObject([{ method: 'POST', path: '/api/rules', body: wanted }]);
+    expect(await screen.findByText('The rule is saved')).toBeTruthy();
+  });
+
+  it('changes what it found once the count is agreed to', async () => {
+    const { changes, asked } = await open({
+      'POST /api/rules': rule(63),
+      'POST /api/rules/apply': preview(),
+    });
+    await screen.findByText('Bread');
+    await fill();
+    fireEvent.click(screen.getByRole('switch', { name: 'Also change the transactions so far' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Also replace what you set by hand' }));
+    // Not before it is known what that changes.
+    await waitFor(() => expect(asked()).toMatchObject({ overwriteManual: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save and change 3 transactions' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const body = { ruleId: testId(63), overwriteManual: true, token: 'agreed' };
+    expect(changes().at(-1)).toEqual({ method: 'POST', path: '/api/rules/apply', body });
+    expect(await screen.findByText('3 transactions changed')).toBeTruthy();
+  });
+
+  it('asks again when something changed meanwhile, without adding the rule twice', async () => {
+    let tries = 0;
+    const { changes, asked } = await open({
+      'POST /api/rules': rule(63),
+      [`PATCH ${theRule(63)}`]: rule(63),
+      'POST /api/rules/preview': () => preview({ token: tries === 0 ? 'agreed' : 'later' }),
+      'POST /api/rules/apply': () =>
+        ++tries === 1 ? refusal(409, 'preview_outdated', 'Look at it again') : preview(),
+    });
+    await screen.findByText('Bread');
+    await fill();
+    fireEvent.click(screen.getByRole('switch', { name: 'Also change the transactions so far' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Save and change/ }));
+    expect(await screen.findByText(/have changed since this preview/)).toBeTruthy();
+    expect(screen.getByText(/The rule is saved, but/)).toBeTruthy();
+    press('Preview again');
+    await waitFor(() => expect(asked()).toMatchObject({ ruleId: testId(63) }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Save and change/ }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(changes().map(({ method, path }) => `${method} ${path}`)).toEqual([
+      ...['POST /api/rules', 'POST /api/rules/apply'],
+      // It may have been changed elsewhere since it was saved, which only the server knows.
+      ...[`PATCH ${theRule(63)}`, 'POST /api/rules/apply'],
+    ]);
+    expect(changes().at(-2)?.body).toMatchObject({ version: 'v63' });
+    expect(changes().at(-1)?.body).toMatchObject({ token: 'later' });
+  });
+
+  it('adds and removes texts, and offers sizes only with a direction', async () => {
+    await open();
+    await screen.findByText('Bread');
+    press('Add rule');
+    await screen.findByRole('dialog', { name: 'Add a rule' });
+    expect(screen.queryByLabelText('Size')).toBeNull();
+    press('Or another text');
+    expect(document.activeElement).toBe(screen.getByLabelText('Or this text (2)'));
+    type('Text', 'one');
+    type('Or this text (2)', 'two');
+    press('Remove text 1');
+    expect(screen.getByLabelText<HTMLInputElement>('Text').value).toBe('two');
+    expect(screen.queryByLabelText('Or this text (2)')).toBeNull();
+  });
+
+  it('drops what is gone from a rule that is edited', async () => {
+    const { changes } = await open({ [`PATCH ${theRule(60)}`]: rule(60) }, [
+      rule(60, {
+        name: 'Lost',
+        conditions: { accountIds: [testId(1), testId(99)] },
+        actions: { categoryId: testId(98), addTagIds: [testId(97), testId(30)] },
+        problems: ['account_gone', 'category_gone', 'tag_gone'],
+      }),
+    ]);
+    await act('Lost', 'Edit…');
+    await screen.findByRole('dialog', { name: 'Edit rule' });
+    press('Save');
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    expect(changes()[0]?.body).toMatchObject({
+      ...{ conditions: { accountIds: [testId(1)] }, actions: { addTagIds: [testId(30)] } },
+    });
+  });
+
+  describe('of a rule whose accounts are all gone', () => {
+    const conditions = {
+      payee: { field: 'original' as const, match: 'contains' as const, groups: [['fuel']] },
+    };
+    const start = async () => {
+      const page = await open({ [`PATCH ${theRule(60)}`]: rule(60) }, [
+        rule(60, {
+          name: 'Lost',
+          conditions: { ...conditions, accountIds: [testId(98), testId(99)] },
+          problems: ['account_gone'],
+        }),
+      ]);
+      await act('Lost', 'Edit…');
+      await screen.findByRole('dialog', { name: 'Edit rule' });
+      type('Name', 'Found');
+      return page;
+    };
+    const error = /^This rule was only for accounts that were deleted/;
+
+    it('does not let it look everywhere because its name changes', async () => {
+      const { changes, asked } = await start();
+      expect(screen.getByText(error)).toBeTruthy();
+      press('Save');
+      expect(document.activeElement).toBe(screen.getByRole('combobox', { name: /^Accounts/ }));
+      expect(changes()).toEqual([]);
+      expect(asked()).toBeUndefined();
+      // As with the keyboard, which leaves the focus on a button that then goes away.
+      screen.getByRole('button', { name: 'Look in every account' }).focus();
+      press('Look in every account');
+      expect(screen.queryByText(error)).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole('combobox', { name: /^Accounts/ }));
+      // Only one press counts in one moment, and nobody is this quick.
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      press('Save');
+      await waitFor(() => expect(changes()).toHaveLength(1));
+      expect(changes()[0]?.body).toMatchObject({ name: 'Found', conditions });
+    });
+
+    it('takes another account', async () => {
+      const { changes } = await start();
+      fireEvent.click(screen.getByRole('combobox', { name: /^Accounts/ }));
+      fireEvent.click(await screen.findByRole('option', { name: /Everyday/ }));
+      expect(screen.queryByText(error)).toBeNull();
+      press('Save');
+      await waitFor(() => expect(changes()).toHaveLength(1));
+      expect(changes()[0]?.body).toMatchObject({
+        conditions: { ...conditions, accountIds: [testId(1)] },
+      });
+    });
+  });
+
+  it('sends which rule it shows, and leaves one that is off as it is', async () => {
+    const { changes } = await open({ [`PATCH ${theRule(62)}`]: rule(62) });
+    await act('Late', 'Edit…');
+    await screen.findByRole('dialog', { name: 'Edit rule' });
+    type('Name', 'Later');
+    press('Save');
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    const { name: _, conditions, actions } = rule(62);
+    expect(changes()[0]?.body).toEqual({
+      ...{ name: 'Later', conditions, actions, version: 'v62' },
+      ...{ stopProcessing: false, applyToManual: false },
+    });
+  });
+
+  it('says that an edit is stored when only the run was refused', async () => {
+    const { changes } = await open({
+      [`PATCH ${theRule(60)}`]: rule(60),
+      'POST /api/rules/apply': () => refusal(409, 'preview_outdated', 'Look at it again'),
+    });
+    await act('Bread', 'Edit…');
+    await screen.findByRole('dialog', { name: 'Edit rule' });
+    type('Name', 'Loaves');
+    fireEvent.click(screen.getByRole('switch', { name: 'Also change the transactions so far' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Save and change/ }));
+    expect(await screen.findByText(/^The rule is saved, but/)).toBeTruthy();
+    expect(changes()[0]).toMatchObject({ method: 'PATCH', body: { name: 'Loaves' } });
+    // Nothing is lost by leaving, so nothing is asked.
+    press('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByText(/has not been saved/)).toBeNull();
+  });
+
+  it('does not say so when the rule itself was refused', async () => {
+    await open({ [`PATCH ${theRule(60)}`]: () => refusal(422, 'no_action', 'Not like this') });
+    await act('Bread', 'Edit…');
+    await screen.findByRole('dialog', { name: 'Edit rule' });
+    type('Name', 'Loaves');
+    press('Save');
+    expect(await screen.findByText('Not like this')).toBeTruthy();
+    expect(screen.queryByText(/The rule is saved, but/)).toBeNull();
+    press('Cancel');
+    expect(await screen.findByText(/has not been saved/)).toBeTruthy();
+  });
+
+  it('keeps previewing what it shows when only the run was refused', async () => {
+    const { asked } = await open({
+      [`PATCH ${theRule(60)}`]: rule(60, { name: 'Loaves', version: 'later' }),
+      'POST /api/rules/apply': () => refusal(409, 'preview_outdated', 'Look at it again'),
+    });
+    await act('Bread', 'Edit…');
+    await screen.findByRole('dialog', { name: 'Edit rule' });
+    type('Text', 'loaf');
+    fireEvent.click(screen.getByRole('switch', { name: 'Also change the transactions so far' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Save and change/ }));
+    await screen.findByText(/^The rule is saved, but/);
+    press('Preview again');
+    await screen.findByRole('button', { name: /^Save and change/ });
+    // The list may still have the rule as it was before.
+    expect(asked()).toMatchObject({
+      draft: { conditions: { payee: { groups: [['loaf']] } } },
+    });
+  });
+
+  it('saves nothing over a change from elsewhere, and shows it when asked', async () => {
+    const rules = [rule(60, { name: 'Bread' })];
+    const conditions = { ...rule(60).conditions, accountIds: [testId(1)] };
+    const { changes } = await open(
+      {
+        [`PATCH ${theRule(60)}`]: () => {
+          if (rules[0]?.version === 'later') return rules[0];
+          rules[0] = rule(60, { name: 'Bread', conditions, version: 'later' });
+          return refusal(409, 'rule_changed', 'It was changed');
+        },
+      },
+      rules,
+    );
+    await act('Bread', 'Edit…');
+    await screen.findByRole('dialog', { name: 'Edit rule' });
+    type('Text', 'loaf');
+    press('Save');
+    await screen.findByText(/changed somewhere else since you opened it/);
+    expect(screen.getByLabelText<HTMLInputElement>('Text').value).toBe('loaf');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true);
+
+    screen.getByRole('button', { name: 'Load the rule again' }).focus();
+    press('Load the rule again');
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('Text').value).toBe('fuel'));
+    expect(document.activeElement).toBe(screen.getByLabelText('Name'));
+    expect(screen.queryByText(/changed somewhere else/)).toBeNull();
+    type('Name', 'Loaves');
+    press('Save');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(changes().at(-1)?.body).toMatchObject({ name: 'Loaves', conditions, version: 'later' });
+  });
+
+  it('says why there is no preview any more, and tries again', async () => {
+    let isGone = false;
+    await open({
+      'POST /api/rules/preview': () =>
+        isGone ? refusal(404, 'not_found', 'No such rule') : preview(),
+    });
+    await act('Bread', 'Edit…');
+    await screen.findByText('5 transactions match');
+    isGone = true;
+    // The window asks again when the owner comes back to it.
+    fireEvent(window, new Event('visibilitychange'));
+    expect(await screen.findByText('No such rule')).toBeTruthy();
+    expect(screen.queryByText('5 transactions match')).toBeNull();
+    isGone = false;
+    press('Try again');
+    expect(await screen.findByText('5 transactions match')).toBeTruthy();
+  });
+
+  it('names a slow rule that is not this one, and lets this one run', async () => {
+    const { asked } = await open({
+      'POST /api/rules/preview': preview({ slowRuleIds: [testId(60)] }),
+    });
+    await screen.findByText('Bread');
+    await fill();
+    expect(await screen.findByText(/^“Bread” takes too long .* it is left out/)).toBeTruthy();
+    expect(asked()).toMatchObject({ draft: wanted });
+    expect(screen.queryByText(/This rule takes too long/)).toBeNull();
+    fireEvent.click(screen.getByRole('switch', { name: 'Also change the transactions so far' }));
+    const button = await screen.findByRole<HTMLButtonElement>('button', {
+      name: 'Save and change 3 transactions',
+    });
+    expect(button.disabled).toBe(false);
+  });
+
+  it('blames this rule only when it is the one that is slow', async () => {
+    let ruleId = 'draft';
+    await open({
+      'POST /api/rules/preview': () => refusal(422, 'rule_too_slow', 'Too long', { ruleId }),
+    });
+    await screen.findByText('Bread');
+    await fill();
+    expect(await screen.findByText(/^This rule takes too long/)).toBeTruthy();
+    ruleId = testId(60);
+    type('Text', 'other');
+    expect(await screen.findByText(/^“Bread” takes too long/)).toBeTruthy();
+  });
+
+  it('says in its own words how many words and tags there can be', async () => {
+    await open();
+    await screen.findByText('Bread');
+    await fill();
+    expect(screen.getByText('At most 10.')).toBeTruthy();
+    type('Text', 'a b c d e f g h i j k');
+    press('Save');
+    expect(await screen.findByText(/^Use at most 10 words here/)).toBeTruthy();
+  });
+});
+
+it('takes the focus to the tags when there are too many', async () => {
+  const addTagIds = Array.from({ length: 11 }, (_, index) => testId(200 + index));
+  await open({}, [rule(60, { name: 'Many', actions: { addTagIds } })]);
+  await act('Many', 'Edit…');
+  await screen.findByRole('dialog', { name: 'Edit rule' });
+  press('Save');
+  expect(await screen.findByText('Choose at most 10 tags')).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole('combobox', { name: /^Add tags/ }));
+});
+
+describe('a run', () => {
+  it('of all rules says which one decides, and asks for the changes it showed', async () => {
+    const { changes, asked } = await open({ 'POST /api/rules/apply': preview({ changed: 3 }) });
+    await screen.findByText('Bread');
+    press('Run all rules…');
+    const found = await screen.findByRole('list', { name: 'Some of the matches' });
+    expect(asked()).toEqual({ overwriteManual: false });
+    expect(found.textContent).toContain('(by “Category: Fuel” and “Bread”)');
+    fireEvent.click(await screen.findByRole('button', { name: 'Change 3 transactions' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(changes()[0]?.body).toEqual({ overwriteManual: false, token: 'agreed' });
+    expect(await screen.findByText('2 keep what you set by hand.')).toBeTruthy();
+  });
+
+  it('says that its preview is out of date, and shows the new one when asked', async () => {
+    let tries = 0;
+    const { changes } = await open({
+      'POST /api/rules/preview': () =>
+        tries === 0 ? preview() : preview({ changed: 4, token: 'later' }),
+      'POST /api/rules/apply': () =>
+        ++tries === 1 ? refusal(409, 'preview_outdated', 'Look at it again') : preview(),
+    });
+    await screen.findByText('Bread');
+    press('Run all rules…');
+    fireEvent.click(await screen.findByRole('button', { name: 'Change 3 transactions' }));
+    expect(await screen.findByText(/have changed since this preview/)).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Some of the matches' })).toBeNull();
+    press('Preview again');
+    fireEvent.click(await screen.findByRole('button', { name: 'Change 4 transactions' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(changes().map(({ body }) => body)).toMatchObject([
+      { token: 'agreed' },
+      { token: 'later' },
+    ]);
+  });
+
+  it('cannot be confirmed with the preview of before while a new one is made', async () => {
+    let finish = () => {};
+    let previews = 0;
+    await open({
+      'POST /api/rules/apply': () => refusal(409, 'preview_outdated', 'Look at it again'),
+      'POST /api/rules/preview': async () => {
+        if (++previews === 1) return preview();
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        return preview({ changed: 2, unchanged: 2, token: 'new' });
+      },
+    });
+    await screen.findByText('Bread');
+    press('Run all rules…');
+    fireEvent.click(await screen.findByRole('button', { name: 'Change 3 transactions' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview again' }));
+    await waitFor(() => expect(previews).toBe(2));
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: /^Change / });
+    expect([button.textContent, button.disabled]).toEqual(['Change transactions', true]);
+    finish();
+    expect(await screen.findByRole('button', { name: 'Change 2 transactions' })).toBeTruthy();
+  });
+
+  it('of all rules names those that are left out', async () => {
+    await open({
+      'POST /api/rules/preview': preview({ slowRuleIds: [testId(60), testId(61)] }),
+    });
+    await screen.findByText('Bread');
+    press('Run all rules…');
+    expect(
+      await screen.findByText(/^“Bread” and “Category: Fuel” take too long .* they are left out/),
+    ).toBeTruthy();
+    const button = await screen.findByRole<HTMLButtonElement>('button', { name: /^Change 3/ });
+    expect(button.disabled).toBe(false);
+  });
+
+  it('cannot be confirmed with a count from before, once its preview is refused', async () => {
+    let isSlow = false;
+    await open({
+      'POST /api/rules/preview': () =>
+        isSlow ? refusal(422, 'rule_too_slow', 'Too long', { ruleId: testId(60) }) : preview(),
+    });
+    await act('Bread', 'Run on transactions so far…');
+    await screen.findByRole('button', { name: 'Change 3 transactions' });
+    isSlow = true;
+    // The window asks again when the owner comes back to it.
+    fireEvent(window, new Event('visibilitychange'));
+    expect(await screen.findByText(/^This rule takes too long/)).toBeTruthy();
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Change transactions' });
+    expect(button.disabled).toBe(true);
+  });
+
+  it('of a rule that takes too long cannot be confirmed', async () => {
+    await open({
+      'POST /api/rules/preview': () =>
+        refusal(422, 'rule_too_slow', 'Too long', { ruleId: testId(61) }),
+    });
+    await act('Category: Fuel', 'Run on transactions so far…');
+    const text = 'This rule takes too long to look through your transactions';
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Change transactions' });
+    expect(button.disabled).toBe(true);
+  });
+
+  it('of one rule can find nothing to change', async () => {
+    const nothing = { matched: 0, changed: 0, partly: 0, kept: 0, unchanged: 0, samples: [] };
+    const { asked } = await open({ 'POST /api/rules/preview': preview(nothing) });
+    await act('Late', 'Run on transactions so far…');
+    expect(await screen.findByText('No transaction so far matches.')).toBeTruthy();
+    expect(asked()).toEqual({ ruleId: testId(62), overwriteManual: false });
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Nothing to change' });
+    expect(button.disabled).toBe(true);
+  });
+});

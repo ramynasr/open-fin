@@ -17,7 +17,13 @@ import {
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
-import { reassignCategory, reassignPayee, reassignTag, renamePayeeInRules } from './reassign.ts';
+import {
+  forgetAccount,
+  reassignCategory,
+  reassignPayee,
+  reassignTag,
+  renamePayeeInRules,
+} from './reassign.ts';
 import {
   addAccount,
   addCategory,
@@ -155,6 +161,47 @@ describe('a category', () => {
       { categoryIds: [old] },
     ]);
     db.delete(categories).where(eq(categories.id, old)).run();
+  });
+
+  it('gives a filter about the category itself nothing of what was under it', () => {
+    const under = addCategory(db, 'Under', { parentId: old }).id;
+    const filter = { categoryIds: [old], ownCategoryIds: [old] };
+    const save = (name: string, position: number) =>
+      db.insert(savedFilters).values({ name, filter, position }).run();
+    save('Moved', 0);
+    reassignCategory(db, old, next, [under]);
+    save('Dropped', 1);
+    reassignCategory(db, old, null, [under]);
+    const saved = db.select().from(savedFilters).orderBy(savedFilters.position).all();
+    expect(saved.map((row) => row.filter)).toEqual([
+      { categoryIds: [next, under], ownCategoryIds: [next] },
+      { categoryIds: [under], ownCategoryIds: [old] },
+    ]);
+  });
+
+  it('is followed in what a filter leaves out', () => {
+    const filter = { text: 'x', except: { categoryIds: [old] } };
+    db.insert(savedFilters).values({ name: 'F', filter }).run();
+    const saved = () => db.select().from(savedFilters).get()?.filter;
+    reassignCategory(db, old, next);
+    expect(saved()).toEqual({ text: 'x', except: { categoryIds: [next] } });
+    reassignCategory(db, next, null);
+    expect(saved(), 'and then leaves out nothing').toEqual({
+      text: 'x',
+      except: { categoryIds: [next] },
+    });
+  });
+
+  it('stays in a tracker when nothing takes its place, beside what was under it', () => {
+    const add = (name: string, itemIds: string[]) =>
+      db.insert(trackers).values({ name, kind: 'category', itemIds }).returning().get().id;
+    const [both, only] = [add('Both', [old, next]), add('Only', [old])];
+    const itemsOf = (id: string) =>
+      db.select().from(trackers).where(eq(trackers.id, id)).get()?.itemIds;
+    const part = addCategory(db, 'Part', { parentId: old }).id;
+    reassignCategory(db, old, null, [part]);
+    expect(itemsOf(both)).toEqual([old, part, next]);
+    expect(itemsOf(only)).toEqual([old, part]);
   });
 
   it('leaves nothing behind that would stop a rule from choosing another', () => {
@@ -334,6 +381,103 @@ it('moves a tag, also where both were present', () => {
   expect(reassignTag(db, next, null).toSorted()).toEqual([one, both].toSorted());
   expect(db.select().from(rules).get()?.actions).toEqual({ addTagIds: [] });
   db.delete(tags).run();
+});
+
+describe('an account', () => {
+  it('goes from stored filters, and one about no other account finds nothing', () => {
+    const other = addAccount(db).id;
+    const save = (name: string, filter: Record<string, unknown>, position: number) =>
+      db.insert(savedFilters).values({ name, filter, position }).run();
+    save('Both', { accountIds: [accountId, other] }, 0);
+    save('Only', { accountIds: [accountId], flagged: true }, 1);
+    save('Not', { accountIds: [accountId, other], exclude: ['accounts'] }, 2);
+    forgetAccount(db, accountId);
+    const saved = db.select().from(savedFilters).orderBy(savedFilters.position).all();
+    expect(saved.map((row) => row.filter)).toEqual([
+      { accountIds: [other] },
+      { accountIds: [accountId], flagged: true },
+      { accountIds: [other], exclude: ['accounts'] },
+    ]);
+  });
+});
+
+describe('a merge of what a filter leaves out into what it wants', () => {
+  /** Merges `from` into `to` and gives the filter as it is stored after, in either table. */
+  function afterMerge(
+    list: 'categories' | 'payees' | 'tags',
+    filter: (from: string, to: string) => Record<string, unknown>,
+  ) {
+    const add = { categories: addCategory, payees: addPayee, tags: addTag }[list];
+    const merge = { categories: reassignCategory, payees: reassignPayee, tags: reassignTag }[list];
+    const [from, to] = [add(db, 'From').id, add(db, 'To').id];
+    db.delete(savedFilters).run();
+    db.delete(savedReports).run();
+    const stored = filter(from, to);
+    db.insert(savedFilters).values({ name: 'F', filter: stored }).run();
+    db.insert(savedReports)
+      .values({ name: 'R', config: { type: 'net', filter: stored } })
+      .run();
+    merge(db, from, to);
+    const found = db.select().from(savedFilters).get()?.filter;
+    expect(db.select().from(savedReports).get()?.config).toEqual({ type: 'net', filter: found });
+    db.delete({ categories, payees, tags }[list]).where(sql`id in (${from}, ${to})`).run();
+    return { found, to };
+  }
+
+  it.each([
+    ['categories', 'categoryIds'],
+    ['payees', 'payeeIds'],
+    ['tags', 'tagIds'],
+  ] as const)('goes on finding what it wants: %s', (list, field) => {
+    const simple = afterMerge(list, (from, to) => ({
+      [field]: [to],
+      except: { [field]: [from] },
+    }));
+    expect(simple.found).toEqual({ [field]: [simple.to] });
+    // Whichever of the two goes, and with what else is left out in its place.
+    const other = afterMerge(list, (from, to) => ({
+      text: 'x',
+      [field]: [from, 'a'],
+      except: { [field]: [to, 'b'], accountIds: ['c'] },
+    }));
+    expect(other.found).toEqual({
+      text: 'x',
+      [field]: [other.to, 'a'],
+      except: { [field]: ['b'], accountIds: ['c'] },
+    });
+    // Both leave out here, so there is nothing to choose between.
+    const turned = afterMerge(list, (from, to) => ({
+      [field]: [to],
+      exclude: [list],
+      except: { [field]: [from] },
+    }));
+    expect(turned.found).toEqual({
+      [field]: [turned.to],
+      exclude: [list],
+      except: { [field]: [turned.to] },
+    });
+  });
+
+  it('goes for a category without what is under it as well', () => {
+    const own = afterMerge('categories', (from, to) => ({
+      categoryIds: [to],
+      except: { ownCategoryIds: [from] },
+    }));
+    expect(own.found).toEqual({ categoryIds: [own.to] });
+    const whole = afterMerge('categories', (from, to) => ({
+      ownCategoryIds: [to],
+      except: { categoryIds: [from] },
+    }));
+    expect(whole.found).toEqual({ ownCategoryIds: [whole.to] });
+  });
+
+  it('keeps what the filter said before: only what is under a category', () => {
+    const { found, to } = afterMerge('categories', (from, to) => ({
+      categoryIds: [from, to],
+      except: { ownCategoryIds: [to] },
+    }));
+    expect(found).toEqual({ categoryIds: [to], except: { ownCategoryIds: [to] } });
+  });
 });
 
 it('names what can now pay the series that came to a payee, and nothing else of it', () => {

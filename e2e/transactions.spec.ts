@@ -121,7 +121,7 @@ test('a deleted transaction comes back with Undo', async ({ page, app }) => {
     addTransaction(db, { accountId, amount: -12_300, payeeId: addPayee(db, payee).id });
   });
   await page.goto('/transactions');
-  await page.getByRole('searchbox').fill(payee.toLowerCase());
+  await page.getByRole('combobox', { name: 'Search transactions' }).fill(payee.toLowerCase());
   await expect(totals(page)).toContainText('1 transaction');
   await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(payee.toLowerCase());
 
@@ -177,7 +177,7 @@ test('a filter with many accounts does not make the page scroll sideways', async
 
 test('the order and the search live in the URL', async ({ page }) => {
   await page.goto('/transactions?sort=amount&q=parsnip');
-  await expect(page.getByRole('searchbox')).toHaveValue('parsnip');
+  await expect(page.getByRole('combobox', { name: 'Search transactions' })).toHaveValue('parsnip');
   const amounts = async () => {
     const texts = await rows(page).allInnerTexts();
     return texts.map((text) => Number(/-?\$[\d,.]+/.exec(text)?.[0].replaceAll(/[$,]/g, '')));
@@ -186,7 +186,7 @@ test('the order and the search live in the URL', async ({ page }) => {
   const found = await amounts();
   expect(found).toEqual(found.toSorted((a, b) => b - a));
   await page.getByRole('button', { name: 'Remove Text: “parsnip”' }).click();
-  await expect(page.getByRole('searchbox')).toHaveValue('');
+  await expect(page.getByRole('combobox', { name: 'Search transactions' })).toHaveValue('');
   await expect.poll(() => new URL(page.url()).search).toBe('?sort=amount');
 });
 
@@ -503,4 +503,31 @@ test('what is reviewed leaves the list of what is left to review', async ({ page
   await expect(rows(page)).toHaveCount(1);
   await expect(page.getByText(/rows? selected/)).toHaveCount(0);
   await expect(totals(page)).toContainText('1 transaction');
+});
+
+test('in a low window the keyboard acts on no row under the bars at the bottom', async ({
+  page,
+}) => {
+  const width = page.viewportSize()?.width ?? 1280;
+  await page.setViewportSize({ width, height: 520 });
+  await page.goto('/transactions');
+  const list = page.getByRole('treegrid', { name: 'Transactions' });
+  await expect(list.locator('[data-row]').first()).toBeVisible();
+  await list.focus();
+  await page.keyboard.press('Space');
+  await expect(page.getByText('1 row selected')).toBeVisible();
+  for (let row = 2; row <= 12; row += 1) {
+    await page.keyboard.press('ArrowDown');
+    const { bottom, covered } = await list.evaluate((table) => {
+      const active = document.getElementById(table.getAttribute('aria-activedescendant') ?? '');
+      const bar = document.querySelector('[data-bottom-bar]');
+      return {
+        bottom: active?.getBoundingClientRect().bottom ?? Number.NaN,
+        covered: bar?.getBoundingClientRect().top ?? Number.NaN,
+      };
+    });
+    expect(bottom, `row ${row}`).toBeLessThanOrEqual(covered + 1);
+    await page.keyboard.press('Space');
+    await expect(page.getByText(`${row} rows selected`)).toBeVisible();
+  }
 });

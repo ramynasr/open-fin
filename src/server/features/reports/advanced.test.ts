@@ -5,8 +5,14 @@ import type { Db } from '../../../db/client.ts';
 import { savedReports } from '../../../db/schema/index.ts';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
-import { today } from '../../../shared/dates.ts';
-import { type Filter, filterFromParams, toLedgerFilter } from '../../../shared/filters.ts';
+import { addPeriods, periodOf, periodRange, periodsIn, today } from '../../../shared/dates.ts';
+import {
+  type Filter,
+  filterFromParams,
+  mostRecords,
+  toLedgerFilter,
+} from '../../../shared/filters.ts';
+import { newId } from '../../../shared/ids.ts';
 import { averageOfRow, fullPeriods } from '../../../shared/report-table.ts';
 import {
   type Drill,
@@ -86,10 +92,19 @@ describe('the seeded records, against separate SQL', () => {
       from whole join accounts a on a.id = whole.account_id
         left join tree on tree.id = whole.category_id
       where whole.date between '${from}' and '${today()}'
-        and (tree.kind = 'expense' or (coalesce(tree.kind, 'transfer') = 'transfer' and whole.amount < 0))
+        and (tree.kind = 'expense' or (coalesce(tree.kind, 'transfer') = 'transfer' and whole.amount <= 0))
     )`;
   type Row = Record<string, string | number | null>;
   const query = (sql: string) => db.$client.prepare(`${lines} ${sql}`).all() as Row[];
+  const since = () =>
+    (
+      db.$client
+        .prepare(
+          `select min(t.date) as since from transactions t join accounts a on a.id = t.account_id
+            where a.exclude_from_reports = 0 and t.parent_id is null and t.deleted_at is null`,
+        )
+        .get() as { since: string }
+    ).since;
   const topName = "coalesce((select name from categories where id = top), 'Uncategorised')";
 
   it.each([
@@ -97,7 +112,7 @@ describe('the seeded records, against separate SQL', () => {
     ['&excluded=show', 'true'],
   ])('totals and averages of the matrix%s', async (params, where) => {
     const report = await get<Report>(app, `?${dates}${params}`);
-    const span = fullPeriods(report, today());
+    const span = fullPeriods(report, today(), since());
     if (!span) throw new Error('No full month');
     const months = `month > '${from.slice(0, 7)}' and month < '${today().slice(0, 7)}'`;
     const [{ count }] = query(
@@ -142,7 +157,7 @@ describe('the seeded records, against separate SQL', () => {
 
   it('opens exactly the lines behind an average', async () => {
     const report = await get<Report>(app, `?${dates}`);
-    const span = fullPeriods(report, today());
+    const span = fullPeriods(report, today(), since());
     const [section] = report.currencies;
     const [group] = section?.groups ?? [];
     if (!span || !section || !group) throw new Error('Nothing was spent');
@@ -162,6 +177,10 @@ describe('the seeded records, against separate SQL', () => {
     'by=tag&kind=expense',
     'by=category&kind=income.expense&refunds=separate',
     'type=income&by=account',
+    // Both ways a filter can say it all, transfers included.
+    'type=net&reports=no',
+    'by=category&direction=out',
+    'type=income&direction=in',
   ])('links to every line behind a figure, left out or not: %s', async (text) => {
     const query = `${dates}&${text}&excluded=show`;
     const params = Object.fromEntries(new URLSearchParams(query));
@@ -176,11 +195,12 @@ describe('the seeded records, against separate SQL', () => {
       ...groups.slice(0, 2).map(({ key }) => ({ currency, group: { keys: [key] } })),
     ]);
     let leftOut = 0;
+    const inexact: Drill[] = [];
     for (const drill of drills) {
       const figure = new URLSearchParams(clean(drillToParams(drill)));
       const page = await get<ReportLinesPage>(app, `/lines?${query}&limit=200&${figure}`);
       const link = registerFilter({ ...about, drill, kinds: page.kinds, range: page.range });
-      // The register lists what is left out of reports as well.
+      if (!link) throw new Error(`There is no link for ${JSON.stringify(drill)}`);
       const found = ledgerLines(db, toLedgerFilter(link.filter, 'all', today()));
       const ids = new Set(found.map(({ id }) => id));
       const why = JSON.stringify([drill, link]);
@@ -188,9 +208,13 @@ describe('the seeded records, against separate SQL', () => {
       expect(missing, why).toEqual([]);
       // Otherwise the panel says that the list has more.
       if (link.isExact) expect(ids.size, why).toBe(page.total.count);
+      else inexact.push(drill);
       leftOut += page.items.filter(({ inReports }) => !inReports).length;
     }
     expect(leftOut).toBeGreaterThan(0);
+    // Only a side with transfers in it cannot be told apart, and only when both ways are asked for.
+    if (/net|direction|kind=/.test(text)) expect(inexact).toEqual([]);
+    else expect(inexact).not.toEqual([]);
   });
 
   it.each([
@@ -260,6 +284,146 @@ describe('the seeded records, against separate SQL', () => {
         (outline(groups) as unknown[][]).map((row) => row.slice(0, 4)),
       ),
     );
+  });
+});
+
+describe('averages when the records begin', () => {
+  const month = (back: number) => addPeriods(periodOf(today(), 'month'), -back);
+  const range = `${month(6)}-01..${today()}`;
+
+  /** The average per month in the sheet and in the file, and by SQL over the months that count. */
+  async function averages(first: string, date: string) {
+    const db = createTestDb();
+    const { app } = testApp({ db });
+    const accountId = addAccount(db).id;
+    const [food, home] = [addCategory(db, 'Food').id, addCategory(db, 'Home').id];
+    // The records begin with something else than the spending of the report.
+    addTransaction(db, { accountId, date: first, amount: 5000, categoryId: null });
+    const add = (back: number, amount: number, categoryId = food) =>
+      addTransaction(db, { accountId, date: `${month(back)}-28`, amount, categoryId });
+    add(2, -12_000);
+    add(1, -12_000);
+    add(1, -700, home);
+    const params = `date=${date}&category=${food}.${home}`;
+    const report = await get<Report>(app, `?${params}`);
+    expect(report.since).toBe(first);
+    const span = fullPeriods(report, today(), first);
+    const { rows } = await readCsv(app, `${params}&layout=nested`);
+    const net = await readCsv(app, `${params}&type=net&layout=nested`);
+    const whole = periodsIn({ from: first, to: `${month(1)}-01` }, 'month').filter(
+      (key) => key >= month(6) || date !== range,
+    );
+    const covered = whole.filter((key) => periodRange(key).from >= first);
+    const sum = (where: string) =>
+      (
+        db.$client
+          .prepare(
+            `select coalesce(-sum(amount), 0) as sum from transactions
+              where substr(date, 1, 7) in (${covered.map((key) => `'${key}'`).join()}) and ${where}`,
+          )
+          .get() as { sum: number }
+      ).sum;
+    const perMonth = (where: string) => Math.round(sum(where) / covered.length);
+    const expected = [
+      perMonth(`category_id = '${food}'`),
+      perMonth(`category_id = '${home}'`),
+      perMonth('category_id is not null'),
+    ];
+    const [section] = report.currencies;
+    if (!span || !section) throw new Error('No average');
+    expect(span.count).toBe(covered.length);
+    expect(
+      [...section.groups, section].map(({ periods }) => {
+        return averageOfRow(periods, report.periods, span).amount;
+      }),
+    ).toEqual(expected);
+    expect(rows.map((row) => cents(row['Average per full month']))).toEqual(expected);
+    const spending = net.rows.find((row) => row.Group === 'Spending');
+    expect(cents(spending?.['Average per full month'])).toBe(expected[2]);
+    return { count: span.count, periods: report.periods };
+  }
+
+  it('are over the months from their first day, wherever that is', async () => {
+    // Inside a month of the dates, on the first of one, and before all of them.
+    expect((await averages(`${month(4)}-02`, range)).count).toBe(3);
+    expect((await averages(`${month(4)}-01`, range)).count).toBe(4);
+    expect((await averages(`${month(9)}-15`, range)).count).toBe(6);
+  });
+
+  it('are over every month of them for all dates, also before the first line', async () => {
+    const { count, periods } = await averages(`${month(9)}-15`, 'all');
+    expect(count).toBe(8);
+    expect([periods[0], periods.at(-1), periods.length]).toEqual([month(9), month(0), 10]);
+    expect((await averages(`${month(9)}-01`, 'all')).count).toBe(9);
+  });
+
+  it('are over the months of the records when the dates have more than 240', async () => {
+    const { count, periods } = await averages(`${month(9)}-15`, `1990-01-01..${today()}`);
+    expect(count).toBe(8);
+    expect([periods[0], periods.at(-1), periods.length]).toEqual([month(9), month(0), 10]);
+  });
+
+  it('go back to the first day of an account that is left out, once its lines are shown', async () => {
+    const { app, db } = testApp();
+    const everyday = addAccount(db).id;
+    const apart = addAccount(db, { name: 'Apart', excludeFromReports: true }).id;
+    addTransaction(db, { accountId: apart, date: `${month(5)}-10`, amount: -90_000 });
+    addTransaction(db, { accountId: apart, date: `${month(2)}-10`, amount: -600 });
+    addTransaction(db, { accountId: everyday, date: `${month(3)}-01`, amount: -300 });
+    async function read(params: string) {
+      const report = await get<Report>(app, `?${params}`);
+      const { rows } = await readCsv(app, `${params}&layout=nested`);
+      const total = rows.find((row) => row.Row === 'Total');
+      const span = fullPeriods(report, today(), report.since ?? null);
+      return [
+        ...[report.since, report.periods, span],
+        ...[total?.Total, total?.['Average per full month']],
+      ];
+    }
+    // The three months since the other account began: 3.00 / 3.
+    expect(await read('date=all')).toEqual([
+      ...[`${month(3)}-01`, [3, 2, 1, 0].map(month)],
+      ...[{ key: `${month(3)}..${month(1)}`, count: 3 }, '3.00', '1.00'],
+    ]);
+    // The first month did not have all its days, so 9.00 over the four after it.
+    const shown = [
+      ...[`${month(5)}-10`, [5, 4, 3, 2, 1, 0].map(month)],
+      ...[{ key: `${month(4)}..${month(1)}`, count: 4 }, '909.00', '2.25'],
+    ];
+    expect(await read('date=all&excluded=show')).toEqual(shown);
+    // Dates that are compared with others keep the same months.
+    const dates = `${month(5)}-01..${today()}`;
+    const compared = await get<Report>(app, `?date=${dates}&excluded=show&compare=prior`);
+    expect([compared.since, compared.periods]).toEqual(shown.slice(0, 2));
+    expect(fullPeriods(compared, today(), compared.since ?? null)).toEqual(shown[2]);
+  });
+
+  it('are there when every account is left out, and their lines are shown', async () => {
+    const { app, db } = testApp();
+    const apart = addAccount(db, { name: 'Apart', excludeFromReports: true }).id;
+    for (const back of [3, 1]) {
+      addTransaction(db, { accountId: apart, date: `${month(back)}-01`, amount: -600 });
+    }
+    const report = await get<Report>(app, '?date=all&excluded=show');
+    expect(report.since).toBe(`${month(3)}-01`);
+    const { rows } = await readCsv(app, 'date=all&excluded=show&layout=nested');
+    const total = rows.find((row) => row.Row === 'Total');
+    expect([total?.Total, total?.['Average per full month']]).toEqual(['12.00', '4.00']);
+    // Without them there is nothing to begin with.
+    const hidden = await get<Report>(app, '?date=all');
+    expect([hidden.since, hidden.periods]).toEqual([null, []]);
+  });
+
+  it('are none before there is a full month', async () => {
+    const { app, db } = testApp();
+    addTransaction(db, { accountId: addAccount(db).id, date: `${month(1)}-02`, amount: -100 });
+    const { rows } = await readCsv(app, `date=${range}&layout=nested`);
+    expect(rows.map((row) => [row.Total, row['Average per full month']])).toEqual([
+      ['1.00', ''],
+      ['1.00', ''],
+    ]);
+    const empty = await get<Report>(testApp().app, '?date=all');
+    expect([empty.since, empty.periods]).toEqual([null, []]);
   });
 });
 
@@ -423,6 +587,16 @@ describe('saved reports', () => {
     ]);
   });
 
+  it('keeps what it is compared with, as a rule or as two dates', async () => {
+    for (const compare of ['prior', 'last-year', '2025-01-01..2025-03-31'] as const) {
+      await save(compare, { config: { ...configWith(), compare } });
+      expect((await list()).find(({ name }) => name === compare)?.config).toEqual({
+        ...configWith(),
+        compare,
+      });
+    }
+  });
+
   it('lists the pinned ones first, then by name', async () => {
     await save('Item 10');
     await save('Item 9');
@@ -461,6 +635,8 @@ describe('saved reports', () => {
     { name: 'A', config: { ...configWith(), type: 'profit' } },
     { name: 'A', config: { ...configWith(), colour: 'red' } },
     { name: 'A', config: configWith({ categoryIds: ['food'] }) },
+    { name: 'A', config: { ...configWith(), compare: 'none' } },
+    { name: 'A', config: { ...configWith(), compare: '2025-03-31..2025-01-01' } },
     // The page would fill in dates of its own.
     { name: 'A', config: { ...configWith(), filter: { text: 'tea' } } },
     // Dropped without a word, it would be a report of more than was asked for.
@@ -468,6 +644,24 @@ describe('saved reports', () => {
     { name: 'A', config: configWith({ minAmount: 2, maxAmount: 1 }) },
   ])('refuses %j', async (json) => {
     expect((await call('POST', '', json)).status).toBe(400);
+  });
+
+  it('refuses to store more records than a report can be asked for, but reads what is there', async () => {
+    const ids = Array.from({ length: mostRecords + 1 }, () => newId());
+    const [most, tooMany] = [ids.slice(1), ids].map((payeeIds) => configWith({ payeeIds }));
+    const id = await save('Most', { config: most });
+    const refused = await call('POST', '', { name: 'Too many', config: tooMany });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain('300 is the most');
+    expect((await call('PATCH', `/${id}`, { config: tooMany })).status).toBe(400);
+    // Deleting a category can put the ones under it in its place.
+    db.insert(savedReports)
+      .values({ name: 'Grown', config: tooMany as SavedReportConfig })
+      .run();
+    expect(await list()).toMatchObject([
+      { name: 'Grown', config: tooMany },
+      { name: 'Most', config: most },
+    ]);
   });
 
   it('lists one with a filter this version does not know without its settings', async () => {

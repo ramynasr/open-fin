@@ -23,6 +23,11 @@ it('goes above both of two bars, but not above one it fits under', () => {
   expect(bottomClearOf([bar(500, 560), bar(740, 800)], 54, screen)).toBe(68);
 });
 
+it('covers a bar that leaves no room above it, but not the one under that', () => {
+  expect(bottomClearOf([bar(62, 690), bar(700, 800)], 54, screen)).toBe(746);
+  expect(bottomClearOf([bar(61, 690), bar(700, 800)], 54, screen)).toBe(108);
+});
+
 it('measures messages as high as they are when they are spread', () => {
   const message = (own: string, now: number) => {
     const element = document.createElement('li');

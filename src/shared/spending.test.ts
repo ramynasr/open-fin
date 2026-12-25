@@ -302,12 +302,32 @@ describe('currencies', () => {
     ]);
     expect(currencies[1]).toMatchObject({ total: { amount: 0, count: 0 } });
   });
+
+  it.each(['2026-06-10', '2026-06-19', '2026-06-20'])(
+    'are there on %s for a bill later in the oldest month of the average',
+    (today) => {
+      const yearly = [spent('2025-06-20', 120_000, ['home'])];
+      const query = { period: '2026-06', compare: 'average-12' } as const;
+      const section = cad(build(yearly, query, { on: today }));
+      expect(section.total).toMatchObject({ amount: 0, count: 0 });
+      expect(section.compared).toBe(today === '2026-06-20' ? 10_000 : 0);
+      expect(section.running.compared?.at(-1)).toBe(10_000);
+    },
+  );
+
+  it('are there for a line in the rest of the same month last year, and not for an older one', () => {
+    const query = { compare: 'last-year' } as const;
+    const section = cad(build([spent('2025-05-30', 500, ['home'])], query));
+    expect(section.compared).toBe(0);
+    expect(section.running.compared?.slice(28, 30)).toEqual([0, 500]);
+    expect(build([spent('2025-04-30', 500, ['home'])], query).current.currencies).toEqual([]);
+  });
 });
 
 it('counts the lines that need sorting or a look', () => {
   const section = cad(build(lines));
-  expect(section.uncategorised).toEqual({ count: 1, kinds: ['expense'] });
-  expect(section.unreviewed).toEqual({ count: 2, kinds: ['expense'] });
+  expect(section.uncategorised).toEqual({ count: 1 });
+  expect(section.unreviewed).toEqual({ count: 2 });
 });
 
 it('says which dates to read at once', () => {

@@ -14,6 +14,7 @@ describe('navigation', () => {
       ['Trackers', '/trackers'],
       ['Accounts', '/accounts'],
       ['Recurring', '/recurring'],
+      ['Calendar', '/calendar'],
       ['Plan', '/plan'],
       ['Goals', '/goals'],
       ['Settings', '/settings'],

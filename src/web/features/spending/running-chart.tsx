@@ -6,7 +6,7 @@ import { useAmountsHidden } from '@/web/components/money';
 
 interface RunningChartProps {
   label: string;
-  section: SpendingSection;
+  section: Pick<SpendingSection, 'currency' | 'running'>;
   /** The key of the period. */
   period: string;
   /** The name of the period, and of what it is compared with. */
