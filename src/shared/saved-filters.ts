@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { filterToParams } from './filters.ts';
+import { filterToParams, tooMuchFor } from './filters.ts';
 import { recordName } from './records.ts';
 import { type RegisterFilter, registerFilterSchema } from './transactions.ts';
 
@@ -11,10 +11,16 @@ import { type RegisterFilter, registerFilterSchema } from './transactions.ts';
 export const savedFilterCreate = z.strictObject({
   name: recordName,
   pinned: z.boolean().optional(),
-  filter: registerFilterSchema.refine(
-    ({ view, ...filter }) => view || Object.keys(filterToParams(filter)).length > 0,
-    'This filter finds everything, so there is nothing to save',
-  ),
+  filter: registerFilterSchema
+    .refine(
+      ({ view, ...filter }) => view || Object.keys(filterToParams(filter)).length > 0,
+      'This filter finds everything, so there is nothing to save',
+    )
+    // It could be saved, but never applied.
+    .superRefine((filter, context) => {
+      const message = tooMuchFor(filter);
+      if (message) context.addIssue({ code: 'custom', message });
+    }),
 });
 export type SavedFilterCreate = z.infer<typeof savedFilterCreate>;
 

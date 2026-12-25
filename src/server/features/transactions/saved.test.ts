@@ -1,7 +1,7 @@
 import { beforeEach, expect, it } from 'vitest';
 import type { Db } from '../../../db/client.ts';
 import { savedFilters } from '../../../db/schema/index.ts';
-import { type Filter, filterToParams } from '../../../shared/filters.ts';
+import { type Filter, filterToParams, longestText } from '../../../shared/filters.ts';
 import type { SavedFilter } from '../../../shared/saved-filters.ts';
 import {
   addAccount,
@@ -69,6 +69,7 @@ it.each([
   ['an empty filter', { name: 'A', filter: {} }],
   ['empty lists only', { name: 'A', filter: { tagIds: [] } }],
   ['a part it does not know', { name: 'A', filter: { ...thisMonth, colour: 'red' } }],
+  ['a text that no URL can hold', { name: 'A', filter: { text: 'a'.repeat(longestText + 1) } }],
   ['sizes the wrong way around', { name: 'A', filter: { minAmount: 2, maxAmount: 1 } }],
 ])('refuses %s', async (_, json) => {
   expect((await call('POST', '/transactions/saved', json)).status).toBe(400);
