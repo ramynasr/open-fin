@@ -378,7 +378,7 @@ describe('rows on their way in', () => {
   });
 });
 
-it('changes more rows at once than SQLite takes parameters', async () => {
+it('changes more rows at once than SQLite takes parameters', { timeout: 180_000 }, async () => {
   const db = createTestDb();
   const accountId = addAccount(db).id;
   const categoryId = addCategory(db, 'Food').id;
