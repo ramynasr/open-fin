@@ -350,7 +350,7 @@ it('does not link to the register for a figure without lines', async () => {
 it('does not link to the register for a figure that it could have, but has no lines', async () => {
   serve(base);
   // The register could list this month. There is nothing in it.
-  open('?date=2026-01-01..2026-12-31&currency=CAD&period=2026-12');
+  open('?date=2020-01-01..2020-12-31&currency=CAD&period=2020-03');
   const panel = await screen.findByRole('dialog');
   expect(await within(panel).findByText('0 lines')).toBeTruthy();
   expect(within(panel).queryByRole('link', { name: 'Open in Transactions' })).toBeNull();
