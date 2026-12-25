@@ -1,0 +1,57 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { ClientResponse } from 'hono/client';
+import { toast } from 'sonner';
+import { backupType, type CheckedBackup } from '@/shared/data';
+import { api, send } from '@/web/lib/api';
+import { fetchData } from '@/web/lib/data-version';
+import { featureQuery, invalidate } from '@/web/lib/invalidation';
+
+export const replacedQuery = featureQuery({
+  queryKey: ['data', 'replaced'],
+  dependsOn: [],
+  queryFn: () => send(api.data.replaced.$get()),
+});
+
+/** Where the records to check come from: a file, or the ones an earlier restore replaced. */
+export type Source = { file: File } | { replacedId: string };
+
+/** Has the server check records that are to be restored. Nothing is replaced yet. */
+export const useCheckBackup = () =>
+  useMutation({
+    mutationFn: (source: Source): Promise<CheckedBackup> => {
+      if ('replacedId' in source) {
+        const param = { id: source.replacedId };
+        return send(api.data.replaced[':id'].check.$post({ param }));
+      }
+      // The typed client only sends JSON and forms.
+      const request = fetchData('/api/data/restore', {
+        method: 'POST',
+        headers: { 'content-type': backupType },
+        body: source.file,
+      });
+      return send(request as Promise<ClientResponse<CheckedBackup, 201, 'json'>>);
+    },
+  });
+
+/** The answer comes from the restored records, on which `useReplacements` loads every page anew. */
+export const useRestore = () =>
+  useMutation({
+    mutationFn: (id: string) => send(api.data.restore[':id'].$post({ param: { id } })),
+    onError: (error) => toast.error(error.message),
+  });
+
+/** Has the server delete the copy it checked. It would do so by itself before the next one. */
+export const giveUpRestore = () => void send(api.data.restore.$delete()).catch(() => {});
+
+export function useDeleteReplaced(onDeleted: () => void) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => send(api.data.replaced[':id'].$delete({ param: { id } })),
+    onSuccess: () => {
+      toast.success('The replaced records are deleted');
+      onDeleted();
+    },
+    onError: (error) => toast.error(error.message),
+    onSettled: () => invalidate(client, 'data'),
+  });
+}

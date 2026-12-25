@@ -1,0 +1,128 @@
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { type CheckedBackup, dataVersionHeader } from '@/shared/data';
+import { openPage, press, refusal } from '../records/testing';
+
+vi.unmock('@/web/lib/load-preferences');
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.documentElement.className = '';
+  localStorage.clear();
+});
+
+const preferences = { currency: 'CAD', weekStart: 'sunday', theme: 'light', hideAmounts: false };
+const checked: CheckedBackup = {
+  id: '01890000-0000-7000-8000-000000000001',
+  createdAt: '2026-03-01T15:00:00.000Z',
+  accounts: 1,
+  transactions: 1204,
+  from: '2025-01-02',
+  to: '2026-02-28',
+  isUpgraded: true,
+};
+
+it('restores only after the backup is checked and the word is typed', async () => {
+  const sent: string[] = [];
+  const changes = openPage('/settings/data', ({ method, path }) => {
+    if (method !== 'GET') sent.push(`${method} ${path}`);
+    if (path === '/api/data/preferences') return preferences;
+    if (path === '/api/data/replaced') return [];
+    return path === '/api/data/restore' && method === 'POST' ? checked : null;
+  });
+  const chooser = await screen.findByLabelText('Backup file');
+  fireEvent.change(chooser, { target: { files: [new File(['x'], 'backup.tar.gz')] } });
+  const dialog = await screen.findByRole('alertdialog');
+  expect(dialog.textContent).toContain(
+    '1 account and 1,204 transactions, from Jan 2, 2025 to Feb 28',
+  );
+  expect(dialog.textContent).toContain('older version');
+  press('Replace my records');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(sent).toEqual(['POST /api/data/restore', 'DELETE /api/data/restore']));
+
+  fireEvent.change(chooser, { target: { files: [new File(['x'], 'backup.tar.gz')] } });
+  fireEvent.change(await screen.findByLabelText(/Type replace/), { target: { value: 'replace' } });
+  press('Replace my records');
+  await waitFor(() => expect(sent.at(-1)).toBe(`POST /api/data/restore/${checked.id}`));
+  expect(changes).toHaveLength(4);
+});
+
+it('says why a file is refused, and that nothing happened', async () => {
+  openPage('/settings/data', ({ method, path }) => {
+    if (path === '/api/data/preferences') return preferences;
+    return method === 'POST'
+      ? refusal(422, 'not_a_backup', 'This is not a backup of Open Fin')
+      : [];
+  });
+  fireEvent.change(await screen.findByLabelText('Backup file'), {
+    target: { files: [new File(['x'], 'photo.db')] },
+  });
+  expect((await screen.findByRole('alert')).textContent).toBe(
+    'Nothing was restored. This is not a backup of Open Fin',
+  );
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+});
+
+it('loads everything anew when an answer comes from other records', async () => {
+  let version = 'one';
+  let asked = 0;
+  const headersSent: (string | null)[] = [];
+  openPage('/settings/data', ({ method, path }) => {
+    if (path === '/api/data/replaced') asked += 1;
+    const body =
+      path === '/api/data/preferences' ? preferences : method === 'GET' ? [] : preferences;
+    return Response.json(body, { headers: { [dataVersionHeader]: version } });
+  });
+  const answer = fetch;
+  vi.stubGlobal('fetch', (input: string, init: RequestInit) => {
+    if (init.method === 'PATCH') headersSent.push(new Headers(init.headers).get(dataVersionHeader));
+    return answer(input, init);
+  });
+  await screen.findByRole('heading', { name: 'Restore' });
+  await waitFor(() => expect(asked).toBe(1));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Hide amounts' })[0] as HTMLElement);
+  await waitFor(() => expect(headersSent).toEqual(['one']));
+  expect(asked).toBe(1);
+
+  version = 'two';
+  // What a page does when someone comes back to it.
+  document.dispatchEvent(new Event('visibilitychange'));
+  expect(await screen.findByText(/were just restored/)).toBeTruthy();
+  await waitFor(() => expect(asked).toBe(2));
+  await waitFor(() => expect(document.activeElement?.id).toBe('content'));
+});
+
+it('saves each preference at once, and takes it back when the server refuses', async () => {
+  let isRefused = false;
+  let stored: Record<string, unknown> = preferences;
+  const changes = openPage('/settings/preferences', ({ method, body }) => {
+    if (method === 'PATCH') {
+      if (isRefused) return refusal(409, 'conflict', 'Not now.');
+      stored = { ...stored, ...(body as object) };
+    }
+    return stored;
+  });
+  fireEvent.click(await screen.findByRole('radio', { name: 'Dark' }));
+  expect(document.documentElement.classList.contains('dark')).toBe(true);
+  await waitFor(() => expect(changes).toHaveLength(1));
+  expect(changes[0]).toMatchObject({ body: { theme: 'dark' } });
+
+  isRefused = true;
+  fireEvent.click(screen.getByRole('switch', { name: 'Hide amounts' }));
+  expect(await screen.findByText('Your choice was not saved. Not now.')).toBeTruthy();
+  await waitFor(() =>
+    expect(screen.getByRole('switch', { name: 'Hide amounts' }).getAttribute('aria-checked')).toBe(
+      'false',
+    ),
+  );
+});
+
+it('hides amounts for as long as it does not know whether to', async () => {
+  openPage('/settings/preferences', () => refusal(400, 'bad_request', 'No'));
+  expect(await screen.findByText('Your preferences could not load')).toBeTruthy();
+  expect(screen.getAllByRole('button', { name: 'Show amounts' }).length).toBeGreaterThan(0);
+});

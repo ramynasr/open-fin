@@ -1,0 +1,166 @@
+import { globSync } from 'node:fs';
+import type { Page } from '@playwright/test';
+import SqliteDatabase from 'better-sqlite3';
+import { closeDatabase, openDatabase } from '../src/db/client';
+import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing';
+import { expect, test } from './test';
+
+const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 640;
+
+/** Every page of the app, from its route files, so that a new page is looked at without being listed. */
+function pages(databasePath: string): string[] {
+  const db = new SqliteDatabase(databasePath, { readonly: true });
+  const idOf: Record<string, unknown> = {
+    $accountId: db
+      .prepare(`select account_id from transactions group by 1 order by count(*) desc limit 1`)
+      .pluck()
+      .get(),
+  };
+  db.close();
+  return globSync('**/*.tsx', { cwd: 'src/web/routes' })
+    .filter((file) => file !== '__root.tsx' && !file.startsWith('dev/'))
+    .map((file) =>
+      file
+        .replace(/(^|\/)index\.tsx$|\.tsx$/, '')
+        .split('/')
+        .map((part) => {
+          if (!part.startsWith('$')) return part;
+          if (!idOf[part]) throw new Error(`Say here which record stands for ${part}`);
+          return idOf[part];
+        })
+        .join('/'),
+    )
+    .map((path) => `/${path}`)
+    .sort();
+}
+
+/** The amounts that anyone could read on the page or hear from it, wherever they are written. */
+const amountsOn = (page: Page) =>
+  page.evaluate(() => {
+    const money = /(?:US)?\$\s?\d[\d,.]*|(?<![\d.,-])\d[\d,]*\.\d\d(?![\d%.])/g;
+    const texts = [document.title];
+    for (const element of document.querySelectorAll('body *')) {
+      if (element.closest('script, style')) continue;
+      // Joined, because React writes a figure and the text after it, such as a "%", apart.
+      const own = [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE);
+      texts.push(own.map((node) => node.textContent).join(''));
+      for (const name of ['aria-label', 'aria-valuetext', 'aria-description', 'title', 'alt']) {
+        texts.push(element.getAttribute(name) ?? '');
+      }
+      if (element instanceof HTMLInputElement) texts.push(element.value);
+      if (element instanceof HTMLTextAreaElement) texts.push(element.value);
+    }
+    return [...new Set(texts.flatMap((text) => text.match(money) ?? []))];
+  });
+
+async function settle(page: Page) {
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await expect(page.locator('main [role=status], [data-slot=skeleton]')).toHaveCount(0);
+}
+
+/** What the filter, the grouping and the view can do to pages with figures. */
+const views = [
+  '/transactions?amount=1000..500000',
+  '/transactions?category=none',
+  '/spending?view=table',
+  '/spending?by=tag&compare=average-3',
+  '/reports?date=recent-6-month&view=matrix',
+  '/reports?date=recent-6-month&type=net',
+  '/reports?date=recent-6-month&by=payee&refunds=separate&amount=1000..500000',
+  '/reports/print?date=recent-6-month&view=matrix&amount=1000..500000',
+];
+
+test('no page shows an amount while amounts are hidden', async ({ page, freshApp }) => {
+  test.setTimeout(240_000);
+  const all = [...pages(freshApp.databasePath), ...views];
+  const hide = (hideAmounts: boolean) =>
+    page.request.patch(`${freshApp.url}/api/data/preferences`, { data: { hideAmounts } });
+
+  // First that amounts are found where there are some. Else a page that is empty would pass.
+  const withAmounts = ['/transactions', '/accounts', '/spending', '/reports', ...views];
+  for (const path of withAmounts) {
+    await page.goto(freshApp.url + path);
+    await settle(page);
+    expect((await amountsOn(page)).length, `amounts on ${path}`).toBeGreaterThan(0);
+  }
+
+  await hide(true);
+  for (const path of all) {
+    await page.goto(freshApp.url + path);
+    await settle(page);
+    expect(await amountsOn(page), path).toEqual([]);
+
+    // The tooltip and the line under the pointer of each chart.
+    for (const chart of await page.locator('main .recharts-surface:visible').all()) {
+      if (isPhone(page)) break;
+      await chart.hover({ force: true });
+      expect(await amountsOn(page), `chart on ${path}`).toEqual([]);
+    }
+  }
+});
+
+test('panels and forms keep hidden amounts to themselves', async ({ page, freshApp }) => {
+  await page.request.patch(`${freshApp.url}/api/data/preferences`, { data: { hideAmounts: true } });
+  const opened = async (what: string) => {
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    expect(await amountsOn(page), what).toEqual([]);
+  };
+
+  const db = openDatabase(freshApp.databasePath);
+  const card = { name: 'Card', type: 'credit_card', creditLimit: 500_000 } as const;
+  const { id: accountId } = addAccount(db, card);
+  addTransaction(db, { accountId, amount: -9000, payeeId: addPayee(db, 'Tidewater').id });
+  closeDatabase(db);
+  await page.goto(`${freshApp.url}/transactions?account=${accountId}`);
+  await settle(page);
+  await page.getByRole('treegrid', { name: 'Transactions' }).focus();
+  await page.keyboard.press('Enter');
+  await opened('editing a transaction');
+  await page.getByRole('button', { name: 'Split into parts' }).click();
+  // Parts that do not add up are told in figures too.
+  const part = page.getByLabel('Amount of part 1', { exact: true });
+  await part.fill('1.23');
+  await part.blur();
+  await opened('a split that does not add up');
+
+  await page.goto(`${freshApp.url}/spending`);
+  await settle(page);
+  await page.locator('main tr[data-row]').first().click();
+  await opened('the lines behind a figure');
+
+  await page.goto(`${freshApp.url}/accounts/${accountId}`);
+  await settle(page);
+  await page
+    .getByRole('button', { name: /^Actions for/ })
+    .first()
+    .click();
+  await page.getByRole('menuitem', { name: /^Edit/ }).click();
+  await opened('editing an account');
+  const limit = page.getByLabel('Credit limit');
+  await expect(limit).toHaveValue('••••');
+  await limit.focus();
+  await expect(limit).not.toHaveValue('••••');
+});
+
+test('the switch hides amounts at once, stays after a reload, and shows them again', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(`${freshApp.url}/accounts`);
+  await settle(page);
+  expect((await amountsOn(page)).length).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Hide amounts' }).press('Enter');
+  await expect(page.getByText('Amount hidden').first()).toBeAttached();
+  expect(await amountsOn(page)).toEqual([]);
+  await page.reload();
+  await settle(page);
+  expect(await amountsOn(page)).toEqual([]);
+
+  // Files are for the owner. The page that offers them says that they have the amounts.
+  const text = await (await page.request.get(`${freshApp.url}/api/data/export`)).text();
+  expect(text).toMatch(/"amount":-?\d+/);
+  await page.getByRole('button', { name: 'Show amounts' }).press('Enter');
+  await expect(page.getByText('Amount hidden')).toHaveCount(0);
+});
