@@ -11,6 +11,7 @@ import {
 import type { Refund, RefundCredit, RefundList } from '../../../shared/refunds.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
+import { ledgerLines } from '../../lib/ledger.ts';
 
 const creditAccount = alias(accounts, 'credit_account');
 const creditPayee = alias(payees, 'credit_payee');
@@ -51,13 +52,23 @@ export const creditFields = (payee: typeof payees | typeof creditPayee) => ({
 const versionOf = (contents: unknown[]) =>
   createHash('sha256').update(JSON.stringify(contents)).digest('base64url').slice(0, 20);
 
+/** Those that are transfers, with all their parts, and that reports leave out for it. */
+function leftOutTransfers(db: Db, transactionIds: string[]): Set<string> {
+  if (transactionIds.length === 0) return new Set();
+  const lines = ledgerLines(db, { scope: 'all', transactionIds });
+  const isOut = ({ kind, countsAs }: (typeof lines)[number]) =>
+    kind === 'transfer' && countsAs === null;
+  const byCredit = Map.groupBy(lines, ({ transactionId }) => transactionId);
+  return new Set([...byCredit].filter(([, own]) => own.every(isOut)).map(([id]) => id));
+}
+
 /**
  * Whether a refund was received is not stored but follows from its credit: one that is not deleted,
  * is still money in, and in the currency of the refund. So deleting the credit makes the refund
  * expected again, and restoring it brings the link back, without anything to keep in step.
  */
 function readRefunds(db: Db, where: SQL | undefined, on: string): Refund[] {
-  return db
+  const rows = db
     .select({
       own: getTableColumns(refunds),
       payeeName: payees.name,
@@ -87,21 +98,26 @@ function readRefunds(db: Db, where: SQL | undefined, on: string): Refund[] {
     .leftJoin(creditPayee, eq(creditPayee.id, transactions.payeeId))
     .where(where)
     .orderBy(asc(refunds.expectedDate), asc(refunds.id))
-    .all()
-    .map(({ own, payeeName, currency, credit: found, isThere }): Refund => {
-      const { id, payeeId, accountId, categoryId, amount, expectedDate, notes } = own;
-      const credit = isThere ? (found as RefundCredit) : null;
-      return {
-        ...{ id, payeeName, accountId, currency, categoryId, amount, expectedDate, notes },
-        status: credit ? 'received' : 'expected',
-        overdue: !credit && expectedDate < on,
-        credit,
-        version: versionOf([
-          ...[payeeId, accountId, currency, categoryId, amount, expectedDate, notes],
-          credit?.id,
-        ]),
-      };
-    });
+    .all();
+  const leftOut = leftOutTransfers(
+    db,
+    rows.flatMap(({ isThere, own }) => (isThere && own.transactionId) || []),
+  );
+  return rows.map(({ own, payeeName, currency, credit: found, isThere }): Refund => {
+    const { id, payeeId, accountId, categoryId, amount, expectedDate, notes } = own;
+    const credit = isThere ? (found as RefundCredit) : null;
+    return {
+      ...{ id, payeeName, accountId, currency, categoryId, amount, expectedDate, notes },
+      status: credit ? 'received' : 'expected',
+      overdue: !credit && expectedDate < on,
+      credit,
+      isLeftOut: !!credit && leftOut.has(credit.id),
+      version: versionOf([
+        ...[payeeId, accountId, currency, categoryId, amount, expectedDate, notes],
+        credit?.id,
+      ]),
+    };
+  });
 }
 
 /** Those still expected, the earliest first. */

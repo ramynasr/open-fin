@@ -172,6 +172,12 @@ function RefundTable({ rows, today, onAsk, ...rest }: RefundTableProps) {
       </span>
     ),
   };
+  const hint = ({ isLeftOut }: Refund) =>
+    isLeftOut && (
+      <span className="block whitespace-normal text-xs text-muted-foreground">
+        Its transaction is filed as a transfer, so spending leaves it out.
+      </span>
+    );
   const lateness = ({ overdue }: Refund) =>
     overdue ? 'text-destructive' : 'text-muted-foreground';
 
@@ -196,6 +202,7 @@ function RefundTable({ rows, today, onAsk, ...rest }: RefundTableProps) {
           {row.notes && (
             <span className="block truncate text-xs text-muted-foreground">{row.notes}</span>
           )}
+          {hint(row)}
         </>
       ),
     },
@@ -240,6 +247,7 @@ function RefundTable({ rows, today, onAsk, ...rest }: RefundTableProps) {
                 <span className={lateness(row)}>{parts.when(row)}</span>
               </div>
               <div className="truncate text-xs text-muted-foreground">{parts.where(row)}</div>
+              {hint(row)}
             </div>
             <div className="shrink-0 text-right">{parts.amount(row)}</div>
             {parts.actions(row)}

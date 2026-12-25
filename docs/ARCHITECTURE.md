@@ -421,7 +421,7 @@ What is told, and when:
 | `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
 | `goal_reached` | Each time what is saved comes to the target | Active goals, also right after a change to a goal or its entries. One that is completed or archived, or has money set aside in a closed account, is remembered without a word, so reopening it is no news |
 | `plan_low` | Low, and over: each once for a currency and month | What is left in the plan of this month (`readPlan`), against its income. Low is at 10 % (a setting) of the income or less, and over is below zero. A bill that passes both is told as over. Without income in the plan nothing is told. It also looks right after a change to the plan. A change to a goal, a series or an account waits for the next transaction or the daily look |
-| `refund_overdue` | The refund and its expected day, so a later day is news again | Refunds still expected 1 day (a setting) or more after their day, in open accounts. Not one whose day was over before it was entered |
+| `refund_overdue` | The refund and its expected day, so a later day is news again | Refunds still expected 1 day (a setting) or more after their day, in open accounts. Not one whose day was over when it was entered, or when it was moved to that day (`markAsTold`) |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
@@ -1693,6 +1693,8 @@ contract is `src/shared/refunds.ts`.
   it. Undo of a link sends `isUndo`, which remembers nothing.
 - **Linking changes nothing in the credit**, with one exception: with `fileCredit` one without a category gets
   that of the refund, as a choice of the owner. Unlinking leaves it.
+- **A linked credit can still be filed as a transfer**, by hand or by a rule. The refund stays received, and
+  `isLeftOut` says that reports do not count its credit. The page shows that on the row.
 - **A `version`** goes with each change, link and deletion. An outdated one is a 409 `refund_changed`. One that
   was received has to be unlinked before it can be changed, but not before it can be deleted.
 - **The credit of a refund is left alone** by what works by itself: it pays no recurring item, is not proposed as

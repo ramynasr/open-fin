@@ -100,6 +100,8 @@ export interface Refund {
   /** Still expected after its day. */
   overdue: boolean;
   credit: RefundCredit | null;
+  /** The credit was filed as a transfer since it was linked, so no report counts it. */
+  isLeftOut: boolean;
   /** Stands for all of it but the credit's own details. */
   version: string;
 }
