@@ -139,6 +139,21 @@ describe('selection', () => {
     expect(selection()).toEqual(noRows);
   });
 
+  it('selects the query itself from the header box when all of its rows are here', () => {
+    const selection = showSelectable({}, rows.length);
+    fireEvent.click(box('Select all loaded rows'));
+    expect(selection()).toEqual({ kind: 'matching', except: new Set() });
+    expect(screen.getByText('All 4 matching rows selected')).toBeTruthy();
+    fireEvent.click(box('Select all loaded rows'));
+    expect(selection()).toEqual(noRows);
+  });
+
+  it('selects only rows from the header box while nobody knows how many there are', () => {
+    const selection = showSelectable();
+    fireEvent.click(box('Select all loaded rows'));
+    expect(selection()).toEqual({ kind: 'rows', ids: new Set(['a', 'b', 'c', 'd']) });
+  });
+
   it('takes the focus back when the bar that had it goes, but not from elsewhere', () => {
     showSelectable({ toolbar: <input aria-label="Search" /> });
     expect(document.activeElement).toBe(document.body);
@@ -236,6 +251,38 @@ describe('keyboard', () => {
     expect(onRowActivate).toHaveBeenCalledWith(rows[0]);
     const active = document.getElementById(grid().getAttribute('aria-activedescendant') ?? '');
     expect(active?.dataset.row).toBe('a');
+  });
+
+  it('presses the control of the active row that names the key', () => {
+    const onPress = vi.fn();
+    const button = (row: Row) => (
+      <button type="button" aria-keyshortcuts="T" onClick={() => onPress(row.id)}>
+        Tags
+      </button>
+    );
+    show({ columns: [...columns, { id: 'tags', header: 'Tags', cell: button }] });
+    fireEvent.focus(grid());
+    press('ArrowDown');
+    press('t');
+    expect(onPress.mock.calls).toEqual([['b']]);
+    press('t', { metaKey: true });
+    press('x');
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('says which keys it takes', () => {
+    const help = () => {
+      const id = grid().getAttribute('aria-describedby') ?? '';
+      return document.getElementById(id)?.textContent;
+    };
+    const { unmount } = show();
+    expect(help()).toBe('Arrow keys move between the rows.');
+    unmount();
+    const selection = { value: noRows, onChange: vi.fn() };
+    show({ selection, onRowActivate: vi.fn(), keyHelp: 'T changes the tags.' });
+    expect(help()).toBe(
+      'Arrow keys move between the rows. Space selects a row. Enter opens it. T changes the tags.',
+    );
   });
 
   it('finds a new active row when the last one has left the list', () => {

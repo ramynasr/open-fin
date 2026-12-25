@@ -103,7 +103,10 @@ export interface DataTableProps<T extends object> {
   selection?: {
     value: RowSelection;
     onChange: (selection: RowSelection) => void;
-    /** Rows the query finds in all. When more than are loaded, the table offers to select them. */
+    /**
+     * Rows the query finds in all. When more than are loaded, the table offers to select them; when
+     * all are loaded, the header box does so at once.
+     */
     matchingCount?: number;
     /** Buttons that act on the selection, shown beside its count. */
     actions?: ReactNode;
@@ -114,6 +117,11 @@ export interface DataTableProps<T extends object> {
   getSubRows?: (row: T) => readonly T[] | undefined;
   /** Runs on a click on the row, or Enter. */
   onRowActivate?: (row: T) => void;
+  /**
+   * Says what the keys of its cells do. A control with `aria-keyshortcuts="T"` is pressed by T while
+   * its row is the active one; such controls need `tabIndex={-1}`, as the table is one Tab stop.
+   */
+  keyHelp?: string;
 
   /** Whether more rows can be loaded. Leave out when all of them are here. */
   more?: 'idle' | 'loading' | 'error';
@@ -230,6 +238,7 @@ export function DataTable<T extends object>({
   getSection,
   getSubRows,
   onRowActivate,
+  keyHelp,
   more,
   onEndReached,
   loading = false,
@@ -423,6 +432,14 @@ export function DataTable<T extends object>({
     },
   }));
 
+  /** The control in a row that says it answers to this key. */
+  const controlFor = (id: string, key: string) =>
+    [
+      ...(document
+        .getElementById(`${gridId}${id}`)
+        ?.querySelectorAll<HTMLElement>('[aria-keyshortcuts]') ?? []),
+    ].find((element) => element.getAttribute('aria-keyshortcuts') === key.toUpperCase());
+
   function handleKeyDown(event: KeyboardEvent<HTMLTableElement>) {
     // Keys pressed in a control inside a cell belong to that control.
     if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey) {
@@ -440,7 +457,8 @@ export function DataTable<T extends object>({
     };
     const destination = moves[event.key];
     const acts = [' ', 'Enter', 'ArrowLeft', 'ArrowRight'].includes(event.key);
-    if (destination === undefined && !acts) return;
+    const control = activeId === null ? undefined : controlFor(activeId, event.key);
+    if (destination === undefined && !acts && !control) return;
     // The active row has left the list, so start again from the rows in view.
     if (!row && event.key !== 'Home' && event.key !== 'End') {
       const first = topRowId();
@@ -450,6 +468,7 @@ export function DataTable<T extends object>({
     else if (!row) return;
     // Show the row first, so that nobody changes one they cannot see.
     else if (!inView(row.id)) moveTo(position);
+    else if (control) control.click();
     else if (event.key === ' ') {
       if (row.depth === 0) toggleSelected(row.id, event.shiftKey);
     } else if (event.key === 'Enter') onRowActivate?.(row.original);
@@ -489,11 +508,20 @@ export function DataTable<T extends object>({
 
   const columnCount =
     (asCards ? 1 : visible.length) + Number(Boolean(selection)) + Number(Boolean(getSubRows));
+  const help = [
+    'Arrow keys move between the rows.',
+    selection && 'Space selects a row.',
+    onRowActivate && 'Enter opens it.',
+    !asCards && keyHelp,
+  ];
   const minWidth = visible.reduce((sum, { width = 140 }) => sum + width, 0);
 
   return (
     <div className="space-y-3">
       {toolbarRow}
+      <p id={`${gridId}help`} className="sr-only">
+        {help.filter(Boolean).join(' ')}
+      </p>
       {/* Clipped, not hidden: then the bar with the selection can stick to the screen. */}
       <div className="overflow-clip rounded-xl border bg-card">
         <div ref={scrollRef} className={cn('relative overflow-auto overscroll-contain', className)}>
@@ -503,6 +531,7 @@ export function DataTable<T extends object>({
             tabIndex={0}
             role={getSubRows ? 'treegrid' : 'grid'}
             aria-label={label}
+            aria-describedby={`${gridId}help`}
             // -1 stands for a number that is not known yet.
             aria-rowcount={more ? -1 : items.length + 1}
             aria-multiselectable={selection ? true : undefined}
@@ -537,6 +566,7 @@ export function DataTable<T extends object>({
                     <SelectAll
                       selection={selection.value}
                       loadedIds={selectableIds}
+                      total={selection.matchingCount}
                       onChange={replaceSelection}
                     />
                   </HeaderCell>
@@ -835,13 +865,16 @@ function Spacer({ height }: { height: number }) {
 function SelectAll({
   selection,
   loadedIds,
+  total,
   onChange,
 }: {
   selection: RowSelection;
   loadedIds: readonly string[];
+  total?: number;
   onChange: (selection: RowSelection) => void;
 }) {
   const state = loadedState(selection, loadedIds);
+  const isAllLoaded = total !== undefined && total <= loadedIds.length;
   return (
     <Checkbox
       aria-label="Select all loaded rows"
@@ -849,7 +882,7 @@ function SelectAll({
       indeterminate={state === 'some'}
       onCheckedChange={() => {
         if (state === 'all') onChange(noRows);
-        else if (selection.kind === 'matching') onChange(everyMatch);
+        else if (selection.kind === 'matching' || isAllLoaded) onChange(everyMatch);
         else onChange(setSelected(noRows, loadedIds, true));
       }}
     />

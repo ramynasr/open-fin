@@ -362,6 +362,11 @@ invented data in all its states.
   chart, asks `useAmountsHidden()`.
 - `DataTable` selection is a `RowSelection`: either row ids, or `matching`, which means every row of
   the current query except some. Send the query and the exceptions to the server for the second kind.
+  Give `matchingCount` once the total is known: the header box then selects `matching` as soon as all
+  rows are loaded, and before that the table offers it.
+- A control in a cell gets a key with `aria-keyshortcuts="T"`, which presses it in the active row, and
+  `tabIndex={-1}`, because the table is one Tab stop. Say what the keys do in `keyHelp`, which screen
+  readers read out with the table, and in the control's `title`.
   Reset the selection when the query changes, and call `pruneSelection` when a complete list
   refreshes without some of its rows. Give the query as `queryKey` too, so that the table goes back to
   its top when it changes.
