@@ -28,6 +28,8 @@ export type MergeRequest = z.infer<typeof mergeRequest>;
 export interface AdjustedFilter {
   use: 'savedFilters' | 'savedReports';
   name: string;
+  /** No part is gone, but it leaves out what went into something that it leaves out. */
+  findsLess?: true;
 }
 
 /**

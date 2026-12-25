@@ -1247,7 +1247,8 @@ takes one of the two out, also where a category above or below is the cause. It 
 out, unless the filter asks for all around that as well: then it would find more than it should. The answer
 to the merge names these filters and reports in `adjusted`, and the app tells the owner to look at them.
 What was under a part that goes stays left out by its own name: "Food but not Chips". Only lines that are now
-directly in the target can come back. Moving a category changes no filter, because the owner can move it
+directly in the target can come back. A filter that keeps all its parts and yet finds less, as "all but Snacks"
+does once it is "all but Food", is named with `findsLess`; one that finds more is not. Moving a category changes no filter, because the owner can move it
 back; the answer names in `emptied` those that find nothing any more, and the app says so.
 The page of one account does not offer them, because they are for all
 accounts. `NameDialog` in `src/web/components/` asks for the name of a filter or a report.
