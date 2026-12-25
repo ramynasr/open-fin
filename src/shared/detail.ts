@@ -157,7 +157,7 @@ function groupWith(groups: readonly ReportGroup[], key: string): ReportGroup | u
 }
 
 /** The largest first, and the newest of equal ones. `lines` are oldest first. */
-const largestOf = (lines: readonly LedgerLine[], config: ReportConfig) =>
+export const largestOf = (lines: readonly LedgerLine[], config: ReportConfig) =>
   lines
     .toReversed()
     .map((line) => ({ line, size: sumLines([line], config) }))
