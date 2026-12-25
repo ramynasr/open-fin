@@ -1,0 +1,94 @@
+import { type ReactNode, useId, useState } from 'react';
+import { Button } from '@/web/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/web/components/ui/dialog';
+import { Input } from '@/web/components/ui/input';
+
+interface ConfirmDialogProps extends ConfirmFormProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+interface ConfirmFormProps {
+  title: string;
+  description?: ReactNode;
+  /** Says what will happen, for example "Delete account". */
+  confirmLabel: string;
+  cancelLabel?: string;
+  /** For actions that remove something. */
+  destructive?: boolean;
+  /** Locks the button until this name is typed, for actions that cannot be undone. */
+  typeToConfirm?: string;
+  pending?: boolean;
+  onConfirm: () => void;
+}
+
+/** Asks before an action. The caller closes it, when the action is done if that takes time. */
+export function ConfirmDialog({ open, onOpenChange, ...form }: ConfirmDialogProps) {
+  return (
+    <Dialog open={open} onOpenChange={(next) => !form.pending && onOpenChange(next)}>
+      <DialogContent role="alertdialog" showCloseButton={false}>
+        {/* Unmounts with the dialog, so that a typed name never carries over to the next one. */}
+        <ConfirmForm {...form} onCancel={() => onOpenChange(false)} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ConfirmForm({
+  title,
+  description,
+  confirmLabel,
+  cancelLabel = 'Cancel',
+  destructive = false,
+  typeToConfirm,
+  pending = false,
+  onConfirm,
+  onCancel,
+}: ConfirmFormProps & { onCancel: () => void }) {
+  const fieldId = useId();
+  const [typed, setTyped] = useState('');
+  const locked = pending || (typeToConfirm !== undefined && typed.trim() !== typeToConfirm.trim());
+  return (
+    <form
+      className="grid gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!locked) onConfirm();
+      }}
+    >
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+        {description && <DialogDescription>{description}</DialogDescription>}
+      </DialogHeader>
+      {typeToConfirm !== undefined && (
+        <div className="space-y-1.5">
+          <label htmlFor={fieldId}>
+            Type <strong>{typeToConfirm}</strong> to confirm
+          </label>
+          <Input
+            id={fieldId}
+            autoComplete="off"
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+          />
+        </div>
+      )}
+      <DialogFooter>
+        <Button variant="outline" disabled={pending} onClick={onCancel}>
+          {cancelLabel}
+        </Button>
+        <Button type="submit" variant={destructive ? 'destructive' : 'default'} disabled={locked}>
+          {pending ? 'Working…' : confirmLabel}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
