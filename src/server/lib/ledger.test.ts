@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../db/client.ts';
 import { transactions } from '../../db/schema/index.ts';
 import { saveAnchor, setOpeningBalance } from './anchors.ts';
@@ -9,6 +9,7 @@ import {
   countsIn,
   type LedgerFilter,
   ledgerLines,
+  matchingLineIds,
   matchingTransactionIds,
   sumByAccount,
   sumByCategory,
@@ -25,12 +26,17 @@ import {
   addTransaction,
   createTestDb,
 } from './testing.ts';
+import { setParts, updateTransactions } from './transactions.ts';
 
 let db: Db;
 let chequing: string;
 beforeEach(() => {
   db = createTestDb();
   chequing = addAccount(db).id;
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 const spend = (amount: number, values: Partial<Parameters<typeof addTransaction>[1]> = {}) =>
@@ -76,7 +82,8 @@ describe('lines', () => {
   it('do not bring back what a part had before its parent changed', () => {
     const payee = addPayee(db, 'Old payee').id;
     const old = { payeeId: payee, flag: 'red', originalDescription: 'OLD' } as const;
-    spend(-900, { parts: [{ amount: -900, ...old }] });
+    const { id } = spend(-900, { parts: [{ amount: -900 }] });
+    db.update(transactions).set(old).where(eq(transactions.parentId, id)).run();
     expect(ledgerLines(db, { scope: 'all' })).toMatchObject([
       { payeeId: null, payeeName: null, flag: null, originalDescription: null },
     ]);
@@ -176,6 +183,18 @@ describe('inclusion', () => {
       expect(totalsOf(ledgerLines(db, { scope: 'plan' }))).toMatchObject([
         { spending: 40, income: 300 },
       ]);
+    });
+
+    it('counts the interest once a payment is split into principal and interest', () => {
+      const [payment, transfer] = ledgerLines(db, { scope: 'all' });
+      const interest = addCategory(db, 'Interest').id;
+      const parts = [
+        { amount: -3800, categoryId: transfer?.categoryId ?? null },
+        { amount: -1200, categoryId: interest },
+      ];
+      setParts(db, payment?.id ?? '', parts, 'manual');
+      expect(amounts({ scope: 'reports', categoryIds: [interest] })).toEqual([-1200]);
+      expect(amounts({ scope: 'reports' })).not.toContain(-3800);
     });
 
     it('is judged line by line when excluded lines are shown too', () => {
@@ -290,6 +309,40 @@ describe('filters', () => {
     expect(amounts({ text: 'Corner' })).toEqual([-1, -2, -3, -4]);
     expect(amounts({ text: '0% 4' })).toEqual([-3]);
     expect(amounts({ text: '' })).toHaveLength(5);
+  });
+
+  it('search French bank text with or without its accents', () => {
+    spend(-1, { originalDescription: 'ÉPICERIE MONTRÉAL QC' });
+    spend(-2, { payeeId: addPayee(db, 'Pâtisserie Noël').id });
+    spend(-3, { notes: 'Reçu à garder' });
+    expect(amounts({ text: 'épicerie' })).toEqual([-1]);
+    expect(amounts({ text: 'epicerie montreal' })).toEqual([-1]);
+    expect(amounts({ text: 'NOEL' })).toEqual([-2]);
+    expect(amounts({ text: 'RECU A' })).toEqual([-3]);
+  });
+
+  it('take more ids than SQLite takes parameters', () => {
+    const { id } = spend(-1, { payeeId: addPayee(db, 'Shop').id });
+    const many = Array.from({ length: 40_000 }, (_, index) => `gone-${index}`);
+    expect(amounts({ transactionIds: [...many, id] })).toEqual([-1]);
+    expect(amounts({ accountIds: [...many, chequing], payeeIds: many })).toEqual([]);
+    expect(amounts({ categoryIds: many, tagIds: many })).toEqual([]);
+  });
+
+  it('find the lines to recategorise, which the parts of a split are', () => {
+    const [food, home] = [addCategory(db, 'Food').id, addCategory(db, 'Home').id];
+    const parts = [
+      { amount: -10, categoryId: food },
+      { amount: -20, categoryId: home },
+    ];
+    const split = spend(-30, { parts });
+    const plain = spend(-1, { categoryId: food });
+    const ids = matchingLineIds(db, { scope: 'all', categoryIds: [food] });
+    expect(ids).toHaveLength(2);
+    expect(updateTransactions(db, ids, { categoryId: home }, 'manual').toSorted()).toEqual(
+      [split.id, plain.id].toSorted(),
+    );
+    expect(amounts({ categoryIds: [home] }).toSorted()).toEqual([-1, -10, -20]);
   });
 
   it('find the transactions behind the lines, each once', () => {
@@ -441,6 +494,23 @@ describe('balances', () => {
     expect(accountBalance(db, chequing, '2026-03-08'), 'worked out backwards').toBe(5000);
   });
 
+  it('do not jump when a pending row clears after the bank reported its balance', () => {
+    vi.useFakeTimers({ now: new Date(2026, 2, 10, 20) });
+    const { id } = spend(-30, { date: '2026-03-09', status: 'pending' });
+    const early = spend(-4, { date: '2026-03-09', status: 'pending' }).id;
+    updateTransactions(db, [early], { status: 'cleared' }, 'import');
+    saveAnchor(db, { accountId: chequing, date: '2026-03-10', balance: 5000, source: 'sync' });
+    const balances = () =>
+      ['2026-03-10', '2026-03-12'].map((day) => accountBalance(db, chequing, day));
+    expect(balances(), 'the row that cleared that day is in the balance').toEqual([4970, 4970]);
+
+    vi.setSystemTime(new Date(2026, 2, 12, 9));
+    updateTransactions(db, [id], { status: 'cleared' }, 'import');
+    expect(balances()).toEqual([4970, 4970]);
+    saveAnchor(db, { accountId: chequing, date: '2026-03-12', balance: 4970, source: 'sync' });
+    expect(balances(), 'the new balance has it').toEqual([4970, 4970]);
+  });
+
   it('replace the anchor of the same day', () => {
     anchor('2026-03-01', 100);
     saveAnchor(db, { accountId: chequing, date: '2026-03-01', balance: 200, source: 'import' });
@@ -454,6 +524,16 @@ describe('balances', () => {
     setOpeningBalance(db, chequing, '2026-03-05', 8000);
     expect(accountBalance(db, chequing, '2026-03-10'), 'corrected, not added').toBe(7750);
     expect(accountBalance(db, chequing, '2026-03-04')).toBe(8000);
+  });
+
+  it('keep a balance already known for the day before an opening balance', () => {
+    anchor('2026-03-09', 100);
+    expect(() => setOpeningBalance(db, chequing, '2026-03-10', 5)).toThrow(/2026-03-09/);
+    expect(accountBalance(db, chequing, '2026-03-09')).toBe(100);
+    setOpeningBalance(db, chequing, '2026-03-10', 5, { replace: true });
+    expect(accountBalance(db, chequing, '2026-03-09')).toBe(5);
+    setOpeningBalance(db, chequing, '2026-03-10', 6);
+    expect(accountBalance(db, chequing, '2026-03-09'), 'an opening balance is its own').toBe(6);
   });
 
   it('can be asked for in any order', () => {

@@ -58,6 +58,16 @@ it('stops calling a listener once it is removed', async () => {
   expect(listener).not.toHaveBeenCalled();
 });
 
+it('removes only its own listener, however often it is told to stop', async () => {
+  const listener = vi.fn();
+  const stop = listen('transactions.changed', () => {}, { name: 'a', phase: 'match' });
+  listen('transactions.changed', listener, { name: 'b', phase: 'match' });
+  stop();
+  stop();
+  await emit('transactions.changed', { db, transactionIds: [], source: 'manual' });
+  expect(listener).toHaveBeenCalledOnce();
+});
+
 it('refuses two listeners with one name, because daily work is tracked by name', () => {
   listen('daily', () => {}, { name: 'a', phase: 'notify' });
   expect(() => listen('daily', () => {}, { name: 'a', phase: 'fetch' })).toThrow(/"a"/);
@@ -125,12 +135,26 @@ describe('the daily timer', () => {
     const listener = vi.fn().mockReturnValueOnce(new Promise(() => {}));
     listen('daily', listener, { name: 'slow', phase: 'fetch' });
     const stop = start();
-    await minutes(120);
-    expect(listener, 'does not overlap itself').toHaveBeenCalledOnce();
+    await minutes(5);
+    expect(listener).toHaveBeenCalledOnce();
     stop();
     start();
     await minutes(1);
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up on a listener that never finishes, and tries it again later', async () => {
+    const log = silenceErrors();
+    const stuck = vi.fn().mockReturnValueOnce(new Promise(() => {}));
+    const next = vi.fn();
+    listen('daily', stuck, { name: 'stuck', phase: 'fetch' });
+    listen('daily', next, { name: 'next', phase: 'notify' });
+    start();
+    await minutes(30);
+    expect(next).toHaveBeenCalledOnce();
+    expect(log).toHaveBeenCalledOnce();
+    await minutes(30);
+    expect([stuck.mock.calls.length, next.mock.calls.length]).toEqual([2, 1]);
   });
 
   it('survives a database that cannot be read', async () => {

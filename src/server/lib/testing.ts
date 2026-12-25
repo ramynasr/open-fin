@@ -1,5 +1,6 @@
 import { type Db, openDatabase } from '../../db/client.ts';
 import * as schema from '../../db/schema/index.ts';
+import { named } from '../../shared/names.ts';
 import { type AppOptions, createApp } from '../app.ts';
 import { type ChangedBy, createTransaction, type NewTransaction } from './transactions.ts';
 
@@ -24,15 +25,15 @@ export const addAccount = (db: Db, values: New<typeof schema.accounts> = {}) =>
 export const addCategory = (db: Db, name: string, values: New<typeof schema.categories> = {}) =>
   db
     .insert(schema.categories)
-    .values({ kind: 'expense', ...values, name })
+    .values({ kind: 'expense', ...values, ...named(name) })
     .returning()
     .get();
 
 export const addPayee = (db: Db, name: string) =>
-  db.insert(schema.payees).values({ name }).returning().get();
+  db.insert(schema.payees).values(named(name)).returning().get();
 
 export const addTag = (db: Db, name: string) =>
-  db.insert(schema.tags).values({ name }).returning().get();
+  db.insert(schema.tags).values(named(name)).returning().get();
 
 /** `createTransaction` with a date filled in, as an import unless `by` says otherwise. */
 export const addTransaction = (

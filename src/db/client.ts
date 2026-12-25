@@ -5,6 +5,7 @@ import SqliteDatabase, { type RunResult } from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
+import { foldText } from '../shared/names.ts';
 import * as schema from './schema/index.ts';
 
 /** What queries need. The database and an open transaction are both a `Db`. */
@@ -34,6 +35,10 @@ export function openDatabase(path: string, migrationsFolder = ownMigrations): Da
       );
     }
     client.pragma('foreign_keys = ON');
+    // For searches: `fold(column)` compares with `foldText(text)`.
+    client.function('fold', { deterministic: true }, (text) =>
+      text === null ? null : foldText(String(text)),
+    );
     return db;
   } catch (cause) {
     client.close();

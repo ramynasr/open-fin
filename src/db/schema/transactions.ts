@@ -5,7 +5,12 @@ import {
   sqliteTable,
   text,
 } from 'drizzle-orm/sqlite-core';
-import { type ManualField, transactionFlags, transactionStatuses } from '../../shared/lists.ts';
+import {
+  type ExclusionField,
+  type ManualField,
+  transactionFlags,
+  transactionStatuses,
+} from '../../shared/lists.ts';
 import { accounts } from './accounts.ts';
 import { categories } from './categories.ts';
 import { createdAt, date, flag, id, json, money, timestamp, timestamps } from './columns.ts';
@@ -38,17 +43,21 @@ export const transactions = sqliteTable(
     /** The bank's text, never edited. */
     originalDescription: text(),
     checkNumber: text(),
-    /** Null is uncategorised. */
+    /** Null is uncategorised, and always so on the parent of a split. */
     categoryId: text().references(() => categories.id),
     categorySource: text({ enum: ['manual', 'rule', 'import'] }),
     /** What the owner set by hand. Rules and imports leave these alone. */
     manualFields: json<ManualField[]>().notNull().default([]),
     notes: text(),
     status: text({ enum: transactionStatuses }).notNull().default('cleared'),
+    /** When a transaction that was pending cleared. Null if it was never seen pending. */
+    clearedAt: timestamp(),
     reviewed: flag(false),
     flag: text({ enum: transactionFlags }),
     excludeFromPlan: flag(false),
     excludeFromReports: flag(false),
+    /** Exclusions that came with a transfer category, and go when the category does. */
+    derivedExclusions: json<ExclusionField[]>().notNull().default([]),
     /**
      * Counts in the plan's bills or income although no recurring occurrence claims it. A part of a
      * split without its own value takes the parent's.

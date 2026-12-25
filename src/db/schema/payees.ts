@@ -1,17 +1,16 @@
-import { sql } from 'drizzle-orm';
 import { index, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { categories } from './categories.ts';
-import { id, timestamps } from './columns.ts';
+import { id, nameColumns, timestamps } from './columns.ts';
 
 export const payees = sqliteTable(
   'payees',
   {
     id: id(),
-    name: text().notNull(),
+    ...nameColumns(),
     defaultCategoryId: text().references(() => categories.id),
     ...timestamps(),
   },
-  () => [uniqueIndex('payees_name').on(sql`lower(name)`)],
+  (t) => [uniqueIndex('payees_name').on(t.nameKey)],
 );
 
 /** Other spellings of a payee in bank text, such as names cut short. */

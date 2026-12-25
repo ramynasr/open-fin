@@ -29,4 +29,7 @@ export const timestamps = () => ({
   updatedAt: timestamp().notNull().$defaultFn(now).$onUpdateFn(now),
 });
 
+/** Fill both in with `named` from src/shared/names.ts. The key is what must be unique. */
+export const nameColumns = () => ({ name: text().notNull(), nameKey: text().notNull() });
+
 export const colour = () => text({ enum: colourNames });

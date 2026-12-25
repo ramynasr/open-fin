@@ -16,13 +16,16 @@ export type CategoryKind = (typeof categoryKinds)[number];
 export const transactionStatuses = ['pending', 'cleared'] as const;
 export const transactionFlags = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'] as const;
 
+export const exclusionFields = ['excludeFromPlan', 'excludeFromReports'] as const;
+export type ExclusionField = (typeof exclusionFields)[number];
+
 /** Parts of a transaction the owner can set by hand, which rules and imports then leave alone. */
 export const manualFields = [
   'payee',
   'category',
   'tags',
   'notes',
-  'exclusions',
+  ...exclusionFields,
   'reviewed',
 ] as const;
 export type ManualField = (typeof manualFields)[number];

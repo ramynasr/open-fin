@@ -1,6 +1,6 @@
 import type { Db } from '../../db/client.ts';
 import { categories } from '../../db/schema/index.ts';
-import type { CategoryKind } from '../../shared/lists.ts';
+import { type CategoryKind, type ExclusionField, exclusionFields } from '../../shared/lists.ts';
 
 /** Every category with its path from the root, whose kind counts for all under it. */
 export type CategoryTree = Map<string, { kind: CategoryKind; path: string[] }>;
@@ -22,11 +22,15 @@ export function readCategoryTree(db: Db): CategoryTree {
   );
 }
 
+export const isTransfer = (tree: CategoryTree, categoryId: string | null | undefined): boolean =>
+  !!categoryId && tree.get(categoryId)?.kind === 'transfer';
+
 /**
- * The exclusions a transaction gets with its category: both for a transfer, which is neither
- * income nor spending, and none otherwise. The owner may change them afterwards.
+ * The exclusions a new line gets with its category: both for a transfer, which is neither income
+ * nor spending, and none otherwise. `derivedExclusions` records where they came from.
  */
 export function defaultExclusions(tree: CategoryTree, categoryId: string | null | undefined) {
-  const isTransfer = !!categoryId && tree.get(categoryId)?.kind === 'transfer';
-  return { excludeFromPlan: isTransfer, excludeFromReports: isTransfer };
+  const isExcluded = isTransfer(tree, categoryId);
+  const derivedExclusions: ExclusionField[] = isExcluded ? [...exclusionFields] : [];
+  return { excludeFromPlan: isExcluded, excludeFromReports: isExcluded, derivedExclusions };
 }

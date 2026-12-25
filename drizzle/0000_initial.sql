@@ -40,6 +40,7 @@ CREATE TABLE `categories` (
 	`id` text PRIMARY KEY NOT NULL,
 	`parent_id` text,
 	`name` text NOT NULL,
+	`name_key` text NOT NULL,
 	`kind` text NOT NULL,
 	`colour` text,
 	`icon` text,
@@ -52,7 +53,8 @@ CREATE TABLE `categories` (
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX `categories_systemKey_unique` ON `categories` (`system_key`);--> statement-breakpoint
-CREATE INDEX `categories_parent` ON `categories` (`parent_id`);--> statement-breakpoint
+CREATE UNIQUE INDEX `categories_name` ON `categories` (`parent_id`,`name_key`);--> statement-breakpoint
+CREATE UNIQUE INDEX `categories_root_name` ON `categories` (`name_key`) WHERE parent_id is null;--> statement-breakpoint
 CREATE TABLE `attachments` (
 	`id` text PRIMARY KEY NOT NULL,
 	`transaction_id` text NOT NULL,
@@ -212,13 +214,14 @@ CREATE INDEX `payee_aliases_payee` ON `payee_aliases` (`payee_id`);--> statement
 CREATE TABLE `payees` (
 	`id` text PRIMARY KEY NOT NULL,
 	`name` text NOT NULL,
+	`name_key` text NOT NULL,
 	`default_category_id` text,
 	`created_at` text NOT NULL,
 	`updated_at` text NOT NULL,
 	FOREIGN KEY (`default_category_id`) REFERENCES `categories`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `payees_name` ON `payees` (lower(name));--> statement-breakpoint
+CREATE UNIQUE INDEX `payees_name` ON `payees` (`name_key`);--> statement-breakpoint
 CREATE TABLE `plan_months` (
 	`month` text NOT NULL,
 	`currency` text DEFAULT 'CAD' NOT NULL,
@@ -430,12 +433,13 @@ CREATE INDEX `sync_runs_started` ON `sync_runs` (`connection_id`,`started_at`);-
 CREATE TABLE `tags` (
 	`id` text PRIMARY KEY NOT NULL,
 	`name` text NOT NULL,
+	`name_key` text NOT NULL,
 	`colour` text,
 	`created_at` text NOT NULL,
 	`updated_at` text NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `tags_name` ON `tags` (lower(name));--> statement-breakpoint
+CREATE UNIQUE INDEX `tags_name` ON `tags` (`name_key`);--> statement-breakpoint
 CREATE TABLE `trackers` (
 	`id` text PRIMARY KEY NOT NULL,
 	`name` text NOT NULL,
@@ -487,10 +491,12 @@ CREATE TABLE `transactions` (
 	`manual_fields` text DEFAULT '[]' NOT NULL,
 	`notes` text,
 	`status` text DEFAULT 'cleared' NOT NULL,
+	`cleared_at` text,
 	`reviewed` integer DEFAULT false NOT NULL,
 	`flag` text,
 	`exclude_from_plan` integer DEFAULT false NOT NULL,
 	`exclude_from_reports` integer DEFAULT false NOT NULL,
+	`derived_exclusions` text DEFAULT '[]' NOT NULL,
 	`plan_section` text,
 	`recurring_occurrence_id` text,
 	`fingerprint` text,

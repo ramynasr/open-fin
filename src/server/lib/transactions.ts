@@ -1,27 +1,61 @@
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { Db } from '../../db/client.ts';
 import { transactionExternalIds, transactions, transactionTags } from '../../db/schema/index.ts';
-import { type ManualField, manualFields } from '../../shared/lists.ts';
-import { type CategoryTree, defaultExclusions, readCategoryTree } from './category-tree.ts';
+import { exclusionFields, type ManualField, manualFields } from '../../shared/lists.ts';
+import {
+  type CategoryTree,
+  defaultExclusions,
+  isTransfer,
+  readCategoryTree,
+} from './category-tree.ts';
 import { fail } from './errors.ts';
+import { inIds } from './in-ids.ts';
 
 type Row = typeof transactions.$inferSelect;
 type NewRow = typeof transactions.$inferInsert;
 type Editable = Omit<
   NewRow,
-  'id' | 'parentId' | 'categorySource' | 'manualFields' | 'createdAt' | 'updatedAt'
+  | 'id'
+  | 'parentId'
+  | 'categorySource'
+  | 'manualFields'
+  | 'derivedExclusions'
+  | 'clearedAt'
+  | 'createdAt'
+  | 'updatedAt'
 >;
+
+/** What the parts of a split take from their parent, so it is only changed there. */
+const onlyOnParent = [
+  'accountId',
+  'date',
+  'payeeId',
+  'status',
+  'reviewed',
+  'flag',
+  'recurringOccurrenceId',
+] as const;
 
 /** Who makes a change. `manual` is the owner, whose choices the other two leave alone. */
 export type ChangedBy = 'manual' | 'rule' | 'import';
 
-export type NewPart = Partial<Editable> & { amount: number; tagIds?: string[] };
-export type NewTransaction = Editable & {
+interface OnlyWhenNew {
   tagIds?: string[];
-  parts?: NewPart[];
-  externalIds?: { source: string; externalId: string }[];
-};
-/** A property left out stays as it is. `tagIds` replaces every tag. */
+  /** Who chose the category, when it was not who adds the transaction: a rule during an import. */
+  categorySource?: Row['categorySource'];
+}
+export type NewPart = Partial<Omit<Editable, (typeof onlyOnParent)[number]>> &
+  OnlyWhenNew & {
+    amount: number;
+    /** An existing part, which keeps its links and files. Left out, the part is a new one. */
+    id?: string;
+  };
+export type NewTransaction = Editable &
+  OnlyWhenNew & {
+    parts?: NewPart[];
+    externalIds?: { source: string; externalId: string }[];
+  };
+/** Send only what changes. `tagIds` replaces every tag. */
 export type TransactionChanges = Partial<Editable> & {
   tagIds?: string[];
   addTagIds?: string[];
@@ -35,76 +69,110 @@ const manualFieldOf: { [key in keyof TransactionChanges]?: ManualField } = {
   addTagIds: 'tags',
   removeTagIds: 'tags',
   notes: 'notes',
-  excludeFromPlan: 'exclusions',
-  excludeFromReports: 'exclusions',
+  excludeFromPlan: 'excludeFromPlan',
+  excludeFromReports: 'excludeFromReports',
   reviewed: 'reviewed',
 };
-const onlyOnParent = [
-  'accountId',
-  'date',
-  'payeeId',
-  'status',
-  'reviewed',
-  'flag',
-  'recurringOccurrenceId',
-] as const;
 
-/** Adds a transaction with its tags, bank ids and the parts of a split. */
+/**
+ * Adds a transaction with its tags, bank ids and the parts of a split. Leave out what nobody chose:
+ * an exclusion that is given, even `false`, takes the place of the one a transfer gets.
+ */
 export function createTransaction(db: Db, values: NewTransaction, by: ChangedBy): Row {
   const { parts = [], externalIds = [], ...own } = values;
   return db.transaction((tx) => {
     const row = insertRow(tx, own, by, readCategoryTree(tx));
-    if (parts.length > 0) setParts(tx, row.id, parts, by);
+    const { id: transactionId, accountId } = row;
     for (const known of externalIds) {
-      const { accountId, id: transactionId } = row;
       tx.insert(transactionExternalIds)
         .values({ ...known, accountId, transactionId })
         .run();
     }
-    return row;
+    return parts.length > 0 ? setParts(tx, transactionId, parts, by) : row;
   });
 }
 
-/** Splits a transaction into parts, in place of any it has. No parts makes it whole again. */
-export function setParts(db: Db, transactionId: string, parts: NewPart[], by: ChangedBy) {
-  db.transaction((tx) => {
-    const parent = tx.select().from(transactions).where(eq(transactions.id, transactionId)).get();
+/**
+ * Splits a transaction into parts and returns it. Parts with an `id` are changed, the others added,
+ * and those left out deleted; no parts makes the transaction whole again. A split has no category
+ * of its own, so its category goes, with the exclusions that came from it.
+ */
+export function setParts(db: Db, transactionId: string, parts: NewPart[], by: ChangedBy): Row {
+  return db.transaction((tx) => {
+    const isParent = eq(transactions.id, transactionId);
+    const parent = tx.select().from(transactions).where(isParent).get();
     if (!parent) fail(404, 'No such transaction');
     if (parent.parentId) fail(422, 'A part of a split cannot be split again');
     const total = parts.reduce((sum, part) => sum + part.amount, 0);
     if (parts.length > 0 && total !== parent.amount) {
       fail(422, 'The parts of a split must add up to its amount', { code: 'unbalanced_split' });
     }
-    tx.delete(transactions).where(eq(transactions.parentId, transactionId)).run();
+
+    const old = tx
+      .select()
+      .from(transactions)
+      .where(eq(transactions.parentId, transactionId))
+      .all();
+    const live = new Map(old.filter((row) => !row.deletedAt).map((row) => [row.id, row]));
+    const kept = parts.flatMap((part) => part.id ?? []);
+    if (new Set(kept).size < kept.length || kept.some((id) => !live.has(id))) {
+      fail(422, 'The split has no such part, or it is given twice');
+    }
+    const removed = old.filter((row) => !kept.includes(row.id)).map((row) => row.id);
+    tx.delete(transactions).where(inIds(transactions.id, removed)).run();
+
     const tree = readCategoryTree(tx);
     const { accountId, date } = parent;
-    for (const part of parts) {
-      insertRow(tx, { ...part, accountId, date, parentId: transactionId }, by, tree);
+    for (const { id, categorySource, ...values } of parts) {
+      const row = id && live.get(id);
+      if (row) changeRow(tx, row, values, { by, tree, respectsManual: by !== 'manual' });
+      else
+        insertRow(
+          tx,
+          { ...values, categorySource, accountId, date, parentId: transactionId },
+          by,
+          tree,
+        );
     }
+
+    if (parts.length === 0 || !parent.categoryId) return parent;
+    return tx
+      .update(transactions)
+      .set({
+        categoryId: null,
+        categorySource: null,
+        manualFields: parent.manualFields.filter((field) => field !== 'category'),
+        derivedExclusions: [],
+        ...Object.fromEntries(parent.derivedExclusions.map((field) => [field, false])),
+      })
+      .where(isParent)
+      .returning()
+      .get();
   });
 }
 
 function insertRow(
   db: Db,
-  { tagIds = [], ...values }: NewRow & { tagIds?: string[] },
+  { tagIds = [], categorySource, ...values }: NewRow & { tagIds?: string[] },
   by: ChangedBy,
   tree: CategoryTree,
 ): Row {
-  const blank = { payeeId: null, categoryId: null, notes: null, reviewed: false };
-  const defaults = { ...blank, ...defaultExclusions(tree, values.categoryId) };
+  const { derivedExclusions, ...exclusions } = defaultExclusions(tree, values.categoryId);
+  const blank = { payeeId: null, categoryId: null, notes: null, reviewed: false, ...exclusions };
   const given = withoutUndefined(values);
-  const touched = Object.entries(defaults)
-    .filter(([key, value]) => key in given && given[key as keyof Row] !== value)
+  const touched = Object.entries(blank)
+    .filter(([key, value]) => key in given && given[key as keyof typeof given] !== value)
     .map(([key]) => key);
   if (tagIds.length > 0) touched.push('tagIds');
 
   const row = db
     .insert(transactions)
     .values({
-      ...defaults,
+      ...blank,
       ...given,
-      categorySource: values.categoryId ? by : null,
+      categorySource: values.categoryId ? (categorySource ?? by) : null,
       manualFields: by === 'manual' ? markedBy(touched) : [],
+      derivedExclusions: derivedExclusions.filter((field) => !touched.includes(field)),
     })
     .returning()
     .get();
@@ -116,10 +184,19 @@ function insertRow(
  * Changes transactions or parts of a split. All updates go through here, because it also:
  *
  * - leaves fields the owner set by hand alone, unless the owner makes the change or
- *   `overwriteManual` is set, and records who chose the category;
- * - excludes what becomes a transfer from the plan and the reports, and includes it again when it
- *   stops being one;
- * - refuses changes that would break a split.
+ *   `overwriteManual` is set, and records who chose the category. Tags add up, so a rule may still
+ *   add one;
+ * - excludes what becomes a transfer from the plan and the reports, and takes those exclusions back
+ *   when it stops being one;
+ * - refuses changes that would break a split. The category of a split is that of its parts, so a
+ *   rule or an import leaves it alone and the owner gets an error;
+ * - notes when a pending transaction clears, which balances depend on.
+ *
+ * A value equal to the stored one is no change. So to make a transaction a transfer and still count
+ * it, include it in a second change.
+ *
+ * `keepProvenance` is for merging records: it changes every row, and what the owner set by hand and
+ * who chose the category stay as they were. Use it through src/server/lib/reassign.ts.
  *
  * Returns the ids to pass to `emit('transactions.changed')`: those of transactions that changed,
  * and of the parent when a part did.
@@ -129,68 +206,119 @@ export function updateTransactions(
   ids: string[],
   changes: TransactionChanges,
   by: ChangedBy,
-  { overwriteManual = false } = {},
+  { overwriteManual = false, keepProvenance = false } = {},
 ): string[] {
-  const respectsManual = by !== 'manual' && !overwriteManual;
+  const { categoryId: _, ...withoutCategory } = changes;
   return db.transaction((tx) => {
-    const tree = readCategoryTree(tx);
+    const options: ChangeOptions = {
+      by: keepProvenance ? null : by,
+      tree: readCategoryTree(tx),
+      respectsManual: by !== 'manual' && !overwriteManual && !keepProvenance,
+    };
+    const splits = new Set(
+      tx
+        .selectDistinct({ id: transactions.parentId })
+        .from(transactions)
+        .where(
+          and(
+            isNotNull(transactions.parentId),
+            inIds(transactions.parentId, ids),
+            isNull(transactions.deletedAt),
+          ),
+        )
+        .all()
+        .map((row) => row.id),
+    );
     const changed = new Set<string>();
-    for (const row of tx.select().from(transactions).where(inArray(transactions.id, ids)).all()) {
-      const isManual = (field: ManualField | undefined) =>
-        field !== undefined && row.manualFields.includes(field);
-      const { tagIds, addTagIds, removeTagIds, ...given } = withoutUndefined(
-        changes,
-        (key) => !(respectsManual && isManual(manualFieldOf[key])),
-      );
-
-      const start = { ...row };
-      if (given.categoryId !== undefined) {
-        const before = defaultExclusions(tree, row.categoryId);
-        const after = defaultExclusions(tree, given.categoryId);
-        const isLocked = isManual('exclusions') && (respectsManual || !after.excludeFromReports);
-        if (before.excludeFromReports !== after.excludeFromReports && !isLocked) {
-          Object.assign(start, after);
-        }
-      }
-      const next = { ...start, ...given };
-      const touched = Object.keys(given).filter(
-        (key) => next[key as keyof Row] !== start[key as keyof Row],
-      );
-
-      const current = readTags(tx, row.id);
-      const wanted = new Set([...(tagIds ?? current), ...(addTagIds ?? [])]);
-      for (const id of removeTagIds ?? []) wanted.delete(id);
-      if (wanted.size !== current.length || current.some((id) => !wanted.has(id))) {
-        touched.push('tagIds');
-        setTags(tx, row.id, [...wanted]);
-      }
+    for (const row of tx.select().from(transactions).where(inIds(transactions.id, ids)).all()) {
+      const isSplit = splits.has(row.id);
+      const wanted = isSplit && by !== 'manual' ? withoutCategory : changes;
+      const touched = changeRow(tx, row, wanted, options);
       if (touched.length === 0) continue;
-
-      checkSplit(tx, row, touched);
-      if (touched.includes('categoryId')) next.categorySource = by;
-      next.manualFields =
-        by === 'manual'
-          ? markedBy(touched, row.manualFields)
-          : row.manualFields.filter((field) => !markedBy(touched).includes(field));
-      const { id, createdAt: _, updatedAt: __, ...columns } = next;
-      tx.update(transactions).set(columns).where(eq(transactions.id, id)).run();
-      changed.add(row.parentId ?? id);
+      // An error undoes the whole change, so checking afterwards is safe.
+      if (!keepProvenance) checkSplit(row, isSplit, touched);
+      changed.add(row.parentId ?? row.id);
     }
     return [...changed];
   });
 }
 
-function checkSplit(db: Db, row: Row, touched: string[]) {
+interface ChangeOptions {
+  /** Null leaves the record of who set what as it is. */
+  by: ChangedBy | null;
+  tree: CategoryTree;
+  respectsManual: boolean;
+}
+
+/** Changes one row and returns the properties that were really different. */
+function changeRow(
+  db: Db,
+  row: Row,
+  changes: TransactionChanges,
+  { by, tree, respectsManual }: ChangeOptions,
+): string[] {
+  const isLocked = (key: keyof TransactionChanges) => {
+    const field = manualFieldOf[key];
+    return respectsManual && key !== 'addTagIds' && !!field && row.manualFields.includes(field);
+  };
+  const { tagIds, addTagIds, removeTagIds, ...values } = withoutUndefined(
+    changes,
+    (key) => !isLocked(key),
+  );
+  const given = withoutUndefined(values, (key) => values[key] !== row[key]);
+  const touched = Object.keys(given);
+  const next: Partial<Row> = { ...given };
+
+  if (given.status) {
+    next.clearedAt = given.status === 'cleared' ? new Date().toISOString() : null;
+  }
+
+  let derived = row.derivedExclusions;
+  if (given.categoryId !== undefined) {
+    if (by) next.categorySource = by;
+    const wasTransfer = isTransfer(tree, row.categoryId);
+    if (!wasTransfer && isTransfer(tree, given.categoryId)) {
+      derived = exclusionFields.filter((field) => !row[field] && !isLocked(field));
+      for (const field of derived) next[field] ??= true;
+    } else if (wasTransfer && !isTransfer(tree, given.categoryId)) {
+      for (const field of derived) next[field] ??= false;
+      derived = [];
+    }
+  }
+  next.derivedExclusions = derived.filter((field) => !touched.includes(field));
+
+  if (tagIds || addTagIds || removeTagIds) {
+    const current = readTags(db, row.id);
+    const wanted = new Set([...(tagIds ?? current), ...(addTagIds ?? [])]);
+    for (const id of removeTagIds ?? []) wanted.delete(id);
+    if (wanted.size !== current.length || current.some((id) => !wanted.has(id))) {
+      touched.push(tagIds || removeTagIds ? 'tagIds' : 'addTagIds');
+      setTags(db, row.id, [...wanted]);
+    }
+  }
+  if (touched.length === 0) return touched;
+
+  if (by === 'manual') next.manualFields = markedBy(touched, row.manualFields);
+  else if (by && !respectsManual) {
+    const replaced = markedBy(touched.filter((key) => key !== 'addTagIds'));
+    next.manualFields = row.manualFields.filter((field) => !replaced.includes(field));
+  }
+  db.update(transactions).set(next).where(eq(transactions.id, row.id)).run();
+  return touched;
+}
+
+function checkSplit(row: Row, isSplit: boolean, touched: string[]) {
   if (row.parentId) {
     const wrong = onlyOnParent.filter((key) => touched.includes(key));
     if (wrong.length > 0) fail(422, `Change ${wrong.join(', ')} on the parent of a split`);
+    if (touched.includes('deletedAt')) fail(422, 'Remove a part by changing the split');
   }
-  const wouldUnbalance =
-    touched.includes('amount') || (row.parentId && touched.includes('deletedAt'));
-  if (!wouldUnbalance) return;
-  const isParent = () =>
-    db.select().from(transactions).where(eq(transactions.parentId, row.id)).limit(1).get();
-  if (row.parentId || isParent()) fail(422, 'Change the amounts of a split through its parts');
+  if ((row.parentId || isSplit) && touched.includes('amount')) {
+    fail(422, 'Change the amounts of a split through its parts');
+  }
+  if (isSplit && touched.includes('categoryId')) {
+    fail(422, 'Change the category of a split on its parts', { code: 'split_category' });
+  }
 }
 
 /** The manual fields these columns stand for, added to those already marked. */

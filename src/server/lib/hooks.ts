@@ -73,7 +73,8 @@ export function registerListener<E extends HookEvent>(
   list.push(registration);
   list.sort((a, b) => phases.indexOf(a.phase) - phases.indexOf(b.phase));
   return () => {
-    list.splice(list.indexOf(registration), 1);
+    const index = list.indexOf(registration);
+    if (index >= 0) list.splice(index, 1);
   };
 }
 
@@ -100,7 +101,25 @@ export async function emit<E extends Exclude<HookEvent, 'daily'>>(
 }
 
 const dailyKey = 'server.daily';
-const hour = 60 * 60 * 1000;
+const minute = 60 * 1000;
+const hour = 60 * minute;
+const dailyLimit = 10 * minute;
+
+/** Settles like the listener, or fails once the limit is up. The listener itself is not stopped. */
+async function withinLimit(work: void | Promise<void>) {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`Not finished after ${dailyLimit / minute} minutes`)),
+      dailyLimit,
+    );
+  });
+  try {
+    await Promise.race([work, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Runs the daily listeners that have not succeeded yet today, and notes each one that does. */
 async function runDaily(db: Db) {
@@ -111,7 +130,7 @@ async function runDaily(db: Db) {
   for (const { name, listener } of [...registrations.daily]) {
     if (done.includes(name)) continue;
     try {
-      await listener({ db, date });
+      await withinLimit(listener({ db, date }));
       done.push(name);
       const value = { date, done };
       db.insert(settings)
@@ -125,8 +144,9 @@ async function runDaily(db: Db) {
 }
 
 /**
- * Runs the daily work now and checks again every hour. A listener that failed, or that the server
- * did not see finish, runs again at the next check or start, so it must cope with being repeated.
+ * Runs the daily work now and checks again every hour. A listener that failed, took more than ten
+ * minutes or was cut short by a restart runs again at the next check, so it must cope with being
+ * repeated, even while a slow earlier run is still going.
  * Returns a way to stop.
  */
 export function startDailyTimer(db: Db) {

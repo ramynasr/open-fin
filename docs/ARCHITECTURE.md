@@ -28,6 +28,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   money.ts dates.ts    integer minor units, ISO date helpers and date ranges
   ledger.ts            the line and filter types, and the totals over lines
   lists.ts             fixed choices (account types, flags, colours) for server and web
+  names.ts             the keys that keep names unique, and accent-free text for searching
   <feature>.ts         request/response schemas and types for one feature
 src/db/
   schema/<feature>.ts  Drizzle tables (complete schema lands in the foundation PR)
@@ -37,8 +38,8 @@ drizzle/               generated SQL migrations
 src/server/
   app.ts               mounts every feature router (pre-mounted; do not edit per feature)
   features/<feature>/  routes.ts, service.ts, *.test.ts
-  lib/                 ledger queries, transaction writes, anchors, hooks, fail(), validate(),
-                       test helpers
+  lib/                 ledger queries, transaction writes, merges, anchors, hooks, fail(),
+                       validate(), test helpers
 src/web/
   routes/              TanStack file routes; thin, import from features
   features/<feature>/  components, queries, tests
@@ -94,7 +95,8 @@ Requests for any other host name are refused, and so are changes sent by another
 - **Inclusion flags**: accounts and lines each carry `exclude_from_plan` and
   `exclude_from_reports`. A line counts in reports when neither its own nor its account's
   reports flag is set; same for the plan. A line gets both flags with a transfer category, whether
-  it is created, recategorised, linked or imported, and loses them when it stops being a transfer.
+  it is created, recategorised, linked or imported, and loses those again, but no others, when it
+  stops being a transfer. The parent of a split has no category, so it gets none of this.
   When the owner clears one, the line counts there by its direction: out as spending, in as income.
 - **Netting**: spending for a group is `-sum(amount)` over expense-kind lines, so refunds reduce
   spending. Income is `sum(amount)` over income-kind lines.
@@ -103,7 +105,8 @@ Requests for any other host name are refused, and so are changes sent by another
 - **Balances**: derived. `balance(account, D)` = latest anchor on or before D plus the
   transactions after the anchor up to D. An anchor is the balance at the end of its day.
   Before the first anchor the balance is worked out backwards from it. Pending transactions
-  count. Anchors from a bank hold posted money only, so what is pending up to that day is added.
+  count. Anchors from a bank hold posted money only, so what was still pending at the end of that
+  day is added; `cleared_at` on a transaction says when it stopped being pending.
   Nothing stores a running balance.
 
 ## API conventions
@@ -145,30 +148,50 @@ const { groups, totals } = sumByCategory(lines); // also sumByTag, sumByPayee, s
 - Totals over lines are pure and live in `src/shared/ledger.ts`, so the web app can use them.
 - Date filters scan the whole table. Read one range and group it in memory with `sumByPeriod`;
   never send one query per month or per card.
-- `matchingTransactionIds(db, filter)` gives the transactions behind a filter, for bulk edits,
-  rules and search.
+- `matchingLineIds(db, filter)` gives the lines a filter finds, and `matchingTransactionIds` the
+  transactions behind them. Bulk edits take lines for what each part of a split has of its own
+  (category, notes, tags, exclusions), and transactions for what it shares (account, date, payee,
+  status, reviewed, flag) and for deleting.
+- `text` finds accents and capitals either way: "epicerie" finds "ÉPICERIE". Other searches do the
+  same with the SQL function `fold(column)` and `foldText(text)`.
+- Compare a column with a list of ids through `inIds`, not `inArray`, which fails on long lists.
 - Balances come from `accountBalance` and `balanceSeries`, which ignore exclusions.
-- The register lists transactions, not lines: `parent_id is null and deleted_at is null`.
+- The register lists transactions, not lines: `parent_id is null and deleted_at is null`. The in,
+  out and net amounts at its foot are plain sums of the amounts shown, transfers and excluded rows
+  included; they are not the `countsAs` totals.
 
 **Writing transactions.** Never insert or update `transactions` directly. Use
 `createTransaction`, `updateTransactions` and `setParts` from `src/server/lib/transactions.ts`, and
 say who makes the change: `manual`, `rule` or `import`. They keep these rules:
 
-- `manual_fields` lists what the owner set by hand: payee, category, tags, notes, exclusions,
-  reviewed. Changes by a rule or an import skip those fields, unless `overwriteManual` is set.
-  `category_source` says who chose the current category.
+- `manual_fields` lists what the owner set by hand: payee, category, tags, notes, reviewed and each
+  of the two exclusions. Changes by a rule or an import skip those fields, unless `overwriteManual`
+  is set; they may still add a tag. `category_source` says who chose the current category.
+- Send only the fields that change. One that equals the stored value is ignored, so a form that
+  sends everything does not mark everything as set by hand. To make a transaction a transfer and
+  still count it, send the category first and the exclusion in a second change.
 - A transfer category sets both exclusions, as described under the domain rules. Code that must
-  write rows in bulk takes them from `defaultExclusions`.
+  write rows in bulk takes them from `defaultExclusions`. `derived_exclusions` records which ones
+  came from the category, so that the owner's and the rules' own stay when it changes.
+- A split has no category: `setParts` clears it, the owner gets a 422 for setting one, and rules and
+  imports skip it. Give `setParts` the ids of the parts that stay, so they keep their transfer
+  links and attachments.
 - The parts of a split add up to it, and share its account and date. A trigger copies those two, so
   a migration that rebuilds `transactions` must create the triggers again.
 
 A bank's own ids go in `transaction_external_ids`, one row per source, because a transaction can
 have one from a file, one from a sync and a new one once it posts. Look rows up there by account,
-source and id.
+source and id. They stay with the account that reported them, so when the sync feature maps a remote
+account to another account, it must move that account's ids along.
 
 **Writing balances.** Use `saveAnchor` and `setOpeningBalance` from `src/server/lib/anchors.ts`. An
 opening balance is what the account held when the day began: the helper stores it for the day
-before, so that an expense entered on the same day still counts.
+before, so that an expense entered on the same day still counts. It refuses to replace a balance
+from the bank or the owner for that day unless `replace` is set.
+
+**Writing names.** Payees, tags and categories have a unique `name_key` next to their `name`. Write
+both with `named(name)` from `src/shared/names.ts`, for changes as well: `set(named(name))`. Look a
+name up by `nameKey(name)`. Category names are unique within their parent.
 
 **Periods.** "Prior period" always comes from `priorRange`, which compares finished periods whole
 and the one in progress with the same days of its counterpart. Move a date with `addMonths` and a
@@ -177,13 +200,16 @@ period key with `addPeriods`. Stored date ranges are a `DateRangeSpec`, resolved
 **Hooks.** `src/server/lib/hooks.ts` lets a feature react to another without importing it. Call
 `registerListener` once in the feature's `routes.ts`, with a name and a phase; phases run in the
 order fetch, normalise, rules, match, notify. After saving a change to transactions, and
-outside the database transaction, call `await emit('transactions.changed', …)`. Daily
-listeners run when the server starts and then once a day. One that fails, or is cut short, runs
-again within the hour, so it must be safe to repeat.
+outside the database transaction, call `await emit('transactions.changed', …)`. Daily listeners run
+when the server starts and then once a day. One that fails, is cut short or takes over ten minutes
+runs again within the hour, so it must be safe to repeat.
 
-**References.** Deleting a category or payee that is in use fails: move its transactions first,
-soft-deleted ones included. Rules, trackers, saved filters and saved reports keep ids in JSON, which
-the database does not check, so deleting or merging a category, tag or payee must update them too.
+**Merging and deleting.** The database refuses to delete a category or payee that is in use. First
+call `reassignCategory`, `reassignPayee` or `reassignTag` from `src/server/lib/reassign.ts`, with the
+replacement or null. They change every record that refers to it, soft-deleted transactions
+included, and also the ids kept in JSON (rules, trackers, saved filters and reports, settings,
+import batches), which the database does not check. A new JSON column that keeps ids goes in the
+list there. Ids inside longer text, such as a `dedupe_key`, are not replaced.
 
 ## Web conventions
 

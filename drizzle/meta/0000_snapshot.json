@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "5c1bab9a-710f-40c1-bf1d-ff77aa458a95",
+  "id": "bd47690b-9a81-4178-994c-cbfbe4b4402b",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "account_balance_anchors": {
@@ -294,6 +294,13 @@
           "notNull": true,
           "autoincrement": false
         },
+        "name_key": {
+          "name": "name_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
         "kind": {
           "name": "kind",
           "type": "text",
@@ -361,12 +368,21 @@
           ],
           "isUnique": true
         },
-        "categories_parent": {
-          "name": "categories_parent",
+        "categories_name": {
+          "name": "categories_name",
           "columns": [
-            "parent_id"
+            "parent_id",
+            "name_key"
           ],
-          "isUnique": false
+          "isUnique": true
+        },
+        "categories_root_name": {
+          "name": "categories_root_name",
+          "columns": [
+            "name_key"
+          ],
+          "isUnique": true,
+          "where": "parent_id is null"
         }
       },
       "foreignKeys": {
@@ -1467,6 +1483,13 @@
           "notNull": true,
           "autoincrement": false
         },
+        "name_key": {
+          "name": "name_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
         "default_category_id": {
           "name": "default_category_id",
           "type": "text",
@@ -1493,7 +1516,7 @@
         "payees_name": {
           "name": "payees_name",
           "columns": [
-            "lower(name)"
+            "name_key"
           ],
           "isUnique": true
         }
@@ -2979,6 +3002,13 @@
           "notNull": true,
           "autoincrement": false
         },
+        "name_key": {
+          "name": "name_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
         "colour": {
           "name": "colour",
           "type": "text",
@@ -3005,7 +3035,7 @@
         "tags_name": {
           "name": "tags_name",
           "columns": [
-            "lower(name)"
+            "name_key"
           ],
           "isUnique": true
         }
@@ -3371,6 +3401,13 @@
           "autoincrement": false,
           "default": "'cleared'"
         },
+        "cleared_at": {
+          "name": "cleared_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "reviewed": {
           "name": "reviewed",
           "type": "integer",
@@ -3401,6 +3438,14 @@
           "notNull": true,
           "autoincrement": false,
           "default": false
+        },
+        "derived_exclusions": {
+          "name": "derived_exclusions",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'[]'"
         },
         "plan_section": {
           "name": "plan_section",
@@ -3760,21 +3805,6 @@
     "columns": {}
   },
   "internal": {
-    "indexes": {
-      "payees_name": {
-        "columns": {
-          "lower(name)": {
-            "isExpression": true
-          }
-        }
-      },
-      "tags_name": {
-        "columns": {
-          "lower(name)": {
-            "isExpression": true
-          }
-        }
-      }
-    }
+    "indexes": {}
   }
 }

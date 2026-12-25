@@ -1,4 +1,16 @@
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, or, type SQL, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  eq,
+  gte,
+  isNotNull,
+  isNull,
+  lte,
+  or,
+  type SQL,
+  type SQLWrapper,
+  sql,
+} from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../db/client.ts';
 import {
@@ -8,8 +20,11 @@ import {
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
+import { toIsoDate } from '../../shared/dates.ts';
 import { countsIn, type LedgerFilter, type LedgerLine } from '../../shared/ledger.ts';
+import { foldText } from '../../shared/names.ts';
 import { type CategoryTree, readCategoryTree } from './category-tree.ts';
+import { inIds } from './in-ids.ts';
 
 export * from '../../shared/ledger.ts';
 
@@ -114,7 +129,17 @@ export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
   );
 }
 
-/** The transactions behind the matching lines, oldest first; a split is named by its parent. */
+/**
+ * The matching lines themselves, for bulk edits of what a line has: category, notes, tags and
+ * exclusions. The parts of a split are lines of their own.
+ */
+export const matchingLineIds = (db: Db, filter: LedgerFilter): string[] =>
+  ledgerLines(db, filter).map((line) => line.id);
+
+/**
+ * The transactions behind the matching lines, oldest first; a split is named by its parent. For
+ * what a whole transaction has: account, date, payee, status, reviewed, flag and deletion.
+ */
 export const matchingTransactionIds = (db: Db, filter: LedgerFilter): string[] => [
   ...new Set(ledgerLines(db, filter).map((line) => line.transactionId)),
 ];
@@ -134,12 +159,11 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
 
   return [
     scope === 'plan' ? inPlan : scope === 'reports' ? inReports : undefined,
-    transactionIds &&
-      or(inArray(transactions.id, transactionIds), inArray(parent.id, transactionIds)),
+    transactionIds && or(inIds(transactions.id, transactionIds), inIds(parent.id, transactionIds)),
     text
       ? or(
           ...[payees.name, transactions.notes, parent.notes, originalDescription].map(
-            (column) => sql`instr(lower(${column}), lower(${text})) > 0`,
+            (column) => sql`instr(fold(${column}), ${foldText(text)}) > 0`,
           ),
         )
       : undefined,
@@ -152,7 +176,7 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
     pick(
       'tags',
       filter.tagIds?.length
-        ? sql`exists (select 1 ${ownTags} and ${inArray(transactionTags.tagId, filter.tagIds)})`
+        ? sql`exists (select 1 ${ownTags} and ${inIds(transactionTags.tagId, filter.tagIds)})`
         : undefined,
       filter.untagged && sql`not exists (select 1 ${ownTags})`,
     ),
@@ -167,8 +191,8 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
   ];
 }
 
-const anyOf = (value: Parameters<typeof inArray>[0], ids: string[] | undefined) =>
-  ids?.length ? inArray(value, ids) : undefined;
+const anyOf = (value: SQLWrapper, ids: string[] | undefined) =>
+  ids?.length ? inIds(value, ids) : undefined;
 
 function withDescendants(tree: CategoryTree, ids: string[] | undefined): string[] | undefined {
   if (!ids?.length) return undefined;
@@ -187,8 +211,8 @@ export interface BalancePoint {
 /**
  * The balance at the end of each day given. It is the latest anchor on or before the day plus the
  * transactions after that anchor. Before the first anchor it is worked out backwards from it;
- * without any anchor it starts from zero. Pending transactions count, so those up to the day of an
- * anchor that leaves them out are added to it. Exclusions do not matter.
+ * without any anchor it starts from zero. Pending transactions count, so an anchor that leaves
+ * them out gets those that were still pending when its day ended. Exclusions do not matter.
  */
 export function balanceSeries(db: Db, account: string, dates: string[]): BalancePoint[] {
   const known = db
@@ -197,40 +221,65 @@ export function balanceSeries(db: Db, account: string, dates: string[]): Balance
     .where(eq(anchors.accountId, account))
     .orderBy(asc(anchors.date))
     .all();
-  const { amount } = transactions;
-  const days = db
-    .select({
-      date: transactions.date,
-      amount: sql<number>`sum(${amount})`,
-      pending: sql<number>`sum(case when ${transactions.status} = 'pending' then ${amount} else 0 end)`,
-    })
-    .from(transactions)
-    .where(
-      and(
-        eq(transactions.accountId, account),
-        isNull(transactions.parentId),
-        isNull(transactions.deletedAt),
-      ),
-    )
-    .groupBy(transactions.date)
-    .orderBy(asc(transactions.date))
-    .all();
+  const isOwn = and(
+    eq(transactions.accountId, account),
+    isNull(transactions.parentId),
+    isNull(transactions.deletedAt),
+  );
+  const moved = runningTotal(
+    db
+      .select({ date: transactions.date, amount: sql<number>`sum(${transactions.amount})` })
+      .from(transactions)
+      .where(isOwn)
+      .groupBy(transactions.date)
+      .all(),
+  );
+  const pending = known.some((anchor) => !anchor.includesPending)
+    ? runningTotal(pendingChanges(db, isOwn))
+    : [];
 
-  // From here on, each day holds everything up to its end.
-  for (const [index, day] of days.entries()) {
-    day.amount += days[index - 1]?.amount ?? 0;
-    day.pending += days[index - 1]?.pending ?? 0;
-  }
-  const movedBy = (on: string) => latest(days, on)?.amount ?? 0;
-  const firstDay = [known[0]?.date, days[0]?.date].filter((day) => day !== undefined).sort()[0];
-
+  const totalOn = (totals: DayAmount[], on: string) => latest(totals, on)?.amount ?? 0;
+  const firstDay = [known[0]?.date, moved[0]?.date].filter((day) => day !== undefined).sort()[0];
   return dates.map((on) => {
     if (firstDay && on < firstDay) return { date: on, balance: null };
     const anchor = latest(known, on) ?? known[0];
-    if (!anchor) return { date: on, balance: movedBy(on) };
-    const missing = anchor.includesPending ? 0 : (latest(days, anchor.date)?.pending ?? 0);
-    return { date: on, balance: anchor.balance + missing + movedBy(on) - movedBy(anchor.date) };
+    if (!anchor) return { date: on, balance: totalOn(moved, on) };
+    const start = anchor.includesPending ? 0 : totalOn(pending, anchor.date);
+    const since = totalOn(moved, on) - totalOn(moved, anchor.date);
+    return { date: on, balance: anchor.balance + start + since };
   });
+}
+
+interface DayAmount {
+  date: string;
+  amount: number;
+}
+
+/** What each pending transaction adds to the pending money on its date, and takes off once cleared. */
+function pendingChanges(db: Db, condition: SQL | undefined): DayAmount[] {
+  const { date, amount, clearedAt, status } = transactions;
+  const rows = db
+    .select({ date, amount, clearedAt })
+    .from(transactions)
+    .where(and(condition, or(eq(status, 'pending'), isNotNull(clearedAt))))
+    .all();
+  return rows.flatMap((row) => {
+    const start = { date: row.date, amount: row.amount };
+    if (!row.clearedAt) return [start];
+    const cleared = toIsoDate(new Date(row.clearedAt));
+    return cleared > row.date ? [start, { date: cleared, amount: -row.amount }] : [];
+  });
+}
+
+/** Sorted by date, with each amount including all the ones before it. */
+function runningTotal(changes: DayAmount[]): DayAmount[] {
+  let total = 0;
+  return changes
+    .toSorted((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+    .map(({ date, amount }) => {
+      total += amount;
+      return { date, amount: total };
+    });
 }
 
 /** The last entry on or before a day, in a list sorted by date. */

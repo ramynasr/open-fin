@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { accountTypes } from '../shared/lists.ts';
+import { named } from '../shared/names.ts';
 import { closeDatabase, openDatabase } from './client.ts';
-import { accountBalanceAnchors, accounts, payees, tags } from './schema/index.ts';
+import { accountBalanceAnchors, accounts, categories, payees, tags } from './schema/index.ts';
 
 let dir: string;
 beforeEach(() => {
@@ -68,12 +69,27 @@ it('knows the kind of every account type', () => {
   });
 });
 
-it('treats payee and tag names as the same whatever their case', () => {
+it('treats names as the same whatever their case, accents included', () => {
   const db = openDatabase(':memory:');
   for (const table of [payees, tags]) {
-    db.insert(table).values({ name: 'Corner Grocer' }).run();
-    expect(() => db.insert(table).values({ name: 'CORNER GROCER' }).run()).toThrow(/UNIQUE/);
+    db.insert(table).values(named('Épicerie du Coin')).run();
+    expect(() => db.insert(table).values(named('ÉPICERIE DU COIN')).run()).toThrow(/UNIQUE/);
   }
+});
+
+it('lets a category name be used again only under another parent', () => {
+  const db = openDatabase(':memory:');
+  const add = (name: string, parentId?: string) =>
+    db
+      .insert(categories)
+      .values({ ...named(name), kind: 'expense', parentId })
+      .returning()
+      .get().id;
+  const [home, car] = [add('Home'), add('Car')];
+  add('Insurance', home);
+  add('Insurance', car);
+  expect(() => add('insurance', car)).toThrow(/UNIQUE/);
+  expect(() => add('HOME'), 'at the top as well').toThrow(/UNIQUE/);
 });
 
 describe('a migration that rebuilds a table', () => {
