@@ -250,6 +250,18 @@ describe('the cards', () => {
     }
   });
 
+  it('leave out a currency that has only income, as the spending page does', async () => {
+    const abroad = { currency: 'USD', accountId: testId(3) } as const;
+    serve({ lines: [line('2026-05-15', 310000, [pay]), line('2026-05-04', -4500, [car], abroad)] });
+    open();
+    expect(await textOf('Spending this month')).toMatch(/2026, USD.*US\$45\.00/);
+    expect(await textOf('Top categories')).toMatch(/2026, USD.*Car.*100\.0%.*US\$45\.00/);
+    cleanup();
+    serve({ lines: [line('2026-05-15', 310000, [pay])] });
+    open();
+    expect(await textOf('Spending this month')).toMatch(/Nothing spent yet/);
+  });
+
   it('hide every amount in privacy mode', async () => {
     serve();
     open(true);

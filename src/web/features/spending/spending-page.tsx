@@ -47,6 +47,7 @@ import {
   readSearch,
   spanLabel,
   withDates,
+  withoutIncomeAlone,
 } from './spending-search';
 import { SpendingTable, useChange } from './spending-table';
 
@@ -106,14 +107,6 @@ export function SpendingPage() {
       />
     </PageShell>
   );
-}
-
-/** Leaves out currencies in which nothing was spent. They have only income, which the flow shows. */
-function withoutIncomeAlone(spending: Spending): Spending {
-  const { current, history } = spending;
-  const isSpentIn = ({ currency, groups }: SpendingSection) =>
-    groups.length > 0 || history.currencies.some((section) => section.currency === currency);
-  return { ...spending, current: { ...current, currencies: current.currencies.filter(isSpentIn) } };
 }
 
 /** The groups of the period have parts that the twelve periods can be without, and the other way round. */

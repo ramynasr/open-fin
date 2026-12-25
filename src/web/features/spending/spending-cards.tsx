@@ -19,6 +19,7 @@ import {
   readSearch,
   spanLabel,
   spendingSearch,
+  withoutIncomeAlone,
 } from './spending-search';
 import { useChange } from './spending-table';
 
@@ -27,7 +28,8 @@ const shownCategories = 5;
 /** What `/spending` shows when it is opened without settings, so the two cards share one request. */
 function useThisMonth() {
   const { query, filter } = readSearch(spendingSearch({}), today());
-  return { query, spending: useQuery(spendingQueryOptions(query, filter)) };
+  const options = spendingQueryOptions(query, filter);
+  return { query, spending: useQuery({ ...options, select: withoutIncomeAlone }) };
 }
 
 /** Amounts of the other currencies in which there was any spending in the period. */

@@ -16,7 +16,13 @@ import {
 import { type Filter, filterFromParams, filterSearch } from '@/shared/filters';
 import { type Currency, currencies } from '@/shared/money';
 import { type Drill, drillQuery, drillToParams } from '@/shared/reports';
-import { historyRange, type Spending, spendingGroupings, spendingQuery } from '@/shared/spending';
+import {
+  historyRange,
+  type Spending,
+  type SpendingSection,
+  spendingGroupings,
+  spendingQuery,
+} from '@/shared/spending';
 import { periodLabel } from '@/web/features/reports/report-search';
 import { ownSearch } from '@/web/lib/search-params';
 import type { OwnParams } from '@/web/lib/url-filter';
@@ -201,4 +207,12 @@ export function missingText(
   return compare === 'prior' || compare === 'last-year'
     ? 'There are no records from those days'
     : `The records cover none of these ${unit}s in full`;
+}
+
+/** Leaves out currencies in which nothing was spent. They have only income, and only the flow shows it. */
+export function withoutIncomeAlone(spending: Spending): Spending {
+  const { current, history } = spending;
+  const isSpentIn = ({ currency, groups }: SpendingSection) =>
+    groups.length > 0 || history.currencies.some((section) => section.currency === currency);
+  return { ...spending, current: { ...current, currencies: current.currencies.filter(isSpentIn) } };
 }
