@@ -58,8 +58,8 @@ export function WaitingPanel({ link, open, onOpenChange }: DialogProps & { link:
           <div data-bottom-bar className="space-y-3 border-t bg-muted/50 px-5 py-3">
             <p>
               Is money out below zero, and money in above? Once you agree, later syncs of this
-              account are trusted to be written the same way. If not, leave this open and import a
-              file instead.
+              account are trusted to be written the same way. If not, close this and import a file
+              instead.
             </p>
             <Button disabled={update.isPending} onClick={agree}>
               These are right

@@ -1,5 +1,5 @@
 import { ChevronRight, RefreshCw, TriangleAlert } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 import type { SyncConnection, SyncLink, SyncRun } from '@/shared/sync';
 import { Badge } from '@/web/components/ui/badge';
 import { Button } from '@/web/components/ui/button';
@@ -18,12 +18,18 @@ const statusText = { active: 'Connected', needs_relink: 'Needs a new link', paus
 /** One connection: its state, the accounts at the bank and what earlier syncs did. */
 export function ConnectionCard({ connection, ask }: { connection: SyncConnection; ask: Ask }) {
   const { host, status, links, runs, budget, lastSyncedAt } = connection;
+  const card = useRef<HTMLElement>(null);
   const sync = useSync(connection);
   const findAccounts = useFindAccounts(connection);
   const isSyncing = sync.isPending || isRunning(connection);
   const isMapped = links.some(({ account }) => account !== null);
   return (
-    <section aria-label={host} className="rounded-xl border bg-card">
+    <section
+      ref={card}
+      tabIndex={-1}
+      aria-label={host}
+      className="rounded-xl border bg-card outline-none"
+    >
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3 px-4 py-4 sm:px-5">
         <div className="min-w-0 flex-1 basis-56 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -67,7 +73,12 @@ export function ConnectionCard({ connection, ask }: { connection: SyncConnection
           <Button
             variant="outline"
             disabled={isSyncing || budget.left === 0}
-            onClick={() => (isMapped ? sync.mutate() : findAccounts.mutate())}
+            onClick={() => {
+              // This button goes with the error, and the focus should not go with it.
+              card.current?.focus();
+              if (isMapped) sync.mutate();
+              else findAccounts.mutate();
+            }}
           >
             Try again
           </Button>

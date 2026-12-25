@@ -94,5 +94,6 @@ test('a sync that fails says why, and can be tried again', async ({ page }) => {
 
   await alert.getByRole('button', { name: 'Try again' }).press('Enter');
   await expect(alert).toHaveCount(0);
+  await expect(card(page)).toBeFocused();
   await expect(rowsOf(page, 'Day to Day 4821')).toBeVisible();
 });

@@ -288,9 +288,9 @@ change their amounts, dates or categories, because the other modules rely on the
 app never asks for a bank password and never signs in to a bank by itself.
 
 - **Providers** implement `SyncProvider` (`provider.ts`): `connect`, `listAccounts` and `fetchSince`.
-  A new one goes in `setup.ts` and in `syncProviderIds`. It gets its HTTP client handed in, calls
-  `count()` before each request, and throws a `ProviderError`, whose messages are fixed. Amounts
-  leave it as minor units with the bank-native sign.
+  A new one goes in `setup.ts` and in `syncProviderIds`. It sends every request through the
+  `access.http` it is given, which counts it, and throws a `ProviderError`, whose messages are
+  fixed. Amounts leave it as minor units with the bank-native sign.
 - **The network** is reachable only in production. Everywhere else `configureSync({ http: null })`
   leaves just the `mock` provider, so no test and no development server can contact a bank. Its
   tokens are in `mock.ts`. `http.ts` calls public `https` hosts only, and follows no redirect.
