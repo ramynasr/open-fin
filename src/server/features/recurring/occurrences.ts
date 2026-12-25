@@ -13,7 +13,7 @@ import {
 } from '../../../shared/recurring.ts';
 import { fail } from '../../lib/errors.ts';
 import { createTransaction } from '../../lib/transactions.ts';
-import { isAfterEnd } from './generate.ts';
+import { isAfterEnd, isOver } from './generate.ts';
 import { findAccount, transferCategory } from './series.ts';
 import { forgetPayments, payOccurrences, refuse, settle, unrefuse } from './settle.ts';
 
@@ -86,7 +86,7 @@ export function dismissOccurrence(db: Db, id: string) {
 export function restoreOccurrence(db: Db, id: string): string[] {
   return db.transaction((tx) => {
     const { occurrence, of } = find(tx, id, 'dismissed');
-    if (isAfterEnd(occurrence.dueDate, of)) {
+    if (isOver(occurrence, of)) {
       fail(409, 'The series ends before this date', { code: 'after_end' });
     }
     setStatus(tx, id, 'open');

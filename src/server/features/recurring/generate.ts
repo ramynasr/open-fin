@@ -6,10 +6,11 @@ import {
   recurringSeries as series,
   settings,
 } from '../../../db/schema/index.ts';
-import { addDays, addMonths, daysInRange, isoDate } from '../../../shared/dates.ts';
+import { addDays, addMonths, isoDate } from '../../../shared/dates.ts';
 import { occurrencesBetween, type Recurrence } from '../../../shared/recurrence.ts';
 import { matchReach, monthsAhead } from '../../../shared/recurring.ts';
 import { inIds } from '../../lib/in-ids.ts';
+import { daysApart } from './matching.ts';
 
 export type SeriesRow = typeof series.$inferSelect;
 
@@ -21,8 +22,17 @@ const horizonKey = 'recurring.horizon';
  * missing before it was left out or taken away on purpose, and must not be made again.
  */
 function madeUntil(db: Db): string | null {
-  const saved = db.select().from(settings).where(eq(settings.key, horizonKey)).get()?.value;
-  return isoDate.safeParse(saved).data ?? null;
+  const row = db
+    // As text, because reading damaged JSON would fail.
+    .select({ value: sql<string>`${settings.value}` })
+    .from(settings)
+    .where(eq(settings.key, horizonKey))
+    .get();
+  try {
+    return isoDate.safeParse(JSON.parse(row?.value ?? 'null')).data ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** The last day for which dates have been made. */
@@ -35,7 +45,7 @@ export function recurrenceOf({ schedule, startDate, endDate }: SeriesRow): Recur
   return { schedule, startDate, endDate };
 }
 
-const isOnce = (row: SeriesRow) => row.schedule?.every === 'once';
+export const isOnce = (row: Pick<SeriesRow, 'schedule'>) => row.schedule?.every === 'once';
 
 /** Nothing about it was changed by hand, so it can be made again from the series. */
 const isPlain = and(
@@ -56,14 +66,15 @@ function insert(db: Db, seriesId: string, dates: string[]) {
 
 /**
  * The first occurrences of a new series: from a year back, so that what was paid already can be found
- * in the history, until 13 months ahead. A bill that falls due only once has its day however long ago
- * that was. `dropMissed` comes after matching.
+ * in the history, as far as every other series has got. That is 13 months ahead, or more after the clock
+ * was wrong. A bill that falls due only once has its day however far off that is. `dropMissed` comes
+ * after matching.
  */
 export function generateFirst(db: Db, row: SeriesRow, on: string) {
   const recurrence = recurrenceOf(row);
   if (!recurrence) return;
-  const from = isOnce(row) ? row.startDate : addMonths(on, -12);
-  insert(db, row.id, occurrencesBetween(recurrence, { from, to: horizonFrom(on) }));
+  const range = { from: addMonths(on, -12), to: readHorizon(db, on) };
+  insert(db, row.id, isOnce(row) ? [row.startDate] : occurrencesBetween(recurrence, range));
 }
 
 /**
@@ -98,12 +109,26 @@ export function extendAll(db: Db, on: string) {
     .groupBy(series.id)
     .all();
   const start = done === null ? on : addDays(done, 1);
+  // One that stood for a date just after the last day already must not get that date as well.
+  const near = db
+    .select({ seriesId: occurrences.seriesId, date: occurrences.scheduledDate })
+    .from(occurrences)
+    .where(gte(occurrences.scheduledDate, addDays(start, -matchReach)))
+    .orderBy(occurrences.scheduledDate)
+    .all();
+  const standing = Map.groupBy(near, ({ seriesId }) => seriesId);
   db.transaction((tx) => {
     for (const { row, last } of rows) {
       const recurrence = recurrenceOf(row);
       if (!recurrence) continue;
       const from = last !== null && last >= start ? addDays(last, 1) : start;
-      insert(tx, row.id, occurrencesBetween(recurrence, { from, to }));
+      const planned = occurrencesBetween(recurrence, { from: addDays(from, -matchReach), to });
+      const kept = (standing.get(row.id) ?? []).map(({ date }) => date);
+      insert(
+        tx,
+        row.id,
+        withoutTaken(planned, kept).filter((date) => date >= from),
+      );
     }
     tx.insert(settings)
       .values({ key: horizonKey, value: to })
@@ -114,15 +139,13 @@ export function extendAll(db: Db, on: string) {
 
 /**
  * Makes the open dates from today on follow a schedule that has changed. What is paid, dismissed or
- * changed by hand stays, and so does what is overdue. Dates that stay the same keep their record.
- *
- * A bill that falls due only once moves to its new day, also when either day has passed.
+ * changed by hand stays, and so does what is overdue. Dates that stay the same keep their record. For a
+ * bill that falls due only once there is `changeOnce`.
  */
-export function regenerate(db: Db, row: SeriesRow, before: SeriesRow, on: string) {
+export function regenerate(db: Db, row: SeriesRow, on: string) {
   const recurrence = recurrenceOf(row);
   if (!recurrence) return;
   const reachable = addDays(on, -matchReach);
-  const isMoved = isOnce(row) && isOnce(before);
   const dates = db
     .select({
       id: occurrences.id,
@@ -130,20 +153,13 @@ export function regenerate(db: Db, row: SeriesRow, before: SeriesRow, on: string
       isPlain: sql<number>`${isPlain}`,
     })
     .from(occurrences)
-    .where(
-      and(
-        eq(occurrences.seriesId, row.id),
-        isOnce(row) ? undefined : gte(occurrences.scheduledDate, reachable),
-      ),
-    )
+    .where(and(eq(occurrences.seriesId, row.id), gte(occurrences.scheduledDate, reachable)))
     .orderBy(occurrences.scheduledDate)
     .all();
-  const isReplaced = ({ date, isPlain }: (typeof dates)[number]) =>
-    (isMoved || date >= on) && isPlain === 1;
+  const isReplaced = ({ date, isPlain }: (typeof dates)[number]) => date >= on && isPlain === 1;
   const kept = dates.filter((each) => !isReplaced(each)).map(({ date }) => date);
-  const from = isOnce(row) ? row.startDate : reachable;
-  const planned = occurrencesBetween(recurrence, { from, to: horizonFrom(on) });
-  const wanted = withoutTaken(planned, kept).filter((date) => isOnce(row) || date >= on);
+  const planned = occurrencesBetween(recurrence, { from: reachable, to: readHorizon(db, on) });
+  const wanted = withoutTaken(planned, kept).filter((date) => date >= on);
 
   const gone = dates.filter((each) => isReplaced(each) && !wanted.includes(each.date));
   const isGone = inIds(
@@ -156,22 +172,88 @@ export function regenerate(db: Db, row: SeriesRow, before: SeriesRow, on: string
   });
 }
 
+/**
+ * Makes the only date of a bill that falls due once follow a change of the bill. Its `scheduledDate` is
+ * always the `startDate` of the bill, which is how it is found.
+ *
+ * It takes the new day, and a new amount or exclusion takes the place of its own. Its notes stay. One
+ * that is paid keeps its day and is paid still. One that is dismissed moves and stays dismissed, unless
+ * only the end of the bill had dismissed it.
+ *
+ * When the bill used to repeat, one of its dates near the new day becomes that only date. What else is
+ * paid, dismissed or overdue stays as history, and everything that was still to come goes.
+ */
+export function changeOnce(db: Db, row: SeriesRow, before: SeriesRow, on: string) {
+  const { id: seriesId, startDate } = row;
+  if (!recurrenceOf(row)) return;
+  const all = db
+    .select()
+    .from(occurrences)
+    .where(eq(occurrences.seriesId, seriesId))
+    .orderBy(asc(occurrences.scheduledDate))
+    .all();
+  const wasOnce = isOnce(before);
+  const scheduledOn = (date: string) => all.find(({ scheduledDate }) => scheduledDate === date);
+  const nearest = () =>
+    all
+      .filter(({ scheduledDate }) => daysApart(scheduledDate, startDate) <= matchReach)
+      .sort((a, b) => daysApart(a.scheduledDate, startDate) - daysApart(b.scheduledDate, startDate))
+      .at(0);
+  const former = wasOnce
+    ? (scheduledOn(before.startDate) ?? (all.length === 1 ? all[0] : undefined))
+    : nearest();
+  // Something of the time when it repeated can be on that day already.
+  const only = scheduledOn(startDate) ?? former;
+
+  const gone = all.filter(
+    (each) =>
+      each !== only && each.status === 'open' && (wasOnce ? each === former : each.dueDate >= on),
+  );
+  keepingRefusals(db, seriesId, () => {
+    const ids = gone.map(({ id }) => id);
+    db.delete(occurrences).where(inIds(occurrences.id, ids)).run();
+    if (!only) return insert(db, seriesId, [startDate]);
+    const isMoved = only.scheduledDate !== startDate && only.status !== 'paid';
+    const dueDate = isMoved ? startDate : only.dueDate;
+    const isBack =
+      only.status === 'dismissed' && isAfterEnd(only.dueDate, before) && !isAfterEnd(dueDate, row);
+    db.update(occurrences)
+      .set({
+        scheduledDate: startDate,
+        dueDate,
+        ...(isBack && { status: 'open' }),
+        ...(row.amount !== before.amount && { amount: null }),
+        ...(row.excludeFromPlan !== before.excludeFromPlan && { excludeFromPlan: null }),
+      })
+      .where(eq(occurrences.id, only.id))
+      .run();
+  });
+}
+
 /** Whether something falls due after the last day of its series. */
 export const isAfterEnd = (dueDate: string, { endDate }: Pick<SeriesRow, 'endDate'>) =>
   endDate !== null && dueDate > endDate;
 
+/** Whether it cannot be open any more: the schedule had it after the end, and nobody moved it. */
+export const isOver = (
+  { dueDate, scheduledDate }: Pick<typeof occurrences.$inferSelect, 'dueDate' | 'scheduledDate'>,
+  row: Pick<SeriesRow, 'endDate'>,
+) => isAfterEnd(dueDate, row) && isAfterEnd(scheduledDate, row);
+
 /**
  * Once a series is over, nothing is due after its last day, not even what was changed by hand. The day
- * something is due counts, and not the one it was scheduled for.
+ * something is due counts, and not the one it was scheduled for. The only date of a bill that falls due
+ * once is not deleted but dismissed.
  */
-export function dropAfterEnd(db: Db, { id, endDate }: SeriesRow) {
-  if (endDate === null) return;
-  const isAfter = and(eq(occurrences.status, 'open'), gt(occurrences.dueDate, endDate));
-  keepingRefusals(db, id, () => {
-    db.delete(occurrences)
-      .where(and(eq(occurrences.seriesId, id), isAfter))
-      .run();
-  });
+export function dropAfterEnd(db: Db, row: SeriesRow) {
+  if (row.endDate === null) return;
+  const isAfter = and(
+    eq(occurrences.seriesId, row.id),
+    eq(occurrences.status, 'open'),
+    gt(occurrences.dueDate, row.endDate),
+  );
+  if (isOnce(row)) db.update(occurrences).set({ status: 'dismissed' }).where(isAfter).run();
+  else keepingRefusals(db, row.id, () => db.delete(occurrences).where(isAfter).run());
 }
 
 /**
@@ -181,16 +263,14 @@ export function dropAfterEnd(db: Db, { id, endDate }: SeriesRow) {
  * middle between two dates.
  */
 export function withoutTaken(planned: string[], kept: string[]): string[] {
-  const between = (a: string, b: string) =>
-    a <= b ? daysInRange({ from: a, to: b }) - 1 : daysInRange({ from: b, to: a }) - 1;
-  const gaps = planned.slice(1).map((date, index) => between(planned[index] ?? date, date));
+  const gaps = planned.slice(1).map((date, index) => daysApart(planned[index] ?? date, date));
   const reach = Math.min(matchReach, ...gaps.map((gap) => Math.floor(gap / 2)));
   const free = new Set(planned);
   for (const date of kept) {
     let nearest: string | undefined;
     for (const each of free) {
-      if (between(each, date) > reach) continue;
-      if (nearest === undefined || between(each, date) < between(nearest, date)) nearest = each;
+      if (daysApart(each, date) > reach) continue;
+      if (nearest === undefined || daysApart(each, date) < daysApart(nearest, date)) nearest = each;
     }
     if (nearest !== undefined) free.delete(nearest);
   }
