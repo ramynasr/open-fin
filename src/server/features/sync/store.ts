@@ -10,14 +10,19 @@ import { providerOf, sendRequest } from './setup.ts';
 /** Banks change and add rows some days after the fact, so each sync looks this far back again. */
 const OVERLAP_DAYS = 7;
 
-/** The first day that the next sync needs for an account at the bank. */
+/**
+ * The first day that the next sync needs for an account at the bank. That is all of them until a
+ * complete answer had rows: a provider that has only just linked the account can answer with none.
+ */
 export const nextSince = (
-  connection: Pick<Connection, 'provider'>,
-  { lastSyncedAt }: Pick<typeof syncAccountLinks.$inferSelect, 'lastSyncedAt'>,
-): string =>
-  lastSyncedAt === null
-    ? addDays(today(), -providerOf(connection).firstSyncDays)
-    : addDays(toIsoDate(new Date(lastSyncedAt)), -OVERLAP_DAYS);
+  connection: Pick<Connection, 'provider' | 'state'>,
+  { id, lastSyncedAt }: Pick<typeof syncAccountLinks.$inferSelect, 'id' | 'lastSyncedAt'>,
+): string => {
+  const all = addDays(today(), -providerOf(connection).firstSyncDays);
+  if (lastSyncedAt === null) return all;
+  const next = addDays(toIsoDate(new Date(lastSyncedAt)), -OVERLAP_DAYS);
+  return stateOf(connection).sentFrom[id] === undefined && all < next ? all : next;
+};
 
 const LONGEST_RUN_MS = 5 * 60_000;
 /** Whether a run stopped without saying so, for example because the server was stopped. */
@@ -40,6 +45,12 @@ export interface WaitingAccount {
   rows: SyncRow[];
 }
 
+/** What one sync brought, as long as some of it waits. */
+export interface WaitingResult {
+  runId: string;
+  accounts: WaitingAccount[];
+}
+
 /** What `sync_connections.state` holds. */
 type ConnectionState = {
   /** When each request of the last 24 hours was sent. */
@@ -48,8 +59,13 @@ type ConnectionState = {
   checked: Record<string, string>;
   /** The links that may lead to other accounts now, because the provider is another one. */
   moved: string[];
+  /**
+   * For each link, the first day of the rows in the complete answers since it was linked to this
+   * provider and to its account here. From then on nothing is missing.
+   */
+  sentFrom: Record<string, string>;
   /** The results that wait, oldest first. */
-  waiting: { runId: string; accounts: WaitingAccount[] }[];
+  waiting: WaitingResult[];
   /** For each link, the rows that went to the import and that the next sync can bring again. */
   handedOver: Record<string, SyncRow[]>;
 };
@@ -109,6 +125,7 @@ export const saveSecret = (
           .all();
         changeState(tx, to.connectionId, () => ({
           checked: {},
+          sentFrom: {},
           moved: links.map(({ id }) => id),
         }));
       }
@@ -152,7 +169,8 @@ const noteLeftovers = (db: Db) =>
  * Takes the last copies of an old secret out of the files. SQLite overwrites a row that is deleted or
  * replaced (`secure_delete`), but not the copy that stays in a page when a row that grew was moved to
  * another one, so the file is written anew. The write-ahead log has copies of its own. It is called
- * again when the server starts, for when this was cut short or another copy of the app was in the way.
+ * again when the server starts and once a day, for when this was cut short or another program was
+ * reading the file.
  */
 export function clearLeftovers(db: Db) {
   const isDue = db.select().from(settings).where(eq(settings.key, leftoversKey)).get();
@@ -165,7 +183,7 @@ export function clearLeftovers(db: Db) {
   } catch {
     // The change itself is saved, so it must not look as if it had failed.
     console.warn(
-      'The access of an earlier bank connection may still be in the database file. Open Fin tries again when it starts.',
+      'The access of an earlier bank connection may still be in the database file. Open Fin tries again when it starts, and once a day.',
     );
   }
 }
@@ -178,7 +196,7 @@ export const inOneStep = <T>(db: Db, change: (tx: Db) => T): T =>
   db.transaction(change, { behavior: 'immediate' });
 
 export function stateOf({ state }: Pick<Connection, 'state'>): ConnectionState {
-  const empty = { requests: [], checked: {}, moved: [], waiting: [], handedOver: {} };
+  const empty = { requests: [], checked: {}, moved: [], sentFrom: {}, waiting: [], handedOver: {} };
   return { ...empty, ...(state as Partial<ConnectionState> | null) };
 }
 

@@ -726,6 +726,63 @@ describe('a connection that is linked again', () => {
     expect(handOver(connection).parsed.rows).toHaveLength(2);
   });
 
+  it('keeps what only the other provider sent when it goes back to the first one', async () => {
+    const { connection } = await connected();
+    const between = (id: string, daysAgo: number) => ({ ...bought(id, daysAgo), amount: '-7.00' });
+    chequingHas(bought('FIRST', 80));
+    await sync(connection);
+    await agree(connection, 'Chequing');
+    await relink(connection, elsewhere);
+    later(24 * 40);
+    chequingHas(between('BETWEEN', 20));
+    await sync(connection);
+    await agree(connection, 'Chequing');
+    expect(await idsWaiting(connection)).toEqual([ofNew('BETWEEN'), idOf('FIRST')]);
+
+    later(24 * 80);
+    await relink(connection, accessUrl);
+    chequingHas(bought('LAST', 5));
+    await sync(connection);
+    const { rows, replaced } = await waitingFor(await now(), 'Chequing');
+    expect([rows.length, replaced], 'and it is not announced as replaced').toEqual([3, 0]);
+    await agree(connection, 'Chequing');
+    expect(await idsWaiting(connection)).toEqual([idOf('LAST'), ofNew('BETWEEN'), idOf('FIRST')]);
+  });
+
+  it('replaces the old ones also when its rows come after an empty answer', async () => {
+    const { connection } = await connected();
+    chequingHas(bought('D2', 2), bought('D3', 3), bought('D50', 50));
+    await sync(connection);
+    await relink(connection, elsewhere);
+    chequingHas();
+    await sync(connection);
+    await agree(connection, 'Chequing');
+    chequingHas(bought('D2', 2));
+    await sync(connection);
+    expect(await idsWaiting(connection)).toEqual([ofNew('D2'), idOf('D3'), idOf('D50')]);
+  });
+
+  it('keeps an old row that a part of an answer lacked and no later one can have', async () => {
+    const { connection } = await connected();
+    const other = { ...bought('LACKED', 78), amount: '-3.00' };
+    chequingHas(bought('D80', 80), bought('TWIN', 80), other);
+    await sync(connection);
+    await relink(connection, elsewhere);
+    bridge.set.errlist = [{ code: 'act.failed', msg: 'Failed', conn_id: 'C1', account_id: 'A1' }];
+    chequingHas(bought('D80', 80));
+    await sync(connection);
+    later(24 * 57);
+    bridge.set.errlist = [];
+    chequingHas(bought('NOW', 1));
+    await sync(connection);
+    expect((await waitingFor(await now(), 'Chequing')).replaced).toBe(1);
+    await agree(connection, 'Chequing');
+    // One of the two that look the same goes, for the one that came.
+    expect((await idsWaiting(connection)).sort()).toEqual(
+      [ofNew('NOW'), ofNew('D80'), idOf('LACKED'), idOf('TWIN')].sort(),
+    );
+  });
+
   it('gives another account here nothing of the old provider', async () => {
     const { connection } = await connected();
     await sync(connection);
@@ -918,9 +975,37 @@ describe('rows of a sync', () => {
       const { connection } = await connected();
       chequingHas(posted('OLD', '01'), posted('T5', '03'));
       await sync(connection);
+      chequingHas(posted('N1', '09'));
+      await sync(connection);
+      expect(await waits(connection)).toEqual(['POSTED N1', 'POSTED OLD']);
+    });
+
+    it('stay after an answer without any rows, and all days are asked for until there are some', async () => {
+      const { connection } = await connected();
       chequingHas();
       await sync(connection);
-      expect(await waits(connection)).toEqual(['POSTED OLD']);
+      chequingHas(posted('OLD', '01'), posted('T5', '08'));
+      later(24);
+      await sync(connection);
+      expect(await waits(connection)).toEqual(['POSTED OLD', 'POSTED T5']);
+      chequingHas();
+      await sync(connection);
+      expect(await waits(connection)).toEqual(['POSTED OLD', 'POSTED T5']);
+    });
+
+    it('stay when they are as old as the shortest month is long', async () => {
+      const { connection } = await connected();
+      const { id: accountId } = addAccount(db, { name: 'Other' });
+      const daysAgo = (id: string, days: number) => ({
+        ...posted(id, '10'),
+        posted: at('10') - days * 86_400,
+      });
+      chequingHas(daysAgo('D28', 28), daysAgo('D2', 2));
+      await sync(connection);
+      await map(connection, 'Chequing', { to: 'account', accountId });
+      chequingHas(daysAgo('D2', 2));
+      await sync(connection);
+      expect(await waits(connection)).toEqual(['POSTED D2', 'POSTED D28']);
     });
 
     it('stay when the bank only no longer goes back so far', async () => {

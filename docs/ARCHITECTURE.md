@@ -545,9 +545,9 @@ app never asks for a bank password and never signs in to a bank by itself.
   write-ahead log. A mark in `settings`, saved along with the change, makes the next start do it when
   this was cut short, before the server answers anyone. **When the app is killed in between, the old
   secret can still be in the file until that next start.** It also stays, with a warning in the log,
-  while another process keeps reading the database for more than five seconds just then. The file has
-  mode 600 all along. `openDatabase` does not empty the log, because that would break a change that
-  another process has under way.
+  while another process keeps reading the database for more than five seconds just then. The daily work
+  tries again. The file has mode 600 all along. `openDatabase` does not empty the log, because that
+  would break a change that another process has under way.
 - **Two copies of the app** can use one database, so whatever reads before it writes goes through
   `inOneStep`, which takes the write lock first. Otherwise SQLite refuses the write, and a token that
   works only once would be used up with nothing saved.
@@ -563,13 +563,15 @@ app never asks for a bank password and never signs in to a bank by itself.
   be missing asks for the same days again the next time.
 - **A complete answer also clears up what waits** (`withoutOutdated`): rows that have another form by now,
   and rows that the bank no longer has, such as a pending one that posted under another id. An answer that
-  may lack something never does. A row that posted more than 30 days ago goes only when the bank sent
-  something as old, because a bank can stop going back that far. For pending rows that wait, the bank is
-  asked as far back as they are.
+  may lack something never does, nor does one without any rows. A row that posted more than 27 days ago
+  goes only when the bank sent something as old, because a bank can stop going back that far. For
+  pending rows that wait, the bank is asked as far back as they are.
 - **After "Link again" to another host** the ids say nothing: the same one can be someone else's account.
   What waits from the old host stays, marked with its host, and is not handed over until the owner has
   agreed with what the new one sends and that has been complete once. Then the new host's rows take the place of the old ones
-  from the first day it sent on (`dropReplaced`), and older ones stay. When the owner sends the account at
+  from the first day on that its complete answers had (`sentFrom`), and before it those of the same day and
+  amount as one of its own (`dropReplaced`). Older ones stay. Until a complete answer had rows, each sync
+  asks for all the days again. When the owner sends the account at
   the bank to another account here, rows and ids of the old host do not go along.
 - **The owner's check** is for one reading (`readingOf`): host, account at the bank, account here,
   currency and switches. Whatever changes any of them calls `dropCheck`, and the owner is asked again.

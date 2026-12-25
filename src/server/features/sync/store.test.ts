@@ -9,12 +9,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { closeDatabase, type Database, openDatabase } from '../../../db/client.ts';
 import { settings } from '../../../db/schema/index.ts';
 import { randomFor } from '../../../db/seed/index.ts';
+import { today } from '../../../shared/dates.ts';
 import { requester, testApp } from '../../lib/testing.ts';
+import { syncDaily } from './run.ts';
 import { configureSync } from './setup.ts';
 import {
   budgetOf,
   changeState,
-  clearLeftovers,
   findConnection,
   removeConnection,
   saveSecret,
@@ -198,7 +199,8 @@ describe('an old secret', () => {
       other.$client.exec('commit');
     }
     expect(warned).toEqual([expect.stringContaining('tries again when it starts')]);
-    clearLeftovers(db);
+    expect(isStored(secretOf(1))).toBe(true);
+    await syncDaily({ db, date: today() });
     expect(isStored(secretOf(1))).toBe(false);
     expect(isStored(secretOf(2))).toBe(true);
   });

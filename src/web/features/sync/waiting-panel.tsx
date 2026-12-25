@@ -98,16 +98,15 @@ export function WaitingPanel({ link, open, onOpenChange }: DialogProps & { link:
 }
 
 /** What an earlier provider sent, and what becomes of it once the owner agrees with the present one. */
-function FromBefore({ rows, needsCheck, replacesFrom }: WaitingRows) {
+function FromBefore({ rows, needsCheck, replacesFrom, replaced }: WaitingRows) {
   const old = rows.filter(({ from }) => from !== null);
   if (old.length === 0 || !needsCheck) return null;
-  const replaced = replacesFrom === null ? [] : old.filter(({ date }) => date >= replacesFrom);
-  const stay = old.length - replaced.length;
+  const stay = old.length - replaced;
   return (
     <p>
       {plural(old.length, 'row')} came from {old[0]?.from} before you linked again.{' '}
-      {replaced.length > 0 && replacesFrom !== null
-        ? `The new provider sent the days from ${formatDate(replacesFrom)} on too. If you agree with it, ${plural(replaced.length, 'old row')} from those days will be dropped${stay > 0 ? `, and ${stay.toLocaleString('en-CA')} older ${stay === 1 ? 'one stays' : 'ones stay'}` : ''}.`
+      {replaced > 0
+        ? `The new provider sent ${replacesFrom === null ? 'some of them' : `the days from ${formatDate(replacesFrom)} on`} too. If you agree with it, ${plural(replaced, 'old row')} will be dropped${stay > 0 ? `, and ${stay.toLocaleString('en-CA')} older ${stay === 1 ? 'one stays' : 'ones stay'}` : ''}.`
         : replacesFrom === null
           ? 'They stay until the new provider has sent the same days in full. If you agree with it, its rows then take their place.'
           : 'They are older than anything the new provider sent, so they stay.'}

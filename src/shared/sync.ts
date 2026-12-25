@@ -169,6 +169,8 @@ export interface WaitingRows {
    * from then on goes. Null while there is nothing to replace.
    */
   replacesFrom: string | null;
+  /** How many rows go then, also those of earlier days that the present provider sent before. */
+  replaced: number;
   /** The latest one the bank gave, next to what Open Fin has for that day. */
   balance: { date: string; bank: number; local: number | null } | null;
   invertBalance: boolean;

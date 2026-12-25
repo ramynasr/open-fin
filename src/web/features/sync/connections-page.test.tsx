@@ -195,7 +195,13 @@ describe('a connection', () => {
         },
       ],
       balance: { date: '2026-03-10', bank: 5000, local: 4000 },
-      ...{ invertBalance: false, needsCheck: true, replacesFrom: null, reading: 'as shown' },
+      ...{
+        invertBalance: false,
+        needsCheck: true,
+        replacesFrom: null,
+        replaced: 0,
+        reading: 'as shown',
+      },
     };
     const changes = open([connection({ links })], ({ method }) =>
       method === 'GET' ? waiting : connection(),
@@ -239,7 +245,13 @@ describe('a connection', () => {
     const links = [link(81, 'Day to Day', { account: everyday, needsCheck: true })];
     const waiting: WaitingRows = {
       ...{ currency: 'CAD', rows: [], balance: { date: '2026-03-10', bank: 5000, local: null } },
-      ...{ invertBalance: false, needsCheck: true, replacesFrom: null, reading: 'as shown' },
+      ...{
+        invertBalance: false,
+        needsCheck: true,
+        replacesFrom: null,
+        replaced: 0,
+        reading: 'as shown',
+      },
     };
     const changes = open([connection({ links })], ({ method }) =>
       method === 'GET' ? waiting : connection(),
@@ -261,7 +273,7 @@ describe('a connection', () => {
 
   const seen = (rest: Partial<WaitingRows> = {}): WaitingRows => ({
     ...{ currency: 'CAD', rows: [], balance: null, invertBalance: false, needsCheck: true },
-    ...{ replacesFrom: null, reading: 'as shown', ...rest },
+    ...{ replacesFrom: null, replaced: 0, reading: 'as shown', ...rest },
   });
   const row = (id: string, date: string, from: string | null) => ({
     ...{ externalId: id, date, amount: -100, pending: false, description: id, payee: null, from },
@@ -275,7 +287,7 @@ describe('a connection', () => {
       row('SAME DAYS', '2026-03-09', 'old.example'),
       row('OLDER', '2026-01-09', 'old.example'),
     ];
-    const answers = [seen({ rows, replacesFrom: '2026-03-08' }), seen({ rows })];
+    const answers = [seen({ rows, replacesFrom: '2026-03-08', replaced: 1 }), seen({ rows })];
     for (const text of [
       /2 rows came from old\.example.*from Mar 8, 2026 on too.*1 old row .*dropped, and 1 older one stays/,
       /They stay until the new provider has sent the same days in full/,

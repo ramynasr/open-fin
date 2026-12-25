@@ -19,6 +19,7 @@ import {
   accessFor,
   type Connection,
   changeState,
+  clearLeftovers,
   findConnection,
   hasBudget,
   inOneStep,
@@ -29,6 +30,7 @@ import {
   settleRequests,
   stateOf,
   type WaitingAccount,
+  type WaitingResult,
 } from './store.ts';
 
 /** The daily work runs again every hour after a failure. That would soon use up the requests. */
@@ -147,10 +149,10 @@ function saveResult(
     const connection = findConnection(tx, connectionId);
     const { name: host } = connection;
     const now = mappedLinks(tx, connectionId);
-    const { handedOver, waiting: before } = stateOf(connection);
+    const { handedOver, waiting: before, sentFrom: sentBefore } = stateOf(connection);
+    const sentFrom = { ...sentBefore };
     let earlier = before;
     const waiting: WaitingAccount[] = [];
-    const firstComplete: string[] = [];
     let isComplete = true;
     let came = 0;
     for (const { link, since, reach } of asked) {
@@ -183,13 +185,18 @@ function saveResult(
         .map((row) => ({ ...row, externalId: fullId(host, remoteId, row.externalId) }))
         // The bank can also have moved a row to a day before those that were asked for.
         .filter(({ date, externalId }) => date >= since || knownBefore.has(externalId));
-      if (!isAffected) earlier = withoutOutdated(earlier, { linkId, host, since, reach, sent });
+      // No rows at all proves nothing: a bank can lose sight of an account for a while.
+      if (!isAffected && fetched.rows.length > 0)
+        earlier = withoutOutdated(earlier, { linkId, host, since, reach, sent });
       const rows = changedRows(sent, knownRows(linkId, handedOver, earlier));
       const { balance } = fetched;
       waiting.push({ linkId, host, currency, since, until: today(), balance, rows });
       // After a problem some rows may be missing, so the next sync starts from the same day.
       if (isAffected) continue;
-      if (link.lastSyncedAt === null) firstComplete.push(linkId);
+      // Not a row that the bank moved to a day that was not asked for: others may be missing there.
+      const days = sent.map(({ date }) => date).filter((date) => date >= since);
+      const [from] = [...days, sentFrom[linkId] ?? []].flat().sort();
+      if (from) sentFrom[linkId] = from;
       tx.update(syncAccountLinks)
         .set({ lastSyncedAt: startedAt })
         .where(eq(syncAccountLinks.id, linkId))
@@ -200,10 +207,11 @@ function saveResult(
     if (waiting.length > 0) {
       changeState(tx, connectionId, () => ({
         waiting: [...earlier, { runId, accounts: waiting }],
+        sentFrom,
       }));
     }
-    // For an account that the owner agreed with while a part of it was still missing.
-    for (const linkId of firstComplete) dropReplaced(tx, linkId);
+    // For an account that the owner agreed with while some of its days were still missing.
+    for (const { linkId } of waiting) dropReplaced(tx, linkId);
     const failure = errors.find(({ code }) => code !== 'notice');
     tx.update(syncConnections)
       .set({
@@ -228,7 +236,7 @@ const versions = (rows: SyncRow[]) =>
     ]),
   );
 
-type Waiting = { runId: string; accounts: WaitingAccount[] }[];
+type Waiting = WaitingResult[];
 
 /** What each id of a link last was. A row that changed since, such as when it posted, is new. */
 function knownRows(linkId: string, handedOver: Record<string, SyncRow[]>, waiting: Waiting) {
@@ -249,8 +257,8 @@ function changedRows(rows: SyncRow[], known: Map<string, string>): SyncRow[] {
   return [...new Map(changed.map((row) => [row.externalId + keyOf(row), row])).values()];
 }
 
-/** A bank may keep no more than about a month, so its silence about what is older proves nothing. */
-const KEPT_DAYS = 30;
+/** A bank may keep no more than a month, and some are short. Its silence about older rows proves nothing. */
+const KEPT_DAYS = 27;
 
 /**
  * What waits without the rows that a complete answer shows to be out of date: those the bank has in
@@ -301,6 +309,7 @@ function withoutOutdated(
 
 /** The daily listener. It fails, and so is called again within the hour, when a sync may be repeated. */
 export async function syncDaily({ db, date }: { db: Db; date: string }) {
+  clearLeftovers(db);
   let failed = 0;
   for (const connection of readConnections(db)) {
     const { id } = connection;

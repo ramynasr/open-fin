@@ -64,6 +64,7 @@ export function seedSync({ db, today }: SeedContext) {
   const state = {
     requests: [],
     checked: checked ? { [checked.link.id]: readingOf(connection, checked.link) } : {},
+    sentFrom: Object.fromEntries(mapped.map(({ link }) => [link.id, since])),
     waiting: [
       {
         runId,
