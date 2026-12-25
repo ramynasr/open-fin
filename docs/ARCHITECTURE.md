@@ -105,16 +105,18 @@ Requests for any other host name are refused, and so are changes sent by another
   When the owner clears one, the line counts there by its direction: out as spending, in as income.
 - **Netting**: spending for a group is `-sum(amount)` over expense-kind lines, so refunds reduce
   spending. Income is `sum(amount)` over income-kind lines.
-- **Transfers**: two transactions linked through `transfers`; edits to amount and date mirror;
-  an explicit unlink exists. Deleting one side keeps the row in `transfers`, but a link only counts
-  while neither side, nor the split a side is part of, is deleted. Restoring brings the link back,
-  in one currency and between two, unless an amount has changed since the first side was deleted or
-  both sides are in one account by now; then the row goes. Other changes keep it. The row remembers
-  the amounts (`rememberLinks`), so delete through `src/server/features/transactions`; one without
-  amounts, from before migration `0001_transfer-amounts`, comes back without that check. Whoever
-  links a side that has such a dormant row removes that row first.
-  Note: today a side that moved to a third account keeps its link also when that account has another
-  currency. F10 (splits and transfers) will treat a change of currency like a change of amount.
+- **Transfers**: two lines on two accounts linked through `transfers`, one with money out and one
+  with money in. A side is a whole transaction or a part of a split, never a split itself, and has
+  at most one link. In one currency the amounts are each other's opposite, and changing one changes
+  both. In two currencies each side keeps its own amount. A new date goes to both in either case,
+  and to everything else that a split on the other side is linked to. Status, payee, notes and
+  the like are each side's own. See "Transfers" under "Working with the data".
+- **Deleting a side** keeps the row in `transfers`, but a link only counts while neither side, nor
+  the split a side is part of, is deleted. Restoring brings the link back, unless an amount or a
+  currency has changed since the first side was deleted or both sides are in one account by now;
+  then the row goes. Other changes keep it. The row remembers the amounts and currencies
+  (`rememberLinks`), so delete through `src/server/features/transactions`; what a row from before
+  migrations `0001_transfer-amounts` and `0002_transfer-currencies` does not know is not checked.
 - **Balances**: derived. `balance(account, D)` = latest anchor on or before D plus the
   transactions after the anchor up to D. An anchor is the balance at the end of its day.
   Before the first anchor the balance is worked out backwards from it. Pending transactions
@@ -224,6 +226,23 @@ say who makes the change: `manual`, `rule` or `import`. They keep these rules:
   `removeTagIds`, because they may have changed as well.
 - The parts of a split add up to it, and share its account and date. A trigger copies those two, so
   a migration that rebuilds `transactions` must create the triggers again.
+
+**Transfers.** Link with `linkLines` or `transferLine` from `src/server/features/transfers/link.ts`,
+which check the two sides, drop what is left of older links and give both a transfer category:
+"Card payment" when the money goes into a credit account, else "Transfers", unless they have one.
+Never insert into `transfers` directly.
+
+- `updateTransactions` and `setParts` know nothing of links. A feature that lets the owner change the
+  amount, date or parts of a transaction calls `changeTransaction` from
+  `src/server/features/transactions/write.ts`, which moves the other side along in the same database
+  transaction, or refuses with the code `linked_transfer` and changes nothing.
+- The other side follows also when it is cleared or in a closed account. It cannot follow when it is
+  a part of a split, which would no longer add up: the amount is then changed from there.
+- `transfer_rejections` holds the pairs that the owner turned down or unlinked. Skip those before
+  linking or suggesting anything without the owner.
+- `suggestTransfers` offers opposite amounts in one currency, on two accounts and at most five days
+  apart, that are not linked and have no other category set by hand. Each line is in one suggestion
+  at most.
 
 A bank's own ids go in `transaction_external_ids`, one row per source, because a transaction can
 have one from a file, one from a sync and a new one once it posts. Look rows up there by account,
