@@ -289,12 +289,12 @@ change their amounts, dates or categories, because the other modules rely on the
   records the answer is made from.
 
   ```ts
-  export const overviewQuery = (month: string) =>
-    featureQuery({
-      queryKey: ['overview', month],
-      dependsOn: ['transactions', 'accounts', 'categories'],
-      queryFn: () => send(api.overview.$get({ query: { month } })),
-    });
+  export const recentQuery = featureQuery({
+    queryKey: ['transactions', 'recent'],
+    dependsOn: ['accounts', 'categories', 'payees', 'tags'],
+    queryFn: () =>
+      send(api.transactions.$get({ query: { sort: 'date', order: 'desc', limit: '5' } })),
+  });
   ```
 
   A change says what it changed: `onSuccess: () => invalidate(queryClient, 'transactions')`, or
@@ -341,6 +341,8 @@ invented data in all its states.
 | `Field` | A control in a form with its label, a hint, and what is wrong with it |
 | `ConfirmDialog` | Asking before an action; `typeToConfirm` when it cannot be undone |
 | `StatCard`, `DeltaBadge` | One headline figure; how a figure compares, and whether that is good |
+| `OverviewCard`, `OtherCurrencies` | The frame of a card on the overview; its figures in further currencies. See "Overview" below |
+| `MoveHandle` | Moving a row of a list by dragging, by touch or with the arrow keys |
 | `ProgressBar` | A figure against a target: a `limit` such as a tracker, or a `goal` |
 | `SegmentedControl` | Switching between two to five views of the same thing |
 | `InlineEdit` | Editing one piece of text in place, for example in a table cell |
@@ -608,6 +610,35 @@ compared with, the running total per day, and what is uncategorised or not revie
 
 `/spending` keeps its settings in its URL. Without `period` a link moves with today. Pressing a group
 goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in.
+
+## Overview
+
+`/` is a list of cards from `src/web/features/overview/registry.ts`. A feature adds a card in its own PR:
+a component in its own folder and one line in the registry.
+
+```ts
+{ id: 'accounts', title: 'Account balances', detail: '/accounts', Card: AccountsCard },
+```
+
+- `id` is stored with the layout, so it never changes. `title` names the card and `detail` is the page
+  its heading leads to. `size: 'wide'` takes two columns where there are two. The place in the list is
+  the default place.
+- `Card` gets no props and draws the whole card: a `<section>` with the title as its `aria-label` and as
+  an `h2` that links to `detail`. `OverviewCard` from `src/web/components/overview-card.tsx` does this,
+  and draws the card while it loads, fails or has nothing. A card may draw its own frame instead.
+- **Data.** A card makes at most one request, with `featureQuery`. What it depends on is in the
+  `dependsOn` of that query and not in the registry. Two cards on the same figures use the same query, so
+  they share the request: ask for what the detail page asks for, as that page is then ready as well.
+- **Figures** equal those of the page the card links to, for the same period. A card draws the owner's
+  first currency, says which one it is, and lists the others with `OtherCurrencies`. "Reports" and
+  "Comparing periods" hold here too, and so does `useAmountsHidden()`.
+- **Width.** At 390 px a card has the whole width, in one column. Nothing in it scrolls sideways.
+- A card that throws takes only its own place on the page, where it can be tried again.
+
+The layout is in `overview_layout`: `GET` and `PUT /api/overview/layout` hold every card in its order and
+whether it is shown. The server does not know which cards there are; `arrange` in
+`src/shared/overview.ts` puts the two together. A stored id that no longer exists is left out. A card the
+layout does not know shows right after the one it follows by default. An empty list puts everything back.
 
 ## Testing and gates
 

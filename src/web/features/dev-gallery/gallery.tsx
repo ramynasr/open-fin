@@ -21,6 +21,7 @@ import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
 import { categoryIcon } from '@/web/lib/category-icons';
 import type { SwatchKey } from '@/web/lib/chart-colors';
+import { CardsDemo } from './cards-demo';
 import { demoGroups, demoPeriods, demoTotals, formatCents, formatCentsShort } from './demo-data';
 import { DateDemo, FormDemo, MoneyDemo } from './inputs-demo';
 import { FilterDemo, PickerDemo } from './records-demo';
@@ -36,6 +37,9 @@ export default function Gallery() {
       <div className="space-y-10">
         <Section title="Figures">
           <FigureDemo />
+        </Section>
+        <Section title="Cards of the overview">
+          <CardsDemo />
         </Section>
         <Section title="Table">
           <TableDemo />
