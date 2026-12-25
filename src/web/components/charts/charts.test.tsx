@@ -90,6 +90,37 @@ it('gives a bar its own colour, and lists the target line', () => {
   expect(container.querySelector('svg')?.textContent).toContain('Target $150');
 });
 
+it('shortens a long name on the axis only, and no date', async () => {
+  giveSize();
+  const long = `The ${'very '.repeat(20)}long name of a shop`;
+  const labels = [long, 'Everything else', 'Sep 30, 2026', '🎁'.repeat(16)];
+  const periods = labels.map((label, index) => ({ key: `${index}`, label }));
+  const { container } = render(
+    <StackedBars
+      label="Spending"
+      formatValue={formatValue}
+      layout="grouped"
+      periods={periods}
+      groups={[{ key: 'now', label: 'Now', values: [1, 2, 3, 4] }]}
+    />,
+  );
+  const ticks = container.querySelectorAll('.recharts-xAxis-tick-labels text');
+  expect([...ticks].map((tick) => tick.textContent)).toEqual([
+    'The very very v…',
+    ...labels.slice(1),
+  ]);
+  expect(rowTexts()[1]).toBe(`${long}|$1`);
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 600, 300),
+  );
+  const drawing = container.querySelector('.recharts-wrapper') as HTMLElement;
+  fireEvent.mouseMove(drawing, { clientX: 130, clientY: 150 });
+  await waitFor(() =>
+    expect(container.querySelector('.recharts-tooltip-wrapper')?.textContent).toContain(long),
+  );
+});
+
 it('has nothing to press for a bar that opens nothing', () => {
   const onSelect = vi.fn();
   render(

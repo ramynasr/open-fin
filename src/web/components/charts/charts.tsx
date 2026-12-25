@@ -67,6 +67,22 @@ function toTable(
 
 const tick = { fill: 'var(--muted-foreground)' };
 
+/** Room for any month or date, and for "Everything else". */
+const MAX_TICK_LENGTH = 16;
+
+/**
+ * A name of the owner's can be long enough to run under the bars beside its own. The tooltip and the
+ * table have all of it.
+ */
+function shortenTick(label: string): string {
+  const characters = [...label];
+  if (characters.length <= MAX_TICK_LENGTH) return label;
+  return `${characters
+    .slice(0, MAX_TICK_LENGTH - 1)
+    .join('')
+    .trimEnd()}…`;
+}
+
 /** Axes and grid as a list, because Recharts wants them as direct children of the chart. */
 const axes = (formatTick: (value: number) => string) => [
   <CartesianGrid key="grid" vertical={false} stroke="var(--border)" />,
@@ -74,6 +90,7 @@ const axes = (formatTick: (value: number) => string) => [
     key="x"
     dataKey="label"
     tick={tick}
+    tickFormatter={shortenTick}
     tickLine={false}
     axisLine={false}
     interval="equidistantPreserveStart"
