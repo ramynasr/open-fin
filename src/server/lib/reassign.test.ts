@@ -7,6 +7,7 @@ import {
   payeeAliases,
   payees,
   plannedItems,
+  recurringOccurrences,
   recurringSeries,
   rules,
   savedFilters,
@@ -250,4 +251,29 @@ it('moves a tag, also where both were present', () => {
   expect(reassignTag(db, next, null).toSorted()).toEqual([one, both].toSorted());
   expect(db.select().from(rules).get()?.actions).toEqual({ addTagIds: [] });
   db.delete(tags).run();
+});
+
+it('names what can now pay the series that came to a payee, and nothing else of it', () => {
+  const [from, to] = [addPayee(db, 'Brick Parsnip').id, addPayee(db, 'Brick Parsnip Inc').id];
+  const series = db
+    .insert(recurringSeries)
+    .values({
+      ...{ name: 'Rent', kind: 'bill', amount: -1, accountId, payeeId: from },
+      ...{ schedule: { every: 'once' }, startDate: '2026-03-10' },
+    })
+    .returning()
+    .get();
+  const dates = { scheduledDate: '2026-03-10', dueDate: '2026-03-10' };
+  db.insert(recurringOccurrences)
+    .values({ seriesId: series.id, ...dates })
+    .run();
+  const add = (date: string, more = {}) =>
+    addTransaction(db, { accountId, amount: -1, payeeId: to, date, ...more }).id;
+  const near = [add('2026-02-28'), add('2026-03-20')];
+  add('2026-02-27');
+  add('2026-03-21');
+  add('2026-03-10', { payeeId: null });
+  add('2026-03-10', { deletedAt: '2026-03-10T00:00:00Z' });
+  expect(reassignPayee(db, from, to).toSorted()).toEqual(near.toSorted());
+  expect(reassignPayee(db, to, null)).toHaveLength(5);
 });
