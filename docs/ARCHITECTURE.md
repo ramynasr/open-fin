@@ -272,7 +272,9 @@ Rules come first. They decide on the drafts, and then, in this order:
    later runs leave it.
 2. The link sets both exclusions, also one that a rule names as off. So for each linked side that has a
    draft: `updateEach(db, [{ id, changes: {}, exclusions: draft.ruleExclusions }], 'rule')`. What is set
-   by hand stays, and a later run of the rules has nothing left to change.
+   by hand stays, and a later run has nothing left to change on that side. One thing does wait for it:
+   a side that was there already has no draft, and when a rule names an exclusion of it as off, the run
+   takes it off again.
 3. `transactions.changed` goes out once, on which no rules run.
 
 It refuses any other pair that it does not link, always with a 422 and one of the codes below. A refusal
