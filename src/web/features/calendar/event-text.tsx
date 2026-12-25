@@ -1,0 +1,57 @@
+import type { LinkProps } from '@tanstack/react-router';
+import type { ReactNode } from 'react';
+import type { ExpectedEvent } from '@/shared/calendar';
+import type { ProjectedEvent } from '@/shared/projection';
+import { Badge } from '@/web/components/ui/badge';
+import { formatDate } from '@/web/lib/date-text';
+
+export type ShownEvent = ProjectedEvent<ExpectedEvent>;
+/** The name of an account by its id. */
+export type NameOf = (accountId: string) => string;
+
+/** Where a recurring item leads to. Null until there is a page for a series. */
+export const seriesLink = (_seriesId: string): LinkProps | null => null;
+
+export function eventName(event: ExpectedEvent): string {
+  switch (event.source) {
+    case 'occurrence':
+      return event.name;
+    case 'transaction':
+      return event.name ?? 'No payee';
+    case 'balance':
+      return 'Known balance';
+  }
+}
+
+/** What kind of thing it is, in a few words. */
+export function describeEvent(event: ExpectedEvent, nameOf: NameOf): string {
+  switch (event.source) {
+    case 'occurrence': {
+      const { kind, otherAccountId, amount } = event;
+      if (!otherAccountId) return kindNames[kind];
+      return `Transfer ${amount < 0 ? 'to' : 'from'} ${nameOf(otherAccountId)}`;
+    }
+    case 'transaction':
+      return 'Entered ahead';
+    case 'balance':
+      return 'You gave the balance of this day';
+  }
+}
+const kindNames = {
+  income: 'Income',
+  bill: 'Bill',
+  subscription: 'Subscription',
+  transfer: 'Transfer',
+};
+
+/** Marks for what is not as sure, or not as timely, as the rest. */
+export function EventMarks({ event }: { event: ShownEvent }): ReactNode {
+  return (
+    <>
+      {event.isLate && <Badge variant="destructive">Overdue since {formatDate(event.date)}</Badge>}
+      {event.source === 'occurrence' && event.isEstimate && (
+        <Badge variant="outline">Estimate</Badge>
+      )}
+    </>
+  );
+}
