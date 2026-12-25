@@ -4,6 +4,7 @@ import { accounts, goalEntries, goals, transactions } from '../../db/schema/inde
 import { type DateRange, periodRange, toIsoDate } from '../../shared/dates.ts';
 import { type GoalMonth, goalMonth, setAsideBy } from '../../shared/goals.ts';
 import type { Currency } from '../../shared/money.ts';
+import { inIds } from './in-ids.ts';
 import { ledgerLines } from './ledger.ts';
 
 type GoalRow = typeof goals.$inferSelect;
@@ -75,6 +76,17 @@ export const goalsNeeding = (db: Db, accountId: string): string[] =>
 export function dropUsualAccount(db: Db, accountId: string) {
   const isArchived = and(eq(goals.accountId, accountId), eq(goals.status, 'archived'));
   db.update(goals).set({ accountId: null }).where(isArchived).run();
+}
+
+/** The entries that name these transactions, by the id of the transaction. */
+export function entriesNaming(db: Db, transactionIds: Iterable<string>): Map<string, EntryRow[]> {
+  const rows = db
+    .select()
+    .from(goalEntries)
+    .where(inIds(goalEntries.transactionId, transactionIds))
+    .orderBy(asc(goalEntries.id))
+    .all();
+  return Map.groupBy(rows, ({ transactionId }) => transactionId ?? '');
 }
 
 export interface PlannedGoal extends GoalMonth {
