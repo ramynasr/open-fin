@@ -6,7 +6,6 @@ import { toast } from 'sonner';
 import { today } from '@/shared/dates';
 import { none } from '@/shared/filters';
 import { type ExclusionField, exclusionFields } from '@/shared/lists';
-import { defaultCurrency } from '@/shared/money';
 import type { PayeeRef } from '@/shared/reference';
 import { restOf } from '@/shared/splits';
 import {
@@ -29,6 +28,7 @@ import { Button } from '@/web/components/ui/button';
 import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
 import { ApiError } from '@/web/lib/api';
+import { useDefaultCurrency } from '@/web/lib/preferences';
 import { useReference } from '@/web/lib/reference';
 import { useCreateTag } from '../tags/api';
 import { useDeleteTransaction, useSaveTransaction } from './queries';
@@ -174,8 +174,9 @@ export function TransactionDialog({
   const [isRefused, setIsRefused] = useState(false);
   const [formKey, setFormKey] = useState(0);
 
+  const usualCurrency = useDefaultCurrency();
   const account = reference?.accounts.find(({ id }) => id === watch('accountId'));
-  const currency = account?.currency ?? defaultCurrency;
+  const currency = account?.currency ?? usualCurrency;
   const isSplit = watch('parts').length > 0;
   // The button that was pressed to split it, or not to, is gone by then.
   const wasSplit = useRef(isSplit);

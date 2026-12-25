@@ -14,7 +14,7 @@ import {
 } from '@/shared/accounts';
 import { today } from '@/shared/dates';
 import { accountKinds } from '@/shared/lists';
-import { type Currency, currencies, defaultCurrency } from '@/shared/money';
+import { currencies, defaultCurrency } from '@/shared/money';
 import { DatePicker } from '@/web/components/date-picker';
 import { FormDialog } from '@/web/components/form-dialog';
 import { MoneyInput } from '@/web/components/money-input';
@@ -31,6 +31,8 @@ import {
 } from '@/web/components/ui/select';
 import { api, send } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
+import { currencyLabels } from '@/web/lib/kind-labels';
+import { useDefaultCurrency } from '@/web/lib/preferences';
 import { FormField, FormFields } from './form-field';
 import { isDebt, kindLabels, typeLabels } from './labels';
 import { showSaved } from './queries';
@@ -38,16 +40,11 @@ import { showSaved } from './queries';
 /** The API takes less, but the form always has a value for every field. */
 type Values = Required<AccountCreate>;
 
-const currencyLabels: Record<Currency, string> = {
-  CAD: 'Canadian dollar (CAD)',
-  USD: 'US dollar (USD)',
-};
-
-const valuesOf = (account?: Account): Values => ({
+const valuesOf = (account?: Account, currency = defaultCurrency): Values => ({
   name: account?.name ?? '',
   type: account?.type ?? 'chequing',
   institution: account?.institution ?? '',
-  currency: account?.currency ?? defaultCurrency,
+  currency: account?.currency ?? currency,
   creditLimit: account?.creditLimit ?? null,
   interestRateBps: account?.interestRateBps ?? null,
   openingBalance: account?.openingBalance ?? null,
@@ -85,18 +82,20 @@ interface AccountFormDialogProps {
 export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps) {
   const { onOpenChange } = dialog;
   const client = useQueryClient();
+  const usual = useDefaultCurrency();
   const {
     control,
     formState,
     getValues,
     handleSubmit,
     reset,
+    resetField,
     setError,
     setFocus,
     setValue,
     watch,
   } = useForm<Values>({
-    defaultValues: valuesOf(account),
+    defaultValues: valuesOf(account, usual),
     resolver: zodResolver(accountCreate) as Resolver<Values>,
   });
   const { dirtyFields, isDirty } = formState;
@@ -106,6 +105,11 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
   useEffect(() => {
     if (formKey > 0) setFocus('name');
   }, [formKey, setFocus]);
+  // It may only be known once the form is open.
+  const isOwnChoice = Boolean(account || dirtyFields.currency);
+  useEffect(() => {
+    if (!isOwnChoice) resetField('currency', { defaultValue: usual });
+  }, [usual, isOwnChoice, resetField]);
 
   const save = useMutation({
     mutationFn: ({ values }: { values: Values; another: boolean }) => {
@@ -119,7 +123,7 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
       void invalidate(client, 'accounts', 'reference');
       if (!another) return onOpenChange(false);
       toast.success(`${saved.name} is added`);
-      reset(valuesOf());
+      reset(valuesOf(undefined, usual));
       setFormKey((key) => key + 1);
     },
   });

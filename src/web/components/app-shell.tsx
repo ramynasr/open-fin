@@ -12,8 +12,8 @@ import {
 } from '@/web/components/ui/sheet';
 import { mainNav } from '@/web/lib/nav';
 import { readStored, writeStored } from '@/web/lib/storage';
+import { PrivacyToggle, ThemeToggle } from './display-toggles';
 import { FinMark } from './fin-mark';
-import { ThemeToggle } from './theme-toggle';
 
 const COLLAPSED_KEY = 'openfin.sidebar-collapsed';
 
@@ -57,6 +57,7 @@ function Sidebar() {
       <MainNav collapsed={collapsed} />
       <div className={cn('flex gap-1 pt-3', collapsed ? 'flex-col' : 'justify-between')}>
         <ThemeToggle />
+        <PrivacyToggle />
         <Button variant="ghost" size="icon-lg" aria-label={label} title={label} onClick={toggle}>
           <Icon />
         </Button>
@@ -83,7 +84,8 @@ function TopBar() {
         </SheetContent>
       </Sheet>
       <Brand />
-      <div className="ml-auto">
+      <div className="ml-auto flex">
+        <PrivacyToggle />
         <ThemeToggle />
       </div>
     </header>

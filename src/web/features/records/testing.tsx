@@ -20,7 +20,7 @@ export function openPage(path: string, answer: (request: SentRequest) => unknown
   const changes: SentRequest[] = [];
   vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
     const { pathname } = new URL(input, 'http://localhost');
-    const body = init.body ? JSON.parse(String(init.body)) : null;
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : (init.body ?? null);
     const request = { method: init.method ?? 'GET', path: pathname, body };
     if (request.method !== 'GET') changes.push(request);
     if (pathname === '/api/reference') return Response.json(testReference);
