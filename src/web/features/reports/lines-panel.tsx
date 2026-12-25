@@ -60,23 +60,9 @@ interface LinesProps extends Omit<LinesPanelProps, 'onClose'> {
 
 function Lines({ title, config, filter, drill }: LinesProps) {
   const lines = useInfiniteQuery(reportLinesOptions(config, filter, drill));
-  const { data: reference } = useReference();
   const { currency, period } = drill;
   const count = period ? periodsIn(period, config.bucket) : 0;
   const first = lines.data?.pages[0];
-
-  const inRegister =
-    first &&
-    reference &&
-    registerFilter({
-      filter,
-      config,
-      drill,
-      kinds: first.kinds,
-      range: first.range,
-      categories: reference.categories,
-      accounts: reference.accounts,
-    });
 
   return (
     <>
@@ -112,23 +98,45 @@ function Lines({ title, config, filter, drill }: LinesProps) {
           className="max-h-[calc(100dvh-14rem)]"
         />
       </div>
-      {inRegister && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t bg-muted/50 px-5 py-3">
-          <Link
-            to="/transactions"
-            // The register keeps its filter under the same names.
-            search={filterToParams(inRegister.filter) as never}
-            className={cn(buttonVariants({ variant: 'outline' }))}
-          >
-            Open in Transactions <ArrowUpRight aria-hidden />
-          </Link>
-          <p className="text-xs text-muted-foreground">
-            {inRegister.isExact
-              ? 'That list shows splits whole, and also has what you left out of reports.'
-              : 'That list cannot be narrowed to exactly these lines, so it can hold many more.'}
-          </p>
+      {first && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t bg-muted/50 px-5 py-3 empty:hidden">
+          <RegisterLink {...{ config, filter, drill, first }} />
         </div>
       )}
+    </>
+  );
+}
+
+interface RegisterLinkProps {
+  config: ReportConfig;
+  filter: Filter;
+  drill: Drill;
+  /** Any page of the lines. */
+  first: Pick<ReportLinesPage, 'kinds' | 'range'>;
+}
+
+/** Opens the lines of a figure in the register, and says how that list differs. */
+export function RegisterLink({ config, filter, drill, first }: RegisterLinkProps) {
+  const { data: reference } = useReference();
+  if (!reference) return null;
+  const { kinds, range } = first;
+  const { categories, accounts } = reference;
+  const found = registerFilter({ filter, config, drill, kinds, range, categories, accounts });
+  return (
+    <>
+      <Link
+        to="/transactions"
+        // The register keeps its filter under the same names.
+        search={filterToParams(found.filter) as never}
+        className={cn(buttonVariants({ variant: 'outline' }))}
+      >
+        Open in Transactions <ArrowUpRight aria-hidden />
+      </Link>
+      <p className="text-xs text-muted-foreground">
+        {found.isExact
+          ? 'That list shows splits whole, and also has what you left out of reports.'
+          : 'That list cannot be narrowed to exactly these lines, so it can hold many more.'}
+      </p>
     </>
   );
 }

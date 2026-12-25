@@ -1,0 +1,1 @@
+ALTER TABLE `trackers` ADD `average_months` integer DEFAULT 6 NOT NULL;

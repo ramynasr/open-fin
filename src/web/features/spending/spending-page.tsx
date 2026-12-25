@@ -112,8 +112,11 @@ export function SpendingPage() {
 /** Leaves out currencies in which nothing was spent. They have only income, which the flow shows. */
 function withoutIncomeAlone(spending: Spending): Spending {
   const { current, history } = spending;
-  const isSpentIn = ({ currency, groups }: SpendingSection) =>
-    groups.length > 0 || history.currencies.some((section) => section.currency === currency);
+  const isSpentIn = ({ currency, groups, running }: SpendingSection) =>
+    groups.length > 0 ||
+    history.currencies.some((section) => section.currency === currency) ||
+    // In the rest of a month before, which only the line of the comparison has.
+    running.compared?.some((amount) => amount !== 0);
   return { ...spending, current: { ...current, currencies: current.currencies.filter(isSpentIn) } };
 }
 

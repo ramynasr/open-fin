@@ -934,6 +934,40 @@ uncategorised or not reviewed.
 `/spending` keeps its settings in its URL. Without `period` a link moves with today. Pressing a group
 goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in.
 
+## Trackers
+
+A tracker follows the spending on a few categories, payees or tags, month by month, with or without a
+target. `src/shared/trackers.ts` has the rules and `/api/trackers` the answers. Its figures come from
+`buildReport` and `buildSpending`, as those of `/spending` do, and a test compares the two for the same
+items, month and accounts. The ledger is read once, for `trackersRange`, and not at all without a
+tracker. `trackerLines` picks the lines of each tracker from it.
+
+- What counts is what counts as spending in reports: lines, so parts of a split on their own, with
+  refunds taken off, and without what is left out of reports. A category includes everything under
+  it. A line that several items match, such as one with two of the tags, counts once in the total
+  and once in each item. Income categories are refused, and uncategorised lines cannot be tracked.
+- One currency per tracker, and nothing is converted. `figures.others` says what was left out.
+- `average` is of the last 3, 6 or 12 finished months, and `averageSoFar` of the same days of those
+  months. Both only use months that the records cover from their first day (`comparison.spans`).
+- `projectMonth` says where the month is heading: what is spent, plus the days that are left at the
+  daily average of the same days in the months before. Without such months it is the pace so far. On
+  the last day it is what was spent. `basis` says which.
+- Days before the records begin are not days without spending. The pace is that of the days from the
+  first of the month or the day the records begin, whichever is later.
+- `trackerState` is the one place that decides between `under`, `near` and `over`. Near is from
+  80 % of the target on, or once the month is heading over it. Exactly the target is not over.
+
+What is stored is checked with `storedTrackerSettings` each time it is read. A row that no longer
+passes has the problem `unreadable`, and the others still load. The limit of 100 items is only for what
+is sent, because the parts of a deleted category take its place and can be more. The id of a deleted item stays in the list
+(`keepsGone` in `reassign.ts`), as that of a deleted account does, so that the page can say what is
+missing: a tracker with none of its items or accounts left has a problem instead of figures, and
+never turns into one that counts everything. The form asks which accounts to use when none are left, and
+when the row is unreadable.
+
+`TrackersCard` in `src/web/features/trackers/trackers-card.tsx` is for the overview. It loads its own
+data.
+
 ## Testing and gates
 
 Every PR must pass, locally and in CI:
