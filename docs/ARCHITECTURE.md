@@ -520,7 +520,8 @@ are not replaced.
 
 *Two transactions that become one*, as when an import finds that a row is there twice: what points to the one that
 goes has to move to the one that stays before it is deleted. That includes the link of a goal's entry
-(`goal_entries.transaction_id`), which the database would otherwise only empty.
+(`goal_entries.transaction_id`), which the database would otherwise only empty. **This is not done yet:**
+nothing merges transactions so far. The import is to do it where it merges them, with a test.
 
 **Seed modules.** Add `src/db/seed/<feature>.ts` exporting `(context: SeedContext) => void` and list it
 in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.random`, never the clock
@@ -1059,8 +1060,11 @@ it pure and given today by the caller.
 
 - Money goes only into an active goal, an open account of the kind `cash` in the goal's currency, and never
   more than the account has available. What comes out needs neither an active goal nor an open account.
-- An edit that puts more into an account follows the rules of a new entry. A withdrawal can change into the
-  other kind, for money that was taken back and then spent on the goal after all. No other kind changes.
+- Every change that sets more aside in an account follows the rules of a new entry. So does undoing a
+  withdrawal: to lower, move or delete one of a completed goal or from a closed account, the owner first
+  reopens the goal or the account, and the refusal says so.
+- A withdrawal can change into the other kind, for money that was taken back and then spent on the goal after
+  all, or grow, whatever the state of either. No other kind changes.
 - An account that goals use keeps its currency and kind, until another usual account or none (null) is
   chosen and no entry is left there. An archived goal blocks nothing.
 - When the balance later falls below what is set aside, no entry changes. `available` is negative, the goal
@@ -1099,8 +1103,10 @@ amount of a goal that is behind.
 | this one and later | the larger of `due` and `contributed`, − `released` |
 
 - **A month that is over is a fact.** No change to the target, a date, the monthly amount or the state of a goal
-  changes it, and nothing is due in it any more. Only its entries count, so correcting one of those does change
-  it. What a missed month left out is part of what is due later.
+  changes it, and nothing is due in it any more. What a missed month left out is part of what is due later.
+- Only its entries are the facts, so a month that is over still changes in two ways: when one of its entries is
+  corrected, deleted or added with an earlier date, and when an account is deleted, which takes the entries
+  there along: six months of 100.00 are then 0.00.
 - **Releases** come off in full, not only up to the amount of the month: with 200.00 due, 500.00 in and 350.00 out,
   150.00 counts. They do not have to go in again in the same month; the months after it make up for them.
 - For months to come, those before are taken to go as planned. The opening amount is in no month.
@@ -1110,11 +1116,17 @@ amount of a goal that is behind.
 
 - **Spending from a goal.** The plan took the money off when it was set aside, so a purchase paid from it must
   not count as spending again. `purchases` has the transactions that `withdraw_spent` entries are linked to, by
-  the date of the transaction, each with the amount that came from the goal. The plan leaves that amount out of
-  other spending. A purchase without a link counts twice; nothing else can tell. Neither a deleted
-  transaction nor one in another currency is in it.
-- **Only the switch of the goal decides** whether it is part of the plan, for past months too. That its account
-  is left out of the plan (`excludeFromPlan`) changes nothing here.
+  the date of the transaction, each with the amount to leave out of other spending. A purchase without a link
+  counts twice; nothing else can tell. Neither a deleted transaction nor one in another currency is in it.
+- **Never more than was spent.** All amounts of one transaction together, over all goals in the plan, are at
+  most what it counts as spending in the plan: 30.00 for a purchase of 30.00 with 100.00 linked to it, and
+  50.00 for one of 50.00 linked to two entries of 50.00, of which the first has it all. A transfer, income
+  and what is left out of the plan are not in it at all.
+- **A split** is named as a whole, with at most what its spending parts add up to. The plan has to choose
+  which of those parts, and so which categories, to reduce by the amount. That is for F23 to decide.
+- **Only the switch of the goal decides** whether it is part of the plan, for past months too. The switch only
+  changes what is shown: off and on again gives the same figures. That the account of a goal is left out of
+  the plan (`excludeFromPlan`) changes nothing in what the goal takes.
 
 **The end of a goal.** A completed goal keeps what is set aside until it is withdrawn, and takes no more.
 Archiving needs nothing set aside, and closes the entries. Reopening undoes either.
