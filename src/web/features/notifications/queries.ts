@@ -2,7 +2,7 @@ import { infiniteQueryOptions, useMutation, useQueryClient } from '@tanstack/rea
 import { toast } from 'sonner';
 import type { Feature } from '@/shared/features';
 import type { KindUpdate } from '@/shared/notifications';
-import { api, send } from '@/web/lib/api';
+import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 
 /** The features whose changes can cause a notice. One that adds a kind of notice joins them. */
@@ -53,7 +53,10 @@ function useChange<Variables>(change: (variables: Variables) => Promise<unknown>
   const client = useQueryClient();
   return useMutation({
     mutationFn: change,
-    onError: (error) => toast.error(error.message),
+    onError(error) {
+      // The form says that itself, with what to do about it.
+      if (!isOutdated(error)) toast.error(error.message);
+    },
     onSettled: () => invalidate(client, 'notifications'),
   });
 }
@@ -63,12 +66,32 @@ export const useMarkNotice = () =>
     send(api.notifications[':id'].$patch({ param: { id }, json: { isRead } })),
   );
 
-/** Marks the notice and all before it, so none that came in since and was not seen. */
+/**
+ * Marks the notices on the page and all before them, so none that came in since and was not seen.
+ * Old ones are cleared away now and then. When the newest on the page is among them, the next one
+ * that is still there takes its place.
+ */
 export const useMarkAllRead = () =>
-  useChange((upTo: string) => send(api.notifications.read.$post({ json: { upTo } })));
+  useChange(async (seen: string[]) => {
+    const [newest] = seen;
+    if (newest === undefined) return;
+    const mark = (upTo: string) => send(api.notifications.read.$post({ json: { upTo } }));
+    try {
+      await mark(newest);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) throw error;
+      const { items } = await send(api.notifications.$get({ query: { limit: '200' } }));
+      const next = items.find(({ id }) => seen.includes(id));
+      if (next) await mark(next.id);
+    }
+  });
 
 export const usePause = () =>
   useChange((isPaused: boolean) => send(api.notifications.settings.$patch({ json: { isPaused } })));
+
+/** Whether a change was refused because the settings are no longer as they were shown. */
+export const isOutdated = (error: Error | null) =>
+  error instanceof ApiError && error.code === 'settings_outdated';
 
 export const useKindUpdate = () =>
   useChange(({ kind, json }: { kind: string; json: KindUpdate }) =>

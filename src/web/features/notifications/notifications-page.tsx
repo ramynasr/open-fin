@@ -19,7 +19,7 @@ export function NotificationsPage() {
   const { data } = useInfiniteQuery(noticesQuery);
   const unread = useQuery(unreadQuery);
   const markAll = useMarkAllRead();
-  const newest = data?.pages[0]?.items[0];
+  const seen = data?.pages.flatMap(({ items }) => items.map(({ id }) => id)) ?? [];
   const count = unread.data?.count;
 
   return (
@@ -28,14 +28,14 @@ export function NotificationsPage() {
       description="What happened that you may want to know about, newest first."
       actions={
         <>
-          {newest && (
+          {seen.length > 0 && (
             <Button
               variant="outline"
               disabled={markAll.isPending || count === 0}
               // It was just pressed, and keeps the focus.
               focusableWhenDisabled
               className="data-disabled:opacity-50"
-              onClick={() => markAll.mutate(newest.id)}
+              onClick={() => markAll.mutate(seen)}
             >
               <CheckCheck aria-hidden /> {markAll.isPending ? 'Saving…' : 'Mark all as read'}
             </Button>
@@ -45,7 +45,7 @@ export function NotificationsPage() {
       }
     >
       <PausedNote />
-      {newest && (
+      {seen.length > 0 && (
         <p role="status" className="mb-2 text-muted-foreground">
           {count === undefined ? '' : count === 0 ? 'All read' : `${count} unread`}
         </p>

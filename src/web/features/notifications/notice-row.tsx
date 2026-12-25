@@ -2,7 +2,7 @@ import { useRouter } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { Mail, MailOpen } from 'lucide-react';
 import { Fragment, type KeyboardEvent, type MouseEvent, useId } from 'react';
-import type { Notice, NoticeText } from '@/shared/notifications';
+import { isPageLink, type Notice, type NoticeText } from '@/shared/notifications';
 import { Money } from '@/web/components/money';
 import { Badge } from '@/web/components/ui/badge';
 import { Button } from '@/web/components/ui/button';
@@ -23,6 +23,8 @@ export function NoticeRow({ notice, hintId }: { notice: Notice; hintId: string }
   const textId = useId();
   const isNew = notice.readAt === null;
   const isBusy = mark.isPending;
+  // A notice leads to a page of the app or nowhere, whatever the server says.
+  const link = notice.link !== null && isPageLink(notice.link) ? notice.link : null;
   const label = `Mark as ${isNew ? 'read' : 'unread'}`;
 
   const change = (isRead: boolean) => {
@@ -69,16 +71,12 @@ export function NoticeRow({ notice, hintId }: { notice: Notice; hintId: string }
     >
       <div className="min-w-0 flex-1 space-y-0.5">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          {notice.link === null ? (
+          {link === null ? (
             <button type="button" {...head} onClick={() => change(isNew)}>
               {title}
             </button>
           ) : (
-            <a
-              {...head}
-              href={notice.link}
-              onClick={(event) => follow(event, notice.link as string)}
-            >
+            <a {...head} href={link} onClick={(event) => follow(event, link)}>
               {title}
             </a>
           )}

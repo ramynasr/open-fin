@@ -51,8 +51,9 @@ export function NoticeSettingsPage() {
             <h2 className="text-base">What you hear about</h2>
             <p className="max-w-prose text-muted-foreground">
               Each starts from how things are when it is switched on: you are told what comes after
-              that, never what was already so. Transactions with a date longer ago than the days set
-              here count as history, so importing old statements does not fill the list.
+              that, never what was already so. A new setting holds as soon as you save it, also for
+              what was added in the days it looks back. Transactions from before those days count as
+              history, so importing old statements does not fill the list.
             </p>
             <ul className="divide-y">
               {data.kinds.map((kind) => (
@@ -60,7 +61,9 @@ export function NoticeSettingsPage() {
               ))}
             </ul>
             <p className="text-xs text-muted-foreground">
-              Notifications are kept for 90 days, and the newest 500 also longer.
+              At most 20 of a kind are told at once, and one more sums up the rest for each
+              currency, so that many of one kind never hide another. Notifications are kept for 90
+              days, and the newest 500 also longer.
             </p>
           </section>
         </div>
@@ -89,6 +92,11 @@ function KindRow({ kind, onEdit }: { kind: NoticeKindSettings; onEdit: () => voi
         isSaving={update.isPending}
         onChange={(isOn) => update.mutate({ kind: kind.id, json: { isOn } })}
       >
+        {watchesNothing(kind) && (
+          <p className="max-w-prose text-destructive">
+            None of the chosen accounts is there any more, so this tells you nothing. Choose others.
+          </p>
+        )}
         {fields.length > 0 && (
           <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
             <dl className="min-w-0 space-y-0.5">
@@ -96,7 +104,11 @@ function KindRow({ kind, onEdit }: { kind: NoticeKindSettings; onEdit: () => voi
                 <div key={name} className="flex flex-wrap gap-x-1.5">
                   <dt className="text-muted-foreground">{field.label}:</dt>
                   <dd className="min-w-0 wrap-anywhere">
-                    <SettingWords field={field} value={kind.settings[name] ?? null} />
+                    <SettingWords
+                      field={field}
+                      value={kind.settings[name] ?? null}
+                      missing={kind.missingAccounts}
+                    />
                   </dd>
                 </div>
               ))}
@@ -115,6 +127,13 @@ function KindRow({ kind, onEdit }: { kind: NoticeKindSettings; onEdit: () => voi
     </li>
   );
 }
+
+/** Whether all accounts that were chosen for a setting were deleted. */
+const watchesNothing = ({ fields, settings, missingAccounts }: NoticeKindSettings) =>
+  Object.entries(fields).some(([name, { type }]) => {
+    const chosen = type === 'accounts' ? (settings[name] as string[] | null) : null;
+    return chosen?.every((id) => missingAccounts.includes(id));
+  });
 
 interface SwitchRowProps {
   name: string;
@@ -158,8 +177,15 @@ function SwitchRow({ name, summary, isOn, isSaving, onChange, children }: Switch
   );
 }
 
+interface SettingWordsProps {
+  field: NoticeField;
+  value: FieldValue;
+  /** Accounts that were deleted since they were chosen. */
+  missing: string[];
+}
+
 /** A setting as the owner would say it. */
-function SettingWords({ field, value }: { field: NoticeField; value: FieldValue }) {
+function SettingWords({ field, value, missing }: SettingWordsProps) {
   const { data } = useReference();
   if (field.type === 'amounts') {
     const amounts = value as Record<string, number>;
@@ -175,9 +201,13 @@ function SettingWords({ field, value }: { field: NoticeField; value: FieldValue 
     return `${(value as number).toLocaleString('en-CA')}${gap}${field.unit}`;
   }
   if (value === null) return 'All that hold money';
-  // Until the names are here there is nothing to say about them.
-  if (!data) return '…';
-  return (value as string[])
-    .map((id) => data.accounts.find((account) => account.id === id)?.name ?? 'A deleted account')
-    .join(', ');
+  const chosen = value as string[];
+  const isLeft = chosen.filter((id) => !missing.includes(id));
+  const gone = chosen.length - isLeft.length;
+  const names = isLeft.map(
+    // Until the names are here there is nothing to say about them.
+    (id) => data?.accounts.find((account) => account.id === id)?.name ?? '…',
+  );
+  if (gone > 0) names.push(gone === 1 ? 'a deleted account' : `${gone} deleted accounts`);
+  return names.join(', ');
 }

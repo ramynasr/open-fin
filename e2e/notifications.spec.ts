@@ -68,18 +68,23 @@ test('a lower amount leads to a notice, reading it clears it, and a pause stops 
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByText('$50.00 or US$500.00')).toBeVisible();
-  // What was there already is not told, whatever the amount is now.
-  await expectCount(page, before);
+  // It holds at once, also for what was added in the last days.
+  await expect.poll(() => count(page)).toBeGreaterThan(before);
+  const told = await count(page);
+  await bell(page).click();
+  await expect(
+    page.getByRole('link', { name: 'New: Large expense: Tin Roof Ceramics' }),
+  ).toBeVisible();
 
   await addExpense(page, 'Paper Lantern Tools', '75.25');
-  await expectCount(page, before + 1);
+  await expectCount(page, told + 1);
   await bell(page).click();
   const newest = notices(page).first();
   await expect(newest).toContainText('Large expense: Paper Lantern Tools');
   await expect(newest).toContainText('$75.25');
   await expect(newest.getByText('New', { exact: true })).toBeVisible();
   await newest.getByRole('button', { name: /^Mark as read/ }).click();
-  await expectCount(page, before);
+  await expectCount(page, told);
   await expect(newest.getByText('New', { exact: true })).toHaveCount(0);
 
   await openSettings(page);
@@ -87,14 +92,14 @@ test('a lower amount leads to a notice, reading it clears it, and a pause stops 
   await pause.click();
   await expect(pause).toBeChecked();
   await addExpense(page, 'Slate Hill Glass', '90.00');
-  await expectCount(page, before);
+  await expectCount(page, told);
 
   // Nor is it told once the pause is over.
   await openSettings(page);
   await pause.click();
   await expect(pause).not.toBeChecked();
   await addExpense(page, 'Copper Kettle Works', '91.00');
-  await expectCount(page, before + 1);
+  await expectCount(page, told + 1);
   await bell(page).click();
   await expect(notices(page).first()).toContainText('Copper Kettle Works');
   await expect(notices(page).nth(1)).toContainText('Paper Lantern Tools');
@@ -131,6 +136,55 @@ test('a notice opens its transaction, and says so once that is deleted', async (
   await page.getByRole('button', { name: 'Dismiss' }).click();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(page).toHaveURL(`${freshApp.url}/transactions`);
+});
+
+test('each notice of the demo data leads to a page that shows its cause', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(`${freshApp.url}/notifications`);
+  await expect(notices(page).first()).toBeVisible();
+  const titles = await notices(page).getByRole('link').allTextContents();
+  // One of each sort: "New: Low balance: Everyday" and "Low balance: Savings" are the same.
+  const sorts = Map.groupBy(titles, (title) => title.replace(/^New: /, '').split(':')[0]);
+  expect(sorts.size).toBeGreaterThan(4);
+  for (const [title] of sorts.values()) {
+    const link = page.getByRole('link', { name: title?.replace(/^New: /, '') }).first();
+    const isEntry = (await link.getAttribute('href'))?.includes('open=');
+    await link.click();
+    await expect(page).not.toHaveURL(/\/notifications$/);
+    if (isEntry) await expect(editor(page)).toBeVisible();
+    else await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.getByText(/no longer there|may have been deleted/)).toHaveCount(0);
+    await page.goto(`${freshApp.url}/notifications`);
+  }
+});
+
+test('two tabs that change different currencies keep both', async ({
+  page,
+  context,
+  freshApp,
+  consoleErrors,
+}) => {
+  const other = await context.newPage();
+  for (const tab of [page, other]) {
+    await tab.goto(`${freshApp.url}/settings/notifications`);
+    await tab.getByRole('button', { name: 'Change Large expense' }).click();
+  }
+  const form = (tab: Page) => tab.getByRole('dialog', { name: 'Large expense' });
+  await form(other).getByLabel('From this amount, USD').fill('60');
+  await form(other).getByRole('button', { name: 'Save' }).click();
+  await expect(form(other)).toHaveCount(0);
+  await form(page).getByLabel('From this amount, CAD').fill('700');
+  await form(page).getByRole('button', { name: 'Save' }).click();
+  await expect(form(page).getByRole('alert')).toContainText('Save once more to keep both.');
+  await expect(form(page).getByLabel('From this amount, USD')).toHaveValue('60.00');
+  // The browser logs the refusal, and nothing else.
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 409')]);
+  await expectNoSidewaysScroll(page, form(page));
+  await form(page).getByRole('button', { name: 'Save' }).click();
+  await expect(form(page)).toHaveCount(0);
+  await expect(page.getByText('$700.00 or US$60.00')).toBeVisible();
 });
 
 test('the list works with the keyboard, and long words stay on the page', async ({

@@ -1,4 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { type Control, Controller, type Resolver, useForm } from 'react-hook-form';
 import { currencies } from '@/shared/money';
 import {
@@ -18,29 +20,31 @@ import {
   InputGroupInput,
   InputGroupText,
 } from '@/web/components/ui/input-group';
-import { useReference } from '@/web/lib/reference';
 import { type TypedFieldProps, useTypedValue } from '@/web/lib/use-typed-value';
 import { FormFields } from '../accounts/form-field';
 import type { DialogProps } from '../records/changes';
-import { useKindUpdate } from './queries';
+import { isOutdated, noticeSettingsQuery, useKindUpdate } from './queries';
 
 /** By the name of the field. An amount or number is null while there is none to read. */
 type Values = Record<string, FieldValue>;
 
+/** One that was deleted since cannot be chosen, and so cannot be taken out either. */
+const valuesOf = ({ settings, missingAccounts }: NoticeKindSettings): Values =>
+  Object.fromEntries(
+    Object.entries(settings).map(([name, value]) => [
+      name,
+      Array.isArray(value) ? value.filter((id) => !missingAccounts.includes(id)) : value,
+    ]),
+  );
+
 /** The settings of a kind of notice. The fields come from the kind, so this knows none of them. */
-export function KindForm({ kind, ...dialog }: DialogProps & { kind: NoticeKindSettings }) {
+export function KindForm({ kind: opened, ...dialog }: DialogProps & { kind: NoticeKindSettings }) {
+  /** What the values were made from, which goes along with a change. */
+  const [kind, setKind] = useState(opened);
   const { fields } = kind;
-  const { data } = useReference();
-  const { control, formState, handleSubmit } = useForm<Values>({
-    defaultValues: Object.fromEntries(
-      Object.entries(kind.settings).map(([name, value]) => [
-        name,
-        // One that was deleted since cannot be chosen, and so cannot be taken out either.
-        data && Array.isArray(value)
-          ? value.filter((id) => data.accounts.some((account) => account.id === id))
-          : value,
-      ]),
-    ),
+  const client = useQueryClient();
+  const { control, formState, handleSubmit, reset } = useForm<Values>({
+    defaultValues: valuesOf(kind),
     resolver: zodResolver(settingsSchema(fields)) as Resolver<Values>,
   });
   const { dirtyFields, isDirty } = formState;
@@ -53,24 +57,49 @@ export function KindForm({ kind, ...dialog }: DialogProps & { kind: NoticeKindSe
     );
     if (Object.keys(settings).length === 0) return dialog.onOpenChange(false);
     save.mutate(
-      { kind: kind.id, json: { settings } },
-      { onSuccess: () => dialog.onOpenChange(false) },
+      { kind: kind.id, json: { settings, version: kind.version } },
+      { onSuccess: () => dialog.onOpenChange(false), onError: rebase },
     );
   });
+
+  /** After a change elsewhere: takes over what was saved there, and keeps what was changed here. */
+  function rebase(error: Error) {
+    // By now the settings were loaded again.
+    const now = client.getQueryData(noticeSettingsQuery.queryKey);
+    const saved = isOutdated(error) && now?.kinds.find(({ id }) => id === kind.id);
+    if (!saved) return;
+    setKind(saved);
+    reset(valuesOf(saved), { keepDirtyValues: true });
+  }
+  const isRebased = isOutdated(save.error) && save.variables?.json.version !== kind.version;
 
   return (
     <FormDialog
       {...dialog}
       title={kind.name}
-      description="From when you save on, this is what you are told about."
+      description="What you change here holds as soon as you save it."
       onSubmit={submit}
       pending={save.isPending}
       dirty={isDirty}
-      errors={save.error ? [save.error.message] : []}
+      errors={
+        save.error
+          ? [
+              isRebased
+                ? 'These settings were changed somewhere else in the meantime. The form now has those changes, along with yours. Save once more to keep both.'
+                : save.error.message,
+            ]
+          : []
+      }
     >
       <FormFields locked={save.isPending}>
         {Object.entries(fields).map(([name, field]) => (
-          <SettingField key={name} name={name} field={field} control={control} />
+          <SettingField
+            key={name}
+            name={name}
+            field={field}
+            control={control}
+            gone={countGone(kind, name)}
+          />
         ))}
       </FormFields>
     </FormDialog>
@@ -83,7 +112,14 @@ interface SettingFieldProps<Kind extends NoticeField = NoticeField> {
   name: string;
   field: Kind;
   control: Control<Values>;
+  /** How many of the accounts that were chosen were deleted since. */
+  gone: number;
 }
+
+const countGone = ({ settings, missingAccounts }: NoticeKindSettings, name: string) => {
+  const value = settings[name];
+  return Array.isArray(value) ? value.filter((id) => missingAccounts.includes(id)).length : 0;
+};
 
 function SettingField({ field, ...rest }: SettingFieldProps) {
   switch (field.type) {
@@ -176,7 +212,7 @@ const scopes = [
   { value: 'some', label: 'Only some' },
 ] as const;
 
-function AccountsField({ name, field, control }: SettingFieldProps<FieldOf<'accounts'>>) {
+function AccountsField({ name, field, control, gone }: SettingFieldProps<FieldOf<'accounts'>>) {
   return (
     <Controller
       control={control}
@@ -204,6 +240,14 @@ function AccountsField({ name, field, control }: SettingFieldProps<FieldOf<'acco
                   onChange={onChange}
                   offers={({ kind }) => kind === 'cash'}
                 />
+              )}
+              {gone > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  {gone === 1
+                    ? 'A chosen account was deleted and is'
+                    : `${gone} chosen accounts were deleted and are`}{' '}
+                  no longer in this list.
+                </p>
               )}
             </div>
           </Field>

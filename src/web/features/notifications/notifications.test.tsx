@@ -1,10 +1,19 @@
 import { QueryClient } from '@tanstack/react-query';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryHistory } from '@tanstack/react-router';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Feature } from '@/shared/features';
-import type { Notice, NoticeKindSettings, NoticeSettings } from '@/shared/notifications';
+import type {
+  KindUpdate,
+  Notice,
+  NoticeKindSettings,
+  NoticeSettings,
+} from '@/shared/notifications';
+import { App } from '@/web/app';
+import { PrivacyProvider } from '@/web/components/money';
 import { invalidate } from '@/web/lib/invalidation';
 import { testId } from '@/web/lib/testing';
+import { createAppRouter } from '@/web/router';
 import { openPage, press, refusal } from '../records/testing';
 import { noticesQuery, unreadQuery } from './queries';
 
@@ -43,6 +52,7 @@ function serve(notices: Notice[], { isPaused = false, pageSize = 50 } = {}) {
       if (path === '/api/notifications/settings') return { isPaused, kinds: [] };
       if (path === '/api/notifications/read') {
         const at = items.findIndex(({ id }) => id === (body as { upTo: string }).upTo);
+        if (at < 0) return refusal(404, 'not_found', 'This notice is no longer there');
         items.forEach((item, index) => {
           if (index >= at) items[index] = { ...item, readAt: isRead };
         });
@@ -77,6 +87,21 @@ describe('the list of notifications', () => {
       'Large expense: Payee 1',
     );
     expect(await screen.findByText('1 unread')).toBeTruthy();
+  });
+
+  it('hides the amounts when the owner hides them, and keeps the rest', async () => {
+    const { answer } = serve([notice(2)]);
+    openPage('/notifications', answer);
+    cleanup();
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ['/notifications'] }));
+    render(
+      <PrivacyProvider hidden>
+        <App router={router} />
+      </PrivacyProvider>,
+    );
+    const row = within(await list()).getByRole('listitem');
+    expect(row.textContent).toContain(' on Mar 9, 2026');
+    expect(row.textContent).not.toMatch(/612|\.40/);
   });
 
   it('gives each row one Tab stop, and marks it with R as well', async () => {
@@ -139,6 +164,67 @@ describe('the list of notifications', () => {
     expect(changes[0]?.body).toEqual({ upTo: testId(2) });
     expect((await link(3)).textContent).toContain('New: ');
     expect((await link(2)).textContent).not.toContain('New: ');
+  });
+
+  it('loads again when the newest was cleared away, and marks those that were on the page', async () => {
+    const { answer, items } = serve([notice(3), notice(2), notice(1)]);
+    const changes = openPage('/notifications', answer);
+    await link(3);
+    items.splice(0, 1, notice(5), notice(4));
+    press('Mark all as read');
+    expect(await screen.findByText('2 unread')).toBeTruthy();
+    expect(changes.map(({ body }) => body)).toEqual([{ upTo: testId(3) }, { upTo: testId(2) }]);
+    expect((await link(4)).textContent).toContain('New: ');
+    expect((await link(2)).textContent).not.toContain('New: ');
+    expect(screen.queryByText('This notice is no longer there')).toBeNull();
+  });
+
+  it('is done when all that were on the page are cleared away, and says when it is not', async () => {
+    const { answer, items } = serve([notice(1)]);
+    let isDown = false;
+    const changes = openPage('/notifications', (request) =>
+      isDown && request.method === 'POST' ? refusal(500, 'internal', 'Not now') : answer(request),
+    );
+    await link(1);
+    items.splice(0, 1, notice(2));
+    press('Mark all as read');
+    await link(2);
+    expect(changes).toHaveLength(1);
+    expect(await screen.findByText('1 unread')).toBeTruthy();
+    isDown = true;
+    await waitFor(() => press('Mark all as read'));
+    expect(await screen.findByText('Not now')).toBeTruthy();
+    expect(screen.getByText('1 unread')).toBeTruthy();
+  });
+
+  it('follows no link that leads out of the app', async () => {
+    const { answer } = serve([notice(2, { link: 'https://example.com/plan' })]);
+    openPage('/notifications', answer);
+    expect(await screen.findByRole('button', { name: 'New: Large expense: Payee 2' })).toBeTruthy();
+    expect(within(await list()).queryByRole('link')).toBeNull();
+  });
+
+  it.each([
+    [`/accounts/${testId(77)}`, 'It may have been deleted.'],
+    [`/trackers/${testId(77)}`, 'It may have been deleted.'],
+    [`/transactions?open=${testId(77)}`, /It was deleted\.$/],
+  ])('says that the cause is gone behind %s', async (path, words) => {
+    const { answer } = serve([notice(2, { link: path })]);
+    openPage('/notifications', (request) =>
+      request.path.includes(testId(77))
+        ? refusal(404, 'not_found', 'This is not there')
+        : request.path.startsWith('/api/notifications')
+          ? answer(request)
+          : { items: [], nextCursor: null, count: 0, totals: [], groups: [], accounts: [] },
+    );
+    fireEvent.click(await link(2));
+    expect(await screen.findByText(words)).toBeTruthy();
+  });
+
+  it('goes to the recurring page', async () => {
+    openPage('/notifications', serve([notice(2, { link: '/recurring' })]).answer);
+    fireEvent.click(await link(2));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Recurring' })).toBeTruthy();
   });
 
   it('does not show a notice as read when that failed, and says why', async () => {
@@ -249,6 +335,7 @@ const large: NoticeKindSettings = {
     },
   },
   settings: { amounts: { CAD: 500_00, USD: 400_00 }, days: 7 },
+  ...{ version: 'v1', missingAccounts: [] },
 };
 const low: NoticeKindSettings = {
   id: 'low_balance',
@@ -257,6 +344,7 @@ const low: NoticeKindSettings = {
   isOn: false,
   fields: { accountIds: { type: 'accounts', label: 'Accounts', default: null } },
   settings: { accountIds: null },
+  ...{ version: 'v1', missingAccounts: [] },
 };
 
 /** The settings of a server that keeps what it is sent. */
@@ -267,12 +355,22 @@ function serveSettings(start: Partial<NoticeSettings> = {}) {
     failWith: (response: Response | null) => {
       failure = response;
     },
+    /** What another tab saves. */
+    change(id: string, change: NoticeKindSettings['settings'], version: string) {
+      settings.kinds = settings.kinds.map((kind) =>
+        kind.id === id ? { ...kind, version, settings: { ...kind.settings, ...change } } : kind,
+      );
+    },
     answer({ method, path, body }: { method: string; path: string; body: unknown }) {
       if (path === '/api/notifications/unread') return { count: 0 };
       if (!path.startsWith('/api/notifications/settings')) return null;
       if (method === 'GET') return settings;
       if (failure) return failure.clone();
-      const change = body as { isPaused?: boolean; isOn?: boolean; settings?: object };
+      const change = body as { isPaused?: boolean } & KindUpdate & Partial<NoticeKindSettings>;
+      const now = settings.kinds.find(({ id }) => path.endsWith(id));
+      if (change.settings && change.version !== now?.version) {
+        return refusal(409, 'settings_outdated', 'These settings were changed somewhere else');
+      }
       if (path.endsWith('/settings')) settings.isPaused = change.isPaused ?? false;
       settings.kinds = settings.kinds.map((kind) =>
         path.endsWith(kind.id)
@@ -319,13 +417,18 @@ describe('the notification settings', () => {
   const path = '/settings/notifications';
 
   it('says how each kind is set, in words', async () => {
-    const some = { ...low, settings: { accountIds: [testId(1), testId(99)] } };
-    openPage(path, serveSettings({ kinds: [large, low, { ...some, id: 'x' }] }).answer);
+    const some = {
+      ...{ ...low, id: 'x', settings: { accountIds: [testId(1), testId(99)] } },
+      missingAccounts: [testId(99)],
+    };
+    openPage(path, serveSettings({ kinds: [large, low, some] }).answer);
     expect(await setting('$500.00 or US$400.00')).toBeTruthy();
     expect(screen.getByText('7 days')).toBeTruthy();
     expect(screen.getByText('All that hold money')).toBeTruthy();
-    expect(await screen.findByText('Everyday, A deleted account')).toBeTruthy();
+    expect(await screen.findByText('Everyday, a deleted account')).toBeTruthy();
+    expect(screen.queryByText(/^None of the chosen accounts/)).toBeNull();
     expect(screen.getByText(/never what was already so/)).toBeTruthy();
+    expect(screen.getByText(/At most 20 of a kind/)).toBeTruthy();
   });
 
   it('writes a percentage without a space', async () => {
@@ -413,8 +516,63 @@ describe('the notification settings', () => {
     expect(await setting('$250.00 or US$400.00')).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(changes.map(({ body }) => body)).toEqual([
-      { settings: { amounts: { CAD: 250_00, USD: 400_00 } } },
+      { settings: { amounts: { CAD: 250_00, USD: 400_00 } }, version: 'v1' },
     ]);
+  });
+
+  it('keeps what another tab saved for the other currency, and says that it did', async () => {
+    const server = serveSettings();
+    const changes = openPage(path, server.answer);
+    const dialog = await change('Large expense');
+    server.change('large_expense', { amounts: { CAD: 500_00, USD: 60_00 }, days: 21 }, 'v2');
+    type('From this amount, CAD', '250');
+    press('Save');
+    expect((await within(dialog).findByRole('alert')).textContent).toMatch(
+      /^These settings were changed somewhere else.*Save once more/,
+    );
+    const typed = (label: string) => screen.getByLabelText<HTMLInputElement>(label).value;
+    expect(typed('From this amount, CAD')).toBe('250');
+    expect(typed('From this amount, USD')).toBe('60.00');
+    expect(typed('Dated within the last')).toBe('21');
+    press('Save');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await setting('$250.00 or US$60.00')).toBeTruthy();
+    expect(changes[1]?.body).toEqual({
+      settings: { amounts: { CAD: 250_00, USD: 60_00 } },
+      version: 'v2',
+    });
+  });
+
+  it('does not say that the form has the other changes when they could not load', async () => {
+    const server = serveSettings();
+    let isDown = false;
+    openPage(path, (request) =>
+      isDown && request.method === 'GET' ? refusal(400, 'down', 'No') : server.answer(request),
+    );
+    const dialog = await change('Large expense');
+    server.change('large_expense', { days: 21 }, 'v2');
+    isDown = true;
+    type('From this amount, CAD', '250');
+    press('Save');
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'These settings were changed somewhere else',
+    );
+  });
+
+  it('opens with what is saved by then, also after it was closed on a conflict', async () => {
+    const server = serveSettings();
+    openPage(path, server.answer);
+    await change('Large expense');
+    server.change('large_expense', { days: 21 }, 'v2');
+    type('Dated within the last', '14');
+    press('Save');
+    await screen.findByText(/Save once more/);
+    press('Cancel');
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await change('Large expense');
+    expect(screen.getByLabelText<HTMLInputElement>('Dated within the last').value).toBe('21');
+    expect(screen.queryByText(/Save once more/)).toBeNull();
   });
 
   it('refuses a number out of range or an empty amount, at the field', async () => {
@@ -459,19 +617,37 @@ describe('the notification settings', () => {
     fireEvent.click(options[0] as HTMLElement);
     press('Save');
     await waitFor(() => expect(changes).toHaveLength(1));
-    expect(changes[0]?.body).toEqual({ settings: { accountIds: [testId(1)] } });
+    expect(changes[0]?.body).toEqual({ settings: { accountIds: [testId(1)] }, version: 'v1' });
   });
 
-  it('does not count an account that was deleted since as chosen', async () => {
-    const some = { ...low, settings: { accountIds: [testId(1), testId(99)] } };
+  it('says that a chosen account was deleted, and leaves it out of the form', async () => {
+    const some = {
+      ...{ ...low, settings: { accountIds: [testId(1), testId(99)] } },
+      missingAccounts: [testId(99)],
+    };
     const changes = openPage(path, serveSettings({ kinds: [some] }).answer);
-    await setting('Everyday, A deleted account');
+    await setting('Everyday, a deleted account');
     await change('Low balance');
+    expect(screen.getByText(/^A chosen account was deleted/)).toBeTruthy();
     fireEvent.click(screen.getByRole('combobox', { name: /Accounts/ }));
     fireEvent.click(await screen.findByRole('option', { name: 'Everyday' }));
     press('Save');
     expect(await screen.findByText('Choose at least one account')).toBeTruthy();
     expect(changes).toEqual([]);
+  });
+
+  it('says that a kind watches nothing once all chosen accounts are deleted', async () => {
+    const some = {
+      ...{ ...low, settings: { accountIds: [testId(98), testId(99)] } },
+      missingAccounts: [testId(98), testId(99)],
+    };
+    openPage(path, serveSettings({ kinds: [some] }).answer);
+    expect(await setting('2 deleted accounts')).toBeTruthy();
+    expect(screen.getByText(/^None of the chosen accounts is there any more/)).toBeTruthy();
+    await change('Low balance');
+    expect(screen.getByText(/^2 chosen accounts were deleted/)).toBeTruthy();
+    press('Save');
+    expect(await screen.findByText('Choose at least one account')).toBeTruthy();
   });
 
   it('locks the fields while they are saved', async () => {
