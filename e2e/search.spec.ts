@@ -74,6 +74,8 @@ test('a search is written with the keyboard alone, and a mistake leaves the list
   await page.goto('/transactions?q=turnip');
   await expect(box(page)).toHaveValue('turnip');
   await expect(rows(page).first()).toBeVisible();
+  // The rows can be there before they are added up.
+  await expect(totals(page)).toContainText(/^\d+ transaction/);
   const before = await totals(page).innerText();
 
   await box(page).focus();
