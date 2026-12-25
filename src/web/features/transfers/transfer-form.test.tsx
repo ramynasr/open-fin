@@ -6,7 +6,7 @@ import type { TransferCandidate } from '@/shared/transfers';
 import { createQueryClient } from '@/web/lib/api';
 import { referenceQueryOptions } from '@/web/lib/reference';
 import { renderWithReference, testId, testReference } from '@/web/lib/testing';
-import { type SentRequest, stubServer, testPart, testRow } from '../transactions/testing';
+import { refusal, type SentRequest, stubServer, testPart, testRow } from '../transactions/testing';
 import { TransactionDialog } from '../transactions/transaction-dialog';
 
 afterEach(() => {
@@ -58,7 +58,7 @@ function open(
   );
   const client = createQueryClient();
   const [onOpenChange, onOpen] = [vi.fn(), vi.fn()];
-  renderWithReference(
+  const { unmount } = renderWithReference(
     <TransactionDialog
       open
       onOpenChange={onOpenChange}
@@ -70,6 +70,7 @@ function open(
   );
   act(() => void client.setQueryData(referenceQueryOptions.queryKey, reference));
   return {
+    leave: unmount,
     onOpenChange,
     onOpen,
     changes: () => sent.filter(({ method }) => method !== 'GET'),
@@ -321,6 +322,35 @@ it.each([
   },
 );
 
+it('says what was not saved to someone who has left the page', async () => {
+  const lookup = slowly([side(300)]);
+  lookup.wait();
+  const { changes, leave } = open(testRow(100), lookup.candidates);
+  render(<Toaster />);
+  press('Transfer to another account');
+  await choose('Transfer to', /^Rainy day/);
+  press('Save');
+  leave();
+  await lookup.answer();
+  expect(
+    await screen.findByText(/^Harbour Bakery is not saved\. .* in Rainy day already/),
+  ).toBeTruthy();
+  expect(changes()).toEqual([]);
+  cleanup();
+
+  // It can also be the server that says no.
+  const answer = Promise.withResolvers<object>();
+  const refused = open(testRow(100), [], () => answer.promise);
+  render(<Toaster />);
+  type('Notes', 'x');
+  press('Save');
+  await waitFor(() => expect(refused.changes()).toHaveLength(1));
+  refused.leave();
+  await act(async () => answer.resolve(refusal(422, 'x', 'That account no longer exists')));
+  const text = 'Harbour Bakery is not saved. That account no longer exists';
+  expect(await screen.findByText(text)).toBeTruthy();
+});
+
 it('moves the focus once for each error, and not when the choices come back', async () => {
   const lookup = slowly([side(300)]);
   lookup.wait();
@@ -527,7 +557,7 @@ it('changes both sides of a linked transfer, and says so', async () => {
   ).toBeTruthy();
   expect(picker('Account').hasAttribute('disabled')).toBe(true);
   press('Open the other side');
-  expect(onOpen).toHaveBeenCalledWith(testId(101));
+  expect(onOpen).toHaveBeenCalledWith(testId(101), expect.any(Function));
   type('Amount', '13');
   // Going there would lose the change.
   press('Open the other side');
