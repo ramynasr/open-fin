@@ -59,6 +59,9 @@ const fields = {
   excludeFromReports: z.boolean(),
 };
 
+/** Better than `tagIds` for a change to tags that may be out of date: it leaves the others alone. */
+const tagChanges = { addTagIds: z.array(idSchema), removeTagIds: z.array(idSchema) };
+
 const { categoryId, notes, excludeFromPlan, excludeFromReports } = fields;
 /**
  * A part of a split. One that is there already comes with its `id`, and besides its amount only
@@ -70,6 +73,7 @@ const partInput = z
     amount: fields.amount,
     categoryId,
     tagIds: fields.tagIds,
+    ...tagChanges,
     notes,
     excludeFromPlan,
     excludeFromReports,
@@ -93,23 +97,25 @@ export const transactionCreate = z
   .required({ date: true, accountId: true, amount: true });
 export type TransactionCreate = z.infer<typeof transactionCreate>;
 
-/** Better than `tagIds` for a change to tags that may be out of date: it leaves the others alone. */
-const tagChanges = { addTagIds: z.array(idSchema), removeTagIds: z.array(idSchema) };
-
 /**
  * `PATCH /api/transactions/:id`: only what changes. `tagIds` replaces every tag. `parts` replaces the
  * split, and existing parts that are left out go. The amount of a split changes along with them.
- * With `partsBefore`, the parts that the owner saw, that is refused with a 409 and the code
- * `split_changed` when others are stored by now.
+ * With `parts` go `amountBefore` and `partsBefore`, what the owner saw before the change. It is
+ * refused with a 409 and the code `split_changed` when that is no longer what is stored.
  */
 export const transactionUpdate = z
   .strictObject({
     ...fields,
     ...tagChanges,
     parts,
+    amountBefore: fields.amount,
     partsBefore: z.array(z.strictObject({ id: idSchema, amount: fields.amount })),
   })
-  .partial();
+  .partial()
+  .refine(
+    ({ parts, amountBefore, partsBefore }) => !parts || (amountBefore !== undefined && partsBefore),
+    'Send what the parts were made from in amountBefore and partsBefore',
+  );
 export type TransactionUpdate = z.infer<typeof transactionUpdate>;
 
 /**

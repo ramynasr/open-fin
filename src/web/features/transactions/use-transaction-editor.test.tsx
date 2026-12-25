@@ -110,6 +110,37 @@ it('offers to load a split again that was changed elsewhere, and saves nothing o
   expect(changes()).toHaveLength(1);
 });
 
+it('drops what was loaded again when that dialog is gone by then', async () => {
+  let arrive = (_: object) => {};
+  const parts = [testPart(101, { amount: -600 }), testPart(102, { amount: -650 })];
+  await show(
+    [testRow(100, { parts }), testRow(110, { payeeName: 'Northside Fuel' })],
+    (_, method) =>
+      method === 'GET'
+        ? new Promise<object>((resolve) => {
+            arrive = resolve;
+          })
+        : refusal(409, 'split_changed', 'Changed elsewhere'),
+  );
+  const reload = async () => {
+    fireEvent.click(screen.getByText('Harbour Bakery'));
+    press('Remove the split');
+    press('Save');
+    fireEvent.click(await screen.findByRole('button', { name: 'Load it again' }));
+    press('Cancel');
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
+    await isClosed();
+  };
+  const settle = () => act(async () => arrive(testRow(100, { notes: 'Late', parts })));
+  await reload();
+  await settle();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await reload();
+  fireEvent.click(screen.getByText('Northside Fuel'));
+  await settle();
+  expect(field('Payee').value).toBe('Northside Fuel');
+});
+
 it('makes an open report ask again after a split is saved', async () => {
   const report = { currencies: [] };
   let asked = 0;

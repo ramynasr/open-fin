@@ -1,5 +1,6 @@
 import { type ExclusionField, exclusionFields } from '@/shared/lists';
 import type { PartInput, TransactionPart } from '@/shared/transactions';
+import type { Direction } from '@/web/components/money-input';
 
 type Exclusions = Record<ExclusionField, boolean>;
 
@@ -14,6 +15,22 @@ export interface PartValues extends Exclusions {
   notes: string;
   /** The exclusions the owner or a rule chose, not those that come with a transfer category. */
   own: Exclusions;
+}
+
+/**
+ * The amounts to change when the whole turns from money out into money in or back: those of the parts
+ * that are filled in, if all of them went the way the whole did. Parts that go both ways were made
+ * so on purpose.
+ */
+export function turnedAmounts(
+  parts: Pick<PartValues, 'amount'>[],
+  isFixed: (index: number) => boolean,
+  now: Direction,
+): { index: number; amount: number }[] {
+  const filled = parts.flatMap(({ amount }, index) =>
+    amount && !isFixed(index) ? [{ index, amount: -amount }] : [],
+  );
+  return filled.every(({ amount }) => amount > 0 === (now === 'in')) ? filled : [];
 }
 
 /** Text as the server stores it. */
@@ -51,9 +68,6 @@ export const partValuesOf = (part: TransactionPart): PartValues => ({
   own: ownExclusions(part),
 });
 
-const sameSet = (a: string[], b: string[]) =>
-  a.length === b.length && a.every((id) => b.includes(id));
-
 /**
  * What to send for the parts, or undefined when they are as they were. A part that is stored
  * already goes with its amount and what was changed; exclusions also when its category crossed the
@@ -74,10 +88,14 @@ export function changedParts(
       return part;
     }
     const crosses = isTransfer(old.categoryId) !== isTransfer(part.categoryId);
+    const addTagIds = part.tagIds.filter((id) => !old.tagIds.includes(id));
+    const removeTagIds = old.tagIds.filter((id) => !part.tagIds.includes(id));
     const changes: Partial<PartInput> = {
       ...(part.categoryId !== old.categoryId && { categoryId: part.categoryId }),
       ...(part.notes !== stored(old.notes) && { notes: part.notes }),
-      ...(!sameSet(part.tagIds, old.tagIds) && { tagIds: part.tagIds }),
+      // Not all of its tags, as it may have got others elsewhere.
+      ...(addTagIds.length > 0 && { addTagIds }),
+      ...(removeTagIds.length > 0 && { removeTagIds }),
     };
     for (const field of exclusionFields) {
       if (crosses || part[field] !== old[field]) changes[field] = part[field];

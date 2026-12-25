@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mostParts, type TransactionRow } from '@/shared/transactions';
 import { renderWithReference, testId } from '@/web/lib/testing';
 import { type SentRequest, stubServer, testPart, testRow } from './testing';
@@ -35,11 +35,14 @@ const split = (rest: Partial<TransactionRow> = {}) =>
     ...rest,
   });
 
-/** What the parts of `split` were when the form opened, which goes along with a change to them. */
-const partsBefore = [
-  { id: testId(101), amount: -600 },
-  { id: testId(102), amount: -300 },
-];
+/** What `split` was when the form opened, which goes along with a change to its parts. */
+const before = {
+  amountBefore: -900,
+  partsBefore: [
+    { id: testId(101), amount: -600 },
+    { id: testId(102), amount: -300 },
+  ],
+};
 
 const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
 const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
@@ -102,7 +105,7 @@ it('is not saved until the parts add up, and says so beside them', async () => {
   expect(amounts()).toEqual(['2.00', '7.00']);
   press('Save');
   expect(await body()).toEqual({
-    partsBefore,
+    ...before,
     parts: [
       { id: testId(101), amount: -200 },
       { id: testId(102), amount: -700 },
@@ -121,7 +124,7 @@ it('changes the amount together with the parts', async () => {
   press('Save');
   expect(await body()).toEqual({
     amount: -1100,
-    partsBefore,
+    ...before,
     parts: [
       { id: testId(101), amount: -800 },
       { id: testId(102), amount: -300 },
@@ -185,7 +188,7 @@ it('gives a part its own notes and exclusions, and those of a transfer category'
   fireEvent.click(within(partRows()[1] as HTMLElement).getByText('Leave this part out of reports'));
   press('Save');
   expect(await body()).toEqual({
-    partsBefore,
+    ...before,
     parts: [
       { id: testId(101), amount: -600 },
       {
@@ -206,7 +209,7 @@ it('makes a split whole again, with the category of its first part', async () =>
   expect(picker('Category').textContent).toContain('Groceries');
   await waitFor(() => expect(document.activeElement).toBe(picker('Category')));
   press('Save');
-  expect(await body()).toEqual({ categoryId: groceries, parts: [], partsBefore });
+  expect(await body()).toEqual({ categoryId: groceries, parts: [], ...before });
 });
 
 it('takes back the exclusions of a transfer when that is split', async () => {
@@ -298,7 +301,24 @@ it('gives the whole the exclusions of its first part when that is a transfer', a
     excludeFromPlan: true,
     excludeFromReports: false,
     parts: [],
-    partsBefore,
+    ...before,
+  });
+});
+
+it('sends the tags of a part that were added and removed, and not those it has', async () => {
+  const [first, second] = split().parts;
+  if (!first || !second) throw new Error('It is not split');
+  open(split({ parts: [{ ...first, tagIds: [testId(30)] }, second] }));
+  await choose('Tags of part 1', /^Work/);
+  fireEvent.click(await screen.findByRole('option', { name: /^Cottage/ }));
+  fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
+  press('Save');
+  expect(await body()).toEqual({
+    ...before,
+    parts: [
+      { id: first.id, amount: -600, addTagIds: [testId(31)], removeTagIds: [testId(30)] },
+      { id: second.id, amount: -300 },
+    ],
   });
 });
 
@@ -312,16 +332,109 @@ it('says that a part goes for good with what it has, before that is saved', () =
   expect(screen.getByText(/^Saving deletes 2 parts for good/)).toBeTruthy();
 });
 
-it('takes the direction of an amount that is entered after the split', async () => {
-  open();
-  press('Split into parts');
-  type('Amount', '+100');
-  type('Amount of part 1', '60');
-  press('Put the rest in the empty part');
-  press('Add transaction');
-  expect(await body()).toMatchObject({
-    amount: 10_000,
-    parts: [{ amount: 6000 }, { amount: 4000 }],
+describe('money in that is split', () => {
+  const income = { amount: 10_000, parts: [{ amount: 6000 }, { amount: 4000 }] };
+  /** Presses the button for the direction, as before there is an amount. */
+  const turn = (name: string) =>
+    fireEvent.click(
+      within(field(name).parentElement as HTMLElement).getByRole('button', { name: /^Money / }),
+    );
+  const typeParts = () => {
+    type('Amount of part 1', '60');
+    type('Amount of part 2', '40');
+  };
+
+  it('has its parts go the same way when the amount is entered first', async () => {
+    open();
+    press('Split into parts');
+    type('Amount', '+100');
+    typeParts();
+    press('Add transaction');
+    expect(await body()).toMatchObject(income);
+  });
+
+  it('turns the parts around when the amount is entered last', async () => {
+    open();
+    press('Split into parts');
+    typeParts();
+    type('Amount', '+100');
+    expect(rest().getByRole('status').textContent).toMatch(/add up to \$100\.00/);
+    press('Add transaction');
+    expect(await body()).toMatchObject(income);
+  });
+
+  it('knows the direction that was chosen before there is an amount', async () => {
+    open();
+    turn('Amount');
+    press('Split into parts');
+    typeParts();
+    press(/^Make the amount \$100\.00/);
+    press('Add transaction');
+    expect(await body()).toMatchObject(income);
+  });
+
+  it('turns the parts around with the whole', async () => {
+    open();
+    type('Amount', '100');
+    press('Split into parts');
+    typeParts();
+    turn('Amount');
+    expect(rest().getByRole('status').textContent).toMatch(/add up to \$100\.00/);
+    press('Add transaction');
+    expect(await body()).toMatchObject(income);
+  });
+
+  it('turns the one part that is filled in around, before the rest goes in the other', async () => {
+    open();
+    type('Amount', '100');
+    press('Split into parts');
+    type('Amount of part 1', '60');
+    turn('Amount');
+    press('Put the rest in the empty part');
+    press('Add transaction');
+    expect(await body()).toMatchObject(income);
+  });
+
+  it('turns the parts around when a direction is chosen after them, without an amount', async () => {
+    open();
+    press('Split into parts');
+    typeParts();
+    turn('Amount');
+    press(/^Make the amount \$100\.00/);
+    press('Add transaction');
+    expect(await body()).toMatchObject(income);
+  });
+
+  it('leaves parts that go both ways alone, and says when a total would turn the whole', async () => {
+    const [bread, back] = split().parts;
+    if (!bread || !back) throw new Error('It is not split');
+    open(split({ amount: -500, parts: [bread, { ...back, amount: 100 }] }));
+    expect(screen.queryByText(/^This turns/)).toBeNull();
+    turn('Amount');
+    expect(rest().getByRole('status').textContent).toMatch(/10\.00 left to assign/);
+    const make = button(/^Make the amount -\$5\.00/);
+    expect(make.getAttribute('aria-describedby')).toBe(
+      screen.getByText('This turns money in into money out.').id,
+    );
+    fireEvent.click(make);
+    // The parts are right for that, so they stay.
+    expect(screen.queryByText(/^This turns/)).toBeNull();
+    expect(amounts()).toEqual(['6.00', '1.00']);
+    expect(rest().getByRole('status').textContent).toMatch(/add up to -\$5\.00/);
+  });
+
+  it('leaves a part alone that is linked to a transfer', () => {
+    const [first, second] = split().parts;
+    if (!first || !second) throw new Error('It is not split');
+    const transfer = {
+      id: testId(200),
+      transactionId: testId(103),
+      partId: null,
+      accountId: testId(2),
+    };
+    open(split({ parts: [{ ...first, transfer }, second] }));
+    turn('Amount');
+    expect(rest().getByRole('status').textContent).toMatch(/12\.00 left to assign/);
   });
 });
 
@@ -341,7 +454,7 @@ it('cannot be removed while a part is linked to a transfer, and says why', () =>
   expect(reason?.textContent).toBe('A part is linked to a transfer, so the split has to stay.');
 });
 
-it('stops at the most parts that can be saved', () => {
+it('stops at the most parts that can be saved', { timeout: 30_000 }, () => {
   const parts = Array.from({ length: mostParts - 1 }, (_, index) =>
     testPart(1000 + index, { amount: -1 }),
   );

@@ -45,7 +45,13 @@ async function ask<T = Transaction>(method: string, path: string, json?: object,
 const add = (values: Partial<Parameters<typeof addTransaction>[1]> = {}) =>
   addTransaction(db, { accountId: everyday, amount: -1000, ...values }).id;
 const read = (id: string) => ask('GET', `/${id}`);
-const change = (id: string, json: object, status = 200) => ask('PATCH', `/${id}`, json, status);
+const known = ({ amount, parts }: Transaction) => ({
+  amountBefore: amount,
+  partsBefore: parts.map(({ id, amount }) => ({ id, amount })),
+});
+/** Along with parts goes what is stored now, unless `json` says what it was made from. */
+const change = async (id: string, json: object, status = 200) =>
+  ask('PATCH', `/${id}`, { ...('parts' in json && known(await read(id))), ...json }, status);
 const amounts = ({ parts }: Transaction) => parts.map(({ amount }) => amount);
 const counted = { excludeFromPlan: false, excludeFromReports: false };
 const leftOut = { excludeFromPlan: true, excludeFromReports: true };
@@ -160,20 +166,53 @@ describe('splitting', () => {
 
   it('is not saved over parts that came from elsewhere meanwhile', async () => {
     const id = add({ parts: [{ amount: -600 }, { amount: -400 }] });
-    const known = ({ parts }: Transaction) => parts.map(({ id, amount }) => ({ id, amount }));
     const before = known(await read(id));
-    const [a, b] = before;
+    const [a, b] = before.partsBefore;
     const elsewhere = [{ ...a, amount: -500 }, { ...b }, { amount: -100, notes: 'Gift' }];
-    const now = await change(id, { parts: elsewhere, partsBefore: before });
-    const answer = await change(id, { notes: 'x', parts: before, partsBefore: before }, 409);
+    const now = await change(id, { ...before, parts: elsewhere });
+    const answer = await change(id, { ...before, notes: 'x', parts: before.partsBefore }, 409);
     expect(answer).toMatchObject({ error: { code: 'split_changed' } });
     expect(await read(id)).toEqual(now);
-    await change(id, { parts: [], partsBefore: known(now) });
+    const [c, , e] = known(now).partsBefore;
+    await change(id, { parts: [], partsBefore: [c, c, e] }, 409);
+    await change(id, { parts: [] });
     // Two that both split what was whole.
     const halves = [{ amount: -500 }, { amount: -500 }];
     await change(id, { parts: halves, partsBefore: [] });
     await change(id, { parts: halves, partsBefore: [] }, 409);
     expect(amounts(await read(id))).toEqual([-500, -500]);
+    // Whoever sends parts has to say what they were made from.
+    await ask('PATCH', `/${id}`, { parts: halves }, 400);
+    await ask('PATCH', `/${id}`, { parts: halves, partsBefore: [] }, 400);
+  });
+
+  it('is not made from an amount that changed meanwhile', async () => {
+    const id = add();
+    const before = known(await read(id));
+    await change(id, { amount: -1200 });
+    const halves = [{ amount: -500 }, { amount: -500 }];
+    for (const json of [{ parts: halves }, { amount: -1000, parts: halves }]) {
+      const answer = await change(id, { ...before, ...json }, 409);
+      expect(answer).toMatchObject({ error: { code: 'split_changed' } });
+    }
+    expect(await read(id)).toMatchObject({ amount: -1200, parts: [] });
+  });
+
+  it('keeps the tags that were given to a part elsewhere meanwhile', async () => {
+    const [work, party] = [addTag(db, 'Work').id, addTag(db, 'Birthdays').id];
+    const id = add({ parts: [{ amount: -400, tagIds: [trip] }, { amount: -600 }] });
+    const before = known(await read(id));
+    const [a, b] = before.partsBefore;
+    const save = (changes: object) =>
+      change(id, { ...before, parts: [{ ...a, ...changes }, { ...b }] });
+    await save({ addTagIds: [party] });
+    const saved = await save({ addTagIds: [work], removeTagIds: [trip] });
+    expect(saved.parts[0]?.tagIds.toSorted()).toEqual([party, work].toSorted());
+    await change(id, { parts: [{ ...a, addTagIds: [newId()] }, { ...b }] }, 422);
+    const added = await change(id, {
+      parts: [{ ...a }, { ...b, amount: -500 }, { amount: -100, addTagIds: [trip] }],
+    });
+    expect(added.parts[2]?.tagIds).toEqual([trip]);
   });
 
   it('counts as much as the whole did, also as a transfer that the owner counts', async () => {
@@ -205,6 +244,22 @@ describe('splitting', () => {
 describe('a split and transfers', () => {
   const link = (outTransactionId: string, inTransactionId: string) =>
     db.insert(transfers).values({ outTransactionId, inTransactionId }).run();
+
+  it('is out of date before it is anything else', async () => {
+    const savings = addAccount(db, { name: 'Savings' }).id;
+    const id = add({ parts: [{ amount: -400, categoryId: move }, { amount: -600 }] });
+    const before = known(await read(id));
+    const [a, b] = before.partsBefore;
+    await change(id, {
+      parts: [
+        { ...a, amount: -300 },
+        { ...b, amount: -700 },
+      ],
+    });
+    link(a?.id ?? '', add({ amount: 300, accountId: savings }));
+    const answer = await change(id, { ...before, parts: before.partsBefore }, 409);
+    expect(answer).toMatchObject({ error: { code: 'split_changed' } });
+  });
 
   it('keeps the part that is linked as it is, and lets the others and the total change', async () => {
     const savings = addAccount(db, { name: 'Savings' }).id;

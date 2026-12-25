@@ -16,7 +16,7 @@ import { mostParts, type TransferLink } from '@/shared/transactions';
 import { CategoryPicker } from '@/web/components/category-picker';
 import { Field } from '@/web/components/field';
 import { Money } from '@/web/components/money';
-import { MoneyInput } from '@/web/components/money-input';
+import { type Direction, MoneyInput } from '@/web/components/money-input';
 import { TagPicker } from '@/web/components/tag-picker';
 import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
@@ -34,6 +34,8 @@ export interface SplitForm {
 interface SplitEditorProps {
   form: Pick<UseFormReturn<SplitForm>, 'control' | 'setValue' | 'getValues' | 'setFocus'>;
   currency: Currency;
+  /** Whether the whole is money out or in, also while it has no amount. */
+  direction: Direction;
   /** The other side of the transfer that a stored part belongs to. */
   linkOf: (partId: string) => TransferLink | null | undefined;
   /** The owner tried to save while the parts did not add up. */
@@ -50,6 +52,7 @@ const exclusionLabels: Record<ExclusionField, string> = {
 export function SplitEditor({
   form: { control, setValue, getValues, setFocus },
   currency,
+  direction,
   linkOf,
   isRefused,
   onRemoveSplit,
@@ -120,7 +123,7 @@ export function SplitEditor({
               setValue={setValue}
               index={index}
               currency={currency}
-              goesIn={(amount ?? 0) > 0}
+              direction={direction}
               link={partId ? linkOf(partId) : null}
               rest={amount === null ? null : withRest(amount, amounts, index)}
               onTakeRest={(value) => {
@@ -156,6 +159,7 @@ export function SplitEditor({
               amount={amount}
               amounts={amounts}
               currency={currency}
+              direction={direction}
               onShare={share}
               onChangeAmount={(sum) => {
                 setValue('amount', sum, { shouldDirty: true, shouldValidate: true });
@@ -224,15 +228,18 @@ function RestActions({
   amount,
   amounts,
   currency,
+  direction,
   onShare,
   onChangeAmount,
 }: {
   amount: number | null;
   amounts: (number | null)[];
   currency: Currency;
+  direction: Direction;
   onShare: () => void;
   onChangeAmount: (sum: number) => void;
 }) {
+  const warningId = useId();
   const empty = amounts.filter((part) => part === null).length;
   const sum = -restOf(0, amounts);
   if (sum === amount) return null;
@@ -246,20 +253,34 @@ function RestActions({
       )
     );
   }
+  const turnsTo = sum > 0 ? 'in' : 'out';
+  const isTurned = sum !== 0 && turnsTo !== direction;
   return (
-    <Button variant="outline" size="sm" onClick={() => onChangeAmount(sum)}>
-      <span>
-        Make the amount <Money amount={sum} currency={currency} />
-      </span>
-    </Button>
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        aria-describedby={isTurned ? warningId : undefined}
+        onClick={() => onChangeAmount(sum)}
+      >
+        <span>
+          Make the amount <Money amount={sum} currency={currency} />
+        </span>
+      </Button>
+      {isTurned && (
+        <p id={warningId} className="basis-full">
+          This turns money {direction} into money {turnsTo}.
+        </p>
+      )}
+    </>
   );
 }
 
 interface PartProps extends Pick<SplitEditorProps['form'], 'control' | 'setValue'> {
   index: number;
   currency: Currency;
-  /** The whole is money in, and so is an amount typed without a sign. */
-  goesIn: boolean;
+  /** That of the whole, and so of an amount typed without a sign. */
+  direction: Direction;
   link: TransferLink | null | undefined;
   /** What its amount would be with the rest on top. Null when there is nothing to add. */
   rest: number | null;
@@ -273,7 +294,7 @@ function Part({
   setValue,
   index,
   currency,
-  goesIn,
+  direction,
   link,
   rest,
   onTakeRest,
@@ -350,13 +371,13 @@ function Part({
               <>
                 <MoneyInput
                   // It keeps the direction it started with.
-                  key={String(goesIn)}
+                  key={direction}
                   {...field}
                   aria-label={`Amount of ${name}`}
                   aria-invalid={fieldState.invalid}
                   aria-describedby={fieldState.error ? `${detailsId}error` : undefined}
                   currency={currency}
-                  defaultDirection={goesIn ? 'in' : 'out'}
+                  defaultDirection={direction}
                   readOnly={!!link}
                 />
                 {fieldState.error && (

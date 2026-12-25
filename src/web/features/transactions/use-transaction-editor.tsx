@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { Transaction } from '@/shared/transactions';
 import { api, send } from '@/web/lib/api';
@@ -9,15 +9,22 @@ export function useTransactionEditor() {
   const [{ opened, ...props }, setState] = useState<
     Pick<TransactionDialogProps, 'open' | 'row' | 'accountId'> & { opened: number }
   >({ open: false, opened: 0 });
-  const show = (start: Pick<TransactionDialogProps, 'row' | 'accountId'>) =>
+  /** Counts what is opened, closed and asked for, so that a late answer can tell it is late. */
+  const turn = useRef(0);
+  function show(start: Pick<TransactionDialogProps, 'row' | 'accountId'>) {
+    turn.current += 1;
     setState((state) => ({ ...start, open: true, opened: state.opened + 1 }));
+  }
 
   /** Asks the server for it, so for one that may be in no list, or has changed since. */
   async function open(id: string) {
+    turn.current += 1;
+    const asked = turn.current;
     try {
-      show({ row: await send(api.transactions[':id'].$get({ param: { id } })) });
+      const row = await send(api.transactions[':id'].$get({ param: { id } }));
+      if (turn.current === asked) show({ row });
     } catch (error) {
-      toast.error((error as Error).message);
+      if (turn.current === asked) toast.error((error as Error).message);
     }
   }
 
@@ -29,7 +36,10 @@ export function useTransactionEditor() {
         {...props}
         key={opened}
         onOpen={(id) => void open(id)}
-        onOpenChange={(open) => setState((state) => ({ ...state, open }))}
+        onOpenChange={(open) => {
+          turn.current += 1;
+          setState((state) => ({ ...state, open }));
+        }}
       />
     ),
   };

@@ -9,7 +9,12 @@ import type {
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { payeeIdFor } from '../../lib/payees.ts';
-import { createTransaction, setParts, updateTransactions } from '../../lib/transactions.ts';
+import {
+  createTransaction,
+  refuseOutdated,
+  setParts,
+  updateTransactions,
+} from '../../lib/transactions.ts';
 import { dropStaleLinks, readTransfers, rememberLinks } from './links.ts';
 
 /** Turns the name of the payee into its id, and refuses ids of records that do not exist. */
@@ -21,7 +26,11 @@ export function resolve<T extends TransactionUpdate>(db: Db, { payeeName, ...val
   const chosen = new Set([values, ...parts].flatMap(({ categoryId }) => categoryId ?? []));
   const found = db.select().from(categories).where(inIds(categories.id, chosen)).all();
   if (found.length < chosen.size) fail(422, 'That category no longer exists');
-  const wanted = new Set([...tagIds, ...addTagIds, ...parts.flatMap((part) => part.tagIds ?? [])]);
+  const wanted = new Set([
+    ...tagIds,
+    ...addTagIds,
+    ...parts.flatMap((part) => [...(part.tagIds ?? []), ...(part.addTagIds ?? [])]),
+  ]);
   if (db.select().from(tags).where(inIds(tags.id, wanted)).all().length < wanted.size) {
     fail(422, 'One of the tags no longer exists');
   }
@@ -44,14 +53,15 @@ export const addTransaction = (db: Db, values: TransactionCreate): string =>
 export function changeTransaction(db: Db, id: string, changes: TransactionUpdate): string[] {
   return db.transaction((tx) => {
     const row = findTransaction(tx, id);
-    keepLinkedSides(tx, row, changes);
-    const { parts, partsBefore, excludeFromPlan, excludeFromReports, ...rest } = resolve(
-      tx,
-      changes,
-    );
-    const { amount } = rest;
+    const { amountBefore, partsBefore, ...wanted } = changes;
+    // First, because anything else that is wrong may come from that.
+    if (amountBefore !== undefined && partsBefore) {
+      refuseOutdated(tx, id, { amount: amountBefore, parts: partsBefore });
+    }
+    keepLinkedSides(tx, row, wanted);
+    const { parts, excludeFromPlan, excludeFromReports, ...rest } = resolve(tx, wanted);
     const changed = [
-      ...(parts ? replaceParts(tx, id, parts, { amount, expected: partsBefore }) : []),
+      ...(parts ? replaceParts(tx, id, parts, rest.amount) : []),
       ...updateTransactions(tx, [id], rest, 'manual'),
       ...updateTransactions(tx, [id], { excludeFromPlan, excludeFromReports }, 'manual'),
     ];
@@ -60,19 +70,14 @@ export function changeTransaction(db: Db, id: string, changes: TransactionUpdate
 }
 
 /** The exclusions of existing parts come after their category, as in `changeTransaction`. */
-function replaceParts(
-  db: Db,
-  id: string,
-  parts: PartInput[],
-  options: Parameters<typeof setParts>[4],
-): string[] {
+function replaceParts(db: Db, id: string, parts: PartInput[], amount?: number): string[] {
   const wanted = parts.map((part) => {
     // A new part takes its exclusions along with its category, like a new transaction.
     if (!part.id) return part;
     const { excludeFromPlan: _, excludeFromReports: __, ...rest } = part;
     return rest;
   });
-  setParts(db, id, wanted, 'manual', options);
+  setParts(db, id, wanted, 'manual', { amount });
   for (const { id: partId, excludeFromPlan, excludeFromReports } of parts) {
     if (!partId) continue;
     updateTransactions(db, [partId], { excludeFromPlan, excludeFromReports }, 'manual');

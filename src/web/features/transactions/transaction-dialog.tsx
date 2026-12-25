@@ -21,7 +21,7 @@ import { CategoryPicker } from '@/web/components/category-picker';
 import { DatePicker } from '@/web/components/date-picker';
 import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
-import { MoneyInput } from '@/web/components/money-input';
+import { type Direction, MoneyInput } from '@/web/components/money-input';
 import { PayeeInput } from '@/web/components/payee-input';
 import { SegmentedControl } from '@/web/components/segmented-control';
 import { TagPicker } from '@/web/components/tag-picker';
@@ -40,6 +40,7 @@ import {
   type PartValues,
   partValuesOf,
   stored,
+  turnedAmounts,
 } from './split-values';
 
 /** What the form holds. A field that has to be filled in is null until it is. */
@@ -96,7 +97,11 @@ function changesTo(
     ),
     ...(addTagIds.length > 0 && { addTagIds }),
     ...(removeTagIds.length > 0 && { removeTagIds }),
-    ...(parts && { parts, partsBefore: row.parts.map(({ id, amount }) => ({ id, amount })) }),
+    ...(parts && {
+      parts,
+      amountBefore: row.amount,
+      partsBefore: row.parts.map(({ id, amount }) => ({ id, amount })),
+    }),
   };
 }
 
@@ -186,8 +191,12 @@ export function TransactionDialog({
   const isLinked = !!link;
   /** The transaction itself and not a part of it is linked, so its amount is that of the transfer. */
   const isSide = !!row?.transfer;
+  const partLinkOf = (partId: string | null) =>
+    row?.parts.find(({ id }) => id === partId)?.transfer;
+  /** That of the whole, which the owner can choose before there is an amount. */
+  const [direction, setDirection] = useState<Direction>((row?.amount ?? 0) > 0 ? 'in' : 'out');
   const isBusy = save.isPending || remove.isPending;
-  /** Someone else changed the split since this was opened, so saving would undo that. */
+  /** It was changed elsewhere since this was opened, so saving the split would undo that. */
   const isOutdated = save.error instanceof ApiError && save.error.code === 'split_changed';
   const reloadRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -244,6 +253,17 @@ export function TransactionDialog({
       }
     }
     setValue('categoryId', categoryId, { shouldDirty: true });
+  }
+
+  /** Parts that went the same way as the whole do so again when that turns. */
+  function changeDirection(next: Direction) {
+    if (next === direction) return;
+    setDirection(next);
+    const parts = getValues('parts');
+    const isFixed = (index: number) => !!partLinkOf(parts[index]?.partId ?? null);
+    for (const { index, amount } of turnedAmounts(parts, isFixed, next)) {
+      setValue(`parts.${index}.amount`, amount, { shouldDirty: true });
+    }
   }
 
   function split() {
@@ -315,8 +335,8 @@ export function TransactionDialog({
           className="space-y-2 rounded-lg border border-destructive/50 px-3 py-2.5 text-destructive"
         >
           <p>
-            The parts of this split were changed elsewhere since you opened it, so nothing was
-            saved. Load it again to see them. What you changed here will be lost.
+            This transaction was changed elsewhere since you opened it, so nothing was saved. Load
+            it again to see it as it is now. What you changed here will be lost.
           </p>
           {onOpen && (
             <Button ref={reloadRef} variant="outline" size="sm" onClick={() => onOpen(row.id)}>
@@ -359,7 +379,13 @@ export function TransactionDialog({
                 hint={isSplit && 'What the parts below add up to'}
               >
                 {(props) => (
-                  <MoneyInput {...field} {...props} currency={currency} readOnly={isSide} />
+                  <MoneyInput
+                    {...field}
+                    {...props}
+                    currency={currency}
+                    readOnly={isSide}
+                    onDirectionChange={changeDirection}
+                  />
                 )}
               </Field>
             )}
@@ -410,7 +436,8 @@ export function TransactionDialog({
           <SplitEditor
             form={form as unknown as UseFormReturn<SplitForm>}
             currency={currency}
-            linkOf={(partId) => row?.parts.find(({ id }) => id === partId)?.transfer}
+            direction={direction}
+            linkOf={partLinkOf}
             isRefused={isRefused}
             onRemoveSplit={removeSplit}
           />
