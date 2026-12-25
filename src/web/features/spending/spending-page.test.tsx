@@ -267,6 +267,19 @@ it('says when there are no records to compare with', async () => {
   expect((await card(/^Total spent/)).textContent).toMatch(/No comparison/);
 });
 
+it('moves on with today in every length, until a period is chosen', async () => {
+  serve(base);
+  const { search } = open();
+  await card(/^Total spent/);
+  choose('Quarter');
+  await card(/^Total spent, Apr 1 – May 17, 2026/);
+  expect(search()).toMatchObject({ per: 'quarter' });
+  expect(search().period).toBeUndefined();
+  choose('Month');
+  await waitFor(() => expect(search().per).toBeUndefined());
+  expect(search().period).toBeUndefined();
+});
+
 it('goes from period to period, and keeps the place when the length changes', async () => {
   serve(base);
   const { search, back } = open();
@@ -276,10 +289,12 @@ it('goes from period to period, and keeps the place when the length changes', as
   await waitFor(() => expect(search().period).toBe('2026-04'));
   // A finished month is compared whole.
   expect((await card(/^Total spent, Apr 2026/)).textContent).toMatch(/\$200\.00/);
+  fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+  // One that was chosen stays, also when it is the current one.
+  await waitFor(() => expect(search().period).toBe('2026-05'));
   choose('Quarter');
-  await waitFor(() => expect(search()).toMatchObject({ per: 'quarter' }));
+  await waitFor(() => expect(search().period).toBe('2026-Q2'));
   expect((await card(/^Total spent, Apr 1 – May 17, 2026/)).textContent).toMatch(/\$320\.00/);
-  expect(search().period).toBeUndefined();
   fireEvent.click(screen.getByRole('button', { name: 'Previous quarter' }));
   await card(/^Total spent, Q1 2026/);
   choose('Year');
