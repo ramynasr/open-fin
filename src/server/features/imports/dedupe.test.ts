@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compareRows, contentKey, type Incoming, type Stored } from './dedupe.ts';
+import { withinTime } from './testing.ts';
 
 const base = { accountId: 'a', date: '2026-03-10', amount: -500, description: 'TINY KETTLE CAFE' };
 let line = 0;
@@ -268,9 +269,7 @@ it.each([
 ])('matches %i equal rows, each with its own', (length, description) => {
   const many = Array.from({ length }, () => row({ description }));
   const known = many.map((_, index) => byHand(String(index)));
-  const start = performance.now();
-  const found = compare(many, known);
-  expect(performance.now() - start).toBeLessThan(2000);
+  const found = withinTime(2000, () => compare(many, known));
   expect(new Set(found).size).toBe(length);
   expect(found.every((text) => text.startsWith('match'))).toBe(true);
 });
@@ -284,9 +283,7 @@ it('compares many rows of one amount and day with texts of their own quickly', (
     row({ description: `shop ${word(i + 9e5)}` }),
   );
   const known = many.map((_, i) => byHand(String(i), { payeeName: `store ${word(i + 5e6)}` }));
-  const start = performance.now();
-  const found = compare(many, known);
-  expect(performance.now() - start).toBeLessThan(5000);
+  const found = withinTime(5000, () => compare(many, known));
   expect(new Set(found).size).toBe(20_000);
 });
 
@@ -306,9 +303,7 @@ it('compares many pending rows whose amounts changed quickly', () => {
       amount: -9e5 - i,
     }),
   );
-  const start = performance.now();
-  const found = compare(many, known.toReversed());
-  expect(performance.now() - start).toBeLessThan(1000);
+  const found = withinTime(1000, () => compare(many, known.toReversed()));
   expect(found).toEqual(names.map((_, i) => `match ${i} amount_changed`));
 });
 

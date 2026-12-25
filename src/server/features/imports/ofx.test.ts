@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { decode } from './decode.ts';
 import { parseOfx } from './ofx.ts';
-import { fixture } from './testing.ts';
+import { fixture, withinTime } from './testing.ts';
 
 const wrap = (inner: string) =>
   `OFXHEADER:100\n\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>CAD<BANKACCTFROM><ACCTID>1</BANKACCTFROM>${inner}</STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`;
@@ -184,23 +184,24 @@ it('takes the balance of the ledger, not one from the list after it', () => {
 });
 
 it('survives hostile files quickly', () => {
-  const start = performance.now();
-  for (const text of [
+  const texts = [
     `<OFX>${'<'.repeat(1_000_000)}`,
     `<OFX>${'<A'.repeat(500_000)}`,
     `<OFX>${'>'.repeat(1_000_000)}`,
     `<OFX>${'<A>'.repeat(300_000)}`,
     `<OFX><__proto__>x${'&'.repeat(500_000)}`,
     `<OFX>${'<![CDATA['.repeat(300_000)}`,
-  ]) {
-    expect(() => parseOfx(`${text}</OFX>`)).toThrow('no transactions');
-  }
-  expect(() => parseOfx(`<OFX>${'<STMTRS>'.repeat(200_000)}`)).toThrow('stops in the middle');
+  ];
+  withinTime(2000, () => {
+    for (const text of texts) {
+      expect(() => parseOfx(`${text}</OFX>`)).toThrow('no transactions');
+    }
+    expect(() => parseOfx(`<OFX>${'<STMTRS>'.repeat(200_000)}`)).toThrow('stops in the middle');
+  });
   // Entities stay text: nothing is ever expanded or fetched.
   const entity = '<!DOCTYPE x [<!ENTITY a SYSTEM "file:///etc/hosts">]>';
   const { rows } = parseOfx(
     entity + wrap('<STMTTRN><DTPOSTED>20260101<TRNAMT>1<FITID>A<NAME>&a;&#x110000;</STMTTRN>'),
   );
   expect(rows[0]?.name).toBe('&a;&#x110000;');
-  expect(performance.now() - start).toBeLessThan(2000);
 });

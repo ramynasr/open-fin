@@ -4,7 +4,7 @@ import { parseCsv, readTable } from './csv.ts';
 import { decode } from './decode.ts';
 import { detectCsv } from './detect.ts';
 import { examine } from './examine.ts';
-import { bytes, fixture, simpleMapping } from './testing.ts';
+import { bytes, fixture, simpleMapping, withinTime } from './testing.ts';
 
 const today = '2026-12-01';
 const detect = (text: string, kind: 'cash' | 'credit' = 'cash') =>
@@ -337,19 +337,19 @@ describe('reading the rows', () => {
   });
 
   it('refuses files with too many columns or lines before it reads them', () => {
-    const start = performance.now();
-    expect(() => detect(`Date,Name,Amount\n${','.repeat(10_000_000)}\n`)).toThrow('columns');
-    expect(() => detect(`Date,Name,Amount\n${'\n'.repeat(10_000_000)}`)).toThrow('too many lines');
-    expect(performance.now() - start).toBeLessThan(2000);
+    withinTime(2000, () => {
+      expect(() => detect(`Date,Name,Amount\n${','.repeat(10_000_000)}\n`)).toThrow('columns');
+      expect(() => detect(`Date,Name,Amount\n${'\n'.repeat(10_000_000)}`)).toThrow(
+        'too many lines',
+      );
+    });
     expect(readTable(`2026-01-02,"${'a,'.repeat(4000)}",-5.00\n`, ',')[0]).toHaveLength(3);
   });
 
   it('follows the balance of each account in time that grows with the rows', () => {
     const rows = Array.from({ length: 40_000 }, (_, i) => `2026-01-02,A,-5.00,00-${i},100.00`);
     const text = `Date,Name,Amount,Account Number,Balance\n${rows.join('\n')}\n`;
-    const start = performance.now();
-    expect(detect(text).questions).toHaveLength(40_000);
-    expect(performance.now() - start).toBeLessThan(8000);
+    expect(withinTime(8000, () => detect(text)).questions).toHaveLength(40_000);
   });
 });
 

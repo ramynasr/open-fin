@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { expect } from 'vitest';
 import type { CsvMapping } from '../../../shared/imports.ts';
 
 /** The files in fixtures/imports. Everything in them is invented. */
@@ -33,3 +34,15 @@ export const simpleMapping = (values: Partial<CsvMapping> = {}): CsvMapping => (
   memoAsPayee: false,
   ...values,
 });
+
+/**
+ * Runs something and expects it to take less than so many milliseconds of work. Counts the time of
+ * this thread only, so that a busy machine does not fail the test.
+ */
+export function withinTime<T>(limit: number, run: () => T): T {
+  const start = process.threadCpuUsage();
+  const result = run();
+  const { user, system } = process.threadCpuUsage(start);
+  expect((user + system) / 1000).toBeLessThan(limit);
+  return result;
+}
