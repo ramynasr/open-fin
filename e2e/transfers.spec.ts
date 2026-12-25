@@ -319,9 +319,12 @@ test('someone who has left hears that a transfer was not saved', async ({ page, 
   );
   const lookup = await slowServer(page, '**/api/transfers/candidates?*', 'GET');
   await page.goto(`/accounts/${to.id}`);
-  const menu = page.getByRole('button', { name: 'Open menu' });
-  if (await menu.isVisible()) await menu.click();
+  if (test.info().project.name === 'phone') {
+    await page.getByRole('button', { name: 'Open menu' }).click();
+  }
   await page.getByRole('link', { name: 'Transactions', exact: true }).click();
+  // The account has a search box too.
+  await expect(page.getByRole('heading', { name: 'Transactions', level: 1 })).toBeVisible();
   await page.getByRole('searchbox', { name: 'Search transactions' }).fill(payee);
   await row(page, '-$80.00').getByText(payee).click();
   const dialog = editor(page);
@@ -349,9 +352,9 @@ test('the keyboard goes on from an emptied list', async ({ page, app }) => {
   async function remove() {
     await tabTo(page, page.getByRole('button', { name: 'More' }));
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
-    // The last one.
+    await expect(page.getByRole('menuitem').first()).toBeFocused();
     await page.keyboard.press('End');
+    await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeFocused();
     await page.keyboard.press('Enter');
   }
   // With the question, as it goes for everything that matches.
