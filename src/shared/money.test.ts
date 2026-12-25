@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import { allocate, formatMoney, parseMoney } from './money.ts';
+
+describe('parseMoney', () => {
+  it.each([
+    ['12', 1200],
+    ['12.5', 1250],
+    ['.99', 99],
+    ['$1,234.56', 123456],
+    ['US$1,234.56', 123456],
+    ['1 234,56 $', 123456],
+    ['1\u202f234,56', 123456],
+    ['1.234,56', 123456],
+    ['1,234', 123400],
+    ['1,234,567.8', 123456780],
+    ['-45.10', -4510],
+    ['\u221245.10', -4510],
+    ['$-45.10', -4510],
+    ['(45.10)', -4510],
+    ['+3', 300],
+    ['0.00', 0],
+  ])('reads %s as %i minor units', (text, minor) => expect(parseMoney(text)).toBe(minor));
+
+  it.each(['', '-', '$', 'abc', '1.234', '12.345', '1,23,4', '1,2345', '1-2', '99999999999999999'])(
+    'rejects %j instead of guessing',
+    (text) => expect(parseMoney(text)).toBeNull(),
+  );
+});
+
+describe('formatMoney', () => {
+  it('shows each currency in the Canadian style', () => {
+    expect(formatMoney(123456, 'CAD')).toBe('$1,234.56');
+    expect(formatMoney(-5, 'USD')).toBe('-US$0.05');
+  });
+
+  it('can hide cents and always show the sign', () => {
+    expect(formatMoney(123456, 'CAD', { cents: false })).toBe('$1,235');
+    expect(formatMoney(500, 'CAD', { sign: 'always' })).toBe('+$5.00');
+    expect(formatMoney(-500, 'CAD', { sign: 'never' })).toBe('$5.00');
+  });
+
+  it('keeps every cent of a very large amount', () => {
+    expect(formatMoney(Number.MAX_SAFE_INTEGER, 'CAD')).toBe('$90,071,992,547,409.91');
+  });
+});
+
+describe('allocate', () => {
+  it('hands the leftover cents to the largest remainders', () => {
+    expect(allocate(10000, [1, 1, 1])).toEqual([3334, 3333, 3333]);
+    expect(allocate(100, [1, 2, 3])).toEqual([17, 33, 50]);
+  });
+
+  it('keeps the sign of money out', () => {
+    expect(allocate(-1000, [1, 1, 1])).toEqual([-334, -333, -333]);
+  });
+
+  it('gives nothing to a zero weight', () => {
+    expect(allocate(5, [0, 1])).toEqual([0, 5]);
+  });
+
+  it('is exact where floating point would drift', () => {
+    const parts = allocate(Number.MAX_SAFE_INTEGER, [3, 3, 1]);
+    expect(parts.reduce((sum, part) => sum + BigInt(part), 0n)).toBe(9007199254740991n);
+  });
+
+  it('refuses weights that cannot share anything', () => {
+    expect(() => allocate(100, [])).toThrow(RangeError);
+    expect(() => allocate(100, [0, 0])).toThrow(RangeError);
+    expect(() => allocate(100, [2, -1])).toThrow(RangeError);
+  });
+});

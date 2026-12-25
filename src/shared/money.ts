@@ -1,0 +1,79 @@
+import { z } from 'zod';
+
+/** Amounts are integers in the currency's minor unit (cents). Negative is money out. */
+export const currencies = ['CAD', 'USD'] as const;
+export type Currency = (typeof currencies)[number];
+export const currencySchema = z.enum(currencies);
+export const defaultCurrency: Currency = 'CAD';
+
+export const moneySchema = z.int();
+
+const pointDecimal = /^(\d{1,3}(?:,\d{3})+|\d*)(?:\.(\d{0,2}))?$/;
+const commaDecimal = /^(\d{1,3}(?:\.\d{3})+|\d+),(\d{1,2})$/;
+
+/**
+ * Reads an amount a person typed, in English or French style, into minor units.
+ * Null when it is not clearly an amount: "1.234" could be either, so it is refused.
+ */
+export function parseMoney(input: string): number | null {
+  let text = input
+    .replaceAll('\u2212', '-')
+    .replace(/(?:US|CA|C)?\$|USD|CAD/i, '')
+    .trim();
+  const bracketed = /^\((.*)\)$/.exec(text);
+  if (bracketed) text = `-${bracketed[1]}`;
+
+  const [, sign, digits = ''] = /^([+-]?)\s*(.*)$/.exec(text) ?? [];
+  const plain = digits.replaceAll(/(?<=\d)\s(?=\d{3}(?!\d))/g, '');
+  const match = pointDecimal.exec(plain) ?? commaDecimal.exec(plain);
+  if (!match || !/\d/.test(plain)) return null;
+
+  const [, whole = '', cents = ''] = match;
+  const minor = Number(whole.replaceAll(/[.,]/g, '') + cents.padEnd(2, '0'));
+  if (!Number.isSafeInteger(minor)) return null;
+  return sign === '-' && minor !== 0 ? -minor : minor;
+}
+
+export interface FormatMoneyOptions {
+  /** Show cents. On by default. */
+  cents?: boolean;
+  sign?: 'auto' | 'always' | 'never';
+  locale?: string;
+}
+
+export function formatMoney(
+  amount: number,
+  currency: Currency,
+  { cents = true, sign = 'auto', locale = 'en-CA' }: FormatMoneyOptions = {},
+): string {
+  const formatter = new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency,
+    signDisplay: sign,
+    ...(cents ? {} : { maximumFractionDigits: 0 }),
+  });
+  // Given as decimal text, because dividing by 100 would round very large amounts.
+  const digits = String(Math.abs(amount)).padStart(3, '0');
+  const decimal = `${amount < 0 ? '-' : ''}${digits.slice(0, -2)}.${digits.slice(-2)}`;
+  return formatter.format(decimal as `${number}`);
+}
+
+/**
+ * Shares an amount out by whole-number weights without losing a cent. The parts always add up to
+ * the total; leftover cents go to the parts that lost most to rounding, first come first served.
+ */
+export function allocate(total: number, weights: number[]): number[] {
+  const sum = weights.reduce((acc, weight) => acc + BigInt(weight), 0n);
+  if (sum === 0n || weights.some((weight) => weight < 0)) {
+    throw new RangeError('Weights must be zero or more, with at least one above zero');
+  }
+  const amount = BigInt(Math.abs(total));
+  const shares = weights.map((weight, index) => {
+    const product = amount * BigInt(weight);
+    return { index, part: product / sum, lost: product % sum };
+  });
+  const leftover = Number(amount - shares.reduce((acc, { part }) => acc + part, 0n));
+  const byLoss = shares.toSorted((a, b) => Number(b.lost - a.lost) || a.index - b.index);
+  for (const share of byLoss.slice(0, leftover)) share.part += 1n;
+  return shares.map(({ part }) => Number(total < 0 ? -part : part));
+}
