@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { type Filter, filterSchema } from './filters.ts';
+import { type Filter, filterSchema, noRecords, withPicked } from './filters.ts';
 import { idSchema } from './ids.ts';
 import { type ExclusionField, transactionFlags, transactionStatuses } from './lists.ts';
 import type { Currency } from './money.ts';
@@ -12,6 +12,12 @@ export const registerViews = ['review'] as const;
 const view = z.enum(registerViews).optional();
 /** What the register filters by: the filter every page has, and its own view. */
 export type RegisterFilter = Filter & { view?: (typeof registerViews)[number] };
+
+/** The filter within one account, whatever it says about accounts itself. */
+export const inAccount = ({ view, ...filter }: RegisterFilter, id: string): RegisterFilter => ({
+  ...withPicked(filter, 'accounts', { wanted: { ...noRecords, ids: [id] }, left: noRecords }),
+  view,
+});
 
 /** The account, when the filter leaves only one. */
 export const onlyAccount = ({ accountIds = [], exclude }: Filter): string | undefined =>

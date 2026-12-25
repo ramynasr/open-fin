@@ -2,10 +2,15 @@ import { beforeAll, expect, it } from 'vitest';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import { today } from '../../../shared/dates.ts';
-import { filterToParams } from '../../../shared/filters.ts';
+import { type Filter, filterToParams, longestText, mostRecords } from '../../../shared/filters.ts';
+import { newId } from '../../../shared/ids.ts';
 import { searchNames } from '../../../shared/search/names.ts';
 import { parseSearch } from '../../../shared/search/parse.ts';
-import type { TransactionPage, TransactionTotals } from '../../../shared/transactions.ts';
+import {
+  inAccount,
+  type TransactionPage,
+  type TransactionTotals,
+} from '../../../shared/transactions.ts';
 import { createTestDb, testApp } from '../../lib/testing.ts';
 import { readReference } from '../reference/service.ts';
 
@@ -107,5 +112,48 @@ it('has something to find for most of these', () => {
     db.$client.prepare(`${lines} select count(*) from line where ${where}`).pluck().get();
   for (const where of [`path like '%/Groceries/%' and size > 5000`, `path = ''`, 'not reviewed']) {
     expect(count(where), where).toBeGreaterThan(0);
+  }
+});
+
+it('never finds a line of another account on the page of one', async () => {
+  const [own, other] = readReference(db, true).accounts.map(({ id }) => id) as [string, string];
+  const get = async (filter: Filter) => {
+    const query = new URLSearchParams({ ...filterToParams(filter), limit: '200' });
+    const { items }: TransactionPage = await (
+      await app.request(`/api/transactions?${query}`)
+    ).json();
+    return items;
+  };
+  const all = (await get({ accountIds: [own] })).map(({ id }) => id);
+  expect(all.length).toBeGreaterThan(0);
+  const filters: Filter[] = [
+    {},
+    { accountIds: [other] },
+    { accountIds: [own], exclude: ['accounts'] },
+    { accountIds: [other], exclude: ['accounts'], except: { accountIds: [own] } },
+    { except: { accountIds: [own] } },
+  ];
+  for (const filter of filters) {
+    const items = await get(inAccount(filter, own));
+    expect(items.map(({ id }) => id)).toEqual(all);
+    expect(new Set(items.map(({ accountId }) => accountId))).toEqual(new Set([own]));
+  }
+});
+
+it.each([
+  ['too many records', { tag: Array.from({ length: mostRecords + 1 }, newId).join('.') }],
+  [
+    'records in two lists',
+    {
+      tag: `${newId()}.not.${newId()}`,
+      payee: Array.from({ length: mostRecords - 1 }, newId).join('.'),
+    },
+  ],
+  ['a text that is too long', { q: 'a'.repeat(longestText + 1) }],
+])('refuses %s with a reason', async (_, params) => {
+  for (const path of ['/api/transactions', '/api/transactions/totals', '/api/reports']) {
+    const response = await app.request(`${path}?${new URLSearchParams(params)}`);
+    expect(response.status).toBe(400);
+    expect(await response.text()).toMatch(/is the most/);
   }
 });
