@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
-import { accountTypes } from '../../shared/lists.ts';
+import { accountKinds, accountTypes } from '../../shared/lists.ts';
 import {
   currency,
   date,
@@ -20,7 +20,7 @@ export const accounts = sqliteTable(
     name: text().notNull(),
     type: text({ enum: accountTypes }).notNull(),
     /** Worked out by the database from `type`, so the two cannot disagree. */
-    kind: text({ enum: ['cash', 'credit', 'loan'] })
+    kind: text({ enum: accountKinds })
       .notNull()
       .generatedAlwaysAs(
         sql`case when type in ('credit_card', 'line_of_credit') then 'credit' when type in ('mortgage', 'loan') then 'loan' else 'cash' end`,

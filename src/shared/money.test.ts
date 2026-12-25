@@ -13,6 +13,11 @@ describe('parseMoney', () => {
     ['1.234,56', 123456],
     ['1,234', 123400],
     ['1,234,567.8', 123456780],
+    ['1 234 567', 123456700],
+    ['1\u00a0234 567,89', 123456789],
+    ['1.234.567,89', 123456789],
+    ['0,12', 12],
+    ['1234567.89', 123456789],
     ['-45.10', -4510],
     ['\u221245.10', -4510],
     ['$-45.10', -4510],
@@ -42,7 +47,31 @@ describe('parseMoney', () => {
     '(-5)',
     '5 CAD CAD',
     '99999999999999999',
+    // Groups that no one writes: a lost digit or decimal point, not a large amount.
+    '0,123',
+    '0 123',
+    '0.123,45',
+    '012,345',
+    '1234 567',
+    '1234,567',
+    '1,234 567',
+    '1 234,567.89',
+    '1.234 567,89',
+    '1 234 56',
+    'CAD US$5',
+    'US$5 CAD',
   ])('rejects %j instead of guessing', (text) => expect(parseMoney(text)).toBeNull());
+});
+
+describe('parseMoney for one currency', () => {
+  it.each(['50', '$50', 'CAD 50', 'CA$50', 'C$50', '50 cad'])('reads %s as CAD', (text) => {
+    expect(parseMoney(text, 'CAD')).toBe(5000);
+  });
+
+  it.each(['US$50', '50 USD', 'usd 50'])('refuses %s as CAD', (text) => {
+    expect(parseMoney(text, 'CAD')).toBeNull();
+    expect(parseMoney(text, 'USD')).toBe(5000);
+  });
 });
 
 describe('formatMoney', () => {

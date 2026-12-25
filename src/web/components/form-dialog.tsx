@@ -37,7 +37,13 @@ const widths = {
   },
 };
 
-/** A form in a dialog or side panel. The body scrolls; the title and buttons stay in view. */
+/**
+ * A form in a dialog or side panel. The body scrolls; the title and buttons stay in view.
+ *
+ * The fields are made anew each time it opens. To empty the form while it stays open, for example
+ * after "Save and add another", call `form.reset(values)` and give the fields another `key`: a
+ * field with text it cannot read does not see a reset from nothing to nothing.
+ */
 export function FormDialog({
   open,
   onOpenChange,

@@ -38,6 +38,8 @@ export default defineConfig({
   },
   test: {
     root: '.',
+    // Behind UTC, so that a date that shifts by a time zone fails here and in CI alike.
+    env: { TZ: 'America/Toronto' },
     projects: [
       {
         extends: true,

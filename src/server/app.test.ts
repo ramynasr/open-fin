@@ -1,13 +1,23 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HTTPException } from 'hono/http-exception';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { accounts } from '../db/schema/index.ts';
+import { features } from '../shared/features.ts';
 import { fail } from './lib/errors.ts';
 import { addAccount, testApp } from './lib/testing.ts';
 import { validate } from './lib/validate.ts';
+
+it('mounts exactly the features that the web app can name', () => {
+  // From the source, because a router without endpoints leaves no trace in the app.
+  const source = readFileSync(new URL('./app.ts', import.meta.url), 'utf8');
+  const mounted = [...source.matchAll(/\.route\('\/([\w-]+)', \w+Routes\)/g)].map(
+    ([, name]) => name,
+  );
+  expect(mounted).toEqual([...features]);
+});
 
 describe('API', () => {
   const { app } = testApp();

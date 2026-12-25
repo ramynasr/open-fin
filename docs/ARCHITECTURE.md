@@ -28,6 +28,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   money.ts dates.ts    integer minor units, ISO date helpers and date ranges
   ledger.ts            the line and filter types, and the totals over lines
   lists.ts             fixed choices (account types, flags, colours) for server and web
+  reference.ts         the lists of accounts, categories, tags and payees behind the pickers
   names.ts             the keys that keep names unique, and accent-free text for searching
   <feature>.ts         request/response schemas and types for one feature
 src/db/
@@ -226,8 +227,39 @@ change their amounts, dates or categories, because the other modules rely on the
 
 ## Web conventions
 
-- Data fetching through TanStack Query; query keys are `[feature, ...]`; mutations invalidate
-  their own feature key plus the keys listed in `src/web/lib/invalidation.ts`.
+- Data fetching through TanStack Query. A query key starts with the name of its feature, one of
+  those in `src/shared/features.ts`: `['transactions', 'list', filter]`. Queries are made with `featureQuery` from
+  `src/web/lib/invalidation.ts`, which is `queryOptions` plus `dependsOn`: the other features whose
+  records the answer is made from.
+
+  ```ts
+  export const overviewQuery = (month: string) =>
+    featureQuery({
+      queryKey: ['overview', month],
+      dependsOn: ['transactions', 'accounts', 'categories'],
+      queryFn: () => send(api.overview.$get({ query: { month } })),
+    });
+  ```
+
+  A change says what it changed: `onSuccess: () => invalidate(queryClient, 'transactions')`, or
+  several at once with `invalidate(queryClient, 'transactions', 'payees')`. That marks the queries of
+  those features and every query that depends on them. No list says what depends on what: a feature
+  adds its routes, queries and invalidations without touching a shared file. Name every feature the answer
+  reads from, as `dependsOn` is not followed any further. A query made without the helper, such as an
+  infinite one, gives the same list in `meta: { dependsOn: [...] }`.
+  - `featureQuery` refuses `skipToken`. A query that has to wait uses `enabled`.
+  - Define a query once and share its options. A second one with the same key but without `meta`
+    takes the dependencies away from the first.
+- Requests go through the typed client in `src/web/lib/api.ts`: `send(api.reference.$get({ query }))`
+  gives what a success holds: its JSON, its text, or null when it is empty, as for a 204. An endpoint with several
+  successful answers gives a union of them. Every failure is an `ApiError` with a `message` fit to
+  show, a `code`, the `details` if there are any, and the `status`, which is 0 (`unreachable`) when
+  the server did not answer. Queries try again by themselves, except after a 4xx. Requests are also
+  sent while the browser is offline, because the server is often the same machine. A download is a
+  plain link to the endpoint, `<a href="/api/…" download>`, not a `send()`.
+- Accounts, categories, tags and payees for pickers and names come from `useReference()`, one query
+  for the whole app; never fetch these lists again. It includes closed and hidden records, so that
+  an old transaction can name them: leave those out wherever something new is chosen.
 - Forms: `react-hook-form` + zod resolver using the shared schema.
 - Every page renders inside `PageShell` (title, actions, content) and must work at 390 px width.
 - Empty states, loading states and error states are required for every list and chart.
@@ -251,12 +283,36 @@ invented data in all its states.
 | `SegmentedControl` | Switching between two to five views of the same thing |
 | `InlineEdit` | Editing one piece of text in place, for example in a table cell |
 | `ColorSwatchPicker`, `IconPicker` | The colour and icon of a category or tag. Store the keys they return |
+| `Money` | Every amount on a page. `tone="direction"` colours money in |
+| `MoneyInput` | Typing an amount, with a button for in or out. `signed={false}` for sizes such as a limit |
+| `DatePicker` | One date, typed or taken from a calendar |
+| `MonthSwitcher` | The month a page is about, within `min` and `max` |
+| `DateRangePicker` | The dates a report or filter covers: presets, two dates, or a range that moves |
 | `charts/`: `BarSeries`, `StackedBars`, `LineSeries`, `Donut` | One figure over time; its make-up over time; movement; shares of one total |
 | `charts/`: `Heatgrid`, `Sparkline` | Groups against periods; a trend inside a card or table row |
 
 - Charts take plain numbers and a `formatValue` callback. Colours come from
   `src/web/lib/chart-colors.ts` only. Pass a record's stored colour with its series, so that it looks
   the same in every chart; a series without one gets a colour from its key.
+- `GET /api/reference` lists what pickers offer, in display order: accounts by kind, the category
+  tree depth first, tags by name, payees by use. A category comes with the kind of its root, its
+  inherited colour, and `hidden` when one above it is. Closed and hidden records need
+  `?include=hidden`. The contract is `src/shared/reference.ts`.
+- `MoneyInput` and `DatePicker` give null for an empty field and for text they cannot read. In the
+  second case the browser also refuses to submit the form around them, so do not set `noValidate`.
+- In a form they take everything a `Controller` gives, and its error state:
+  `<MoneyInput {...field} aria-invalid={fieldState.invalid} />`. Whoever holds the value may store it
+  later, but must store it.
+- To empty a form that stays open, call `reset(values)` and give its fields another `key`, as the
+  "Form" section of the gallery does. Text a field could not read is null to the form, so a reset
+  from null to null does not reach the field. Outside a form, another `key` on the field clears such
+  text too. A bare `reset()` is only enough in a form that also has a `register`ed input.
+- `DatePicker` takes `min` and `max`. A date from before that lies outside them is kept. `MoneyInput` refuses an amount typed in another currency than
+  its `currency`.
+- The value of `DateRangePicker` is a rule (`DateRangeSpec`), such as "the last 3 full quarters". Store
+  the rule, and call `resolveRange(rule, today())` each time it is used. `describeRange` names it.
+- Amounts are hidden under a `PrivacyProvider`. An amount that `Money` cannot show, for example in a
+  chart, asks `useAmountsHidden()`.
 - `DataTable` selection is a `RowSelection`: either row ids, or `matching`, which means every row of
   the current query except some. Send the query and the exceptions to the server for the second kind.
   Reset the selection when the query changes, and call `pruneSelection` when a complete list
@@ -299,6 +355,9 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
   through the `devUrl` fixture.
 - Run the gates from a fresh clone of the branch before opening a PR, so that the committed tree
   is what gets tested: `git clone --branch <branch> . <temp folder>`.
+- Unit, API and e2e tests all run in the time zone `America/Toronto` (`vite.config.ts` and
+  `playwright.config.ts`), so that a date that shifts by a time zone fails on every machine. In UTC,
+  as in CI, it would not show.
 - Test data is synthetic. Real financial data never enters the repository.
 
 ## Schema changes

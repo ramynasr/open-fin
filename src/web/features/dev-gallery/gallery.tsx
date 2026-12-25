@@ -21,6 +21,7 @@ import { Input } from '@/web/components/ui/input';
 import { categoryIcon } from '@/web/lib/category-icons';
 import type { SwatchKey } from '@/web/lib/chart-colors';
 import { demoGroups, demoPeriods, demoTotals, formatCents, formatCentsShort } from './demo-data';
+import { DateDemo, FormDemo, MoneyDemo } from './inputs-demo';
 import { TableDemo } from './table-demo';
 
 /** Every shared component with invented data. Development only: see routes/dev/components.tsx. */
@@ -39,6 +40,15 @@ export default function Gallery() {
         </Section>
         <Section title="Charts">
           <ChartDemo />
+        </Section>
+        <Section title="Money">
+          <MoneyDemo />
+        </Section>
+        <Section title="Dates">
+          <DateDemo />
+        </Section>
+        <Section title="Form">
+          <FormDemo />
         </Section>
       </div>
     </PageShell>
