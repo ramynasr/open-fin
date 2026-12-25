@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest';
+import type { Filter } from '@/shared/filters';
+import { filterChips, withoutFilter } from './filter-chips';
+import { testId, testReference } from './testing';
+
+const labels = (filter: Filter) => filterChips(filter, testReference).map(({ label }) => label);
+
+describe('filter chips', () => {
+  it.each<[string, Filter]>([
+    ['Text: “tea”', { text: 'tea' }],
+    ['Account: Everyday or Old savings', { accountIds: [testId(1), testId(2)] }],
+    ['Category: Food, Fuel, Pay or 2 more', { categoryIds: [10, 14, 16, 11, 12].map(testId) }],
+    ['Category: Uncategorised', { uncategorised: true }],
+    [
+      'Tag: all except Work or Untagged',
+      { tagIds: [testId(31)], untagged: true, exclude: ['tags'] },
+    ],
+    ['Payee: Unknown', { payeeIds: [testId(99)] }],
+    ['Date: Last quarter', { dates: { kind: 'last-full', count: 1, unit: 'quarter' } }],
+    ['Amount: 10.00 to 1,250.00', { minAmount: 1000, maxAmount: 125_000 }],
+    ['Amount: 10.00 or more', { minAmount: 1000 }],
+    ['Amount: up to 20.00', { maxAmount: 2000 }],
+    ['Status: Pending', { status: 'pending' }],
+    ['Not reviewed', { reviewed: false }],
+    ['Flagged', { flagged: true }],
+    ['Kind: Income or Transfer', { kinds: ['income', 'transfer'] }],
+  ])('says %s', (label, filter) => {
+    expect(labels(filter)).toEqual([label]);
+  });
+
+  it('has one chip for each part, and none for an empty one', () => {
+    expect(labels({ text: ' ', accountIds: [], uncategorised: false, minAmount: 0 })).toEqual([
+      'Amount: 0.00 or more',
+    ]);
+  });
+
+  it('takes one part off with everything that belongs to it', () => {
+    const filter: Filter = {
+      categoryIds: [testId(10)],
+      uncategorised: true,
+      tagIds: [testId(30)],
+      exclude: ['categories', 'tags'],
+    };
+    expect(withoutFilter(filter, 'category')).toEqual({ tagIds: [testId(30)], exclude: ['tags'] });
+  });
+});
