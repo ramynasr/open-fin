@@ -19,6 +19,7 @@ import { PageShell } from '@/web/components/page-shell';
 import { StatCard } from '@/web/components/stat-card';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { buttonVariants } from '@/web/components/ui/button';
+import { useOpenDetail, wholeGroup } from '@/web/features/reports/detail-search';
 import { LinesPanel, LinesTable } from '@/web/features/reports/lines-panel';
 import { reportLinesOptions } from '@/web/features/reports/queries';
 import { ReportChart } from '@/web/features/reports/report-chart';
@@ -135,10 +136,16 @@ interface SectionProps {
   show: (params: OwnParams) => void;
 }
 
+/** Opens the page of a group, or of a source of income. */
+type OpenGroup = (key: string, options?: Parameters<typeof groupTarget>[3]) => void;
+
 function CurrencySection({ state, spending, section, show }: SectionProps) {
   const { query, unit, filter, view } = state;
   const { range, comparison: other, current } = spending;
   const { currency, total, compared } = section;
+  const openDetail = useOpenDetail();
+  const openGroup: OpenGroup = (key, options) =>
+    openDetail(groupTarget(state, key, today(), options));
   const change = useChange(currency, other.partlySince !== null)(total.amount, compared);
   const suffix = current.currencies.length > 1 ? `, ${currency}` : '';
   const isCompared = query.compare !== 'none';
@@ -189,10 +196,10 @@ function CurrencySection({ state, spending, section, show }: SectionProps) {
       {view === 'list' ? (
         <SpendingList state={state} spending={spending} currency={currency} />
       ) : view === 'grid' ? (
-        <SpendingHistory state={state} spending={spending} section={section} show={show} />
+        <SpendingHistory {...{ state, spending, section, show }} onOpenGroup={openGroup} />
       ) : (
         <>
-          <GroupChart state={state} spending={spending} section={section} show={show} />
+          <GroupChart {...{ state, spending, section, show }} onOpenGroup={openGroup} />
           <SpendingTable
             income={view === 'flow' ? (incomeIn(spending, currency)?.total.amount ?? 0) : undefined}
             section={section}
@@ -201,7 +208,7 @@ function CurrencySection({ state, spending, section, show }: SectionProps) {
             comparedWith={isCompared ? comparison : null}
             isPartly={other.partlySince !== null}
             isByTag={query.by === 'tag'}
-            onOpenGroup={(key) => show(groupTarget(currency, key))}
+            onOpenGroup={openGroup}
           />
         </>
       )}
@@ -213,7 +220,13 @@ const incomeIn = ({ income }: Spending, currency: Currency) =>
   income.currencies.find((section) => section.currency === currency);
 
 /** The groups over the last twelve periods, their shares of this one, or the flow into them. */
-function GroupChart({ state, spending, section, show }: SectionProps) {
+function GroupChart({
+  state,
+  spending,
+  section,
+  show,
+  onOpenGroup,
+}: SectionProps & { onOpenGroup: OpenGroup }) {
   const { currency } = section;
   const isOverTime = state.view === 'bars';
   const isFlow = state.view === 'flow';
@@ -226,9 +239,9 @@ function GroupChart({ state, spending, section, show }: SectionProps) {
   const isWhole = canBeDonut({ ...report, currencies: [now] });
   const hasFlow = isWhole && canFlow(now.groups, income?.groups ?? []);
   const onDrill = (drill: Drill) => {
-    const [key, ...others] = drill.group?.keys ?? [];
-    const isGroup = key && others.length === 0 && !drill.group?.except && !drill.period;
-    show(isGroup ? groupTarget(currency, key) : openFigure(drill));
+    const key = wholeGroup(drill);
+    if (key) onOpenGroup(key);
+    else show(openFigure(drill));
   };
   return (
     <div className="space-y-3 rounded-xl border bg-card p-4">
@@ -248,11 +261,8 @@ function GroupChart({ state, spending, section, show }: SectionProps) {
           onSelect={(keys, { isIncome, isRest }) => {
             const part = isIncome ? 'income' : undefined;
             const [key = ''] = keys;
-            show(
-              isRest
-                ? openFigure({ currency, part, group: { keys, except: true } })
-                : groupTarget(currency, key, { part }),
-            );
+            if (isRest) show(openFigure({ currency, part, group: { keys, except: true } }));
+            else onOpenGroup(key, { type: part });
           }}
         />
       ) : drawn ? (
@@ -270,7 +280,13 @@ function GroupChart({ state, spending, section, show }: SectionProps) {
 }
 
 /** The groups against the last twelve periods. */
-function SpendingHistory({ state, spending, section, show }: SectionProps) {
+function SpendingHistory({
+  state,
+  spending,
+  section,
+  show,
+  onOpenGroup,
+}: SectionProps & { onOpenGroup: OpenGroup }) {
   const { query, unit } = state;
   const { history } = spending;
   const { currency } = section;
@@ -290,7 +306,7 @@ function SpendingHistory({ state, spending, section, show }: SectionProps) {
       comparedWith={query.compare === 'none' ? null : compareLabel(query.compare, unit)}
       isPartly={spending.comparison.partlySince !== null}
       onDrill={(drill) => show(openFigure(drill))}
-      onOpenGroup={(key) => show(groupTarget(currency, key, { isAllPeriods: true }))}
+      onOpenGroup={(key) => onOpenGroup(key, { isAllPeriods: true })}
     />
   );
 }
@@ -327,28 +343,26 @@ function Callouts({
   const { data: reference } = useReference();
   const config = spendingConfig({ period, by: 'category' });
   if (!reference || uncategorised.count + unreviewed.count === 0) return null;
-  const link = ({ count, kinds }: Unsettled, text: string, own: Filter, drill: Partial<Drill>) =>
-    count > 0 && (
+  const link = ({ count }: Unsettled, text: string, own: Filter, drill: Partial<Drill>) => {
+    const found = registerFilter({
+      filter: { ...filter, ...own },
+      config,
+      drill: { currency, ...drill },
+      categories: reference.categories,
+      accounts: reference.accounts,
+    });
+    if (count === 0 || !found) return null;
+    return (
       <Link
         to="/transactions"
         // The register keeps its filter under the same names.
-        search={
-          filterToParams(
-            registerFilter({
-              filter: { ...filter, ...own },
-              config,
-              drill: { currency, ...drill },
-              kinds,
-              categories: reference.categories,
-              accounts: reference.accounts,
-            }).filter,
-          ) as never
-        }
+        search={filterToParams(found.filter) as never}
         className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'whitespace-normal')}
       >
         {text} <ArrowUpRight aria-hidden />
       </Link>
     );
+  };
   const lines = (count: number) => (count === 1 ? 'line' : 'lines');
   return (
     <div className="flex flex-wrap gap-2">

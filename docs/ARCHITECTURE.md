@@ -32,11 +32,13 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   reference.ts         the lists of accounts, categories, tags and payees behind the pickers
   reports.ts           report data from ledger lines; see "Reports"
   comparison.ts        what a period is compared with; see "Comparing periods"
+  search/              the text of the search box, to and from a filter; see "Search"
   names.ts             the keys that keep names unique, and accent-free text for searching
   rules.ts             what a rule is, and the engine that runs rules; see "Rules"
   text-pattern.ts      regular expressions that somebody typed, matched in linear time
   exclusions.ts        what a new category does to the exclusions of a line
   recurrence.ts        the dates on which something that repeats falls due; see "Recurring"
+  projection.ts        what accounts will hold, day by day; see "Projected balances"
   <feature>.ts         request/response schemas and types for one feature
 src/db/
   schema/<feature>.ts  Drizzle tables (complete schema lands in the foundation PR)
@@ -100,13 +102,14 @@ Requests for any other host name are refused, and so are changes sent by another
   reviewed state, flag and recurring link are the parent's; tags and exclusions of the parent
   apply to every row as well.
 - **Category kind**: `income`, `expense` or `transfer`; children inherit from the root.
-  Uncategorized lines take their kind from their sign.
+  Uncategorized lines take their kind from their sign, and one of zero is spending.
 - **Inclusion flags**: accounts and lines each carry `exclude_from_plan` and
   `exclude_from_reports`. A line counts in reports when neither its own nor its account's
   reports flag is set; same for the plan. A line gets both flags with a transfer category, whether
   it is created, recategorised, linked or imported, and loses those again, but no others, when it
   stops being a transfer. The parent of a split has no category, so it gets none of this.
-  When the owner clears one, the line counts there by its direction: out as spending, in as income.
+  When the owner clears one, the line counts there by its direction: out as spending, in as income. One
+  of zero counts as spending, because `direction` finds it with `out`.
 - **Netting**: spending for a group is `-sum(amount)` over expense-kind lines, so refunds reduce
   spending. Income is `sum(amount)` over income-kind lines.
 - **Transfers**: two lines on two accounts linked through `transfers`, one with money out and one
@@ -361,13 +364,50 @@ preview showed. `runRules` does the same for a single row, without the pauses an
 - `match_count` counts the transactions a rule decided something about, in real runs only, never in a
   preview. The demo data makes these counts up, like everything else in it.
 
+In the browser, `src/web/features/rules/` has the page, the form and the preview. `useRuleFrom` opens
+the form for a rule like a transaction, as does `/settings/rules?like=<transaction id>`, and
+`/settings/rules?rule=<id>` opens that of a stored one. Whatever
+changes existing transactions shows a preview first, and its button states the count; there is no undo.
+
+- Every rule comes with a `version`, which stands for what its form holds. A change, a switch and a move
+  send the one they were shown, and get a 409 `rule_changed` when the rule is another by now, so a form
+  that is out of date never takes back what another window did. It keeps what was typed and offers to
+  load the rule again. Moving a rule, using it or turning it on or off leaves its version as it is.
+- The form never drops a condition by itself: when all accounts of a rule are gone, it asks which to look
+  in now.
+- `useOfferRule` gives a function to call after the owner has given a transaction another category, or
+  taken it away. It asks `GET /api/rules/offer`, where `planOffer` in
+  `src/server/features/rules/offer.ts` says what to offer.
+
+**What an offer promises.** "Always" is only offered for a rule that was tried: `runOnDrafts`, the same
+step an import goes through, runs with it over the bank's text of the transaction, once with each payee
+that an import can give that text. A rule above it that also looks at the amount or the account must
+not be able to decide otherwise for another amount. When nothing passes, the offer is the filled-in
+form, and no message says "always".
+
+- A rule there is only gets another category, and only when it is on, looks for a text alone, does not
+  stop the others and does nothing else than give a category, or a name to the payee, which the message
+  then says. Otherwise there is a new rule above all others. "Always" never turns a rule on or moves one.
+- The new rule also wins over an older one for some amounts or accounts. The message says that it goes to
+  the top, and names those rules (`over`).
+- A rule with a pattern is never changed, because a large import may leave it out. One that looks for a
+  pattern in the payee is taken to fit, because the import can give a name that no one knows yet.
+- With a bank text the rule looks for that. One for the payee is only made where there is no text.
+- After an entry by hand the offer is about entries by hand, and says so. It changes no rule that names
+  payees for imports; the next import that files such a row otherwise has an offer of its own.
+  The rule also looks at imports that come with that name, and the message says that too.
+- An imported row without any text gets the form: the next one like it has no payee to go by.
+- It is worked out again when the owner says yes. If another rule is needed by then, it asks once more.
+
 **Rules never hold up the server.** They run over every transaction, on the one thread there is.
 
 - What a rule costs is counted in steps (`Work`), not in time, so it does not depend on how busy the
   machine is. After every slice of about 20 ms other requests get their turn.
-- One rule may take a second or two and all of them together some ten. Beyond that a preview or a run
-  answers 422 `rule_too_slow` and names the rule in `details.ruleId`. An import leaves that rule out for
-  all of its rows, not only for those that were left, and goes on.
+- One rule may take a second or two and all of them together some ten. A rule that needs more is left
+  out for all rows, not only for those that were left, and the others go on: in an import, a preview
+  and a run alike. `slowRuleIds` names it. Only when it is the one that is previewed or run by itself is
+  the answer 422 `rule_too_slow`, with its id in `details.ruleId`; that one always gets its own second
+  or two, whatever the others took.
 - A preview stops when whoever asked for it has left. Give `previewRules` the signal of the request.
 - A rule is refused when it is saved with patterns that are too large, by themselves or together. There
   is room for 300 rules, and the lists in a rule have limits too. It adds at most 10 tags, because each
@@ -723,7 +763,9 @@ needs:
 - Accounts, categories, tags and payees for pickers and names come from `useReference()`, one query
   for the whole app; never fetch these lists again. It includes closed and hidden records, so that
   an old transaction can name them: leave those out wherever something new is chosen.
-- Forms: `react-hook-form` + zod resolver using the shared schema.
+- Forms: `react-hook-form` + zod resolver using the shared schema. The form of a rule is an exception and
+  keeps its values itself: they are texts and choices that `readValues` turns into the nested conditions
+  and actions of a rule, and the preview needs that whole rule after every keystroke.
 - Search params are text: `?page=2` gives `'2'`, and nothing is taken for JSON. Keep them as text in
   `validateSearch` too, and convert them in the page: after a conversion there, a `Link` to the same
   URL is no longer marked as active. A page declares its own params with `ownSearch`
@@ -776,7 +818,7 @@ invented data in all its states.
 - The pickers load their own records. They leave out closed and hidden ones unless `includeHidden` is
   set, but always show one that is already chosen. `CategoryPicker` adds transfer categories with
   `includeTransfers`; with `withDescendants` a chosen category covers everything under it. `allowNone`
-  offers "Uncategorised" or "Untagged", whose value is `none` from `src/shared/filters.ts`.
+  offers "Uncategorised", "Untagged" or "No payee", whose value is `none` from `src/shared/filters.ts`.
   `offers` leaves out more, for example the record that is being replaced.
   They take all that a `Controller` gives, like the fields below. To let one take the place of a
   text that was pressed, for example in a table cell, give it `defaultOpen` and `onClose`; a
@@ -803,7 +845,8 @@ invented data in all its states.
   rows are loaded, and before that the table offers it.
 - A control in a cell gets a key with `aria-keyshortcuts="T"`, which presses it in the active row, and
   `tabIndex={-1}`, because the table is one Tab stop. Say what the keys do in `keyHelp`, which screen
-  readers read out with the table, and in the control's `title`.
+  readers read out with the table, and in the control's `title`. The cards of a narrow screen have
+  controls of their own, so say in `cardKeyHelp` which keys those take.
   Reset the selection when the query changes, and call `pruneSelection` when a complete list
   refreshes without some of its rows. A list with pages may do so too if a refresh loads as many pages
   as before. Give the query as `queryKey` too, so that the table goes back to
@@ -821,6 +864,8 @@ invented data in all its states.
 One model, `Filter` in `src/shared/filters.ts`, serves the register, reports, spending and trackers. Its
 fields are those of `LedgerFilter`, except that `dates` is a rule and `toReview` is missing. Parts combine with AND, values
 inside a part with OR. `exclude` names the lists of ids that are turned around: everything but these.
+`except` leaves out records beside the ones a list includes. Read and change both through `pickedIn` and
+`withPicked`, which hide the two ways to say it.
 
 A page keeps its filter in the URL:
 
@@ -845,23 +890,36 @@ validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 're
 |---|---|---|
 | `q` | `coffee` | Text in the payee, notes or bank text |
 | `account`, `category`, `tag`, `payee` | `<id>.<id>` | Any of these; a category includes all under it |
-| | `<id>.none` | Also what has no category or tag. `category` and `tag` only |
-| | `not.<id>` | Everything but these |
+| | `<id>.none` | Also what has no category, tag or payee. Not for `account` |
+| | `own_<id>` | Only what is directly in the category. `category` only |
+| | `not.<id>`, `<id>.not.<id>` | Everything but these; the first but not the second |
 | `date` | `2026-01-01..2026-03-31`, `2026-01-01..` | Between two dates; since a date |
 | | `last-3-month`, `recent-2-quarter`, `all` | Full periods; the current one and those before it; up to today |
 | `amount` | `1000..5000`, `1000..`, `..5000` | Size in minor units, whichever way the money went |
 | `status`, `kind` | `pending`, `income.transfer` | |
 | `reviewed`, `flagged` | `yes`, `no` | |
+| `direction` | `in`, `out` | Above zero, or not |
+| `counts` | `income`, `expense` | What a line counts as in reports, so nothing that is left out of them |
+| `reports` | `yes`, `no` | Whether a line is in reports |
 
 - A page must not use these names for anything else. The same filter always gives the same text.
 - The page leaves out a part it cannot read. The API refuses it with a 400, because without it the
   request would match more records than were asked for. Use `filterQuery` for a query and
   `filterSchema` for a body or a stored filter; never `filterFromParams` on the server.
-- `types` chooses what the panel offers. A chip shows every active part all the same, so nothing
-  filters a page unseen.
+- The register says which parts it left out, from `unreadableParams`: a link with dates the wrong way
+  round must not pass for a list of every date. Its route keeps their names in a param `ignored`.
+- `types` chooses what the panel offers. Without it, that is everything but Direction, Counts in
+  reports as, and In reports, which are in `allFilterTypes`. A chip shows every active part all the
+  same, so nothing filters a page unseen.
 - No `date` means every date, also future ones; `all` ends today.
-- A URL holds about 420 ids, because the server refuses headers over 16 KB. Longer lists of ids, for
-  example the rows of a bulk action, go in the body of a request.
+- A filter in a query names at most 300 records and has 300 characters of text, so that it fits in a
+  URL. Over that, `filterQuery` answers 400 with the reason, and `tooMuchFor(filter)` gives it to a form
+  beforehand. A body does not have this limit: `filterSchema` takes a longer filter, so a saved report
+  can hold one, but a request for its figures is refused.
+  Longer lists of ids, for example the rows of a bulk action, go in the body of a request. The server
+  takes headers up to 64 KB, or Node would drop such a request without a word.
+- On the page of an account, `inAccount(filter, id)` puts the account in every request, whatever the
+  filter says about accounts. The panel, the chips and the search do not offer any there.
 
 A new field of `Filter` needs a param in `src/shared/filters.ts`, and a type, a chip and a control in
 `filter-chips.ts` and `filter-bar.tsx`. It is a type error until it has them. What only one page
@@ -894,6 +952,37 @@ validate('query', ownQuery.and(filterQuery));
 
 `onChange` of `FilterBar` gets a filter or a function that makes one from the filter there is by then,
 like the setter of `useState`. The changed values of `extra` are its second argument.
+
+### Search
+
+The search box of the register is the whole filter as text, for example
+`tea category:groceries amount:>50 date:this-month`. The box, the chips and the URL are three views of
+one `Filter`. `src/shared/search/` has no state and no requests:
+
+- `parseSearch(text, { names, today })` takes any text and gives `{ filter, problems }`. A problem has a
+  `start`, an `end` and a message. What it does not understand is always a problem, never left out or
+  searched for as text. That goes for what is next to a term as well: `(category:food)`,
+  `category :food`, `amount:1 234`, `amount:50 to 100` and `amount:>50 <100`. In quotation marks, all of
+  these are text. Do not run a search that has problems.
+- `printSearch(filter, names)` writes a filter, and reading that gives the same filter. A name that is
+  not unique gets the category above it, or `#<id>` when that does not help either. A closed or hidden
+  record is only meant when no visible one can be.
+- `searchNames(reference)` is the index of names. `suggest(text, caret, …)` completes what is typed.
+
+| Term | Meaning |
+|---|---|
+| `tea`, `"note: tea"` | Text, found as one piece. A quotation mark inside quotes is written twice |
+| `category:`, `payee:`, `tag:`, `account:` | Names, with commas for any of them. `none` is without one, but not for `account:` |
+| `category:"Food > Other"`, `category:=food` | By its place in the tree; only what is directly in it |
+| `-category:fuel` | Everything but these. It can stand beside `category:` |
+| `amount:50`, `>50`, `<=20`, `50..100` | A size without a sign. Several terms narrow each other. `12,50` is 12.50 |
+| `date:this-month`, `last-3-months`, `recent-3-months`, `ytd`, `all` | Stored as a rule that moves with today |
+| `date:today`, `2026-03`, `2026-q1`, `2026`, `>2026-03-01`, `2026-01-15..` | Stored as dates. An open end is today, or has no limit when it starts later than that |
+| `kind:income`, `spending`, `transfer` | The kind of category |
+| `is:pending`, `not:reviewed` | The states in `states` of `fields.ts`, which has every word there is |
+
+A new field of `Filter` needs a term here too, or `printSearch` would lose it. Add it to `randomFilter` in
+`search.test.ts`, which then fails until the parser and the printer agree.
 
 ## Reports
 
@@ -937,8 +1026,12 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   the category above, it could not be told apart from its neighbours.
 - A `Drill` names one figure. `reportLines` gives exactly its lines and `sumLines` their amount.
   `registerFilter` makes the `filter` that shows them in the register. The register always lists
-  excluded rows as well, and splits whole. `isExact` is false when the filter finds still more, because
-  it cannot say what the figure is of, such as "no payee" or refunds only.
+  splits whole. `isExact` is false when the filter finds other lines still: for two conditions on tags
+  that do not fit in one list, and for a figure without lines because the filter contradicts it. True
+  is a promise: the list has exactly the lines behind the figure. It gives null, and there is no link to
+  offer, for a figure the report cannot have (a quarter in a report by month, refunds of income), for a
+  period outside its range, and for a filter with more records than the API takes. Offer no link for a
+  figure without lines either. `register-links.test.ts` checks this for every kind of figure.
 - `GET /api/reports` takes the config and the shared filter as its query and gives a `Report`.
   `GET /api/reports/lines` takes a drill-down as well (`currency`, `period`, `part`, `group`), with
   `cursor` and `limit`. Both read the ledger once. Without a `date` they cover every date; the page
@@ -947,7 +1040,9 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   out of reports, transfers among them. A transfer counts as spending when money goes out and as income
   when it comes in. Only then does a figure have `leftOut`, the number of such lines among those of its
   `amount`, and `leftOutRefunds`, the same for refunds shown apart. The page says so above the figures
-  and beside each group.
+  and beside each group. `registerFilter` then finds what is left out too: by the `kinds` of the lines, so
+  give it those of `ReportLinesPage`. With transfers on one side of a report it is only exact when the
+  filter also says which way the money went.
 - A share or a change in percent comes from `shareOf` in `src/shared/rounding.ts`, and is shown with
   `shareText`. It is rounded once, from the exact ratio to the tenth of a percent that is shown, halves
   away from zero. Never round it on the way. Only the donut works out its own, in whole percents, also
@@ -981,8 +1076,29 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - `/reports` keeps all of this in its URL under the same names, with `chart` for the drawing,
   `view=matrix` for a table with a column per period and `saved` for the saved report it came from.
   `src/web/features/reports/` has `useReport` and `reportLinesOptions` in `queries.ts`, `LinesPanel` in
-  `lines-panel.tsx`, and `ReportChart`, `GroupTable`, `ReportMatrix` and `NetTable`, which draw one
-  currency of a report.
+  `lines-panel.tsx` with the `RegisterLink` from a figure to the register, and `ReportChart`,
+  `GroupTable`, `ReportMatrix` and `NetTable`, which draw one currency of a report.
+
+### One category, payee or tag
+
+`/reports/category/<id>`, `/reports/payee/<id>` and `/reports/tag/<id>` show everything about one group.
+In place of an id there can be any other key of a group: `none`, or `own_<id>`. To open the page use
+`useOpenDetail` from `src/web/features/reports/detail-search.ts`, which remembers where it came from in
+`back`, or `detailLink` for a link on the page itself.
+
+- `GET /api/reports/detail` takes `by`, `key`, `type`, `excluded` and the shared filter. `buildDetail` in
+  `src/shared/detail.ts` makes the answer from one read of the ledger, with `buildReport` for every
+  figure. The item itself is no part of the filter: the share needs everything beside it.
+- The figures are for the chosen dates. The bars are whole months: those of the dates, but at least
+  twelve that are over, and the month in progress when the dates reach it. Dates without a first day, or
+  of more than 240 months, have the months from the day the records begin. The answer has them as
+  `months` and, as dates, `bars`: do not work them out again in the browser. The average is over the full
+  months among them from the day the records begin, those without lines included; `span` says which.
+- A category has its sub-categories in it, and each of them has a page as well. Its kind says whether it
+  is about spending or income. For a payee, a tag or no category, `type` does, and is spending without.
+- Refunds always come off here, also when the report it was opened from has them apart.
+- The shares of sub-categories, payees and categories inside it are of the item, not of everything.
+- `isDetailKey` checks a key. An account has no page: pressing one opens its lines.
 
 ## Recurring
 
@@ -1055,6 +1171,48 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   restore an account. The transactions on other accounts stay and lose their link. Closing an account
   changes nothing about its series except `problem`, so opening it again leaves them as they were.
 
+## Projected balances
+
+`GET /api/calendar/projection` takes a `span` (`2w`, `1m` to `12m`), `account` (ids with a dot between
+them) and `overdue=out`. It answers what those accounts will hold on each day from today, from what is
+known to come. Everyday spending is not in it. The dates are the server's: the answer carries the range,
+and the web app never works one out.
+
+- **The engine** is `project(range, accounts, events)` in `src/shared/projection.ts`: pure, without a
+  clock, and blind to where an event comes from. `lowestPoint` gives the first of the lowest days. Each
+  currency has a projection of its own, and nothing is added up across them.
+- **It starts** from the balance at the end of today, as the accounts pages show it, so what is dated
+  today or earlier is in it already. Balances are signed as everywhere: what is owed is below zero. A
+  month ends the day before the same date.
+- **An open occurrence** counts on its due date, with its own amount or else that of its series. It is
+  marked as an estimate (`isEstimate`) when the amount is that of a series that accepts any amount or a
+  range. Paid ones count through their transaction only, and dismissed ones not at all.
+- **An overdue one** counts as due today and comes first (`day` is today, `date` keeps the real one),
+  unless `overdue=out`.
+- **A transaction dated after today** counts on its date, a split once with its total, a deleted one not.
+- **A transfer** that repeats gives an event on both sides. In a group with both they cancel, and the list
+  shows the pair. When either account is closed it counts on neither side, like any series of a closed
+  account: the series then has the `problem` `account_closed`, which means that nothing should fall due
+  any more. Its dates are kept, so they count again once the account is open. When the accounts no
+  longer have the same currency, only the side that the amount belongs to counts: what arrives is not
+  known. Once a transfer is marked as paid ahead, only the side that was recorded counts until the other
+  is entered, because marking creates no other. The page says so.
+- **A known balance** for a day to come is an event with the source `balance` when it differs from what
+  leads up to it. The owner cannot give one (`future_date`), but a bank can report one ahead of its day.
+  So each day is what the accounts pages will show, plus what is only expected: an amount expected by
+  then still counts on top of that balance.
+- **Which accounts**: the open cash accounts, or all open ones when there is none. Hidden and closed ones
+  count only when asked for by id. Being left out of the plan or reports makes no difference here.
+- **Running short** (`shortfall`) is the first day an account ends below zero, or a credit account past
+  its limit. A loan, and a card without a limit, never does.
+- When `horizon` is before the end of the range, repeating items are missing after it. The page says so.
+- **To add a source**, such as refunds that are expected: add a member to `ExpectedEvent` in
+  `src/shared/calendar.ts`, read its events in `readProjection`, and say what it is in
+  `src/web/features/calendar/event-text.tsx`. The engine stays as it is.
+- A request reads the balances once with `balancesOf(db, accountIds, dates)`, the occurrences once with
+  `listOccurrences`, and the later transactions once. Use the same two functions for any other view of
+  what is to come.
+
 ## Comparing periods
 
 One rule holds everywhere in the app: a finished period is compared with whole periods, and one in
@@ -1097,7 +1255,9 @@ in the comparison. Each also has what it is compared with, the running total per
 uncategorised or not reviewed.
 
 `/spending` keeps its settings in its URL. Without `period` a link moves with today. Pressing a group
-goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in.
+goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in,
+and opens [its page](#one-category-payee-or-tag) with the dates of the period, or of all twelve from the
+grid. Everything else, and figures of a single one of the twelve, open their lines.
 
 ## Trackers
 

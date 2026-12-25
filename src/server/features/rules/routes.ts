@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { idSchema } from '../../../shared/ids.ts';
+import { ruleOfferRequest } from '../../../shared/rule-offer.ts';
 import {
   type RuleRunCounts,
   ruleApplyRequest,
@@ -11,6 +12,7 @@ import {
 } from '../../../shared/rules.ts';
 import { emit, registerListener } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
+import { planOffer } from './offer.ts';
 import { applyRules, countUses, previewRules, runOnDrafts, runOnNew } from './run.ts';
 import { createRule, deleteRule, listRules, moveRule, updateRule } from './service.ts';
 
@@ -40,6 +42,9 @@ export const rulesRoutes = new Hono()
   .post('/preview', validate('json', rulePreviewRequest), async (c) =>
     c.json(await previewRules(c.var.db, c.req.valid('json'), c.req.raw.signal)),
   )
+  .get('/offer', validate('query', ruleOfferRequest), async (c) =>
+    c.json(await planOffer(c.var.db, c.req.valid('query'))),
+  )
   .post('/apply', validate('json', ruleApplyRequest), async (c) => {
     const { db } = c.var;
     const { counts, changedIds } = await applyRules(db, c.req.valid('json'));
@@ -52,7 +57,7 @@ export const rulesRoutes = new Hono()
     c.json(updateRule(c.var.db, c.req.valid('param').id, c.req.valid('json'))),
   )
   .post('/:id/move', param, validate('json', ruleMove), (c) => {
-    moveRule(c.var.db, c.req.valid('param').id, c.req.valid('json').after);
+    moveRule(c.var.db, c.req.valid('param').id, c.req.valid('json'));
     return c.body(null, 204);
   })
   .delete('/:id', param, (c) => {

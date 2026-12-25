@@ -13,8 +13,15 @@ interface SentRequest {
   body: unknown;
 }
 
-/** Opens a page of the app on a stand-in for the server. `answer` gives a body, or a `Response`. */
-export function openPage(path: string, answer: (request: SentRequest) => unknown) {
+/**
+ * Opens a page of the app on a stand-in for the server. `answer` gives a body, or a `Response`. Give
+ * a `history` to go to other pages from there.
+ */
+export function openPage(
+  path: string,
+  answer: (request: SentRequest) => unknown,
+  history = createMemoryHistory({ initialEntries: [path] }),
+) {
   // happy-dom does no layout, and a table draws nothing in a box without height.
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(2000);
   vi.stubGlobal('scrollTo', () => {});
@@ -29,7 +36,7 @@ export function openPage(path: string, answer: (request: SentRequest) => unknown
     if (result instanceof Response) return result;
     return result === null ? new Response(null, { status: 204 }) : Response.json(result);
   });
-  render(<App router={createAppRouter(createMemoryHistory({ initialEntries: [path] }))} />);
+  render(<App router={createAppRouter(history)} />);
   /** What was sent to change something. */
   return changes;
 }
