@@ -37,6 +37,7 @@ export interface Stored {
 }
 
 export interface Tombstone {
+  id?: string;
   accountId: string;
   externalId?: string | null;
   fingerprint?: string | null;
@@ -54,6 +55,8 @@ export interface Verdict {
   proposal: Exclude<Proposal, 'invalid'>;
   existing: Stored | null;
   notes: RowNote[];
+  /** What says that the row was deleted, when the transaction itself is gone. */
+  tombstone?: Tombstone;
 }
 
 /** What makes two rows the same when there is no id: account, day, amount and text. */
@@ -130,15 +133,17 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
     existing.externalIds.includes(`${row.accountId}|${row.externalId}`) ||
     existing.fingerprints.some((fingerprint) => keyOf(fingerprint) === row.key) ||
     (row.pending && existing.pending);
-  const bury = (row: Incoming) => {
+  const bury = (row: Incoming, tombstone: Tombstone) => {
     const notes: RowNote[] = distrusted.has(row) ? ['id_repeated'] : [];
-    verdicts.set(row, { proposal: 'deleted', existing: null, notes });
+    verdicts.set(row, { proposal: 'deleted', existing: null, notes, tombstone });
   };
   const open = () => rows.filter((row) => !verdicts.has(row));
 
   if (!known.idsUnstable) {
     const byId = new Map(known.stored.flatMap((item) => item.externalIds.map((id) => [id, item])));
-    const buried = new Set(known.tombstones.map((item) => `${item.accountId}|${item.externalId}`));
+    const buried = new Map(
+      known.tombstones.map((item) => [`${item.accountId}|${item.externalId}`, item]),
+    );
     const withId = rows.filter((row) => row.externalId !== null);
     const groups = Map.groupBy(withId, (row) => `${row.accountId}|${row.externalId}`);
     for (const [id, same] of groups) {
@@ -146,18 +151,21 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
       const existing = byId.get(id);
       const isOther = (row: Incoming) =>
         existing?.amount !== row.amount && daysBetween(existing?.date ?? '', row.date) > matchDays;
+      const tombstone = buried.get(id);
       if (!row) continue;
       if (same.length > 1 || (existing && isOther(row)))
         for (const each of same) distrusted.add(each);
       else if (existing && !claimed.has(existing)) settle(row, existing);
-      else if (buried.has(id)) bury(row);
+      else if (tombstone) bury(row, tombstone);
     }
   }
 
   const prints = [
-    ...known.stored.flatMap((item) => item.fingerprints.map((print) => ({ print, item }))),
-    ...known.tombstones.flatMap(({ fingerprint }) =>
-      fingerprint ? [{ print: fingerprint, item: null }] : [],
+    ...known.stored.flatMap((item) =>
+      item.fingerprints.map((print) => ({ print, item, tombstone: null })),
+    ),
+    ...known.tombstones.flatMap((tombstone) =>
+      tombstone.fingerprint ? [{ print: tombstone.fingerprint, item: null, tombstone }] : [],
     ),
   ].sort((a, b) => occurrenceOf(a.print) - occurrenceOf(b.print));
   const byKey = Map.groupBy(prints, ({ print }) => keyOf(print));
@@ -167,7 +175,7 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
     while (same[0]?.item && claimed.has(same[0].item)) same.shift();
     const first = same.shift();
     if (first?.item) settle(row, first.item);
-    else if (first) bury(row);
+    else if (first?.tombstone) bury(row, first.tombstone);
   }
 
   matchNearby(open(), { ...known, periods: coverage(rows, known) }, claimed, settle);

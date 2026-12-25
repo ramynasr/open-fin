@@ -37,6 +37,8 @@ interface Column {
   filled: string[];
   isDate: boolean;
   isNumber: boolean;
+  /** At least half are numbers, which is enough for a column with a telling name. */
+  hasNumbers: boolean;
   /** Most have cents, unlike numbers of accounts and cheques. */
   isMoney: boolean;
 }
@@ -135,9 +137,11 @@ function readColumns(header: string[], sample: string[][], today: string): Colum
     // A line with a total has a word here.
     const days = filled.filter((text) => /\d/.test(text));
     const isDate = days.length * 2 >= filled.length && detectDateOrder(days, today) !== null;
-    const isNumber = !isDate && share(readsAsNumber) >= 0.9;
+    const numbers = isDate ? 0 : share(readsAsNumber);
+    const isNumber = numbers >= 0.9;
     return {
       ...{ index, filled, isDate, isNumber, header: clean(header[index] ?? '') },
+      hasNumbers: numbers >= 0.5,
       isMoney: isNumber && share((text) => /\d[.,]\d{1,2}\D*$/.test(text)) >= 0.5,
     };
   });
@@ -168,7 +172,7 @@ function findRoles(columns: Column[], sample: string[][]): Roles {
   };
   const isDate = ({ isDate }: Column) => isDate;
   /** An empty column can still be the one for deposits. */
-  const isAmount = ({ filled, isNumber }: Column) => isNumber || filled.length === 0;
+  const isAmount = ({ filled, hasNumbers }: Column) => hasNumbers || filled.length === 0;
   const isDistinct = ({ filled }: Column) =>
     filled.length >= sample.length * 0.9 && new Set(filled).size === filled.length;
 
