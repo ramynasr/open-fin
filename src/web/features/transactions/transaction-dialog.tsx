@@ -7,7 +7,6 @@ import { toast } from 'sonner';
 import { today } from '@/shared/dates';
 import { none } from '@/shared/filters';
 import { type ExclusionField, exclusionFields } from '@/shared/lists';
-import { defaultCurrency } from '@/shared/money';
 import type { PayeeRef } from '@/shared/reference';
 import { restOf } from '@/shared/splits';
 import {
@@ -31,6 +30,7 @@ import { Button } from '@/web/components/ui/button';
 import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
 import { ApiError } from '@/web/lib/api';
+import { useDefaultCurrency } from '@/web/lib/preferences';
 import { useReference } from '@/web/lib/reference';
 import { useIsHere } from '@/web/lib/use-is-here';
 import { useOnePress } from '@/web/lib/use-one-press';
@@ -215,11 +215,12 @@ export function TransactionDialog({
   const [unlinked, setUnlinked] = useState<string[]>([]);
   const [isDeleting, setDeleting] = useState(false);
 
+  const usualCurrency = useDefaultCurrency();
   const chosenId = watch('accountId');
   const account = reference?.accounts.find(({ id }) => id === chosenId);
   // That of a transaction is known before the accounts are. A new one has none until one is chosen.
   const storedCurrency = row?.accountId === chosenId ? row?.currency : undefined;
-  const currency = account?.currency ?? storedCurrency ?? defaultCurrency;
+  const currency = account?.currency ?? storedCurrency ?? usualCurrency;
   const isSplit = watch('parts').length > 0;
   // The button that was pressed to split it, or not to, is gone by then.
   const wasSplit = useRef(isSplit);

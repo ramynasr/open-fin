@@ -176,7 +176,7 @@ export function buildSummary(
   const compared = (config: ReportConfig): Report => {
     const now = build(config, range);
     return comparison.other
-      ? compareReports(now, build(config, comparison.other), comparison)
+      ? compareReports(now, build(config, comparison.other), comparison, records.defaultCurrency)
       : { ...now, comparison };
   };
   const net = compared(configs.net);

@@ -14,6 +14,7 @@ import type {
   TransactionLinks,
 } from '../../../shared/recurring.ts';
 import { monthsAhead, totalRanges } from '../../../shared/recurring.ts';
+import { changePreferences } from '../../lib/preferences.ts';
 import {
   addAccount,
   addCategory,
@@ -744,6 +745,8 @@ describe('totals', () => {
       ['Lantern', -53_000],
     ]);
     expect(pays.currency).toBe('CAD');
+    changePreferences(db, { currency: 'USD' });
+    expect((await overview()).totals.map(({ currency }) => currency)).toEqual(['USD', 'CAD']);
   });
 
   it.each(['2026-03-01', '2026-01-31', '2028-02-29', '2026-12-31'])(

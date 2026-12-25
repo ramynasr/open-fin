@@ -48,6 +48,7 @@ it('marks the reference lists after a change to anything they hold', async () =>
       categories: [],
       tags: [],
       payees: [],
+      defaultCurrency: 'CAD',
     });
     await invalidate(client, feature);
     expect(client.getQueryState(['reference'])?.isInvalidated, feature).toBe(true);

@@ -4,7 +4,6 @@ import { accounts, categories, payees, tags, trackers } from '../../../db/schema
 import { currentSpan } from '../../../shared/comparison.ts';
 import { periodOf, today } from '../../../shared/dates.ts';
 import type { LedgerLine } from '../../../shared/ledger.ts';
-import { defaultCurrency } from '../../../shared/money.ts';
 import { foldName } from '../../../shared/names.ts';
 import type { Reference } from '../../../shared/reference.ts';
 import {
@@ -207,9 +206,9 @@ function refuseUnknownAccounts(reference: Reference, accountIds: string[] | null
 }
 
 export function createTracker(db: Db, values: TrackerCreate): { id: string } {
-  const { currency = defaultCurrency, ...settings } = values;
-  refuseTakenName(db, settings.name);
+  refuseTakenName(db, values.name);
   const reference = readReference(db, true);
+  const { currency = reference.defaultCurrency, ...settings } = values;
   refuseUnknown(reference, settings.kind, settings.itemIds);
   refuseUnknownAccounts(reference, settings.accountIds);
   const last = db

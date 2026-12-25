@@ -164,7 +164,7 @@ export function buildSpending(
   const isShown = (currency: Currency) =>
     hasFigure(sectionOf(daysNow, currency)?.periods) ||
     hasFigure(sectionOf(current, currency)?.groups);
-  const present = leadingFirst(isShown).filter(isIn);
+  const present = leadingFirst(isShown, records.defaultCurrency).filter(isIn);
   const lead = present.find(isShown) ?? null;
 
   return {

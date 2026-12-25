@@ -123,7 +123,7 @@ describe('the daily timer', () => {
   });
 
   const start = () => {
-    const stop = startDailyTimer(db);
+    const stop = startDailyTimer((work) => work(db));
     cleanups.push(stop);
     return stop;
   };

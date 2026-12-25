@@ -1,6 +1,4 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { PlaceholderPage } from '@/web/components/placeholder-page';
+import { DataPage } from '@/web/features/data/data-page';
 
-export const Route = createFileRoute('/settings/data')({
-  component: () => <PlaceholderPage section="/settings/data" />,
-});
+export const Route = createFileRoute('/settings/data')({ component: DataPage });

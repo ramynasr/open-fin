@@ -136,4 +136,7 @@ it('puts first the currencies with something to show, then the default one', () 
   expect(leadingFirst(() => false)).toEqual(['CAD', 'USD']);
   expect(leadingFirst(() => true)).toEqual(['CAD', 'USD']);
   expect(leadingFirst((currency) => currency === 'USD')).toEqual(['USD', 'CAD']);
+  // The default of the owner leads among equals, but never without a figure while another has one.
+  expect(leadingFirst(() => true, 'USD')).toEqual(['USD', 'CAD']);
+  expect(leadingFirst((currency) => currency === 'CAD', 'USD')).toEqual(['CAD', 'USD']);
 });
