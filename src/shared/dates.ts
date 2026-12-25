@@ -148,6 +148,21 @@ export function resolveRange(spec: DateRangeSpec, on: string): { from: string | 
 }
 
 /**
+ * The days of the period `key` to compare with another period, of the same unit, up to its day
+ * `lastDay`. That is all of them when the other one is finished. When it is in progress on the day
+ * `on`, or `lastDay` is before its end, it is as many days as it has had, and no more than there are.
+ */
+export function sameDays(key: string, lastDay: string, on: string): DateRange {
+  const { unit, from } = parsePeriod(key);
+  const { to } = periodRange(key);
+  const other = periodRange(periodOf(lastDay, unit));
+  const isWhole = lastDay === other.to && lastDay !== on;
+  const sameDay = addDays(from, daysInRange({ from: other.from, to: lastDay }) - 1);
+  if (isWhole || sameDay > to) return { from, to };
+  return { from, to: sameDay };
+}
+
+/**
  * The range that "prior period" means for `range`, as many `unit`s earlier as it covers.
  *
  * - Finished periods, and ranges that have not begun, are compared whole.
@@ -165,13 +180,9 @@ export function priorRange(range: DateRange, unit: PeriodUnit | null, on: string
   const covered = countPeriods(range, unit);
   const hasBegun = on >= range.from;
   const lastDay = hasBegun && on < range.to ? on : range.to;
-  const last = periodOf(lastDay, unit);
-  const counterpart = periodRange(addPeriods(last, -covered));
-
-  const from = addMonths(range.from, -covered * monthsIn[unit]);
-  const isWhole = lastDay === periodRange(last).to && lastDay !== on;
-  const days = daysInRange({ from: periodRange(last).from, to: lastDay });
-  const sameDay = addDays(counterpart.from, days - 1);
-  if (isWhole || sameDay > counterpart.to) return { from, to: counterpart.to };
-  return { from, to: sameDay };
+  const counterpart = addPeriods(periodOf(lastDay, unit), -covered);
+  return {
+    from: addMonths(range.from, -covered * monthsIn[unit]),
+    to: sameDays(counterpart, lastDay, on).to,
+  };
 }
