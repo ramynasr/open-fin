@@ -1,0 +1,276 @@
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { seriesColors } from '@/web/lib/chart-colors';
+import { type ChartGroup, OTHER_KEY } from '@/web/lib/chart-groups';
+import { BarSeries, Donut, LineSeries, StackedBars } from './charts';
+import { Heatgrid, heatLevel } from './heatgrid';
+import { Sparkline, sparklinePath } from './sparkline';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+/** Nothing has a size in the test DOM, and a chart without one draws nothing. */
+function giveSize() {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
+}
+
+const formatValue = (value: number) => `$${value}`;
+const periods = [
+  { key: '2025-01', label: 'Jan' },
+  { key: '2025-02', label: 'Feb' },
+];
+const groups: ChartGroup[] = [
+  { key: 'food', label: 'Food', color: 'green', values: [30, 40] },
+  { key: 'home', label: 'Home', color: 'blue', values: [900, 900] },
+  { key: 'fun', label: 'Fun', values: [5, null] },
+];
+
+const rowTexts = () =>
+  screen
+    .getAllByRole('row')
+    .map((row) => [...row.querySelectorAll('th, td')].map((cell) => cell.textContent).join('|'));
+
+describe('every chart', () => {
+  it('has its figures in a table, for anyone who cannot use the drawing', () => {
+    render(
+      <BarSeries
+        label="Spending by month"
+        formatValue={formatValue}
+        data={[
+          { ...periods[0], key: '2025-01', label: 'Jan', value: 120 },
+          { key: '2025-02', label: 'Feb', value: 80 },
+        ]}
+      />,
+    );
+    expect(screen.getByRole('figure', { name: 'Spending by month' })).toBeTruthy();
+    expect(rowTexts()).toEqual(['Period|Value', 'Jan|$120', 'Feb|$80']);
+  });
+
+  it('says so when there is nothing to draw, is loading, or failed', () => {
+    const props = { label: 'Spending', formatValue, periods, groups: [] };
+    const view = render(<StackedBars {...props} />);
+    expect(screen.getByText('Nothing to chart for this period.')).toBeTruthy();
+    view.rerender(<StackedBars {...props} status="loading" />);
+    expect(screen.getByRole('status').textContent).toBe('Loading Spending');
+    const onRetry = vi.fn();
+    view.rerender(<StackedBars {...props} status="error" onRetry={onRetry} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
+});
+
+it('gives a bar its own colour, and lists the target line', () => {
+  giveSize();
+  const { container } = render(
+    <BarSeries
+      label="Spending by category"
+      heading="Category"
+      formatValue={formatValue}
+      data={[
+        { key: 'food', label: 'Food', value: 120, color: 'teal' },
+        { key: 'home', label: 'Home', value: 80, color: 'blue' },
+      ]}
+      target={{ label: 'Target', value: 150 }}
+    />,
+  );
+  expect(rowTexts()).toEqual(['Category|Value', 'Food|$120', 'Home|$80', 'Target|$150']);
+  const fills = [...container.querySelectorAll('.recharts-bar-rectangle path')];
+  expect(fills.map((bar) => bar.getAttribute('fill'))).toEqual([
+    'var(--chart-7)',
+    'var(--chart-1)',
+  ]);
+  // The axis drops names that do not fit, so the colours are explained as well.
+  expect(screen.getAllByRole('listitem', { hidden: true }).map((item) => item.textContent)).toEqual(
+    ['Food', 'Home'],
+  );
+  expect(container.querySelector('.recharts-reference-line line')).toBeTruthy();
+  expect(container.querySelector('svg')?.textContent).toContain('Target $150');
+});
+
+it.each([400, 430])('leaves room for the label of a target of %i, above every bar', (value) => {
+  giveSize();
+  const { container } = render(
+    <BarSeries
+      label="Saved by month"
+      formatValue={formatValue}
+      data={periods.map((period, index) => ({ ...period, value: [150, 270][index] ?? 0 }))}
+      target={{ label: 'Target', value }}
+    />,
+  );
+  const label = [...container.querySelectorAll('svg text')].find((text) =>
+    text.textContent?.startsWith('Target'),
+  );
+  // The text stands on this line and is 12 px high.
+  expect(Number(label?.getAttribute('y'))).toBeGreaterThanOrEqual(12);
+});
+
+it('gives a bar without a stored colour one that no other bar has', () => {
+  giveSize();
+  const { container } = render(
+    <BarSeries
+      label="Spending by category"
+      formatValue={formatValue}
+      data={[
+        { key: 'home', label: 'Home', value: 80, color: 'blue' },
+        { key: 'gifts', label: 'Gifts', value: 20 },
+      ]}
+    />,
+  );
+  const [home, gifts] = [...container.querySelectorAll('.recharts-bar-rectangle path')].map((bar) =>
+    bar.getAttribute('fill'),
+  );
+  expect(home).toBe('var(--chart-1)');
+  expect(gifts).toBe(seriesColors([{ key: 'home', color: 'blue' }, { key: 'gifts' }]).get('gifts'));
+  expect(gifts).not.toBe(home);
+});
+
+it('neither folds nor reorders groups that stand side by side', () => {
+  render(
+    <StackedBars
+      label="Comparison"
+      layout="grouped"
+      topN={1}
+      {...{ formatValue, periods, groups }}
+    />,
+  );
+  expect(rowTexts()[0]).toBe('Period|Food|Home|Fun');
+});
+
+it('marks a point that has no neighbours, which a line alone would not show', () => {
+  giveSize();
+  const lines = [{ key: 'a', label: 'A', values: [1, null, 5, null, 2, 3] }];
+  const six = Array.from({ length: 6 }, (_, index) => ({ key: `${index}`, label: `P${index}` }));
+  const { container } = render(
+    <LineSeries label="Balance" periods={six} {...{ formatValue, lines }} />,
+  );
+  expect(container.querySelectorAll('circle')).toHaveLength(2);
+});
+
+it('stacks the largest groups and opens the members behind "Everything else"', () => {
+  const onSelect = vi.fn();
+  render(
+    <StackedBars
+      label="Spending"
+      formatValue={formatValue}
+      periods={periods}
+      groups={groups}
+      topN={1}
+      onSelect={onSelect}
+    />,
+  );
+  expect(rowTexts()).toEqual(['Period|Home|Everything else', 'Jan|$900|$35', 'Feb|$900|$40']);
+  fireEvent.click(screen.getByRole('button', { name: '$35' }));
+  expect(onSelect).toHaveBeenCalledWith({
+    period: periods[0],
+    group: expect.objectContaining({ key: OTHER_KEY, members: ['food', 'fun'] }),
+  });
+});
+
+it('lists the comparison beside the lines, with gaps for missing data', () => {
+  render(
+    <LineSeries
+      label="Spending so far"
+      formatValue={formatValue}
+      periods={periods}
+      lines={groups.slice(2)}
+      comparison={{ key: 'before', label: 'Last year', values: [7, 9] }}
+    />,
+  );
+  expect(rowTexts()).toEqual(['Period|Fun|Last year', 'Jan|$5|$7', 'Feb|No data|$9']);
+});
+
+it('gives shares of the positive slices only, and still lists a net refund', () => {
+  render(
+    <Donut
+      label="Share of spending"
+      formatValue={formatValue}
+      slices={[
+        { key: 'a', label: 'Food', value: 25 },
+        { key: 'b', label: 'Home', value: 75 },
+        { key: 'c', label: 'Travel', value: -40 },
+      ]}
+      centerLabel="Total"
+      centerValue="$60"
+    />,
+  );
+  expect(rowTexts()).toEqual(['Name|Value|Share', 'Home|$75|75%', 'Food|$25|25%', 'Travel|$-40|–']);
+});
+
+describe('Heatgrid', () => {
+  it('shades by size against the largest cell, whatever its sign', () => {
+    expect(heatLevel(null, 100)).toBe(0);
+    expect(heatLevel(-100, 100)).toBe(1);
+    expect(heatLevel(25, 100)).toBe(0.25);
+    expect(heatLevel(0, 0)).toBe(0);
+  });
+
+  it('opens the lines behind a cell', () => {
+    const onSelect = vi.fn();
+    render(<Heatgrid label="Grid" {...{ formatValue, periods, groups, onSelect }} />);
+    const food = screen.getByRole('row', { name: /Food/ });
+    fireEvent.click(within(food).getByRole('button', { name: 'Food, Feb: $40' }));
+    expect(onSelect).toHaveBeenCalledWith({ period: periods[1], group: groups[0] });
+  });
+});
+
+describe('Heatgrid extras', () => {
+  const totals = { key: 'total', label: 'All', values: [935, 940] };
+
+  it('adds columns for each group and for the totals row', () => {
+    render(
+      <Heatgrid
+        label="Grid"
+        {...{ formatValue, periods, groups, totals }}
+        extraColumns={[
+          { key: 'count', heading: 'Months', cell: ({ values }) => values.filter(Boolean).length },
+        ]}
+      />,
+    );
+    expect(rowTexts()).toEqual([
+      'Group|Jan|Feb|Months',
+      'Food|$30|$40|2',
+      'Home|$900|$900|2',
+      'Fun|$5|–|1',
+      'All|$935|$940|2',
+    ]);
+  });
+
+  it('marks a cell of the totals row, which belongs to no single group', () => {
+    const onSelect = vi.fn();
+    render(<Heatgrid label="Grid" {...{ formatValue, periods, groups, totals, onSelect }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'All, Jan: $935' }));
+    expect(onSelect).toHaveBeenCalledWith({ period: periods[0], group: totals, isTotal: true });
+  });
+
+  it('opens a whole group from its name', () => {
+    const onSelectGroup = vi.fn();
+    render(<Heatgrid label="Grid" {...{ formatValue, periods, groups, onSelectGroup }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Home' }));
+    expect(onSelectGroup).toHaveBeenCalledWith(groups[1]);
+  });
+
+  it('has the same states as the other charts', () => {
+    const props = { label: 'Grid', formatValue, periods, groups: [] };
+    const view = render(<Heatgrid {...props} emptyText="No spending yet." />);
+    expect(screen.getByText('No spending yet.')).toBeTruthy();
+    view.rerender(<Heatgrid {...props} status="loading" />);
+    expect(screen.getByRole('status').textContent).toBe('Loading Grid');
+    view.rerender(<Heatgrid {...props} status="error" />);
+    expect(screen.getByRole('alert').textContent).toContain('Grid could not load');
+  });
+});
+
+describe('Sparkline', () => {
+  it('lifts the pen over missing values and centres a flat line', () => {
+    expect(sparklinePath([0, null, 10])).toBe('M0,30M100,2');
+    expect(sparklinePath([4, 4])).toBe('M0,16L100,16');
+  });
+
+  it('is an image with a name', () => {
+    render(<Sparkline label="Rising since January" values={[1, 2]} />);
+    expect(screen.getByRole('img', { name: 'Rising since January' })).toBeTruthy();
+  });
+});

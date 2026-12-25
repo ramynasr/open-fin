@@ -1,0 +1,839 @@
+import {
+  createExpandedRowModel,
+  createSortedRowModel,
+  type ExpandedState,
+  type Row,
+  rowExpandingFeature,
+  rowSortingFeature,
+  type SortFn,
+  tableFeatures,
+  useTable,
+} from '@tanstack/react-table';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import { cn } from 'cn';
+import { ArrowDown, ArrowUp, ChevronRight, Inbox } from 'lucide-react';
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { Button } from '@/web/components/ui/button';
+import { Checkbox } from '@/web/components/ui/checkbox';
+import {
+  idRange,
+  isSelected,
+  loadedState,
+  noRows,
+  type RowSelection,
+  setSelected,
+} from '@/web/lib/row-selection';
+import { useMediaQuery } from '@/web/lib/use-media-query';
+import { useColumnChooser } from './column-chooser';
+import { EmptyState, LoadingState } from './states';
+
+export interface DataColumn<T> {
+  id: string;
+  /** Plain text: the column heading and its name in the column chooser. */
+  header: string;
+  /** What the column sorts by, and what it shows when there is no `cell`. Blanks sort last. */
+  value?: (row: T) => string | number | null | undefined;
+  cell?: (row: T) => ReactNode;
+  align?: 'start' | 'center' | 'end';
+  /** Aligns figures at the end and sorts the largest first. */
+  numeric?: boolean;
+  /** Sorts downwards on the first click, for example for dates. */
+  sortDescFirst?: boolean;
+  sortable?: boolean;
+  /** Width in pixels. Columns without one share the space that is left. */
+  width?: number;
+  /** `false` keeps the column out of the column chooser and always visible. */
+  hideable?: boolean;
+  defaultHidden?: boolean;
+  /** A total at the foot of the column. */
+  footer?: ReactNode;
+}
+
+export interface SortState {
+  id: string;
+  desc: boolean;
+}
+
+export interface TableSection {
+  key: string;
+  label: ReactNode;
+  /** Keeps the section above the others whatever the sort, for example "Pending". */
+  pinned?: boolean;
+}
+
+export interface DataTableProps<T extends object> {
+  /** Accessible name of the table. */
+  label: string;
+  rows: readonly T[];
+  /** Keep this array and `rows` stable between renders, or every render sorts again. */
+  columns: readonly DataColumn<T>[];
+  getRowId: (row: T) => string;
+  /** Names a row for its checkbox and its expand button. */
+  getRowLabel: (row: T) => string;
+
+  /** Controlled sort. Leave out and use `defaultSort` to let the table hold it. */
+  sort?: SortState | null;
+  defaultSort?: SortState;
+  onSortChange?: (sort: SortState) => void;
+  /** The rows already arrive sorted, for example by the server. */
+  manualSort?: boolean;
+
+  selection?: {
+    value: RowSelection;
+    onChange: (selection: RowSelection) => void;
+    /** Rows the query finds in all. When more than are loaded, the table offers to select them. */
+    matchingCount?: number;
+    /** Buttons that act on the selection, shown beside its count. */
+    actions?: ReactNode;
+  };
+
+  /** Return null when headings make no sense, for example month headings when sorted by amount. */
+  getSection?: (row: T, sort: SortState | null) => TableSection | null;
+  getSubRows?: (row: T) => readonly T[] | undefined;
+  /** Runs on a click on the row, or Enter. */
+  onRowActivate?: (row: T) => void;
+
+  /** Whether more rows can be loaded. Leave out when all of them are here. */
+  more?: 'idle' | 'loading' | 'error';
+  onEndReached?: () => void;
+
+  /** The first load. Keep showing the old rows while they are only being refreshed. */
+  loading?: boolean;
+  /** Replaces the table, for example with an `ErrorState`. */
+  error?: ReactNode;
+  empty?: ReactNode;
+  toolbar?: ReactNode;
+  footer?: ReactNode;
+
+  /** Shows the column chooser and stores the choice under this key. */
+  columnsKey?: string;
+  density?: 'compact' | 'normal' | 'comfortable';
+  /** Draws each row as a card below 640 px. */
+  renderCard?: (row: T) => ReactNode;
+  /** Sets the height of the scrolling area. */
+  className?: string;
+}
+
+const features = tableFeatures({
+  rowSortingFeature,
+  rowExpandingFeature,
+  sortedRowModel: createSortedRowModel(),
+  expandedRowModel: createExpandedRowModel(),
+});
+
+type TableRow<T extends object> = Row<typeof features, T>;
+type Item<T extends object> =
+  | { kind: 'section'; key: string; section: TableSection }
+  | { kind: 'row'; key: string; row: TableRow<T> };
+
+const rowHeights = { compact: 32, normal: 40, comfortable: 52 };
+const HEADER_HEIGHT = 36;
+/** Two lines of text. Cards of another height are measured once drawn. */
+const CARD_HEIGHT = 57;
+const PAGE_STEP = 10;
+const FOOTER_HEIGHT = 36;
+const INDENT = 16;
+
+const collator = new Intl.Collator(undefined, { numeric: true });
+
+function compareValues<T extends object>(a: TableRow<T>, b: TableRow<T>, id: string): number {
+  const [x, y] = [a.getValue(id), b.getValue(id)];
+  return typeof x === 'number' && typeof y === 'number'
+    ? x - y
+    : collator.compare(String(x), String(y));
+}
+
+const everyMatch: RowSelection = { kind: 'matching', except: new Set() };
+
+/** Puts rows under their section's heading, in the order the sections first appear. */
+function toItems<T extends object>(
+  rows: readonly TableRow<T>[],
+  sectionOf: (row: T) => TableSection | null | undefined,
+): Item<T>[] {
+  const groups = new Map<string | null, { section?: TableSection; items: Item<T>[] }>();
+  let current: Item<T>[] = [];
+  for (const row of rows) {
+    if (row.depth === 0) {
+      const section = sectionOf(row.original) ?? undefined;
+      const key = section?.key ?? null;
+      const group = groups.get(key) ?? { section, items: [] };
+      groups.set(key, group);
+      current = group.items;
+    }
+    current.push({ kind: 'row', key: row.id, row });
+  }
+  return [...groups.values()]
+    .sort((a, b) => Number(b.section?.pinned ?? false) - Number(a.section?.pinned ?? false))
+    .flatMap(({ section, items }) =>
+      section ? [{ kind: 'section', key: `section:${section.key}`, section }, ...items] : items,
+    );
+}
+
+const controls = [
+  'a, button, input, label, select, textarea',
+  ...['button', 'checkbox', 'combobox', 'radio', 'switch'].map((role) => `[role="${role}"]`),
+].join();
+
+/** Clicks on a control in a row, or in a popup opened from it, are not clicks on the row. */
+function isRowClick(event: MouseEvent<HTMLElement>): boolean {
+  const target = event.target as Element;
+  return event.currentTarget.contains(target) && !target.closest(controls);
+}
+
+/**
+ * The table for every list of records. It draws only the rows in view and scrolls inside its own
+ * frame. The table is one Tab stop: arrow keys move the active row, Space selects, Enter opens.
+ */
+export function DataTable<T extends object>({
+  label,
+  rows,
+  columns,
+  getRowId,
+  getRowLabel,
+  sort: controlledSort,
+  defaultSort,
+  onSortChange,
+  manualSort = false,
+  selection,
+  getSection,
+  getSubRows,
+  onRowActivate,
+  more,
+  onEndReached,
+  loading = false,
+  error,
+  empty,
+  toolbar,
+  footer,
+  columnsKey,
+  density = 'normal',
+  renderCard,
+  className = 'max-h-[70dvh]',
+}: DataTableProps<T>) {
+  const gridId = useId();
+  const gridRef = useRef<HTMLTableElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const rangeStart = useRef<string | null>(null);
+  const [ownSort, setOwnSort] = useState<SortState | null>(defaultSort ?? null);
+  const [expanded, setExpanded] = useState<ExpandedState>({});
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const isNarrow = useMediaQuery('(width < 40rem)');
+  const { visible, chooser } = useColumnChooser(columns, columnsKey);
+
+  const sort = controlledSort === undefined ? ownSort : controlledSort;
+  const asCards = isNarrow && renderCard !== undefined;
+  const hasTotals = !asCards && visible.some((column) => column.footer !== undefined);
+
+  const columnDefs = useMemo(
+    () =>
+      columns.map(({ id, value }) => ({
+        id,
+        accessorFn: (row: T) => value?.(row) ?? undefined,
+        sortUndefined: 'last' as const,
+        sortFn: compareValues as SortFn<typeof features, T>,
+      })),
+    [columns],
+  );
+  // Rows remember what they were sorted by, so new columns need rows without that memory.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  const data = useMemo(() => [...rows], [rows, columns]);
+  const sorting = useMemo(() => (sort ? [sort] : []), [sort]);
+  const table = useTable({
+    features,
+    data,
+    columns: columnDefs,
+    getRowId,
+    getSubRows,
+    state: { sorting, expanded },
+    onExpandedChange: setExpanded,
+    // Rows stay open when another batch arrives or the list refreshes.
+    autoResetExpanded: false,
+    manualSorting: manualSort,
+  });
+
+  const tableRows = table.getRowModel().rows;
+  const items = useMemo(
+    () => toItems(tableRows, (row) => getSection?.(row, sort)),
+    [tableRows, getSection, sort],
+  );
+  const rowItems = items.filter((item) => item.kind === 'row');
+  // Parts of a row belong to it and are never selected on their own.
+  const selectableIds = rowItems.filter(({ row }) => row.depth === 0).map(({ key }) => key);
+
+  const virtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (index) => {
+      if (items[index]?.kind === 'section') return rowHeights.compact;
+      return asCards ? CARD_HEIGHT : rowHeights[density];
+    },
+    getItemKey: useCallback((index: number) => items[index]?.key ?? index, [items]),
+    overscan: 8,
+    // The sticky header covers this much of the frame.
+    scrollPaddingEnd: HEADER_HEIGHT * 2,
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: rows must be measured again when their height changes
+  useEffect(() => virtualizer.measure(), [virtualizer, density, asCards]);
+  const virtualItems = virtualizer.getVirtualItems();
+
+  const lastDrawn = virtualItems.at(-1);
+  const nearEnd = lastDrawn !== undefined && lastDrawn.index >= items.length - PAGE_STEP;
+  const loadMore = useEffectEvent(() => onEndReached?.());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new batch may still end in view
+  useEffect(() => {
+    if (nearEnd && more === 'idle') loadMore();
+  }, [nearEnd, more, rows.length]);
+
+  function toggleSort({ id, numeric = false, sortDescFirst = numeric }: DataColumn<T>) {
+    const next = { id, desc: sort?.id === id ? !sort.desc : sortDescFirst };
+    setOwnSort(next);
+    onSortChange?.(next);
+  }
+
+  // The caller can clear the selection too, for example after an action on it.
+  const nothingSelected = selection?.value.kind === 'rows' && selection.value.ids.size === 0;
+  useEffect(() => {
+    if (nothingSelected) rangeStart.current = null;
+  }, [nothingSelected]);
+
+  /** For the header box and the bar, which leave no single row to start a range from. */
+  function replaceSelection(value: RowSelection) {
+    rangeStart.current = null;
+    selection?.onChange(value);
+  }
+
+  function toggleSelected(id: string, extend: boolean) {
+    if (!selection) return;
+    const { value } = selection;
+    const ids = extend ? idRange(selectableIds, rangeStart.current, id) : [id];
+    selection.onChange(setSelected(value, ids, !isSelected(value, id)));
+    rangeStart.current = id;
+  }
+
+  /** Marks a row that was clicked, and puts the keyboard where the pointer is. */
+  function activate(id: string) {
+    setActiveId(id);
+    gridRef.current?.focus({ preventScroll: true });
+  }
+
+  /** From the element itself, because the virtualizer hears of a scroll a moment later. */
+  const scrollTop = () => scrollRef.current?.scrollTop ?? 0;
+
+  /** Rows drawn beyond the edge of the frame do not count: nobody can see them. */
+  function inView(id: string) {
+    const top = scrollTop();
+    const covered = HEADER_HEIGHT + (hasTotals ? FOOTER_HEIGHT : 0);
+    const bottom = top + (scrollRef.current?.clientHeight ?? 0) - covered;
+    return virtualItems.some(({ key, start, end }) => key === id && end > top && start < bottom);
+  }
+
+  /** Makes sure that the table has an active row, without moving what is on screen. */
+  function ensureActive() {
+    const top = scrollTop();
+    const atTop = virtualizer.getVirtualItemForOffset(top);
+    const from = atTop ? atTop.index + Number(atTop.start < top) : 0;
+    const first = items.slice(from).find((item) => item.kind === 'row') ?? rowItems.at(-1);
+    // A click sets the active row just before it moves the focus here.
+    setActiveId((current) =>
+      rowItems.some(({ key }) => key === current) ? current : (first?.key ?? null),
+    );
+  }
+
+  function moveTo(position: number) {
+    const target = rowItems[Math.min(Math.max(position, 0), rowItems.length - 1)];
+    if (!target) return;
+    setActiveId(target.key);
+    virtualizer.scrollToIndex(items.indexOf(target));
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTableElement>) {
+    // Keys pressed in a control inside a cell belong to that control.
+    if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
+    const position = rowItems.findIndex(({ key }) => key === activeId);
+    const row = rowItems[position]?.row;
+    const moves: Record<string, number> = {
+      ArrowDown: position + 1,
+      ArrowUp: position - 1,
+      PageDown: position + PAGE_STEP,
+      PageUp: position - PAGE_STEP,
+      Home: 0,
+      End: rowItems.length - 1,
+    };
+    const destination = moves[event.key];
+    const acts = [' ', 'Enter', 'ArrowLeft', 'ArrowRight'].includes(event.key);
+    if (destination === undefined && !acts) return;
+    // The active row has left the list, so start again from the rows in view.
+    if (!row && event.key !== 'Home' && event.key !== 'End') ensureActive();
+    else if (destination !== undefined) moveTo(destination);
+    else if (!row) return;
+    // Show the row first, so that nobody changes one they cannot see.
+    else if (!inView(row.id)) moveTo(position);
+    else if (event.key === ' ') {
+      if (row.depth === 0) toggleSelected(row.id, event.shiftKey);
+    } else if (event.key === 'Enter') onRowActivate?.(row.original);
+    else if (event.key === 'ArrowRight' && row.getCanExpand()) row.toggleExpanded(true);
+    else if (event.key === 'ArrowLeft' && row.getIsExpanded()) row.toggleExpanded(false);
+    else if (event.key === 'ArrowLeft' && row.parentId) {
+      moveTo(rowItems.findIndex(({ key }) => key === row.parentId));
+    } else return;
+    event.preventDefault();
+  }
+
+  const toolbarRow = (toolbar || (chooser && !asCards)) && (
+    <div className="flex flex-wrap items-center gap-2">
+      {toolbar}
+      {!asCards && <div className="ml-auto">{chooser}</div>}
+    </div>
+  );
+  const replacement =
+    error ||
+    (loading && <LoadingState label={`Loading ${label.toLowerCase()}`} />) ||
+    (rows.length === 0 &&
+      (empty ?? (
+        <EmptyState
+          icon={Inbox}
+          title="Nothing to show"
+          description="No records match this view."
+        />
+      )));
+  if (replacement) {
+    return (
+      <div className="space-y-3">
+        {toolbarRow}
+        {replacement}
+      </div>
+    );
+  }
+
+  const columnCount =
+    (asCards ? 1 : visible.length) + Number(Boolean(selection)) + Number(Boolean(getSubRows));
+  const minWidth = visible.reduce((sum, { width = 140 }) => sum + width, 0);
+
+  return (
+    <div className="space-y-3">
+      {toolbarRow}
+      <div className="overflow-hidden rounded-xl border bg-card">
+        <div ref={scrollRef} className={cn('relative overflow-auto overscroll-contain', className)}>
+          {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: both of its roles support these */}
+          <table
+            ref={gridRef}
+            tabIndex={0}
+            role={getSubRows ? 'treegrid' : 'grid'}
+            aria-label={label}
+            // -1 stands for a number that is not known yet.
+            aria-rowcount={more ? -1 : items.length + 1}
+            aria-multiselectable={selection ? true : undefined}
+            aria-activedescendant={
+              virtualItems.some(({ key }) => key === activeId) ? `${gridId}${activeId}` : undefined
+            }
+            className="group/grid w-full table-fixed border-separate border-spacing-0 outline-none"
+            style={{ minWidth: asCards ? undefined : minWidth }}
+            onKeyDown={handleKeyDown}
+            onFocus={(event) => {
+              if (event.target === event.currentTarget) ensureActive();
+            }}
+          >
+            <colgroup>
+              {selection && <col style={{ width: 40 }} />}
+              {getSubRows && <col style={{ width: 32 }} />}
+              {asCards ? (
+                <col />
+              ) : (
+                visible.map(({ id, width }) => <col key={id} style={{ width }} />)
+              )}
+            </colgroup>
+            <thead className={cn(asCards && !selection && 'sr-only')}>
+              <tr aria-rowindex={1}>
+                {selection && (
+                  <HeaderCell className="pl-3">
+                    <SelectAll
+                      selection={selection.value}
+                      loadedIds={selectableIds}
+                      onChange={replaceSelection}
+                    />
+                  </HeaderCell>
+                )}
+                {getSubRows && <HeaderCell label="Parts" />}
+                {asCards ? (
+                  <HeaderCell className="px-2 text-left font-medium">{label}</HeaderCell>
+                ) : (
+                  visible.map((column) => (
+                    <HeaderCell
+                      key={column.id}
+                      className={cn('px-2.5 font-medium', alignment(column))}
+                      sorted={sort?.id === column.id ? sort : undefined}
+                    >
+                      {column.value && column.sortable !== false ? (
+                        <SortButton
+                          column={column}
+                          sorted={sort?.id === column.id ? sort : undefined}
+                          onClick={() => toggleSort(column)}
+                        />
+                      ) : (
+                        column.header
+                      )}
+                    </HeaderCell>
+                  ))
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              <Spacer height={virtualItems[0]?.start ?? 0} />
+              {virtualItems.map(({ index }) => {
+                const item = items[index];
+                if (!item) return null;
+                const measure = { 'data-index': index, ref: virtualizer.measureElement };
+                if (item.kind === 'section') {
+                  return (
+                    <tr key={item.key} {...(asCards && measure)} aria-rowindex={index + 2}>
+                      <td
+                        colSpan={columnCount}
+                        className="border-b bg-muted/60 px-3 text-xs font-semibold text-muted-foreground"
+                        style={{ height: rowHeights.compact }}
+                      >
+                        {item.section.label}
+                      </td>
+                    </tr>
+                  );
+                }
+                const { row } = item;
+                const selected = selection !== undefined && isSelected(selection.value, row.id);
+                const name = getRowLabel(row.original);
+                return (
+                  <tr
+                    key={row.id}
+                    {...(asCards && measure)}
+                    id={`${gridId}${row.id}`}
+                    data-row={row.id}
+                    data-active={row.id === activeId || undefined}
+                    aria-rowindex={index + 2}
+                    aria-level={getSubRows ? row.depth + 1 : undefined}
+                    aria-expanded={row.getCanExpand() ? row.getIsExpanded() : undefined}
+                    aria-selected={selection && row.depth === 0 ? selected : undefined}
+                    className={cn(
+                      'group/row hover:bg-muted/50 aria-selected:bg-accent/60',
+                      row.depth > 0 && 'bg-muted/30 text-muted-foreground',
+                      onRowActivate && 'cursor-pointer',
+                    )}
+                    onMouseDown={(event) => {
+                      // Shift extends the selection of rows here, not of text.
+                      const inField = (event.target as Element).closest('input, textarea');
+                      if (selection && event.shiftKey && !inField) event.preventDefault();
+                    }}
+                    onClick={(event) => {
+                      if (!isRowClick(event)) return;
+                      activate(row.id);
+                      onRowActivate?.(row.original);
+                    }}
+                  >
+                    {selection && (
+                      <BodyCell className="pl-3">
+                        {row.depth === 0 && (
+                          <Checkbox
+                            tabIndex={-1}
+                            aria-label={`Select ${name}`}
+                            checked={selected}
+                            onClick={(event) => {
+                              toggleSelected(row.id, event.shiftKey);
+                              activate(row.id);
+                            }}
+                          />
+                        )}
+                      </BodyCell>
+                    )}
+                    {getSubRows && (
+                      <BodyCell>
+                        {row.getCanExpand() && (
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            tabIndex={-1}
+                            aria-label={`${row.getIsExpanded() ? 'Hide' : 'Show'} parts of ${name}`}
+                            onClick={() => {
+                              row.toggleExpanded();
+                              activate(row.id);
+                            }}
+                          >
+                            <ChevronRight
+                              className={cn(
+                                'transition-transform',
+                                row.getIsExpanded() && 'rotate-90',
+                              )}
+                            />
+                          </Button>
+                        )}
+                      </BodyCell>
+                    )}
+                    {asCards ? (
+                      <BodyCell className="py-2.5 pr-2" indent={8 + row.depth * INDENT}>
+                        {renderCard(row.original)}
+                      </BodyCell>
+                    ) : (
+                      visible.map((column, position) => (
+                        <BodyCell
+                          key={column.id}
+                          height={rowHeights[density]}
+                          indent={position === 0 ? 10 + row.depth * INDENT : undefined}
+                          className={cn('truncate px-2.5', alignment(column))}
+                        >
+                          {column.cell ? column.cell(row.original) : column.value?.(row.original)}
+                        </BodyCell>
+                      ))
+                    )}
+                  </tr>
+                );
+              })}
+              <Spacer height={virtualizer.getTotalSize() - (lastDrawn?.end ?? 0)} />
+              {(more === 'loading' || more === 'error') && (
+                <tr>
+                  <td colSpan={columnCount} className="h-12 px-3 text-muted-foreground">
+                    {more === 'loading' ? (
+                      <span role="status">Loading more rows…</span>
+                    ) : (
+                      <span role="alert" className="flex items-center gap-3">
+                        More rows could not load.
+                        <Button variant="outline" size="sm" onClick={onEndReached}>
+                          Try again
+                        </Button>
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+            {hasTotals && (
+              <tfoot>
+                <tr>
+                  {selection && <FooterCell />}
+                  {getSubRows && <FooterCell />}
+                  {visible.map((column) => (
+                    <FooterCell key={column.id} className={alignment(column)}>
+                      {column.footer}
+                    </FooterCell>
+                  ))}
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+        {selection && (
+          <SelectionBar
+            {...selection}
+            onChange={replaceSelection}
+            loadedIds={selectableIds}
+            total={selection.matchingCount}
+            hasMore={more !== undefined}
+          />
+        )}
+        {footer && <div className="border-t px-3 py-2.5">{footer}</div>}
+      </div>
+    </div>
+  );
+}
+
+function alignment({ align, numeric }: Pick<DataColumn<never>, 'align' | 'numeric'>) {
+  const side = align ?? (numeric ? 'end' : 'start');
+  return cn(
+    { start: 'text-left', center: 'text-center', end: 'text-right' }[side],
+    numeric && 'tabular-nums',
+  );
+}
+
+function HeaderCell({
+  label,
+  sorted,
+  className,
+  children,
+}: {
+  label?: string;
+  sorted?: SortState;
+  className?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <th
+      scope="col"
+      aria-label={label}
+      aria-sort={sorted && (sorted.desc ? 'descending' : 'ascending')}
+      className={cn(
+        'sticky top-0 z-10 truncate border-b bg-card text-xs text-muted-foreground',
+        className,
+      )}
+      style={{ height: HEADER_HEIGHT }}
+    >
+      {children}
+    </th>
+  );
+}
+
+function SortButton<T>({
+  column,
+  sorted,
+  onClick,
+}: {
+  column: DataColumn<T>;
+  sorted?: SortState;
+  onClick: () => void;
+}) {
+  const Arrow = sorted?.desc ? ArrowDown : ArrowUp;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        'group/sort inline-flex max-w-full items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+        // Keeps the heading flush with the figures below it.
+        column.numeric && 'flex-row-reverse',
+      )}
+    >
+      <span className="truncate">{column.header}</span>
+      <Arrow
+        aria-hidden
+        className={cn('size-3 shrink-0', !sorted && 'opacity-0 group-hover/sort:opacity-50')}
+      />
+    </button>
+  );
+}
+
+function BodyCell({
+  height,
+  indent,
+  className,
+  children,
+}: {
+  height?: number;
+  indent?: number;
+  className?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <td
+      style={{ height, paddingLeft: indent }}
+      className={cn(
+        'border-b border-border/60 group-focus-visible/grid:group-data-active/row:bg-ring/15 group-focus-visible/grid:group-data-active/row:first:shadow-[inset_3px_0_0_var(--ring)]',
+        className,
+      )}
+    >
+      {children}
+    </td>
+  );
+}
+
+function FooterCell({ className, children }: { className?: string; children?: ReactNode }) {
+  return (
+    <td
+      className={cn(
+        'sticky bottom-0 h-9 truncate border-t bg-card px-2.5 font-semibold',
+        className,
+      )}
+    >
+      {children}
+    </td>
+  );
+}
+
+/** Stands in for the rows above or below the ones drawn. */
+function Spacer({ height }: { height: number }) {
+  if (height <= 0) return null;
+  return (
+    <tr aria-hidden>
+      <td style={{ height, padding: 0 }} />
+    </tr>
+  );
+}
+
+function SelectAll({
+  selection,
+  loadedIds,
+  onChange,
+}: {
+  selection: RowSelection;
+  loadedIds: readonly string[];
+  onChange: (selection: RowSelection) => void;
+}) {
+  const state = loadedState(selection, loadedIds);
+  return (
+    <Checkbox
+      aria-label="Select all loaded rows"
+      checked={state === 'all'}
+      indeterminate={state === 'some'}
+      onCheckedChange={() => {
+        if (state === 'all') onChange(noRows);
+        else if (selection.kind === 'matching') onChange(everyMatch);
+        else onChange(setSelected(noRows, loadedIds, true));
+      }}
+    />
+  );
+}
+
+/**
+ * For a whole query it names the exceptions and does no sum, because an excepted row may have left
+ * the query since.
+ */
+function describeSelection(value: RowSelection, loadedIds: readonly string[], total?: number) {
+  if (value.kind === 'matching') {
+    const except = value.except.size;
+    if (except > 0) return `All matching rows selected, except ${except.toLocaleString()}`;
+    return `All ${total === undefined ? '' : `${total.toLocaleString()} `}matching rows selected`;
+  }
+  const shown = loadedIds.filter((id) => value.ids.has(id)).length;
+  const count = value.ids.size;
+  const missing = count - shown;
+  const rows = `${count.toLocaleString()} ${count === 1 ? 'row' : 'rows'} selected`;
+  return missing > 0 ? `${rows}, ${missing.toLocaleString()} not shown` : rows;
+}
+
+function SelectionBar({
+  value,
+  onChange,
+  loadedIds,
+  total,
+  hasMore,
+  actions,
+}: {
+  value: RowSelection;
+  onChange: (selection: RowSelection) => void;
+  loadedIds: readonly string[];
+  total?: number;
+  hasMore: boolean;
+  actions?: ReactNode;
+}) {
+  if (value.kind === 'rows' && value.ids.size === 0) return null;
+  const offered =
+    value.kind === 'rows' && loadedState(value, loadedIds) === 'all' && total !== undefined
+      ? total
+      : 0;
+  const allLoaded = total === undefined ? !hasMore : total <= loadedIds.length;
+  const noneLeft = allLoaded && !loadedIds.some((id) => isSelected(value, id));
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t bg-secondary px-3 py-2 text-secondary-foreground">
+      <span role="status" className="font-medium">
+        {describeSelection(value, loadedIds, total)}
+      </span>
+      {offered > loadedIds.length && (
+        <Button variant="outline" size="sm" onClick={() => onChange(everyMatch)}>
+          Select all {offered.toLocaleString()} matching rows
+        </Button>
+      )}
+      <Button variant="ghost" size="sm" onClick={() => onChange(noRows)}>
+        Clear selection
+      </Button>
+      {actions && !(value.kind === 'matching' && noneLeft) && (
+        <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>
+      )}
+    </div>
+  );
+}

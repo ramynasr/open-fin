@@ -1,0 +1,126 @@
+import { cn } from 'cn';
+import { type FormEvent, type ReactNode, useState } from 'react';
+import { Button } from '@/web/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/web/components/ui/dialog';
+import { SheetContent } from '@/web/components/ui/sheet';
+import { ConfirmDialog } from './confirm-dialog';
+
+export interface FormDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  description?: ReactNode;
+  /** Takes `form.handleSubmit(save)`. Close the dialog yourself once the record is saved. */
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  submitLabel?: string;
+  /** While saving, the dialog can be neither closed nor submitted. */
+  pending?: boolean;
+  /** Asks before closing would lose changes. Takes `form.formState.isDirty`. */
+  dirty?: boolean;
+  /** Problems that belong to no single field, for example what the server refused. */
+  errors?: readonly string[];
+  /** `sheet` opens a panel at the side, for long forms and for editing beside a list. */
+  variant?: 'dialog' | 'sheet';
+  /** How wide it gets on screens with room for it. */
+  size?: 'sm' | 'md' | 'lg';
+  /** Buttons at the start of the footer, for example "Delete". */
+  extraActions?: ReactNode;
+  children: ReactNode;
+}
+
+const widths = {
+  dialog: { sm: 'sm:max-w-sm', md: 'sm:max-w-md', lg: 'sm:max-w-2xl' },
+  sheet: {
+    sm: 'data-[side=right]:sm:max-w-md',
+    md: 'data-[side=right]:sm:max-w-lg',
+    lg: 'data-[side=right]:sm:max-w-3xl',
+  },
+};
+
+/** A form in a dialog or side panel. The body scrolls; the title and buttons stay in view. */
+export function FormDialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  onSubmit,
+  submitLabel = 'Save',
+  pending = false,
+  dirty = false,
+  errors = [],
+  variant = 'dialog',
+  size = 'md',
+  extraActions,
+  children,
+}: FormDialogProps) {
+  const [confirming, setConfirming] = useState(false);
+
+  function requestClose() {
+    if (pending) return;
+    if (dirty) setConfirming(true);
+    else onOpenChange(false);
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    // React passes the event on to a form around the component that opened the dialog.
+    event.stopPropagation();
+    // The form can still be pressed while the dialog fades out.
+    if (open && !pending) onSubmit(event);
+  }
+
+  const form = (
+    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+      <div className="space-y-1.5 border-b px-5 py-4 pr-12">
+        <DialogTitle>{title}</DialogTitle>
+        {description && <DialogDescription>{description}</DialogDescription>}
+      </div>
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+        {errors.length > 0 && (
+          <ul
+            role="alert"
+            className="space-y-1 rounded-lg border border-destructive/50 px-3 py-2 text-destructive"
+          >
+            {errors.map((error) => (
+              <li key={error}>{error}</li>
+            ))}
+          </ul>
+        )}
+        {children}
+      </div>
+      <div className="flex flex-wrap justify-end gap-2 border-t bg-muted/50 px-5 py-3">
+        {extraActions && <div className="mr-auto flex gap-2">{extraActions}</div>}
+        <Button variant="outline" disabled={pending} onClick={requestClose}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={pending}>
+          {pending ? 'Saving…' : submitLabel}
+        </Button>
+      </div>
+    </form>
+  );
+
+  // Both are the same Base UI dialog underneath, so one root and one title serve either look.
+  const [Content, look] =
+    variant === 'sheet'
+      ? [SheetContent, 'data-[side=right]:w-full']
+      : [DialogContent, 'flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden'];
+  return (
+    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : requestClose())}>
+      <Content className={cn('gap-0 p-0', look, widths[variant][size])}>{form}</Content>
+      <ConfirmDialog
+        open={open && confirming}
+        onOpenChange={setConfirming}
+        title="Discard your changes?"
+        description="What you entered here has not been saved."
+        confirmLabel="Discard changes"
+        cancelLabel="Keep editing"
+        destructive
+        onConfirm={() => {
+          setConfirming(false);
+          onOpenChange(false);
+        }}
+      />
+    </Dialog>
+  );
+}

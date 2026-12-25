@@ -1,0 +1,405 @@
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { noRows, type RowSelection } from '@/web/lib/row-selection';
+import { type DataColumn, DataTable, type DataTableProps } from './data-table';
+
+interface Row {
+  id: string;
+  payee: string;
+  amount: number | null;
+  parts?: Row[];
+}
+
+const rows: Row[] = [
+  { id: 'a', payee: 'Corner Bakery', amount: -12 },
+  { id: 'b', payee: 'Alder Rent', amount: -900 },
+  { id: 'c', payee: 'Bright Payroll', amount: 2400 },
+  { id: 'd', payee: 'Dockside Fuel', amount: null },
+];
+
+const columns: DataColumn<Row>[] = [
+  { id: 'payee', header: 'Payee', value: (row) => row.payee, hideable: false },
+  { id: 'amount', header: 'Amount', value: (row) => row.amount, numeric: true },
+  { id: 'note', header: 'Note', cell: () => 'none', defaultHidden: true },
+];
+
+const defaults: DataTableProps<Row> = {
+  label: 'Transactions',
+  rows,
+  columns,
+  getRowId: (row) => row.id,
+  getRowLabel: (row) => row.payee,
+};
+
+const show = (props: Partial<DataTableProps<Row>> = {}) =>
+  render(<DataTable {...defaults} {...props} />);
+
+type HarnessProps = Partial<DataTableProps<Row>> & {
+  matchingCount?: number;
+  report: (selection: RowSelection) => void;
+};
+
+function Harness({ matchingCount, report, ...props }: HarnessProps) {
+  const [value, setValue] = useState<RowSelection>(noRows);
+  report(value);
+  return (
+    <DataTable {...defaults} {...props} selection={{ value, onChange: setValue, matchingCount }} />
+  );
+}
+
+/** Renders with selection held in state, and returns a reader for the latest one. */
+function showSelectable(props: Partial<DataTableProps<Row>> = {}, matchingCount?: number) {
+  let latest: RowSelection = noRows;
+  const report = (selection: RowSelection) => {
+    latest = selection;
+  };
+  render(<Harness {...props} matchingCount={matchingCount} report={report} />);
+  return () => latest;
+}
+
+const many: Row[] = Array.from({ length: 500 }, (_, index) => ({
+  id: `r${index}`,
+  payee: `P${index}`,
+  amount: index,
+}));
+
+const grid = () => screen.getByRole('grid');
+const payees = () =>
+  screen
+    .getAllByRole('row')
+    .filter((row) => row.hasAttribute('data-row'))
+    .map((row) => row.getAttribute('data-row'));
+const press = (key: string, init = {}) => fireEvent.keyDown(grid(), { key, ...init });
+const box = (name: string) => screen.getByRole('checkbox', { name });
+
+beforeEach(() => {
+  localStorage.clear();
+  // happy-dom does no layout, and the virtualizer draws nothing in a box without height.
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('sorting', () => {
+  const sortBy = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+
+  it('sorts text upwards first and figures largest first, with blanks last either way', () => {
+    show();
+    expect(payees()).toEqual(['a', 'b', 'c', 'd']);
+    sortBy('Payee');
+    expect(payees()).toEqual(['b', 'c', 'a', 'd']);
+    sortBy('Amount');
+    expect(payees()).toEqual(['c', 'a', 'b', 'd']);
+    expect(screen.getByRole('columnheader', { name: 'Amount' }).getAttribute('aria-sort')).toBe(
+      'descending',
+    );
+    sortBy('Amount');
+    expect(payees()).toEqual(['b', 'a', 'c', 'd']);
+  });
+
+  it('leaves the order to the caller when the sort is controlled and manual', () => {
+    const onSortChange = vi.fn();
+    show({ sort: { id: 'payee', desc: false }, onSortChange, manualSort: true });
+    expect(payees()).toEqual(['a', 'b', 'c', 'd']);
+    sortBy('Payee');
+    expect(onSortChange).toHaveBeenCalledWith({ id: 'payee', desc: true });
+    expect(payees()).toEqual(['a', 'b', 'c', 'd']);
+  });
+});
+
+describe('selection', () => {
+  it('selects a shift-clicked range in the order shown', () => {
+    const selection = showSelectable({ defaultSort: { id: 'payee', desc: false } });
+    fireEvent.click(box('Select Alder Rent'));
+    fireEvent.click(box('Select Corner Bakery'), { shiftKey: true });
+    expect(selection()).toEqual({ kind: 'rows', ids: new Set(['b', 'c', 'a']) });
+  });
+
+  it('offers every matching row once the loaded ones are selected', () => {
+    const selection = showSelectable({}, 5000);
+    fireEvent.click(box('Select all loaded rows'));
+    fireEvent.click(screen.getByRole('button', { name: 'Select all 5,000 matching rows' }));
+    expect(selection()).toEqual({ kind: 'matching', except: new Set() });
+    fireEvent.click(box('Select Alder Rent'));
+    expect(screen.getByText('All matching rows selected, except 1')).toBeTruthy();
+    // The header box goes from "some" to everything the query finds, not to the loaded rows.
+    fireEvent.click(box('Select all loaded rows'));
+    expect(selection()).toEqual({ kind: 'matching', except: new Set() });
+    expect(screen.getByText('All 5,000 matching rows selected')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+    expect(selection()).toEqual(noRows);
+  });
+
+  it('starts a new range after the selection was cleared', () => {
+    const selection = showSelectable();
+    fireEvent.click(box('Select Corner Bakery'));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+    fireEvent.click(box('Select Bright Payroll'), { shiftKey: true });
+    expect(selection()).toEqual({ kind: 'rows', ids: new Set(['c']) });
+  });
+
+  it('forgets where a range started once the selection is cleared or replaced', () => {
+    const selection = showSelectable();
+    fireEvent.click(box('Select Corner Bakery'));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+    fireEvent.click(box('Select all loaded rows'));
+    fireEvent.click(box('Select Bright Payroll'), { shiftKey: true });
+    expect(selection()).toEqual({ kind: 'rows', ids: new Set(['a', 'b', 'd']) });
+  });
+
+  it('forgets it as well when the selection is replaced from the header box', () => {
+    const selection = showSelectable();
+    fireEvent.click(box('Select Corner Bakery'));
+    fireEvent.click(box('Select all loaded rows'));
+    fireEvent.click(box('Select Bright Payroll'), { shiftKey: true });
+    expect(selection()).toEqual({ kind: 'rows', ids: new Set(['a', 'b', 'd']) });
+  });
+
+  it('offers no actions when every row there is has been unticked', () => {
+    const value: RowSelection = { kind: 'matching', except: new Set(['a', 'b', 'c', 'd']) };
+    const selection = { value, onChange: vi.fn(), actions: <button type="button">Delete</button> };
+    const deletes = () => screen.queryAllByRole('button', { name: 'Delete' }).length;
+    const view = show({ selection });
+    expect(deletes()).toBe(0);
+    view.rerender(<DataTable {...defaults} selection={selection} more="idle" />);
+    expect(deletes()).toBe(1);
+    view.rerender(<DataTable {...defaults} selection={{ ...selection, matchingCount: 9 }} />);
+    expect(deletes()).toBe(1);
+    const some: RowSelection = { kind: 'matching', except: new Set(['a']) };
+    view.rerender(<DataTable {...defaults} selection={{ ...selection, value: some }} />);
+    expect(deletes()).toBe(1);
+  });
+
+  it('says how many selected rows are no longer in the list', () => {
+    const value: RowSelection = { kind: 'rows', ids: new Set(['a', 'gone']) };
+    show({ selection: { value, onChange: vi.fn() } });
+    expect(screen.getByText('2 rows selected, 1 not shown')).toBeTruthy();
+  });
+
+  it('leaves clicks on controls in a cell to them', () => {
+    const onRowActivate = vi.fn();
+    const roles = ['switch', 'radio', 'button', 'combobox'];
+    const cell = () => roles.map((role) => <span key={role} role={role} />);
+    show({ rows: rows.slice(0, 1), onRowActivate, columns: [{ id: 'x', header: 'X', cell }] });
+    for (const role of roles) fireEvent.click(screen.getByRole(role));
+    expect(onRowActivate).not.toHaveBeenCalled();
+  });
+
+  it('does not activate the row when its checkbox is clicked', () => {
+    const onRowActivate = vi.fn();
+    showSelectable({ onRowActivate });
+    fireEvent.click(box('Select Alder Rent'));
+    expect(onRowActivate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Alder Rent'));
+    expect(onRowActivate).toHaveBeenCalledWith(rows[1]);
+  });
+});
+
+describe('keyboard', () => {
+  it('moves with the arrows, selects with space, extends with shift and opens with enter', () => {
+    const onRowActivate = vi.fn();
+    const selection = showSelectable({ onRowActivate });
+    fireEvent.focus(grid());
+    press('ArrowDown');
+    press(' ');
+    expect(selection()).toEqual({ kind: 'rows', ids: new Set(['b']) });
+    press('ArrowDown');
+    press('ArrowDown');
+    press('ArrowDown');
+    press(' ', { shiftKey: true });
+    expect(selection()).toEqual({ kind: 'rows', ids: new Set(['b', 'c', 'd']) });
+    press('Home');
+    press('Enter');
+    expect(onRowActivate).toHaveBeenCalledWith(rows[0]);
+    const active = document.getElementById(grid().getAttribute('aria-activedescendant') ?? '');
+    expect(active?.dataset.row).toBe('a');
+  });
+
+  it('finds a new active row when the last one has left the list', () => {
+    const view = show();
+    fireEvent.click(screen.getByText('Alder Rent'));
+    view.rerender(<DataTable {...defaults} rows={rows.slice(2)} />);
+    expect(grid().getAttribute('aria-activedescendant')).toBeNull();
+    fireEvent.focus(grid());
+    const active = document.getElementById(grid().getAttribute('aria-activedescendant') ?? '');
+    expect(active?.dataset.row).toBe('c');
+  });
+
+  const activeRow = () =>
+    document.getElementById(grid().getAttribute('aria-activedescendant') ?? '')?.dataset.row;
+  const frame = () => grid().parentElement as HTMLElement;
+
+  it('goes on from the rows in view when the active one leaves the list', () => {
+    const view = show({ rows: many });
+    frame().scrollTop = 9000;
+    fireEvent.scroll(frame());
+    fireEvent.click(screen.getByText('P228'));
+    const without = many.filter(({ id }) => id !== 'r228');
+    for (const key of ['ArrowDown', 'ArrowUp', 'PageDown', ' ']) {
+      view.rerender(<DataTable {...defaults} rows={many} />);
+      fireEvent.click(screen.getByText('P228'));
+      view.rerender(<DataTable {...defaults} rows={without} />);
+      press(key);
+      expect(activeRow()).toBe('r225');
+      expect(frame().scrollTop).toBe(9000);
+    }
+  });
+
+  it('does not act on a row that has just been scrolled out of view', () => {
+    const selection = showSelectable({ rows: many });
+    fireEvent.click(screen.getByText('P0'));
+    // The browser reports a scroll a moment after it happened.
+    frame().scrollTop = 9000;
+    press(' ');
+    expect(selection()).toEqual(noRows);
+  });
+
+  it('does not act on a row hidden behind the totals', () => {
+    const withTotals = columns.map((column) => ({ ...column, footer: 'Total' }));
+    const selection = showSelectable({ rows: many, columns: withTotals });
+    fireEvent.click(screen.getByText('P14'));
+    press(' ');
+    expect(selection()).toEqual(noRows);
+    cleanup();
+    const plain = showSelectable({ rows: many });
+    fireEvent.click(screen.getByText('P14'));
+    press(' ');
+    expect(plain()).toEqual({ kind: 'rows', ids: new Set(['r14']) });
+  });
+
+  it('leaves keys pressed inside a cell to that cell', () => {
+    const onRowActivate = vi.fn();
+    show({
+      onRowActivate,
+      columns: [{ id: 'edit', header: 'Edit', cell: () => <input aria-label="Edit" /> }],
+    });
+    fireEvent.keyDown(screen.getAllByRole('textbox')[0] as HTMLElement, { key: 'Enter' });
+    expect(onRowActivate).not.toHaveBeenCalled();
+  });
+});
+
+describe('columns', () => {
+  it('hides and shows columns, and remembers the choice', async () => {
+    const view = show({ columnsKey: 'test' });
+    expect(screen.queryByRole('columnheader', { name: 'Note' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
+    const chooser = await screen.findByRole('group', { name: 'Columns shown' });
+    expect(within(chooser).queryByText('Payee')).toBeNull();
+    fireEvent.click(within(chooser).getByText('Note'));
+    fireEvent.click(within(chooser).getByText('Amount'));
+    view.unmount();
+
+    show({ columnsKey: 'test' });
+    expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
+      'Payee',
+      'Note',
+    ]);
+  });
+
+  it('reads the stored choice again for another key', () => {
+    localStorage.setItem('openfin.columns.other', '{"note":true}');
+    const view = show({ columnsKey: 'test' });
+    view.rerender(<DataTable {...defaults} columnsKey="other" />);
+    expect(screen.getByRole('columnheader', { name: 'Note' })).toBeTruthy();
+  });
+
+  it('sorts by the new values when a column changes and the rows do not', () => {
+    const lengthOf = (row: Row) => row.payee.length;
+    const view = show({ defaultSort: { id: 'payee', desc: false } });
+    expect(payees()).toEqual(['b', 'c', 'a', 'd']);
+    view.rerender(
+      <DataTable {...defaults} columns={[{ id: 'payee', header: 'Payee', value: lengthOf }]} />,
+    );
+    expect(payees()).toEqual(['b', 'a', 'd', 'c']);
+  });
+
+  it('falls back to the default columns when the stored choice is unreadable', () => {
+    localStorage.setItem('openfin.columns.test', '{oops');
+    show({ columnsKey: 'test' });
+    expect(screen.getAllByRole('columnheader')).toHaveLength(2);
+  });
+});
+
+describe('rows', () => {
+  it('gathers rows under their section, with a pinned section first', () => {
+    show({
+      defaultSort: { id: 'payee', desc: false },
+      getSection: ({ amount }) =>
+        amount === null
+          ? { key: 'pending', label: 'Pending', pinned: true }
+          : { key: amount > 0 ? 'in' : 'out', label: amount > 0 ? 'In' : 'Out' },
+    });
+    const order = screen.getAllByRole('row').map((row) => row.dataset.row ?? row.textContent);
+    expect(order).toEqual(['PayeeAmount', 'Pending', 'd', 'Out', 'b', 'a', 'In', 'c']);
+  });
+
+  it('opens and closes the parts of a row, which cannot be selected on their own', () => {
+    const parts = [{ id: 'a1', payee: 'Bread', amount: -7 }];
+    showSelectable({
+      rows: [{ ...rows[0], parts } as Row, ...rows.slice(1)],
+      getSubRows: (row) => row.parts,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Show parts of Corner Bakery' }));
+    expect(payees()).toEqual(['a', 'a1', 'b', 'c', 'd']);
+    expect(screen.queryByRole('checkbox', { name: 'Select Bread' })).toBeNull();
+    fireEvent.focus(screen.getByRole('treegrid'));
+    fireEvent.keyDown(screen.getByRole('treegrid'), { key: 'ArrowLeft' });
+    expect(payees()).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('keeps rows open when more of them arrive', async () => {
+    const parts = [{ id: 'a1', payee: 'Bread', amount: -7 }];
+    const first = [{ ...rows[0], parts } as Row];
+    const props = { ...defaults, getSubRows: (row: Row) => row.parts };
+    const view = render(<DataTable {...props} rows={first} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show parts of Corner Bakery' }));
+    view.rerender(<DataTable {...props} rows={[...first, ...rows.slice(1)]} />);
+    // The table library closes them a moment later unless told not to.
+    await act(async () => {});
+    expect(payees()).toEqual(['a', 'a1', 'b', 'c', 'd']);
+  });
+
+  it('indents each level further than the one above', () => {
+    const bottom = { id: 'a2', payee: 'Rye', amount: -3 };
+    const middle = { id: 'a1', payee: 'Bread', amount: -7, parts: [bottom] };
+    show({ rows: [{ ...rows[0], parts: [middle] } as Row], getSubRows: (row) => row.parts });
+    fireEvent.click(screen.getByRole('button', { name: 'Show parts of Corner Bakery' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show parts of Bread' }));
+    const indent = (name: string) =>
+      Number.parseInt(screen.getByText(name).closest('td')?.style.paddingLeft ?? '', 10);
+    expect(indent('Bread')).toBeGreaterThan(indent('Corner Bakery'));
+    expect(indent('Rye')).toBeGreaterThan(indent('Bread'));
+  });
+
+  it('replaces the table while loading, and when there is nothing in it', () => {
+    const view = show({ loading: true, rows: [] });
+    expect(screen.getByRole('status').textContent).toBe('Loading transactions');
+    expect(screen.queryByRole('grid')).toBeNull();
+    view.rerender(<DataTable {...defaults} rows={[]} />);
+    expect(screen.getByText('Nothing to show')).toBeTruthy();
+    view.rerender(<DataTable {...defaults} rows={[]} empty="No tags yet" />);
+    expect(screen.getByText('No tags yet')).toBeTruthy();
+  });
+
+  it('asks for more rows near the end, once per batch', () => {
+    const onEndReached = vi.fn();
+    const view = show({ onEndReached, more: 'idle' });
+    expect(onEndReached).toHaveBeenCalledOnce();
+    expect(grid().getAttribute('aria-rowcount')).toBe('-1');
+    view.rerender(<DataTable {...defaults} onEndReached={onEndReached} more="loading" />);
+    view.rerender(<DataTable {...defaults} onEndReached={onEndReached} more="error" />);
+    expect(onEndReached).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(onEndReached).toHaveBeenCalledTimes(2);
+  });
+
+  it('draws only the rows in view', () => {
+    show({ rows: many });
+    expect(payees()[0]).toBe('r0');
+    expect(payees().length).toBeLessThan(60);
+    expect(grid().getAttribute('aria-rowcount')).toBe('501');
+  });
+});
