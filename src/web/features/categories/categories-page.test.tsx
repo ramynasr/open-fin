@@ -417,6 +417,32 @@ it('merges into a category that has room for what comes along', async () => {
   await waitFor(() => expect(changes).toMatchObject([{ body: { toId: testId(14) } }]));
 });
 
+it('says before a merge what the plan has for the category, and after it what covers more', async () => {
+  const planned = [{ name: 'Days out', overlaps: false }];
+  open({ planned: 1 }, () => ({ planned }));
+  await act('Groceries', 'Merge into another…');
+  const note =
+    '1 item in your plan is for Groceries, and will cover all spending of the one you choose.';
+  expect(await screen.findByText(note, { exact: false })).toBeTruthy();
+  await choose(/^Category/, /^Fuel/);
+  press('Merge');
+  expect(await screen.findByText('Have a look at “Days out” in your plan')).toBeTruthy();
+  expect(screen.getByText(/^It covers more spending now/)).toBeTruthy();
+});
+
+it('says after a merge that two items are for the same spending', async () => {
+  const planned = [
+    { name: 'Days out', overlaps: true },
+    { name: 'Fuel', overlaps: true },
+  ];
+  open({ planned: 1 }, () => ({ planned }));
+  await act('Groceries', 'Merge into another…');
+  await choose(/^Category/, /^Fuel/);
+  press('Merge');
+  expect(await screen.findByText('Have a look at “Days out” and “Fuel” in your plan')).toBeTruthy();
+  expect(screen.getByText(/^Two items are now for the same spending/)).toBeTruthy();
+});
+
 it('moves a category only to where it fits', async () => {
   const changes = open();
   await act('Groceries', 'Move elsewhere…');
