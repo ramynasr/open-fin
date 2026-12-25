@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { LedgerLine } from './ledger.ts';
 import {
   projectMonth,
+  storedTrackerSettings,
   type TrackerSettings,
   trackerCreate,
   trackerFigures,
@@ -63,14 +64,21 @@ describe('the projection', () => {
   });
 
   it('is what was spent on the last day, with and without earlier months', () => {
-    expect(projectMonth({ spent: 12_345, day: 31, days: 31, before: [] }).amount).toBe(12_345);
+    const complete = { amount: 12_345, basis: 'complete' };
+    expect(projectMonth({ spent: 12_345, day: 31, days: 31, before: [] })).toEqual(complete);
     const rest = [{ amount: 9_000, days: 1 }];
-    expect(projectMonth({ spent: 12_345, day: 28, days: 28, before: rest }).amount).toBe(12_345);
+    expect(projectMonth({ spent: 12_345, day: 28, days: 28, before: rest })).toEqual(complete);
   });
 
   it('goes on at the pace so far without earlier months, and says so', () => {
     expect(projectMonth({ ...june, before: [] })).toEqual({ amount: 60_000, basis: 'pace' });
     expect(projectMonth({ spent: 0, day: 1, days: 31, before: [] }).amount).toBe(0);
+  });
+
+  it('goes on at the pace of the days that the records cover', () => {
+    const { amount, basis } = projectMonth({ ...june, covered: 3, before: [] });
+    expect([amount, basis]).toEqual([153_333, 'pace-of-records']);
+    expect(projectMonth({ ...june, covered: 3, before }).amount).toBe(49_268);
   });
 
   it('does not expect more money back', () => {
@@ -175,6 +183,38 @@ describe('the figures', () => {
     expect(figures.projection).toEqual({ amount: 30_000, basis: 'pace' });
   });
 
+  it.each(['2026-06-10', '2026-06-19', '2026-06-20'])(
+    'spread a yearly bill over the twelve months on %s',
+    (on) => {
+      const yearly = [line('2025-06-20', 120_000)];
+      const { figures, items, spending } = read(yearly, { averageMonths: 12 }, on, '2020-01-01');
+      expect(figures).toMatchObject({ spent: 0, count: 0, average: 10_000 });
+      const byNow = on === '2026-06-20' ? 10_000 : 0;
+      expect([figures.averageSoFar, items[0]?.averageSoFar]).toEqual([byNow, byNow]);
+      expect(spending.current.currencies[0]?.running.compared?.at(-1)).toBe(10_000);
+    },
+  );
+
+  it('are nothing, and not missing, when nothing was ever spent', () => {
+    const { figures } = read([], {}, '2026-06-10', '2020-01-01');
+    expect(figures).toMatchObject({ spent: 0, average: 0, averageSoFar: 0 });
+    expect(figures.projection).toEqual({ amount: 0, basis: 'history' });
+  });
+
+  it('do not take the days before the records begin for days without spending', () => {
+    const daily = ['08', '09', '10'].map((day) => line(`2026-06-${day}`, 10_000));
+    const target = { monthlyTarget: 100_000 };
+    const { figures } = read(daily, target, '2026-06-10', '2026-06-08');
+    // 100.00 a day, on the 3 days there are records of and the 20 that are left.
+    expect(figures.projection).toEqual({ amount: 230_000, basis: 'pace-of-records' });
+    expect(figures.state).toBe('near');
+    // From the first day of the month on it is covered as a whole.
+    expect(read(daily, target, '2026-06-10', '2026-06-01').figures.projection).toEqual({
+      ...{ amount: 90_000, basis: 'pace' },
+    });
+    expect(read([], target, '2026-06-10', '2026-06-12').figures.projection.amount).toBe(0);
+  });
+
   it.each([
     ['2026-06-01', 0],
     ['2026-06-30', 10_000],
@@ -262,6 +302,22 @@ describe('what is sent', () => {
     ]) {
       expect(accepts(wrong), JSON.stringify(wrong)).toBe(false);
     }
+  });
+
+  it('has each item and account once, and at most 100 items', () => {
+    const twice = trackerCreate.parse({
+      ...least,
+      itemIds: [food, fun, food],
+      accountIds: [id(21), id(21)],
+    });
+    expect(twice).toMatchObject({ itemIds: [food, fun], accountIds: [id(21)] });
+    const many = (count: number) => Array.from({ length: count }, (_, index) => id(index + 1000));
+    expect(accepts({ itemIds: many(100) })).toBe(true);
+    expect(accepts({ itemIds: many(101) })).toBe(false);
+    // The parts of a deleted category can be more than the owner may choose.
+    const stored = { ...settings, itemIds: many(130) };
+    expect(storedTrackerSettings.safeParse(stored).success).toBe(true);
+    expect(storedTrackerSettings.safeParse({ ...stored, itemIds: [] }).success).toBe(false);
   });
 
   it('changes the kind only together with the items', () => {

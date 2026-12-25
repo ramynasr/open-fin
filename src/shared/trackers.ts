@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { PeriodComparison } from './comparison.ts';
-import { addDays, type DateRange, daysInRange, periodOf, periodRange } from './dates.ts';
+import { averageOf, comparePeriod, currentSpan, type PeriodComparison } from './comparison.ts';
+import { type DateRange, daysInRange, periodOf, periodRange } from './dates.ts';
 import type { Filter } from './filters.ts';
 import { idSchema } from './ids.ts';
 import type { LedgerLine } from './ledger.ts';
@@ -22,14 +22,20 @@ export type TrackerKind = (typeof trackerKinds)[number];
 export const averageMonths = [3, 6, 12] as const;
 export type AverageMonths = (typeof averageMonths)[number];
 
-/** What the owner sets. Stored ids are checked against this when they are read, too. */
+/** What a tracker can be of, at most. Few enough to fit in a URL. */
+export const mostItems = 100;
+/** The same id twice is once. */
+const ids = z.array(idSchema).overwrite((list) => [...new Set(list)]);
+const itemIds = ids.min(1, 'Choose at least one');
+
+/** What the owner sets. */
 export const trackerSettings = z.strictObject({
   name: recordName,
   kind: z.enum(trackerKinds),
-  /** A category stands for everything under it as well. Few enough to fit in a URL. */
-  itemIds: z.array(idSchema).min(1, 'Choose at least one').max(100, 'Choose at most 100'),
+  /** A category stands for everything under it as well. */
+  itemIds: itemIds.max(mostItems, `Choose at most ${mostItems}`),
   /** Null for every account. */
-  accountIds: z.array(idSchema).min(1).max(200).nullable(),
+  accountIds: ids.min(1).max(200).nullable(),
   /** The one currency it counts in. Nothing is converted. */
   currency: currencySchema,
   /** For a month, in minor units. */
@@ -37,6 +43,15 @@ export const trackerSettings = z.strictObject({
   averageMonths: z.literal(averageMonths),
 });
 export type TrackerSettings = z.infer<typeof trackerSettings>;
+
+/**
+ * What is stored, checked when it is read. It can be of more items than the owner can choose: the
+ * parts of a deleted category take its place.
+ */
+export const storedTrackerSettings = trackerSettings.extend({
+  itemIds,
+  accountIds: ids.min(1).nullable(),
+});
 
 export const trackerCreate = trackerSettings.partial({
   accountIds: true,
@@ -82,8 +97,11 @@ export function trackerState({
 export interface Projection {
   /** What the whole month is likely to come to, in minor units. */
   amount: number;
-  /** Whether earlier months say how it goes on, or only the pace of this one so far. */
-  basis: 'history' | 'pace';
+  /**
+   * What says how it goes on: the months before, the pace of this one so far, or that pace since the
+   * records begin when that is within the month. `complete` on its last day, when nothing is left.
+   */
+  basis: 'history' | 'pace' | 'pace-of-records' | 'complete';
 }
 
 /** What was spent in the days of an earlier month that this one still has ahead. */
@@ -102,28 +120,35 @@ export interface RestOfMonth {
  *
  * - On the last day nothing is left, so it is what was spent.
  * - Without earlier months to go by, the month goes on as it began: 200.00 in 10 days is 600.00 in 30.
+ *   Days before the records begin are not days without spending. If the records begin on June 8, those
+ *   200.00 are of 3 days, and the 20 days left bring 1,333.33 more.
  * - More money back than spent, in this month or in the days before, is not expected to go on.
  */
 export function projectMonth({
   spent,
   day,
   days,
+  covered = day,
   before,
 }: {
   spent: number;
   /** The day of the month reached, and how many it has. */
   day: number;
   days: number;
+  /** How many of the days so far the records cover. */
+  covered?: number;
   before: readonly RestOfMonth[];
 }): Projection {
   const left = days - day;
+  if (left === 0) return { amount: spent, basis: 'complete' };
+  const goOn = (amount: number, of: number) =>
+    spent + Math.round((Math.max(amount, 0) * left) / of);
   const daysBefore = before.reduce((sum, rest) => sum + rest.days, 0);
-  if (daysBefore === 0 && left > 0) {
-    return { amount: spent + Math.round((Math.max(spent, 0) * left) / day), basis: 'pace' };
+  if (daysBefore === 0) {
+    return { amount: goOn(spent, covered), basis: covered < day ? 'pace-of-records' : 'pace' };
   }
   const amountBefore = before.reduce((sum, rest) => sum + rest.amount, 0);
-  const rest = left === 0 ? 0 : Math.round((Math.max(amountBefore, 0) * left) / daysBefore);
-  return { amount: spent + rest, basis: 'history' };
+  return { amount: goOn(amountBefore, daysBefore), basis: 'history' };
 }
 
 /** Spending in a currency that the tracker does not count. */
@@ -257,6 +282,16 @@ const sectionOf = <Section extends { currency: Currency }>(
   currency: Currency,
 ) => currencies.find((section) => section.currency === currency);
 
+/** What the lines of exactly these days come to in a currency. Without any that is nothing. */
+function totalOf(
+  own: readonly LedgerLine[],
+  { kind, currency }: Pick<TrackerSettings, 'kind' | 'currency'>,
+  dates: DateRange,
+): { amount: number; count: number } {
+  const report = buildReport(own, trackerConfig(kind), noRecords, dates);
+  return sectionOf(report, currency)?.total ?? { amount: 0, count: 0 };
+}
+
 /** What the tracker's own lines come to. They are those of `trackerLines`. */
 export function trackerFigures(
   own: readonly LedgerLine[],
@@ -268,23 +303,29 @@ export function trackerFigures(
   const query = trackerQuery(settings, on);
   const spending = buildSpending(own, query, noRecords, { on, since });
   const { current, history, comparison, range } = spending;
-  const section = sectionOf(current, currency);
-  const { amount: spent, count } = section?.total ?? { amount: 0, count: 0 };
+  const { amount: spent, count } = totalOf(own, settings, range);
 
-  const before = comparison.spans.flatMap(({ period, to }): RestOfMonth[] => {
-    const rest = { from: addDays(to, 1), to: periodRange(period).to };
-    if (rest.from > rest.to) return [];
-    const report = buildReport(own, trackerConfig(settings.kind), noRecords, rest);
-    return [{ amount: sectionOf(report, currency)?.total.amount ?? 0, days: daysInRange(rest) }];
+  const before = comparison.spans.map((span) => {
+    const month = periodRange(span.period);
+    return {
+      whole: totalOf(own, settings, month).amount,
+      soFar: totalOf(own, settings, span).amount,
+      days: daysInRange(month) - daysInRange(span),
+    };
   });
+  const day = daysInRange(range);
   const projection = projectMonth({
     spent,
-    day: daysInRange(range),
+    day,
     days: daysInRange(periodRange(query.period)),
-    before,
+    covered:
+      since !== null && since > range.from
+        ? Math.max(daysInRange({ from: since, to: range.to }), 1)
+        : day,
+    before: before.map(({ whole, soFar, days }) => ({ amount: whole - soFar, days })),
   });
 
-  const has = comparison.spans.length > 0;
+  // Without a section there is no line in any of the twelve months.
   const past = sectionOf(history, currency)?.periods;
   const others = ({ currencies }: Pick<Spending['history'], 'currencies'>): OtherCurrency[] =>
     currencies.flatMap(({ currency: other, total }) =>
@@ -298,8 +339,8 @@ export function trackerFigures(
       spent,
       count,
       projection,
-      average: has ? (section?.running.compared?.at(-1) ?? 0) : null,
-      averageSoFar: has ? (section?.compared ?? 0) : null,
+      average: averageOf(before.map(({ whole }) => whole)),
+      averageSoFar: averageOf(before.map(({ soFar }) => soFar)),
       comparison,
       state: trackerState({
         spent,
@@ -328,17 +369,19 @@ export function trackerItems(
     const parent = parentOf.get(id) ?? null;
     return parent === null || itemIds.includes(parent) ? parent : trackedAbove(parent);
   };
-  const query = trackerQuery({ kind, averageMonths }, on);
+  const { period, compare } = trackerQuery({ kind, averageMonths }, on);
+  const range = currentSpan(period, on);
+  const { spans } = comparePeriod(period, compare, on, since);
   return itemIds
     .map((id): TrackerItem => {
       const lines = linesOf(own, kind, [id]);
-      const spending = buildSpending(lines, query, noRecords, { on, since });
-      const section = sectionOf(spending.current, currency);
+      const within = (dates: DateRange) => totalOf(lines, { kind, currency }, dates);
+      const { amount: spent, count } = within(range);
       return {
         id,
-        spent: section?.total.amount ?? 0,
-        count: section?.total.count ?? 0,
-        averageSoFar: spending.comparison.spans.length > 0 ? (section?.compared ?? 0) : null,
+        spent,
+        count,
+        averageSoFar: averageOf(spans.map((span) => within(span).amount)),
         within: kind === 'category' ? trackedAbove(id) : null,
       };
     })

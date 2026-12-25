@@ -7,6 +7,7 @@ import { addDays, daysInRange, periodRange, today } from '../../../shared/dates.
 import { newId } from '../../../shared/ids.ts';
 import type { Spending } from '../../../shared/spending.ts';
 import type { Tracker, TrackerDetail, TrackerList } from '../../../shared/trackers.ts';
+import { ledgerLines } from '../../lib/ledger.ts';
 import { reassignCategory, reassignPayee, reassignTag } from '../../lib/reassign.ts';
 import {
   addAccount,
@@ -19,6 +20,11 @@ import {
   requester,
   testApp,
 } from '../../lib/testing.ts';
+
+vi.mock('../../lib/ledger.ts', async (original) => {
+  const actual = await original<typeof import('../../lib/ledger.ts')>();
+  return { ...actual, ledgerLines: vi.fn(actual.ledgerLines) };
+});
 
 afterEach(() => vi.useRealTimers());
 const setToday = (date: string) =>
@@ -223,6 +229,45 @@ describe('one or more items', () => {
     db.update(categories).set({ parentId: null }).where(eq(categories.parentId, food)).run();
     db.delete(categories).where(eq(categories.id, food)).run();
     expect(await only()).toMatchObject({ gone: { items: 1 }, figures: { spent: 100 } });
+  });
+
+  it('stay readable when a deleted category leaves more parts than anyone may choose', async () => {
+    const { db, add, call } = test;
+    const food = addCategory(db, 'Food').id;
+    const parts = Array.from(
+      { length: 101 },
+      (_, index) => addCategory(db, `Part ${index}`, { parentId: food }).id,
+    );
+    spend(50, { categoryId: parts[100] });
+    const id = await add({ itemIds: [food] });
+    reassignCategory(db, food, null, parts);
+    db.update(categories).set({ parentId: null }).where(eq(categories.parentId, food)).run();
+    db.delete(categories).where(eq(categories.id, food)).run();
+    expect(await only()).toMatchObject({ problem: null, figures: { spent: 50 } });
+    expect((await call('PATCH', `/${id}`, { name: 'Meals' })).status).toBe(204);
+    // Another choice is held to the limit.
+    expect((await call('PATCH', `/${id}`, { itemIds: parts })).status).toBe(400);
+  });
+
+  it('are kept once, however often they are sent', async () => {
+    const { db, add, read } = test;
+    const [a, b] = [addCategory(db, 'Apple').id, addCategory(db, 'Beech').id];
+    const id = await add({ itemIds: [a, b, a], accountIds: [accountId, accountId] });
+    const { tracker, items } = await read(id);
+    expect(tracker.settings).toMatchObject({ itemIds: [a, b], accountIds: [accountId] });
+    expect(items).toHaveLength(2);
+  });
+
+  it('read the ledger once for all trackers, and not at all without any', async () => {
+    const { db, add, list } = test;
+    vi.mocked(ledgerLines).mockClear();
+    expect(await list()).toEqual([]);
+    expect(ledgerLines).not.toHaveBeenCalled();
+    const categoryId = addCategory(db, 'Food').id;
+    await add({ name: 'One', itemIds: [categoryId] });
+    await add({ name: 'Two', itemIds: [categoryId] });
+    expect(await list()).toHaveLength(2);
+    expect(ledgerLines).toHaveBeenCalledTimes(1);
   });
 
   it('do without a deleted account, but never watch all of them instead', async () => {

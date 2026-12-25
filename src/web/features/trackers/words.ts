@@ -98,8 +98,12 @@ export const averageNote = (settings: TrackerSettings, { comparison }: TrackerFi
       })
     : missingText(comparison, compareOf(settings), 'month');
 
+const projectionNotes = {
+  history: 'So far, plus the rest of the month as it usually is',
+  pace: 'At the pace of this month so far',
+  'pace-of-records': 'At the pace since your records begin, this month',
+  complete: 'Everything spent, because the month ends today',
+} as const;
 /** What a projection goes by. */
 export const projectionNote = ({ projection }: TrackerFigures): string =>
-  projection.basis === 'history'
-    ? 'So far, plus the rest of the month as it usually is'
-    : 'At the pace of this month so far';
+  projectionNotes[projection.basis];

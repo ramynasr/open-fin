@@ -3,10 +3,12 @@ import type { Db } from '../../../db/client.ts';
 import { trackers } from '../../../db/schema/index.ts';
 import { currentSpan } from '../../../shared/comparison.ts';
 import { periodOf, today } from '../../../shared/dates.ts';
+import type { LedgerLine } from '../../../shared/ledger.ts';
 import { defaultCurrency } from '../../../shared/money.ts';
 import { foldName } from '../../../shared/names.ts';
 import type { Reference } from '../../../shared/reference.ts';
 import {
+  storedTrackerSettings,
   type Tracker,
   type TrackerCreate,
   type TrackerDetail,
@@ -18,7 +20,6 @@ import {
   trackerFigures,
   trackerItems,
   trackerLines,
-  trackerSettings,
   trackersRange,
 } from '../../../shared/trackers.ts';
 import { fail } from '../../lib/errors.ts';
@@ -55,7 +56,7 @@ function readSettings({ id: _, nearPercent: __, ...row }: Row): TrackerSettings 
   try {
     const itemIds = JSON.parse(row.itemIds);
     const accountIds = row.accountIds === null ? null : JSON.parse(row.accountIds);
-    return trackerSettings.safeParse({ ...row, itemIds, accountIds }).data ?? null;
+    return storedTrackerSettings.safeParse({ ...row, itemIds, accountIds }).data ?? null;
   } catch {
     return null;
   }
@@ -69,7 +70,12 @@ function readAll(db: Db) {
   const on = today();
   const since = recordsBegin(db);
   const records = readReference(db, true);
-  const lines = ledgerLines(db, { scope: 'reports', ...trackersRange(on, since) });
+  // Not before a tracker needs them: reading them is most of the work.
+  let ledger: LedgerLine[] | undefined;
+  const readLines = () => {
+    ledger ??= ledgerLines(db, { scope: 'reports', ...trackersRange(on, since) });
+    return ledger;
+  };
   const month = periodOf(on, 'month');
   const known = {
     category: idsOf(records.categories),
@@ -97,7 +103,7 @@ function readAll(db: Db) {
     if (left.accountIds?.length === 0) return { tracker: withProblem(base, 'no_accounts') };
     const watched = { ...settings, ...left };
     const reading = { categories: records.categories, on, since };
-    const own = trackerLines(lines, watched);
+    const own = trackerLines(readLines(), watched);
     const { figures, spending } = trackerFigures(own, watched, nearPercent, reading);
     const tracker: Tracker = { ...base, problem: null, figures };
     return {
