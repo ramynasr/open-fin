@@ -11,7 +11,6 @@ import {
   importUndo,
   importUpload,
   maxFileBytes,
-  type UndoneImport,
 } from '../../../shared/imports.ts';
 import { fail } from '../../lib/errors.ts';
 import { validate } from '../../lib/validate.ts';
@@ -26,7 +25,6 @@ import {
   listBatches,
   listProfiles,
   setUp,
-  viewBatch,
   viewPreview,
   viewRows,
   viewSaved,
@@ -97,6 +95,6 @@ export const importsRoutes = new Hono()
   .post('/:id/undo', param, validate('json', importUndo), async (c) => {
     const { db } = c.var;
     const { id } = c.req.valid('param');
-    const kept = await undoBatch(db, id, c.req.valid('json'));
-    return c.json({ ...viewBatch(db, findBatch(db, id)), kept } satisfies UndoneImport);
+    await undoBatch(db, id, c.req.valid('json'));
+    return c.json(viewSaved(db, findBatch(db, id)));
   });

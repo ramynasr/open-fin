@@ -81,6 +81,8 @@ export interface BatchChanges {
   created: { payees: string[]; categories: string[]; tags: string[] };
   /** Rules that were left out because they took too long. */
   slowRuleIds: string[];
+  /** Added by undo: how many transactions the owner had worked on and wanted to stay. */
+  kept?: number;
 }
 
 interface Matched {

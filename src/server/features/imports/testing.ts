@@ -8,7 +8,7 @@ import type {
   ImportCounts,
   ImportPreview,
   ImportRow,
-  UndoneImport,
+  SavedImport,
   UndoPlan,
 } from '../../../shared/imports.ts';
 import type { testApp } from '../../lib/testing.ts';
@@ -100,7 +100,7 @@ export function importCalls(
   const undo = async (id: string, edited?: 'keep' | 'remove') => {
     const { editedPlan } = await call<UndoPlan>('GET', `/${id}/undo`);
     const choice = edited ? { edited, expect: editedPlan } : {};
-    return call<UndoneImport>('POST', `/${id}/undo`, choice);
+    return call<SavedImport>('POST', `/${id}/undo`, choice);
   };
   /** The change that somebody makes who sees the preview as it is now. */
   const seen = async (id: string, change: object) => ({ expect: await planOf(id), ...change });
