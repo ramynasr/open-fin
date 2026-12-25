@@ -157,6 +157,18 @@ describe('a category', () => {
     db.delete(categories).where(eq(categories.id, old)).run();
   });
 
+  it('stays in a tracker when nothing takes its place, beside what was under it', () => {
+    const add = (name: string, itemIds: string[]) =>
+      db.insert(trackers).values({ name, kind: 'category', itemIds }).returning().get().id;
+    const [both, only] = [add('Both', [old, next]), add('Only', [old])];
+    const itemsOf = (id: string) =>
+      db.select().from(trackers).where(eq(trackers.id, id)).get()?.itemIds;
+    const part = addCategory(db, 'Part', { parentId: old }).id;
+    reassignCategory(db, old, null, [part]);
+    expect(itemsOf(both)).toEqual([old, part, next]);
+    expect(itemsOf(only)).toEqual([old, part]);
+  });
+
   it('leaves nothing behind that would stop a rule from choosing another', () => {
     const values = { accountId, amount: -1, categoryId: old, notes: 'Mine' };
     const { id } = addTransaction(db, values, 'manual');
