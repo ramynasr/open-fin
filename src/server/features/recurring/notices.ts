@@ -1,6 +1,5 @@
-import { isNotNull } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
-import { accounts, recurringSeries as series } from '../../../db/schema/index.ts';
+import { recurringSeries as series } from '../../../db/schema/index.ts';
 import { addDays, toIsoDate } from '../../../shared/dates.ts';
 import type { Occurrence } from '../../../shared/recurring.ts';
 import { defineKind } from '../../lib/notices.ts';
@@ -54,26 +53,20 @@ export const billDue = defineKind({
   },
 });
 
-/** Whether the owner has to pay it, as far as that can be known. */
+/**
+ * Whether the owner has to pay it, as far as that can be known. `listOccurrences` leaves out what falls
+ * due from the day an account was closed.
+ */
 function readExpected(db: Db, today: string) {
-  const dayOf = (moment: string) => toIsoDate(new Date(moment));
-  const closed = db
-    .select({ id: accounts.id, at: accounts.closedAt })
-    .from(accounts)
-    .where(isNotNull(accounts.closedAt))
-    .all();
-  const closings = new Map(closed.map(({ id, at }) => [id, dayOf(at ?? '')]));
   const added = new Map(
     db
       .select({ id: series.id, at: series.createdAt })
       .from(series)
       .all()
-      .map(({ id, at }) => [id, dayOf(at)]),
+      .map(({ id, at }) => [id, toIsoDate(new Date(at))]),
   );
-  return ({ kind, seriesId, accountId, toAccountId, dueDate }: Occurrence) =>
+  return ({ kind, seriesId, dueDate }: Occurrence) =>
     kind !== 'income' &&
-    // No money goes in or out of an account from the day it was closed.
-    [accountId, toAccountId].every((id) => dueDate < (closings.get(id ?? '') ?? '9999')) &&
     // What was due before the owner entered the bill at all is history.
     (dueDate >= today || dueDate >= (added.get(seriesId) ?? ''));
 }

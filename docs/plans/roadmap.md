@@ -30,6 +30,7 @@ independent review. Size budget: about 1,500 changed lines per PR, not counting 
 | Reports | Spending, income, net income, over time, comparisons, saved reports | `/reports` |
 | Trackers | Watch spending for chosen categories, payees or tags against a target | `/trackers` |
 | Accounts | Account list, balances, account detail | `/accounts` |
+| Net worth | What the accounts hold less what is owed, over time | `/net-worth` |
 | Recurring | Bills, subscriptions and income that repeat; upcoming; projection | `/recurring` |
 | Plan | Monthly plan: income, bills, goals, planned spending, the rest | `/plan` |
 | Goals | Savings goals with a contribution ledger | `/goals` |
