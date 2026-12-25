@@ -16,6 +16,8 @@ function pages(databasePath: string): string[] {
       .pluck()
       .get(),
     $trackerId: db.prepare('select id from trackers order by position limit 1').pluck().get(),
+    $by: 'category',
+    $key: db.prepare(`select id from categories where name = 'Groceries'`).pluck().get(),
   };
   db.close();
   return globSync('**/*.tsx', { cwd: 'src/web/routes' })
@@ -70,6 +72,7 @@ const views = [
   '/spending?view=grid',
   '/spending?view=list',
   '/spending?by=tag&compare=average-3',
+  '/reports/category/none',
   '/reports?date=recent-6-month&view=matrix',
   '/reports?date=recent-6-month&type=net',
   '/reports?date=recent-6-month&by=payee&refunds=separate&amount=1000..500000',
