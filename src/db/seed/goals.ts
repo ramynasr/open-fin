@@ -1,5 +1,5 @@
 import { and, desc, eq, gt, isNull } from 'drizzle-orm';
-import { addMonths, periodRange } from '../../shared/dates.ts';
+import { addDays, addMonths } from '../../shared/dates.ts';
 import type { EntryKind } from '../../shared/goals.ts';
 import { accounts, goalEntries, goals, transactions } from '../schema/index.ts';
 import type { SeedContext } from './index.ts';
@@ -22,20 +22,20 @@ export function seedGoals({ db, today }: SeedContext) {
       .get();
     for (const [months, amount, kind = 'contribute'] of puts) {
       const date = ago(months);
-      // A transfer into savings that same month, if there was one.
+      // The last transfer into savings before it. Smaller amounts are interest.
       const deposit = db
         .select({ id: transactions.id, date: transactions.date })
         .from(transactions)
         .where(
           and(
             eq(transactions.accountId, accountId),
-            gt(transactions.amount, 0),
+            gt(transactions.amount, 10_000),
             isNull(transactions.deletedAt),
           ),
         )
         .orderBy(desc(transactions.date))
         .all()
-        .find((row) => row.date <= date && row.date >= periodRange(date.slice(0, 7)).from);
+        .find((row) => row.date <= date && row.date >= addDays(date, -31));
       const transactionId = kind === 'contribute' ? deposit?.id : null;
       db.insert(goalEntries).values({ goalId, accountId, date, amount, kind, transactionId }).run();
     }
