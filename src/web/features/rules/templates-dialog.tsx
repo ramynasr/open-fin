@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import type { RuleTemplate, TemplateKey } from '@/shared/rule-templates';
-import type { RuleItem } from '@/shared/rules';
+import { payeeIn, type RuleItem } from '@/shared/rules';
 import { FormDialog } from '@/web/components/form-dialog';
 import { useAmountsHidden } from '@/web/components/money';
 import { ErrorState, LoadingState } from '@/web/components/states';
@@ -81,7 +81,7 @@ const reasons = {
 };
 
 function Template({
-  template: { name, example, conditions, actions, leftOut, matched, ruleId },
+  template: { name, example, conditions, actions, leftOut, matched, payees, ruleId },
   rule,
   lookup,
   checked,
@@ -97,6 +97,7 @@ function Template({
   const id = useId();
   const isHidden = useAmountsHidden();
   const isAdded = ruleId !== null;
+  const payee = actions.payeeFromText && payeeIn(conditions, example);
   return (
     <li className="flex items-start gap-3 px-3 py-3">
       {/* It keeps its place, so that the names stay below each other. */}
@@ -127,17 +128,22 @@ function Template({
             <p>{`${reasons[leftOut.why](leftOut.name)}, so the rule gives none. You can choose one in the rule.`}</p>
           )}
           <p>{sayConditions(conditions, lookup, isHidden)}</p>
-          <p>For example: {example}</p>
+          <p>{`For example: ${example}${payee ? ` gives the payee “${payee}”` : ''}`}</p>
           {isAdded ? (
             rule && <p>{`Your rule “${ruleTitle(rule, lookup)}” looks for this.`}</p>
           ) : (
-            <p className="font-medium">
-              {matched === null
-                ? 'It would take too long to count what it finds.'
-                : matched === 0
-                  ? 'Finds no transaction so far'
-                  : `Finds ${countTransactions(matched)} so far`}
-            </p>
+            <>
+              <p className="font-medium">
+                {matched === null
+                  ? 'It would take too long to count what it finds.'
+                  : matched === 0
+                    ? 'Finds no transaction so far'
+                    : `Finds ${countTransactions(matched)} so far`}
+              </p>
+              {payees.length > 0 && (
+                <p>Payees it takes from them, for example: {payees.join(', ')}</p>
+              )}
+            </>
           )}
         </div>
       </div>

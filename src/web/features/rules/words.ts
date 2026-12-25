@@ -85,11 +85,12 @@ export function describeActions(
   actions: RuleActions & { notes?: string },
   { categories, tags }: Lookup,
 ): string[] {
-  const { payeeName, categoryId, addTagIds = [], reviewed } = actions;
+  const { payeeName, payeeFromText, categoryId, addTagIds = [], reviewed } = actions;
   const note = actions.addNote ?? actions.notes;
   const tagNames = addTagIds.map((id) => tags.get(id)?.name ?? 'a deleted tag');
   return [
     payeeName && `Payee: ${payeeName}`,
+    payeeFromText && 'Payee: from the rest of the text',
     categoryId && `Category: ${categories.get(categoryId)?.name ?? 'a deleted category'}`,
     tagNames.length > 0 && `Add ${tagNames.length > 1 ? 'tags' : 'tag'} ${allOf.format(tagNames)}`,
     note && `Note: ${note}`,

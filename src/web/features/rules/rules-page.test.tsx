@@ -540,6 +540,53 @@ describe('the form', () => {
     });
   });
 
+  it('leaves every action of a rule in it when its name changes, also one it does not know', async () => {
+    const actions = { payeeFromText: true, addNote: 'Sent', fromLater: 1 } as RuleItem['actions'];
+    const conditions: RuleItem['conditions'] = {
+      payee: { field: 'original', match: 'starts_with', groups: [['Sent']] },
+    };
+    const sent = rule(60, { name: 'Sent', conditions, actions });
+    const { changes } = await open({ [`PATCH ${theRule(60)}`]: sent }, [sent]);
+    await act('Sent', 'Edit…');
+    await screen.findByRole('dialog', { name: 'Edit rule' });
+    type('Name', 'To people');
+    press('Save');
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    expect(changes()[0]?.body).toMatchObject({ name: 'To people', conditions });
+    expect(changes()[0]).toHaveProperty('body.actions', actions);
+  });
+
+  it('takes the payee from a text that is a beginning, and shows it before saving', async () => {
+    const [sample] = preview().samples;
+    if (!sample) throw new Error('No sample');
+    const named = { ...sample, kept: [], changes: { payeeName: 'Studio' }, by: {} };
+    const { changes, asked } = await open({
+      'POST /api/rules/preview': preview({ samples: [named] }),
+    });
+    await screen.findByText('Bread');
+    press('Add rule');
+    await screen.findByRole('dialog', { name: 'Add a rule' });
+    type('Text', 'Sent to');
+    const toggle = () =>
+      screen.getByRole('switch', { name: 'Take the payee from the rest of the text' });
+    expect(toggle().getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByText('For this, choose “starts with” under “How it fits”.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('combobox', { name: 'How it fits' }));
+    const option = await screen.findByRole('option', { name: 'starts with' });
+    // A select only takes a click that began on the option.
+    fireEvent.pointerDown(option);
+    fireEvent.click(option);
+    await screen.findByText(/“Sent to ROBIN PUFFIN K7P2QX” gives “Robin Puffin”/);
+    fireEvent.click(toggle());
+    expect(screen.getByLabelText<HTMLInputElement>('Rename the payee to').disabled).toBe(true);
+    await waitFor(() =>
+      expect(asked()).toMatchObject({ draft: { actions: { payeeFromText: true } } }),
+    );
+    const found = await screen.findByRole('list', { name: 'Some of the matches' });
+    expect(found.textContent).toContain('Payee: Studio');
+    expect(changes()).toEqual([]);
+  });
+
   it('says that an edit is stored when only the run was refused', async () => {
     const { changes } = await open({
       [`PATCH ${theRule(60)}`]: rule(60),
