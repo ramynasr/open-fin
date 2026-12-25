@@ -634,8 +634,9 @@ are not replaced.
 
 *Two transactions that become one*, as when an import finds that a row is there twice: what points to the one that
 goes has to move to the one that stays before it is deleted. That includes the link of a goal's entry
-(`goal_entries.transaction_id`), which the database would otherwise only empty. **This is not done yet:**
-nothing merges transactions so far. The import is to do it where it merges them, with a test.
+(`goal_entries.transaction_id`), which the database would otherwise only empty. Nothing merges transactions so
+far: an import fills in the one that is there, so a link to it stays. Whatever merges two first has to do this,
+with a test.
 
 **Seed modules.** Add `src/db/seed/<feature>.ts` exporting `(context: SeedContext) => void` and list it
 in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.random`, never the clock
@@ -887,7 +888,8 @@ what it added, and deleting that without asking would lose work that no file can
 import may have posted a pending row that this one added, so the earlier values are only right once
 that one is undone. The answers are 409 `edited_since` and 409 `later_import`, with details. Whoever
 says what happens to the edited ones names them as they were shown (`editedPlan`), so nobody removes
-work that was done after the question. Rows that this import had brought back count too. What the
+work that was done after the question. Rows that this import had brought back count too, and so do rows that
+an entry of a goal names: `goalEntries` in the plan says how many entries that are. What the
 owner changed since on a matched row stays, and so does a payee, category or tag they have worked on.
 
 Everything else that an import leaves follows from the imports that are still in place: the profile
@@ -1696,6 +1698,10 @@ transaction (`transactionId`), only to remember it by: a change to the transacti
 - A link starts in the goal's currency. When the transaction later moves to an account in another one, its
   `currency` says so: mark it as in another currency, and do not use its amount.
 - A whole transaction can be linked, not a single part of a split.
+- When the transaction goes for good, as with an import that is undone, the entry stays with its amount and date
+  and only loses the link, so no figure of the goal changes. Undo asks first (see "Importing"). If the
+  same purchase is imported again, it is not linked by itself: until the owner does that, the plan counts it as
+  other spending. A row that the owner had deleted before goes without a question.
 
 `GoalsCard` in `src/web/features/goals/goals-card.tsx` is the content of a card with the active goals, for the overview. It
 takes no props and loads its own data with one query; the frame, title and link are the overview's.

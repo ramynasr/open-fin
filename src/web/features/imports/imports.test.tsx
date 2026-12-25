@@ -889,6 +889,7 @@ describe('undoing', () => {
       editedPlan: 'edited 0',
       removed: 5,
       edited: 2,
+      goalEntries: { withdrawals: 0, contributions: 0 },
       restored: 1,
       deletedAgain: 0,
       balances: 1,
@@ -908,6 +909,21 @@ describe('undoing', () => {
     expect(dialog.textContent).toContain('7 transactions will be removed.');
     press('Undo import');
     await waitFor(() => expect(body(changes)).toEqual({ edited: 'remove', expect: 'edited 0' }));
+  });
+
+  it('names the entries of goals that would lose their link', async () => {
+    let goalEntries = { withdrawals: 1, contributions: 0 };
+    open(batch, ({ path, method }) =>
+      path.endsWith('/undo') && method === 'GET' ? { ...plan, goalEntries } : undefined,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo…' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('1 goal withdrawal names a transaction of this import.');
+    press('Cancel');
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    goalEntries = { withdrawals: 1, contributions: 2 };
+    fireEvent.click(screen.getByRole('button', { name: 'Undo…' }));
+    await screen.findByText(/^1 goal withdrawal and 2 goal contributions name a transaction/);
   });
 
   it('asks again when more was changed since it asked', async () => {
