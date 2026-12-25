@@ -77,7 +77,7 @@ test('a period has the total of the spending report, with the same filter', asyn
 });
 
 for (const [by, { label, keysOf }] of Object.entries(groupings)) {
-  test(`each view shows spending by ${by}, and a group opens its lines`, async ({ page, app }) => {
+  test(`each view shows spending by ${by}, and a group opens its page`, async ({ page, app }) => {
     const from = periodRange(addPeriods(lastMonth, -11)).from;
     const { from: start, to } = periodRange(lastMonth);
     const history = expenses(readLines(app.databasePath, { from, to }));
@@ -97,6 +97,14 @@ for (const [by, { label, keysOf }] of Object.entries(groupings)) {
       await expect(panel(page)).toHaveCount(0);
     };
 
+    const expectPage = async () => {
+      await expect(page).toHaveURL(new RegExp(`/reports/${by}/${largest.key}\\?`));
+      await expect(card(page, /^Spent, /)).toContainText(amount);
+      await page.getByRole('link', { name: 'Back to Spending' }).press('Enter');
+      await expect(page).toHaveURL(/\/spending\?/);
+      await settled(page);
+    };
+
     await page.goto(`/spending?period=${lastMonth}`);
     if (by !== 'category') await choose(page, label);
     const over = page.getByRole('figure', { name: `Spending by ${by} over time, CAD` });
@@ -105,7 +113,7 @@ for (const [by, { label, keysOf }] of Object.entries(groupings)) {
     await over.getByRole('row').last().getByRole('button', { name: amount }).first().press('Enter');
     await expectLines();
     await row(page, largest.key).click();
-    await expectLines();
+    await expectPage();
     expect(await overflow(page)).toBe(0);
 
     await choose(page, 'Shares');
@@ -126,9 +134,9 @@ for (const [by, { label, keysOf }] of Object.entries(groupings)) {
       throw new Error('Nothing of the shape can be clicked');
     });
     await page.mouse.click(point.x, point.y);
-    await expectLines();
+    await expectPage();
     await shares.getByRole('button', { name: amount }).first().press('Enter');
-    await expectLines();
+    await expectPage();
     await expect(total(page)).toContainText(cad(spent(lines)));
     expect(await overflow(page)).toBe(0);
 
