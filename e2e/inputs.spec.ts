@@ -90,7 +90,7 @@ test.describe('in the gallery', () => {
     await amount.fill('12x');
     await date.fill('soon');
     await form.getByRole('button', { name: 'Start again' }).press('Enter');
-    await expect(form.getByRole('button', { name: 'Start again' })).toBeFocused();
+    await expect(amount).toBeFocused();
     await expect(amount).toHaveValue('');
     await expect(date).toHaveValue('');
     await expect(form.getByRole('button', { name: /^Money out/ })).toBeVisible();
@@ -105,6 +105,7 @@ test.describe('in the gallery', () => {
       '{"amount":-1250,"date":"2026-03-09"}',
     );
     await expect(amount).toHaveValue('');
+    await expect(amount).toBeFocused();
   });
 
   test('months step and jump, up to the first and last one', async ({ page }) => {

@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useId, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useId, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { type DateRangeSpec, resolveRange, today } from '@/shared/dates';
 import { DatePicker } from '@/web/components/date-picker';
@@ -108,7 +108,7 @@ const emptyRecord = { amount: null as number | null, date: null as string | null
 
 /** The fields in a form, and how to empty one that stays open. */
 export function FormDemo() {
-  const { control, handleSubmit, reset } = useForm({ defaultValues: emptyRecord });
+  const { control, handleSubmit, reset, setFocus } = useForm({ defaultValues: emptyRecord });
   const [saved, setSaved] = useState('');
   const [formKey, setFormKey] = useState(0);
   const needed = { validate: (value: unknown) => value !== null };
@@ -118,6 +118,10 @@ export function FormDemo() {
     // Fields made anew also forget text they could not read, which the form never heard of.
     setFormKey(formKey + 1);
   }
+  // The field that had the focus is gone. Without this the keyboard starts at the top of the page.
+  useEffect(() => {
+    if (formKey > 0) setFocus('amount');
+  }, [formKey, setFocus]);
 
   return (
     <form
