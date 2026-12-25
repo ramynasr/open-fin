@@ -35,8 +35,9 @@ const compare = (a: string | number, b: string | number) => (a < b ? -1 : a > b 
 /**
  * Pairs payments with what they pay: the same payee on the same account, few enough days apart, and
  * an amount that fits. Each payment and each occurrence is used once. The closest dates go first, then
- * the closest amounts, then the oldest occurrence. What is still equal after that goes by date and
- * id, so the order the rows come in never matters.
+ * the closest amounts, then the oldest occurrence, then the oldest payment. What is still equal goes by
+ * id, older first: ids sort in the order they were made. So of two payments on one day that are 5.00
+ * too much and 5.00 too little, the one entered first is taken. The order of the rows never matters.
  *
  * `refused` says which series the owner took a payment away from.
  */

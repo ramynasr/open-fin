@@ -8,7 +8,12 @@ import {
   recurringSeries as series,
   transactions,
 } from '../../../db/schema/index.ts';
-import { directionOf, type SeriesCreate, type SeriesUpdate } from '../../../shared/recurring.ts';
+import {
+  directionOf,
+  longestName,
+  type SeriesCreate,
+  type SeriesUpdate,
+} from '../../../shared/recurring.ts';
 import { isTransfer, readCategoryTree } from '../../lib/category-tree.ts';
 import { fail } from '../../lib/errors.ts';
 import { payeeIdFor } from '../../lib/payees.ts';
@@ -48,19 +53,35 @@ export function transferCategory(db: Db, toAccountId: string | null): string | n
   return own ?? bySystemKey('transfer') ?? null;
 }
 
-/** Refuses what cannot be a series, and fills in the category of a transfer. */
-function check(db: Db, values: Values): Values {
+/** A payee can have a longer name than a series. It is never cut inside a character. */
+const nameAfter = (payeeName: string) =>
+  payeeName
+    .slice(0, longestName)
+    .replace(/[\ud800-\udbff]$/, '')
+    .trim();
+
+/**
+ * Refuses what cannot be a series, and fills in the category of a transfer. `before` is what is stored,
+ * for a change.
+ */
+function check(db: Db, values: Values, before?: Values): Values {
   const { kind, amount, accountId, toAccountId, categoryId } = values;
-  findAccount(db, accountId);
+  const from = findAccount(db, accountId);
   if (Math.sign(amount) !== directionOf(kind)) {
     const message = kind === 'income' ? 'Income is above zero' : 'Money going out is below zero';
     fail(422, message, { code: 'wrong_direction' });
   }
   if (kind === 'transfer') {
     if (!toAccountId) fail(422, 'Choose the account it goes to', { code: 'no_destination' });
-    findAccount(db, toAccountId);
+    const to = findAccount(db, toAccountId);
     if (toAccountId === accountId) {
       fail(422, 'Choose two different accounts', { code: 'same_account' });
+    }
+    // An account can get another currency later. That must not stop every other change of the series.
+    const isKept = accountId === before?.accountId && toAccountId === before.toAccountId;
+    if (to.currency !== from.currency && !isKept) {
+      const message = 'A transfer that repeats needs two accounts in the same currency';
+      fail(422, message, { code: 'other_currency' });
     }
   } else if (toAccountId) {
     fail(422, 'Only a transfer has an account it goes to');
@@ -88,6 +109,7 @@ function checkEnd({ startDate, endDate }: Pick<Values, 'startDate' | 'endDate'>)
 
 export function createSeries(db: Db, { payeeName, ...given }: SeriesCreate, on: string) {
   return db.transaction((tx) => {
+    extendAll(tx, on);
     const values = check(tx, {
       toAccountId: null,
       categoryId: null,
@@ -97,7 +119,7 @@ export function createSeries(db: Db, { payeeName, ...given }: SeriesCreate, on: 
       excludeFromReports: false,
       notes: null,
       ...given,
-      name: given.name ?? payeeName,
+      name: given.name ?? nameAfter(payeeName),
     });
     checkEnd(values);
     const payeeId = payeeIdFor(tx, payeeName);
@@ -125,6 +147,7 @@ export function updateSeries(
   on: string,
 ): string[] {
   return db.transaction((tx) => {
+    extendAll(tx, on);
     const row = findSeries(tx, id);
     const kind = changes.kind ?? row.kind;
     if (directionOf(kind) !== directionOf(row.kind)) {
@@ -137,37 +160,49 @@ export function updateSeries(
     // A name nobody chose goes with the payee.
     const isNamedAfter = name === undefined && row.name === payee;
     const { id: _, payeeId: known, matchWindowDays: __, createdAt, updatedAt, ...current } = row;
-    const next = check(tx, {
-      ...current,
-      ...(switches && { categoryId: null, toAccountId: null }),
-      ...changes,
-      name: name ?? (isNamedAfter || name === null ? (payeeName ?? payee) : row.name),
-    });
+    const namedAfter = payeeName === undefined ? payee : nameAfter(payeeName);
+    const next = check(
+      tx,
+      {
+        ...current,
+        ...(switches && { categoryId: null, toAccountId: null }),
+        ...changes,
+        name: name ?? (isNamedAfter || name === null ? namedAfter : row.name),
+      },
+      row,
+    );
     if (findAccount(tx, next.accountId).currency !== findAccount(tx, row.accountId).currency) {
       const message = 'That account has another currency. End this series and add another one.';
       fail(422, message, { code: 'currency_changed' });
     }
-    if (changes.startDate !== undefined || changes.endDate) checkEnd(next);
+    // One that ended before it began has such dates already, and a form sends them back.
+    if (next.startDate !== row.startDate || next.endDate !== row.endDate) checkEnd(next);
     if (next.amount !== row.amount) keepPastAmounts(tx, row, on);
 
     const payeeId = payeeName === undefined ? known : payeeIdFor(tx, payeeName);
+    const { schedule, ...others } = next;
     const saved = tx
       .update(series)
-      .set({ ...next, payeeId })
+      // What cannot be read cannot be written back either, and stays as it is.
+      .set({ ...others, ...(schedule && { schedule }), payeeId })
       .where(eq(series.id, id))
       .returning()
       .get();
     const timing = ({ schedule, startDate, endDate }: SeriesRow) =>
       JSON.stringify([schedule, startDate, endDate]);
-    if (timing(saved) !== timing(row)) regenerate(tx, saved, on);
-    dropAfterEnd(tx, saved);
+    if (timing(saved) !== timing(row)) {
+      regenerate(tx, saved, row, on);
+      dropAfterEnd(tx, saved);
+    }
     return settle(tx);
   });
 }
 
-const payeeNameOf = (db: Db, row: SeriesRow) =>
-  (row.payeeId && db.select().from(payees).where(eq(payees.id, row.payeeId)).get()?.name) ||
-  row.name;
+/** What the series would be called after its payee. */
+function payeeNameOf(db: Db, { payeeId, name }: SeriesRow) {
+  const payee = payeeId && db.select().from(payees).where(eq(payees.id, payeeId)).get();
+  return payee ? nameAfter(payee.name) : name;
+}
 
 function keepPastAmounts(db: Db, { id, amount }: SeriesRow, on: string) {
   const isPast = and(lt(occurrences.dueDate, on), isNull(occurrences.amount));
@@ -180,6 +215,7 @@ function keepPastAmounts(db: Db, { id, amount }: SeriesRow, on: string) {
 /** Nothing falls due after today any more. Everything that was paid, dismissed or overdue stays. */
 export function endSeries(db: Db, id: string, on: string): string[] {
   return db.transaction((tx) => {
+    extendAll(tx, on);
     const { endDate } = findSeries(tx, id);
     if (endDate !== null && endDate <= on) return [];
     const isThis = eq(series.id, id);

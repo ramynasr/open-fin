@@ -1,18 +1,41 @@
-import { and, eq, gt, gte, isNull, lt, max, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, isNull, lt, max, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   recurringOccurrences as occurrences,
   recurringMatchRejections as rejections,
   recurringSeries as series,
+  settings,
 } from '../../../db/schema/index.ts';
-import { addDays, addMonths, daysInRange } from '../../../shared/dates.ts';
-import { occurrencesBetween } from '../../../shared/recurrence.ts';
+import { addDays, addMonths, daysInRange, isoDate } from '../../../shared/dates.ts';
+import { occurrencesBetween, type Recurrence } from '../../../shared/recurrence.ts';
 import { matchReach, monthsAhead } from '../../../shared/recurring.ts';
 import { inIds } from '../../lib/in-ids.ts';
 
 export type SeriesRow = typeof series.$inferSelect;
 
-const horizon = (on: string) => addMonths(on, monthsAhead);
+const horizonFrom = (on: string) => addMonths(on, monthsAhead);
+
+const horizonKey = 'recurring.horizon';
+/**
+ * The day up to which every series has had its dates made, or null before the first time. What is
+ * missing before it was left out or taken away on purpose, and must not be made again.
+ */
+function madeUntil(db: Db): string | null {
+  const saved = db.select().from(settings).where(eq(settings.key, horizonKey)).get()?.value;
+  return isoDate.safeParse(saved).data ?? null;
+}
+
+/** The last day for which dates have been made. */
+export const readHorizon = (db: Db, on: string) => madeUntil(db) ?? horizonFrom(on);
+
+/** When a series falls due, or null when what is stored about it cannot be read. */
+export function recurrenceOf({ schedule, startDate, endDate }: SeriesRow): Recurrence | null {
+  const isDate = (text: string) => isoDate.safeParse(text).success;
+  if (!schedule || !isDate(startDate) || (endDate !== null && !isDate(endDate))) return null;
+  return { schedule, startDate, endDate };
+}
+
+const isOnce = (row: SeriesRow) => row.schedule?.every === 'once';
 
 /** Nothing about it was changed by hand, so it can be made again from the series. */
 const isPlain = and(
@@ -33,10 +56,15 @@ function insert(db: Db, seriesId: string, dates: string[]) {
 
 /**
  * The first occurrences of a new series: from a year back, so that what was paid already can be found
- * in the history, until 13 months ahead. `dropMissed` comes after matching.
+ * in the history, until 13 months ahead. A bill that falls due only once has its day however long ago
+ * that was. `dropMissed` comes after matching.
  */
-export const generateFirst = (db: Db, row: SeriesRow, on: string) =>
-  insert(db, row.id, occurrencesBetween(row, { from: addMonths(on, -12), to: horizon(on) }));
+export function generateFirst(db: Db, row: SeriesRow, on: string) {
+  const recurrence = recurrenceOf(row);
+  if (!recurrence) return;
+  const from = isOnce(row) ? row.startDate : addMonths(on, -12);
+  insert(db, row.id, occurrencesBetween(recurrence, { from, to: horizonFrom(on) }));
+}
 
 /**
  * Drops the past dates of a new series for which no payment was found, unless one can still come. A
@@ -44,7 +72,7 @@ export const generateFirst = (db: Db, row: SeriesRow, on: string) =>
  * falls due only once is there because the owner wants to see it, however old it is.
  */
 export function dropMissed(db: Db, row: SeriesRow, on: string) {
-  if (row.schedule.every === 'once') return;
+  if (isOnce(row)) return;
   const isMissed = lt(occurrences.dueDate, addDays(on, -matchReach));
   db.delete(occurrences)
     .where(and(eq(occurrences.seriesId, row.id), isPlain, isMissed))
@@ -52,31 +80,49 @@ export function dropMissed(db: Db, row: SeriesRow, on: string) {
 }
 
 /**
- * Adds the dates that have come within 13 months since the last time, for every series. It starts
- * after the last date a series has, so most days it only reads. Once a day, and safe to repeat.
+ * Adds the dates that have come within 13 months since the last time, for every series, however long
+ * ago that was. It starts after the day it got to then, and not after the last date of a series: one
+ * that was dropped, moved or never wanted would come back. Safe to repeat, and on most days it only
+ * reads.
+ *
+ * Whatever makes or changes a series calls this first, so that all of them have always got equally far.
  */
 export function extendAll(db: Db, on: string) {
+  const done = madeUntil(db);
+  const to = horizonFrom(on);
+  if (done !== null && done >= to) return;
   const rows = db
     .select({ row: series, last: max(occurrences.scheduledDate) })
     .from(series)
     .leftJoin(occurrences, eq(occurrences.seriesId, series.id))
     .groupBy(series.id)
     .all();
+  const start = done === null ? on : addDays(done, 1);
   db.transaction((tx) => {
     for (const { row, last } of rows) {
-      const from = last ? addDays(last, 1) : on;
-      insert(tx, row.id, occurrencesBetween(row, { from, to: horizon(on) }));
+      const recurrence = recurrenceOf(row);
+      if (!recurrence) continue;
+      const from = last !== null && last >= start ? addDays(last, 1) : start;
+      insert(tx, row.id, occurrencesBetween(recurrence, { from, to }));
     }
+    tx.insert(settings)
+      .values({ key: horizonKey, value: to })
+      .onConflictDoUpdate({ target: settings.key, set: { value: to } })
+      .run();
   });
 }
 
 /**
  * Makes the open dates from today on follow a schedule that has changed. What is paid, dismissed or
  * changed by hand stays, and so does what is overdue. Dates that stay the same keep their record.
+ *
+ * A bill that falls due only once moves to its new day, also when either day has passed.
  */
-export function regenerate(db: Db, row: SeriesRow, on: string) {
-  const isOwn = eq(occurrences.seriesId, row.id);
+export function regenerate(db: Db, row: SeriesRow, before: SeriesRow, on: string) {
+  const recurrence = recurrenceOf(row);
+  if (!recurrence) return;
   const reachable = addDays(on, -matchReach);
+  const isMoved = isOnce(row) && isOnce(before);
   const dates = db
     .select({
       id: occurrences.id,
@@ -84,15 +130,22 @@ export function regenerate(db: Db, row: SeriesRow, on: string) {
       isPlain: sql<number>`${isPlain}`,
     })
     .from(occurrences)
-    .where(and(isOwn, gte(occurrences.scheduledDate, reachable)))
+    .where(
+      and(
+        eq(occurrences.seriesId, row.id),
+        isOnce(row) ? undefined : gte(occurrences.scheduledDate, reachable),
+      ),
+    )
     .orderBy(occurrences.scheduledDate)
     .all();
-  const isOpenAhead = ({ date, isPlain }: (typeof dates)[number]) => date >= on && isPlain === 1;
-  const kept = dates.filter((each) => !isOpenAhead(each)).map(({ date }) => date);
-  const planned = occurrencesBetween(row, { from: reachable, to: horizon(on) });
-  const wanted = withoutTaken(planned, kept).filter((date) => date >= on);
+  const isReplaced = ({ date, isPlain }: (typeof dates)[number]) =>
+    (isMoved || date >= on) && isPlain === 1;
+  const kept = dates.filter((each) => !isReplaced(each)).map(({ date }) => date);
+  const from = isOnce(row) ? row.startDate : reachable;
+  const planned = occurrencesBetween(recurrence, { from, to: horizonFrom(on) });
+  const wanted = withoutTaken(planned, kept).filter((date) => isOnce(row) || date >= on);
 
-  const gone = dates.filter((each) => isOpenAhead(each) && !wanted.includes(each.date));
+  const gone = dates.filter((each) => isReplaced(each) && !wanted.includes(each.date));
   const isGone = inIds(
     occurrences.id,
     gone.map(({ id }) => id),
@@ -103,10 +156,17 @@ export function regenerate(db: Db, row: SeriesRow, on: string) {
   });
 }
 
-/** Once a series is over, nothing after its last day is due, not even what was changed by hand. */
+/** Whether something falls due after the last day of its series. */
+export const isAfterEnd = (dueDate: string, { endDate }: Pick<SeriesRow, 'endDate'>) =>
+  endDate !== null && dueDate > endDate;
+
+/**
+ * Once a series is over, nothing is due after its last day, not even what was changed by hand. The day
+ * something is due counts, and not the one it was scheduled for.
+ */
 export function dropAfterEnd(db: Db, { id, endDate }: SeriesRow) {
   if (endDate === null) return;
-  const isAfter = and(eq(occurrences.status, 'open'), gt(occurrences.scheduledDate, endDate));
+  const isAfter = and(eq(occurrences.status, 'open'), gt(occurrences.dueDate, endDate));
   keepingRefusals(db, id, () => {
     db.delete(occurrences)
       .where(and(eq(occurrences.seriesId, id), isAfter))
@@ -139,23 +199,32 @@ export function withoutTaken(planned: string[], kept: string[]): string[] {
 
 /**
  * Payments that the owner took away from an occurrence are refused by the whole series. That must
- * outlast the occurrence, so another one of the series takes over what was noted with it.
+ * outlast the occurrence, so another one of the series takes over what was noted with it. When none is
+ * left, one of those stays as dismissed.
  */
 function keepingRefusals(db: Db, seriesId: string, change: () => void) {
+  const isOwn = eq(occurrences.seriesId, seriesId);
   const refusals = () =>
     db
-      .select({ transactionId: rejections.transactionId })
+      .select({ transactionId: rejections.transactionId, occurrence: occurrences })
       .from(rejections)
       .innerJoin(occurrences, eq(occurrences.id, rejections.occurrenceId))
-      .where(eq(occurrences.seriesId, seriesId))
-      .all()
-      .map(({ transactionId }) => transactionId);
+      .where(isOwn)
+      .orderBy(asc(occurrences.scheduledDate))
+      .all();
   const before = refusals();
   change();
-  if (before.length === 0) return;
-  const after = refusals();
-  const heir = db.select().from(occurrences).where(eq(occurrences.seriesId, seriesId)).get();
-  for (const transactionId of before.filter((id) => !after.includes(id))) {
-    if (heir) db.insert(rejections).values({ transactionId, occurrenceId: heir.id }).run();
+  const left = new Set(refusals().map(({ transactionId }) => transactionId));
+  const lost = before.filter(({ transactionId }) => !left.has(transactionId));
+  const [first] = lost;
+  if (!first) return;
+  let heir = db.select().from(occurrences).where(isOwn).get();
+  if (!heir) {
+    heir = { ...first.occurrence, status: 'dismissed' };
+    db.insert(occurrences).values(heir).run();
+  }
+  for (const { transactionId } of lost) {
+    const values = { transactionId, occurrenceId: heir.id };
+    db.insert(rejections).values(values).onConflictDoNothing().run();
   }
 }

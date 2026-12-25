@@ -1,5 +1,6 @@
 import {
   type AnySQLiteColumn,
+  customType,
   index,
   integer,
   primaryKey,
@@ -7,12 +8,31 @@ import {
   text,
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
-import type { Schedule } from '../../shared/recurrence.ts';
+import { type Schedule, scheduleSchema } from '../../shared/recurrence.ts';
 import { accounts } from './accounts.ts';
 import { categories } from './categories.ts';
-import { createdAt, date, flag, id, json, money, timestamps } from './columns.ts';
+import { createdAt, date, flag, id, money, timestamps } from './columns.ts';
 import { payees } from './payees.ts';
 import { transactions } from './transactions.ts';
+
+/**
+ * A schedule as JSON, checked each time it is read. Null is one that this version cannot read, so
+ * that a damaged row stops nothing but itself. It cannot be written.
+ */
+const schedule = customType<{ data: Schedule | null; driverData: string }>({
+  dataType: () => 'text',
+  toDriver(value) {
+    if (value === null) throw new Error('A series needs a schedule');
+    return JSON.stringify(value);
+  },
+  fromDriver(text) {
+    try {
+      return scheduleSchema.safeParse(JSON.parse(text)).data ?? null;
+    } catch {
+      return null;
+    }
+  },
+});
 
 export const recurringSeries = sqliteTable('recurring_series', {
   id: id(),
@@ -28,7 +48,7 @@ export const recurringSeries = sqliteTable('recurring_series', {
   /** The receiving account of a transfer. */
   toAccountId: text().references(() => accounts.id, { onDelete: 'cascade' }),
   categoryId: text().references(() => categories.id),
-  schedule: json<Schedule>().notNull(),
+  schedule: schedule().notNull(),
   startDate: date().notNull(),
   /** Set by hand or by ending the series, which keeps its history. */
   endDate: date(),

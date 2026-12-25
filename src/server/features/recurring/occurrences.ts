@@ -13,6 +13,7 @@ import {
 } from '../../../shared/recurring.ts';
 import { fail } from '../../lib/errors.ts';
 import { createTransaction } from '../../lib/transactions.ts';
+import { isAfterEnd } from './generate.ts';
 import { findAccount, transferCategory } from './series.ts';
 import { forgetPayments, payOccurrences, refuse, settle, unrefuse } from './settle.ts';
 
@@ -24,14 +25,19 @@ const refusals: Record<OccurrenceStatus, string> = {
   dismissed: 'This one is dismissed. Restore it first.',
 };
 
-function find(db: Db, id: string, status: OccurrenceStatus) {
-  const found =
+function read(db: Db, id: string) {
+  return (
     db
       .select({ occurrence: occurrences, of: series })
       .from(occurrences)
       .innerJoin(series, eq(series.id, occurrences.seriesId))
       .where(eq(occurrences.id, id))
-      .get() ?? fail(404, 'No such occurrence');
+      .get() ?? fail(404, 'No such occurrence')
+  );
+}
+
+function find(db: Db, id: string, status: OccurrenceStatus) {
+  const found = read(db, id);
   const actual = found.occurrence.status;
   if (actual !== status) fail(409, refusals[actual], { code: `is_${actual}` });
   return found;
@@ -50,10 +56,15 @@ const setStatus = (db: Db, id: string, status: OccurrenceStatus) =>
 export function updateOccurrence(db: Db, id: string, changes: OccurrenceUpdate): string[] {
   return db.transaction((tx) => {
     const { of } = find(tx, id, 'open');
-    const { amount, ...others } = changes;
+    const { amount, excludeFromPlan, ...others } = changes;
     if (amount) checkDirection(of.kind, amount);
-    // The amount of the series is no amount of its own, so a form can send what it showed.
-    const own = amount === undefined ? {} : { amount: amount === of.amount ? null : amount };
+    // What the series has is nothing of its own, so a form can send what it showed.
+    const own = {
+      ...(amount !== undefined && { amount: amount === of.amount ? null : amount }),
+      ...(excludeFromPlan !== undefined && {
+        excludeFromPlan: excludeFromPlan === of.excludeFromPlan ? null : excludeFromPlan,
+      }),
+    };
     const updatedAt = new Date().toISOString();
     tx.update(occurrences)
       .set({ ...others, ...own, updatedAt })
@@ -75,7 +86,7 @@ export function dismissOccurrence(db: Db, id: string) {
 export function restoreOccurrence(db: Db, id: string): string[] {
   return db.transaction((tx) => {
     const { occurrence, of } = find(tx, id, 'dismissed');
-    if (of.endDate !== null && occurrence.scheduledDate > of.endDate) {
+    if (isAfterEnd(occurrence.dueDate, of)) {
       fail(409, 'The series ends before this date', { code: 'after_end' });
     }
     setStatus(tx, id, 'open');
@@ -112,10 +123,14 @@ export function payOccurrence(
   });
 }
 
-/** Links a transaction by hand, whatever its payee, date, amount and account. */
+/**
+ * Links a transaction by hand, whatever its payee, date, amount and account. A date after the end of
+ * its series can get its payment back too, although it is dismissed and cannot be restored.
+ */
 export function linkTransaction(db: Db, id: string, transactionId: string): string[] {
   return db.transaction((tx) => {
-    const { of } = find(tx, id, 'open');
+    const { occurrence, of } = read(tx, id);
+    if (!isAfterEnd(occurrence.dueDate, of) || occurrence.status === 'paid') find(tx, id, 'open');
     const row =
       tx
         .select()
@@ -136,13 +151,16 @@ export function linkTransaction(db: Db, id: string, transactionId: string): stri
   });
 }
 
-/** Takes the payment away and remembers that it is not one of this series. */
+/**
+ * Takes the payment away and remembers that it is not one of this series. After the end of the series
+ * nothing is due, so there it does not ask for another payment.
+ */
 export function unlinkTransaction(db: Db, id: string): string[] {
   return db.transaction((tx) => {
-    find(tx, id, 'paid');
+    const { occurrence, of } = find(tx, id, 'paid');
     const released = forgetPayments(tx, [id]);
     for (const transactionId of released) refuse(tx, transactionId, id);
-    setStatus(tx, id, 'open');
+    setStatus(tx, id, isAfterEnd(occurrence.dueDate, of) ? 'dismissed' : 'open');
     return [...new Set([...released, ...settle(tx)])];
   });
 }

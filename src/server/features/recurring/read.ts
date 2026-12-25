@@ -1,4 +1,5 @@
 import { and, asc, eq, getTableColumns, gte, isNull, lte, or, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
@@ -12,6 +13,7 @@ import { nextOccurrences } from '../../../shared/recurrence.ts';
 import {
   type KindTotals,
   type Occurrence,
+  type OccurrenceList,
   type OccurrenceQuery,
   type RecurringList,
   type Series,
@@ -19,6 +21,7 @@ import {
   totalRanges,
 } from '../../../shared/recurring.ts';
 import { fail } from '../../lib/errors.ts';
+import { readHorizon, recurrenceOf, type SeriesRow } from './generate.ts';
 import { expectedAmount } from './settle.ts';
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
@@ -26,11 +29,13 @@ const { compare } = new Intl.Collator('en-CA', { numeric: true });
 /** In the order they are due. */
 function readOccurrences(db: Db, where: SQL | undefined, on: string): Occurrence[] {
   const own = getTableColumns(occurrences);
+  // Without the schedule, which would be read and checked again for each date.
+  const { schedule: _, ...of } = getTableColumns(series);
   return db
     .select({
       own,
       expected: expectedAmount,
-      of: series,
+      of,
       currency: accounts.currency,
       payment: transactions,
     })
@@ -53,11 +58,13 @@ function readOccurrences(db: Db, where: SQL | undefined, on: string): Occurrence
         amount: payment?.amount ?? expected,
         overdue: status === 'open' && dueDate < on,
         edited:
-          own.amount !== null ||
+          // A new amount of the series leaves the old one with what was due before; see `keepPastAmounts`.
+          (own.amount !== null && dueDate >= on) ||
           own.excludeFromPlan !== null ||
           notes !== null ||
           dueDate !== scheduledDate,
         excludeFromPlan: own.excludeFromPlan ?? of.excludeFromPlan,
+        excludeFromReports: of.excludeFromReports,
         transaction: payment && {
           id: payment.id,
           date: payment.date,
@@ -68,12 +75,14 @@ function readOccurrences(db: Db, where: SQL | undefined, on: string): Occurrence
     });
 }
 
+/** Ask for what is overdue without `from`, because it can be from any time before. */
 export const listOccurrences = (
   db: Db,
   { from, to, settledFrom, status, seriesId }: OccurrenceQuery,
   on: string,
-): Occurrence[] =>
-  readOccurrences(
+): OccurrenceList => ({
+  horizon: readHorizon(db, on),
+  occurrences: readOccurrences(
     db,
     and(
       from ? gte(occurrences.dueDate, from) : undefined,
@@ -85,7 +94,8 @@ export const listOccurrences = (
       seriesId ? eq(occurrences.seriesId, seriesId) : undefined,
     ),
     on,
-  );
+  ),
+});
 
 export const readOccurrence = (db: Db, id: string, on: string): Occurrence =>
   readOccurrences(db, eq(occurrences.id, id), on)[0] ?? fail(404, 'No such occurrence');
@@ -94,35 +104,49 @@ const sum = (list: Occurrence[]) => list.reduce((total, { amount }) => total + a
 const inRange = (list: Occurrence[], { from, to }: { from: string; to: string }) =>
   list.filter(({ dueDate }) => dueDate >= from && dueDate <= to);
 
+function problemOf(row: SeriesRow, closedAt: string | null): Series['problem'] {
+  if (!recurrenceOf(row)) return 'schedule_unreadable';
+  if (closedAt !== null) return 'account_closed';
+  return row.payeeId === null ? 'no_payee' : null;
+}
+
 export function listSeries(db: Db, on: string): RecurringList {
   const { month, year } = totalRanges(on);
-  // What is overdue can be from any time before, and everything else that is shown is from now on.
-  const open = listOccurrences(db, { status: 'open', to: year.to }, on);
-  const paid = listOccurrences(db, { status: 'paid', from: month.from, to: year.to }, on);
+  // What is overdue can be from any time before, and what comes next can be after the year.
+  const { occurrences: open } = listOccurrences(db, { status: 'open' }, on);
+  const paidRange = { from: month.from, to: year.to };
+  const { occurrences: paid } = listOccurrences(db, { status: 'paid', ...paidRange }, on);
   const counted = [...open, ...paid];
   const bySeries = Map.groupBy(counted, ({ seriesId }) => seriesId);
 
+  const destination = alias(accounts, 'destination');
   const rows = db
     .select({
       row: series,
       payeeName: payees.name,
       currency: accounts.currency,
       closedAt: accounts.closedAt,
+      toClosedAt: destination.closedAt,
     })
     .from(series)
     .innerJoin(accounts, eq(accounts.id, series.accountId))
+    .leftJoin(destination, eq(destination.id, series.toAccountId))
     .leftJoin(payees, eq(payees.id, series.payeeId))
     .all()
-    .map(({ row, payeeName, currency, closedAt }): Series => {
+    .map(({ row, payeeName, currency, closedAt, toClosedAt }): Series => {
       const { matchWindowDays: _, createdAt, updatedAt, ...details } = row;
       const own = bySeries.get(row.id) ?? [];
       const next = own.find(({ status, dueDate }) => status === 'open' && dueDate >= on);
+      const recurrence = recurrenceOf(row);
+      const goesOn = recurrence
+        ? nextOccurrences(recurrence, on, 1).length > 0
+        : row.endDate === null || row.endDate > on;
       return {
         ...details,
         payeeName,
         currency,
-        ended: !next && nextOccurrences(row, on, 1).length === 0,
-        problem: closedAt !== null ? 'account_closed' : row.payeeId === null ? 'no_payee' : null,
+        ended: !next && !goesOn,
+        problem: problemOf(row, closedAt ?? toClosedAt),
         next: next ? { id: next.id, dueDate: next.dueDate, amount: next.amount } : null,
         overdueCount: own.filter(({ overdue }) => overdue).length,
         yearly: sum(inRange(own, year)),
