@@ -797,6 +797,15 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
 - Unit, API and e2e tests all run in the time zone `America/Toronto` (`vite.config.ts` and
   `playwright.config.ts`), so that a date that shifts by a time zone fails on every machine. In UTC,
   as in CI, it would not show.
+- Tests pass on any date. The seeded records end today, so what a month has, how many there are and
+  how many are pending all change from day to day. Compare with what the database has, or with records
+  the test adds, and find a row by a filter instead of its place in the whole register. To run a suite
+  on another date, with the clock of Node and the browser moved to noon of that day:
+  `OPENFIN_TEST_DATE=2028-02-29 pnpm test`, or `pnpm e2e`. Try the first and last day of a month and
+  year, and 29 February.
+- A test in `src/web` waits up to 15 s for what it looks for (`src/web/test-setup.ts`) and any Vitest
+  test may take 30 s, as a machine that runs several checkouts can be very slow. Do not set shorter
+  times in a test, except to show that something does not appear.
 - Test data is synthetic. Real financial data never enters the repository.
 
 ## Schema changes
