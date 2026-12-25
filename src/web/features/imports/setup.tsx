@@ -29,7 +29,7 @@ import {
   sourceText,
 } from './labels';
 import { blockerId, isEmpty, Question, Words } from './question';
-import { type Changes, editCsv } from './use-changes';
+import { type Changes, editBank, editCsv } from './use-changes';
 
 /** `id` is for the heading, which can take the focus. */
 export function Panel({
@@ -164,14 +164,16 @@ export function Reading({ changes }: { changes: Changes }) {
               ? `Read with “${profileName}”, which you saved before${profileAccount ? ` for ${profileAccount}` : ''}.`
               : sourceText(shown)}
           </p>
-          <Button
-            variant="outline"
-            className="max-md:h-10"
-            aria-expanded={isOpen}
-            onClick={() => setIsOpen(!isOpen)}
-          >
-            {isOpen ? 'Hide the settings' : 'Change this'}
-          </Button>
+          {mapping.format !== 'open-fin' && (
+            <Button
+              variant="outline"
+              className="max-md:h-10"
+              aria-expanded={isOpen}
+              onClick={() => setIsOpen(!isOpen)}
+            >
+              {isOpen ? 'Hide the settings' : 'Change this'}
+            </Button>
+          )}
         </div>
         {half && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-destructive/50 p-3">
@@ -192,24 +194,24 @@ export function Reading({ changes }: { changes: Changes }) {
         {questions.map((blocker) => (
           <Question key={blockerId(blocker)} blocker={blocker} changes={changes} />
         ))}
-        {isOpen && (
+        {isOpen && mapping.format !== 'open-fin' && (
           <div className="space-y-4">
             {mapping.format === 'csv' && <CsvSettings mapping={mapping} changes={changes} />}
             <div className="flex flex-wrap gap-x-8 gap-y-3">
               <Flag
                 label="Swap money in and money out"
                 checked={mapping.negate}
-                onChange={(negate) => read((now) => ({ ...now, negate }))}
+                onChange={(negate) => read(editBank((now) => ({ ...now, negate })))}
               />
               <Flag
                 label="Take the payee from the details"
                 checked={mapping.memoAsPayee}
-                onChange={(memoAsPayee) => read((now) => ({ ...now, memoAsPayee }))}
+                onChange={(memoAsPayee) => read(editBank((now) => ({ ...now, memoAsPayee })))}
               />
               <Flag
                 label="Ignore the ids of the bank"
                 checked={mapping.idsUnstable}
-                onChange={(idsUnstable) => read((now) => ({ ...now, idsUnstable }))}
+                onChange={(idsUnstable) => read(editBank((now) => ({ ...now, idsUnstable })))}
               />
             </div>
           </div>

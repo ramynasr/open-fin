@@ -40,7 +40,7 @@ import {
   updateTransactions,
 } from '../../lib/transactions.ts';
 import { deleteAccount } from '../accounts/service.ts';
-import { importCalls, nothing, statement } from './testing.ts';
+import { importCalls, negates, nothing, statement } from './testing.ts';
 
 let { app, db } = testApp();
 let accountId: string;
@@ -786,7 +786,7 @@ it('forgets the mapping an import had saved, or brings back the one before', asy
   const names = async () =>
     (await call<{ items: ImportProfile[] }>('GET', '/profiles')).items.map(({ name, mapping }) => [
       name,
-      mapping.negate,
+      negates(mapping),
     ]);
   const save = async (file: string, negate: boolean, profileName: string) => {
     const { id, mapping } = await upload(file);

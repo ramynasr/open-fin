@@ -7,13 +7,19 @@ import { type LedgerFilter, type LedgerLine, ledgerLines } from '../../lib/ledge
 import { readTransfers } from './links.ts';
 import { ledgerFilterOf } from './read.ts';
 
+interface Whole {
+  amount: number;
+  notes: string | null;
+  checkNumber: string | null;
+}
+
 /** What a cell can need besides the line itself. */
 interface Names {
   account: Map<string, string>;
   category: Map<string, string>;
   tag: Map<string, string>;
   /** The transaction behind a line, which for a part is the whole split. */
-  whole: Map<string, { notes: string | null; checkNumber: string | null }>;
+  whole: Map<string, Whole>;
   /** By the id of a line, its link to the other side of a transfer. */
   transfer: Map<string, { id: string }>;
 }
@@ -60,6 +66,13 @@ export const exportColumns: [name: string, cell: (line: LedgerLine, names: Names
   ['Split ID', (line) => line.parentId],
   ['Account ID', (line) => line.accountId],
   ['Transfer ID', (line, { transfer }) => transfer.get(line.id)?.id ?? null],
+  [
+    'Split amount',
+    (line, { whole }) => {
+      const split = line.parentId && whole.get(line.parentId);
+      return split ? { amount: split.amount } : null;
+    },
+  ],
 ];
 
 const rowsAtOnce = 1000;
@@ -121,9 +134,12 @@ function readNames(db: Db, lines: LedgerLine[]): Names {
         .all()
         .map(({ id, name }) => [id, name]),
     );
-  const { id, notes, checkNumber } = transactions;
+  const { id, amount, notes, checkNumber } = transactions;
   const behind = [...new Set(lines.map((line) => line.transactionId))];
-  const whole = db.select({ id, notes, checkNumber }).from(transactions).where(inIds(id, behind));
+  const whole = db
+    .select({ id, amount, notes, checkNumber })
+    .from(transactions)
+    .where(inIds(id, behind));
   return {
     account: byId(accounts),
     category: byId(categories),

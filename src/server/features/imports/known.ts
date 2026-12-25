@@ -10,6 +10,7 @@ import { addDays } from '../../../shared/dates.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { readLinked } from '../transactions/links.ts';
 import { type Incoming, keyLength, matchDays, type Stored, type Tombstone } from './dedupe.ts';
+import { ownSource } from './own.ts';
 
 /**
  * Further content keys of a transaction are kept with its external ids, under this source, so that
@@ -44,9 +45,11 @@ export function loadKnown(
 
   const known = transactionExternalIds;
   const hasKey = (column: SQLWrapper) => hasContent(column, keys);
+  // An id of the app itself is of one transaction in any account, and can be of one that is here.
+  const isOwn = idSource === ownSource;
   const ofSource = (source: string, match: SQL) =>
     sql`${transactions.id} in (select ${known.transactionId} from ${known} where ${and(
-      inIds(known.accountId, accountIds),
+      isOwn ? undefined : inIds(known.accountId, accountIds),
       eq(known.source, source),
       match,
     )})`;
@@ -79,6 +82,7 @@ export function loadKnown(
           ofSource(idSource, inIds(known.externalId, externalIds)),
           ofSource(contentSource, hasKey(known.externalId)),
           hasKey(fingerprint),
+          isOwn ? inIds(id, externalIds) : undefined,
         ),
       ),
     )
@@ -102,7 +106,14 @@ export function loadKnown(
   const isFound = db
     .select({ id: removedRow })
     .from(importTombstones)
-    .where(or(inIds(importTombstones.accountId, accountIds), hasKey(importTombstones.fingerprint)));
+    .where(
+      or(
+        inIds(importTombstones.accountId, accountIds),
+        hasKey(importTombstones.fingerprint),
+        isOwn ? inIds(removedRow, externalIds) : undefined,
+        isOwn ? inIds(importTombstones.externalId, externalIds) : undefined,
+      ),
+    );
   const facts = db.select().from(importTombstones).where(sql`${removedRow} in ${isFound}`).all();
   const byRow = Map.groupBy(facts, ({ id, rowId }) => rowId ?? id);
   const tombstones = [...byRow].map(

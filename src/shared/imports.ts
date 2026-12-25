@@ -3,9 +3,12 @@ import { isoDate } from './dates.ts';
 import { idSchema } from './ids.ts';
 import { type Currency, currencies } from './money.ts';
 
-/** Files larger than this are refused. */
+/** Files of a bank that are larger than this are refused. */
 export const maxFileBytes = 10 * 1024 * 1024;
 export const maxFileRows = 50_000;
+/** The app's own export has the lines of many years, and more in each. */
+export const maxOwnFileBytes = 25 * 1024 * 1024;
+export const maxOwnFileRows = 100_000;
 
 export const dateOrders = ['YMD', 'DMY', 'MDY'] as const;
 export type DateOrder = (typeof dateOrders)[number];
@@ -93,8 +96,13 @@ export const csvMapping = z.strictObject({
 export type CsvMapping = z.infer<typeof csvMapping>;
 
 export const ofxMapping = z.strictObject({ format: z.literal('ofx'), ...quirks });
-export const importMapping = z.discriminatedUnion('format', [csvMapping, ofxMapping]);
+export type OfxMapping = z.infer<typeof ofxMapping>;
+/** The app's own export of transactions. All of it is known, so there is nothing to choose. */
+export const ownMapping = z.strictObject({ format: z.literal('open-fin') });
+export const importMapping = z.discriminatedUnion('format', [csvMapping, ofxMapping, ownMapping]);
 export type ImportMapping = z.infer<typeof importMapping>;
+/** How the file of a bank is read. */
+export type BankMapping = CsvMapping | OfxMapping;
 
 /** An account as the file names it. */
 export interface FileAccount {
@@ -172,8 +180,11 @@ export type RowProblem = 'date' | 'amount' | 'currency';
  * but is not changed, because it is split or mirrored in another account; the owner has to.
  * `id_repeated`: the bank's id also belongs to another transaction, so it was not used. `id_reused`:
  * it was used and the row is skipped, but its day, text or amount could be of another transaction.
+ * Only in the app's own export: `differs`, the transaction with its id has another day, amount or
+ * account now, and `split_part`, the file has only some parts of the split.
  */
-export type RowNote = 'amount_changed' | 'split' | 'transfer' | 'id_repeated' | 'id_reused';
+export type RowNote =
+  'amount_changed' | 'split' | 'transfer' | 'id_repeated' | 'id_reused' | 'differs' | 'split_part';
 
 export interface ImportRow {
   /** Its line in the file, or its place in an OFX file, counted from 1. Names the row. */
@@ -190,6 +201,8 @@ export interface ImportRow {
   newCategory: string | null;
   tags: string[];
   notes: string | null;
+  /** How many parts it is split into, which only the app's own export says. */
+  parts: number;
   pending: boolean;
   proposal: Proposal;
   action: ImportAction;
@@ -309,6 +322,8 @@ export interface ImportPreview extends ImportBatch {
   balancesLeftOut: BalanceLeftOut[];
   /** Rows that are skipped because of a bank's id that may since be of another transaction. */
   reusedIds: number;
+  /** Splits that come in with only some of their parts, because the file has no more of them. */
+  splitParts: number;
   /** Rows that the page says something about, such as that the bank gave their id to others too. */
   notedRows: number;
   sums: ImportSums[];
@@ -394,7 +409,7 @@ export const importSetup = z.strictObject({
 });
 export type ImportSetup = z.infer<typeof importSetup>;
 
-const lines = z.array(z.int().min(1)).max(maxFileRows);
+const lines = z.array(z.int().min(1)).max(maxOwnFileRows);
 /** Rows by line, or all with a proposal but some. */
 export const importDecision = z.strictObject({
   expect,
