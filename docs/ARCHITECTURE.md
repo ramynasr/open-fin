@@ -756,9 +756,14 @@ app never asks for a bank password and never signs in to a bank by itself.
 - **A row that comes again under its id** is skipped by the import, even with another amount. `correctRows`
   changes the transaction first, but only when it still has the amount that the bank sent before and is
   not split or linked. Otherwise it stays as the owner left it, and the run says so (`changed`).
-- **Rows that are pending still** go along at the end of the hand-over (`stillPending`), although nothing about
-  them changed. The import gives one transaction to one row, so another purchase at the same shop is not taken
-  for one of them.
+- **Rows that the bank still has** go along at the end of the hand-over (`knownBeside`), although nothing about
+  them changed: what is pending, and what a new row looks the same as. The import gives one transaction to
+  one row, so another purchase at the same shop, or a second equal one of the same day, is not taken for one of
+  them.
+- **One that posts with another amount while it is split or linked** keeps its amount and gets the id, but is
+  no longer pending (`postBlocked`). Otherwise the next purchase at that shop would be taken for it.
+- **Two ids of one transaction in one answer** are two purchases (`tellApart`). That comes about when an answer
+  lacked a pending row, and one that posted with the same amount was taken for it. The first is new again then.
 - **The balance** of a bank is from the middle of a day, and `account_balance_anchors` holds the end of one. So
   the hand-over takes off what posted on that day and gives the balance of the day before. It gives none when
   some rows of that day may be missing, and never replaces one that the owner entered. A balance that is
@@ -766,7 +771,9 @@ app never asks for a bank password and never signs in to a bank by itself.
 - **Not done yet**: a pending row that was imported and then vanished at the bank stays as pending. A bank that
   gives amounts with the opposite sign cannot be used. When purchases of nearly the same amount at one shop are
   pending just while the owner moves to another host, one can be taken for the other. A transaction that the owner
-  deleted comes again when another host sends it with another text.
+  deleted comes again when another host sends it with another text, and a pending one also when it posts under
+  another id: the bank did charge it, and nothing says for sure that it is the same. A bank that moves a row to
+  another day under the same id does not move the transaction.
 
 ## Adding a kind of notice
 

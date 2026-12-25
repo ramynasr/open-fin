@@ -1,9 +1,11 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { syncRuns, transactionExternalIds, transactions } from '../../../db/schema/index.ts';
 import { addDays } from '../../../shared/dates.ts';
 import type { SyncRow } from '../../../shared/sync.ts';
 import { fail } from '../../lib/errors.ts';
+import { contentKey, keyOf } from '../imports/dedupe.ts';
+import { contentSource } from '../imports/known.ts';
 import {
   idSourceOf,
   isChecked,
@@ -51,10 +53,11 @@ export interface Handover {
   /** For each key, what the owner agreed with. `finishHandover` refuses when it has changed since. */
   readings: Record<string, string>;
   /**
-   * How many rows at the end of `parsed.rows` are only there because the bank still has them as pending.
-   * The import finds their transactions by their ids, and so gives those to no other row.
+   * How many rows at the end of `parsed.rows` are only there because the bank still has them, and how
+   * many of those have a transaction that is not deleted. The import finds their transactions by their
+   * ids, and so gives those to no other row.
    */
-  stillPending: number;
+  known: { rows: number; live: number };
   parsed: {
     rows: HandoverRow[];
     balances: { accountKey: string; currency: string | null; date: string; balance: number }[];
@@ -65,25 +68,46 @@ export interface Handover {
   };
 }
 
-/** Whether a transaction that is not deleted has this id. */
-const isImported = (db: Db, id: { accountId: string; source: string; externalId: string }) => {
+/** The transaction that has this id, also a deleted one, with all the contents it is known by. */
+function findImported(db: Db, id: { accountId: string; source: string; externalId: string }) {
   const { accountId, source, externalId, transactionId } = transactionExternalIds;
-  return (
-    db
-      .select({ transactionId })
-      .from(transactionExternalIds)
-      .innerJoin(transactions, eq(transactions.id, transactionId))
-      .where(
-        and(
-          eq(accountId, id.accountId),
-          eq(source, id.source),
-          eq(externalId, id.externalId),
-          isNull(transactions.deletedAt),
-        ),
-      )
-      .get() !== undefined
-  );
-};
+  const isIt = [eq(accountId, id.accountId), eq(source, id.source), eq(externalId, id.externalId)];
+  const found = db
+    .select({ row: transactions })
+    .from(transactionExternalIds)
+    .innerJoin(transactions, eq(transactions.id, transactionId))
+    .where(and(...isIt))
+    .get()?.row;
+  if (!found) return;
+  const later = db
+    .select({ print: externalId })
+    .from(transactionExternalIds)
+    .where(and(eq(transactionId, found.id), eq(source, contentSource)))
+    .all();
+  const prints = [found.fingerprint ?? '', ...later.map(({ print }) => print)];
+  return { ...found, contents: prints.map(keyOf) };
+}
+
+/**
+ * Of the rows that the bank still has, those that the import has to see beside the new ones: what is
+ * pending, and what a new row looks the same as. Without them, the second of two equal purchases of one
+ * day would be taken for the first when it comes in a later sync. One that is no longer here, such as
+ * after the import was undone, would come again.
+ */
+function knownBeside(db: Db, account: WaitingAccount, accountId: string, source: string) {
+  const contents = new Set(account.rows.map((row) => contentKey({ ...row, accountId })));
+  return (account.stillThere ?? []).flatMap((row) => {
+    const found = findImported(db, { accountId, source, externalId: row.externalId });
+    if (!found) return [];
+    const isLive = found.deletedAt === null;
+    const isPending = row.pending && isLive;
+    // The import would change one that the owner made pending again.
+    const isAlike =
+      (row.pending || found.status !== 'pending' || !isLive) &&
+      found.contents.some((content) => contents.has(content));
+    return isPending || isAlike ? [{ row, isLive }] : [];
+  });
+}
 
 /** The links whose rows may go to the import: read as the owner agreed, and in the same currency. */
 const readyLinks = (db: Db, connection: Connection): Map<string, MappedLink> =>
@@ -119,17 +143,16 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
         ...{ checkNumber: null, category: null, tags: [], notes: null },
       }));
     const rows = ready.flatMap((account) => toRows(account, account.rows));
-    // One that is no longer here, such as after the import was undone, would come again.
-    const stillPending = ready.flatMap((account) => {
-      const isHere = ({ externalId }: SyncRow) =>
-        isImported(db, { accountId: account.link.accountId, source: idSource, externalId });
-      return toRows(account, (account.stillPending ?? []).filter(isHere));
-    });
+    const known = ready.flatMap((account) =>
+      knownBeside(db, account, account.link.accountId, idSource).map(({ row, isLive }) => ({
+        ...{ rows: toRows(account, [row]), isLive },
+      })),
+    );
     return {
       runId,
       // One run asks one host only.
       idSource,
-      stillPending: stillPending.length,
+      known: { rows: known.length, live: known.filter(({ isLive }) => isLive).length },
       routes: ready.map(({ link, rows }) => {
         return {
           ...{ key: link.id, currency: link.currency },
@@ -138,7 +161,10 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
       }),
       readings: Object.fromEntries(ready.map(({ link }) => [link.id, readingOf(connection, link)])),
       parsed: {
-        rows: [...rows, ...stillPending].map((row, index) => ({ line: index + 1, ...row })),
+        rows: [...rows, ...known.flatMap((one) => one.rows)].map((row, index) => ({
+          line: index + 1,
+          ...row,
+        })),
         balances: ready.flatMap(({ link, of, ...account }) => {
           const known = dayBefore(account, link);
           return known ? [{ ...of, ...known }] : [];

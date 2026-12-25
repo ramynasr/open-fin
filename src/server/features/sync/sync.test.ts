@@ -452,7 +452,7 @@ describe('the hand-over to the import', () => {
       idSource: 'simplefin:bridge.example',
       routes: [{ key, currency: 'CAD', rows: 2, accountId: chequing.id }],
       readings: { [key]: expect.any(String) },
-      stillPending: 0,
+      known: { rows: 0, live: 0 },
       parsed: {
         rows: [
           expect.objectContaining({

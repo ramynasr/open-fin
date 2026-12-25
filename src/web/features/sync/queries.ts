@@ -1,8 +1,14 @@
-import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  type QueryClient,
+  type UseMutationResult,
+  useMutation,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { LinkMapping, LinkUpdate, SyncConnection, SyncRun } from '@/shared/sync';
 import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
+import { useOnePress } from '@/web/lib/use-one-press';
 
 export const isRunning = ({ runs: [latest] }: SyncConnection) => latest?.status === 'running';
 
@@ -64,38 +70,49 @@ function announce({ lastError, runs: [latest] }: SyncConnection) {
   else toast.error(errors[0]?.message ?? 'The sync did not work');
 }
 
+/** A double press sends one request. */
+function useOneRequest<Data, Variables>(mutation: UseMutationResult<Data, Error, Variables>) {
+  const { press } = useOnePress();
+  const mutate: typeof mutation.mutate = (...change) => press(() => mutation.mutate(...change));
+  return { ...mutation, mutate };
+}
+
 export function useSync({ id }: SyncConnection) {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: () => send(api.sync.connections[':id'].sync.$post({ param: { id } })),
-    onSuccess: (connection) => {
-      showConnection(client, connection);
-      announce(connection);
-      void refresh(client);
-    },
-    onError: (error) => {
-      showError(error);
-      void invalidate(client, 'sync');
-    },
-  });
+  return useOneRequest(
+    useMutation({
+      mutationFn: () => send(api.sync.connections[':id'].sync.$post({ param: { id } })),
+      onSuccess: (connection) => {
+        showConnection(client, connection);
+        announce(connection);
+        void refresh(client);
+      },
+      onError: (error) => {
+        showError(error);
+        void invalidate(client, 'sync');
+      },
+    }),
+  );
 }
 
 /** Looks for accounts that were added at the provider. */
 export function useFindAccounts({ id, links }: SyncConnection) {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: () => send(api.sync.connections[':id'].accounts.$post({ param: { id } })),
-    onSuccess: (connection) => {
-      showConnection(client, connection);
-      const added = connection.links.length - links.length;
-      if (connection.lastError) toast.error(connection.lastError);
-      else toast.success(added > 0 ? `${plural(added, 'new account')} found` : 'No new accounts');
-    },
-    onError: (error) => {
-      showError(error);
-      void invalidate(client, 'sync');
-    },
-  });
+  return useOneRequest(
+    useMutation({
+      mutationFn: () => send(api.sync.connections[':id'].accounts.$post({ param: { id } })),
+      onSuccess: (connection) => {
+        showConnection(client, connection);
+        const added = connection.links.length - links.length;
+        if (connection.lastError) toast.error(connection.lastError);
+        else toast.success(added > 0 ? `${plural(added, 'new account')} found` : 'No new accounts');
+      },
+      onError: (error) => {
+        showError(error);
+        void invalidate(client, 'sync');
+      },
+    }),
+  );
 }
 
 export function useDeleteConnection({ id }: SyncConnection, name: string) {
@@ -132,13 +149,15 @@ export function useMapLink(id: string) {
 
 export function useUpdateLink(id: string) {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: (json: LinkUpdate) => send(api.sync.links[':id'].$patch({ param: { id }, json })),
-    onSuccess: (connection, { checkedFor }) => {
-      showConnection(client, connection);
-      // What the owner agrees with is imported at once.
-      if (checkedFor) void refresh(client);
-    },
-    onError: showError,
-  });
+  return useOneRequest(
+    useMutation({
+      mutationFn: (json: LinkUpdate) => send(api.sync.links[':id'].$patch({ param: { id }, json })),
+      onSuccess: (connection, { checkedFor }) => {
+        showConnection(client, connection);
+        // What the owner agrees with is imported at once.
+        if (checkedFor) void refresh(client);
+      },
+      onError: showError,
+    }),
+  );
 }

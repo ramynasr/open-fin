@@ -413,6 +413,21 @@ describe('a connection', () => {
     await waitFor(() => expect(document.activeElement).toBe(field));
   });
 
+  it.each(['Sync now', 'Try again'])(
+    'sends one request for a double press on “%s”',
+    async (name) => {
+      const lastError = name === 'Try again' ? 'Your bank could not be reached' : null;
+      const changes = open([connection({ lastError })], () => connection());
+      const sync = await button(name);
+      // Both before the page is drawn anew.
+      sync.click();
+      sync.click();
+      await waitFor(() => expect(changes).not.toHaveLength(0));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(changes).toHaveLength(1);
+    },
+  );
+
   it('keeps the focus on “Sync now” while it syncs', async () => {
     const held = Promise.withResolvers<SyncConnection>();
     open([connection()], () => held.promise);

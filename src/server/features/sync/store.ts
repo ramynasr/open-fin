@@ -56,8 +56,11 @@ export interface WaitingAccount {
    * Missing when some of them may not have come.
    */
   postedThatDay?: number;
-  /** Rows that are as they were, and pending. Another purchase must not be taken for one of them. */
-  stillPending?: SyncRow[];
+  /**
+   * Rows that are as they were. Another purchase must not be taken for one of them. Those that posted
+   * are only here beside rows that are new.
+   */
+  stillThere?: SyncRow[];
 }
 
 /** What one sync brought, as long as some of it waits. */
