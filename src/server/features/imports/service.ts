@@ -83,10 +83,9 @@ const plainName = (name: string) =>
     .slice(0, 200)
     .toWellFormed();
 
-export const tooLarge = () =>
-  fail(413, 'This file is too large. Files can have 10 MB, and an export of Open Fin 25 MB.', {
-    code: 'file_too_large',
-  });
+export const tooLargeText =
+  'This file is too large. Files can have 10 MB, and an export of Open Fin 25 MB.';
+export const tooLarge = () => fail(413, tooLargeText, { code: 'file_too_large' });
 
 /** Reads a file and keeps it as a preview. Nothing else is changed. */
 export async function createFromFile(

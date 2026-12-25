@@ -1038,6 +1038,7 @@ bank in this:
   has.
 - `BatchChanges.made` keeps `readWork` of rows that came with parts or a flag. For the rows of a bank, having
   those means that the owner has worked on them, and undo asks; here it only does when they have changed.
+- In the folder it always waits for the owner, because no profile or bank stands for it.
 - It may have 100,000 lines and 25 MB, where any other file has 50,000 and 10 MB.
 
 **Undo asks before it removes edited rows, and refuses when a later import builds on this one.** An
