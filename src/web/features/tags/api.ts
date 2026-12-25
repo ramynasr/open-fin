@@ -27,7 +27,11 @@ export function useCreateTag() {
       return id;
     } catch (error) {
       const existing = clashIn(error as Error);
-      if (existing) return existing.id;
+      if (existing) {
+        // It can be new to this page, for example when it was made in another tab.
+        await invalidate(client, 'tags', 'reference');
+        return existing.id;
+      }
       toast.error((error as Error).message);
       return null;
     }

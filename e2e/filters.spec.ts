@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { closeDatabase, openDatabase } from '../src/db/client';
 import { addAccount } from '../src/server/lib/testing';
+import type { TagItem } from '../src/shared/tags';
 import { expect, test } from './test';
 
 const picker = (page: Page, label: string) =>
@@ -67,7 +68,7 @@ test('a category is found by its name or its parent', async ({ page }) => {
   await expect(picker(page, 'Categories')).toHaveText('Food and drink');
 });
 
-test('tags are added, created and removed', async ({ page }) => {
+test('tags are added, created and removed', async ({ page, app }) => {
   const tags = page.getByRole('group', { name: 'Tags', exact: true });
   await choose(page, 'Tags', 'cottage', 'Cottage');
   await leave(page);
@@ -76,6 +77,10 @@ test('tags are added, created and removed', async ({ page }) => {
   await tags.getByRole('button', { name: 'Remove Cottage' }).press('Enter');
   await expect(tags.getByRole('button', { name: 'Remove Cottage' })).toHaveCount(0);
   await expect(tags.getByRole('button', { name: 'Remove Spinnaker' })).toBeFocused();
+
+  const all = (await (await page.request.get(`${app.url}/api/tags`)).json()) as TagItem[];
+  const { id } = all.find(({ name }) => name === 'Spinnaker') ?? {};
+  expect((await page.request.delete(`${app.url}/api/tags/${id}`)).status()).toBe(204);
 });
 
 test('a payee is completed from a few letters, or is a new one', async ({ page }) => {

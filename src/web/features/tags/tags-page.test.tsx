@@ -4,7 +4,8 @@ import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Usage } from '@/shared/records';
 import type { TagItem } from '@/shared/tags';
-import { testId } from '@/web/lib/testing';
+import { TagPicker } from '@/web/components/tag-picker';
+import { Held, renderWithReference, testId, testReference, typeInto } from '@/web/lib/testing';
 import { act, choose, openPage, press, refusal, unused } from '../records/testing';
 import { useCreateTag } from './api';
 
@@ -115,6 +116,47 @@ describe('the tags page', () => {
       expect(changes).toMatchObject([{ method: 'DELETE', path: `/api/tags/${cottage}` }]),
     );
   });
+});
+
+function CreatingPicker({ onChange }: { onChange: (value: string[]) => void }) {
+  const create = useCreateTag();
+  return (
+    <Held initial={[testId(30)]} onChange={onChange}>
+      {(value, change) => (
+        <TagPicker label="Tags" value={value} onChange={change} onCreate={create} />
+      )}
+    </Held>
+  );
+}
+
+it('gives a tag that was made in another tab once the pickers know it', async () => {
+  let reads = 0;
+  const cabin = { id: testId(38), name: 'Cabin', colour: null };
+  const tags = [...testReference.tags, cabin];
+  vi.stubGlobal('fetch', async (_: string, { method = 'GET' }: RequestInit = {}) => {
+    if (method === 'POST') return refusal(409, 'name_taken', 'Taken', cabin);
+    reads += 1;
+    return Response.json({ ...testReference, tags });
+  });
+  const onChange = vi.fn();
+  const client = new QueryClient();
+  renderWithReference(<CreatingPicker onChange={onChange} />, client);
+  const add = async (name: string) => {
+    typeInto(screen.getByRole('combobox', { name: /^Search/ }), name);
+    fireEvent.click(await screen.findByRole('option', { name: `Create “${name}”` }));
+  };
+  fireEvent.click(screen.getByRole('combobox'));
+  await screen.findByRole('listbox');
+  await add('cabîn');
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith([cottage, cabin.id]));
+  expect(screen.getByRole('button', { name: 'Remove Cabin', hidden: true })).toBeTruthy();
+  expect(screen.queryByText('Unknown tag')).toBeNull();
+
+  await add('cäbin');
+  await waitFor(() => expect(reads).toBe(2));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(onChange, 'chosen already').toHaveBeenCalledOnce();
+  expect(screen.getAllByRole('button', { name: 'Remove Cabin', hidden: true })).toHaveLength(1);
 });
 
 describe('useCreateTag', () => {
