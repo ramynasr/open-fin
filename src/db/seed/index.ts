@@ -8,6 +8,7 @@ import { seedNotifications } from './notifications.ts';
 import { seedPlan } from './plan.ts';
 import { seedRecurring } from './recurring.ts';
 import { seedRules } from './rules.ts';
+import { seedSync } from './sync.ts';
 import { seedTrackers } from './trackers.ts';
 
 export interface SeedContext {
@@ -28,6 +29,7 @@ const seedModules: SeedModule[] = [
   { name: 'base', run: seedBase },
   { name: 'rules', run: seedRules },
   { name: 'recurring', run: seedRecurring },
+  { name: 'sync', run: seedSync },
   { name: 'trackers', run: seedTrackers },
   { name: 'goals', run: seedGoals },
   { name: 'plan', run: seedPlan },
