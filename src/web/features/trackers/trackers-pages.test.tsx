@@ -149,16 +149,14 @@ function open(path = '/trackers', isHidden = false) {
   };
 }
 const detail = `/trackers/${testId(50)}`;
-const slow = { timeout: 15_000 };
-const card = (name: string) => screen.findByRole('article', { name }, slow);
-const heading = (name: string) => screen.findByRole('heading', { level: 1, name }, slow);
+const card = (name: string) => screen.findByRole('article', { name });
+const heading = (name: string) => screen.findByRole('heading', { level: 1, name });
 const field = <T extends HTMLElement>(label: string) => screen.getByLabelText<T>(label);
 const fill = (label: string, value: string) =>
   fireEvent.change(field(label), { target: { value } });
 const changesIn = (sent: ReturnType<typeof serve>) => sent.filter(({ method }) => method !== 'GET');
-const chartTable = (label: string) =>
-  screen.findByRole('region', { name: `${label}, as a table` }, slow);
-const dataTable = (label: string) => screen.findByLabelText(label, { selector: 'table' }, slow);
+const chartTable = (label: string) => screen.findByRole('region', { name: `${label}, as a table` });
+const dataTable = (label: string) => screen.findByLabelText(label, { selector: 'table' });
 const rowsIn = async (found: Promise<HTMLElement>) => {
   const table = await found;
   return [...table.querySelectorAll('tbody tr')].map((row) =>
@@ -208,7 +206,7 @@ it('shows each tracker with this month, its average and where it is heading', as
   const watched = await card('Watched');
   expect(watched.textContent).toContain('May 2026 so far$80.00Average month');
   expect(watched.textContent).not.toMatch(/target|On track/);
-}, 30_000);
+});
 
 it('adds a tracker for two categories with a target', async () => {
   const sent = serve([stored(50, { name: 'Taken' })]);
@@ -241,7 +239,7 @@ it('adds a tracker for two categories with a target', async () => {
   expect((await card('Food and car')).textContent).toContain('$95.00 of $200.00');
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(changesIn(sent).at(-1)?.body).toEqual({ ...settingsOf(), averageMonths: 6 });
-}, 30_000);
+});
 
 it('starts the choice again for another kind, and sends only what changed', async () => {
   const sent = serve([stored(50)]);
@@ -266,7 +264,7 @@ it('starts the choice again for another kind, and sends only what changed', asyn
   press('Save');
   await waitFor(() => expect(changesIn(sent)).toHaveLength(2));
   expect(changesIn(sent)[1]?.body).toEqual({ kind: 'tag', itemIds: [testId(30)] });
-}, 30_000);
+});
 
 it('says what was deleted, and drops it with the next save', async () => {
   const lost = { itemIds: [groceries, testId(77)], accountIds: [testId(1), testId(78)] };
@@ -279,7 +277,7 @@ it('says what was deleted, and drops it with the next save', async () => {
   press('Save');
   await waitFor(() => expect(changesIn(sent)).toHaveLength(1));
   expect(changesIn(sent)[0]?.body).toEqual({ itemIds: [groceries], accountIds: [testId(1)] });
-}, 30_000);
+});
 
 it('asks for what cannot be shown to be chosen again', async () => {
   const sent = serve([
@@ -311,7 +309,7 @@ it('asks for what cannot be shown to be chosen again', async () => {
   press('Save');
   await waitFor(() => expect(changesIn(sent)).toHaveLength(2));
   expect(changesIn(sent)[1]?.body).toMatchObject({ name: 'Broken', itemIds: [car] });
-}, 30_000);
+});
 
 it('moves and deletes trackers, and keeps the focus near', async () => {
   const sent = serve([stored(50, { name: 'First' }), stored(51, { name: 'Second' })]);
@@ -333,7 +331,7 @@ it('moves and deletes trackers, and keeps the focus near', async () => {
   await waitFor(() =>
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add tracker' })),
   );
-}, 30_000);
+});
 
 it('has the year, the month and its items, and opens the lines of each', async () => {
   serve([stored(50)]);
@@ -352,7 +350,7 @@ it('has the year, the month and its items, and opens the lines of each', async (
   ]);
   expect(await rowsIn(dataTable('Transactions of this month'))).toHaveLength(2);
 
-  const panel = (name: string) => screen.findByRole('dialog', { name }, slow);
+  const panel = (name: string) => screen.findByRole('dialog', { name });
   const close = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -373,14 +371,13 @@ it('has the year, the month and its items, and opens the lines of each', async (
   await waitFor(async () => expect((await panel('Car')).textContent).toContain('Northside Fuel'));
   expect(search()).toEqual({ item: car });
   await close();
-}, 30_000);
+});
 
 it('opens the lines up to a day, and ignores a link to what is not there', async () => {
   serve([stored(50)]);
   open(`${detail}?until=2026-05-02`);
-  await waitFor(
-    async () => expect((await screen.findByRole('dialog')).textContent).toContain('$80.00'),
-    slow,
+  await waitFor(async () =>
+    expect((await screen.findByRole('dialog')).textContent).toContain('$80.00'),
   );
   cleanup();
   for (const old of ['until=2026-05-30', 'month=2020-01', `item=${fuel}`, 'item=x']) {
@@ -389,19 +386,19 @@ it('opens the lines up to a day, and ignores a link to what is not there', async
     expect(screen.queryByRole('dialog')).toBeNull();
     cleanup();
   }
-}, 30_000);
+});
 
 it('links to the same lines in the register', async () => {
   serve([stored(50, { accountIds: [testId(1)] })]);
   open(detail);
-  const link = await screen.findByRole('link', { name: /Open in Transactions/ }, slow);
+  const link = await screen.findByRole('link', { name: /Open in Transactions/ });
   const params = new URL(link.getAttribute('href') ?? '', 'http://localhost').searchParams;
   expect(params.get('account')).toContain(testId(1));
   expect(params.get('category')).toContain(groceries);
   expect(params.get('category')).toContain(car);
   expect(params.toString()).toContain('2026-05-01');
   expect(params.toString()).toContain('2026-05-17');
-}, 30_000);
+});
 
 it('says from when there are records, and what an item is already counted in', async () => {
   serve([stored(50, { itemIds: [food, groceries], averageMonths: 6 })], { since: '2026-04-10' });
@@ -416,7 +413,7 @@ it('says from when there are records, and what an item is already counted in', a
   expect((await rowsIn(dataTable('What this month is made of')))[1]?.[0]).toBe(
     'GroceriesAlready counted in Food',
   );
-}, 30_000);
+});
 
 it('goes back to the list after its tracker is deleted', async () => {
   serve([stored(50), stored(51, { name: 'Other' })]);
@@ -429,15 +426,15 @@ it('goes back to the list after its tracker is deleted', async () => {
   expect(path()).toBe('/trackers');
   expect(screen.queryByRole('article', { name: 'Food and car' })).toBeNull();
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main')));
-}, 30_000);
+});
 
 it('says so when there is no such tracker, or none at all', async () => {
   serve([]);
   open(detail);
-  expect(await screen.findByText('No such tracker', {}, slow)).toBeTruthy();
+  expect(await screen.findByText('No such tracker')).toBeTruthy();
   fireEvent.click(screen.getByRole('link', { name: 'See your trackers' }));
-  expect(await screen.findByText('No trackers yet', {}, slow)).toBeTruthy();
-}, 30_000);
+  expect(await screen.findByText('No trackers yet')).toBeTruthy();
+});
 
 it('hides every amount when amounts are hidden', async () => {
   serve([stored(50)]);
@@ -447,7 +444,7 @@ it('hides every amount when amounts are hidden', async () => {
   open(detail, true);
   await rowsIn(dataTable('Transactions of this month'));
   expect(screen.getByRole('main').textContent).not.toMatch(/\$\d/);
-}, 30_000);
+});
 
 it('has a card for the overview that needs nothing around it', async () => {
   serve([
