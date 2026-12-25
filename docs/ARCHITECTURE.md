@@ -1238,8 +1238,9 @@ amount of a goal that is behind.
   counts twice; nothing else can tell. Neither a deleted transaction nor one in another currency is in it.
 - **Never more than was spent.** All amounts of one transaction together, over all goals in the plan, are at
   most what it counts as spending in the plan: 30.00 for a purchase of 30.00 with 100.00 linked to it, and
-  50.00 for one of 50.00 linked to two entries of 50.00, of which the first has it all. A transfer, income
-  and what is left out of the plan are not in it at all.
+  50.00 for one of 50.00 linked to two entries of 50.00, of which the first has it all. Income, a
+  transfer that the plan leaves out and anything else it leaves out are not in it at all. A transfer that the
+  owner counts in the plan is spending there, so it is.
 - **A split** is named as a whole, with at most what its spending parts add up to. The plan has to choose
   which of those parts, and so which categories, to reduce by the amount. That is for F23 to decide.
 - **Only the switch of the goal decides** whether it is part of the plan, for past months too. The switch only
