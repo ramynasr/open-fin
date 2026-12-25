@@ -493,6 +493,15 @@ describe('changing', () => {
     await call('PATCH', `/${out.id}`, { amount: -500, notes: 'For the trip' });
   });
 
+  it('treats a split as linked when one of its parts is', async () => {
+    const savings = addAccount(db, { name: 'Savings' }).id;
+    const split = await read(add({ parts: [{ amount: -400 }, { amount: -600 }] }).id);
+    const into = add({ amount: 400, accountId: savings });
+    const outTransactionId = split.parts[0]?.id ?? '';
+    db.insert(transfers).values({ outTransactionId, inTransactionId: into.id }).run();
+    await call('PATCH', `/${split.id}`, { date: '2026-05-05' }, 422);
+  });
+
   it('does all of a change or none of it', async () => {
     const row = add();
     await call('PATCH', `/${row.id}`, { payeeName: 'Ghost', tagIds: [newId()] }, 422);

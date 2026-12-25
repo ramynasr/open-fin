@@ -76,9 +76,15 @@ function findTransaction(db: Db, id: string) {
   );
 }
 
-const isLinked = (db: Db, id: string) =>
-  db
-    .select()
-    .from(transfers)
-    .where(or(eq(transfers.outTransactionId, id), eq(transfers.inTransactionId, id)))
-    .get() !== undefined;
+/** Whether it, or a part of it, is one side of a transfer. */
+function isLinked(db: Db, id: string): boolean {
+  const sides = db
+    .select({ id: transactions.id })
+    .from(transactions)
+    .where(or(eq(transactions.id, id), eq(transactions.parentId, id)))
+    .all()
+    .map((side) => side.id);
+  const { outTransactionId, inTransactionId } = transfers;
+  const isSide = or(inIds(outTransactionId, sides), inIds(inTransactionId, sides));
+  return db.select().from(transfers).where(isSide).get() !== undefined;
+}

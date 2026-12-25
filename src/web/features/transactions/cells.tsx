@@ -1,0 +1,133 @@
+import { cn } from 'cn';
+import { CircleCheck, CircleDashed, Clock, Flag, Split } from 'lucide-react';
+import { formatMoney } from '@/shared/money';
+import type { TransactionRow } from '@/shared/transactions';
+import { Money, useAmountsHidden } from '@/web/components/money';
+import { categoryIcon } from '@/web/lib/category-icons';
+import { seriesColor } from '@/web/lib/chart-colors';
+import type { Lookup } from './lookup';
+
+export interface CellProps {
+  row: TransactionRow;
+  lookup: Lookup;
+}
+
+export const payeeText = ({ payeeName, originalDescription }: TransactionRow): string =>
+  payeeName ?? originalDescription ?? 'No payee';
+
+const iconText = 'inline-flex max-w-full items-center gap-1.5 align-middle';
+
+export function CategoryCell({ row, lookup }: CellProps) {
+  const nameOf = (id: string | null) =>
+    id === null ? 'Uncategorised' : (lookup.categories.get(id)?.name ?? '');
+  if (row.parts.length > 0) {
+    const names = [...new Set(row.parts.map((part) => nameOf(part.categoryId)))];
+    return (
+      <span className={iconText}>
+        <Split aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <span className="truncate">Split: {names.join(', ')}</span>
+      </span>
+    );
+  }
+  const category = lookup.categories.get(row.categoryId ?? '');
+  if (!category) return <span className="text-muted-foreground">{nameOf(row.categoryId)}</span>;
+  const Icon = categoryIcon(category.icon);
+  const other = lookup.accounts.get(row.transfer?.accountId ?? '');
+  return (
+    <span className={iconText}>
+      <Icon
+        aria-hidden
+        className="size-4 shrink-0"
+        style={{ color: category.colour ? seriesColor(category.colour) : undefined }}
+      />
+      <span className="truncate">
+        {category.name}
+        {other && (
+          <span className="text-muted-foreground">
+            {row.amount < 0 ? ' to ' : ' from '}
+            {other.name}
+          </span>
+        )}
+      </span>
+    </span>
+  );
+}
+
+export function TagsCell({ tagIds, lookup }: { tagIds: string[]; lookup: Lookup }) {
+  return (
+    <span className="flex gap-2.5 overflow-hidden">
+      {tagIds.map((id) => {
+        const tag = lookup.tags.get(id);
+        return (
+          tag && (
+            <span key={id} className="inline-flex min-w-0 items-center gap-1.5">
+              <span
+                aria-hidden
+                className="size-2 shrink-0 rounded-full"
+                style={{ backgroundColor: seriesColor(tag.colour ?? id) }}
+              />
+              <span className="truncate">{tag.name}</span>
+            </span>
+          )
+        );
+      })}
+    </span>
+  );
+}
+
+export function AmountCell({ row, lookup }: CellProps) {
+  const isHidden = useAmountsHidden();
+  const currency = lookup.accounts.get(row.accountId)?.currency ?? 'CAD';
+  const amount = <Money amount={row.matchedAmount} currency={currency} tone="direction" />;
+  if (row.matchedAmount === row.amount) return amount;
+  const whole = isHidden ? 'more' : formatMoney(row.amount, currency);
+  return (
+    <span title={`The whole split is ${whole}. Only the parts that match count here.`}>
+      <span className="mr-1.5 text-xs text-muted-foreground">part</span>
+      {amount}
+    </span>
+  );
+}
+
+const flagColours: Record<NonNullable<TransactionRow['flag']>, [label: string, colour: string]> = {
+  red: ['Red', 'var(--destructive)'],
+  orange: ['Orange', seriesColor('copper')],
+  yellow: ['Yellow', seriesColor('amber')],
+  green: ['Green', seriesColor('green')],
+  blue: ['Blue', seriesColor('blue')],
+  purple: ['Purple', seriesColor('violet')],
+};
+
+export function FlagMark({ flag }: { flag: TransactionRow['flag'] }) {
+  if (!flag) return null;
+  const [label, colour] = flagColours[flag];
+  return (
+    <Flag
+      role="img"
+      aria-label={`${label} flag`}
+      className="inline size-4 shrink-0"
+      style={{ color: colour, fill: colour }}
+    />
+  );
+}
+
+export const PendingMark = () => (
+  <Clock
+    role="img"
+    aria-label="Pending"
+    className="inline size-3.5 shrink-0 text-muted-foreground"
+  />
+);
+
+export function ReviewedMark({ reviewed }: { reviewed: boolean }) {
+  const Icon = reviewed ? CircleCheck : CircleDashed;
+  return (
+    <>
+      <Icon
+        aria-hidden
+        className={cn('inline size-4', reviewed ? 'text-muted-foreground' : 'text-ring')}
+      />
+      <span className="sr-only">{reviewed ? 'Reviewed' : 'Not reviewed'}</span>
+    </>
+  );
+}

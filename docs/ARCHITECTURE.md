@@ -167,7 +167,10 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
 - Balances come from `accountBalance` and `balanceSeries`, which ignore exclusions.
 - The register lists transactions, not lines: `parent_id is null and deleted_at is null`. The in,
   out and net amounts at its foot are plain sums of the amounts shown, transfers and excluded rows
-  included; they are not the `countsAs` totals.
+  included; they are not the `countsAs` totals. A filter finds lines, so it may find only some parts
+  of a split: the row and the foot then show what those parts add up to (`matchedAmount`), and agree
+  with a report over the same filter. `matchedTransactions(db, filter)` is that list as a subquery, to
+  sort and page through in SQL.
 
 **Writing transactions.** Never insert or update `transactions` directly. Use
 `createTransaction`, `updateTransactions` and `setParts` from `src/server/lib/transactions.ts`, and
@@ -210,7 +213,8 @@ name up by `nameKey(name)`. Category names are unique within their parent. The k
 apart, because bank files can hold both "Été" and "Ete". Adding or renaming one of these records
 goes through `refuseTakenName` from `src/server/lib/names.ts` first, which does not: it answers 409
 `name_taken` with the record that has the name in the details. A payee typed on a transaction is
-never refused: use the payee with its key, or add one.
+never refused: `payeeIdFor(db, name)` in `src/server/lib/payees.ts` finds the one with its key, or adds
+one.
 
 **Periods.** "Prior period" always comes from `priorRange`, which compares finished periods whole
 and the one in progress with the same days of its counterpart. Move a date with `addMonths` and a
@@ -351,7 +355,8 @@ invented data in all its states.
 - `DataTable` selection is a `RowSelection`: either row ids, or `matching`, which means every row of
   the current query except some. Send the query and the exceptions to the server for the second kind.
   Reset the selection when the query changes, and call `pruneSelection` when a complete list
-  refreshes without some of its rows.
+  refreshes without some of its rows. Give the query as `queryKey` too, so that the table goes back to
+  its top when it changes.
 - Category and tag icons are stored under their lucide name. `src/web/lib/category-icons.ts` lists
   the ones the app can draw, which must include every icon of the default category tree.
 - A development-only route returns `notFound()` unless `import.meta.env.DEV`, and loads its page with

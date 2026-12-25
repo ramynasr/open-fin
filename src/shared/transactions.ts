@@ -1,8 +1,7 @@
 import { z } from 'zod';
-import { isoDate } from './dates.ts';
 import { idSchema } from './ids.ts';
 import { type ExclusionField, transactionFlags, transactionStatuses } from './lists.ts';
-import { type Currency, moneySchema } from './money.ts';
+import type { Currency } from './money.ts';
 
 export const sortKeys = ['date', 'amount', 'payee'] as const;
 export const sortOrders = ['asc', 'desc'] as const;
@@ -28,10 +27,10 @@ const optionalText = (longest: number) =>
     .nullable();
 
 const fields = {
-  date: isoDate,
-  accountId: idSchema,
-  /** Negative is money out. */
-  amount: moneySchema,
+  date: z.iso.date('Choose a date'),
+  accountId: z.uuid('Choose an account'),
+  /** Minor units; negative is money out. */
+  amount: z.int('Enter an amount'),
   /** Finds the payee with this name, or adds one. */
   payeeName: optionalText(200),
   categoryId: idSchema.nullable(),

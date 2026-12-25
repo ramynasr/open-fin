@@ -1,6 +1,12 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { PlaceholderPage } from '@/web/components/placeholder-page';
+import { filterSearch } from '@/shared/filters';
+import { sortKeys, sortOrders } from '@/shared/transactions';
+import { TransactionsPage } from '@/web/features/transactions/transactions-page';
+import { ownSearch } from '@/web/lib/search-params';
+
+const ownParams = ownSearch({ sort: sortKeys, order: sortOrders });
 
 export const Route = createFileRoute('/transactions')({
-  component: () => <PlaceholderPage section="/transactions" />,
+  validateSearch: (search) => ({ ...filterSearch(search), ...ownParams(search) }),
+  component: TransactionsPage,
 });
