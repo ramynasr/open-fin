@@ -113,7 +113,7 @@ export function extendAll(db: Db, on: string) {
   const near = db
     .select({ seriesId: occurrences.seriesId, date: occurrences.scheduledDate })
     .from(occurrences)
-    .where(gte(occurrences.scheduledDate, addDays(start, -matchReach)))
+    .where(gte(occurrences.scheduledDate, addDays(start, -2 * matchReach)))
     .orderBy(occurrences.scheduledDate)
     .all();
   const standing = Map.groupBy(near, ({ seriesId }) => seriesId);
@@ -121,8 +121,8 @@ export function extendAll(db: Db, on: string) {
     for (const { row, last } of rows) {
       const recurrence = recurrenceOf(row);
       if (!recurrence) continue;
-      const from = last !== null && last >= start ? addDays(last, 1) : start;
-      const planned = occurrencesBetween(recurrence, { from: addDays(from, -matchReach), to });
+      const from = done === null && last !== null && last >= start ? addDays(last, 1) : start;
+      const planned = occurrencesBetween(recurrence, { from: addDays(from, -2 * matchReach), to });
       const kept = (standing.get(row.id) ?? []).map(({ date }) => date);
       insert(
         tx,
