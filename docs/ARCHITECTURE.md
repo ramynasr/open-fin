@@ -529,7 +529,7 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   it cannot say what the figure is of, such as "no payee" or refunds only.
 - `GET /api/reports` takes the config and the shared filter as its query and gives a `Report`.
   `GET /api/reports/lines` takes a drill-down as well (`currency`, `period`, `part`, `group`), with
-  `cursor` and `limit`. Both read the ledger once. Without a `date` they cover every date; the page
+  `cursor` and `limit`. Both read the ledger once, and a comparison once more. Without a `date` they cover every date; the page
   fills in last month, or the last 12 for net income.
 - `excluded: 'show'` counts what is normally left out as well: lines of accounts or transactions that are
   out of reports, transfers among them. A transfer counts as spending when money goes out and as income
@@ -561,18 +561,33 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   as `/reports`. Anything in a `.paper` is light whatever the theme, and prints on landscape pages.
   `/reports` itself prints its totals, what they cover and a line that points there, because its tables only draw the
   rows in sight.
+- `compare` sets a report beside one of other dates: `prior`, `last-year`, or two dates of the owner's
+  choice, `2025-01-01..2025-03-31`. The API, the URL and a saved report write it the same way
+  (`rangeComparison`), so the first two move along with the dates. Two dates in the wrong order are a 400.
+  The answer then has a `comparison`, with the `other` dates or why there are none (`missing`), and every
+  group and total has the same figure of those dates as `other`. Groups and currencies that only the
+  other dates have are there too. Without `compare` the answer is as it always was.
+- `compareReports` in `src/shared/compared-report.ts` puts two reports of the same settings together, and
+  `alignGroups` in `aligned-groups.ts` the groups of any number of them. The spending page uses it too.
+- A drill-down is always about one period. For the other one, ask for the lines with its dates as the
+  filter; the page has `of=other` in its URL then. So `registerFilter` works for both alike.
+- While two periods are compared, one chart and one table show both, and the settings for other charts,
+  tables and periods are not offered. They come back with the comparison off, or when there is nothing
+  to compare with. In a file, `flat` has a row per group and period, `nested` both in one row.
 - `/reports` keeps all of this in its URL under the same names, with `chart` for the drawing,
   `view=matrix` for a table with a column per period and `saved` for the saved report it came from.
   `src/web/features/reports/` has `useReport` and `reportLinesOptions` in `queries.ts`, `LinesPanel` in
   `lines-panel.tsx`, and `ReportChart`, `GroupTable`, `ReportMatrix` and `NetTable`, which draw one
-  currency of a report.
+  currency of a report. `ComparisonChart`, `ComparisonTable`, `ComparisonCards` and `ComparisonNote` in
+  `comparison.tsx` do the same for one that is compared.
 
 ## Comparing periods
 
 One rule holds everywhere in the app: a finished period is compared with whole periods, and one in
 progress on its day N with the first N days of the others. `src/shared/comparison.ts` has it for a month,
-quarter or year, and `priorRange` in `dates.ts` for the ranges of a filter. Both take the dates from
-`sameDays`. Neither reads the clock: the caller gives today.
+quarter or year, and `compareRange` there for the dates of a filter, on top of `priorRange` and
+`lastYearRange` in `dates.ts`. All take the dates from `sameDays`. None reads the clock: the caller gives
+today.
 
 ```ts
 const since = recordsBegin(db); // the day the records begin, or null
@@ -580,6 +595,8 @@ currentSpan('2026-05', '2026-05-17'); // { from: '2026-05-01', to: '2026-05-17' 
 const { spans, partlySince, missing } = comparePeriod('2026-05', 'prior', today(), since);
 const before = averageOf(spans.map(amountIn)); // null without spans
 changeFrom(amount, before, { isPartly: partlySince !== null }); // { amount, share }, or null
+// the same for the dates of a filter, with one other range
+const { range, other, missing } = compareRange(filter.dates, 'prior', today(), since);
 ```
 
 - A `Comparison` is `prior`, `last-year`, `year-average` (the earlier periods of the same year),
@@ -592,11 +609,19 @@ changeFrom(amount, before, { isPartly: partlySince !== null }); // { amount, sha
   A period counts as covered from its first day when there is a transaction on or before that day, so
   a first transaction on 2 January leaves January out of averages and without a percentage. Nothing is
   marked "new" against a partly covered period: callers of `changeFrom` see to that themselves, as
-  `useChange` of the spending page does.
+  `useChange` does.
 - A covered period without lines counts as zero.
+- For the dates of a filter, "recent 3 months" is compared by months and "year to date" by its year. Fixed
+  dates that start on the first of a month are taken as months, and the last of them may be cut short:
+  1 to 15 March goes with 1 to 15 February. Any other dates go with as many days just before them.
+  `range` is what to count on this side: fixed dates that go on after today are cut there.
+- Two dates of the owner's choice are compared as they are, whole, also with a period in progress. The
+  page says so when the two are not equally long.
+- A report that shows what is left out takes `recordsBegin(db, 'all')`, the first day in any account.
+- `useChange` in `src/web/features/reports/use-change.ts` makes the `DeltaBadge` for all of this.
 - Without spans there is nothing to compare with, which is not the same as zero. `missing` says why:
-  `no-records`, `first-of-year` for a `year-average` in January or the first quarter, or `not-begun` for
-  a period that is still to come. Say it on the page.
+  `no-records`, `first-of-year` for a `year-average` in January or the first quarter, `not-begun` for
+  a period that is still to come, or `all-time` for a filter without a beginning. Say it on the page.
 
 ## Spending
 
