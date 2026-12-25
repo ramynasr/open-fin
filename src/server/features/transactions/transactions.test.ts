@@ -793,6 +793,15 @@ describe.each(['CAD', 'USD'] as const)(
       expect(links()).toBe(0);
     });
 
+    it('is not linked again to a side that was split meanwhile, which can change freely', async () => {
+      await drop(into);
+      const halves = [{ amount: -100 }, { amount: -400 }];
+      await call('PATCH', `/${out}`, { parts: halves });
+      expect(await restore(into)).toMatchObject({ unlinked: true, transfer: null });
+      expect(links()).toBe(0);
+      await call('PATCH', `/${out}`, { parts: halves.toReversed() });
+    });
+
     it('is judged when both sides are back, by what changed since the first was deleted', async () => {
       await drop(out);
       await call('PATCH', `/${into}`, { amount: 700 });
