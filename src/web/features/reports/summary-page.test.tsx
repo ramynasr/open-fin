@@ -142,6 +142,21 @@ describe('a month', () => {
     expect(screen.getByText(/^Apr 1, 2026 to Apr 30, 2026, compared with/)).toBeTruthy();
   });
 
+  it.each([
+    ['$1,000.00', 'income', 1],
+    ['$300.00', 'spending', 2],
+    ['$700.00', undefined, 3],
+  ])('opens the lines of the total %s', async (total, part, count) => {
+    serve(base);
+    const page = open();
+    await settled();
+    const [button] = screen.getAllByRole('button', { name: total });
+    fireEvent.click(button as HTMLElement);
+    const panel = await screen.findByRole('dialog');
+    expect(await within(panel).findByText(count === 1 ? '1 line' : `${count} lines`)).toBeTruthy();
+    expect(page.search().part).toBe(part);
+  });
+
   it('has its top categories and payees, and the largest lines', async () => {
     serve(base);
     open();

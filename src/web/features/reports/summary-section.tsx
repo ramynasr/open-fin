@@ -27,12 +27,12 @@ import {
   spendingSearch,
   withDates,
 } from '@/web/features/spending/spending-search';
-import { ComparisonCards, ComparisonTable } from './comparison';
+import { ComparisonTable } from './comparison';
 import { useOpenDetail, wholeGroup } from './detail-search';
 import { Block, LargestLines, Level } from './detail-section';
 import { ReportChart } from './report-chart';
 import { currencyNames } from './report-search';
-import { GroupTable, NetTable, shareText } from './report-table';
+import { DrillCell, GroupTable, NetTable, shareText } from './report-table';
 import { useChange } from './use-change';
 
 interface SectionProps {
@@ -67,6 +67,14 @@ export function SummarySection({ summary, section, reference, onDrill }: Section
     const other = isOther ? comparison?.other : null;
     openDetail(other ? { ...target, filter: withDates({}, other) } : target);
   };
+  /** Opens its lines, when there are any. */
+  const totalOf = (part: 'income' | 'spending' | 'amount') => {
+    const amount = <Money amount={net.total[part]} currency={currency} />;
+    const hasLines = part === 'amount' ? net.total.count > 0 : net.total[part] !== 0;
+    if (!hasLines) return amount;
+    const drill = { currency, ...(part !== 'amount' && { part }) };
+    return <DrillCell onClick={() => onDrill(drill)}>{amount}</DrillCell>;
+  };
   const spendingReport = reportIn(summary, 'spending');
   const Categories = comparison?.other ? ComparisonTable : GroupTable;
   const top = (groups: readonly ReportGroup[]) =>
@@ -93,17 +101,17 @@ export function SummarySection({ summary, section, reference, onDrill }: Section
       <section aria-label={currencyNames[currency]} className="space-y-8">
         {!isOnly && <h2 className="text-lg">{currencyNames[currency]}</h2>}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {comparison?.other ? (
-            <ComparisonCards report={reportIn(summary, 'net')} section={net} onDrill={onDrill} />
-          ) : (
-            (['income', 'spending', 'amount'] as const).map((part) => (
-              <StatCard
-                key={part}
-                label={cardLabels[part]}
-                value={<Money amount={net.total[part]} currency={currency} />}
-              />
-            ))
-          )}
+          {(['income', 'spending', 'amount'] as const).map((part) => (
+            <StatCard
+              key={part}
+              label={cardLabels[part]}
+              value={totalOf(part)}
+              delta={
+                net.other &&
+                change(net.total[part], net.other[part], part === 'spending' ? 'down' : 'up')
+              }
+            />
+          ))}
           <SavingsCard now={net.total} before={isPartly ? undefined : net.other} />
         </div>
         {isYear && (
