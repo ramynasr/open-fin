@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { addDays, addMonths, type DateRange } from './dates.ts';
+import { addDays, addMonths, type DateRange, monthKey, periodRange } from './dates.ts';
 import { idSchema } from './ids.ts';
+import { type Currency, currencies } from './money.ts';
 import type { CurrencyProjection, ProjectionEvent } from './projection.ts';
 import type { SeriesKind } from './recurring.ts';
 
@@ -71,3 +72,93 @@ export interface Projection {
   /** One for each currency, the default one first. Empty without any account. */
   currencies: CurrencyProjection<ExpectedEvent>[];
 }
+
+/** The full weeks that a month touches. A week starts on Sunday. */
+export function monthGrid(month: string): DateRange {
+  const { from, to } = periodRange(month);
+  const weekday = (date: string) => new Date(date).getUTCDay();
+  return { from: addDays(from, -weekday(from)), to: addDays(to, 6 - weekday(to)) };
+}
+
+/** `GET /api/calendar/month` */
+export const calendarMonthQuery = z.strictObject({
+  /** This month when it is left out. */
+  month: monthKey.optional(),
+  /** Without it, every account. */
+  account: accountIdsText.optional(),
+});
+export type CalendarMonthQuery = z.infer<typeof calendarMonthQuery>;
+
+interface EntryBase {
+  id: string;
+  /** Null for a transaction with neither a payee nor any text. */
+  name: string | null;
+  date: string;
+  accountId: string;
+  currency: Currency;
+  /** As it is for its account, below zero for money out. */
+  amount: number;
+  /**
+   * What of it is in the totals. Zero for what was dismissed. What moves between two of the accounts
+   * is neither in nor out, so that is not in it.
+   */
+  counted: number;
+}
+export type CalendarEntry = EntryBase &
+  (
+    | {
+        source: 'occurrence';
+        status: 'upcoming' | 'overdue' | 'dismissed';
+        seriesId: string;
+        kind: SeriesKind;
+        isEstimate: boolean;
+        /** The other side of a transfer. */
+        otherAccountId: string | null;
+      }
+    | {
+        source: 'transaction';
+        /** The recurring item it paid. That is not in the calendar for itself as well. */
+        paid: { seriesId: string; name: string; dueDate: string } | null;
+      }
+  );
+
+/** Money in and out in one currency. `out` is zero or below. */
+export interface CalendarTotal {
+  currency: Currency;
+  in: number;
+  out: number;
+}
+export interface CalendarDay {
+  date: string;
+  /** It is in the grid to fill a week, and not in the totals of the month. */
+  isOutside: boolean;
+  entries: CalendarEntry[];
+  totals: CalendarTotal[];
+}
+export interface CalendarMonth {
+  today: string;
+  month: string;
+  /** Up to where recurring items have been worked out; see `Projection`. */
+  horizon: string;
+  /** Full weeks from Sunday to Saturday. */
+  days: CalendarDay[];
+  totals: CalendarTotal[];
+}
+
+/** The totals of these entries for each currency that has something to count, the default one first. */
+export const totalEntries = (
+  entries: readonly Pick<CalendarEntry, 'currency' | 'counted'>[],
+): CalendarTotal[] =>
+  currencies.flatMap((currency) => {
+    const amounts = entries.filter((entry) => entry.currency === currency && entry.counted !== 0);
+    if (amounts.length === 0) return [];
+    const sum = (pick: (amount: number) => number) =>
+      amounts.reduce((total, { counted }) => total + pick(counted), 0);
+    return [
+      {
+        currency,
+        in: sum((amount) => Math.max(amount, 0)),
+        out: sum((amount) => Math.min(amount, 0)),
+      },
+    ];
+  });

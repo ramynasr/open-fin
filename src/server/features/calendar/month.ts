@@ -1,0 +1,151 @@
+import { and, asc, between, eq, isNull } from 'drizzle-orm';
+import type { Db } from '../../../db/client.ts';
+import {
+  accounts,
+  payees,
+  recurringOccurrences,
+  recurringSeries,
+  transactions,
+} from '../../../db/schema/index.ts';
+import {
+  type CalendarEntry,
+  type CalendarMonth,
+  type CalendarMonthQuery,
+  monthGrid,
+  totalEntries,
+} from '../../../shared/calendar.ts';
+import {
+  addDays,
+  type DateRange,
+  daysInRange,
+  periodOf,
+  periodRange,
+} from '../../../shared/dates.ts';
+import { fail } from '../../lib/errors.ts';
+import { inIds } from '../../lib/in-ids.ts';
+import { listOccurrences } from '../recurring/read.ts';
+import { readTransfers } from '../transactions/links.ts';
+
+/** What happened, is due and was dismissed on each day of a month, with the weeks around it full. */
+export function readMonth(db: Db, query: CalendarMonthQuery, on: string): CalendarMonth {
+  const month = query.month ?? periodOf(on, 'month');
+  const grid = monthGrid(month);
+  const { from, to } = periodRange(month);
+  const all = db.select().from(accounts).all();
+  const found = query.account ? all.filter(({ id }) => query.account?.includes(id)) : all;
+  if (query.account && found.length < query.account.length) fail(404, 'No such account');
+  const chosen = new Set(found.map(({ id }) => id));
+  const closed = new Set(all.filter(({ closedAt }) => closedAt !== null).map(({ id }) => id));
+
+  const { horizon, entries: due } = dueEntries(db, grid, { chosen, closed, on });
+  const byDay = Map.groupBy(
+    // What is still to happen first, as that may need something done.
+    [...due, ...enteredEntries(db, grid, chosen)],
+    ({ date }) => date,
+  );
+  const days = Array.from({ length: daysInRange(grid) }, (_, index) => {
+    const date = addDays(grid.from, index);
+    const entries = byDay.get(date) ?? [];
+    return { date, isOutside: date < from || date > to, entries, totals: totalEntries(entries) };
+  });
+  const totals = totalEntries(
+    days.filter(({ isOutside }) => !isOutside).flatMap(({ entries }) => entries),
+  );
+  return { today: on, month, horizon, days, totals };
+}
+
+/**
+ * Open and dismissed occurrences on the day they are due. A paid one is in the calendar through its
+ * transaction. As in a projection, nothing falls due when an account of the series is closed.
+ */
+function dueEntries(
+  db: Db,
+  range: DateRange,
+  { chosen, closed, on }: { chosen: Set<string>; closed: Set<string>; on: string },
+): { horizon: string; entries: CalendarEntry[] } {
+  const { horizon, occurrences } = listOccurrences(db, range, on);
+  const entries = occurrences.flatMap((occurrence): CalendarEntry[] => {
+    const { id, seriesId, name, kind, currency, isEstimate, accountId, toAccountId } = occurrence;
+    if (occurrence.status === 'paid') return [];
+    if (closed.has(accountId) || (toAccountId && closed.has(toAccountId))) return [];
+    const leaves = chosen.has(accountId);
+    const arrives = toAccountId !== null && chosen.has(toAccountId);
+    if (!leaves && !arrives) return [];
+    const isDismissed = occurrence.status === 'dismissed';
+    const amount = leaves ? occurrence.amount : -occurrence.amount;
+    return [
+      {
+        ...{ source: 'occurrence', id, seriesId, name, kind, currency, isEstimate, amount },
+        date: occurrence.dueDate,
+        status: isDismissed ? 'dismissed' : occurrence.overdue ? 'overdue' : 'upcoming',
+        accountId: leaves ? accountId : (toAccountId ?? accountId),
+        otherAccountId: leaves ? toAccountId : accountId,
+        counted: isDismissed || (leaves && arrives) ? 0 : amount,
+      },
+    ];
+  });
+  return { horizon, entries };
+}
+
+/** Transactions as the register lists them: a split once, and nothing that is deleted. */
+function enteredEntries(db: Db, { from, to }: DateRange, chosen: Set<string>): CalendarEntry[] {
+  const rows = db
+    .select({
+      row: transactions,
+      currency: accounts.currency,
+      payee: payees.name,
+      dueDate: recurringOccurrences.dueDate,
+      series: { id: recurringSeries.id, name: recurringSeries.name },
+    })
+    .from(transactions)
+    .innerJoin(accounts, eq(accounts.id, transactions.accountId))
+    .leftJoin(payees, eq(payees.id, transactions.payeeId))
+    .leftJoin(recurringOccurrences, eq(recurringOccurrences.id, transactions.recurringOccurrenceId))
+    .leftJoin(recurringSeries, eq(recurringSeries.id, recurringOccurrences.seriesId))
+    .where(
+      and(
+        between(transactions.date, from, to),
+        inIds(transactions.accountId, [...chosen]),
+        isNull(transactions.parentId),
+        isNull(transactions.deletedAt),
+      ),
+    )
+    .orderBy(asc(transactions.date), asc(transactions.id))
+    .all();
+
+  const ids = rows.map(({ row }) => row.id);
+  const parts = Map.groupBy(
+    db
+      .select({
+        id: transactions.id,
+        parentId: transactions.parentId,
+        amount: transactions.amount,
+      })
+      .from(transactions)
+      .where(and(inIds(transactions.parentId, ids), isNull(transactions.deletedAt)))
+      .all(),
+    ({ parentId }) => parentId,
+  );
+  const links = readTransfers(db, [
+    ...ids,
+    ...[...parts.values()].flatMap((own) => own.map(({ id }) => id)),
+  ]);
+  /** Whether the other side is in one of the chosen accounts too. */
+  const staysInside = ({ id }: { id: string }) => {
+    const link = links.get(id);
+    return link !== undefined && chosen.has(link.accountId);
+  };
+
+  return rows.map(({ row, currency, payee, dueDate, series }): CalendarEntry => {
+    const { id, date, accountId, amount, originalDescription, notes } = row;
+    const moved = (parts.get(id) ?? [row])
+      .filter(staysInside)
+      .reduce((sum, line) => sum + line.amount, 0);
+    return {
+      ...{ source: 'transaction', id, date, accountId, currency, amount },
+      name: payee ?? originalDescription ?? notes,
+      counted: amount - moved,
+      paid: series && dueDate ? { seriesId: series.id, name: series.name, dueDate } : null,
+    };
+  });
+}
