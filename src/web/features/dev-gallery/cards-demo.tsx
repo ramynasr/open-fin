@@ -9,6 +9,10 @@ const states = [
   { title: 'Ready', query: { data: 86_000, isError: false, refetch } },
   { title: 'With nothing', query: { data: 0, isError: false, refetch } },
   { title: 'Loading', query: { data: undefined, isError: false, refetch } },
+  {
+    title: 'Failed once',
+    query: { data: undefined, isError: false, failureCount: 1, refetch },
+  },
   { title: 'Failed', query: { data: undefined, isError: true, refetch } },
 ];
 
@@ -19,7 +23,7 @@ export function CardsDemo() {
     setNames((all) => all.filter((other) => other !== name).toSpliced(position, 0, name));
   return (
     <>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {states.map(({ title, query }) => (
           <OverviewCard
             key={title}
