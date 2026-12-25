@@ -68,7 +68,7 @@ Dev ports: feature `Fnn` uses web port `52nn` and API port `53nn` (`PORT`/`API_P
 
 ## Status
 
-As of 25 December 2026, `main` at `799c0dc`. Update it when a feature merges.
+As of 25 December 2026, `main` at `4dbd7e3`. Update it when a feature merges.
 
 | id | slug | wave | deps | status | PR | merge sha |
 |----|------|------|------|--------|----|-----------|
@@ -79,7 +79,7 @@ As of 25 December 2026, `main` at `799c0dc`. Update it when a feature merges.
 | F04 | accounts | 1 | F03 | merged | #9 | `b7320d5` |
 | F05 | categories-tags-payees | 1 | F03 | merged | #11, #12 | `21c1c6c`, `ac488ce` |
 | F06 | register | 1 | F03 | merged | #10, #14 | `68bda8c`, `1f6c71c` |
-| F07 | rules | 2 | F06 | merged | #27, #30, #49 | `4f060df`, `9b4cce3`, `f9b16cf` |
+| F07 | rules | 2 | F06 | merged | #27, #30, #49, #63 | `4f060df`, `9b4cce3`, `f9b16cf`, `4dbd7e3` |
 | F08 | import | 2 | F06 | part A1 merged, A2 and B open | #16, #17, #18 | `19c92ac` |
 | F09 | reports-core | 2 | F06 | merged | #15 | `cea6da0` |
 | F10 | splits-transfers | 2 | F06 | merged | #23, #26, #45 | `6354638`, `bcacc16`, `be8b4cf` |
@@ -107,8 +107,8 @@ As of 25 December 2026, `main` at `799c0dc`. Update it when a feature merges.
 "Open" is a pull request in review. The last three are described under "Deferred" below.
 
 Merged outside a feature: #13 (`44c031a`), #29 (`670ce1c`), #33 (`a396a94`), #36 (`6604e55`), #41
-(`7f67ea6`), #46 (`9f2908b`), #50 (`b403983`), #54 (`306f52c`), #56 (`a18d32c`), #57 (`36ef094`). They are repairs,
-test limits, the time limit of a CI run and docs.
+(`7f67ea6`), #46 (`9f2908b`), #50 (`b403983`), #54 (`306f52c`), #56 (`a18d32c`), #57 (`36ef094`), #61 (`cb81555`),
+#62 (`35df87f`). They are repairs, a faster ledger, test limits, the time limit of a CI run and docs.
 
 ---
 
