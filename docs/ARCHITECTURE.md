@@ -252,7 +252,8 @@ one go what `updateTransactions` does for one change. They keep these rules:
 `src/server/features/transfers/link.ts`, which checks the two sides, drops what is left of older
 links and gives both a transfer category: "Card payment" when the money goes into a credit account,
 else "Transfers", unless they have one. `transferLine` is for what the owner enters in a form, and
-can add the other side too. Never insert into `transfers` directly.
+can add the other side too. `linkAdded` is only for lines that the same database transaction has just
+added, and leaves their categories as they are. Never insert into `transfers` directly.
 
 - `updateTransactions` and `setParts` know nothing of links. A feature that lets the owner change the
   amount, date or parts of a transaction calls `changeTransaction` from
@@ -1043,8 +1044,10 @@ the preview until someone chooses another one.
   of which nobody wrote that down counts as 90 days. Dismissing the reminder keeps the last day imported
   in `settings` (`imports.dismissedReminders`), and it stays away until an import covers a later day.
   So undoing an import, or one of older days, does not bring it back.
-- An import links no transfers. No file of a bank names both sides of one, and two amounts that fit are a
-  suggestion for the owner, which the page for transfers makes.
+- An import of a bank's file links no transfers. No such file names both sides of one, and two amounts that
+  fit are a suggestion for the owner, which the page for transfers makes. The app's own export does name
+  them: `linkSides` (`own-transfers.ts`) links two lines with the same `Transfer ID` that were both added by
+  that import, and they count as untouched for undo until the owner changes something.
 - Restoring and deleting one side of a transfer go through
   `src/server/features/transactions/links.ts`, as everywhere else.
 

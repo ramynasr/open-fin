@@ -67,6 +67,8 @@ export interface DraftRow {
   tags: string[];
   /** Only in the app's own export. */
   flag?: OwnDetails['flag'];
+  /** The same on both sides of a transfer. */
+  transferId?: string;
   /** Only some parts of a split are in the file. */
   isPartial?: true;
   /** Of a split in the app's own export. */
@@ -81,6 +83,7 @@ export interface DraftPart {
   tags: string[];
   excludeFromPlan?: boolean;
   excludeFromReports?: boolean;
+  transferId?: string;
 }
 
 /**
@@ -245,8 +248,9 @@ export async function prepare(
     const problem = date === null ? 'date' : amount === null ? 'amount' : null;
     const { categoryId, newCategory } = categorise(row.category);
     const parts = own?.parts.map(
-      ({ amount, notes, tags, category, ...counted }): DraftPart => ({
+      ({ amount, notes, tags, category, transferId, ...counted }): DraftPart => ({
         ...{ amount, notes, tags, ...categorise(category), ...exclusionsOf(counted) },
+        ...(transferId && { transferId }),
       }),
     );
     return [
@@ -257,6 +261,7 @@ export async function prepare(
         newCategory,
         tags: row.tags,
         ...(own?.flag && { flag: own.flag }),
+        ...(own?.transferId && { transferId: own.transferId }),
         ...(parts?.length && { parts }),
         ...(own?.isPartial && { isPartial: true as const }),
         draft:
