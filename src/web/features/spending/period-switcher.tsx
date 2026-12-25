@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { addPeriods, periodsIn, periodUnit } from '@/shared/dates';
+import { addPeriods, periodOf, periodUnit } from '@/shared/dates';
 import { MonthSwitcher } from '@/web/components/month-switcher';
 import { Button } from '@/web/components/ui/button';
 import { periodLabel } from '@/web/features/reports/report-search';
@@ -17,7 +17,7 @@ interface PeriodSwitcherProps {
 /** The month, quarter or year of the page: one step back or forward, or a jump to any other. */
 export function PeriodSwitcher({ value, onChange, since, max }: PeriodSwitcherProps) {
   const unit = periodUnit(value);
-  const first = periodsIn({ from: since ?? max, to: since ?? max }, unit)[0] ?? max;
+  const first = since ? periodOf(since, unit) : max;
   // A link can lead to before the records.
   const min = first < value ? first : value;
   if (unit === 'month') {
