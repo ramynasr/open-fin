@@ -1,6 +1,6 @@
 import Papa from 'papaparse';
 import { describe, expect, it } from 'vitest';
-import { toCsv } from './csv.ts';
+import { csvLine, csvStart, toCsv } from './csv.ts';
 
 describe('toCsv', () => {
   it('starts with a byte-order mark and ends each line with CRLF', () => {
@@ -10,6 +10,14 @@ describe('toCsv', () => {
         ['a', 2],
       ]),
     ).toBe('\uFEFFÉpicerie,Lines\r\na,2\r\n');
+  });
+
+  it('writes the same bit by bit', () => {
+    const rows = [
+      ['Épicerie', '-Fees'],
+      [{ amount: -5 }, null],
+    ];
+    expect(csvStart + rows.map(csvLine).join('')).toBe(toCsv(rows));
   });
 
   it('writes amounts with a dot and without separators, and leaves an empty cell for nothing', () => {
@@ -22,6 +30,12 @@ describe('toCsv', () => {
     const text = toCsv([cells]);
     expect(text).toContain('"The ""Old"" Mill"');
     expect(Papa.parse(text.slice(1).trimEnd()).data).toEqual([cells]);
+  });
+
+  it('quotes a lone carriage return, and protects text that starts with a line break', () => {
+    expect(csvLine(['old\rMac', '\r=1+1', '\n=1+1', '\r\n'])).toBe(
+      `"old\rMac","'\r=1+1","'\n=1+1","'\r\n"\r\n`,
+    );
   });
 
   it('keeps text that looks like a formula from running, and negative amounts as they are', () => {

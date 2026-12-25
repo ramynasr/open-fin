@@ -18,10 +18,15 @@ function write(cell: CsvCell): string {
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
+/** A byte-order mark, without which Excel reads "Épicerie" as "Ã‰picerie". Every file starts with it. */
+export const csvStart = '\uFEFF';
+
+/** One row, for a file that is written bit by bit. It ends with CRLF, as RFC 4180 has it. */
+export const csvLine = (row: readonly CsvCell[]): string => `${row.map(write).join(',')}\r\n`;
+
 /**
- * Rows as a CSV file for spreadsheets. It starts with a byte-order mark, without which Excel reads
- * "Épicerie" as "Ã‰picerie", and ends each line with CRLF as RFC 4180 has it. Amounts have a dot and
- * no thousands separator, whatever the language of the reader.
+ * Rows as a CSV file for spreadsheets. Amounts have a dot and no thousands separator, whatever the
+ * language of the reader.
  */
 export const toCsv = (rows: readonly (readonly CsvCell[])[]): string =>
-  `\uFEFF${rows.map((row) => `${row.map(write).join(',')}\r\n`).join('')}`;
+  csvStart + rows.map(csvLine).join('');
