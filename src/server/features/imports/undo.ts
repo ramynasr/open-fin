@@ -25,6 +25,7 @@ import { emit } from '../../lib/hooks.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { type OwnChanges, updateEach } from '../../lib/transactions.ts';
 import { readUsage } from '../../lib/usage.ts';
+import { refundsNaming } from '../refunds/read.ts';
 import { readLinked, rememberLinks } from '../transactions/links.ts';
 import { type BatchChanges, giveKey, inGroups, usual } from './commit.ts';
 import { contentKey, keyOf } from './dedupe.ts';
@@ -56,7 +57,7 @@ function readAdded(db: Db, batch: Batch) {
   const hasMore = idsOf(db, and(isOfBatch, or(hasParts, hasFile)));
   const ids = rows.map((row) => row.id);
   const links = readLinked(db, ids);
-  const named = entriesNaming(db, ids);
+  const named = new Set([...entriesNaming(db, ids).keys(), ...refundsNaming(db, ids).keys()]);
   const given = new Map((batch.changes as BatchChanges).given.map((row) => [row.id, row]));
   const isEdited = (row: Row) => {
     const { status, clearedAt, checkNumber } = given.get(row.id) ?? usual;
@@ -75,10 +76,12 @@ function readAdded(db: Db, batch: Batch) {
     );
   };
   const live = rows.filter((row) => row.deletedAt === null);
+  const deleted = rows.filter((row) => row.deletedAt !== null);
   return {
     rows,
-    deleted: rows.filter((row) => row.deletedAt !== null),
-    edited: live.filter(isEdited),
+    deleted: deleted.filter((row) => !named.has(row.id)),
+    // What names a deleted one has it back once that is restored.
+    edited: [...live.filter(isEdited), ...deleted.filter((row) => named.has(row.id))],
     untouched: live.filter((row) => !isEdited(row)),
   };
 }
@@ -145,6 +148,7 @@ function examine(db: Db, batch: Batch): { plan: UndoPlan; added: Added; back: Re
     edited: edited.length,
     editedPlan: createHash('sha256').update(JSON.stringify(work)).digest('hex'),
     goalEntries: { withdrawals, contributions: entries.length - withdrawals },
+    refunds: [...refundsNaming(db, edited).values()].flat().length,
     restored: matched.length,
     deletedAgain: back.untouched.length,
     balances: balances.length,
@@ -199,7 +203,8 @@ function takeBack(
   const changes = batch.changes as BatchChanges;
   const kept = withEdited ? 0 : edited.length + back.edited.length;
   const removed = [...untouched, ...deleted, ...(withEdited ? edited : [])].map((row) => row.id);
-  bury(db, deleted, changes, new Set(withEdited ? [] : edited.map((row) => row.id)));
+  const buried = withEdited ? [...deleted, ...edited.filter((row) => row.deletedAt)] : deleted;
+  bury(db, buried, changes, new Set(withEdited ? [] : edited.map((row) => row.id)));
   const leftovers = readLeftovers(db, removed, changes);
   db.delete(transactions).where(inIds(transactions.id, removed)).run();
   const known = transactionExternalIds;

@@ -3,7 +3,7 @@ import type { CalendarEntry, CalendarTotal } from '@/shared/calendar';
 import { formatMoney } from '@/shared/money';
 import { Money, useAmountsHidden } from '@/web/components/money';
 import { formatDate } from '@/web/lib/date-text';
-import { describeKind, type NameOf } from './event-text';
+import { describeKind, expectedRefund, type NameOf } from './event-text';
 
 type EntryStatus = 'upcoming' | 'overdue' | 'paid' | 'dismissed' | 'entered';
 
@@ -16,13 +16,14 @@ export const statuses: Record<EntryStatus, { label: string; icon: LucideIcon; lo
   entered: { label: 'Transaction', icon: Receipt },
 };
 export function statusOf(entry: CalendarEntry): EntryStatus {
-  if (entry.source === 'occurrence') return entry.status;
+  if (entry.source !== 'transaction') return entry.status;
   return entry.paid ? 'paid' : 'entered';
 }
 
 /** What repeats goes by the name of its series, also once it is paid. */
 export const entryName = (entry: CalendarEntry): string =>
-  (entry.source === 'transaction' && entry.paid?.name) || (entry.name ?? 'No payee');
+  (entry.source === 'transaction' && entry.paid?.name) ||
+  (entry.name ?? (entry.source === 'refund' ? 'Refund' : 'No payee'));
 
 export const countItems = (count: number) =>
   count === 1 ? '1 item' : `${count.toLocaleString('en-CA')} items`;
@@ -30,6 +31,7 @@ export const countItems = (count: number) =>
 /** What kind of thing it is, in a few words. */
 export function describeEntry(entry: CalendarEntry, nameOf: NameOf): string {
   if (entry.source === 'occurrence') return describeKind(entry, nameOf);
+  if (entry.source === 'refund') return expectedRefund;
   if (!entry.paid) return 'Transaction';
   const { dueDate } = entry.paid;
   return dueDate === entry.date ? 'Paid on the day' : `Paid, was due ${formatDate(dueDate)}`;
