@@ -41,7 +41,7 @@ const isPeriod = (text: string) => period.safeParse(text).success;
 const ownParams = ownSearch({
   /** The length of the current period, which a link without `period` keeps moving with today. */
   per: units,
-  /** Any other period. Its key says how long it is. */
+  /** A period that was chosen. Its key says how long it is. */
   period: isPeriod,
   by: spendingGroupings,
   compare: comparisons,
@@ -74,15 +74,13 @@ export const nothingOpen: OwnParams = {
   until: undefined,
 };
 
-/** The search params for a period. Those of the current one do not name it, and move with today. */
-export const periodParams = (key: string, on: string): OwnParams => {
-  const unit = periodUnit(key);
-  const isCurrent = key === periodOf(on, unit);
-  return {
-    per: isCurrent && unit !== 'month' ? unit : undefined,
-    period: isCurrent ? undefined : key,
-  };
-};
+/** The search params for a period that was chosen. It stays, also when it is the current one. */
+export const periodParams = (period: string): OwnParams => ({ per: undefined, period });
+/** Those for whichever period is the current one, which move with today. */
+export const currentParams = (unit: PeriodUnit): OwnParams => ({
+  per: unit === 'month' ? undefined : unit,
+  period: undefined,
+});
 
 /** The period of another length to show in the place of this one: the last that it reaches. */
 export const samePlace = (key: string, unit: PeriodUnit, on: string): string =>
@@ -101,7 +99,12 @@ export function readSearch(search: SpendingSearch, on: string) {
     compare: comparisonsFor(unit).includes(compare) ? compare : ('prior' as const),
   };
   const filter = filterFromParams(search);
-  return { query, unit, filter, view: search.view ?? 'bars', open: readOpen(search, query, on) };
+  return {
+    ...{ query, unit, filter },
+    isChosen: search.period !== undefined,
+    view: search.view ?? 'bars',
+    open: readOpen(search, query, on),
+  };
 }
 
 export type SpendingState = ReturnType<typeof readSearch>;

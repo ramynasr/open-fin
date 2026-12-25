@@ -12,7 +12,7 @@ import { PrivacyProvider } from '@/web/components/money';
 import { testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 
-const on = '2026-05-17';
+const pageDay = '2026-05-17';
 const [food, groceries, car, pay] = [testId(10), testId(11), testId(13), testId(16)];
 const bakery = testId(40);
 
@@ -60,8 +60,8 @@ const base = [
   line('2026-05-02', -2000, [food]),
 ];
 
-/** Answers as the server does, from these lines. */
-function serve(lines: LedgerLine[], since: string | null = '2025-01-01') {
+/** Answers as the server does, from these lines. Its clock is that of the page unless `on` differs. */
+function serve(lines: LedgerLine[], since: string | null = '2025-01-01', on = pageDay) {
   const asked: { path: string; query: Record<string, string> }[] = [];
   vi.stubGlobal('fetch', async (input: string) => {
     const { pathname: path, searchParams } = new URL(input, 'http://localhost');
@@ -109,6 +109,8 @@ const settled = () => screen.findByRole('region', { name: 'Canadian dollars' });
 const card = (label: string) =>
   screen.getByText(label, { selector: '.bg-card > div:first-child' }).closest('.bg-card')
     ?.textContent;
+const monthShown = () =>
+  within(screen.getByRole('region', { name: 'Summary settings' })).getByText(/20\d\d/).textContent;
 const items = (name: string) =>
   within(screen.getByRole('list', { name }))
     .getAllByRole('listitem')
@@ -131,9 +133,7 @@ describe('a month', () => {
     const asked = serve(base);
     open();
     await settled();
-    expect(asked.find(({ path }) => path === '/api/reports/summary')?.query).toEqual({
-      period: '2026-04',
-    });
+    expect(asked.find(({ path }) => path === '/api/reports/summary')?.query).toEqual({});
     expect(screen.getByRole('heading', { level: 1, name: 'Monthly summary' })).toBeTruthy();
     expect(card('Income')).toBe('Income$1,000.00Up $100.00 (11.1%)');
     expect(card('Spending')).toBe('Spending$300.00Up $120.00 (66.7%)');
@@ -253,14 +253,34 @@ describe('a month', () => {
     expect(asked.at(-1)?.query).toMatchObject({ type: 'spending', part: 'spending' });
   });
 
-  it('goes to the current month in place of one to come', async () => {
-    const asked = serve(base);
+  it('is the current one in place of one to come', async () => {
+    serve(base);
     open('?period=2026-08');
-    await settled();
-    expect(asked.find(({ path }) => path === '/api/reports/summary')?.query.period).toBe('2026-05');
+    expect(await screen.findByText(/^May 1, 2026 to May 17, 2026, compared with/)).toBeTruthy();
+    expect(monthShown()).toContain('May 2026');
   });
 
-  it('goes to another month, and keeps no name for the last full one', async () => {
+  it('is left to the server until one is chosen, whatever the clock of the page says', async () => {
+    vi.setSystemTime(new Date(2026, 5, 1, 0, 5));
+    const asked = serve(base, undefined, '2026-05-31');
+    const page = open();
+    expect(await screen.findByText(/^Apr 1, 2026 to Apr 30, 2026, compared with/)).toBeTruthy();
+    expect(monthShown()).toContain('April 2026');
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+    await screen.findByText(/^May 1, 2026 to May 31, 2026, compared with/);
+    expect(screen.getByRole('button', { name: 'Next month' })).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('radio', { name: 'Year' }));
+    await screen.findByText(/^Jan 1, 2026 to May 31, 2026, compared with/);
+    expect(page.search().period).toBe('2026');
+    const summaries = asked.filter(({ path }) => path === '/api/reports/summary');
+    expect(summaries.map(({ query }) => query)).toEqual([
+      {},
+      { period: '2026-05' },
+      { period: '2026' },
+    ]);
+  });
+
+  it('goes to another month, and keeps the one that was chosen, also the last full one', async () => {
     serve(base);
     const page = open();
     await settled();
@@ -270,7 +290,7 @@ describe('a month', () => {
     expect(screen.getByRole('button', { name: 'Next month' })).toHaveProperty('disabled', true);
     expect(screen.getByText('May 2025 to Apr 2026, days 1 to 17')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Previous month' }));
-    await waitFor(() => expect(page.search().period).toBeUndefined());
+    await waitFor(() => expect(page.search().period).toBe('2026-04'));
   });
 
   it('gives both amounts and no percentage when records cover only a part', async () => {
@@ -345,13 +365,14 @@ describe('a year', () => {
   const table = (name: string) => screen.findByLabelText(name, { selector: 'table' });
 
   it('is this one so far, beside the same days of the year before', async () => {
-    serve(base);
+    const asked = serve(base);
     const page = open();
     await settled();
     fireEvent.click(screen.getByRole('radio', { name: 'Year' }));
     await screen.findByText(/^Jan 1, 2026 to May 17, 2026, compared with/);
     expect(page.search()).toMatchObject({ per: 'year' });
     expect(page.search().period).toBeUndefined();
+    expect(asked.at(-1)?.query).toEqual({ per: 'year' });
     expect(screen.getByRole('heading', { level: 1, name: 'Year in review' })).toBeTruthy();
     expect(card('Spending')).toBe('Spending$500.00Up $440.00 (733.3%)');
     expect(screen.queryByText(/than the average/)).toBeNull();

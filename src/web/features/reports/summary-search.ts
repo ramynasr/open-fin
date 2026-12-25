@@ -1,20 +1,17 @@
-import { addPeriods, periodOf, periodUnit } from '@/shared/dates';
+import { periodUnit } from '@/shared/dates';
 import { currencies } from '@/shared/money';
 import { type Drill, drillQuery, drillToParams } from '@/shared/reports';
-import { summaryQuery } from '@/shared/summary';
+import { type SummaryQuery, type SummaryUnit, summaryQuery, summaryUnits } from '@/shared/summary';
 import { ownSearch } from '@/web/lib/search-params';
 import type { OwnParams } from '@/web/lib/url-filter';
-
-export const summaryUnits = ['month', 'year'] as const;
-export type SummaryUnit = (typeof summaryUnits)[number];
 
 const { period } = summaryQuery.shape;
 const { group } = drillQuery.shape;
 
 export const summarySearch = ownSearch({
-  /** For the last full month or this year, which a link without `period` keeps moving with today. */
+  /** For the last full month or this year, which a link without `period` keeps moving on with. */
   per: summaryUnits,
-  /** Any other month or year. Its key says which it is. */
+  /** A month or a year that was chosen. It stays, also when it is the usual one. */
   period: (text) => period.safeParse(text).success,
   // The figure whose lines are open beside the page.
   currency: currencies,
@@ -43,35 +40,22 @@ export const openFigure = ({ period, ...drill }: Drill, isOther = false): OwnPar
   of: isOther ? 'other' : undefined,
 });
 
-/** What to show first: the last month that is over, or the year so far. */
-export const usualPeriod = (unit: SummaryUnit, on: string): string =>
-  unit === 'month' ? addPeriods(periodOf(on, 'month'), -1) : periodOf(on, 'year');
+/** Search params that follow the usual month or year, for which the server decides what that is. */
+export const usual = (unit: SummaryUnit): OwnParams => ({
+  period: undefined,
+  per: unit === 'year' ? unit : undefined,
+});
 
-const unitOf = (key: string): SummaryUnit => (periodUnit(key) === 'year' ? 'year' : 'month');
-
-/** The search params for a period. The usual one is not named, so that a link to it moves on. */
-export function periodParams(key: string, on: string): OwnParams {
-  const unit = unitOf(key);
-  const isUsual = key === usualPeriod(unit, on);
+/** What the search params ask for, with the defaults filled in. */
+export function readSearch({ per, period, currency, part, month, group, of }: SummarySearch) {
+  const query: SummaryQuery = period ? { period } : per === 'year' ? { per } : {};
+  const isYear = period ? periodUnit(period) === 'year' : per === 'year';
   return {
-    per: isUsual && unit === 'year' ? unit : undefined,
-    period: isUsual ? undefined : key,
-  };
-}
-
-/** What the search params ask for on the day `on`, with the defaults filled in. */
-export function readSearch(search: SummarySearch, on: string) {
-  const unit = search.period ? unitOf(search.period) : (search.per ?? 'month');
-  const current = periodOf(on, unit);
-  const { currency, part, month, group } = search;
-  return {
-    unit,
-    // One that has not begun has nothing to show.
-    period:
-      search.period && search.period > current ? current : (search.period ?? usualPeriod(unit, on)),
+    query,
+    unit: (isYear ? 'year' : 'month') satisfies SummaryUnit as SummaryUnit,
     open: currency && {
       drill: drillQuery.parse({ currency, part, period: month, group }) as Drill,
-      isOther: search.of === 'other',
+      isOther: of === 'other',
     },
   };
 }

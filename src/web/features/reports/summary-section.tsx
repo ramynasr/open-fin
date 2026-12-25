@@ -1,7 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import type { PeriodComparison } from '@/shared/comparison';
-import { today } from '@/shared/dates';
 import type { DetailType } from '@/shared/detail';
 import type { Currency } from '@/shared/money';
 import type { Reference } from '@/shared/reference';
@@ -63,7 +62,9 @@ export function SummarySection({ summary, section, reference, onDrill }: Section
     key: string,
     { type, isOther }: { type?: DetailType; isOther?: boolean } = {},
   ) => {
-    const target = groupTarget({ query: { by, period }, unit, filter: {} }, key, today(), { type });
+    const target = groupTarget({ query: { by, period }, unit, filter: {} }, key, summary.today, {
+      type,
+    });
     const other = isOther ? comparison?.other : null;
     openDetail(other ? { ...target, filter: withDates({}, other) } : target);
   };
@@ -89,7 +90,7 @@ export function SummarySection({ summary, section, reference, onDrill }: Section
   const allBy = (by?: 'payee') => (
     <Link
       to="/spending"
-      search={spendingSearch({ ...periodParams(period, today()), by })}
+      search={spendingSearch({ ...periodParams(period), by })}
       className={textLink}
     >
       {by ? 'All payees' : 'All categories'}

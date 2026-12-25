@@ -173,9 +173,29 @@ it('answers without any records', async () => {
   expect(summary.net.comparison).toMatchObject({ other: null, missing: 'no-records' });
 });
 
-it.each(['', 'period=2026-13', 'period=0001', 'period=2026-Q2', 'period=best'])(
+it.each(['period=', 'period=2026-13', 'period=0001', 'period=2026-Q2', 'period=best'])(
   'refuses "%s"',
   async (query) => {
     expect((await app.request(`/api/reports/summary?${query}`)).status).toBe(400);
   },
 );
+
+describe('without a period', () => {
+  const periodOfAnswer = async (search: string) => {
+    const { period, today: day } = await get<Summary>(`reports/summary${search}`);
+    expect(day).toBe(today());
+    return period;
+  };
+
+  it('is about the last month that is over, or this year so far', async () => {
+    expect(await periodOfAnswer('')).toBe(addPeriods(thisMonth, -1));
+    expect(await periodOfAnswer('?per=month')).toBe(addPeriods(thisMonth, -1));
+    expect(await periodOfAnswer('?per=year')).toBe(thisYear);
+    expect((await app.request('/api/reports/summary?per=week')).status).toBe(400);
+  });
+
+  it('is about the current one instead of one to come', async () => {
+    expect(await periodOfAnswer(`?period=${addPeriods(thisMonth, 3)}`)).toBe(thisMonth);
+    expect(await periodOfAnswer(`?period=${addPeriods(thisYear, 1)}`)).toBe(thisYear);
+  });
+});

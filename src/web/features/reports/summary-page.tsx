@@ -2,7 +2,14 @@ import { Link, useSearch } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { ChartColumn } from 'lucide-react';
 import { type DateRange, periodOf, periodRange, today } from '@/shared/dates';
-import { reportIn, type Summary, summaryConfigs } from '@/shared/summary';
+import {
+  reportIn,
+  type Summary,
+  type SummaryUnit,
+  summaryConfigs,
+  summaryPeriod,
+  summaryUnits,
+} from '@/shared/summary';
 import { PageShell } from '@/web/components/page-shell';
 import { SegmentedControl } from '@/web/components/segmented-control';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
@@ -17,16 +24,7 @@ import { LinesPanel } from './lines-panel';
 import { useSummary } from './queries';
 import { Setting } from './report-controls';
 import { drillTitle, typeLabels } from './report-search';
-import {
-  nothingOpen,
-  openFigure,
-  periodParams,
-  readSearch,
-  type SummaryState,
-  type SummaryUnit,
-  summaryUnits,
-  usualPeriod,
-} from './summary-search';
+import { nothingOpen, openFigure, readSearch, type SummaryState, usual } from './summary-search';
 import { SummarySection } from './summary-section';
 
 const texts = {
@@ -38,13 +36,15 @@ const nameOf = (period: string) => (period.length === 4 ? period : formatMonth(p
 
 /** One month or one year: what came in, what went out, and what was different from before. */
 export function SummaryPage() {
-  const on = today();
-  const state = readSearch(useSearch({ from: '/reports/summary' }), on);
-  const { unit, period } = state;
+  const { query, unit, open } = readSearch(useSearch({ from: '/reports/summary' }));
   const [, change] = useUrlFilter();
   const set = (own: Parameters<typeof change>[1]) => change((previous) => previous, own);
-  const goTo = (next: string) => set({ ...periodParams(next, on), ...nothingOpen });
-  const summary = useSummary(period);
+  const goTo = (period: string) => set({ per: undefined, period, ...nothingOpen });
+  const summary = useSummary(query);
+  // The server says what today is, and so which period this is. Until it has, this is a likely one.
+  const on = summary.data?.today ?? today();
+  const period =
+    summary.data && !summary.isPlaceholderData ? summary.data.period : summaryPeriod(query, on);
   const reference = useReference();
   // Both, so that nothing moves when the names arrive.
   const data = reference.data && summary.data;
@@ -57,7 +57,8 @@ export function SummaryPage() {
   function switchTo(next: SummaryUnit) {
     // The last month that this year reaches has often only just begun.
     const isThisYear = next === 'month' && period === periodOf(on, 'year');
-    goTo(isThisYear ? usualPeriod(next, on) : samePlace(period, next, on));
+    if (!query.period || isThisYear) set({ ...usual(next), ...nothingOpen });
+    else goTo(samePlace(period, next, on));
   }
 
   return (
@@ -116,7 +117,7 @@ export function SummaryPage() {
         <LoadingState label="Loading the summary" />
       )}
       {data && !summary.isPlaceholderData && (
-        <SummaryLines summary={data} open={state.open} onClose={() => set(nothingOpen)} />
+        <SummaryLines summary={data} open={open} onClose={() => set(nothingOpen)} />
       )}
     </PageShell>
   );

@@ -1326,9 +1326,12 @@ In place of an id there can be any other key of a group: `none`, or `own_<id>`. 
 ### The summary of a month or a year
 
 `/reports/summary` shows how one month or one year went. Without `period` in its URL it is the last month
-that is over, or with `per=year` the year so far, and a link moves with today.
+that is over, or with `per=year` the year so far, and a link moves with today. A period that was chosen is
+always in the URL and stays, also when it is the usual one. `/spending` does the same.
 
-- `GET /api/reports/summary` takes a `period` (`2026-05` or `2026`) and no filter. `buildSummary` in
+- `GET /api/reports/summary` takes a `period` (`2026-05` or `2026`) and no filter. Without one the server
+  chooses (`summaryPeriod`): the page sends none, and shows the `period` and `today` of the answer, not
+  those of its own clock. `buildSummary` in
   `src/shared/summary.ts` makes the answer from one read of the ledger (`summaryRange`): the net income,
   the spending and the income of the period, as the reports of `summaryConfigs`. A section has these for
   one currency. `reportIn(summary, 'spending')` puts one of them together again, for the components

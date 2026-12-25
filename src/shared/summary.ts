@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { emptyFigure } from './aligned-groups.ts';
 import { compareReports } from './compared-report.ts';
 import { comparePeriod, currentSpan, type PeriodComparison } from './comparison.ts';
-import { type DateRange, periodRange, periodUnit } from './dates.ts';
+import { addPeriods, type DateRange, periodOf, periodRange, periodUnit } from './dates.ts';
 import { largestOf } from './detail.ts';
 import type { LedgerLine } from './ledger.ts';
 import type { Currency } from './money.ts';
@@ -21,12 +21,30 @@ import {
 import { shareOf } from './rounding.ts';
 import { compareGroups, incomeConfig, spendingConfig } from './spending.ts';
 
+export const summaryUnits = ['month', 'year'] as const;
+export type SummaryUnit = (typeof summaryUnits)[number];
+
 /** `GET /api/reports/summary` */
 export const summaryQuery = z.object({
   /** A month or a year. Not before 1900, because the periods before it are looked at too. */
-  period: z.string().regex(/^(19|2\d)\d{2}(-(0[1-9]|1[0-2]))?$/, 'Expected a month or a year'),
+  period: z
+    .string()
+    .regex(/^(19|2\d)\d{2}(-(0[1-9]|1[0-2]))?$/, 'Expected a month or a year')
+    .optional(),
+  /** Without a `period`: whether to give the usual month or the usual year. */
+  per: z.enum(summaryUnits).optional(),
 });
 export type SummaryQuery = z.infer<typeof summaryQuery>;
+
+/**
+ * The period that a query is about on the day `on`. Without one that is the last month that is over, or
+ * the year so far. In place of one that has not begun it is the current one.
+ */
+export function summaryPeriod({ period, per = 'month' }: SummaryQuery, on: string): string {
+  if (!period) return per === 'year' ? periodOf(on, 'year') : addPeriods(periodOf(on, 'month'), -1);
+  const current = periodOf(on, periodUnit(period));
+  return period < current ? period : current;
+}
 
 /** A category that differs from what it is compared with. Amounts are spending in minor units. */
 export interface ChangedGroup extends Pick<ReportGroup, 'key' | 'name' | 'amount'> {
@@ -63,7 +81,10 @@ export interface SummarySection {
 type SummaryReport = Omit<Report, 'currencies'>;
 
 export interface Summary {
+  /** The one that was asked for, or that `summaryPeriod` chose. */
   period: string;
+  /** The day it is to the server. */
+  today: string;
   /** The day the records begin. Null without any. */
   since: string | null;
   net: SummaryReport;
@@ -116,11 +137,8 @@ const averageOver = (period: string, on: string, since: string | null) =>
   periodUnit(period) === 'month' ? comparePeriod(period, 'average-12', on, since) : null;
 
 /** The dates of all the lines that `buildSummary` needs, so that one read is enough. */
-export function summaryRange(
-  { period }: SummaryQuery,
-  on: string,
-  since: string | null,
-): DateRange {
+export function summaryRange(query: SummaryQuery, on: string, since: string | null): DateRange {
+  const period = summaryPeriod(query, on);
   const range = currentSpan(period, on);
   const others = [priorOf(period, on, since).other, averageOver(period, on, since)?.spans.at(-1)];
   const [from = range.from] = [range, ...others].flatMap((dates) => dates?.from ?? []).sort();
@@ -143,10 +161,11 @@ function biggestChanges(groups: readonly ChangedGroup[]): BiggestChanges {
  */
 export function buildSummary(
   lines: readonly LedgerLine[],
-  { period }: SummaryQuery,
+  query: SummaryQuery,
   records: ReportRecords,
   { on, since }: { on: string; since: string | null },
 ): Summary {
+  const period = summaryPeriod(query, on);
   const range = currentSpan(period, on);
   const comparison = priorOf(period, on, since);
   const average = averageOver(period, on, since);
@@ -177,7 +196,7 @@ export function buildSummary(
   );
 
   return {
-    ...{ period, since, average },
+    ...{ period, today: on, since, average },
     net: withoutFigures(net),
     spending: withoutFigures(spending),
     income: withoutFigures(income),
