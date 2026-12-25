@@ -420,6 +420,7 @@ What is told, and when:
 | `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
 | `goal_reached` | Each time what is saved comes to the target | Active goals, also right after a change to a goal or its entries. One that is completed or archived, or has money set aside in a closed account, is remembered without a word, so reopening it is no news |
 | `plan_low` | Low, and over: each once for a currency and month | What is left in the plan of this month (`readPlan`), against its income. Low is at 10 % (a setting) of the income or less, and over is below zero. A bill that passes both is told as over. Without income in the plan nothing is told. It also looks right after a change to the plan. A change to a goal, a series or an account waits for the next transaction or the daily look |
+| `sync_failure` | The connection and when its failures began | The syncs since the last one that worked. At once when only the owner can help: sign in again, link again or choose an account. Else after three daily tries, as a provider can be away for a day. Failures of syncs by hand are not counted, because the owner sees those. Also when what came cannot be imported |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
@@ -691,7 +692,7 @@ app never asks for a bank password and never signs in to a bank by itself.
   for the daily sync, so syncs by hand cannot use them all.
 - **A sync** saves all of an answer or nothing. It asks again for the last days before the previous
   sync, because banks post late, and leaves out the rows it had already, unless they changed. What it
-  brings waits in `sync_connections.state`; it is not in the ledger. An account of which anything may
+  brings waits in `sync_connections.state` until it is imported, see the hand-over below. An account of which anything may
   be missing asks for the same days again the next time.
 - **A complete answer also clears up what waits** (`withoutOutdated`): rows that have another form by now,
   and rows that the bank no longer has, such as a pending one that posted under another id. An answer that
@@ -714,11 +715,30 @@ app never asks for a bank password and never signs in to a bank by itself.
   An account whose currency at the bank differs from the one here gets nothing until it is mapped
   again.
 - **Ids** of transactions are stored as `host/account at the bank/id`, because a provider's id is
-  unique within one account only.
+  unique within one account only. Their `source` is `provider:host` (`idSourceOf`). So for the import each
+  host is another source, and it knows a purchase that an earlier host sent by its day and amount. When
+  the account at the bank is mapped to another account here, its ids go along (`moveIds`): what was
+  imported stays where it is and does not come again.
 - **The hand-over**: `nextHandover(db, connectionId)` gives the oldest waiting result as parsed rows
-  with their routes, for the accounts whose first rows the owner has agreed with. After the import
-  took them, call `finishHandover` with the id of its batch, in the same database transaction. It
-  throws when an account or its check has changed since; then the import must not be kept either.
+  with their routes, for the accounts whose first rows the owner has agreed with. `importWaiting`
+  (`import.ts`) saves them with `createFromSource` and `commitBatch`, right after each sync and as soon as
+  the owner agrees. Its `check` runs in the transaction of the import and calls `finishHandover` there, so both
+  are saved or neither is. `finishHandover` throws when an account or its check has changed since, and then
+  all is read again. What cannot be imported goes on waiting, `lastError` says so, and the next sync tries again.
+- **A row that comes again under its id** is skipped by the import, even with another amount. `correctRows`
+  changes the transaction first, but only when it still has the amount that the bank sent before and is
+  not split or linked. Otherwise it stays as the owner left it, and the run says so (`changed`).
+- **Rows that are pending still** go along at the end of the hand-over (`stillPending`), although nothing about
+  them changed. The import gives one transaction to one row, so another purchase at the same shop is not taken
+  for one of them.
+- **The balance** of a bank is from the middle of a day, and `account_balance_anchors` holds the end of one. So
+  the hand-over takes off what posted on that day and gives the balance of the day before. It gives none when
+  some rows of that day may be missing, and never replaces one that the owner entered. A balance that is
+  only "available" is not read at all.
+- **Not done yet**: a pending row that was imported and then vanished at the bank stays as pending. A bank that
+  gives amounts with the opposite sign cannot be used. When purchases of nearly the same amount at one shop are
+  pending just while the owner moves to another host, one can be taken for the other. A transaction that the owner
+  deleted comes again when another host sends it with another text.
 
 ## Adding a kind of notice
 
