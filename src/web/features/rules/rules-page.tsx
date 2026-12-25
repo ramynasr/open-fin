@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { ListChecks, Play, Plus, TriangleAlert } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { toIsoDate } from '@/shared/dates';
 import type { RuleItem } from '@/shared/rules';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
@@ -15,7 +16,7 @@ import { useKeptFocus } from '../accounts/use-kept-focus';
 import { useDialogs } from '../records/changes';
 import { RowAction, RowMenu } from '../records/parts';
 import { type Lookup, useLookup } from '../transactions/lookup';
-import { rulesQuery, useChangeRule, useDeleteRule, useRuleOrder } from './queries';
+import { rulesQuery, useDeleteRule, useRuleOrder, useSwitchRule } from './queries';
 import { RuleDialog } from './rule-dialog';
 import { RunDialog } from './run-dialog';
 import { describeActions, problemTexts, ruleTitle, sayConditions } from './words';
@@ -28,16 +29,30 @@ export function RulesPage() {
   const { data, error, isPending, refetch } = useQuery(rulesQuery);
   const { rules, place, save, hold } = useRuleOrder(data ?? noRules);
   const lookup = useLookup();
-  const change = useChangeRule();
+  const { mutate: turn } = useSwitchRule();
   const { shown, key, open, props } = useDialogs<Dialog>();
   const remove = useDeleteRule(() => props.onOpenChange(false));
   const [announcement, setAnnouncement] = useState('');
+
+  // A link to a rule opens it once, and leaves the address of the page itself.
+  const { rule: linkedId } = useSearch({ from: '/settings/rules' });
+  const navigate = useNavigate();
+  const isReady = !!data && lookup.categories.size > 0;
+  const openLinked = useEffectEvent(() => {
+    const rule = data?.find(({ id }) => id === linkedId);
+    if (rule) open({ kind: 'form', rule });
+    void navigate({ to: '/settings/rules', replace: true });
+  });
+  useEffect(() => {
+    if (linkedId && isReady) openLinked();
+  }, [linkedId, isReady]);
 
   const box = useRef<HTMLElement>(null);
   // The table goes with the last rule.
   const restingPlace = () => box.current?.querySelector<HTMLElement>('[role=grid]') ?? box.current;
   const keepsFocus = useKeptFocus(rules, restingPlace);
   const addButton = useRef<HTMLButtonElement>(null);
+  const runButton = useRef<HTMLButtonElement>(null);
 
   function renderActions(rule: RuleItem) {
     const name = ruleTitle(rule, lookup);
@@ -52,6 +67,7 @@ export function RulesPage() {
         {rules.length > 1 && (
           <MoveHandle
             name={name}
+            shortcut="V"
             position={position}
             count={rules.length}
             onPlace={placeAt}
@@ -66,7 +82,7 @@ export function RulesPage() {
             }}
           />
         )}
-        <RowMenu name={name}>
+        <RowMenu name={name} shortcut="M">
           <RowAction onClick={() => open({ kind: 'form', rule })}>Edit…</RowAction>
           <RowAction disabled={!rule.conditions} onClick={() => open({ kind: 'run', rule })}>
             Run on transactions so far…
@@ -82,14 +98,12 @@ export function RulesPage() {
   const renderSwitch = (rule: RuleItem) => (
     <Switch
       aria-label={`${ruleTitle(rule, lookup)} is on`}
-      // Shown at once, before the server has it.
-      checked={
-        change.isPending && change.variables.id === rule.id
-          ? (change.variables.changes.enabled ?? rule.enabled)
-          : rule.enabled
-      }
+      // Like everything in the table it has a key, and is no Tab stop.
+      tabIndex={-1}
+      aria-keyshortcuts="O"
+      checked={rule.enabled}
       disabled={!rule.conditions}
-      onCheckedChange={(enabled) => change.mutate({ id: rule.id, changes: { enabled } })}
+      onCheckedChange={(enabled) => turn({ id: rule.id, enabled })}
     />
   );
 
@@ -107,7 +121,7 @@ export function RulesPage() {
       { id: 'enabled', header: 'On', width: 60, cell: renderSwitch },
       { id: 'actions', header: 'Actions', width: 84, align: 'end', cell: renderActions },
     ],
-    [rules, lookup, change.isPending],
+    [rules, lookup],
   );
 
   const add = (
@@ -125,6 +139,7 @@ export function RulesPage() {
         rules.length > 0 && (
           <>
             <Button
+              ref={runButton}
               variant="outline"
               disabled={!rules.some(({ enabled, conditions }) => enabled && conditions)}
               onClick={() => open({ kind: 'run' })}
@@ -151,6 +166,7 @@ export function RulesPage() {
           getRowId={({ id }) => id}
           getRowLabel={(rule) => ruleTitle(rule, lookup)}
           density="comfortable"
+          keyHelp="O turns a rule on or off, and M opens a menu of actions. V takes hold of the rule: the arrow keys then move it, and Escape lets go."
           // Every rule shows at once, so the page scrolls and not the table.
           className="max-h-none overscroll-auto"
           loading={isPending}
@@ -199,10 +215,17 @@ export function RulesPage() {
           rule={shown.rule}
           {...props}
           // Another button by then, when this was the first rule.
-          finalFocus={shown.rule ? undefined : () => addButton.current}
+          finalFocus={shown.rule ? restingPlace : () => addButton.current}
         />
       )}
-      {shown?.kind === 'run' && <RunDialog key={key} rule={shown.rule} rules={rules} {...props} />}
+      {shown?.kind === 'run' && (
+        <RunDialog
+          key={key}
+          rule={shown.rule}
+          finalFocus={shown.rule ? restingPlace : () => runButton.current}
+          {...props}
+        />
+      )}
       {shown?.kind === 'delete' && (
         <ConfirmDialog
           key={key}
@@ -213,7 +236,9 @@ export function RulesPage() {
           destructive
           pending={remove.isPending}
           finalFocus={restingPlace}
-          onConfirm={() => remove.mutate(shown.rule.id)}
+          onConfirm={() =>
+            remove.mutate({ id: shown.rule.id, title: `“${ruleTitle(shown.rule, lookup)}”` })
+          }
         />
       )}
     </PageShell>
@@ -230,7 +255,7 @@ function RuleCell({ rule, lookup }: PartProps) {
   const when = conditions && sayConditions(conditions, lookup);
   const problem = problems.map((name) => problemTexts[name]).join(' ');
   return (
-    <div className="md:py-1.5">
+    <div className="wrap-anywhere md:py-1.5">
       <span className="block truncate font-medium">{ruleTitle(rule, lookup)}</span>
       {problem ? (
         <span className="flex items-center gap-1.5 text-xs text-destructive" title={problem}>
@@ -256,7 +281,10 @@ function Does({ rule: { actions, stopProcessing }, lookup }: PartProps) {
     ...(stopProcessing ? ['Stop here for the rules below'] : []),
   ].join(' · ');
   return (
-    <span className="line-clamp-2 whitespace-normal max-md:line-clamp-none" title={texts}>
+    <span
+      className="line-clamp-2 whitespace-normal wrap-anywhere max-md:line-clamp-none"
+      title={texts}
+    >
       {texts}
     </span>
   );

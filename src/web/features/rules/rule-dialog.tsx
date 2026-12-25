@@ -1,10 +1,17 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import { exclusionFields } from '@/shared/lists';
-import type { RuleItem } from '@/shared/rules';
+import {
+  draftId,
+  mostGroups,
+  mostTags,
+  type RuleItem,
+  type RuleProblem,
+  type RuleUpdate,
+} from '@/shared/rules';
 import { AccountPicker } from '@/web/components/account-picker';
 import { CategoryPicker } from '@/web/components/category-picker';
 import { Field } from '@/web/components/field';
@@ -21,15 +28,22 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/web/components/ui/select';
-import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
 import { api, send } from '@/web/lib/api';
 import type { DialogProps } from '../records/changes';
 import { useCreateTag } from '../tags/api';
 import { type Lookup, useLookup } from '../transactions/lookup';
 import { OutdatedNote, OverwriteSwitch, PreviewPanel, useRulePreview } from './preview';
-import { countTransactions, isOutdated, refreshAfterRun, sayResult } from './queries';
-import { emptyValues, type FieldName, type RuleValues, readValues, valuesOf } from './values';
+import { countTransactions, isOutdated, refreshAfterRun, rulesQuery, sayResult } from './queries';
+import { Toggle } from './toggle';
+import {
+  emptyValues,
+  type FieldName,
+  partsOf,
+  type RuleValues,
+  readValues,
+  valuesOf,
+} from './values';
 import { exclusionWords, fieldLabels, matchLabels, problemTexts, sizeLabels } from './words';
 
 const directionLabels = { any: 'Any amount', out: 'Money out', in: 'Money in' };
@@ -45,17 +59,49 @@ const textHints: Record<RuleValues['match'], string> = {
 
 /** Records that are gone cannot be chosen again, so they would only be in the way. */
 function withoutGone(values: RuleValues, { problems }: RuleItem, lookup: Lookup): RuleValues {
-  const { accountIds, addTagIds } = values;
+  const accountIds = problems.includes('account_gone')
+    ? values.accountIds.filter((id) => lookup.accounts.has(id))
+    : values.accountIds;
   return {
     ...values,
-    ...(problems.includes('account_gone') && {
-      accountIds: accountIds.filter((id) => lookup.accounts.has(id)),
-    }),
+    accountIds,
+    lostAccounts: values.accountIds.length > 0 && accountIds.length === 0,
     ...(problems.includes('category_gone') && { categoryId: null }),
     ...(problems.includes('tag_gone') && {
-      addTagIds: addTagIds.filter((id) => lookup.tags.has(id)),
+      addTagIds: values.addTagIds.filter((id) => lookup.tags.has(id)),
     }),
   };
+}
+
+type Draft = NonNullable<ReturnType<typeof readValues>['rule']>;
+
+/**
+ * What to send for a stored rule: only what the owner changed, because the rest may have been changed
+ * elsewhere since. What was gone is cleaned up along with that.
+ */
+function changesTo(
+  draft: Draft,
+  values: RuleValues,
+  stored: RuleValues,
+  problems: RuleProblem[],
+): RuleUpdate {
+  const isGone = (...names: RuleProblem[]) => names.some((name) => problems.includes(name));
+  const isDue: Partial<Record<keyof Draft, boolean>> = {
+    conditions: isGone('unreadable', 'account_gone'),
+    actions: isGone('unreadable', 'category_gone', 'tag_gone'),
+  };
+  const [now, before] = [partsOf(values), partsOf(stored)];
+  const keys = (Object.keys(now) as (keyof Draft)[]).filter(
+    (key) => isDue[key] || JSON.stringify(now[key]) !== JSON.stringify(before[key]),
+  );
+  return Object.fromEntries(keys.map((key) => [key, draft[key]]));
+}
+
+/** The rule as it will be once the changes are saved, with what was changed elsewhere meanwhile. */
+function asSaved(draft: Draft, changes: RuleUpdate, rule: RuleItem | undefined): Draft {
+  if (!rule?.conditions || !rule.actions) return draft;
+  const { name, stopProcessing, applyToManual, conditions, actions } = rule;
+  return { name, stopProcessing, applyToManual, conditions, actions, ...changes };
 }
 
 export interface RuleDialogProps extends DialogProps {
@@ -72,35 +118,61 @@ export interface RuleDialogProps extends DialogProps {
  */
 export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: RuleDialogProps) {
   const lookup = useLookup();
-  const [initial] = useState<RuleValues>(() =>
+  /** What is stored of the form, or what a new rule starts with. */
+  const [stored, setStored] = useState<RuleValues>(() =>
     rule ? withoutGone(valuesOf(rule), rule, lookup) : { ...emptyValues, ...start },
   );
-  const [values, setValues] = useState(initial);
+  const [values, setValues] = useState(stored);
   const [appliesNow, setAppliesNow] = useState(false);
   const [overwriteManual, setOverwriteManual] = useState(false);
   const [showsErrors, setShowsErrors] = useState(false);
   /** Also set once a new rule is saved but could not be run. */
   const [ruleId, setRuleId] = useState(rule?.id);
+  /** What is still wrong with the stored rule. */
+  const [problems, setProblems] = useState(rule?.problems ?? []);
+  /** The rule was saved, whatever became of the run after that. */
+  const [isSaved, setSaved] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   const client = useQueryClient();
 
   const read = readValues(values);
   const errors = showsErrors ? read.errors : {};
-  const draft = read.rule && { ...read.rule, enabled: rule?.enabled ?? true };
+  const draft = read.rule;
   const run = { overwriteManual: appliesNow && overwriteManual };
-  const preview = useRulePreview(open && draft ? { ...run, ruleId, draft } : null);
+  const changes = draft && ruleId ? changesTo(draft, values, stored, problems) : {};
+  const { data: rules = [] } = useQuery(rulesQuery);
+  const preview = useRulePreview(
+    open && draft
+      ? {
+          ...run,
+          ruleId,
+          draft: asSaved(
+            draft,
+            changes,
+            rules.find(({ id }) => id === ruleId),
+          ),
+        }
+      : null,
+  );
   const { current } = preview;
   const changed = current?.changed ?? 0;
 
   const save = useMutation({
     async mutationFn(token: string | undefined) {
       if (!draft) return;
-      const saved = await (ruleId
-        ? send(api.rules[':id'].$patch({ param: { id: ruleId }, json: draft }))
-        : send(api.rules.$post({ json: draft })));
-      setRuleId(saved.id);
+      setSaved(false);
+      let id = ruleId;
+      if (id) {
+        if (Object.keys(changes).length > 0) {
+          await send(api.rules[':id'].$patch({ param: { id }, json: changes }));
+        }
+      } else ({ id } = await send(api.rules.$post({ json: draft })));
+      setRuleId(id);
+      setStored(values);
+      setProblems([]);
+      setSaved(true);
       if (!token) return;
-      return send(api.rules.apply.$post({ json: { ...run, ruleId: saved.id, token } }));
+      return send(api.rules.apply.$post({ json: { ...run, ruleId: id, token } }));
     },
     onSuccess(counts) {
       if (counts) sayResult(counts);
@@ -109,9 +181,10 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
     },
     onSettled: () => void refreshAfterRun(client),
   });
-  const isOnlySaved = save.isError && ruleId !== undefined && !rule;
+  const isOnlySaved = save.isError && isSaved;
   const needsPreview = isOutdated(save.error);
 
+  const isLost = values.lostAccounts && values.accountIds.length === 0;
   const set = (changes: Partial<RuleValues>) => setValues((before) => ({ ...before, ...changes }));
 
   function submit(_: FormEvent) {
@@ -125,7 +198,7 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
     save.mutate(appliesNow && changed > 0 ? current?.token : undefined);
   }
 
-  const problems = rule?.problems.filter((problem) => problem !== 'no_action') ?? [];
+  const shownProblems = problems.filter((problem) => problem !== 'no_action');
   return (
     <FormDialog
       open={open}
@@ -146,7 +219,7 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
       pending={save.isPending}
       // It has to be known what it changes before it is agreed to.
       submitDisabled={!needsPreview && appliesNow && !!draft && !current}
-      dirty={JSON.stringify(values) !== JSON.stringify(initial)}
+      dirty={JSON.stringify(values) !== JSON.stringify(stored)}
       extraActions={
         // The button has a count of its own once it changes something, and a phone room for one.
         current &&
@@ -162,9 +235,9 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
       ]}
     >
       <div ref={body} className="space-y-6">
-        {problems.length > 0 && (
+        {shownProblems.length > 0 && (
           <ul className="space-y-1 rounded-lg bg-muted px-3 py-2">
-            {problems.map((problem) => (
+            {shownProblems.map((problem) => (
               <li key={problem}>{problemTexts[problem]}</li>
             ))}
           </ul>
@@ -188,17 +261,29 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
           <TextFields {...{ values, set, errors }} />
           <Field
             label="Accounts"
-            hint="Leave it empty for every account."
-            error={errors.accountIds}
+            hint={!isLost && 'Leave it empty for every account.'}
+            // At once, because nothing can be saved or previewed until this is answered.
+            error={isLost ? read.errors.accountIds : errors.accountIds}
           >
             <AccountPicker
               multiple
               includeHidden
               label="Accounts"
-              placeholder="Every account"
+              placeholder={isLost ? 'Choose an account' : 'Every account'}
               value={values.accountIds}
               onChange={(accountIds) => set({ accountIds })}
+              aria-invalid={isLost || !!errors.accountIds}
             />
+            {isLost && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-2"
+                onClick={() => set({ lostAccounts: false })}
+              >
+                Look in every account
+              </Button>
+            )}
           </Field>
           <AmountFields {...{ values, set, errors }} />
         </Section>
@@ -237,7 +322,7 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
           {needsPreview ? (
             <OutdatedNote />
           ) : draft ? (
-            <PreviewPanel preview={preview} isOneRule />
+            <PreviewPanel preview={preview} ruleId={ruleId ?? draftId} />
           ) : (
             <p className="text-muted-foreground">
               Once the rule is filled in, you see here what it finds.
@@ -261,39 +346,6 @@ function Section({ title, note, children }: { title: string; note?: string; chil
       </div>
       {children}
     </section>
-  );
-}
-
-function Toggle({
-  label,
-  hint,
-  checked,
-  onChange,
-}: {
-  label: string;
-  hint?: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  const id = useId();
-  return (
-    <div className="flex items-start gap-3">
-      <Switch
-        id={id}
-        className="mt-0.5"
-        checked={checked}
-        onCheckedChange={onChange}
-        aria-describedby={hint && `${id}note`}
-      />
-      <div>
-        <label htmlFor={id}>{label}</label>
-        {hint && (
-          <p id={`${id}note`} className="text-xs text-muted-foreground">
-            {hint}
-          </p>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -411,7 +463,7 @@ function TextFields({ values, set, errors }: PartProps) {
             )}
           </Field>
         ))}
-        {texts.length < 50 && (
+        {texts.length < mostGroups && (
           <Button
             variant="outline"
             size="sm"
@@ -531,7 +583,7 @@ function ActionFields({ values, set, errors }: PartProps) {
           )}
         </Field>
       </div>
-      <Field label="Add tags" error={errors.addTagIds}>
+      <Field label="Add tags" hint={`At most ${mostTags}.`} error={errors.addTagIds}>
         <TagPicker
           label="Add tags"
           value={addTagIds}

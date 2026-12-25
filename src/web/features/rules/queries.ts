@@ -6,15 +6,10 @@ import {
 } from '@tanstack/react-query';
 import { useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import type {
-  RuleApplyRequest,
-  RuleItem,
-  RulePreviewRequest,
-  RuleRunCounts,
-  RuleUpdate,
-} from '@/shared/rules';
+import type { RuleApplyRequest, RuleItem, RulePreviewRequest, RuleRunCounts } from '@/shared/rules';
 import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
+import { plural } from '../records/parts';
 
 /** What a rule refers to. Deleting one of these can leave a rule with a problem. */
 const records = ['accounts', 'categories', 'tags', 'payees'] as const;
@@ -40,14 +35,13 @@ export const previewQuery = (request: RulePreviewRequest) =>
 export const refreshAfterRun = (client: QueryClient) =>
   invalidate(client, 'rules', 'transactions', 'payees', 'reference');
 
-const count = (number: number, one: string, more: string) =>
-  `${number.toLocaleString('en-CA')} ${number === 1 ? one : more}`;
-export const countTransactions = (number: number) => count(number, 'transaction', 'transactions');
+export const countTransactions = (number: number) => plural(number, 'transaction');
 
 export function sayResult({ changed, partly, kept }: RuleRunCounts) {
   const stayed = partly + kept;
   toast.success(changed === 0 ? 'Nothing changed' : `${countTransactions(changed)} changed`, {
-    description: stayed > 0 ? `${count(stayed, 'keeps', 'keep')} what you set by hand.` : undefined,
+    description:
+      stayed > 0 ? `${plural(stayed, 'keeps', 'keep')} what you set by hand.` : undefined,
   });
 }
 
@@ -55,7 +49,7 @@ export function sayResult({ changed, partly, kept }: RuleRunCounts) {
 export const isOutdated = (error: Error | null) =>
   error instanceof ApiError && error.code === 'preview_outdated';
 
-/** The rule that takes too long for a run or its preview, if that is what went wrong. */
+/** The rule that takes too long to be run or previewed itself, if that is what went wrong. */
 export function slowRule(error: Error | null): string | null {
   if (!(error instanceof ApiError) || error.code !== 'rule_too_slow') return null;
   const { ruleId } = (error.details ?? {}) as { ruleId?: string };
@@ -72,21 +66,49 @@ export function useApplyRules() {
   });
 }
 
-export function useChangeRule() {
+/** Changes the rules of the list that is loaded, so that they are right before the refresh is. */
+const updateList = (client: QueryClient, update: (rules: RuleItem[]) => RuleItem[]) =>
+  client.setQueryData(rulesQuery.queryKey, (rules) => rules && update(rules));
+
+/** Turns a rule on or off. It shows at once, also while others are being saved. */
+export function useSwitchRule() {
   const client = useQueryClient();
+  const mutationKey = ['rules', 'switch'];
+  const show = (id: string, enabled: boolean) =>
+    updateList(client, (rules) =>
+      rules.map((rule) => (rule.id === id ? { ...rule, enabled } : rule)),
+    );
   return useMutation({
-    mutationFn: ({ id, changes }: { id: string; changes: RuleUpdate }) =>
-      send(api.rules[':id'].$patch({ param: { id }, json: changes })),
-    onError: (error) => toast.error(error.message),
-    onSettled: () => invalidate(client, 'rules'),
+    mutationKey,
+    // One after the other, so that a rule ends up as it was left.
+    scope: { id: mutationKey.join() },
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
+      send(api.rules[':id'].$patch({ param: { id }, json: { enabled } })),
+    async onMutate({ id, enabled }) {
+      // A list that is on its way would bring the old value back.
+      await client.cancelQueries({ queryKey: rulesQuery.queryKey });
+      show(id, enabled);
+    },
+    onError(error, { id, enabled }) {
+      show(id, !enabled);
+      toast.error(error.message);
+    },
+    onSettled() {
+      // Before the last one is saved, the answer would still have the old value of that one.
+      if (client.isMutating({ mutationKey }) === 1) void invalidate(client, 'rules');
+    },
   });
 }
 
 export function useDeleteRule(onDone: () => void) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => send(api.rules[':id'].$delete({ param: { id } })),
-    onSuccess: onDone,
+    mutationFn: ({ id }: { id: string; title: string }) =>
+      send(api.rules[':id'].$delete({ param: { id } })),
+    onSuccess(_, { title }) {
+      toast.success(`${title} is deleted`);
+      onDone();
+    },
     onError: (error) => toast.error(error.message),
     onSettled: () => invalidate(client, 'rules'),
   });
@@ -99,26 +121,37 @@ const inOrder = (rules: RuleItem[], ids: string[] | null) => {
   return [...placed, ...rules.filter(({ id }) => !ids.includes(id))];
 };
 
-/** The rules as they are being put in order. A move is shown at once, and stored by `save`. */
+/**
+ * The rules as they are being put in order. `place` shows a rule elsewhere at once and `save` stores
+ * that. Until then that order goes over whatever list arrives, so that nothing moves back during a
+ * drag, also when an earlier move is saved meanwhile. `useReorder` does the same for accounts.
+ */
 export function useRuleOrder(loaded: RuleItem[]) {
   const client = useQueryClient();
   const [ids, setIds] = useState<string[] | null>(null);
   const rules = useMemo(() => inOrder(loaded, ids), [loaded, ids]);
   const latest = useRef({ rules, ids });
   latest.current = { rules, ids };
-  const mutationKey = ['rules', 'move'];
+  /** The orders that are being saved. */
+  const saving = useRef(new Set<string[]>());
 
   const { mutate } = useMutation({
-    mutationKey,
     // One after another: each says which rule it comes below, as it is after the one before.
-    scope: { id: mutationKey.join() },
-    mutationFn: ({ id, after }: { id: string; after: string | null }) =>
+    scope: { id: 'rules.move' },
+    mutationFn: ({ id, after }: { id: string; after: string | null; order: string[] }) =>
       send(api.rules[':id'].move.$post({ param: { id }, json: { after } })),
+    async onSuccess(_, { order }) {
+      // A list that is on its way would bring the old order back.
+      await client.cancelQueries({ queryKey: rulesQuery.queryKey });
+      updateList(client, (rules) => inOrder(rules, order));
+    },
     onError: (error) => toast.error(error.message),
-    async onSettled() {
-      if (client.isMutating({ mutationKey }) > 1) return;
-      await invalidate(client, 'rules');
-      if (client.isMutating({ mutationKey }) <= 1) setIds(null);
+    onSettled(_data, _error, { order }) {
+      saving.current.delete(order);
+      // A newer order stays.
+      setIds((current) => (current === order ? null : current));
+      // Not waited for, so that the next move can be sent.
+      if (saving.current.size === 0) void invalidate(client, 'rules');
     },
   });
 
@@ -131,13 +164,16 @@ export function useRuleOrder(loaded: RuleItem[]) {
     },
     save(id: string) {
       const shown = latest.current.rules;
-      const above = shown[shown.findIndex((rule) => rule.id === id) - 1];
-      mutate({ id, after: above?.id ?? null });
+      const order = shown.map((rule) => rule.id);
+      setIds(order);
+      saving.current.add(order);
+      mutate({ id, after: order[order.indexOf(id) - 1] ?? null, order });
     },
     /** Returns what puts the rules back as they are now. */
     hold() {
       const { ids: before } = latest.current;
-      return () => setIds(before);
+      // By then it may be saved, and is the order of the list.
+      return () => setIds(before && saving.current.has(before) ? before : null);
     },
   };
 }

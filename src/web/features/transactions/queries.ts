@@ -22,7 +22,7 @@ import type {
 } from '@/shared/transactions';
 import { api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
-import { offerRule } from '../rules/offer';
+import { useOfferRule } from '../rules/offer';
 
 export interface RegisterSort {
   id: (typeof sortKeys)[number];
@@ -92,6 +92,7 @@ function updateRows(client: QueryClient, update: (rows: TransactionRow[]) => Tra
 /** Adds a transaction, or changes the one with this id. */
 export function useSaveTransaction(id: string | undefined) {
   const client = useQueryClient();
+  const offerRule = useOfferRule();
   return useMutation({
     mutationFn: (json: TransactionCreate | TransactionUpdate) =>
       id
@@ -101,7 +102,7 @@ export function useSaveTransaction(id: string | undefined) {
       updateRows(client, (rows) =>
         rows.map((row) => (row.id === saved.id ? merge(row, saved) : row)),
       );
-      if (id && json.categoryId) void offerRule(client, saved);
+      if (id && json.categoryId !== undefined) offerRule(saved);
       void refresh(client);
     },
   });
@@ -153,6 +154,7 @@ const reverse = (
 /** Changes a row in every list at once, and takes that back when the server refuses it. */
 export function useEditRow() {
   const client = useQueryClient();
+  const offerRule = useOfferRule();
   const mutationKey = ['transactions', 'edit'];
 
   const show = (id: string, changes: RowChanges) =>
@@ -172,7 +174,7 @@ export function useEditRow() {
       show(row.id, changes);
     },
     onSuccess: (saved, { changes }) => {
-      if (changes.categoryId) void offerRule(client, saved);
+      if (changes.categoryId !== undefined) offerRule(saved);
     },
     onError(error, { row, changes }) {
       show(row.id, reverse(row, changes));

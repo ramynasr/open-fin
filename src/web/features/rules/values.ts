@@ -1,4 +1,5 @@
 import type { ExclusionField } from '@/shared/lists';
+import { conditionsLike } from '@/shared/rule-offer';
 import {
   type amountMatches,
   type RuleActions,
@@ -22,6 +23,8 @@ export interface RuleValues extends Record<ExclusionField | 'reviewed', YesNo> {
   /** Any one of them may match. */
   texts: string[];
   accountIds: string[];
+  /** The rule was only for accounts that are gone, and the owner has not said what for now. */
+  lostAccounts: boolean;
   direction: 'any' | 'in' | 'out';
   compare: 'any' | (typeof amountMatches)[number];
   value: number | null;
@@ -40,6 +43,7 @@ export const emptyValues: RuleValues = {
   match: 'contains',
   texts: [''],
   accountIds: [],
+  lostAccounts: false,
   direction: 'any',
   compare: 'any',
   value: null,
@@ -59,6 +63,16 @@ const toYesNo = (value: boolean | undefined): YesNo =>
   value === undefined ? 'leave' : value ? 'yes' : 'no';
 const fromYesNo = (value: YesNo) => (value === 'leave' ? undefined : value === 'yes');
 
+const textValues = ({ payee }: RuleConditions): Partial<RuleValues> =>
+  payee
+    ? {
+        ...{ field: payee.field, match: payee.match },
+        texts: payee.groups.map((group) =>
+          payee.match === 'contains' ? joinWords(group) : (group[0] ?? ''),
+        ),
+      }
+    : {};
+
 /** A stored rule as the form shows it. One the app cannot read has nothing filled in. */
 export function valuesOf(rule: RuleItem): RuleValues {
   const { name, stopProcessing, applyToManual } = rule;
@@ -67,13 +81,7 @@ export function valuesOf(rule: RuleItem): RuleValues {
   return {
     ...emptyValues,
     ...{ name, stopProcessing, applyToManual, accountIds },
-    ...(payee && {
-      field: payee.field,
-      match: payee.match,
-      texts: payee.groups.map((group) =>
-        payee.match === 'contains' ? joinWords(group) : (group[0] ?? ''),
-      ),
-    }),
+    ...textValues({ payee }),
     direction: amount?.direction ?? 'any',
     compare: amount?.compare?.is ?? 'any',
     value: amount?.compare?.value ?? null,
@@ -91,25 +99,17 @@ export function valuesOf(rule: RuleItem): RuleValues {
 /** What to start from for a rule that finds transactions like this one and files them alike. */
 export function valuesLike(row: Transaction): Partial<RuleValues> {
   const { originalDescription, payeeName, categoryId } = row;
-  if (!originalDescription) {
-    // Without a bank text it was entered by hand, which rules pass over unless they are told not to.
-    return {
-      ...{ field: 'payee', match: 'exact', texts: [payeeName ?? ''], categoryId },
-      applyToManual: true,
-    };
-  }
-  // A number in there is mostly that of the shop, the terminal or the payment.
-  const words = splitWords(originalDescription).filter((word) => !/\d/.test(word));
-  const own = words.length > 0 && {
-    match: 'contains' as const,
-    texts: [joinWords(words.slice(0, 6))],
-  };
+  const isManual = !originalDescription?.trim();
   return {
-    ...{ field: 'original', match: 'exact', texts: [originalDescription] },
-    ...own,
-    ...{ payeeName: payeeName ?? '', categoryId },
+    ...textValues(conditionsLike(row)),
+    categoryId,
+    // What was entered by hand is passed over by rules unless they are told not to.
+    ...(isManual ? { applyToManual: true } : { payeeName: payeeName ?? '' }),
   };
 }
+
+const lostAccountsText =
+  'This rule was only for accounts that were deleted. Choose another account, or let it look in all of them.';
 
 export type FieldName = Exclude<keyof RuleValues, 'texts'> | `texts.${number}`;
 export type RuleErrors = Partial<Record<FieldName, string>>;
@@ -120,16 +120,18 @@ interface ReadValues {
   errors: RuleErrors;
 }
 
-/** The rule that the form describes, or what is wrong, by the field to put it right in. */
-export function readValues(values: RuleValues): ReadValues {
-  const { field, match, direction, compare, value, max, accountIds } = values;
-  const texts = values.texts
-    .map((text, index) => ({ text: text.trim(), index }))
-    .filter(({ text }) => text !== '');
-  const groups = texts.map(({ text }) => (match === 'contains' ? splitWords(text) : [text]));
-  const { name, categoryId, addTagIds, stopProcessing, applyToManual } = values;
+/** The texts that are filled in, and which of the fields each is from. */
+const filledIn = ({ texts }: RuleValues) =>
+  texts.map((text, index) => ({ text: text.trim(), index })).filter(({ text }) => text !== '');
 
-  const checked = ruleCreate.safeParse({
+/** What the form says, in the parts that a rule has, whether or not it can be saved like that. */
+export function partsOf(values: RuleValues) {
+  const { field, match, direction, compare, value, max, accountIds } = values;
+  const { name, categoryId, addTagIds, stopProcessing, applyToManual } = values;
+  const groups = filledIn(values).map(({ text }) =>
+    match === 'contains' ? splitWords(text) : [text],
+  );
+  return {
     ...{ name, stopProcessing, applyToManual },
     conditions: {
       ...(groups.length > 0 && { payee: { field, match, groups } }),
@@ -154,14 +156,23 @@ export function readValues(values: RuleValues): ReadValues {
         reviewed: fromYesNo(values.reviewed),
       }).filter(([, action]) => action !== undefined),
     ),
-  });
-  if (checked.success) {
+  };
+}
+
+/** The rule that the form describes, or what is wrong, by the field to put it right in. */
+export function readValues(values: RuleValues): ReadValues {
+  const checked = ruleCreate.safeParse(partsOf(values));
+  // Without its accounts, a rule that found nothing any more would find everything.
+  const isLost = values.lostAccounts && values.accountIds.length === 0;
+  if (checked.success && !isLost) {
     const { place: _, enabled: __, ...rule } = checked.data;
     return { rule, errors: {} };
   }
 
+  const texts = filledIn(values);
   const errors: RuleErrors = {};
-  for (const { path, message } of checked.error.issues) {
+  if (isLost) errors.accountIds = lostAccountsText;
+  for (const { path, message } of checked.error?.issues ?? []) {
     const at = fieldAt(path, (group) => texts[group]?.index ?? 0);
     errors[at] ??= message;
   }

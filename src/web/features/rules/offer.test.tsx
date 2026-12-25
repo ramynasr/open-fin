@@ -10,7 +10,6 @@ import { openPage, press, refusal } from '../records/testing';
 import { partlyFound, testRow } from '../transactions/testing';
 import { offerRule } from './offer';
 
-vi.setConfig({ testTimeout: 30_000 });
 beforeEach(() => void toast.dismiss());
 afterEach(() => {
   cleanup();
@@ -26,7 +25,17 @@ const forBakery = (rest: Partial<RuleItem> = {}): RuleItem => ({
   ...{ matchCount: 0, lastMatchedAt: null, problems: [] },
   ...rest,
 });
-const fromBank = { originalDescription: 'HARBOUR BAKERY 12' };
+/** The bank names the payee as the app does, or else a rule for it looks for the bank's text. */
+const fromBank = { originalDescription: 'HARBOUR BAKERY' };
+const onText = { originalDescription: 'HB 0231 QUAY' };
+/** What was offered, also when it is not on the screen yet. */
+const offered = () =>
+  toast
+    .getToasts()
+    .flatMap((one) =>
+      'title' in one && String(one.title).startsWith('Always') ? [one.title] : [],
+    );
+const openRule = vi.fn();
 
 let client: QueryClient;
 
@@ -41,7 +50,7 @@ async function offer(row: TransactionRow, rules: RuleItem[] = [], answer?: () =>
   });
   client = new QueryClient();
   renderWithReference(<Toaster />, client);
-  await offerRule(client, row);
+  await offerRule(client, row, openRule);
   return sent;
 }
 
@@ -86,12 +95,13 @@ describe('the offer of a rule', () => {
     await offer(testRow(100, fromBank), [
       forBakery({ conditions: groups(['Old bakery 12', 'HARBOUR BAKERY']), ...right }),
     ]);
-    expect(screen.queryByText(/^Always/)).toBeNull();
+    expect(offered()).toEqual([]);
     cleanup();
     await offer(testRow(100, fromBank), [
-      forBakery({ conditions: groups(['Northside Fuel', 'Harbour Bakery']), ...right }),
+      forBakery({ conditions: groups(['Northside Fuel', 'Harbour Bakery']) }),
     ]);
-    expect(await screen.findByText(always)).toBeTruthy();
+    await screen.findByText(always);
+    expect(screen.getByText('This makes a rule for this payee.')).toBeTruthy();
   });
 
   it('can be tried again', async () => {
@@ -113,7 +123,8 @@ describe('the offer of a rule', () => {
     ['the rule is there', fromBank, [forBakery({ actions: { categoryId: testId(11) } })]],
     ['nobody was paid', { payeeName: null }, []],
     ['it has no category', { categoryId: null }, []],
-    ['it is split', partlyFound(100), []],
+    // Neither has a category of its own by rights, so this is what keeps the offer away.
+    ['it is split', { ...partlyFound(100), categoryId: testId(11) }, []],
     [
       'it is linked to a transfer',
       { transfer: { transactionId: testId(101), accountId: testId(2) } as never },
@@ -121,13 +132,52 @@ describe('the offer of a rule', () => {
     ],
   ])('is not made when %s', async (_, row, rules) => {
     await offer(testRow(100, row), rules);
-    expect(screen.queryByText(/^Always/)).toBeNull();
+    expect(offered()).toEqual([]);
+  });
+
+  it('changes the rule that gives the payee its name, and opens it', async () => {
+    const naming = forBakery({
+      name: 'Bread',
+      conditions: { payee: { field: 'original', match: 'contains', groups: [['quay']] } },
+      actions: { payeeName: 'Harbour Bakery', categoryId: testId(14) },
+    });
+    const sent = await offer(testRow(100, onText), [naming]);
+    await screen.findByText(always);
+    expect(screen.getByText(/changes your rule “Bread”/)).toBeTruthy();
+    press('Always');
+    await screen.findByText('Your rule “Bread” now gives the category Groceries');
+    const actions = { payeeName: 'Harbour Bakery', categoryId: testId(11) };
+    expect(sent).toEqual([
+      { method: 'PATCH', path: `/api/rules/${testId(60)}`, body: { actions } },
+    ]);
+    press('Open rule');
+    expect(openRule).toHaveBeenCalledWith(testId(60));
+  });
+
+  it('looks for the bank’s text when that is not the payee, and says so', async () => {
+    const sent = await offer(testRow(100, onText));
+    await screen.findByText(always);
+    expect(screen.getByText('This makes a rule for bank texts with “HB QUAY”.')).toBeTruthy();
+    press('Always');
+    const text = 'Bank texts with “HB QUAY” are always Groceries from now on';
+    await screen.findByText(text);
+    expect(sent[0]?.body).toMatchObject({
+      conditions: { payee: { field: 'original' } },
+      place: 'first',
+    });
+  });
+
+  it('goes when the category is taken away again', async () => {
+    await offer(testRow(100, fromBank));
+    await screen.findByText(always);
+    await offerRule(client, testRow(100, { ...fromBank, categoryId: null }), openRule);
+    expect(offered()).toEqual([]);
   });
 
   it('takes the place of the one before, and stays', async () => {
     await offer(testRow(100, fromBank));
     await screen.findByText(always);
-    await offerRule(client, testRow(101, { ...fromBank, categoryId: testId(14) }));
+    await offerRule(client, testRow(101, { ...fromBank, categoryId: testId(14) }), openRule);
     await screen.findByText('Always categorise “Harbour Bakery” as Fuel?');
     await waitFor(() => expect(screen.queryByText(always)).toBeNull());
     // Longer than a message needs to fade out.
@@ -137,30 +187,32 @@ describe('the offer of a rule', () => {
 
   it('does not take a rule with more conditions for the one of that payee', async () => {
     const conditions = { ...forBakery().conditions, accountIds: [testId(1)] };
-    await offer(testRow(100, fromBank), [
-      forBakery({ conditions, actions: { categoryId: testId(11) } }),
-    ]);
-    expect(await screen.findByText(always)).toBeTruthy();
+    await offer(testRow(100, fromBank), [forBakery({ conditions })]);
+    await screen.findByText(always);
+    expect(screen.getByText('This makes a rule for this payee.')).toBeTruthy();
   });
 });
 
 describe('in the register', () => {
   const row = testRow(100, { ...fromBank, categoryId: null });
   const openRegister = (rows: TransactionRow[]) =>
-    openPage('/transactions', ({ method, path }) => {
-      if (method === 'PATCH') return { ...row, categoryId: testId(14) };
+    openPage('/transactions', ({ method, path, body }) => {
+      if (method === 'PATCH') {
+        rows = rows.map((row, index) => (index === 0 ? { ...row, ...(body as object) } : row));
+        return rows[0] ?? null;
+      }
       if (path === '/api/transactions') return { items: rows, nextCursor: null };
       if (path === '/api/transactions/totals') {
         return { count: rows.length, partly: 0, currencies: [] };
       }
       if (path === '/api/rules/preview') {
         const counts = { matched: 0, changed: 0, partly: 0, kept: 0, unchanged: 0 };
-        return { ...counts, token: '', samples: [] };
+        return { ...counts, token: '', samples: [], slowRuleIds: [] };
       }
       return [];
     });
 
-  it('comes after another category is chosen', async () => {
+  it('comes after another category is chosen, and goes when there is none', async () => {
     openRegister([row]);
     const cell = { name: 'Uncategorised' };
     fireEvent.click(await screen.findByRole('button', cell, { timeout: 20_000 }));
@@ -174,6 +226,19 @@ describe('in the register', () => {
     await screen.findByText('“Harbour Bakery” is always Fuel from now on');
     await waitFor(() => expect(screen.queryByText(/^Always categorise/)).toBeNull());
     expect(document.activeElement, 'also once the message is gone').toBe(table);
+  });
+
+  it('goes when that is taken back, before anyone says yes', async () => {
+    openRegister([row]);
+    const change = async (from: string, to: RegExp) => {
+      fireEvent.click(await screen.findByRole('button', { name: from }));
+      fireEvent.click(await screen.findByRole('option', { name: to }));
+    };
+    await change('Uncategorised', /Fuel/);
+    await waitFor(() => expect(offered()).toHaveLength(1));
+    await change('Fuel', /^Uncategorised/);
+    // By itself it goes after ten seconds.
+    await waitFor(() => expect(offered()).toEqual([]), { timeout: 5000 });
   });
 
   it('opens the form for a rule like a row with M, but not for a split', async () => {

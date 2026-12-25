@@ -10,10 +10,10 @@ import { ruleTitle } from './words';
 /** Runs one rule, or all that are on, over the transactions there are, once it is shown what for. */
 export function RunDialog({
   rule,
-  rules,
   open,
   onOpenChange,
-}: DialogProps & { rule?: RuleItem; rules: RuleItem[] }) {
+  finalFocus,
+}: DialogProps & { rule?: RuleItem; finalFocus: () => HTMLElement | null }) {
   const lookup = useLookup();
   const [overwriteManual, setOverwriteManual] = useState(false);
   const run = { ruleId: rule?.id, overwriteManual };
@@ -22,17 +22,14 @@ export function RunDialog({
   const { current } = preview;
   const needsPreview = isOutdated(apply.error);
   const changed = current?.changed ?? 0;
-  const nameOf = (id: string) => {
-    const found = rules.find((other) => other.id === id);
-    return found && `“${ruleTitle(found, lookup)}”`;
-  };
 
   return (
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
       size="lg"
-      title={rule ? `Run ${nameOf(rule.id) ?? 'this rule'}` : 'Run all rules'}
+      finalFocus={finalFocus}
+      title={rule ? `Run “${ruleTitle(rule, lookup)}”` : 'Run all rules'}
       description={
         rule
           ? 'It changes the transactions so far that it finds. Rules above it still go first.'
@@ -60,11 +57,7 @@ export function RunDialog({
       errors={apply.error && !needsPreview ? [apply.error.message] : []}
     >
       <OverwriteSwitch checked={overwriteManual} onChange={setOverwriteManual} />
-      {needsPreview ? (
-        <OutdatedNote />
-      ) : (
-        <PreviewPanel preview={preview} isOneRule={!!rule} nameOf={rule ? undefined : nameOf} />
-      )}
+      {needsPreview ? <OutdatedNote /> : <PreviewPanel preview={preview} ruleId={rule?.id} />}
     </FormDialog>
   );
 }

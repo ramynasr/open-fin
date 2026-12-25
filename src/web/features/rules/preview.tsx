@@ -1,14 +1,21 @@
 import { type UseQueryResult, useQuery } from '@tanstack/react-query';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ManualField } from '@/shared/lists';
-import type { RulePreview, RulePreviewRequest, RuleSample } from '@/shared/rules';
+import {
+  draftId,
+  type RulePreview,
+  type RulePreviewRequest,
+  type RuleSample,
+} from '@/shared/rules';
 import { Money } from '@/web/components/money';
 import { ErrorState, LoadingState } from '@/web/components/states';
-import { Switch } from '@/web/components/ui/switch';
 import { formatDate } from '@/web/lib/date-text';
 import { type Lookup, useLookup } from '../transactions/lookup';
-import { countTransactions, previewQuery, slowRule } from './queries';
-import { describeActions } from './words';
+import { countTransactions, previewQuery, rulesQuery, slowRule } from './queries';
+import { Toggle } from './toggle';
+import { describeActions, ruleTitle } from './words';
+
+const list = new Intl.ListFormat('en-CA', { type: 'conjunction' });
 
 /** The text as it was once it stopped changing for a moment. */
 function useSettled(text: string): string {
@@ -36,37 +43,20 @@ export function useRulePreview(request: RulePreviewRequest | null): CurrentPrevi
     // Also not while a dialog fades out, whose changes make every preview out of date.
     enabled: asked !== null && request !== null,
   });
-  const isCurrent = asked !== null && settled === wanted && !query.isPlaceholderData;
-  return { query, current: isCurrent && !query.isFetching ? query.data : undefined };
+  const isSettled = asked !== null && settled === wanted;
+  // One that could not be made anew still has the data of before.
+  const isCurrent = isSettled && query.isSuccess && !query.isPlaceholderData && !query.isFetching;
+  return { query, current: isCurrent ? query.data : undefined };
 }
 
 /** The question whether to change what was set by hand as well. */
-export function OverwriteSwitch({
-  checked,
-  onChange,
-}: {
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  const id = useId();
-  return (
-    <div className="flex items-start gap-3">
-      <Switch
-        id={id}
-        className="mt-0.5"
-        checked={checked}
-        onCheckedChange={onChange}
-        aria-describedby={`${id}note`}
-      />
-      <div>
-        <label htmlFor={id}>Also replace what you set by hand</label>
-        <p id={`${id}note`} className="text-xs text-muted-foreground">
-          Notes always stay. Splits are never changed.
-        </p>
-      </div>
-    </div>
-  );
-}
+export const OverwriteSwitch = (props: { checked: boolean; onChange: (on: boolean) => void }) => (
+  <Toggle
+    label="Also replace what you set by hand"
+    hint="Notes always stay. Splits are never changed."
+    {...props}
+  />
+);
 
 /** Takes the place of a preview that is out of date, until the owner asks for the one of now. */
 export const OutdatedNote = () => (
@@ -79,22 +69,26 @@ export const OutdatedNote = () => (
 /** How many transactions a run finds, what it does with them, and some of them. */
 export function PreviewPanel({
   preview: { query, current },
-  isOneRule = false,
-  nameOf,
+  ruleId,
 }: {
   preview: CurrentPreview;
-  isOneRule?: boolean;
-  /** Names a rule, for a run of several. */
-  nameOf?: (ruleId: string) => string | undefined;
+  /** The one rule it is about, or `draftId`. Left out for all of them. */
+  ruleId?: string;
 }) {
   const lookup = useLookup();
+  const { data: rules = [] } = useQuery(rulesQuery);
+  const nameOf = (id: string) => {
+    const rule = rules.find((rule) => rule.id === id);
+    return rule && `“${ruleTitle(rule, lookup)}”`;
+  };
   const { data, error, isPending, refetch } = query;
+  const isThis = (id: string) => id === ruleId || id === draftId;
   const slow = slowRule(error);
   if (slow !== null) {
     // It would take as long again, so there is nothing to try again.
     return (
       <div role="alert" className="space-y-1 rounded-lg bg-muted px-3 py-2">
-        <p className="font-medium">{`${nameOf?.(slow) ?? 'This rule'} takes too long to look through your transactions`}</p>
+        <p className="font-medium">{`${isThis(slow) ? 'This rule' : (nameOf(slow) ?? 'Another rule')} takes too long to look through your transactions`}</p>
         <p className="text-muted-foreground">
           Use fewer or shorter patterns, or plain words. An import may leave the rule out as it is.
         </p>
@@ -111,14 +105,24 @@ export function PreviewPanel({
     );
   }
   if (isPending || !data) return <LoadingState label="Looking for matches" />;
-  const { samples } = data;
+  const { samples, slowRuleIds } = data;
+  const left = slowRuleIds.map((id) => nameOf(id) ?? 'Another rule');
   return (
     <div aria-busy={!current} className={current ? 'space-y-3' : 'space-y-3 opacity-60'}>
-      <Counts preview={data} isOneRule={isOneRule} />
+      {left.length > 0 && (
+        <p role="status" className="rounded-lg bg-muted px-3 py-2">
+          {`${list.format(left)} ${left.length === 1 ? 'takes' : 'take'} too long to look through your transactions, so ${left.length === 1 ? 'it is' : 'they are'} left out here. An import may leave ${left.length === 1 ? 'it' : 'them'} out too. Use fewer or shorter patterns there, or plain words.`}
+        </p>
+      )}
+      <Counts preview={data} isOneRule={ruleId !== undefined} />
       {samples.length > 0 && (
         <ul aria-label="Some of the matches" className="divide-y rounded-lg border">
           {samples.map((sample) => (
-            <Sample key={sample.transactionId} {...{ sample, lookup, nameOf }} />
+            <Sample
+              key={sample.transactionId}
+              {...{ sample, lookup }}
+              nameOf={ruleId === undefined ? nameOf : undefined}
+            />
           ))}
         </ul>
       )}
@@ -140,7 +144,8 @@ function Counts({ preview, isOneRule }: { preview: RulePreview; isOneRule: boole
     [kept, kept === 1 ? 'stays as you set it' : 'stay as you set them'],
     [
       unchanged,
-      `${unchanged === 1 ? 'is' : 'are'} like that already${isOneRule ? ', or a rule above decides' : ''}`,
+      // Also those with another note, or a transfer that keeps its category.
+      `would stay as ${unchanged === 1 ? 'it is' : 'they are'}${isOneRule ? ', also where a rule above decides' : ''}`,
     ],
   ] as const;
   return (
@@ -165,7 +170,6 @@ const fieldNames: Record<ManualField, string> = {
   excludeFromReports: 'place in reports',
   reviewed: 'review',
 };
-const list = new Intl.ListFormat('en-CA', { type: 'conjunction' });
 
 function Sample({
   sample,
