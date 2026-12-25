@@ -7,6 +7,7 @@ import {
   payeeAliases,
   payees,
   plannedItems,
+  recurringDismissals,
   recurringOccurrences,
   recurringSeries,
   rules,
@@ -371,4 +372,30 @@ it('names what can now pay the series that came to a payee, and nothing else of 
   add('2026-03-10', { deletedAt: '2026-03-10T00:00:00Z' });
   expect(reassignPayee(db, from, to).toSorted()).toEqual(near.toSorted());
   expect(reassignPayee(db, to, null)).toHaveLength(5);
+});
+
+it('keeps dismissed for a payee what was dismissed for the one it had', () => {
+  const [from, to] = [addPayee(db, 'Toasty Badger').id, addPayee(db, 'Toasty Badger Gas').id];
+  const add = (...signatures: string[]) =>
+    db
+      .insert(recurringDismissals)
+      .values(signatures.map((signature) => ({ signature })))
+      .run();
+  const stored = () =>
+    db
+      .select()
+      .from(recurringDismissals)
+      .all()
+      .map(({ signature }) => signature)
+      .toSorted();
+  // The second one is there for both.
+  add(
+    `${from}:${accountId}:out:any`,
+    `${from}:${accountId}:out:-900`,
+    `${to}:${accountId}:out:-900`,
+  );
+  reassignPayee(db, from, to);
+  expect(stored()).toEqual([`${to}:${accountId}:out:-900`, `${to}:${accountId}:out:any`]);
+  reassignPayee(db, to, null);
+  expect(stored()).toEqual([]);
 });
