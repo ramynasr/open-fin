@@ -17,12 +17,12 @@ export function useTransactionEditor() {
   }
 
   /** Asks the server for it, so for one that may be in no list, or has changed since. */
-  async function open(id: string) {
+  async function open(id: string, isWanted = () => true) {
     turn.current += 1;
     const asked = turn.current;
     try {
       const row = await send(api.transactions[':id'].$get({ param: { id } }));
-      if (turn.current === asked) show({ row });
+      if (turn.current === asked && isWanted()) show({ row });
     } catch (error) {
       if (turn.current === asked) toast.error((error as Error).message);
     }
@@ -31,6 +31,8 @@ export function useTransactionEditor() {
   return {
     add: (accountId?: string) => show({ accountId }),
     edit: (row: Transaction) => show({ row }),
+    /** For a list of something else. Not when another dialog was opened before the answer came. */
+    open: (id: string) => void open(id, () => !document.querySelector('[role$=dialog]')),
     dialog: (
       <TransactionDialog
         {...props}

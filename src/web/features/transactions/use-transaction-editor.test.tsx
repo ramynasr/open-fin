@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TransactionRow } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
@@ -22,6 +22,9 @@ function Page() {
     <>
       <button type="button" onClick={() => editor.add()}>
         Add
+      </button>
+      <button type="button" onClick={() => editor.open(testId(100))}>
+        Open
       </button>
       <ul>
         {rows.map((row) => (
@@ -217,4 +220,29 @@ it('takes a deleted row away before the list is back', async () => {
   expect(screen.queryByText('Harbour Bakery')).toBeNull();
   await act(async () => {});
   expect(screen.getByText('Northside Fuel')).toBeTruthy();
+});
+
+it('opens a transaction of another list, but not over a dialog opened since', async () => {
+  const answers: ((row: object) => void)[] = [];
+  await show([testRow(100)], () => new Promise<object>((resolve) => answers.push(resolve)));
+  const { matchedAmount: _, ...transaction } = testRow(100, { notes: 'From the server' });
+  const answer = () => act(async () => answers.shift()?.(transaction));
+
+  press('Open');
+  await answer();
+  expect(field('Notes').value).toBe('From the server');
+  press('Cancel');
+  await isClosed();
+
+  press('Open');
+  const { unmount } = render(<div role="dialog">Of the page itself</div>);
+  await answer();
+  expect(screen.getByRole('dialog').textContent).toBe('Of the page itself');
+  unmount();
+
+  press('Open');
+  press('Add');
+  type('Notes', 'Typed since');
+  await answer();
+  expect(field('Notes').value).toBe('Typed since');
 });
