@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import type { CardProps } from '@/web/components/overview-card';
 import { AccountsCard } from '@/web/features/accounts/accounts-card';
 import {
   CashFlowCard,
@@ -20,8 +21,8 @@ export interface OverviewCardEntry {
   detail: SectionPath;
   /** `wide` takes two columns where there are two. `normal` without it. */
   size?: 'normal' | 'wide';
-  /** Draws the whole card and loads its own data. It gets no props. */
-  Card: ComponentType;
+  /** Draws the whole card and loads its own data. It gets its title and nothing else. */
+  Card: ComponentType<CardProps>;
 }
 
 /** Every card there is. The place in this list is its default place. */

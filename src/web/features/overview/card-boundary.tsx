@@ -39,7 +39,7 @@ export function CardBoundary({ title, detail, Card }: OverviewCardEntry) {
         </OverviewCard>
       )}
     >
-      <Card />
+      <Card title={title} />
     </Catch>
   );
 }

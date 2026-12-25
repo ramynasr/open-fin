@@ -11,9 +11,13 @@ import { ErrorState, LoadingState } from './states';
 export const cardLink =
   'rounded-sm underline decoration-input underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring';
 
-interface OverviewCardProps<Data> {
-  /** What the card is given, which is its title in the registry. */
+/** What every card on the overview is given. */
+export interface CardProps {
+  /** Its title in the registry, for `OverviewCard`. */
   title: string;
+}
+
+interface OverviewCardProps<Data> extends CardProps {
   /** The page with the detail, showing the same period. */
   link: LinkProps;
   /** What the figures are of: the dates, and the currency. */
