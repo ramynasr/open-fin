@@ -112,6 +112,7 @@ describe('CategoryPicker', () => {
     expect(options()).toEqual([
       'FoodSpending',
       'Groceries',
+      'Bakeries',
       'Crêperies',
       'CarSpending',
       'Fuel',
@@ -121,7 +122,7 @@ describe('CategoryPicker', () => {
 
   it('offers transfers, hidden categories and no category where that makes sense', async () => {
     const onChange = await single({ includeTransfers: true, includeHidden: true, allowNone: true });
-    expect(options()).toHaveLength(9);
+    expect(options()).toHaveLength(10);
     expect(option(/Transfers/)).toBeTruthy();
     fireEvent.click(option('Uncategorised'));
     expect(onChange).toHaveBeenCalledWith(none);
@@ -131,10 +132,12 @@ describe('CategoryPicker', () => {
     await single();
     search('creper');
     expect(options()).toEqual(['CrêperiesFood']);
+    search('baker');
+    expect(options()).toEqual(['BakeriesFood › Groceries']);
     search('gro foo');
-    expect(options()).toEqual(['GroceriesFood']);
+    expect(options()).toEqual(['GroceriesFood', 'BakeriesFood › Groceries']);
     search('food');
-    expect(options()).toHaveLength(3);
+    expect(options()).toHaveLength(4);
     search('boat');
     expect(screen.queryAllByRole('option')).toHaveLength(0);
     expect(screen.getByText('Nothing matches “boat”')).toBeTruthy();
@@ -157,6 +160,7 @@ describe('CategoryPicker', () => {
     expect(onChange).toHaveBeenLastCalledWith([testId(14), testId(10)]);
     expect(option('Groceries').getAttribute('aria-disabled')).toBe('true');
     expect(option('Groceries').textContent).toBe('Groceries');
+    expect(option('Bakeries').getAttribute('aria-disabled')).toBe('true');
     expect(option('Fuel').getAttribute('aria-disabled')).not.toBe('true');
   });
 

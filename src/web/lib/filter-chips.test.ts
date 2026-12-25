@@ -28,6 +28,25 @@ describe('filter chips', () => {
     expect(labels(filter)).toEqual([label]);
   });
 
+  it('says what a category is under when another one has its name', () => {
+    const [food, groceries, bakeries] = [10, 11, 18].map(testId);
+    const categories = testReference.categories.flatMap((category) => {
+      if (category.id !== testId(14)) return [category];
+      // Under Car: a second "Groceries", and a "Bakeries" that differs by its case.
+      return [
+        { ...category, id: testId(28), name: 'Groceries' },
+        { ...category, id: testId(29), name: 'BAKERIES' },
+      ];
+    });
+    const [chip] = filterChips(
+      { categoryIds: [food, groceries, bakeries, testId(28)].map(String) },
+      { ...testReference, categories },
+    );
+    expect(chip?.label).toBe(
+      'Category: Food, Food › Groceries, Food › Groceries › Bakeries or Car › Groceries',
+    );
+  });
+
   it('has one chip for each part, and none for an empty one', () => {
     expect(labels({ text: ' ', accountIds: [], uncategorised: false, minAmount: 0 })).toEqual([
       'Amount: 0.00 or more',

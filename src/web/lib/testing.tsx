@@ -62,6 +62,7 @@ export const testReference: Reference = {
   categories: [
     category(10, 'Food', null),
     category(11, 'Groceries', 10),
+    category(18, 'Bakeries', 11),
     category(12, 'Crêperies', 10),
     category(13, 'Car', null),
     category(14, 'Fuel', 13),

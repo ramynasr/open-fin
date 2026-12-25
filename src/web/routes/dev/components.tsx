@@ -8,7 +8,10 @@ const Gallery = import.meta.env.DEV
   : () => null;
 
 export const Route = createFileRoute('/dev/components')({
-  validateSearch: filterSearch,
+  validateSearch: (search) => ({
+    ...filterSearch(search),
+    ...(search.parts === 'yes' || search.parts === 'no' ? { parts: search.parts } : {}),
+  }),
   beforeLoad: () => {
     if (!import.meta.env.DEV) throw notFound();
   },

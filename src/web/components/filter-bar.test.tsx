@@ -3,14 +3,15 @@ import {
   createRootRoute,
   createRouter,
   RouterProvider,
+  useSearch,
 } from '@tanstack/react-router';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Filter } from '@/shared/filters';
 import { searchParams } from '@/web/lib/search-params';
 import { Held, renderWithReference, testId } from '@/web/lib/testing';
 import { useUrlFilter } from '@/web/lib/url-filter';
-import { FilterBar, type FilterBarProps } from './filter-bar';
+import { type ExtraFilter, FilterBar, type FilterBarProps } from './filter-bar';
 
 const setWidth = (width: number) =>
   (window as unknown as { happyDOM: { setViewport: (size: object) => void } }).happyDOM.setViewport(
@@ -31,7 +32,13 @@ function setUp(initial: Filter = {}, props: Partial<FilterBarProps> = {}) {
   const onChange = vi.fn();
   renderWithReference(
     <Held initial={initial} onChange={onChange}>
-      {(value, change) => <FilterBar {...props} value={value} onChange={change} />}
+      {(value, change) => (
+        <FilterBar
+          {...props}
+          value={value}
+          onChange={(next) => change(typeof next === 'function' ? next(value) : next)}
+        />
+      )}
     </Held>,
   );
   return onChange;
@@ -142,41 +149,133 @@ describe('FilterBar', () => {
     expect(onChange).toHaveBeenLastCalledWith({});
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Filters' }));
   });
+
+  it('has a control for each kind of filter', async () => {
+    const onChange = setUp();
+    press(/^Filters/);
+    const dialog = within(await panel());
+    const pick = async (picker: RegExp, ...names: (string | RegExp)[]) => {
+      fireEvent.click(screen.getByRole('combobox', { name: picker, hidden: true }));
+      for (const name of names) fireEvent.click(await screen.findByRole('option', { name }));
+      fireEvent.keyDown(screen.getByRole('combobox', { name: /^Search/ }), { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    };
+    await pick(/^Account/, 'Everyday', /Old savings/);
+    await pick(/^Tag/, 'Untagged', 'Work');
+    await pick(/^Payee/, /Northside Fuel/);
+    fireEvent.click(dialog.getByRole('radio', { name: 'Not yet' }));
+    fireEvent.click(dialog.getByRole('radio', { name: 'Flagged' }));
+    press('Apply');
+    expect(onChange).toHaveBeenCalledWith({
+      accountIds: [testId(1), testId(2)],
+      tagIds: [testId(31)],
+      untagged: true,
+      payeeIds: [testId(41)],
+      reviewed: false,
+      flagged: true,
+    });
+  });
 });
+
+const paidWith: Omit<ExtraFilter, 'value'> = {
+  key: 'paid',
+  label: 'Paid with',
+  chip: (value) => `Paid with ${value}`,
+  control: (value, onChange) => (
+    <input
+      aria-label="Paid with"
+      value={value ?? ''}
+      onChange={(event) => onChange(event.target.value || undefined)}
+    />
+  ),
+};
 
 function UrlPage() {
   const [filter, setFilter] = useUrlFilter();
+  const { paid }: { paid?: string } = useSearch({ strict: false });
   return (
     <>
+      <FilterBar value={filter} onChange={setFilter} extra={[{ ...paidWith, value: paid }]} />
       <output>{JSON.stringify(filter)}</output>
-      <button type="button" onClick={() => setFilter({ text: '2026', untagged: true })}>
+      <button type="button" onClick={() => setFilter({ text: '1.50', untagged: true })}>
         Set
-      </button>
-      <button type="button" onClick={() => setFilter({})}>
-        Clear
       </button>
     </>
   );
 }
 
-it('keeps the filter in the URL beside the other search params', async () => {
-  const history = createMemoryHistory({ initialEntries: ['/?view=grid&status=pending'] });
-  const router = createRouter({
-    routeTree: createRootRoute({ component: UrlPage }),
-    history,
-    ...searchParams,
+describe('a filter in the URL', () => {
+  async function openPage(url: string) {
+    const history = createMemoryHistory({ initialEntries: [url] });
+    const router = createRouter({
+      routeTree: createRootRoute({ component: UrlPage }),
+      history,
+      ...searchParams,
+    });
+    // biome-ignore lint/suspicious/noExplicitAny: not the router the app registers
+    renderWithReference(<RouterProvider router={router as any} />);
+    await screen.findByRole('button', { name: 'Set' });
+    return history;
+  }
+  const shown = () => document.querySelector('output')?.textContent;
+  const chips = () =>
+    screen
+      .queryAllByRole('button', { name: /^Remove/ })
+      .map((button) => button.getAttribute('aria-label'));
+
+  it('is kept beside the other search params', async () => {
+    const history = await openPage('/?view=1.0&status=pending');
+    expect(shown()).toBe('{"status":"pending"}');
+    await act(async () => press('Set'));
+    expect(shown()).toBe('{"text":"1.50","untagged":true}');
+    expect(history.location.search).toBe('?view=1.0&q=1.50&tag=none');
+
+    await act(async () => press('Clear all'));
+    expect(history.location.search).toBe('?view=1.0');
+    await act(async () => history.back());
+    expect(shown()).toBe('{"text":"1.50","untagged":true}');
   });
-  // biome-ignore lint/suspicious/noExplicitAny: not the router the app registers
-  render(<RouterProvider router={router as any} />);
-  const shown = () => screen.getByRole('status').textContent;
-  await waitFor(() => expect(shown()).toBe('{"status":"pending"}'));
 
-  await act(async () => press('Set'));
-  expect(shown()).toBe('{"text":"2026","untagged":true}');
-  expect(history.location.search).toBe('?view=grid&q=2026&tag=none');
+  it('loses every part that was taken off, however quickly', async () => {
+    const history = await openPage('/?q=tea&status=pending&reviewed=yes&paid=cash');
+    await act(async () => {
+      press('Remove Text: “tea”');
+      press('Remove Status: Pending');
+      press('Remove Paid with cash');
+    });
+    expect(chips()).toEqual(['Remove Reviewed']);
+    expect(history.location.search).toBe('?reviewed=yes');
+  });
 
-  await act(async () => press('Clear'));
-  expect(history.location.search).toBe('?view=grid');
-  await act(async () => history.back());
-  expect(shown()).toBe('{"text":"2026","untagged":true}');
+  it('changes together with a filter of the page itself, in one step', async () => {
+    const history = await openPage('/?view=list&q=tea');
+    press(/^Filters/);
+    await panel();
+    type('Paid with', 'cash');
+    type('Contains', 'coffee');
+    expect(history.location.search).toBe('?view=list&q=tea');
+    await act(async () => press('Apply'));
+    expect(history.location.search).toBe('?view=list&paid=cash&q=coffee');
+    expect(chips()).toEqual(['Remove Text: “coffee”', 'Remove Paid with cash']);
+    await act(async () => history.back());
+    expect(chips()).toEqual(['Remove Text: “tea”']);
+    await act(async () => history.forward());
+
+    await act(async () => press('Clear all'));
+    expect(history.location.search).toBe('?view=list');
+  });
+
+  it('closes the panel when it changes, so that no older edits are applied', async () => {
+    const history = await openPage('/?q=tea');
+    await act(async () => press('Set'));
+    press(/^Filters/);
+    await panel();
+    type('Contains', 'coffee');
+    await act(async () => history.back());
+    await closed();
+    expect(shown()).toBe('{"text":"tea"}');
+    press(/^Filters/);
+    await panel();
+    expect(screen.getByLabelText<HTMLInputElement>('Contains').value).toBe('tea');
+  });
 });

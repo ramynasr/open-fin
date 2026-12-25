@@ -1,12 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { useSearch } from '@tanstack/react-router';
 import { type ReactNode, useId, useState } from 'react';
 import { none } from '@/shared/filters';
 import { newId } from '@/shared/ids';
 import { AccountPicker } from '@/web/components/account-picker';
 import { CategoryPicker } from '@/web/components/category-picker';
-import { FilterBar } from '@/web/components/filter-bar';
+import { type ExtraFilter, FilterBar } from '@/web/components/filter-bar';
 import { PayeeInput, PayeePicker } from '@/web/components/payee-input';
-import { TagPicker } from '@/web/components/tag-picker';
+import { SegmentedControl } from '@/web/components/segmented-control';
+import { SingleTagPicker, TagPicker } from '@/web/components/tag-picker';
 import { Label } from '@/web/components/ui/label';
 import { referenceQueryOptions } from '@/web/lib/reference';
 import { useUrlFilter } from '@/web/lib/url-filter';
@@ -19,6 +21,7 @@ export function PickerDemo() {
   const [category, setCategory] = useState<string | null>(none);
   const [categories, setCategories] = useState<string[]>([]);
   const [tags, setTags] = useState<string[]>([]);
+  const [target, setTarget] = useState<string | null>(null);
   const [payee, setPayee] = useState({ name: '', isKnown: false });
   const [payees, setPayees] = useState<string[]>([]);
   const payeeId = useId();
@@ -68,6 +71,14 @@ export function PickerDemo() {
       <Labelled label="Tags">
         <TagPicker label="Tags" value={tags} onChange={setTags} onCreate={createTag} />
       </Labelled>
+      <Labelled label="One tag, not among those above">
+        <SingleTagPicker
+          label="Tag to merge into"
+          offers={({ id }) => !tags.includes(id)}
+          value={target}
+          onChange={setTarget}
+        />
+      </Labelled>
       <div className="space-y-1.5">
         <Label htmlFor={payeeId}>Payee</Label>
         <PayeeInput
@@ -91,7 +102,27 @@ export function PickerDemo() {
 
 export function FilterDemo() {
   const [filter, setFilter] = useUrlFilter();
-  return <FilterBar value={filter} onChange={setFilter} />;
+  const { parts } = useSearch({ from: '/dev/components' });
+  // Something only one page filters by: `parts` is a search param of this route.
+  const split: ExtraFilter = {
+    key: 'parts',
+    label: 'Split',
+    value: parts,
+    chip: (value) => (value === 'yes' ? 'Split' : 'Not split'),
+    control: (value = 'any', onChange) => (
+      <SegmentedControl
+        label="Split"
+        options={[
+          { value: 'any', label: 'Any' },
+          { value: 'yes', label: 'Split' },
+          { value: 'no', label: 'Not split' },
+        ]}
+        value={value}
+        onChange={(choice) => onChange(choice === 'any' ? undefined : choice)}
+      />
+    ),
+  };
+  return <FilterBar value={filter} onChange={setFilter} extra={[split]} />;
 }
 
 /** The pickers name themselves for screen readers. */

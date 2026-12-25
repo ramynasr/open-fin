@@ -1,6 +1,7 @@
+import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
 import { ListFilter } from 'lucide-react';
-import { type FormEvent, type ReactNode, useRef, useState } from 'react';
-import { type Filter, filterSchema, none, tidyFilter } from '@/shared/filters';
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type Filter, filterSchema, filterToParams, none, tidyFilter } from '@/shared/filters';
 import { categoryKinds } from '@/shared/lists';
 import { Button } from '@/web/components/ui/button';
 import { Checkbox } from '@/web/components/ui/checkbox';
@@ -16,6 +17,7 @@ import {
 } from '@/web/lib/filter-chips';
 import { kindLabels } from '@/web/lib/kind-labels';
 import { useReference } from '@/web/lib/reference';
+import type { FilterChange, OwnParams } from '@/web/lib/url-filter';
 import { useMediaQuery } from '@/web/lib/use-media-query';
 import { AccountPicker } from './account-picker';
 import { CategoryPicker } from './category-picker';
@@ -27,36 +29,85 @@ import { PayeePicker } from './payee-input';
 import { SegmentedControl } from './segmented-control';
 import { TagPicker } from './tag-picker';
 
+/** Something only one page filters by. Its value is the text of a search param of that page. */
+export interface ExtraFilter {
+  /** The name of the search param. Not one of `filterParamNames`. */
+  key: string;
+  /** Names the control in the panel. */
+  label: string;
+  value: string | undefined;
+  /** What the chip says for a value, for example "Paid by card". */
+  chip: (value: string) => string;
+  /** The control for the panel. Its changes count once they are applied, like the others. */
+  control: (value: string | undefined, onChange: (value: string | undefined) => void) => ReactNode;
+}
+
 export interface FilterBarProps {
   value: Filter;
-  /** Gets the whole filter, without empty parts. */
-  onChange: (filter: Filter) => void;
+  /**
+   * Gets a whole filter without empty parts, or how to change the one there is by then. The
+   * second argument has the new values of `extra` by key, to be stored in the same step.
+   */
+  onChange: (change: FilterChange, own: OwnParams) => void;
   /** What can be filtered by here. Other parts of the filter still show, and can be taken off. */
   types?: readonly FilterType[];
+  /** Filters this page has besides those of `Filter`. */
+  extra?: readonly ExtraFilter[];
 }
 
 /**
  * The filters of a page: a chip for each active one, and a panel to change them. Changes in the
  * panel count once they are applied. `useUrlFilter` keeps the filter in the URL.
  */
-export function FilterBar({ value, onChange, types = filterTypes }: FilterBarProps) {
+export function FilterBar({ value, onChange, types = filterTypes, extra = [] }: FilterBarProps) {
   const { data } = useReference();
   const isWide = useMediaQuery('(min-width: 640px)');
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(value);
+  const ownValues = Object.fromEntries(extra.map(({ key, value }) => [key, value]));
+  const [ownDraft, setOwnDraft] = useState<OwnParams>(ownValues);
   const [errors, setErrors] = useState<string[]>([]);
-  const chips = filterChips(value, data);
 
-  function change(next: Filter) {
-    onChange(next);
-    // The control that was pressed goes away with the last chip.
-    if (filterChips(next, data).length === 0) button.current?.focus();
+  // Back, or anything else that changes the filter, leaves the panel with edits of another one.
+  const inForce = JSON.stringify([filterToParams(value), ownValues]);
+  const [seen, setSeen] = useState(inForce);
+  if (inForce !== seen) {
+    setSeen(inForce);
+    setOpen(false);
   }
+
+  const chips = [
+    ...filterChips(value, data).map(({ type, label }) => ({
+      key: type as string,
+      label,
+      remove: () => onChange((previous) => withoutFilter(previous, type), {}),
+    })),
+    ...extra.flatMap(({ key, value, chip }) =>
+      value === undefined
+        ? []
+        : {
+            key: `own ${key}`,
+            label: chip(value),
+            remove: () => onChange((previous) => previous, { [key]: undefined }),
+          },
+    ),
+  ];
+
+  // The control that was pressed goes away with the last chip, and the focus with it.
+  const hasChips = chips.length > 0;
+  const wasPressed = useRef(false);
+  useEffect(() => {
+    if (!hasChips && wasPressed.current && document.activeElement === document.body) {
+      button.current?.focus();
+    }
+    wasPressed.current = false;
+  }, [hasChips]);
 
   function changeOpen(next: boolean) {
     if (next) {
       setDraft(value);
+      setOwnDraft(ownValues);
       setErrors([]);
     }
     setOpen(next);
@@ -66,7 +117,7 @@ export function FilterBar({ value, onChange, types = filterTypes }: FilterBarPro
     const { error } = filterSchema.safeParse(draft);
     if (error) return setErrors(error.issues.map(({ message }) => message));
     setOpen(false);
-    onChange(tidyFilter(draft));
+    onChange(tidyFilter(draft), ownDraft);
   }
 
   const trigger = {
@@ -77,12 +128,21 @@ export function FilterBar({ value, onChange, types = filterTypes }: FilterBarPro
       </>
     ),
   };
-  const form = <FilterFields types={types} draft={draft} onChange={setDraft} />;
+  const form = (
+    <FilterFields types={types} draft={draft} onChange={setDraft}>
+      {extra.map(({ key, label, control }) => (
+        <FilterField key={key} label={label}>
+          {control(ownDraft[key], (next) => setOwnDraft({ ...ownDraft, [key]: next }))}
+        </FilterField>
+      ))}
+    </FilterFields>
+  );
 
   return (
     <div className="flex flex-wrap items-center gap-2">
       {isWide ? (
-        <Popover open={open} onOpenChange={changeOpen}>
+        // Without the trap, Tab after Apply would leave the panel, close it and drop the edits.
+        <Popover open={open} onOpenChange={changeOpen} modal="trap-focus">
           <PopoverTrigger render={<Button variant="outline" />} {...trigger} />
           <PopoverContent
             align="start"
@@ -106,9 +166,9 @@ export function FilterBar({ value, onChange, types = filterTypes }: FilterBarPro
                 {form}
               </div>
               <div className="flex justify-end gap-2 border-t bg-muted/50 px-4 py-3">
-                <Button variant="outline" onClick={() => setOpen(false)}>
+                <PopoverPrimitive.Close render={<Button variant="outline" />}>
                   Cancel
-                </Button>
+                </PopoverPrimitive.Close>
                 <Button type="submit">Apply</Button>
               </div>
             </form>
@@ -130,13 +190,23 @@ export function FilterBar({ value, onChange, types = filterTypes }: FilterBarPro
           </FormDialog>
         </>
       )}
-      {chips.length > 0 && (
+      {hasChips && (
         <ChipRow
           label="Active filters"
-          chips={chips.map(({ type, label }) => ({ key: type, label }))}
-          onRemove={(type) => change(withoutFilter(value, type as FilterType))}
+          chips={chips}
+          onRemove={(removed) => {
+            wasPressed.current = true;
+            chips.find(({ key }) => key === removed)?.remove();
+          }}
         >
-          <Button variant="ghost" size="sm" onClick={() => change({})}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              wasPressed.current = true;
+              onChange({}, Object.fromEntries(extra.map(({ key }) => [key, undefined])));
+            }}
+          >
             Clear all
           </Button>
         </ChipRow>
@@ -155,9 +225,11 @@ interface FilterFieldsProps {
   types: readonly FilterType[];
   draft: Filter;
   onChange: (draft: Filter) => void;
+  /** More fields, after these. */
+  children: ReactNode;
 }
 
-function FilterFields({ types, draft, onChange }: FilterFieldsProps) {
+function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
   const set = (part: Filter) => onChange({ ...draft, ...part });
 
   /** A picker takes "none" as one of its values; the filter has a field of its own for it. */
@@ -287,10 +359,7 @@ function FilterFields({ types, draft, onChange }: FilterFieldsProps) {
           const [label, control] = controls[type];
           const name = type in excludeNames && excludeNames[type as keyof typeof excludeNames];
           return (
-            <div key={type} className="min-w-0 space-y-1.5">
-              <div aria-hidden className="font-medium">
-                {label}
-              </div>
+            <FilterField key={type} label={label}>
               {control}
               {name && isActive.has(type) && (
                 <CheckField
@@ -300,9 +369,22 @@ function FilterFields({ types, draft, onChange }: FilterFieldsProps) {
                   onChange={(checked) => onChange(setExcluded(draft, name, checked))}
                 />
               )}
-            </div>
+            </FilterField>
           );
         })}
+      {children}
+    </div>
+  );
+}
+
+/** The controls name themselves for screen readers. */
+function FilterField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <div aria-hidden className="font-medium">
+        {label}
+      </div>
+      {children}
     </div>
   );
 }

@@ -143,6 +143,38 @@ test('a filter is built, kept in the URL, and taken apart', async ({ page }) => 
   expect(params().size).toBe(0);
 });
 
+test('the panel keeps the keyboard inside, and closes when the page goes back', async ({
+  page,
+}) => {
+  const bar = page.getByRole('button', { name: 'Filters', exact: true });
+  const panel = page.getByRole('dialog', { name: 'Filters' });
+  const params = () => new URL(page.url()).searchParams.toString();
+  const contains = panel.getByRole('textbox', { name: 'Contains' });
+
+  await bar.press('Enter');
+  await contains.fill('1.50');
+  await panel.getByRole('radio', { name: 'Not split' }).press('Space');
+  await panel.getByRole('button', { name: 'Apply' }).focus();
+  for (let step = 0; step < 3; step++) {
+    await page.keyboard.press('Tab');
+    await expect(panel.locator(':focus')).toHaveCount(1);
+  }
+  await expect(contains).toHaveValue('1.50');
+  await contains.press('Enter');
+  await expect(panel).toHaveCount(0);
+  await expect.poll(params).toBe('parts=no&q=1.50');
+  await page.reload();
+  await expect(page.getByText('Text: “1.50”')).toBeVisible();
+
+  await bar.press('Enter');
+  await contains.fill('rope');
+  await page.goBack();
+  await expect(panel).toHaveCount(0);
+  await expect.poll(params).toBe('');
+  await bar.press('Enter');
+  await expect(contains).toHaveValue('');
+});
+
 test('edits in the filter panel are dropped on Cancel', async ({ page }) => {
   await page.getByRole('button', { name: 'Filters', exact: true }).click();
   const panel = page.getByRole('dialog', { name: 'Filters' });

@@ -1,26 +1,35 @@
 import type { Filter } from '@/shared/filters';
 import { formatMoney } from '@/shared/money';
-import type { Reference } from '@/shared/reference';
+import { nameKey } from '@/shared/names';
+import type { CategoryRef, Reference } from '@/shared/reference';
+import { categoriesAbove } from './category-path';
 import { describeRange } from './date-text';
 import { kindLabels } from './kind-labels';
 
-/** The parts of a filter, in the order they are shown, with the fields each one is made of. */
-const fields = {
-  text: ['text'],
-  account: ['accountIds'],
-  category: ['categoryIds', 'uncategorised'],
-  tag: ['tagIds', 'untagged'],
-  payee: ['payeeIds'],
-  date: ['dates'],
-  amount: ['minAmount', 'maxAmount'],
-  kind: ['kinds'],
-  status: ['status'],
-  reviewed: ['reviewed'],
-  flagged: ['flagged'],
-} as const satisfies Record<string, readonly (keyof Filter)[]>;
+/**
+ * The type of filter each field belongs to, in the order they are shown. A field that is missing
+ * here is a type error. `exclude` belongs to several, see `excludeNames`.
+ */
+const typeOf = {
+  text: 'text',
+  accountIds: 'account',
+  categoryIds: 'category',
+  uncategorised: 'category',
+  tagIds: 'tag',
+  untagged: 'tag',
+  payeeIds: 'payee',
+  dates: 'date',
+  minAmount: 'amount',
+  maxAmount: 'amount',
+  kinds: 'kind',
+  status: 'status',
+  reviewed: 'reviewed',
+  flagged: 'flagged',
+} as const satisfies Record<Exclude<keyof Filter, 'exclude'>, string>;
 
-export type FilterType = keyof typeof fields;
-export const filterTypes = Object.keys(fields) as FilterType[];
+type Field = keyof typeof typeOf;
+export type FilterType = (typeof typeOf)[Field];
+export const filterTypes: readonly FilterType[] = [...new Set(Object.values(typeOf))];
 
 /** What the types that can be turned around are called in `Filter.exclude`. */
 export const excludeNames = {
@@ -47,7 +56,9 @@ export function withoutFilter(filter: Filter, type: FilterType): Filter {
     type in excludeNames
       ? setExcluded(filter, excludeNames[type as keyof typeof excludeNames], false)
       : { ...filter };
-  for (const field of fields[type]) delete rest[field];
+  for (const field of Object.keys(typeOf) as Field[]) {
+    if (typeOf[field] === type) delete rest[field];
+  }
   return rest;
 }
 
@@ -57,6 +68,17 @@ const plain = (amount: number) => formatMoney(amount, 'CAD').replace('$', '');
 function listOf(names: string[]): string {
   const shown = names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} more`] : names;
   return shown.length < 2 ? shown.join() : `${shown.slice(0, -1).join(', ')} or ${shown.at(-1)}`;
+}
+
+/** The name of a category, after those above it when another category has the same name. */
+function categoryName(id: string, categories: CategoryRef[]): string | undefined {
+  const category = categories.find((other) => other.id === id);
+  if (!category) return undefined;
+  const key = nameKey(category.name);
+  const isUnique = categories.every((other) => other === category || nameKey(other.name) !== key);
+  if (isUnique) return category.name;
+  const byId = new Map(categories.map((other) => [other.id, other]));
+  return [...categoriesAbove(category, byId), category].map(({ name }) => name).join(' › ');
 }
 
 /** Each active part of a filter in words. Records that are gone, or not loaded yet, are unknown. */
@@ -69,9 +91,11 @@ export function filterChips(
     ids: string[] = [],
     noneLabel?: string | false,
   ) => {
-    const names = ids.map(
-      (id) => reference?.[excludeNames[type]].find((record) => record.id === id)?.name ?? 'Unknown',
-    );
+    const nameOf = (id: string) =>
+      type === 'category'
+        ? categoryName(id, reference?.categories ?? [])
+        : reference?.[excludeNames[type]].find((record) => record.id === id)?.name;
+    const names = ids.map((id) => nameOf(id) ?? 'Unknown');
     if (noneLabel) names.push(noneLabel);
     const isExcluded = filter.exclude?.includes(excludeNames[type]);
     return names.length > 0 && `${isExcluded ? 'all except ' : ''}${listOf(names)}`;
