@@ -126,6 +126,7 @@ describe('the tags page', () => {
     const adjusted = [
       { use: 'savedFilters', name: 'Weekends' },
       { use: 'savedReports', name: 'By season' },
+      { use: 'savedFilters', name: 'All but work', findsLess: true },
     ];
     open({}, () => ({ adjusted }));
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Work' }));
@@ -136,6 +137,8 @@ describe('the tags page', () => {
     const message = 'Have a look at the saved filter “Weekends” and the saved report “By season”';
     expect(await screen.findByText(message)).toBeTruthy();
     expect(screen.getByText(/one of the two is gone from it/)).toBeTruthy();
+    expect(screen.getByText('Have a look at the saved filter “All but work”')).toBeTruthy();
+    expect(screen.getByText(/It finds less now/)).toBeTruthy();
   });
 
   it('does not offer a tag itself to merge into', async () => {

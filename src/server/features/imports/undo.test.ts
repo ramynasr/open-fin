@@ -5,6 +5,8 @@ import {
   accountBalanceAnchors as anchors,
   attachments,
   categories,
+  goalEntries,
+  goals,
   importProfiles,
   importTombstones,
   payeeAliases,
@@ -16,8 +18,10 @@ import {
   transactionTags,
   transfers,
 } from '../../../db/schema/index.ts';
+import type { GoalDetail } from '../../../shared/goals.ts';
 import type { ImportProfile, UndoPlan } from '../../../shared/imports.ts';
 import { saveAnchor } from '../../lib/anchors.ts';
+import { goalsInPlan } from '../../lib/goals.ts';
 import { accountBalance } from '../../lib/ledger.ts';
 import { addAccount, addCategory, addPayee, addTag, testApp } from '../../lib/testing.ts';
 import {
@@ -87,6 +91,7 @@ describe('undoing', () => {
         editedPlan: expect.any(String),
         removed: 7,
         edited: 0,
+        goalEntries: { withdrawals: 0, contributions: 0 },
         restored: 0,
         deletedAgain: 0,
         balances: 1,
@@ -189,6 +194,119 @@ describe('undoing', () => {
     await undo(second.id);
     await undo(first.id);
     expect(all()).toEqual([]);
+  });
+});
+
+describe('an entry of a goal that names an imported transaction', () => {
+  let goalId: string;
+  beforeEach(() => {
+    ({ id: goalId } = db
+      .insert(goals)
+      .values({ name: 'Books', targetAmount: 50_000, startDate: '2026-02-01', accountId })
+      .returning()
+      .get());
+    enter({ date: '2026-02-01', amount: 20_000, kind: 'contribute' });
+  });
+  const enter = (values: Pick<typeof goalEntries.$inferInsert, 'date' | 'amount' | 'kind'>) =>
+    db
+      .insert(goalEntries)
+      .values({ ...values, goalId, accountId })
+      .returning()
+      .get();
+  /** Names a purchase of the import in a withdrawal for the goal. */
+  function buy({ id, date, amount } = all().find((row) => row.amount < 0) ?? expect.fail('none')) {
+    const entry = enter({ date, amount: -amount, kind: 'withdraw_spent' });
+    link(entry.id, id);
+    return { entryId: entry.id, transactionId: id, amount: -amount };
+  }
+  const link = (entryId: string, transactionId: string) =>
+    db.update(goalEntries).set({ transactionId }).where(eq(goalEntries.id, entryId)).run();
+  const entries = () => db.select().from(goalEntries).orderBy(goalEntries.id).all();
+  const planOf = (id: string) => call<UndoPlan>('GET', `/${id}/undo`);
+  /** The goal as its page shows it, without what the balance of the account changes. */
+  async function figures() {
+    const response = await app.request(`/api/goals/${goalId}`);
+    const { accounts: _, ...goal } = ((await response.json()) as GoalDetail).goal;
+    return goal;
+  }
+
+  it('is asked about, and stays without the link when the transaction goes', async () => {
+    const { id } = await importFile('signed.csv');
+    const { entryId, transactionId, amount } = buy();
+    expect(await planOf(id)).toMatchObject({
+      ...{ removed: 6, edited: 1, goalEntries: { withdrawals: 1, contributions: 0 } },
+    });
+    expect((await refused('POST', `/${id}/undo`, {}, 409)).code).toBe('edited_since');
+    const bought = () => goalsInPlan(db, '2026-03', '2026-03-31').flatMap((goal) => goal.purchases);
+    expect(bought()).toEqual([{ transactionId, amount }]);
+
+    const [before, goal] = [entries(), await figures()];
+    await undo(id, 'remove');
+    expect(all()).toEqual([]);
+    expect(entries()).toEqual(
+      before.map((entry) => (entry.id === entryId ? { ...entry, transactionId: null } : entry)),
+    );
+    expect(await figures()).toEqual(goal);
+    expect(bought()).toEqual([]);
+
+    // The same purchase comes again, but only the owner knows that the entry is about it.
+    expect((await importFile('signed.csv')).counts).toMatchObject({ added: 7 });
+    expect(entries().map((entry) => entry.transactionId)).toEqual([null, null]);
+    expect(bought()).toEqual([]);
+  });
+
+  it('keeps the link when the transaction stays, also when it is imported again', async () => {
+    const { id } = await importFile('signed.csv');
+    const { transactionId } = buy();
+    await undo(id, 'keep');
+    expect(all().map((row) => row.id)).toEqual([transactionId]);
+    expect((await importFile('signed.csv')).counts).toMatchObject({ duplicate: 1, added: 6 });
+    expect(entries().map((entry) => entry.transactionId)).toEqual([null, transactionId]);
+  });
+
+  it('is asked about again when it was made after the question', async () => {
+    const { id } = await importFile('signed.csv');
+    change(all()[0]?.id, { notes: 'Mine' });
+    const { editedPlan } = await planOf(id);
+    const [first] = entries();
+    link(first?.id ?? '', all()[0]?.id ?? '');
+    expect(await planOf(id)).toMatchObject({ goalEntries: { withdrawals: 0, contributions: 1 } });
+    const choice = { edited: 'remove', expect: editedPlan };
+    expect((await refused('POST', `/${id}/undo`, choice, 409)).code).toBe('edited_since');
+    expect(all()).toHaveLength(7);
+  });
+
+  it('is asked about for a row that the import brought back, and is no news if it was there', async () => {
+    const first = await importFile('bank-sgml.ofx');
+    const { entryId, transactionId } = buy();
+    remove(transactionId);
+    const bringBack = async () => {
+      const { id } = await upload('bank-sgml.ofx');
+      await decide(id, { action: 'add', rows: { proposal: 'deleted', except: [] } });
+      expect((await commit(id)).counts).toMatchObject({ restored: 1 });
+      return id;
+    };
+    const second = await bringBack();
+    expect(await planOf(second)).toMatchObject({ edited: 0, deletedAgain: 1 });
+    await undo(second);
+    expect(read(transactionId).deletedAt).not.toBeNull();
+    expect(entries().find((entry) => entry.id === entryId)?.transactionId).toBe(transactionId);
+
+    db.update(goalEntries).set({ transactionId: null }).run();
+    const third = await bringBack();
+    link(entryId, transactionId);
+    expect(await planOf(third)).toMatchObject({ edited: 1, deletedAgain: 0 });
+    expect(first.id).not.toBe(third);
+  });
+
+  it('goes with a pending purchase that a later import posts', async () => {
+    await importFile('pending.csv');
+    const { transactionId } = buy(all()[1]);
+    const { id } = await importFile('pending-posted.csv');
+    expect(read(transactionId).status).toBe('cleared');
+    expect(await planOf(id)).toMatchObject({ edited: 0, restored: expect.any(Number) });
+    await undo(id);
+    expect(entries().map((entry) => entry.transactionId)).toEqual([null, transactionId]);
   });
 });
 
