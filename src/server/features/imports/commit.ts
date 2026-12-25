@@ -536,7 +536,7 @@ export function giveKey(db: Db, key: string, accountId: string) {
     if (currency !== chosen.currency || importKeys.includes(key) === (id === accountId)) continue;
     const others = importKeys.filter((known) => known !== key);
     db.update(accounts)
-      .set({ importKeys: id === accountId ? [...others, key] : others })
+      .set({ importKeys: id === accountId ? [...others, key].sort() : others })
       .where(eq(accounts.id, id))
       .run();
   }

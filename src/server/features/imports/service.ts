@@ -385,10 +385,11 @@ function withoutCategories(db: Db, state: PreviewState): PreviewState {
       .all()
       .map(({ id }) => id),
   );
-  const isGone = (id: string | null | undefined) => !!id && !known.has(id);
+  // Whoever deletes a category drops its id from here too, and then the key is gone altogether.
+  const isGone = (id: string | null | undefined) => id === undefined || (!!id && !known.has(id));
   if (
     !state.categories.some(({ categoryId }) => isGone(categoryId)) &&
-    !state.rows.some(({ draft }) => isGone(draft?.categoryId))
+    !state.rows.some(({ draft }) => draft && isGone(draft.categoryId))
   ) {
     return state;
   }
