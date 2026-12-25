@@ -4,6 +4,7 @@ import { accounts, goalEntries, goals, transactions } from '../../db/schema/inde
 import { periodOf, toIsoDate } from '../../shared/dates.ts';
 import { type GoalMonth, goalMonth, setAsideBy } from '../../shared/goals.ts';
 import type { Currency } from '../../shared/money.ts';
+import { ledgerLines } from './ledger.ts';
 
 type GoalRow = typeof goals.$inferSelect;
 type EntryRow = typeof goalEntries.$inferSelect;
@@ -83,7 +84,8 @@ export interface PlannedGoal extends GoalMonth {
   /**
    * What was bought from it in this month: the transactions that withdrawals for the goal are linked
    * to, by the date of the transaction. The plan has taken that money off as it was set aside, so it
-   * leaves `amount` of each out of other spending.
+   * leaves `amount` of each out of other spending. All amounts of a transaction together are never more
+   * than it counts as spending in the plan.
    */
   purchases: { transactionId: string; amount: number }[];
 }
@@ -106,7 +108,11 @@ export function goalsInPlan(db: Db, month: string, on: string): PlannedGoal[] {
     .filter((goal) => goal.due + goal.contributed + goal.released + goal.purchases.length > 0);
 }
 
-/** By goal. Deleted transactions, and those that are now in another currency, are not in it. */
+/**
+ * By goal, of the goals in the plan. Deleted transactions, those that are now in another currency and
+ * those that are no spending are not in it. When more is linked to a transaction than was spent, the
+ * entries that were made first have it.
+ */
 function readPurchases(db: Db, month: string) {
   const rows = db
     .select({
@@ -122,6 +128,7 @@ function readPurchases(db: Db, month: string) {
     .where(
       and(
         eq(goalEntries.kind, 'withdraw_spent'),
+        eq(goals.includeInPlan, true),
         eq(accounts.currency, goals.currency),
         isNull(transactions.deletedAt),
       ),
@@ -129,5 +136,17 @@ function readPurchases(db: Db, month: string) {
     .orderBy(asc(transactions.date), asc(goalEntries.id))
     .all();
   const within = rows.filter(({ date }) => periodOf(date, 'month') === month);
-  return Map.groupBy(within, ({ goalId }) => goalId);
+  const left = new Map<string, number>();
+  const transactionIds = within.map(({ transactionId }) => transactionId);
+  for (const line of ledgerLines(db, { scope: 'plan', countsAs: 'expense', transactionIds })) {
+    left.set(line.transactionId, (left.get(line.transactionId) ?? 0) - line.amount);
+  }
+  const capped = within.flatMap((row) => {
+    const spent = left.get(row.transactionId) ?? 0;
+    const amount = Math.min(row.amount, spent);
+    if (amount <= 0) return [];
+    left.set(row.transactionId, spent - amount);
+    return [{ ...row, amount }];
+  });
+  return Map.groupBy(capped, ({ goalId }) => goalId);
 }

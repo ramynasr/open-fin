@@ -10,6 +10,7 @@ import { goalsInPlan } from '../../lib/goals.ts';
 import { accountBalance } from '../../lib/ledger.ts';
 import {
   addAccount,
+  addCategory,
   addPayee,
   addTransaction,
   createTestDb,
@@ -652,4 +653,58 @@ it('tells the plan what was bought from a goal, in the month of the purchase', a
   expect(plan('2026-04')).toEqual([['Bike', [{ transactionId: april, amount: 8_000 }]]]);
   expect(plan('2026-05')).toEqual([['Bike', [{ transactionId: may, amount: 7_500 }]]]);
   expect(plan('2026-03')).toEqual([]);
+});
+
+it('leaves out no more of a purchase than it counts as spending', async () => {
+  const openWith = (name: string, includeInPlan = true) =>
+    make({ name, includeInPlan, opening: [{ accountId: savings, amount: 30_000 }] });
+  const goal = await openWith('Bike');
+  const other = await openWith('Trip');
+  const apart = await openWith('Not in the plan', false);
+  const food = addCategory(db, 'Food').id;
+  const moves = addCategory(db, 'Moves', { kind: 'transfer' }).id;
+  const add = (amount: number, categoryId: string | null = food) =>
+    addTransaction(db, { accountId: chequing, amount, categoryId, date: '2026-05-02' }).id;
+  const spend = (transactionId: string, amount: number, goalId = goal.id) =>
+    added(goalId, { kind: 'withdraw_spent', amount, transactionId });
+
+  const small = add(-3_000);
+  await spend(small, 10_000);
+  const shared = add(-5_000);
+  // What this goal set aside was never taken off the plan, so it uses up nothing.
+  await spend(shared, 5_000, apart.id);
+  await spend(shared, 4_000);
+  await spend(shared, 5_000, other.id);
+  await spend(shared, 100);
+  for (const id of [add(-2_000, moves), add(2_000), add(2_000, null)]) await spend(id, 1_000);
+  const hidden = add(-1_000);
+  db.update(transactions).set({ excludeFromPlan: true }).where(eq(transactions.id, hidden)).run();
+  await spend(hidden, 1_000);
+  // Of 60.00, 45.00 is spending: 50.00 less a refund of 5.00.
+  const split = add(-6_000);
+  for (const [amount, categoryId] of [
+    [-5_000, food],
+    [500, food],
+    [-1_500, moves],
+  ] as const) {
+    db.insert(transactions)
+      .values({
+        ...{ accountId: chequing, amount, categoryId, date: '2026-05-02', parentId: split },
+        excludeFromPlan: categoryId === moves,
+      })
+      .run();
+  }
+  await spend(split, 6_000);
+
+  expect(goalsInPlan(db, '2026-05', today()).map((row) => [row.name, row.purchases])).toEqual([
+    [
+      'Bike',
+      [
+        { transactionId: small, amount: 3_000 },
+        { transactionId: shared, amount: 4_000 },
+        { transactionId: split, amount: 4_500 },
+      ],
+    ],
+    ['Trip', [{ transactionId: shared, amount: 1_000 }]],
+  ]);
 });
