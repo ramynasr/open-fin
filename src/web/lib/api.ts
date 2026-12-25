@@ -40,8 +40,8 @@ type Answer<R> =
     : never;
 
 /**
- * The body a request was answered with: JSON, text, or null when it is empty. Throws an `ApiError`
- * for anything but a success. Not for downloads: link to those with a plain `<a href download>`.
+ * The body a request was answered with: JSON, text, or null when the answer has none, as with a 204.
+ * Throws an `ApiError` for anything but a success. Not for downloads: link to those with a plain `<a href download>`.
  */
 export async function send<R extends AnyResponse>(request: Promise<R>): Promise<Answer<R>> {
   let response: R;
@@ -64,12 +64,14 @@ export async function send<R extends AnyResponse>(request: Promise<R>): Promise<
   throw new ApiError(response.status, code, message, details);
 }
 
-/** Undefined for what the API never sends: broken JSON, or a page from something in between. */
+/** Undefined for what the API never sends: broken or empty JSON, or a page from something between. */
 async function readBody(response: AnyResponse): Promise<unknown> {
   const type = response.headers.get('content-type') ?? '';
   try {
     const text = await response.text();
-    if (text === '') return null;
+    if (text === '' && (type === '' || response.status === 204 || response.status === 205)) {
+      return null;
+    }
     if (type.startsWith('application/json')) return JSON.parse(text);
     if (type.startsWith('text/') && !type.startsWith('text/html')) return text;
   } catch {}

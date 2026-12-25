@@ -118,9 +118,17 @@ it('gives other failures the same shape', async () => {
 it.each([
   ['a page', '<html>Sign in to the network</html>', 'text/html'],
   ['broken JSON', '{"status":', 'application/json'],
+  ['JSON without anything in it', '', 'application/json'],
 ])('refuses a 200 that is %s', async (_, body, type) => {
   answer(body, 200, type);
   expect(await problem()).toMatchObject({ code: 'unexpected', status: 200 });
+});
+
+it('tells an empty text from an answer without a body', async () => {
+  answer('', 200, 'text/csv');
+  expect(await send(api.health.$get())).toBe('');
+  answer(null, 204, 'application/json');
+  expect(await send(api.health.$get())).toBeNull();
 });
 
 it('repeats a read that may work the next time, and no other', () => {
