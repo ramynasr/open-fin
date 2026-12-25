@@ -56,17 +56,16 @@ function describe(offer: Tried, { lookup }: Names): string {
     return `This changes your rule for ${what}.${offer.filesImports ? ` ${imports}` : ''}`;
   }
   const { rule, over } = offer;
-  const wins = sayRules(
-    over.filter(({ isUnsure }) => !isUnsure),
-    lookup,
-  );
+  const sure = over.filter(({ isUnsure }) => !isUnsure);
+  const wins = sayRules(sure, lookup);
+  const always = sure.every(({ isLimited }) => isLimited) ? ', whatever the amount or account' : '';
   const unsure = over.filter(({ isUnsure }) => isUnsure);
   const mayWin = sayRules(unsure, lookup);
   const look = unsure.length > 1 ? 'look' : 'looks';
   return [
     `This makes a rule for ${what}, at the top of your rules.`,
     ...(rule.applyToManual ? [imports] : []),
-    ...(wins ? [`It wins over ${wins}, whatever the amount or account.`] : []),
+    ...(wins ? [`It wins over ${wins}${always}.`] : []),
     ...(mayWin
       ? [
           `It may ${wins ? 'also ' : ''}win over ${mayWin}, which ${look} for a pattern in the payee.`,

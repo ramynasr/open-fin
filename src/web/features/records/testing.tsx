@@ -18,7 +18,7 @@ interface SentRequest {
  */
 export function openPage(
   path: string,
-  answer: (request: SentRequest) => unknown,
+  answer: (request: SentRequest & { query: URLSearchParams }) => unknown,
   history = createMemoryHistory({ initialEntries: [path] }),
 ) {
   // happy-dom does no layout, and a table draws nothing in a box without height.
@@ -26,12 +26,12 @@ export function openPage(
   vi.stubGlobal('scrollTo', () => {});
   const changes: SentRequest[] = [];
   vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
-    const { pathname } = new URL(input, 'http://localhost');
-    const body = init.body ? JSON.parse(String(init.body)) : null;
+    const { pathname, searchParams: query } = new URL(input, 'http://localhost');
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : (init.body ?? null);
     const request = { method: init.method ?? 'GET', path: pathname, body };
     if (request.method !== 'GET') changes.push(request);
     if (pathname === '/api/reference') return Response.json(testReference);
-    const result = (await answer(request)) ?? null;
+    const result = (await answer({ ...request, query })) ?? null;
     if (result instanceof Response) return result;
     return result === null ? new Response(null, { status: 204 }) : Response.json(result);
   });
