@@ -24,6 +24,7 @@ import type {
 import { fail } from '../../lib/errors.ts';
 import { accountBalance } from '../../lib/ledger.ts';
 import { createAccount } from '../accounts/service.ts';
+import { readPosted } from './posted.ts';
 import { guarded, ProviderError } from './provider.ts';
 import { offeredProviders, providerOf, sendRequest } from './setup.ts';
 import {
@@ -43,6 +44,7 @@ import {
   type WaitingAccount,
   type WaitingResult,
 } from './store.ts';
+import { readVanished } from './vanished.ts';
 
 export type Link = typeof syncAccountLinks.$inferSelect;
 
@@ -143,6 +145,8 @@ function viewLink(db: Db, link: Link, connection: Connection): SyncLink {
     waiting: countOf(waiting),
     waitingFromBefore: countOf(waiting.filter(({ host }) => host !== connection.name)),
     needsCheck: !hasOtherCurrency && needsCheck(connection, link),
+    vanished: readVanished(db, connection, id),
+    posted: readPosted(db, connection, id),
   };
 }
 
@@ -156,7 +160,7 @@ function viewRun(run: typeof syncRuns.$inferSelect, connection: Connection): Syn
   const count = result?.accounts.reduce((sum, { rows }) => sum + rows.length, 0) ?? 0;
   return {
     ...{ id, trigger, status, startedAt, finishedAt, requests },
-    ...{ waiting: count, added: 0, matched: 0, ...stateOf(connection).imported[id] },
+    ...{ waiting: count, added: 0, matched: 0, removed: 0, ...stateOf(connection).imported[id] },
     errors,
   };
 }
@@ -245,7 +249,7 @@ export function noteFailure(db: Db, connectionId: string, { code, message }: Pro
     .run();
 }
 
-const findLink = (db: Db, id: string): Link =>
+export const findLink = (db: Db, id: string): Link =>
   db.select().from(syncAccountLinks).where(eq(syncAccountLinks.id, id)).get() ??
   fail(404, 'No such account at the bank');
 
@@ -312,10 +316,23 @@ const forgetRows = (db: Db, link: Link, isWaitingToo: boolean) => {
   changeState(
     db,
     link.connectionId,
-    ({ waiting, handedOver, replacedBy, sentFrom: { [link.id]: _, ...sentFrom } }) => ({
+    ({
+      waiting,
+      handedOver,
+      replacedBy,
+      missing,
+      posted,
+      sentFrom: { [link.id]: _, ...sentFrom },
+    }) => ({
       sentFrom,
       replacedBy: { ...replacedBy, [link.id]: {} },
       handedOver: { ...handedOver, [link.id]: [] },
+      missing: Object.fromEntries(
+        Object.entries(missing).filter(([, { linkId }]) => linkId !== link.id),
+      ),
+      posted: Object.fromEntries(
+        Object.entries(posted).filter(([, { linkId }]) => linkId !== link.id),
+      ),
       waiting: waiting.map(({ runId, accounts }) => ({
         runId,
         accounts: accounts.filter(
@@ -339,7 +356,7 @@ export const fullId = (host: string, remoteId: string, id: string) =>
  */
 export const idSourceOf = ({ provider }: Pick<Connection, 'provider'>, host: string) =>
   `${provider}:${host}`;
-const hostOf = (externalId: string) => externalId.slice(0, externalId.indexOf('/'));
+export const hostOf = (externalId: string) => externalId.slice(0, externalId.indexOf('/'));
 
 /**
  * The bank's ids of transactions go along to the account that will report them from now on: those of

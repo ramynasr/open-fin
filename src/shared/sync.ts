@@ -110,6 +110,8 @@ export interface SyncRun {
   /** How many were imported: as new transactions, and as ones that were here already. */
   added: number;
   matched: number;
+  /** Pending transactions that went, because the bank no longer has them. */
+  removed: number;
   errors: SyncProblem[];
 }
 
@@ -132,8 +134,33 @@ export interface SyncLink {
   waitingFromBefore: number;
   /** The owner has not yet agreed with what came for this account. */
   needsCheck: boolean;
+  /** Pending transactions that the bank no longer has and that the owner has worked on. */
+  vanished: VanishedRow[];
+  /** What posted after the owner had deleted it as pending. It is in no figure until they decide. */
+  posted: PostedRow[];
   lastSyncedAt: string | null;
 }
+
+export interface VanishedRow {
+  id: string;
+  date: string;
+  name: string;
+  amount: number;
+}
+
+/** `POST /api/sync/links/:id/vanished`: what becomes of one of them. */
+export const vanishedUpdate = z.object({
+  transactionId: idSchema,
+  action: z.enum(['remove', 'keep']),
+});
+export type VanishedUpdate = z.infer<typeof vanishedUpdate>;
+
+/** `id` is that of the deleted transaction. All else is what the bank posted. */
+export type PostedRow = VanishedRow;
+
+/** `POST /api/sync/links/:id/posted`: whether one comes back, or stays deleted. */
+export const postedUpdate = z.object({ transactionId: idSchema, action: z.enum(['add', 'leave']) });
+export type PostedUpdate = z.infer<typeof postedUpdate>;
 
 export interface SyncBudget {
   /** Requests that syncs by hand may use in 24 hours. */

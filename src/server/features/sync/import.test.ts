@@ -215,7 +215,7 @@ describe('what is in the accounts already', () => {
     ]);
     // They keep the day they were made on, and count in a balance of the bank from the day they posted.
     expect(ledger().map(({ clearedAt }) => clearedAt)).toEqual([null, '2026-03-11', '2026-03-11']);
-    expect(latest(after)?.errors).toEqual([]);
+    expect(latest(after)?.errors).toMatchObject([{ code: 'notice' }]);
   });
 
   it.each([
@@ -396,6 +396,41 @@ describe('another host', () => {
     await sync(connection);
     await agree(connection);
     expect(amounts()).toEqual([-1000, -2000, -2000, -500]);
+  });
+
+  it('hides no equal purchase that comes after the move', async () => {
+    const first = posted('T1', '2026-03-10', '-10.00');
+    const { connection } = await started(first);
+    await moveTo(connection, 'other.example');
+    sends(first);
+    await sync(connection);
+    await agree(connection);
+    days(2);
+    sends(first, posted('T2', '2026-03-12', '-10.00'));
+    expect(latest(await sync(connection))).toMatchObject({ added: 1 });
+    expect(ledger().map(({ date }) => date)).toEqual(['2026-03-10', '2026-03-12']);
+  });
+
+  it('adds no pending row of the first one beside the posted one, after an answer without rows', async () => {
+    const { id: accountId } = addAccount(db);
+    const connection = await connect();
+    await map(connection, accountId);
+    sends(...old, pending('P', '2026-03-10', '-7.00', 'FUEL'));
+    await sync(connection);
+    await moveTo(connection, 'other.example');
+    days(1);
+    const now = [...old, posted('P', '2026-03-11', '-7.00', 'FUEL')];
+    sends(...now);
+    bridge.set.errlist = [{ code: 'act.failed', msg: 'F', conn_id: 'C1', account_id: 'A1' }];
+    await sync(connection);
+    await agree(connection);
+    bridge.set.errlist = [];
+    for (const rows of [[], now]) {
+      days(1);
+      sends(...rows);
+      await sync(connection);
+    }
+    expect(amounts()).toEqual([-1000, -2000, -700]);
   });
 
   it('never leads rows of the first one to another account', async () => {

@@ -28,6 +28,7 @@ import {
   changeState,
   clearLeftovers,
   findConnection,
+  HOLD_DAYS,
   hasBudget,
   inOneStep,
   isCutShort,
@@ -40,6 +41,7 @@ import {
   type WaitingAccount,
   type WaitingResult,
 } from './store.ts';
+import { pendingOf } from './vanished.ts';
 
 /** The daily work runs again every hour after a failure. That would soon use up the requests. */
 export const DAILY_TRIES = 3;
@@ -66,7 +68,7 @@ export async function runSync(db: Db, connectionId: string, trigger: Trigger): P
   const { id: runId, startedAt } = startRun(db, connectionId, trigger);
   const asked = links.map((link) => {
     const since = nextSince(connection, link);
-    return { link, since, reach: reachOf(connection, link, since) };
+    return { link, since, reach: reachOf(db, connection, link, since) };
   });
   try {
     await guarded(async () => {
@@ -90,18 +92,28 @@ export async function runSync(db: Db, connectionId: string, trigger: Trigger): P
 }
 
 /**
- * How far back the bank is asked: also for the pending rows that wait, as they can stay pending for
- * longer than the days that are asked for again. Otherwise nothing would show that one is gone.
+ * How far back the bank is asked: also for the pending rows that wait or were imported, as they can stay
+ * pending for longer than the days that are asked for again. Otherwise nothing would show that one is gone.
+ * And for those that the owner deleted, as a purchase is not one of them while the bank still has it pending.
  */
-function reachOf(connection: Connection, link: Link, since: string): string {
+function reachOf(db: Db, connection: Connection, link: Link, since: string): string {
   const earliest = addDays(today(), -providerOf(connection).firstSyncDays);
-  const pending = stateOf(connection)
-    .waiting.flatMap(({ accounts }) => accounts)
+  const { waiting, missing } = stateOf(connection);
+  const imported = pendingOf(db, connection, link, earliest)
+    // The owner decides about these.
+    .filter(({ row }) => (missing[row.id]?.is ?? 'missing') === 'missing')
+    .map(({ row }) => row.date);
+  const pending = waiting
+    .flatMap(({ accounts }) => accounts)
     .filter(({ linkId, host }) => linkId === link.id && host === connection.name)
     .flatMap(({ rows }) => rows)
     .filter((row) => row.pending && row.date >= earliest)
     .map(({ date }) => date);
-  return [since, ...pending].sort()[0] as string;
+  const holds = addDays(today(), -HOLD_DAYS);
+  const deleted = pendingOf(db, connection, link, holds, { deleted: true }).map(
+    ({ row }) => row.date,
+  );
+  return [since, ...pending, ...imported, ...deleted].sort()[0] as string;
 }
 
 /** One sync at a time for a connection, also when two copies of the app use the same database. */
@@ -190,10 +202,17 @@ function saveResult(
       came += 1;
       if (!current) continue;
       const knownBefore = knownRows(linkId, handedOver, earlier);
-      const sent = fetched.rows
-        .map((row) => ({ ...row, externalId: fullId(host, remoteId, row.externalId) }))
+      const all = fetched.rows.map((row) => ({
+        ...row,
+        externalId: fullId(host, remoteId, row.externalId),
+      }));
+      const late = isAffected ? new Set() : postedLate(tx, connection, current, { reach, all });
+      const sent = all
         // The bank can also have moved a row to a day before those that were asked for.
-        .filter(({ date, externalId }) => date >= since || knownBefore.has(externalId));
+        .filter(
+          ({ date, externalId }) =>
+            date >= since || knownBefore.has(externalId) || late.has(externalId),
+        );
       // No rows at all proves nothing: a bank can lose sight of an account for a while.
       if (!isAffected && fetched.rows.length > 0)
         earlier = withoutOutdated(earlier, { linkId, host, since, reach, sent });
@@ -210,12 +229,14 @@ function saveResult(
         ...{ linkId, host, currency, since, until: today(), balance, rows },
         ...(isDayComplete && { postedThatDay }),
         stillThere: stillThere({
-          sent,
+          sent: all,
           rows,
           before: latestRows(linkId, handedOver, earlier),
           host,
           isAffected,
         }),
+        ...(!isAffected &&
+          all.length > 0 && { seen: { reach, present: presentOf(tx, current, connection, all) } }),
       });
       // After a problem some rows may be missing, so the next sync starts from the same day.
       if (isAffected) continue;
@@ -309,6 +330,61 @@ function stillThere({
       !(row.pending && posted.has(row.amount)),
   );
   return [...still, ...lacking];
+}
+
+/**
+ * What can have posted for a transaction that is pending here and no longer at the bank, whatever its day.
+ * After more days than a sync asks for again, a bank can still date it by the day the card was used. Without
+ * this, the transaction would be removed as gone, or stay pending with the amount of the hold.
+ */
+function postedLate(
+  db: Db,
+  connection: Connection,
+  link: Link,
+  { reach, all }: { reach: string; all: SyncRow[] },
+): Set<string> {
+  const formOf = new Map(all.map((row) => [row.externalId, row]));
+  const gone = pendingOf(db, connection, link, reach).filter(({ ids }) =>
+    ids.every((id) => !formOf.get(id)?.pending),
+  );
+  if (gone.length === 0) return new Set();
+  const own = new Set(gone.flatMap(({ ids }) => ids));
+  // Not older ones: they can be of an import that the owner undid. A day less, as banks count days apart.
+  const isAlike = ({ date, amount, description }: SyncRow) =>
+    gone.some(
+      ({ row }) =>
+        date >= addDays(row.date, -1) &&
+        (row.amount === amount || row.originalDescription === description),
+    );
+  const posted = all.filter((row) => !row.pending && (own.has(row.externalId) || isAlike(row)));
+  const known = transactionExternalIds;
+  const isKnown = and(
+    eq(known.accountId, link.accountId ?? ''),
+    eq(known.source, idSourceOf(connection, connection.name)),
+    inIds(
+      known.externalId,
+      posted.map(({ externalId }) => externalId),
+    ),
+  );
+  const here = new Set(
+    db
+      .select({ id: known.externalId })
+      .from(known)
+      .where(isKnown)
+      .all()
+      .map(({ id }) => id),
+  );
+  return new Set(
+    posted.map(({ externalId }) => externalId).filter((id) => own.has(id) || !here.has(id)),
+  );
+}
+
+/** The ids that the bank has as pending, and those it has as posted while they are pending here. */
+function presentOf(db: Db, link: Link, connection: Connection, rows: SyncRow[]): string[] {
+  const here = new Set(pendingOf(db, connection, link, '').flatMap(({ ids }) => ids));
+  return rows
+    .filter(({ pending, externalId }) => pending || here.has(externalId))
+    .map(({ externalId }) => externalId);
 }
 
 const keyOf = (row: SyncRow) =>

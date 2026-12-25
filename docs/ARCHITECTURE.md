@@ -745,7 +745,8 @@ app never asks for a bank password and never signs in to a bank by itself.
   again.
 - **Ids** of transactions are stored as `host/account at the bank/id`, because a provider's id is
   unique within one account only. Their `source` is `provider:host` (`idSourceOf`). So for the import each
-  host is another source, and it knows a purchase that an earlier host sent by its day and amount. When
+  host is another source, and it knows a purchase that an earlier host sent by its day and amount. It then gets the
+  id of the new host as well (`noteIds`), or the next equal purchase would be taken for it and never be added. When
   the account at the bank is mapped to another account here, its ids go along (`moveIds`): what was
   imported stays where it is and does not come again.
 - **The hand-over**: `nextHandover(db, connectionId)` gives the oldest waiting result as parsed rows
@@ -756,7 +757,13 @@ app never asks for a bank password and never signs in to a bank by itself.
   all is read again. What cannot be imported goes on waiting, `lastError` says so, and the next sync tries again.
 - **A row that comes again under its id** is skipped by the import, even with another amount. `correctRows`
   changes the transaction first, but only when it still has the amount that the bank sent before and is
-  not split or linked. Otherwise it stays as the owner left it, and the run says so (`changed`).
+  not split or linked, and gives it the content key of the new amount. Otherwise it stays as the owner left it, and the run says so (`changed`).
+  With another text too it changes nothing, because the bank can have used the id for another purchase, and the run
+  says that. The correction belongs to no import: undoing the one of that sync leaves the new amount, and the run says
+  so. Undoing the import that added the transaction removes it, without asking about the amount.
+- **An amount that the owner gave a pending transaction** stays when it posts with the amount that the bank had before
+  (`settleAmounts`). When the bank posts a new amount, that one counts, also when it had changed it while the
+  transaction was pending: `correctRows` notes the content of such an amount. The run says so in both cases.
 - **Rows that the bank still has** go along at the end of the hand-over (`knownBeside`), although nothing about
   them changed: what is pending, and what a new row looks the same as. The import gives one transaction to
   one row, so another purchase at the same shop, or a second equal one of the same day, is not taken for one of
@@ -769,12 +776,31 @@ app never asks for a bank password and never signs in to a bank by itself.
   the hand-over takes off what posted on that day and gives the balance of the day before. It gives none when
   some rows of that day may be missing, and never replaces one that the owner entered. A balance that is
   only "available" is not read at all.
-- **Not done yet**: a pending row that was imported and then vanished at the bank stays as pending. A bank that
+- **A pending row that the bank no longer has**, such as a cancelled hold, is noted in `missing` (`vanished.ts`)
+  by each complete answer that has rows, and forgotten when the bank has it again. For these, too, the bank is asked
+  as far back as they are. When it is missing on a second day, it is deleted, and the run says so. The transaction
+  gives up its bank ids and its content key then, so that a purchase which posts later is a new one, and not one that
+  the owner had deleted. Undoing the import works as before.
+- **One that posts late**, with a day before those that are asked for again, is let through (`postedLate`) when it has the
+  id of a transaction that is pending here and no longer at the bank, or an unknown id with the same amount or text.
+- **Never by itself** goes one that the owner changed, flagged, reviewed, split, linked, gave a file or entered by hand,
+  nor one that only an earlier host knows. The owner is asked on the Connections page (`SyncLink.vanished`), and
+  `POST /api/sync/links/:id/vanished` removes or keeps it.
+- **A pending transaction that the owner deleted** stays deleted when it posts under its own id. Under another id, nothing
+  says for sure that it is the same purchase. So a row that the import would take for it, if it were not deleted, is
+  held back in `posted` (`posted.ts`): it is in no account and in no figure, and the owner is asked beside the ones above
+  (`SyncLink.posted`). `POST /api/sync/links/:id/posted` brings the transaction back as it posted, or leaves it deleted
+  and has it known by the new id and content. Nobody is asked while the bank still has the deleted one, because then
+  the row is another purchase. The import looks a week around a row, but for a deleted one `findLate` looks up to 31 days
+  (`HOLD_DAYS`) after its day, because holds of hotels and car rentals last that long. Each is asked about once: after the
+  answer, or once it posts under its own id, it is no longer pending.
+- **Not done yet**: a bank that
   gives amounts with the opposite sign cannot be used. When purchases of nearly the same amount at one shop are
-  pending just while the owner moves to another host, one can be taken for the other. A transaction that the owner
-  deleted comes again when another host sends it with another text, and a pending one also when it posts under
-  another id: the bank did charge it, and nothing says for sure that it is the same. A bank that moves a row to
-  another day under the same id does not move the transaction.
+  pending just while the owner moves to another host, one can be taken for the other, and then one can be there twice. With
+  three amounts at one shop, one can also be lost: in 2 of 200 made-up histories. A transaction that the owner
+  deleted comes again when another host sends it with another text. A bank that moves a row to another day under the
+  same id does not move the transaction. When the owner moves a pending transaction to a later day than the bank has, the
+  bank is not asked as far back as it needs to be, and the owner can be asked about one that the bank still has.
 
 ## Adding a kind of notice
 

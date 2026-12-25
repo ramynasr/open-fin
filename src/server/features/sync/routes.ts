@@ -6,16 +6,20 @@ import {
   connectionRelink,
   linkMapping,
   linkUpdate,
+  postedUpdate,
+  vanishedUpdate,
 } from '../../../shared/sync.ts';
-import { registerListener } from '../../lib/hooks.ts';
+import { emit, registerListener } from '../../lib/hooks.ts';
 import { checkNotices, registerNoticeKind } from '../../lib/notices.ts';
 import { validate } from '../../lib/validate.ts';
 import { importWaiting, syncAndImportDaily } from './import.ts';
 import { syncFailure } from './notices.ts';
+import { settlePosted } from './posted.ts';
 import { ProviderError } from './provider.ts';
 import { runSync } from './run.ts';
 import {
   connect,
+  findLink,
   listAccounts,
   mapLink,
   readConnection,
@@ -26,6 +30,7 @@ import {
   updateLink,
 } from './service.ts';
 import { findConnection, hasBudget, removeConnection } from './store.ts';
+import { settleVanished } from './vanished.ts';
 
 registerListener('daily', syncAndImportDaily, { name: 'sync', phase: 'fetch' });
 registerNoticeKind(syncFailure);
@@ -70,5 +75,28 @@ export const syncRoutes = new Hono()
     const { id } = updateLink(db, c.req.valid('param').id, c.req.valid('json'));
     await importWaiting(db, id);
     return c.json(readConnection(db, id));
+  })
+  /** For a pending transaction that the bank no longer has and that the owner has worked on. */
+  .post('/links/:id/vanished', param, validate('json', vanishedUpdate), async (c) => {
+    const { db } = c.var;
+    const { id } = c.req.valid('param');
+    const transactionIds = settleVanished(db, id, c.req.valid('json'));
+    if (transactionIds.length > 0) {
+      await emit('transactions.changed', { db, transactionIds, source: 'manual' });
+    }
+    return c.json(readConnection(db, findLink(db, id).connectionId));
+  })
+  /** For what posted after the owner had deleted it as pending. */
+  .post('/links/:id/posted', param, validate('json', postedUpdate), async (c) => {
+    const { db } = c.var;
+    const { id } = c.req.valid('param');
+    const { connectionId } = findLink(db, id);
+    const transactionIds = settlePosted(db, id, c.req.valid('json'));
+    if (transactionIds.length > 0) {
+      await emit('transactions.changed', { db, transactionIds, source: 'manual' });
+    }
+    // When the transaction itself is gone, the row is imported as a new one.
+    await importWaiting(db, connectionId);
+    return c.json(readConnection(db, connectionId));
   })
   .get('/links/:id/waiting', param, (c) => c.json(readWaiting(c.var.db, c.req.valid('param').id)));

@@ -23,6 +23,7 @@ import {
   stateOf,
   type WaitingAccount,
 } from './store.ts';
+import type { Seen } from './vanished.ts';
 
 /** One row for the import. Its `accountKey` is the id of the link, which `routes` leads on. */
 interface HandoverRow {
@@ -58,6 +59,8 @@ export interface Handover {
    * ids, and so gives those to no other row.
    */
   known: { rows: number; live: number };
+  /** What the answer says of pending transactions that are here already. */
+  seen: Seen[];
   parsed: {
     rows: HandoverRow[];
     balances: { accountKey: string; currency: string | null; date: string; balance: number }[];
@@ -125,11 +128,14 @@ const readyLinks = (db: Db, connection: Connection): Map<string, MappedLink> =>
 export function nextHandover(db: Db, connectionId: string): Handover | null {
   const connection = findConnection(db, connectionId);
   const links = readyLinks(db, connection);
-  for (const { runId, accounts } of stateOf(connection).waiting) {
+  const { waiting, sentFrom } = stateOf(connection);
+  for (const { runId, accounts } of waiting) {
     const host = accounts[0]?.host ?? connection.name;
     const ready = accounts.flatMap((account) => {
       const link = links.get(account.linkId);
-      const isSettled = account.host === connection.name || link?.lastSyncedAt;
+      // One that was pending can have posted since, which an answer without rows does not show.
+      const canTell = sentFrom[account.linkId] || !account.rows.some(({ pending }) => pending);
+      const isSettled = account.host === connection.name || (link?.lastSyncedAt && canTell);
       return link && isSettled && account.currency === link.currency
         ? [{ ...account, link, of: { accountKey: link.id, currency: link.currency } }]
         : [];
@@ -153,6 +159,9 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
       // One run asks one host only.
       idSource,
       known: { rows: known.length, live: known.filter(({ isLive }) => isLive).length },
+      seen: ready.flatMap(({ link, seen, host }) =>
+        seen && host === connection.name ? [{ linkId: link.id, ...seen }] : [],
+      ),
       routes: ready.map(({ link, rows }) => {
         return {
           ...{ key: link.id, currency: link.currency },
@@ -190,6 +199,25 @@ function dayBefore({ balance, postedThatDay }: WaitingAccount, link: MappedLink)
   };
 }
 
+export function refuseOutdated(
+  db: Db,
+  connectionId: string,
+  { runId, routes, readings }: Pick<Handover, 'runId' | 'routes' | 'readings'>,
+) {
+  const connection = findConnection(db, connectionId);
+  const links = readyLinks(db, connection);
+  const result = stateOf(connection).waiting.find((one) => one.runId === runId);
+  const isCurrent = routes.every(({ key, rows }) => {
+    const link = links.get(key);
+    const account = result?.accounts.find(({ linkId }) => linkId === key);
+    return link && readings[key] === readingOf(connection, link) && account?.rows.length === rows;
+  });
+  if (isCurrent) return;
+  fail(409, 'The accounts of this bank have changed since. Look at what waits again.', {
+    code: 'handover_outdated',
+  });
+}
+
 /**
  * Notes which import has the rows by now, or null when there were none to import. They no longer wait, and do not come again. Refuses when
  * the accounts were changed after `nextHandover`: the rows would be in the wrong place, and the right
@@ -203,19 +231,9 @@ export function finishHandover(
 ) {
   const taken = new Set(routes.map(({ key }) => key));
   inOneStep(db, (tx) => {
+    refuseOutdated(tx, connectionId, { runId, routes, readings });
     const connection = findConnection(tx, connectionId);
     const links = readyLinks(tx, connection);
-    const result = stateOf(connection).waiting.find((one) => one.runId === runId);
-    const isCurrent = routes.every(({ key, rows }) => {
-      const link = links.get(key);
-      const account = result?.accounts.find(({ linkId }) => linkId === key);
-      return link && readings[key] === readingOf(connection, link) && account?.rows.length === rows;
-    });
-    if (!isCurrent) {
-      fail(409, 'The accounts of this bank have changed since. Look at what waits again.', {
-        code: 'handover_outdated',
-      });
-    }
     changeState(tx, connectionId, ({ waiting, handedOver }) => {
       const rowsOf = { ...handedOver };
       const rest = waiting.flatMap((result) => {

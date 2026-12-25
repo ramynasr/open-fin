@@ -5,7 +5,14 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import type { LinkMapping, LinkUpdate, SyncConnection, SyncRun } from '@/shared/sync';
+import type {
+  LinkMapping,
+  LinkUpdate,
+  PostedUpdate,
+  SyncConnection,
+  SyncRun,
+  VanishedUpdate,
+} from '@/shared/sync';
 import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 import { useOnePress } from '@/web/lib/use-one-press';
@@ -14,7 +21,7 @@ export const isRunning = ({ runs: [latest] }: SyncConnection) => latest?.status 
 
 export const connectionsQuery = featureQuery({
   queryKey: ['sync', 'connections'],
-  dependsOn: ['accounts'],
+  dependsOn: ['accounts', 'transactions'],
   queryFn: () => send(api.sync.$get()),
   // A sync can also be the daily one, or have been started in another window.
   refetchInterval: ({ state }) => (state.data?.connections.some(isRunning) ? 3000 : false),
@@ -49,9 +56,10 @@ export const plural = (count: number, one: string) =>
   `${count.toLocaleString('en-CA')} ${count === 1 ? one : `${one}s`}`;
 
 /** What became of the rows of a sync, in the order in which the owner cares. */
-export const outcomeOf = ({ added, matched, waiting }: SyncRun) => [
+export const outcomeOf = ({ added, matched, waiting, removed }: SyncRun) => [
   ...(added > 0 ? [plural(added, 'new transaction')] : []),
   ...(matched > 0 ? [`${matched.toLocaleString('en-CA')} already here`] : []),
+  ...(removed > 0 ? [`${removed.toLocaleString('en-CA')} removed`] : []),
   ...(waiting > 0 ? [`${plural(waiting, 'row')} waiting`] : []),
 ];
 
@@ -146,6 +154,42 @@ export function useMapLink(id: string) {
     },
   });
 }
+
+/** Sends what the owner decided about a transaction, and says what came of it. */
+function useSettle<Decision extends VanishedUpdate | PostedUpdate>(
+  save: (decision: Decision) => Promise<SyncConnection>,
+  said: Record<Decision['action'], string>,
+) {
+  const client = useQueryClient();
+  return useOneRequest(
+    useMutation({
+      mutationFn: save,
+      onSuccess: (connection, { action }) => {
+        showConnection(client, connection);
+        toast.success(said[action as Decision['action']]);
+        void refresh(client);
+      },
+      onError: (error) => {
+        showError(error);
+        void invalidate(client, 'sync');
+      },
+    }),
+  );
+}
+
+/** Says what becomes of a pending transaction that the bank no longer has. */
+export const useSettleVanished = (id: string) =>
+  useSettle(
+    (json: VanishedUpdate) => send(api.sync.links[':id'].vanished.$post({ param: { id }, json })),
+    { remove: 'Transaction removed', keep: 'Transaction kept' },
+  );
+
+/** Says what becomes of one that posted after it was deleted. */
+export const useSettlePosted = (id: string) =>
+  useSettle(
+    (json: PostedUpdate) => send(api.sync.links[':id'].posted.$post({ param: { id }, json })),
+    { add: 'Transaction added', leave: 'It stays deleted' },
+  );
 
 export function useUpdateLink(id: string) {
   const client = useQueryClient();
