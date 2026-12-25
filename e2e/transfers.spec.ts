@@ -117,6 +117,138 @@ test('a change goes to the other side until the two are unlinked', async ({ page
   ]);
 });
 
+/** Holds back requests to the server from when `hold` is called until `release` is. */
+async function slowServer(page: Page, path: string, method: string) {
+  let gate: PromiseWithResolvers<void> | undefined;
+  await page.route(path, async (route) => {
+    if (route.request().method() === method) await gate?.promise;
+    await route.continue();
+  });
+  return {
+    hold: () => {
+      gate = Promise.withResolvers();
+    },
+    release: () => gate?.resolve(),
+  };
+}
+
+for (const isNew of [true, false]) {
+  const what = isNew ? 'a new transfer' : 'an edit';
+  test(`${what} on its way cannot be discarded, and once discarded it is not saved`, async ({
+    page,
+    app,
+  }) => {
+    const name = isNew ? 'Lakeside' : 'Hillside';
+    const { from, to, payee } = twoAccounts(app.databasePath, name);
+    const lookup = await slowServer(page, '**/api/transfers/candidates?*', 'GET');
+    const saving = await slowServer(page, '**/api/transactions**', isNew ? 'POST' : 'PATCH');
+    await page.goto(`/transactions?account=${from.id}`);
+    const before = stored(app.databasePath, from.id);
+    const dialog = page.getByRole('dialog', {
+      name: isNew ? 'Add a transaction' : 'Edit transaction',
+    });
+    const discard = page.getByRole('alertdialog', { name: 'Discard your changes?' });
+    const submit = dialog.getByRole('button', { name: isNew ? 'Add transaction' : 'Save' });
+    const cancel = dialog.getByRole('button', { name: 'Cancel' });
+
+    async function fillIn() {
+      await expect(row(page, payee)).toBeVisible();
+      if (isNew) {
+        await page.getByRole('button', { name: 'Add transaction' }).first().click();
+        await dialog.getByLabel('Amount', { exact: true }).pressSequentially('12.34');
+      } else await row(page, payee).getByText(payee).click();
+      await dialog.getByRole('button', { name: 'Transfer to another account' }).click();
+      await expect(dialog.getByRole('combobox', { name: /^Transfer to: / })).toBeFocused();
+      await pick(page, 'Transfer to', to.name);
+      await expect(dialog.getByText(`Adds the other side to ${to.name}.`)).toBeVisible();
+    }
+    await fillIn();
+    await cancel.click();
+    await discard.getByRole('button', { name: 'Discard changes' }).click();
+    await expect(dialog).toHaveCount(0);
+
+    await fillIn();
+    lookup.hold();
+    saving.hold();
+    await submit.click();
+    const cannotLeave = async () => {
+      await expect(cancel).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await page.mouse.click(2, 2);
+      await expect(discard).toHaveCount(0);
+      await expect(dialog).toBeVisible();
+      expect(stored(app.databasePath, from.id)).toEqual(before);
+      expect(stored(app.databasePath, to.id)).toEqual([]);
+    };
+    await cannotLeave();
+    const sent = page.waitForRequest((request) => ['POST', 'PATCH'].includes(request.method()));
+    lookup.release();
+    await sent;
+    await cannotLeave();
+    saving.release();
+    await expect(dialog).toHaveCount(0);
+    // The one that was discarded is not among them.
+    const amount = isNew ? 1234 : 8000;
+    expect(stored(app.databasePath, to.id)).toMatchObject([{ amount, links: 1 }]);
+    expect(stored(app.databasePath, from.id)).toHaveLength(isNew ? 2 : 1);
+  });
+}
+
+test('the focus stays where the owner types after a line has to be checked', async ({
+  page,
+  app,
+}) => {
+  const { from, to, date, payee, payeeId } = twoAccounts(app.databasePath, 'Riverbend');
+  withDatabase(app.databasePath, (db) => {
+    for (const amount of [8000, 7100, 7150])
+      addTransaction(db, { accountId: to.id, date, amount, payeeId });
+  });
+  const lookup = await slowServer(page, '**/api/transfers/candidates?*', 'GET');
+  await page.goto(`/transactions?account=${from.id}`);
+  await row(page, payee).getByText(payee).click();
+  const dialog = editor(page);
+  await dialog.getByRole('button', { name: 'Transfer to another account' }).click();
+  await expect(dialog.getByRole('combobox', { name: /^Transfer to: / })).toBeFocused();
+  lookup.hold();
+  await pick(page, 'Transfer to', to.name);
+  await tabTo(page, dialog.getByRole('button', { name: 'Save' }));
+  await page.keyboard.press('Enter');
+  lookup.release();
+  const warning = dialog.getByText('This is there already.');
+  await expect(warning).toBeVisible();
+  const choices = dialog.getByRole('group', { name: `Is it already in ${to.name}?` });
+  await expect(choices.getByRole('radio', { checked: true })).toBeFocused();
+
+  const amount = dialog.getByLabel('Amount', { exact: true });
+  await tabTo(page, amount, 'Shift+Tab');
+  await page.keyboard.press('ControlOrMeta+A');
+  for (const key of '71.50') {
+    await page.keyboard.press(key);
+    // Long enough for the answer to each of them.
+    await page.waitForLoadState('networkidle');
+    await expect(amount).toBeFocused();
+  }
+  await expect(amount).toHaveValue('71.50');
+  await expect(warning).toHaveCount(0);
+  const day = dialog.getByLabel('Date', { exact: true });
+  await tabTo(page, day);
+  // Tab selects all of it.
+  await page.keyboard.press('ArrowRight');
+  for (const key of ['Backspace', '2']) {
+    await page.keyboard.press(key);
+    await page.waitForLoadState('networkidle');
+    await expect(day).toBeFocused();
+  }
+  await expect(day).toHaveValue(`${date.slice(0, -1)}2`);
+  await expect(choices.getByRole('radio', { checked: true })).toBeVisible();
+  await expectNoSidewaysScroll(page, dialog);
+  await tabTo(page, dialog.getByRole('button', { name: 'Save' }));
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  const linked = stored(app.databasePath, to.id) as { amount: number; links: number }[];
+  expect(linked.filter(({ links }) => links === 1)).toMatchObject([{ amount: 7150 }]);
+});
+
 test('deleting one side asks about the other', async ({ page, app }) => {
   const { from, to, date, payee, payeeId } = twoAccounts(app.databasePath, 'Orchard');
   withDatabase(app.databasePath, (db) =>
