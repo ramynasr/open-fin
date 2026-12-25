@@ -20,7 +20,7 @@ const COLLAPSED_KEY = 'openfin.sidebar-collapsed';
 /** The frame around every page: a sidebar on wide screens, a top bar and drawer on narrow ones. */
 export function AppShell({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-dvh flex-col md:flex-row">
+    <div className="flex min-h-dvh flex-col md:flex-row print:block">
       <a
         href="#content"
         className="sr-only z-50 rounded-md bg-primary px-3 py-2 text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
@@ -49,7 +49,7 @@ function Sidebar() {
   return (
     <div
       className={cn(
-        'sticky top-0 hidden h-dvh shrink-0 flex-col bg-sidebar px-3 py-4 transition-[width] duration-200 md:flex',
+        'sticky top-0 hidden h-dvh shrink-0 flex-col bg-sidebar px-3 py-4 transition-[width] duration-200 md:flex print:hidden',
         collapsed ? 'w-16' : 'w-56',
       )}
     >
@@ -68,7 +68,7 @@ function Sidebar() {
 function TopBar() {
   const [open, setOpen] = useState(false);
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-sidebar px-2 md:hidden">
+    <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-sidebar px-2 md:hidden print:hidden">
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetTrigger
           render={<Button variant="ghost" className="size-11" aria-label="Open menu" />}
