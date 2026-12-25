@@ -233,6 +233,20 @@ it.each([
   expect(preview()).toMatch(/Next: /);
 });
 
+it('says to choose a new date too when a bill of a closed account moves to an open one', async () => {
+  const hint = () => screen.queryByText(/saving dismisses it/);
+  const once = { schedule: { every: 'once' }, accountId: testId(4) } as const;
+  const { client } = open(testSeries(200, { ...once, startDate: '2027-01-20' }));
+  const accounts = reference.accounts.map((each) => ({ ...each, closed: each.id === testId(4) }));
+  act(() => void client.setQueryData(referenceQueryOptions.queryKey, { ...reference, accounts }));
+  await waitFor(() => expect(preview()).toMatch(/Nothing is due while/));
+  expect(hint()).toBeNull();
+  await choose(/^Account: /, 'Everyday');
+  expect(hint()).toBeTruthy();
+  type('Date', '2027-02-20');
+  expect(hint()).toBeNull();
+});
+
 it('says that it is not added to an owner who has left the page', async () => {
   let answer = (_: object) => {};
   const { saved } = open(undefined, () => new Promise((resolve) => (answer = resolve)));

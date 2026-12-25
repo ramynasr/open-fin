@@ -193,6 +193,17 @@ export function SeriesForm({ series, found, ...dialog }: SeriesFormProps) {
   const accountOf = (id: string | null) => reference?.accounts.find((each) => each.id === id);
   const currencyOf = (id: string | null) => accountOf(id)?.currency;
   const isTransfer = kind === 'transfer';
+  const isClosed = (...ids: (string | null | undefined)[]) =>
+    ids.some((id) => accountOf(id ?? null)?.closed);
+  const isAnyClosed = isClosed(accountId, isTransfer ? toAccountId : null);
+  // The server dismisses it then, and a date that is chosen in a later save changes nothing about that.
+  const isLeftBehind =
+    series?.schedule?.every === 'once' &&
+    schedule.every === 'once' &&
+    isClosed(series.accountId, series.toAccountId) &&
+    !isAnyClosed &&
+    startDate === series.startDate &&
+    startDate < today();
   const change = <Key extends keyof Values>(key: Key, value: Values[Key]) =>
     // The types of the library do not follow a key that is a parameter.
     setValue(key, value as never, { shouldDirty: true, shouldValidate: isSubmitted });
@@ -385,9 +396,7 @@ export function SeriesForm({ series, found, ...dialog }: SeriesFormProps) {
             startDate={startDate}
             endDate={showsEnd ? endDate : null}
             today={today()}
-            isClosed={[accountId, isTransfer ? toAccountId : null].some(
-              (id) => accountOf(id)?.closed,
-            )}
+            isClosed={isAnyClosed}
           />
           <div className="grid items-start gap-4 sm:grid-cols-2">
             <Controller
@@ -397,6 +406,10 @@ export function SeriesForm({ series, found, ...dialog }: SeriesFormProps) {
                 <Field
                   label={schedule.every === 'once' ? 'Date' : 'First date'}
                   error={errors.startDate && 'Enter a date'}
+                  hint={
+                    isLeftBehind &&
+                    'If it fell due while its account was closed, saving dismisses it. To have it due, choose its new date now.'
+                  }
                 >
                   {(props) => (
                     // biome-ignore lint/a11y/noStaticElementInteractions: only hears of the focus
