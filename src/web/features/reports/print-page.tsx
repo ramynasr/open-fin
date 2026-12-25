@@ -14,7 +14,7 @@ import { Button, buttonVariants } from '@/web/components/ui/button';
 import { describeRange, formatDate } from '@/web/lib/date-text';
 import { filterChips, withoutFilter } from '@/web/lib/filter-chips';
 import { referenceQueryOptions } from '@/web/lib/reference';
-import { LeftOutMark, LeftOutNotice } from './left-out';
+import { LeftOutMark, LeftOutNotice, leftOutIn } from './left-out';
 import { useReport } from './queries';
 import { ReportChart } from './report-chart';
 import { MatrixNotes } from './report-matrix';
@@ -121,7 +121,7 @@ function PaperTables({ report, section, view }: PaperProps) {
   const span = fullPeriods(report, today());
   const money = (amount: number) => <Money amount={amount} currency={currency} />;
   const rows = reportRows(report, section);
-  const label = `${describeReport({ ...report, view, filter: {} })}, ${currency}`;
+  const label = `${describeReport({ ...report, view })}, ${currency}`;
 
   if (type === 'net') {
     const averages = span && {
@@ -131,61 +131,70 @@ function PaperTables({ report, section, view }: PaperProps) {
       ),
     };
     return (
-      <PaperTable
-        label={label}
-        headings={['Period', ...rows.map(({ name }) => name)]}
-        rows={[
-          ...report.periods.map((period, index) => ({
-            name: periodLabel(period),
-            cells: rows.map(({ periods, amountOf }) => {
-              const figure = periods[index];
-              return money(figure ? amountOf(figure) : 0);
-            }),
-          })),
-          {
-            name: 'Total',
-            isTotal: true,
-            cells: rows.map(({ total, amountOf }) => money(amountOf(total))),
-          },
-          ...(averages ? [averages] : []),
-        ]}
-      />
+      <>
+        <PaperTable
+          label={label}
+          headings={['Period', ...rows.map(({ name }) => name)]}
+          rows={[
+            ...report.periods.map((period, index) => ({
+              name: periodLabel(period),
+              cells: rows.map(({ periods, amountOf }) => {
+                const figure = periods[index];
+                return money(figure ? amountOf(figure) : 0);
+              }),
+            })),
+            {
+              name: 'Total',
+              isTotal: true,
+              cells: rows.map(({ total, amountOf }) => money(amountOf(total))),
+            },
+            ...(averages ? [averages] : []),
+          ]}
+        />
+        <MatrixNotes byTag={false} bucket={bucket} span={span} />
+      </>
     );
   }
 
-  const isApart = type === 'spending' && refunds === 'separate';
-  const nameOf = ({ name, level, kind, total }: ReportRow) => ({
+  const isMatrix = view === 'matrix';
+  // Beside the totals refunds are a column, and in a table by period a row, as on screen.
+  const isApart = !isMatrix && type === 'spending' && refunds === 'separate';
+  const shown = isMatrix ? rows : rows.filter(({ kind }) => kind !== 'Refunds');
+  const leftOutOf = ({ kind, total }: ReportRow) => {
+    if (!isMatrix) return leftOutIn(total);
+    return kind === 'Refunds' ? total.leftOutRefunds : total.leftOut;
+  };
+  const nameOf = (row: ReportRow) => ({
     name: (
       <>
-        {name}
-        <LeftOutMark count={total.leftOut} />
+        {row.name}
+        <LeftOutMark count={leftOutOf(row)} />
       </>
     ),
-    depth: level - 1,
-    isTotal: kind === 'Total',
+    depth: row.level - 1,
+    isTotal: row.kind === 'Total',
   });
-  const isMatrix = view === 'matrix';
   const totals = (
     <PaperTable
       label={label}
       headings={[
         groupingLabels[by],
-        typeLabels[type],
+        isMatrix ? 'Total' : typeLabels[type],
         ...(isMatrix ? [`Average per full ${bucket}`] : ['Share of total']),
         ...(isApart ? ['Refunds'] : []),
         'Lines',
       ]}
-      rows={rows.map((row) => ({
+      rows={shown.map((row) => ({
         ...nameOf(row),
         cells: [
-          money(row.total.amount),
+          money(row.amountOf(row.total)),
           isMatrix
             ? span
-              ? money(averageOfRow(row.periods, report.periods, span).amount)
+              ? money(averageOfRow(row.periods, report.periods, span, row.amountOf).amount)
               : '–'
             : shareText('share' in row.total ? (row.total as ReportGroup).share : null),
           ...(isApart ? [money(row.total.refunds)] : []),
-          row.total.count.toLocaleString(),
+          row.hasCount ? row.total.count.toLocaleString() : '',
         ],
       }))}
     />
@@ -214,7 +223,7 @@ function PaperTables({ report, section, view }: PaperProps) {
             ...nameOf(row),
             cells: row.periods
               .slice(start, start + periods.length)
-              .map((figure) => (figure ? money(figure.amount) : '–')),
+              .map((figure) => (figure ? money(row.amountOf(figure)) : '–')),
           }))}
         />
       ))}
@@ -229,9 +238,10 @@ export function periodChunks(
   periods: readonly string[],
 ) {
   const amounts = [...totals, ...groups.flatMap((group) => group.periods)];
-  const longest = Math.max(
+  const longest = amounts.reduce(
+    (length, figure) =>
+      figure ? Math.max(length, formatMoney(figure.amount, currency).length) : length,
     0,
-    ...amounts.map((figure) => (figure ? formatMoney(figure.amount, currency).length : 0)),
   );
   // Twelve columns have room for "-$9,999.99", and six for any amount.
   const size = longest <= 10 ? 12 : 6;

@@ -29,9 +29,9 @@ const starts: { name: string; about: string; search: ReportSearch }[] = [
   { name: 'Net income', about: 'What was left each month', search: { type: 'net' } },
 ];
 
+const listId = 'your-reports';
 const unreadable = 'What was saved can no longer be read. Delete it, or save it anew.';
-const datesOf = ({ config }: SavedReport) =>
-  config ? describeRange(config.filter.dates ?? { kind: 'all' }) : '';
+const datesOf = ({ config }: SavedReport) => (config ? describeRange(config.filter.dates) : '');
 
 /** The home of reports: places to start from, and what the owner saved. */
 export function SavedReportsPage() {
@@ -79,7 +79,10 @@ export function SavedReportsPage() {
           ))}
         </ul>
       </section>
-      <h2 className="mb-3 text-base">Your reports</h2>
+      {/* Takes the focus from the row of a report that was deleted. */}
+      <h2 id={listId} tabIndex={-1} className="mb-3 text-base outline-none">
+        Your reports
+      </h2>
       <DataTable
         label="Your saved reports"
         rows={data ?? []}
@@ -145,7 +148,9 @@ const nameCell = ({ id, name, config }: SavedReport) =>
   );
 
 function Actions({ report }: { report: SavedReport }) {
-  const { items, dialogs } = useSavedReportMenu(report);
+  const { items, dialogs } = useSavedReportMenu(report, {
+    focusAfterDelete: () => document.getElementById(listId),
+  });
   return (
     <>
       <RowMenu name={report.name}>{items}</RowMenu>

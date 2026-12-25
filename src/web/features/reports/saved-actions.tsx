@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { Bookmark, ChevronDown, Download } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -24,20 +24,20 @@ import {
 } from '@/web/components/ui/dropdown-menu';
 import { Input } from '@/web/components/ui/input';
 import { ApiError, api, send } from '@/web/lib/api';
-import { invalidate } from '@/web/lib/invalidation';
 import { exportUrl, savedReportsQuery } from './queries';
 import { isSameReport, type ReportSearch, type ReportState, searchFor } from './report-search';
 
 const param = (id: string) => ({ param: { id } });
 
-/** Sends a change to the saved reports: `change.mutate(() => send(…))`. */
+/**
+ * Sends a change to the saved reports: `change.mutate(async () => { await send(…); await refresh(); })`.
+ * Only their list is read again. No figure changes with it, and a page must not wait for one.
+ */
 function useSavedChange() {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: (request: () => Promise<unknown>) => request(),
-    // Waited for, so that the page knows a new report by the time it opens it.
-    onSuccess: () => invalidate(client, 'reports'),
-  });
+  const change = useMutation({ mutationFn: (request: () => Promise<unknown>) => request() });
+  const refresh = () => client.invalidateQueries({ queryKey: savedReportsQuery.queryKey });
+  return { change, refresh };
 }
 const showError = ({ message }: Error) => void toast.error(message);
 
@@ -66,33 +66,22 @@ interface SaveDialogProps {
   title: string;
   name: string;
   pinned: boolean;
-  save: (values: z.infer<typeof formSchema>) => Promise<{ id: string } | null>;
-  /** Gets the id of a new report. */
-  onSaved?: (id: string) => void;
+  /** Until this is done the dialog stays open, and the page behind it is up to date by then. */
+  save: (values: z.infer<typeof formSchema>) => Promise<unknown>;
+  finalFocus?: () => HTMLElement | null;
 }
 
 /** Asks for the name of a report. Give it another `key` each time it opens. */
-function SaveDialog({ title, name, pinned, save, onSaved, ...dialog }: SaveDialogProps) {
+function SaveDialog({ title, name, pinned, save, ...dialog }: SaveDialogProps) {
   const { register, handleSubmit, formState, watch, setValue } = useForm({
     defaultValues: { name, pinned },
     resolver: zodResolver(formSchema),
   });
-  const change = useSavedChange();
+  const { change } = useSavedChange();
   const isTaken = change.error instanceof ApiError && change.error.code === 'name_taken';
-  const submit = handleSubmit((values) => {
-    let id: string | undefined;
-    change.mutate(
-      async () => {
-        id = (await save(values))?.id;
-      },
-      {
-        onSuccess: () => {
-          dialog.onOpenChange(false);
-          if (id) onSaved?.(id);
-        },
-      },
-    );
-  });
+  const submit = handleSubmit((values) =>
+    change.mutate(() => save(values), { onSuccess: () => dialog.onOpenChange(false) }),
+  );
   return (
     <FormDialog
       {...dialog}
@@ -123,39 +112,70 @@ function SaveDialog({ title, name, pinned, save, onSaved, ...dialog }: SaveDialo
 
 type Shown = 'create' | 'rename' | 'delete';
 
+interface ShownDialog {
+  name: Shown;
+  report?: SavedReport;
+  isOpen: boolean;
+  key: number;
+}
+interface MenuOptions {
+  /** Where the focus goes once a dialog closes, when not back to what opened it. */
+  finalFocus?: () => HTMLElement | null;
+  /** The same for a deletion, which may take what opened it along. */
+  focusAfterDelete?: () => HTMLElement | null;
+  /** Leaves the report before the list is without it. */
+  onDeleted?: () => Promise<unknown>;
+}
+
 /** What can be done to a saved report wherever it is listed: the items for a menu, and their dialogs. */
-export function useSavedReportMenu(report: SavedReport | undefined, onDeleted?: () => void) {
-  const [shown, setShown] = useState<{ name: Shown; isOpen: boolean; key: number }>();
-  const change = useSavedChange();
+export function useSavedReportMenu(
+  report: SavedReport | undefined,
+  { finalFocus, focusAfterDelete = finalFocus, onDeleted }: MenuOptions = {},
+) {
+  // With the report as it was: a dialog is still there when its report is not.
+  const [shown, setShown] = useState<ShownDialog>();
+  const isDeleted = useRef(false);
+  const { change, refresh } = useSavedChange();
   const { data: list = [] } = useQuery(savedReportsQuery);
   const navigate = useNavigate();
+  const names = list.map(({ name }) => name);
+
   const open = (name: Shown) =>
-    setShown((current) => ({ name, isOpen: true, key: (current?.key ?? 0) + 1 }));
-  const update = (json: SavedReportUpdate, done: string) =>
-    report &&
-    change.mutate(() => send(api.reports.saved[':id'].$patch({ ...param(report.id), json })), {
-      onSuccess: () => toast.success(done),
+    setShown((current) => ({ name, report, isOpen: true, key: (current?.key ?? 0) + 1 }));
+  const run = (request: () => Promise<unknown>, done: string, onDone?: () => void) =>
+    change.mutate(request, {
+      onSuccess: () => {
+        toast.success(done);
+        onDone?.();
+      },
       onError: showError,
     });
-  const create = (json: { name: string; pinned: boolean; config: SavedReportConfig }) =>
-    send(api.reports.saved.$post({ json }));
+  const patch = async (id: string, json: SavedReportUpdate) => {
+    await send(api.reports.saved[':id'].$patch({ ...param(id), json }));
+    await refresh();
+  };
+  const create = async (json: { name: string; pinned: boolean; config: SavedReportConfig }) => {
+    const { id } = await send(api.reports.saved.$post({ json }));
+    await refresh();
+    return id;
+  };
 
   const props = {
     open: shown?.isOpen ?? false,
     onOpenChange: (isOpen: boolean) => setShown((current) => current && { ...current, isOpen }),
   };
-  const names = list.map(({ name }) => name);
   return {
     open,
-    update,
+    update: (json: SavedReportUpdate, done: string, onDone?: () => void) =>
+      report && run(() => patch(report.id, json), done, onDone),
     isPending: change.isPending,
     items: report && (
       <>
         <DropdownMenuItem onClick={() => open('rename')}>Rename…</DropdownMenuItem>
         <DropdownMenuItem
           onClick={() =>
-            update(
-              { pinned: !report.pinned },
+            run(
+              () => patch(report.id, { pinned: !report.pinned }),
               report.pinned ? `${report.name} is no longer pinned` : `${report.name} is pinned`,
             )
           }
@@ -167,11 +187,7 @@ export function useSavedReportMenu(report: SavedReport | undefined, onDeleted?: 
             onClick={() => {
               const { config } = report;
               const name = copyName(report.name, names);
-              if (!config) return;
-              change.mutate(() => create({ name, pinned: false, config }), {
-                onSuccess: () => toast.success(`Saved as ${name}`),
-                onError: showError,
-              });
+              if (config) run(() => create({ name, pinned: false, config }), `Saved as ${name}`);
             }}
           >
             Duplicate
@@ -190,47 +206,55 @@ export function useSavedReportMenu(report: SavedReport | undefined, onDeleted?: 
           <SaveDialog
             key={shown.key}
             {...props}
-            title={report ? 'Save as a new report' : 'Save this report'}
-            name={report ? copyName(report.name, names) : ''}
+            finalFocus={finalFocus}
+            title={shown.report ? 'Save as a new report' : 'Save this report'}
+            name={shown.report ? copyName(shown.report.name, names) : ''}
             pinned={false}
-            save={(values) => create({ ...values, config })}
-            onSaved={(saved) =>
-              void navigate({
+            save={async (values) => {
+              const id = await create({ ...values, config });
+              await navigate({
                 to: '/reports',
-                search: searchFor(config, saved),
+                search: searchFor(config, id),
                 resetScroll: false,
-              })
-            }
+              });
+            }}
           />
         )}
-        {shown?.name === 'rename' && report && (
+        {shown?.name === 'rename' && shown.report && (
           <SaveDialog
             key={shown.key}
             {...props}
+            finalFocus={finalFocus}
             title="Rename the report"
-            name={report.name}
-            pinned={report.pinned}
-            save={(json) => send(api.reports.saved[':id'].$patch({ ...param(report.id), json }))}
+            name={shown.report.name}
+            pinned={shown.report.pinned}
+            save={(json) => (shown.report ? patch(shown.report.id, json) : Promise.resolve())}
           />
         )}
-        {shown?.name === 'delete' && report && (
+        {shown?.name === 'delete' && shown.report && (
           <ConfirmDialog
             {...props}
-            title={`Delete ${report.name}?`}
+            finalFocus={() => (isDeleted.current ? focusAfterDelete : finalFocus)?.() ?? null}
+            title={`Delete ${shown.report.name}?`}
             description="Only the saved settings go. Your transactions stay as they are."
             confirmLabel="Delete report"
             destructive
             pending={change.isPending}
-            onConfirm={() =>
-              change.mutate(() => send(api.reports.saved[':id'].$delete(param(report.id))), {
-                onSuccess: () => {
-                  toast.success(`${report.name} is deleted`);
-                  props.onOpenChange(false);
-                  onDeleted?.();
+            onConfirm={() => {
+              const { id, name } = shown.report as SavedReport;
+              run(
+                async () => {
+                  await send(api.reports.saved[':id'].$delete(param(id)));
+                  await onDeleted?.();
                 },
-                onError: showError,
-              })
-            }
+                `${name} is deleted`,
+                () => {
+                  isDeleted.current = true;
+                  props.onOpenChange(false);
+                  void refresh();
+                },
+              );
+            }}
           />
         )}
       </>
@@ -247,9 +271,22 @@ interface ReportActionsProps {
 /** The buttons of the report page: the list of saved ones, saving, and taking it elsewhere. */
 export function ReportActions({ search, state, saved }: ReportActionsProps) {
   const navigate = useNavigate();
-  const go = (search: ReportSearch) =>
-    void navigate({ to: '/reports', search, resetScroll: false });
-  const menu = useSavedReportMenu(saved, () => go({ ...search, saved: undefined }));
+  const go = (search: ReportSearch) => navigate({ to: '/reports', search, resetScroll: false });
+  // Saving and deleting change which of these buttons there are. One of the two always is.
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const changesButton = useRef<HTMLButtonElement>(null);
+  const menu = useSavedReportMenu(saved, {
+    finalFocus: () => menuButton.current ?? saveButton.current,
+    onDeleted: () => go({ ...search, saved: undefined }),
+  });
+  /** "Save changes" goes away once they are saved. The owner may have gone on to something else. */
+  function keepFocus() {
+    const { activeElement } = document;
+    if (activeElement === document.body || activeElement === changesButton.current) {
+      menuButton.current?.focus();
+    }
+  }
   const isChanged =
     saved !== undefined && !(saved.config && isSameReport(saved.config, state.saved));
   const { config, filter } = state;
@@ -275,25 +312,32 @@ export function ReportActions({ search, state, saved }: ReportActionsProps) {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      {!saved && <Button onClick={() => menu.open('create')}>Save…</Button>}
+      {!saved && (
+        <Button ref={saveButton} onClick={() => menu.open('create')}>
+          Save…
+        </Button>
+      )}
       {saved && (
         <>
           {isChanged && (
             <Button
+              ref={changesButton}
               disabled={menu.isPending}
-              onClick={() => menu.update({ config: state.saved }, `${saved.name} is saved`)}
+              onClick={() =>
+                menu.update({ config: state.saved }, `${saved.name} is saved`, keepFocus)
+              }
             >
               Save changes
             </Button>
           )}
           <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="outline" />}>
+            <DropdownMenuTrigger render={<Button ref={menuButton} variant="outline" />}>
               This report <ChevronDown aria-hidden />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
               {isChanged && saved.config && (
                 <DropdownMenuItem
-                  onClick={() => saved.config && go(searchFor(saved.config, saved.id))}
+                  onClick={() => saved.config && void go(searchFor(saved.config, saved.id))}
                 >
                   Undo changes
                 </DropdownMenuItem>
@@ -315,7 +359,7 @@ export function PinnedReports({ openId }: { openId: string | undefined }) {
   const pinned = data.filter(({ pinned, config }) => pinned && config);
   if (pinned.length === 0) return null;
   return (
-    <nav aria-label="Pinned reports" className="mb-5 flex flex-wrap gap-2">
+    <nav aria-label="Pinned reports" className="print:hidden mb-5 flex flex-wrap gap-2">
       {pinned.map(({ id, name, config }) => (
         <Link
           key={id}

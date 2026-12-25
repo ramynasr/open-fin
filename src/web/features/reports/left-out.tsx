@@ -1,7 +1,10 @@
 import { EyeOff } from 'lucide-react';
-import type { Report } from '@/shared/reports';
+import type { Figure, Report } from '@/shared/reports';
 
 const linesOf = (count: number) => (count === 1 ? '1 line' : `${count.toLocaleString()} lines`);
+
+/** The lines in a figure that reports normally leave out, those of refunds shown apart included. */
+export const leftOutIn = ({ leftOut = 0, leftOutRefunds = 0 }: Figure) => leftOut + leftOutRefunds;
 
 /** Marks a group with lines in it that reports normally leave out. */
 export function LeftOutMark({ count = 0 }: { count?: number }) {
@@ -17,7 +20,7 @@ export function LeftOutMark({ count = 0 }: { count?: number }) {
 
 /** Says above a report, on screen and on paper, that it counts more than others do. */
 export function LeftOutNotice({ report }: { report: Report }) {
-  const count = report.currencies.reduce((sum, { total }) => sum + (total.leftOut ?? 0), 0);
+  const count = report.currencies.reduce((sum, { total }) => sum + leftOutIn(total), 0);
   return (
     <p
       role="note"
@@ -28,7 +31,7 @@ export function LeftOutNotice({ report }: { report: Report }) {
         <strong className="font-semibold">Counts what you leave out of reports.</strong>{' '}
         {count === 0
           ? 'There is nothing of that in these dates.'
-          : `${linesOf(count)} here, transfers among them, are normally not in these figures.`}
+          : `${linesOf(count)} here ${count === 1 ? 'is' : 'are'} normally not in these figures. A transfer counts as spending when money goes out, and as income when it comes in.`}
       </span>
     </p>
   );

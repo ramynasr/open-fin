@@ -1,12 +1,14 @@
 import { useSearch } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { ChartColumn } from 'lucide-react';
+import { useRef } from 'react';
 import { type Drill, drillToParams } from '@/shared/reports';
 import type { ChartKind, ReportView } from '@/shared/saved-reports';
 import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { StatCard } from '@/web/components/stat-card';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { describeRange } from '@/web/lib/date-text';
 import { useUrlFilter } from '@/web/lib/url-filter';
 import { LeftOutNotice } from './left-out';
 import { LinesPanel } from './lines-panel';
@@ -49,7 +51,11 @@ export function ReportsPage() {
           ? `Saved report: ${describeReport(saved.config ?? state.saved).toLowerCase()}.`
           : 'Spending, income and net income over any period.'
       }
-      actions={<ReportActions search={search} state={state} saved={saved} />}
+      actions={
+        <div className="contents print:hidden">
+          <ReportActions search={search} state={state} saved={saved} />
+        </div>
+      }
     >
       <PinnedReports openId={saved?.id} />
       {isMissing && (
@@ -64,10 +70,17 @@ export function ReportsPage() {
           changes to replace it, or delete it.
         </p>
       )}
-      <ReportControls
-        state={{ ...state, charts, chart }}
-        onChange={(filter, own) => change(filter, { ...own, ...noDrill })}
-      />
+      {/* The tables only draw the rows in sight, which on paper would pass for all of them. */}
+      <p className="mb-5 hidden print:block">
+        {describeReport(state.saved)}. {describeRange(filter.dates)}. This page has totals only on
+        paper. For the chart and every row, choose Export, then Print view.
+      </p>
+      <div className="print:hidden">
+        <ReportControls
+          state={{ ...state, charts, chart }}
+          onChange={(filter, own) => change(filter, { ...own, ...noDrill })}
+        />
+      </div>
       {config.type !== 'net' && state.charts.includes('donut') && !hasDonut && (
         <p className="mb-3 text-xs text-muted-foreground">
           No donut here: a group below zero has no share of the whole.
@@ -123,6 +136,7 @@ interface SectionProps extends FigureProps {
 function CurrencySection({ chart, view, ...props }: SectionProps) {
   const { report, section } = props;
   const { currency, total } = section;
+  const table = useRef<HTMLDivElement>(null);
   const isNet = report.type === 'net';
   const isApart = report.refunds === 'separate' && report.type !== 'income';
   const card = (label: string, amount: number) => (
@@ -139,10 +153,19 @@ function CurrencySection({ chart, view, ...props }: SectionProps) {
         {isApart && card('Refunds', total.refunds)}
         {isNet && card('Net income', total.amount)}
       </div>
-      <div className="rounded-xl border bg-card p-4">
+      <button
+        type="button"
+        className="sr-only rounded-md bg-primary text-primary-foreground focus:not-sr-only focus:px-3 focus:py-2 print:hidden"
+        onClick={() => table.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus()}
+      >
+        Skip to the table
+      </button>
+      <div className="rounded-xl border bg-card p-4 print:hidden">
         <ReportChart {...props} chart={chart} />
       </div>
-      <Table {...props} />
+      <div ref={table} className="print:hidden">
+        <Table {...props} />
+      </div>
     </section>
   );
 }

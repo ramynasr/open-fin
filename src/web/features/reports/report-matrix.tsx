@@ -26,7 +26,8 @@ import { TrendBars } from './trend-bars';
 const ROW = 36;
 const TREND = 88;
 /** Wide enough for the longest of some figures: an amount is never cut short. */
-const widthOf = (cells: Cell[]) => Math.max(84, ...cells.map(({ text }) => text.length * 7.5 + 22));
+const widthOf = (cells: Cell[]) =>
+  cells.reduce((width, { text }) => Math.max(width, text.length * 7.5 + 22), 84);
 /** The columns before the periods: name, total, average and trend. */
 const FIXED = 4;
 const PAGE_STEP = 10;
@@ -83,7 +84,7 @@ export function ReportMatrix({ report, section, onDrill }: FigureProps) {
       const average = span && averageOfRow(periods, report.periods, span, amountOf);
       return {
         ...row,
-        leftOut: total.leftOut,
+        leftOut: isApart ? total.leftOutRefunds : total.leftOut,
         total: cell(amountOf(total), total.count),
         average: average ? cell(average.amount, average.count, span.key) : { text: '–' },
         periods: periods.map((figure, index) =>

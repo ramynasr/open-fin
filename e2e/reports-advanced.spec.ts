@@ -90,6 +90,8 @@ test('a report is saved, and opened again from the list', async ({ page, freshAp
   await page.getByRole('checkbox', { name: /^Pin it/ }).press('Space');
   await page.getByRole('button', { name: 'Save', exact: true }).press('Enter');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Payees by month');
+  const menuButton = page.getByRole('button', { name: 'This report' });
+  await expect(menuButton).toBeFocused();
 
   await page.goto(`${freshApp.url}/reports`);
   await page.getByRole('link', { name: 'Saved reports' }).press('Enter');
@@ -103,12 +105,25 @@ test('a report is saved, and opened again from the list', async ({ page, freshAp
   await page.getByRole('radio', { name: 'Year' }).press('Space');
   await page.getByRole('button', { name: 'Save changes' }).press('Enter');
   await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0);
+  await expect(menuButton).toBeFocused();
+  // A copy, to delete while it is open.
+  await menuButton.press('Enter');
+  await page.getByRole('menuitem', { name: 'Save as new…' }).press('Enter');
+  await page.getByRole('button', { name: 'Save', exact: true }).press('Enter');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Payees by month copy');
+  await expect(menuButton).toBeFocused();
+  await menuButton.press('Enter');
+  await page.getByRole('menuitem', { name: 'Delete…' }).press('Enter');
+  await page.getByRole('button', { name: 'Delete report' }).press('Enter');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Reports');
+  await expect(page.getByRole('button', { name: 'Save…' })).toBeFocused();
   await page.goto(`${freshApp.url}/reports/saved`);
   await expect(page.getByText('Spending by payee, per year')).toBeVisible();
   await page.getByRole('button', { name: 'Actions for Payees by month' }).press('Enter');
   await page.getByRole('menuitem', { name: 'Delete…' }).press('Enter');
   await page.getByRole('button', { name: 'Delete report' }).press('Enter');
   await expect(page.getByRole('heading', { name: 'No saved reports yet' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your reports' })).toBeFocused();
   expect(await overflow(page)).toBe(0);
 });
 
@@ -123,9 +138,9 @@ test('the export has the figures of the page', async ({ page, app }) => {
   ]);
   expect(download.suggestedFilename()).toMatch(/^spending-by-category-.*\.csv$/);
   const rows = readFileSync(await download.path(), 'utf8').split('\r\n');
-  expect(rows[0]).toMatch(/^\uFEFFCurrency,Row,Level,Group,Parent,Total,/);
+  expect(rows[0]).toMatch(/^\uFEFFCurrency,Row,Level,Group,Parent,Group id,Total,/);
   const total = rows.find((row) => row.startsWith('CAD,Total,'))?.split(',') ?? [];
-  expect(total[5]).toBe((spent(lines) / 100).toFixed(2));
+  expect(total[6]).toBe((spent(lines) / 100).toFixed(2));
   expect(total.slice(-12)).toEqual(
     months.map((month) => (spent(inMonth(lines, month)) / 100).toFixed(2)),
   );
@@ -136,9 +151,25 @@ test('what is left out of reports can be counted, clearly marked', async ({ page
   await settled(page);
   await expect(page.getByRole('note')).toHaveCount(0);
   await page.getByRole('switch', { name: 'Count what is left out of reports' }).press('Space');
-  await expect(page.getByRole('note')).toContainText(/\d+ lines here, transfers among them/);
+  await expect(page.getByRole('note')).toContainText(
+    /\d+ lines here are normally not in these figures\. A transfer counts/,
+  );
   await expect(page).toHaveURL(/excluded=show/);
   await expect(page.getByText(/^Has \d+ lines? normally left out$/).first()).toBeAttached();
+});
+
+test('the page itself prints no table with rows missing', async ({ page }) => {
+  await page.goto('/reports?view=matrix&by=payee');
+  await settled(page);
+  await page.getByRole('button', { name: 'Skip to the table' }).first().press('Enter');
+  await expect(matrix(page).locator('[data-column="0"]').first()).toBeFocused();
+  await page.emulateMedia({ media: 'print' });
+  await expect(matrix(page)).toBeHidden();
+  await expect(page.getByRole('figure')).toHaveCount(0);
+  await expect(
+    page.getByText(/^Spending by payee, per month\. Recent 12 months\. .* then Print view/),
+  ).toBeVisible();
+  await expect(page.getByText('Total spending').first()).toBeVisible();
 });
 
 test('the print view is light, whole and without the app around it', async ({ page }) => {

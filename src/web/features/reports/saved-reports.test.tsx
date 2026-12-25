@@ -29,9 +29,9 @@ const empty = {
 } satisfies Report;
 
 /** The app on a list of saved reports that changes as the server's would. */
-function openOn(path: string, list: SavedReport[]) {
+function openOn(path: string, list: SavedReport[], summary: () => unknown = () => empty) {
   return openPage(path, ({ method, path, body }) => {
-    if (path === '/api/reports') return empty;
+    if (path === '/api/reports') return summary();
     const sent = body as { name: string; config: SavedReportConfig; pinned: boolean };
     const index = list.findIndex(({ id }) => path.endsWith(id));
     const found = list[index];
@@ -78,6 +78,7 @@ it('saves a report under a name of its own, then its changes', async () => {
   fireEvent.change(name, { target: { value: 'Mine' } });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
   await heading('Mine');
+  await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^This report/));
   expect(changes.at(-1)?.body).toMatchObject({
     name: 'Mine',
     pinned: true,
@@ -88,6 +89,27 @@ it('saves a report under a name of its own, then its changes', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull());
   expect(changes.at(-1)).toMatchObject({ method: 'PATCH', body: { config: { by: 'payee' } } });
+  await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^This report/));
+}, 20_000);
+
+it('deletes the open report without waiting for its figures, and keeps the page', async () => {
+  // Only the first time are there figures: a change to the list must not ask for them again.
+  const answers: unknown[] = [empty];
+  const url = `/reports?saved=${testId(1)}`;
+  openOn(url, [saved(1, 'Tea')], () => answers.shift() ?? new Promise(() => {}));
+  await heading('Tea');
+  await screen.findByRole('heading', { name: 'Nothing to report' });
+  const seen: string[] = [];
+  const watcher = new MutationObserver(() => seen.push(document.body.textContent ?? ''));
+  watcher.observe(document.body, { childList: true, subtree: true, characterData: true });
+  fireEvent.click(screen.getByRole('button', { name: 'This report' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete report' }));
+  await heading('Reports');
+  await waitFor(() => expect(document.activeElement?.textContent).toBe('Save…'));
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  watcher.disconnect();
+  expect(seen.filter((text) => text.includes('of this link was deleted'))).toEqual([]);
 }, 20_000);
 
 it('renames, pins, duplicates and deletes from the list', async () => {
@@ -105,6 +127,7 @@ it('renames, pins, duplicates and deletes from the list', async () => {
   await act('Coffee', 'Delete…');
   fireEvent.click(await screen.findByRole('button', { name: 'Delete report' }));
   await waitFor(() => expect(screen.queryByRole('link', { name: 'Coffee' })).toBeNull());
+  await waitFor(() => expect(document.activeElement?.textContent).toBe('Your reports'));
   expect(changes.at(-1)).toMatchObject({ method: 'DELETE' });
 }, 20_000);
 

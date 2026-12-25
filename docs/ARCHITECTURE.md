@@ -525,9 +525,11 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   `GET /api/reports/lines` takes a drill-down as well (`currency`, `period`, `part`, `group`), with
   `cursor` and `limit`. Both read the ledger once. Without a `date` they cover every date; the page
   fills in last month, or the last 12 for net income.
-- `excluded: 'show'` counts what is normally left out as well: transfers by their direction, and lines of
-  accounts, categories or transactions that are out of reports. Only then does a figure have `leftOut`,
-  the number of such lines in it, and the page says so above the figures and beside each group.
+- `excluded: 'show'` counts what is normally left out as well: lines of accounts or transactions that are
+  out of reports, transfers among them. A transfer counts as spending when money goes out and as income
+  when it comes in. Only then does a figure have `leftOut`, the number of such lines among those of its
+  `amount`, and `leftOutRefunds`, the same for refunds shown apart. The page says so above the figures
+  and beside each group.
 - Averages come from `src/shared/report-table.ts`, for the screen, the file and paper alike.
   `fullPeriods` gives the periods that are over and that the dates cover from the first day to the last:
   a month in progress, or cut short by the dates, is not in an average. A period without lines counts as
@@ -537,14 +539,21 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   `nested` a row per group and sub-category with a column per period. Files are UTF-8 with a byte order
   mark, so that spreadsheets read accents, with CRLF line ends (RFC 4180), ISO dates, plain decimals and
   the currency in a column. `src/shared/csv.ts` puts an apostrophe before text that a spreadsheet would
-  run as a formula; amounts are written as numbers and never get one.
+  run as a formula; amounts are written as numbers and never get one. The apostrophe stays in the file:
+  a payee called "-Fees" comes back as "'-Fees" when the file is imported again. Use `toCsv` from there
+  for any other CSV file the app writes.
+- Two sub-categories can have one name, so both layouts have a `Parent` and a `Group id` beside `Group`.
+  Refunds shown apart are a row of their own in `nested`, of the kind `Refunds`, and a column in `flat`.
 - A saved report (`/api/reports/saved`) holds the settings of a report with its dates as a rule, so
   "recent 12 months" moves along. `src/shared/saved-reports.ts` has its schema, checked when it is read:
-  one that no longer fits has `config: null`, and the page says so. A merge or deletion changes the
+  one that no longer fits, or is no JSON, has `config: null`, and the page says so. Its filter must have
+  `dates`, because without them the page would choose some. A merge or deletion changes the
   category, tag and payee ids in its filter (`reassign.ts`). The id of a deleted account stays, and
   matches nothing.
 - `/reports/saved` is the home of reports, `/reports/print` a sheet for paper with the same search params
   as `/reports`. Anything in a `.paper` is light whatever the theme, and prints on landscape pages.
+  `/reports` itself prints its totals and a line that points there, because its tables only draw the
+  rows in sight.
 - `/reports` keeps all of this in its URL under the same names, with `chart` for the drawing,
   `view=matrix` for a table with a column per period and `saved` for the saved report it came from.
   `src/web/features/reports/` has `useReport` and `reportLinesOptions` in `queries.ts`, `LinesPanel` in

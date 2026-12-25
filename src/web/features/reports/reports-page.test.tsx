@@ -388,6 +388,14 @@ const overTime = [
   line(130, -3000, [food, groceries], { date: twoMonthsAgo }),
   line(131, -1100, [food], { date: today() }),
 ];
+/** The rows of a table on the sheet for paper, names included. */
+const paperRows = (table: HTMLElement) =>
+  [...table.querySelectorAll('tbody tr')].map((row) =>
+    [...row.children]
+      .map((cell) => cell.textContent)
+      .filter(Boolean)
+      .join(' | '),
+  );
 const focused = () => document.activeElement?.getAttribute('aria-label') ?? '';
 
 it('has a table with a column per period, where every figure opens its lines', async () => {
@@ -465,17 +473,50 @@ it('has the refunds as a row of their own, and says how tags add up', async () =
 });
 
 it('says so when it counts what is normally left out, and marks where', async () => {
-  serve([...base, line(140, -4000, [car], { inReports: false, countsAs: null })]);
+  const hidden = { inReports: false, countsAs: null };
+  serve([...base, line(140, -4000, [car], hidden), line(141, 533, [pay], hidden)]);
   const search = open();
   await table('Spending by category, CAD');
   expect(screen.queryByRole('note')).toBeNull();
   fireEvent.click(screen.getByRole('switch', { name: 'Count what is left out of reports' }));
   const note = await screen.findByRole('note');
-  expect(note.textContent).toMatch(/^Counts what you leave out of reports\. 1 line here/);
+  expect(note.textContent).toMatch(
+    /^Counts what you leave out of reports\. 1 line here is normally .* transfer/,
+  );
   expect(search().excluded).toBe('show');
   const grid = await table('Spending by category, CAD');
   const marked = within(grid).getByText('Has 1 line normally left out').closest('tr');
   expect(marked?.textContent).toMatch(/^Car/);
+});
+
+it('counts a refund that is normally left out where refunds are shown apart', async () => {
+  serve([line(142, 533, [food], { inReports: false, countsAs: null })]);
+  open('?excluded=show&refunds=separate&view=matrix&date=recent-3-month');
+  const grid = await table('Spending by category per month, CAD');
+  expect(screen.getByRole('note').textContent).toContain('1 line here is normally not');
+  const marks = within(grid).getAllByText('Has 1 line normally left out');
+  expect(marks.map((mark) => mark.closest('tr')?.textContent)).toEqual([
+    expect.stringMatching(/^Refunds.*\$5\.33/),
+  ]);
+  choose('Totals');
+  const totals = await table('Spending by category, CAD');
+  expect(
+    within(totals).getByText('Has 1 line normally left out').closest('tr')?.textContent,
+  ).toMatch(/^Food/);
+});
+
+it('has a way past the chart, and is not a table with rows missing on paper', async () => {
+  serve(overTime);
+  open('?view=matrix&date=recent-3-month');
+  const grid = await table('Spending by category per month, CAD');
+  fireEvent.click(screen.getByRole('button', { name: 'Skip to the table' }));
+  expect(document.activeElement).toBe(within(grid).getByRole('button', { name: 'Food' }));
+  expect(grid.closest('.print\\:hidden')).toBeTruthy();
+  expect(screen.getByText(/choose Export, then Print view/)).toBeTruthy();
+  choose('Totals');
+  const totals = await table('Spending by category, CAD');
+  fireEvent.click(screen.getByRole('button', { name: 'Skip to the table' }));
+  expect(document.activeElement).toBe(totals);
 });
 
 it('prints the whole table, with every sub-category open', async () => {
@@ -483,13 +524,25 @@ it('prints the whole table, with every sub-category open', async () => {
   open('/print?view=matrix&date=recent-3-month&q=line&refunds=separate');
   const totals = await table('Spending by category, per month, CAD');
   expect(texts(totals)).toEqual([]);
-  const names = within(totals).getAllByRole('rowheader');
-  expect(names.map(({ textContent }) => textContent)).toEqual([
-    ...['Food', 'Groceries', 'Food, no sub-category', 'Car', 'Total'],
+  expect(paperRows(totals)).toEqual([
+    'Food | $111.00 | $50.00 | 4',
+    'Groceries | $90.00 | $45.00 | 2',
+    'Food, no sub-category | $21.00 | $5.00 | 2',
+    'Car | $25.00 | $12.50 | 1',
+    'Refunds | $5.00 | $2.50',
+    'Total | $136.00 | $62.50 | 5',
   ]);
   const first = periodLabel(addPeriods(lastMonth, -1));
   const months = await table(`Spending by category, per month, CAD, from ${first}`);
   expect(within(months).getAllByRole('columnheader')).toHaveLength(4);
+  expect(paperRows(months)).toEqual([
+    'Food | $30.00 | $70.00 | $11.00',
+    'Groceries | $30.00 | $60.00 | –',
+    'Food, no sub-category | – | $10.00 | $11.00',
+    'Car | – | $25.00 | –',
+    'Refunds | $0.00 | $5.00 | $0.00',
+    'Total | $30.00 | $95.00 | $11.00',
+  ]);
   const sheet = screen.getByRole('article');
   expect(sheet.textContent).toMatch(/Recent 3 months: .* to .*Text: “line”/);
   expect(within(sheet).queryAllByRole('link')).toEqual([]);
@@ -500,4 +553,20 @@ it('prints the whole table, with every sub-category open', async () => {
   vi.stubGlobal('print', print);
   fireEvent.click(screen.getByRole('button', { name: 'Print or save as PDF' }));
   expect(print).toHaveBeenCalledOnce();
+});
+
+it('prints refunds as a column beside totals, and names the periods of its averages', async () => {
+  serve(overTime);
+  open('/print?date=recent-3-month&refunds=separate');
+  const totals = await table('Spending by category, CAD');
+  expect(paperRows(totals)[0]).toBe('Food | $111.00 | 81.6% | $5.00 | 4');
+  expect(paperRows(totals).at(-1)).toBe('Total | $136.00 | – | $5.00 | 5');
+  cleanup();
+  open('/print?type=net&date=recent-3-month');
+  const net = await table('Net income, per month, CAD');
+  expect(paperRows(net).slice(-2)).toEqual([
+    'Total | $900.00 | $131.00 | $769.00',
+    'Average per full month | $450.00 | $60.00 | $390.00',
+  ]);
+  expect(screen.getByText(/^Averages are over 2 full months: /)).toBeTruthy();
 });
