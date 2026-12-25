@@ -21,11 +21,12 @@ import { transactionQuery } from '../transactions/queries';
 import { rulesQuery, useDeleteRule, useRuleOrder, useSwitchRule } from './queries';
 import { RuleDialog } from './rule-dialog';
 import { RunDialog } from './run-dialog';
+import { TemplateMenu } from './template-menu';
 import { type RuleValues, valuesLike } from './values';
 import { describeActions, problemTexts, ruleTitle, sayConditions } from './words';
 
 type Dialog =
-  | { kind: 'form'; rule?: RuleItem; start?: Partial<RuleValues> }
+  | { kind: 'form'; rule?: RuleItem; start?: Partial<RuleValues>; from?: 'template' }
   | { kind: 'run'; rule?: RuleItem }
   | { kind: 'delete'; rule: RuleItem };
 
@@ -72,6 +73,7 @@ export function RulesPage() {
   const restingPlace = () => box.current?.querySelector<HTMLElement>('[role=grid]') ?? box.current;
   const keepsFocus = useKeptFocus(rules, restingPlace);
   const addButton = useRef<HTMLButtonElement>(null);
+  const templateButton = useRef<HTMLButtonElement>(null);
   const runButton = useRef<HTMLButtonElement>(null);
 
   function renderActions(rule: RuleItem) {
@@ -145,10 +147,17 @@ export function RulesPage() {
   );
 
   const add = (
-    <Button ref={addButton} onClick={() => open({ kind: 'form' })}>
-      <Plus />
-      Add rule
-    </Button>
+    <>
+      <TemplateMenu
+        ref={templateButton}
+        lookup={lookup}
+        onChoose={(start) => open({ kind: 'form', start, from: 'template' })}
+      />
+      <Button ref={addButton} onClick={() => open({ kind: 'form' })}>
+        <Plus />
+        Add rule
+      </Button>
+    </>
   );
 
   return (
@@ -206,7 +215,7 @@ export function RulesPage() {
               icon={ListChecks}
               title="No rules yet"
               description="A rule gives transactions their category, payee or tags as you import them. Start here, or with “Create rule” in the menu of a transaction."
-              action={add}
+              action={<div className="flex flex-wrap gap-2">{add}</div>}
             />
           }
           onRowActivate={(rule) => open({ kind: 'form', rule })}
@@ -237,7 +246,9 @@ export function RulesPage() {
           start={shown.start}
           {...props}
           // Another button by then, when this was the first rule.
-          finalFocus={shown.rule ? restingPlace : () => addButton.current}
+          finalFocus={
+            shown.rule ? restingPlace : () => (shown.from ? templateButton : addButton).current
+          }
         />
       )}
       {shown?.kind === 'run' && (
