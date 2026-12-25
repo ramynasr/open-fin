@@ -67,7 +67,8 @@ export const partlyFound = (number: number): Partial<TransactionRow> => ({
 });
 
 /**
- * Stands in for the server and keeps what it was sent, apart from requests for the reference data.
+ * Stands in for the server and keeps what it was sent, apart from requests for the reference data
+ * and the rules, of which there are none.
  * An answer of null is a 204, and a promise that never settles is a slow network.
  */
 export function stubServer(answer: (request: SentRequest) => object | null) {
@@ -75,6 +76,7 @@ export function stubServer(answer: (request: SentRequest) => object | null) {
   vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
     const { pathname, searchParams } = new URL(input, 'http://localhost');
     if (pathname === '/api/reference') return Response.json(testReference);
+    if (pathname === '/api/rules/offer') return Response.json(null);
     const request = {
       method: init.method ?? 'GET',
       path: pathname.replace('/api/', ''),
