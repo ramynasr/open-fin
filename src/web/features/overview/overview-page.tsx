@@ -2,12 +2,12 @@ import { cn } from 'cn';
 import { LayoutDashboard, SlidersHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import { PageShell } from '@/web/components/page-shell';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { EmptyState, LoadingState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { ArrangePanel } from './arrange-panel';
 import { CardBoundary } from './card-boundary';
 import { overviewCards } from './registry';
-import { useLayout } from './use-layout';
+import { type Layout, useLayout } from './use-layout';
 
 const known = overviewCards.map(({ id }) => id);
 const entryOf = new Map(overviewCards.map((entry) => [entry.id, entry]));
@@ -29,14 +29,11 @@ export function OverviewPage() {
     <PageShell
       title="Overview"
       description="Your money at a glance, on cards you arrange yourself."
-      actions={shown && shown.length > 0 && arrange}
+      actions={shown && shown.length > 0 && !layout.isUnread && arrange}
     >
+      {layout.isUnread && <UnreadNotice {...layout} />}
       {!shown ? (
-        layout.isError ? (
-          <ErrorState title="Your overview could not load" onRetry={layout.retry} />
-        ) : (
-          <LoadingState label="Loading your overview" />
-        )
+        <LoadingState label="Loading your overview" />
       ) : shown.length === 0 ? (
         <EmptyState
           icon={LayoutDashboard}
@@ -50,6 +47,7 @@ export function OverviewPage() {
             // A grid, so that the card is as tall as the others in its row.
             <div
               key={entry.id}
+              data-card={entry.id}
               className={cn('grid min-w-0', entry.size === 'wide' && 'md:col-span-2')}
             >
               <CardBoundary {...entry} />
@@ -64,5 +62,26 @@ export function OverviewPage() {
         onOpenChange={setIsArranging}
       />
     </PageShell>
+  );
+}
+
+/** Over the cards in their default order, when the owner's own could not be read. */
+function UnreadNotice({ isAsking, retry }: Pick<Layout, 'isAsking' | 'retry'>) {
+  return (
+    <div
+      role="alert"
+      className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-destructive/50 bg-card px-4 py-3"
+    >
+      <p className="max-w-prose">
+        {isAsking
+          ? 'Reading how you arranged your cards takes longer than usual. This is the default order.'
+          : 'How you arranged your cards could not be read. This is the default order.'}
+      </p>
+      {!isAsking && (
+        <Button variant="outline" onClick={retry}>
+          Try again
+        </Button>
+      )}
+    </div>
   );
 }

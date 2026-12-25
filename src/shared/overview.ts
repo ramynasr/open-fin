@@ -7,11 +7,21 @@ const card = z.strictObject({
 /** A card in its place. The web app knows which ids there are; the server only stores them. */
 export type PlacedCard = z.infer<typeof card>;
 
+/** `GET /api/overview/layout`, and the answer to a change of it. */
+export interface OverviewLayout {
+  /** Names this arrangement. A change is made to a version, and refused once there is another. */
+  version: string;
+  cards: PlacedCard[];
+}
+
 /**
  * `PUT /api/overview/layout`: every card in its order. One that is left out goes back to its default
- * place, so an empty list puts everything back.
+ * place, so an empty list puts everything back. Answers 409 with the code `layout_changed`, and the
+ * layout there is as `details`, when `version` is no longer the one that is stored.
  */
 export const overviewLayoutUpdate = z.strictObject({
+  /** The one that was changed. */
+  version: z.string(),
   cards: z
     .array(card)
     .max(100)
@@ -19,7 +29,7 @@ export const overviewLayoutUpdate = z.strictObject({
       message: 'A card is listed twice',
     }),
 });
-export type OverviewLayout = z.infer<typeof overviewLayoutUpdate>;
+export type OverviewLayoutUpdate = z.infer<typeof overviewLayoutUpdate>;
 
 /**
  * Every known card in the order the owner gave them. `known` holds the ids in their default order. A

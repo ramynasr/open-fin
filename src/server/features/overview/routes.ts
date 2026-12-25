@@ -5,7 +5,6 @@ import { readLayout, saveLayout } from './service.ts';
 
 export const overviewRoutes = new Hono()
   .get('/layout', (c) => c.json(readLayout(c.var.db)))
-  .put('/layout', validate('json', overviewLayoutUpdate), (c) => {
-    saveLayout(c.var.db, c.req.valid('json'));
-    return c.body(null, 204);
-  });
+  .put('/layout', validate('json', overviewLayoutUpdate), (c) =>
+    c.json(saveLayout(c.var.db, c.req.valid('json'))),
+  );

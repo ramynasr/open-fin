@@ -14,10 +14,16 @@ interface ArrangePanelProps {
   onOpenChange: (open: boolean) => void;
 }
 
-/** Every card in a list, to put in another order and to show or hide. Changes are saved at once. */
+const statusTexts = {
+  saving: 'Saving…',
+  saved: 'Saved',
+  failed: 'Your last change was not saved',
+};
+
+/** Every card in a list, to put in another order and to show or hide. Each change is sent at once. */
 export function ArrangePanel({ entries, layout, open, onOpenChange }: ArrangePanelProps) {
   const [announcement, setAnnouncement] = useState('');
-  const cards = layout.cards ?? [];
+  const { cards = [], status } = layout;
   const titleOf = (id: string) => entries.find((entry) => entry.id === id)?.title ?? id;
 
   function placeAt(id: string, to: number) {
@@ -34,7 +40,7 @@ export function ArrangePanel({ entries, layout, open, onOpenChange }: ArrangePan
           <SheetTitle>Arrange cards</SheetTitle>
           <SheetDescription>
             Drag a card by its handle, or move it with the arrow keys. Switch off what you do not
-            need. Every change is saved.
+            need.
           </SheetDescription>
         </div>
         <ol className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
@@ -56,12 +62,9 @@ export function ArrangePanel({ entries, layout, open, onOpenChange }: ArrangePan
                   )
                 }
                 onSave={layout.save}
-                onGrab={() => {
-                  const putBack = layout.hold();
-                  return () => {
-                    putBack();
-                    setAnnouncement(`${titleOf(id)} is back in its place`);
-                  };
+                onGrab={() => () => {
+                  layout.putBack();
+                  setAnnouncement(`${titleOf(id)} is back in its place`);
                 }}
               />
               <span className={cn('min-w-0 flex-1 truncate', !visible && 'text-muted-foreground')}>
@@ -79,7 +82,10 @@ export function ArrangePanel({ entries, layout, open, onOpenChange }: ArrangePan
             </li>
           ))}
         </ol>
-        <div className="border-t bg-muted/50 px-5 py-3">
+        <div
+          data-bottom-bar
+          className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t bg-muted/50 px-5 py-3"
+        >
           <Button
             variant="outline"
             onClick={() => {
@@ -89,8 +95,20 @@ export function ArrangePanel({ entries, layout, open, onOpenChange }: ArrangePan
           >
             Put everything back
           </Button>
+          <p
+            aria-hidden
+            className={cn(
+              'text-xs',
+              status === 'failed' ? 'text-destructive' : 'text-muted-foreground',
+            )}
+          >
+            {status && statusTexts[status]}
+          </p>
         </div>
-        <output className="sr-only">{announcement}</output>
+        {/* A place that was not kept is not said again. */}
+        <output className="sr-only">
+          {status === 'failed' ? statusTexts.failed : announcement}
+        </output>
       </SheetContent>
     </Sheet>
   );

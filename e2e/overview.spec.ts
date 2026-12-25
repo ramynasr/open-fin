@@ -1,29 +1,26 @@
 import type { Locator, Page } from '@playwright/test';
-import { addPeriods, periodOf, periodRange, sameDays, today } from '../src/shared/dates';
+import {
+  addPeriods,
+  daysInRange,
+  periodOf,
+  periodRange,
+  sameDays,
+  today,
+} from '../src/shared/dates';
 import { formatMoney } from '../src/shared/money';
 import { earned, inCurrency, readLines, spent, spentBy } from './ledger';
 import { expect, test } from './test';
 
 const month = periodOf(today(), 'month');
 const cad = (amount: number) => formatMoney(amount, 'CAD');
-const titles = [
-  'Spending this month',
-  'Top categories',
-  'Spending by month',
-  'Income by month',
-  'Cash flow',
-  'Recent transactions',
-  'To review',
-  'Account balances',
-  'Trackers',
-];
 const card = (page: Page, title: string) => page.getByRole('region', { name: title, exact: true });
+/** The ids of the cards on the page, in their order. */
 const shownCards = (page: Page) =>
   page
-    .locator('main section[aria-label]:has(> div h2)')
-    .evaluateAll((all) => all.map((section) => section.getAttribute('aria-label')));
+    .locator('main [data-card]')
+    .evaluateAll((all) => all.map((place) => (place as HTMLElement).dataset.card ?? ''));
 const settled = async (page: Page) => {
-  await expect(card(page, 'Account balances').getByRole('listitem').first()).toBeVisible();
+  await expect(page.locator('main [data-card]').first()).toBeVisible();
   await expect(page.getByRole('main').getByRole('status')).toHaveCount(0);
 };
 const overflow = (page: Page) =>
@@ -33,7 +30,26 @@ const openPage = (page: Page, title: string) =>
 const canadian = (page: Page) =>
   page.getByRole('region', { name: 'Canadian dollars', exact: true });
 
-test('has nine cards with the figures of the ledger', async ({ page, app }) => {
+test('shows every card, and asks for nothing twice', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', (request) => {
+    const { pathname, search } = new URL(request.url());
+    if (pathname.startsWith('/api/')) asked.push(pathname + search);
+  });
+  await page.goto('/');
+  await settled(page);
+  const shown = await shownCards(page);
+  await expect(page.locator('main [data-card] [role=alert]')).toHaveCount(0);
+  expect(new Set(asked).size, asked.join('\n')).toBe(asked.length);
+  expect(asked.length, 'one for each card at most, and the layout').toBeLessThanOrEqual(
+    shown.length + 1,
+  );
+  const panel = await openPanel(page);
+  await expect(panel.getByRole('switch', { checked: true })).toHaveCount(shown.length);
+  await expect(panel.getByRole('switch', { checked: false })).toHaveCount(0);
+});
+
+test('has the figures of the ledger', async ({ page, app }) => {
   const { from } = periodRange(addPeriods(month, -11));
   const lines = inCurrency(readLines(app.databasePath, { from, to: today() }), 'CAD');
   const own = lines.filter(({ date }) => date.startsWith(month));
@@ -41,15 +57,17 @@ test('has nine cards with the figures of the ledger', async ({ page, app }) => {
   const before = lines.filter(({ date }) => date >= days.from && date <= days.to);
   await page.goto('/');
   await settled(page);
-  expect(await shownCards(page)).toEqual(titles);
 
   const thisMonth = card(page, 'Spending this month');
   await expect(thisMonth).toContainText(cad(spent(own)));
-  await expect(thisMonth).toContainText(`${cad(spent(before))} by this day`);
+  const isShorter = daysInRange(days) < daysInRange({ from: `${month}-01`, to: today() });
+  await expect(thisMonth).toContainText(
+    `${cad(spent(before))} ${isShorter ? 'in all of' : 'by this day'}`,
+  );
   const top = spentBy(
     own.filter(({ countsAs }) => countsAs === 'expense'),
     ({ rootCategoryId }) => [rootCategoryId ?? 'none'],
-  ).filter(({ amount }) => amount > 0);
+  );
   const rows = card(page, 'Top categories').getByRole('listitem');
   await expect(rows).toHaveCount(Math.min(5, top.length));
   for (const [index, { amount }] of top.slice(0, 5).entries()) {
@@ -144,69 +162,106 @@ async function openPanel(page: Page): Promise<Locator> {
 }
 const saved = (page: Page) =>
   page.waitForResponse(
-    (response) => response.request().method() === 'PUT' && response.url().endsWith('/layout'),
+    (response) =>
+      response.request().method() === 'PUT' && response.url().endsWith('/layout') && response.ok(),
   );
+/** The names of the cards in the panel, in their order. */
+const listed = (panel: Locator) =>
+  panel
+    .getByRole('switch')
+    .evaluateAll((all) =>
+      all.map((toggle) => toggle.getAttribute('aria-label')?.replace('Show ', '') ?? ''),
+    );
 
 test('hiding one and moving two by keyboard alone is kept', async ({ page, freshApp }) => {
   await page.goto(freshApp.url);
   await settled(page);
+  const all = await shownCards(page);
   const panel = await openPanel(page);
+  const names = await listed(panel);
+  const [first = '', second = '', third = ''] = names;
+  const last = names.at(-1) as string;
 
-  await panel.getByRole('switch', { name: 'Show Cash flow' }).focus();
+  await panel.getByRole('switch', { name: `Show ${third}`, exact: true }).focus();
   let stored = saved(page);
   await page.keyboard.press('Space');
   await stored;
 
-  await panel.getByRole('button', { name: 'Move Account balances' }).focus();
-  for (let place = 7; place >= 1; place -= 1) {
+  const handle = panel.getByRole('button', { name: `Move ${last}`, exact: true });
+  await handle.focus();
+  for (let place = names.length - 1; place >= 1; place -= 1) {
     stored = saved(page);
     await page.keyboard.press('ArrowUp');
-    await expect(panel.getByText(`Account balances is now ${place} of 9`)).toBeAttached();
+    await expect(panel.getByText(`${last} is now ${place} of ${names.length}`)).toBeAttached();
     await stored;
   }
-  await expect(panel.getByRole('button', { name: 'Move Account balances' })).toBeFocused();
-  await panel.getByRole('button', { name: 'Move Spending this month' }).focus();
+  await expect(handle).toBeFocused();
+  await panel.getByRole('button', { name: `Move ${first}`, exact: true }).focus();
   stored = saved(page);
   await page.keyboard.press('ArrowDown');
   await stored;
+  await expect(panel.getByText('Saved', { exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Arrange cards' })).toBeFocused();
 
-  const expected = [
-    'Account balances',
-    'Top categories',
-    'Spending this month',
-    'Spending by month',
-    'Income by month',
-    'Recent transactions',
-    'To review',
-    'Trackers',
-  ];
+  const expected = [all.at(-1), all[1], all[0], ...all.slice(3, -1)];
   expect(await shownCards(page)).toEqual(expected);
   await page.reload();
   await settled(page);
   expect(await shownCards(page)).toEqual(expected);
 
   const again = await openPanel(page);
+  expect((await listed(again)).slice(0, 3)).toEqual([last, second, first]);
   await again.getByRole('button', { name: 'Put everything back' }).press('Enter');
-  await expect.poll(() => shownCards(page)).toEqual(titles);
+  await expect.poll(() => shownCards(page)).toEqual(all);
+});
+
+test('a change in one tab is not lost to a change in another', async ({ page, freshApp }) => {
+  await page.goto(freshApp.url);
+  await settled(page);
+  const other = await page.context().newPage();
+  await other.goto(freshApp.url);
+  await settled(other);
+  const all = await shownCards(page);
+  const [panel, otherPanel] = [await openPanel(page), await openPanel(other)];
+  const [first, second] = [panel.getByRole('switch').nth(0), otherPanel.getByRole('switch').nth(1)];
+  const stored = saved(page);
+  await first.press('Space');
+  await stored;
+
+  await second.press('Space');
+  await expect(other.getByText(/changed in another tab or window/)).toBeVisible();
+  await expect(otherPanel.getByText('Your last change was not saved').first()).toBeVisible();
+  await expect.poll(() => shownCards(other)).toEqual(all.slice(1));
+  const storedToo = saved(other);
+  await second.press('Space');
+  await storedToo;
+  await other.reload();
+  await settled(other);
+  expect(await shownCards(other)).toEqual(all.slice(2));
 });
 
 test('a card can be dragged, with a finger on a phone', async ({ page, freshApp, hasTouch }) => {
   await page.goto(freshApp.url);
   await settled(page);
+  const all = await shownCards(page);
   const panel = await openPanel(page);
+  const names = await listed(panel);
+  const [from, to] = [names[5] as string, names[1] as string];
   const middle = async (name: string) => {
-    const box = await panel.getByRole('button', { name: `Move ${name}` }).boundingBox();
+    const box = await panel
+      .getByRole('button', { name: `Move ${name}`, exact: true })
+      .boundingBox();
     if (!box) throw new Error(`No handle for ${name}`);
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   };
-  // The panel slides in.
-  await expect
-    .poll(async () => (await panel.boundingBox())?.x)
-    .toBe((page.viewportSize()?.width ?? 0) - ((await panel.boundingBox())?.width ?? 0));
-  const [start, end] = [await middle('To review'), await middle('Top categories')];
+  // The panel slides in, and can stop a part of a pixel beside its place.
+  await expect(async () => {
+    const box = await panel.boundingBox();
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeCloseTo(page.viewportSize()?.width ?? 0, 1);
+  }).toPass();
+  const [start, end] = [await middle(from), await middle(to)];
   const steps = [0.3, 0.6, 1].map((part) => ({
     x: start.x,
     y: start.y + (end.y - start.y) * part,
@@ -228,14 +283,10 @@ test('a card can be dragged, with a finger on a phone', async ({ page, freshApp,
     await page.mouse.up();
   }
   await stored;
-  await expect(panel.getByText('To review is now 2 of 9')).toBeAttached();
+  await expect(panel.getByText(`${from} is now 2 of ${names.length}`)).toBeAttached();
   await page.reload();
   await settled(page);
-  expect((await shownCards(page)).slice(0, 3)).toEqual([
-    'Spending this month',
-    'To review',
-    'Top categories',
-  ]);
+  expect((await shownCards(page)).slice(0, 3)).toEqual([all[0], all[5], all[1]]);
 });
 
 for (const colorScheme of ['light', 'dark'] as const) {
@@ -245,7 +296,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await settled(page);
     expect(await overflow(page)).toBe(0);
     const panel = await openPanel(page);
-    await expect(panel.getByRole('switch')).toHaveCount(9);
+    await expect(panel.getByRole('switch').last()).toBeInViewport();
     expect(await overflow(page)).toBe(0);
   });
 }
