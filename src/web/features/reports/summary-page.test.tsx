@@ -171,10 +171,10 @@ describe('a month', () => {
     ]);
     // 160 for food and 80 for the car, over twelve months.
     expect(items('Spent more than the average, CAD')).toEqual([
-      'Food$300.00, was $13.33Up $286.67 (2,150.6%)',
+      'Food$300.00, on average $13.33Up $286.67 (2,150.6%)',
     ]);
     expect(items('Spent less than the average, CAD')).toEqual([
-      'Car$0.00, was $6.67Down $6.67 (100.0%)',
+      'Car$0.00, on average $6.67Down $6.67 (100.0%)',
     ]);
     expect(screen.getByText('Apr 2025 to Mar 2026')).toBeTruthy();
   });

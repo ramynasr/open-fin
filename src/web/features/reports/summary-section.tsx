@@ -173,6 +173,7 @@ export function SummarySection({ summary, section, reference, onDrill }: Section
           <div className="grid gap-x-6 gap-y-6 lg:grid-cols-2">
             <Changes
               against={`the ${unit} before`}
+              was="was"
               changes={changes.prior}
               currency={currency}
               isPartly={isPartly}
@@ -182,6 +183,7 @@ export function SummarySection({ summary, section, reference, onDrill }: Section
             {average && (
               <Changes
                 against="the average"
+                was="on average"
                 dates={datesOfAverage(summary, average)}
                 changes={changes.average}
                 currency={currency}
@@ -326,6 +328,8 @@ function GroupList({
 interface ChangesProps {
   /** For the middle of a sentence: "the month before". */
   against: string;
+  /** Goes before the other amount. */
+  was: string;
   dates?: string;
   changes: BiggestChanges | null;
   currency: Currency;
@@ -336,13 +340,22 @@ interface ChangesProps {
 }
 
 /** The categories that differ most from one other period or an average, both ways. */
-function Changes({ against, dates, changes, currency, isPartly, missing, onOpen }: ChangesProps) {
+function Changes({
+  against,
+  was,
+  dates,
+  changes,
+  currency,
+  isPartly,
+  missing,
+  onOpen,
+}: ChangesProps) {
   const change = useChange(currency, isPartly);
   const itemOf = ({ key, name, amount, compared }: ChangedGroup): ListItem => ({
     ...{ key, name },
     note: (
       <>
-        <Money amount={amount} currency={currency} />, was{' '}
+        <Money amount={amount} currency={currency} />, {was}{' '}
         <Money amount={compared} currency={currency} />
       </>
     ),
