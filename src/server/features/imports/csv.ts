@@ -160,6 +160,9 @@ export function readCsv(
     if (hasMoney && !mapping.hasHeader) return true;
     const filled = cells.filter((text) => text.trim() !== '');
     const words = filled.filter((text) => !isDay(text));
+    // Without names there is no title either whose day stands where those of the rows do.
+    const isInPlace = isDay(cells[mapping.date ?? -1] ?? '');
+    if (!mapping.hasHeader && isInPlace && words.length > 0) return true;
     // A title can give the first and the last day of a period.
     const isDated = filled.length - words.length === 1;
     const isWide = cells.length === width && (hasMoney || words.length < filled.length);
@@ -247,9 +250,12 @@ export const looksLikeRow = (cells: Cells) => {
   );
 };
 
-/** Whether it looks like a day, also when that does not exist. */
+const readsAsDay = (text: string) => dateOrders.some((order) => parseDate(text, order));
+
+/** Whether it looks like a day, also when that does not exist, such as "Feb 30, 2024". */
 export const isDay = (text: string) =>
-  dateOrders.some((order) => parseDate(text, order)) ||
+  readsAsDay(text) ||
+  readsAsDay(text.replace(/(?<!\d)(?:29|3[01])(?!\d)/, '28')) ||
   /^(?=(?:\D*\d){4})(?:\d{8}|\d{1,4}([-/. ])[^\s\d]*\d*\1\d{1,4})$/.test(text.trim());
 
 /** The same, also with a day that does not exist or is still to come, and a number that is torn. */
