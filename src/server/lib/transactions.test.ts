@@ -565,3 +565,48 @@ it('adds many at once like one by one, or none of them', () => {
   expect(() => createTransactions(db, [base(), { ...base(), externalIds }], 'import')).toThrow();
   expect(db.select().from(transactions).all()).toHaveLength(5);
 });
+
+it('adds more than fit in one statement as if they came one by one', () => {
+  const trip = addTag(db, 'Trip').id;
+  const list = Array.from({ length: 1203 }, (_, index) => ({
+    ...{ ...base(), amount: -100 - index },
+    ...(index % 3 === 0 && { categoryId: transfer, tagIds: [trip, trip] }),
+    ...(index % 400 === 1 && { parts: [{ amount: -100 }, { amount: -index, tagIds: [trip] }] }),
+    ...(index % 2 === 0 && { externalIds: [{ source: 'file', externalId: `${index}` }] }),
+    ...(index % 5 === 0 && { notes: 'n', excludeFromPlan: false }),
+  }));
+  const plain = (rows: ReturnType<typeof read>[]) =>
+    rows.map(({ id, createdAt, updatedAt, ...row }) => ({
+      ...row,
+      tags: tagsOf(id),
+      parts: partsOf(id).map(({ amount, manualFields }) => ({ amount, manualFields })),
+    }));
+  for (const by of ['manual', 'import'] as const) {
+    db = createTestDb();
+    accountId = addAccount(db).id;
+    transfer = addCategory(db, 'Transfer', { kind: 'transfer' }).id;
+    const tag = addTag(db, 'Trip').id;
+    const own = list.map((item) => ({
+      ...{ ...item, accountId },
+      ...('tagIds' in item && { tagIds: [tag, tag] }),
+      ...('categoryId' in item && { categoryId: transfer }),
+      ...('parts' in item && {
+        parts: item.parts?.map(({ amount }) => ({ amount, tagIds: [tag] })),
+      }),
+    }));
+    const together = createTransactions(db, own, by);
+    expect(together.map(({ amount }) => amount)).toEqual(own.map(({ amount }) => amount));
+    const single = own.map(({ externalIds, ...item }) => createTransaction(db, item, by));
+    expect(plain(together)).toEqual(plain(single));
+    expect(db.select().from(transactionExternalIds).all()).toHaveLength(602);
+    const known = together.find(({ amount }) => amount === -102 - 1000);
+    const ids = db.select().from(transactionExternalIds).all();
+    expect(ids.find(({ externalId }) => externalId === '1002')?.transactionId).toBe(known?.id);
+  }
+
+  // One that cannot be added, far down the list, takes all others with it.
+  const count = db.select().from(transactions).all().length;
+  const wrong = [...Array.from({ length: 1200 }, base), { ...base(), accountId: 'nobody' }];
+  expect(() => createTransactions(db, wrong, 'import')).toThrow();
+  expect(db.select().from(transactions).all()).toHaveLength(count);
+});
