@@ -1,6 +1,7 @@
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { Db } from '../../db/client.ts';
 import { transactionExternalIds, transactions, transactionTags } from '../../db/schema/index.ts';
+import { today } from '../../shared/dates.ts';
 import { exclusionFields, type ManualField, manualFields } from '../../shared/lists.ts';
 import {
   type CategoryTree,
@@ -20,7 +21,6 @@ type Editable = Omit<
   | 'categorySource'
   | 'manualFields'
   | 'derivedExclusions'
-  | 'clearedAt'
   | 'createdAt'
   | 'updatedAt'
 >;
@@ -31,6 +31,7 @@ const onlyOnParent = [
   'date',
   'payeeId',
   'status',
+  'clearedAt',
   'reviewed',
   'flag',
   'recurringOccurrenceId',
@@ -44,7 +45,7 @@ interface OnlyWhenNew {
   /** Who chose the category, when it was not who adds the transaction: a rule during an import. */
   categorySource?: Row['categorySource'];
 }
-export type NewPart = Partial<Omit<Editable, (typeof onlyOnParent)[number]>> &
+export type NewPart = Partial<Omit<Editable, (typeof onlyOnParent)[number] | 'deletedAt'>> &
   OnlyWhenNew & {
     amount: number;
     /** An existing part, which keeps its links and files. Left out, the part is a new one. */
@@ -190,7 +191,9 @@ function insertRow(
  *   when it stops being one;
  * - refuses changes that would break a split. The category of a split is that of its parts, so a
  *   rule or an import leaves it alone and the owner gets an error;
- * - notes when a pending transaction clears, which balances depend on.
+ * - keeps the day a pending transaction cleared, which balances depend on. An import or a sync gives
+ *   `clearedAt`: the bank's posted date, or the date of its balance when it has none. Otherwise it
+ *   is the day already stored, or today.
  *
  * A value equal to the stored one is no change. So to make a transaction a transfer and still count
  * it, include it in a second change.
@@ -269,9 +272,9 @@ function changeRow(
   const touched = Object.keys(given);
   const next: Partial<Row> = { ...given };
 
-  if (given.status) {
-    next.clearedAt = given.status === 'cleared' ? new Date().toISOString() : null;
-  }
+  // A row that was never pending counts as cleared on its own date, also after a round trip.
+  if (given.status === 'cleared') next.clearedAt ??= row.clearedAt ?? today();
+  else if (given.status === 'pending') next.clearedAt ??= row.clearedAt ?? row.date;
 
   let derived = row.derivedExclusions;
   if (given.categoryId !== undefined) {

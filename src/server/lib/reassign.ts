@@ -18,13 +18,14 @@ import {
   transactionTags,
 } from '../../db/schema/index.ts';
 import { fail } from './errors.ts';
+import { inIds } from './in-ids.ts';
 import { updateTransactions } from './transactions.ts';
 
 /*
  * For merging or deleting a category, payee or tag: each function moves everything that points at
  * `from` over to `to`, or away from it when `to` is null. It changes every transaction, deleted
- * ones and parts of splits included, and keeps what `manual_fields` and `category_source` say. The
- * caller checks that `to` exists and then deletes `from`.
+ * ones and parts of splits included, and keeps what `manual_fields` and `category_source` say, except
+ * where a category is taken away, so that rules can fill it in again. The caller checks that `to` exists and then deletes `from`.
  *
  * They return the ids to pass to `emit('transactions.changed')`.
  */
@@ -55,7 +56,15 @@ export function reassignCategory(db: Db, from: string, to: string | null): strin
       .all();
     const ids = rows.map((row) => row.id);
     // Not a plain update: a transfer category brings exclusions, and leaving one takes them away.
-    return updateTransactions(tx, ids, { categoryId }, 'manual', { keepProvenance: true });
+    const changed = updateTransactions(tx, ids, { categoryId }, 'manual', { keepProvenance: true });
+    if (!to) {
+      const others = sql`(select json_group_array(value) from json_each(${transactions.manualFields}) where value <> 'category')`;
+      tx.update(transactions)
+        .set({ categorySource: null, manualFields: others })
+        .where(inIds(transactions.id, ids))
+        .run();
+    }
+    return changed;
   });
 }
 

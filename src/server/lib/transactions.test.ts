@@ -10,7 +10,7 @@ import {
   transfers,
 } from '../../db/schema/index.ts';
 import { addAccount, addCategory, addPayee, addTag, createTestDb } from './testing.ts';
-import { createTransaction, setParts, updateTransactions } from './transactions.ts';
+import { createTransaction, type NewPart, setParts, updateTransactions } from './transactions.ts';
 
 let db: Db;
 let accountId: string;
@@ -109,6 +109,12 @@ describe('a split', () => {
     expect(now.map((part) => part.id)).not.toContain(second);
     expect(db.select().from(transfers).all()).toHaveLength(1);
     expect(db.select().from(attachments).all()).toHaveLength(1);
+  });
+
+  it('has no parts that can be deleted alone, which would leave it short', () => {
+    // @ts-expect-error Leave the part out of `setParts` instead.
+    const part: NewPart = { amount: -700, deletedAt: '2026-03-11T00:00:00Z' };
+    expect(part.amount).toBe(-700);
   });
 
   it('refuses a part that is not its own, or is named twice', () => {
@@ -343,15 +349,38 @@ it('knows a transaction by several bank ids, each used once per account and sour
   expect(db.select().from(transactions).all()).toHaveLength(1);
 });
 
-it('notes when a pending transaction clears', () => {
-  vi.useFakeTimers({ now: new Date(2026, 2, 12, 9) });
-  const { id } = createTransaction(db, { ...base(), status: 'pending' }, 'import');
-  expect(read(id).clearedAt).toBeNull();
-  updateTransactions(db, [id], { status: 'cleared' }, 'import');
-  expect(read(id).clearedAt).toBe(new Date().toISOString());
-  updateTransactions(db, [id], { status: 'pending' }, 'manual');
-  expect(read(id).clearedAt).toBeNull();
-  expect(createTransaction(db, base(), 'import').clearedAt, 'never seen pending').toBeNull();
+describe('the day a pending transaction clears', () => {
+  const pending = () => createTransaction(db, { ...base(), status: 'pending' }, 'import').id;
+  const setStatus = (id: string, status: 'pending' | 'cleared', clearedAt?: string) =>
+    updateTransactions(db, [id], { status, clearedAt }, 'import');
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date(2026, 2, 12, 23) });
+  });
+
+  it('is today, unless the bank says when it posted', () => {
+    const [one, other] = [pending(), pending()];
+    expect(read(one).clearedAt).toBeNull();
+    setStatus(one, 'cleared');
+    setStatus(other, 'cleared', '2026-03-11');
+    expect([read(one).clearedAt, read(other).clearedAt]).toEqual(['2026-03-12', '2026-03-11']);
+  });
+
+  it('stays when the status is changed and changed back, unless a new one is given', () => {
+    const id = pending();
+    setStatus(id, 'cleared', '2026-03-11');
+    setStatus(id, 'pending');
+    setStatus(id, 'cleared');
+    expect(read(id).clearedAt).toBe('2026-03-11');
+    setStatus(id, 'pending');
+    setStatus(id, 'cleared', '2026-03-12');
+    expect(read(id).clearedAt).toBe('2026-03-12');
+  });
+
+  it('is only known for a new transaction when it is given', () => {
+    expect(createTransaction(db, base(), 'import').clearedAt).toBeNull();
+    const posted = { ...base(), clearedAt: '2026-03-11' };
+    expect(createTransaction(db, posted, 'import').clearedAt).toBe('2026-03-11');
+  });
 });
 
 it('changes more transactions at once than SQLite takes parameters', () => {

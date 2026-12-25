@@ -156,6 +156,15 @@ describe('a category', () => {
     db.delete(categories).where(eq(categories.id, old)).run();
   });
 
+  it('leaves nothing behind that would stop a rule from choosing another', () => {
+    const values = { accountId, amount: -1, categoryId: old, notes: 'Mine' };
+    const { id } = addTransaction(db, values, 'manual');
+    reassignCategory(db, old, null);
+    expect(read(id)).toMatchObject({ categorySource: null, manualFields: ['notes'] });
+    updateTransactions(db, [id], { categoryId: next }, 'rule');
+    expect(read(id)).toMatchObject({ categoryId: next, categorySource: 'rule' });
+  });
+
   it('must be replaced while the plan uses it', () => {
     db.insert(plannedItems).values({ categoryId: old, target: 1, startMonth: '2026-01' }).run();
     const { id } = addTransaction(db, { accountId, amount: -1, categoryId: old });

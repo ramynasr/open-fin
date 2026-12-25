@@ -7,6 +7,10 @@ it('gives names that differ only in case or in how accents are stored one key', 
   expect(nameKey('Ete'), 'an accent makes another name').not.toBe(nameKey('Été'));
 });
 
+it('ignores the space around a name', () => {
+  expect(nameKey('CORNER SHOP  ')).toBe(named('Corner Shop').nameKey);
+});
+
 it('keeps the name as it was typed, without the space around it', () => {
   expect(named('  Café du Coin ')).toEqual({ name: 'Café du Coin', nameKey: 'café du coin' });
 });

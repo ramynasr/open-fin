@@ -50,8 +50,11 @@ export const transactions = sqliteTable(
     manualFields: json<ManualField[]>().notNull().default([]),
     notes: text(),
     status: text({ enum: transactionStatuses }).notNull().default('cleared'),
-    /** When a transaction that was pending cleared. Null if it was never seen pending. */
-    clearedAt: timestamp(),
+    /**
+     * The day a transaction that was pending cleared, for balances. It stays when the status goes
+     * back to pending. Null if it was never seen pending.
+     */
+    clearedAt: date(),
     reviewed: flag(false),
     flag: text({ enum: transactionFlags }),
     excludeFromPlan: flag(false),

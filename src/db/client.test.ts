@@ -1,11 +1,17 @@
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { is } from 'drizzle-orm';
+import { toSnakeCase } from 'drizzle-orm/casing';
+import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { accountTypes } from '../shared/lists.ts';
 import { named } from '../shared/names.ts';
 import { closeDatabase, openDatabase } from './client.ts';
+import * as schema from './schema/index.ts';
 import { accountBalanceAnchors, accounts, categories, payees, tags } from './schema/index.ts';
+
+const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : 1);
 
 let dir: string;
 beforeEach(() => {
@@ -52,6 +58,51 @@ it('says which file it could not open', () => {
   const path = join(dir, 'notes.db');
   writeFileSync(path, 'this is not a database, only a text file with a misleading name');
   expect(() => openDatabase(path)).toThrow(path);
+});
+
+it('has the tables, columns and indexes that the schema files describe', () => {
+  const { $client: client } = openDatabase(':memory:');
+  const tables = Object.values(schema).filter((value) => is(value, SQLiteTable));
+  const described = tables.map(getTableConfig).map((table) => ({
+    name: table.name,
+    columns: table.columns
+      .map((column) => ({
+        name: toSnakeCase(column.name),
+        type: column.getSQLType(),
+        notNull: column.notNull,
+        generated: column.generated !== undefined,
+      }))
+      .toSorted(byName),
+    indexes: table.indexes.map((index) => index.config.name).toSorted(),
+  }));
+
+  const read = <T>(query: string, name: string) => client.prepare<[string], T>(query).all(name);
+  const actual = client
+    .prepare<[], { name: string }>(
+      "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '\\_\\_%' escape '\\'",
+    )
+    .all()
+    .map(({ name }) => ({
+      name,
+      columns: read<{ name: string; type: string; notnull: number; hidden: number }>(
+        'select * from pragma_table_xinfo(?)',
+        name,
+      )
+        .map((column) => ({
+          name: column.name,
+          type: column.type.toLowerCase(),
+          notNull: column.notnull === 1,
+          generated: column.hidden !== 0,
+        }))
+        .toSorted(byName),
+      indexes: read<{ name: string }>(
+        "select name from pragma_index_list(?) where origin = 'c' and name not like '%\\_unique' escape '\\'",
+        name,
+      )
+        .map((index) => index.name)
+        .toSorted(),
+    }));
+  expect(actual.toSorted(byName)).toEqual(described.toSorted(byName));
 });
 
 it('knows the kind of every account type', () => {

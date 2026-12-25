@@ -184,6 +184,12 @@ have one from a file, one from a sync and a new one once it posts. Look rows up 
 source and id. They stay with the account that reported them, so when the sync feature maps a remote
 account to another account, it must move that account's ids along.
 
+**Clearing.** `cleared_at` is the day a pending transaction cleared. A bank's balance holds the
+transaction from that day on, so a wrong day counts it twice or not at all. File imports and sync
+give `clearedAt` whenever they set the status to `cleared`: the bank's posted date, or the date of
+the balance that came with it when there is none. Without it, the day is the one already stored,
+otherwise today. Leave it out for transactions that were never pending.
+
 **Writing balances.** Use `saveAnchor` and `setOpeningBalance` from `src/server/lib/anchors.ts`. An
 opening balance is what the account held when the day began: the helper stores it for the day
 before, so that an expense entered on the same day still counts. It refuses to replace a balance

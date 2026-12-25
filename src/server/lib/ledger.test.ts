@@ -99,7 +99,9 @@ describe('lines', () => {
   });
 
   it('turn a split back into one line when all its parts are deleted', () => {
-    spend(-300, { parts: [{ amount: -300, deletedAt: '2026-03-11T00:00:00.000Z' }] });
+    const { id } = spend(-300, { parts: [{ amount: -300 }] });
+    const deletedAt = '2026-03-11T00:00:00.000Z';
+    db.update(transactions).set({ deletedAt }).where(eq(transactions.parentId, id)).run();
     expect(amounts()).toEqual([-300]);
   });
 
@@ -509,6 +511,27 @@ describe('balances', () => {
     expect(balances()).toEqual([4970, 4970]);
     saveAnchor(db, { accountId: chequing, date: '2026-03-12', balance: 4970, source: 'sync' });
     expect(balances(), 'the new balance has it').toEqual([4970, 4970]);
+  });
+
+  it('do not take a row off again that the bank had already counted', () => {
+    vi.useFakeTimers({ now: new Date(2026, 2, 12, 9) });
+    const { id } = spend(-2500, { date: '2026-03-09', status: 'pending' });
+    saveAnchor(db, { accountId: chequing, date: '2026-03-11', balance: 17500, source: 'sync' });
+    updateTransactions(db, [id], { status: 'cleared', clearedAt: '2026-03-11' }, 'import');
+    const balance = () => accountBalance(db, chequing, '2026-03-12');
+    expect(balance()).toBe(17500);
+    updateTransactions(db, [id], { status: 'pending' }, 'manual');
+    updateTransactions(db, [id], { status: 'cleared' }, 'manual');
+    expect(balance(), 'after a mistake is put right').toBe(17500);
+  });
+
+  it('do not shift when a row that was never pending is marked so by mistake', () => {
+    const { id } = spend(-2500, { date: '2026-03-09' });
+    saveAnchor(db, { accountId: chequing, date: '2026-03-11', balance: 17500, source: 'sync' });
+    updateTransactions(db, [id], { status: 'pending' }, 'manual');
+    expect(accountBalance(db, chequing, '2026-03-12')).toBe(15000);
+    updateTransactions(db, [id], { status: 'cleared' }, 'manual');
+    expect(accountBalance(db, chequing, '2026-03-12')).toBe(17500);
   });
 
   it('replace the anchor of the same day', () => {

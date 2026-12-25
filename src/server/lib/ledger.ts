@@ -20,7 +20,6 @@ import {
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
-import { toIsoDate } from '../../shared/dates.ts';
 import { countsIn, type LedgerFilter, type LedgerLine } from '../../shared/ledger.ts';
 import { foldText } from '../../shared/names.ts';
 import { type CategoryTree, readCategoryTree } from './category-tree.ts';
@@ -257,17 +256,16 @@ interface DayAmount {
 
 /** What each pending transaction adds to the pending money on its date, and takes off once cleared. */
 function pendingChanges(db: Db, condition: SQL | undefined): DayAmount[] {
-  const { date, amount, clearedAt, status } = transactions;
+  const { date, amount, status, clearedAt } = transactions;
   const rows = db
-    .select({ date, amount, clearedAt })
+    .select({ date, amount, status, clearedAt })
     .from(transactions)
     .where(and(condition, or(eq(status, 'pending'), isNotNull(clearedAt))))
     .all();
   return rows.flatMap((row) => {
     const start = { date: row.date, amount: row.amount };
-    if (!row.clearedAt) return [start];
-    const cleared = toIsoDate(new Date(row.clearedAt));
-    return cleared > row.date ? [start, { date: cleared, amount: -row.amount }] : [];
+    if (row.status === 'pending' || !row.clearedAt) return [start];
+    return row.clearedAt > row.date ? [start, { date: row.clearedAt, amount: -row.amount }] : [];
   });
 }
 
