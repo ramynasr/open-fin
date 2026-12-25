@@ -160,8 +160,9 @@ export function totalTransactions(db: Db, filter: RegisterFilter): TransactionTo
 function readTransactions(db: Db, ids: string[]): Transaction[] {
   const isLive = isNull(transactions.deletedAt);
   const rows = db
-    .select({ row: transactions, payeeName: payees.name })
+    .select({ row: transactions, payeeName: payees.name, currency: accounts.currency })
     .from(transactions)
+    .innerJoin(accounts, eq(accounts.id, transactions.accountId))
     .leftJoin(payees, eq(payees.id, transactions.payeeId))
     .where(and(inIds(transactions.id, ids), isNull(transactions.parentId), isLive))
     .all();
@@ -190,9 +191,10 @@ function readTransactions(db: Db, ids: string[]): Transaction[] {
     derivedExclusions: row.derivedExclusions,
     transfer: links.get(row.id) ?? null,
   });
-  return rows.map(({ row, payeeName }) => ({
+  return rows.map(({ row, payeeName, currency }) => ({
     ...ownOf(row),
     accountId: row.accountId,
+    currency,
     date: row.date,
     payeeId: row.payeeId,
     payeeName,

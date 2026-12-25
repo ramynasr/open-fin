@@ -226,6 +226,8 @@ export interface TransferLink {
 /** One movement on one account, with the parts it is split into, if any. */
 export interface Transaction extends TransactionPart {
   accountId: string;
+  /** That of its account, for its own amount, those of its parts and the balance. */
+  currency: Currency;
   date: string;
   payeeId: string | null;
   payeeName: string | null;

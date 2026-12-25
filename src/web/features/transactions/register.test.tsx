@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Filter } from '@/shared/filters';
@@ -75,6 +76,30 @@ it('names what each row refers to, and opens it', async () => {
   expect(within(line).getByText('Reviewed')).toBeTruthy();
   fireEvent.click(line);
   expect(onOpen).toHaveBeenCalledWith(row);
+});
+
+it('has the currency of each amount before the accounts are known, and without them', async () => {
+  const abroad = { currency: 'USD', accountId: testId(3) } as const;
+  const items = [
+    testRow(100, { ...abroad, balance: 9900 }),
+    testRow(101, { ...abroad, ...partlyFound(101), payeeName: 'Part' }),
+  ];
+  // The names never come.
+  vi.stubGlobal('fetch', (input: string) => {
+    const { pathname } = new URL(input, 'http://localhost');
+    if (pathname === '/api/reference') return Promise.reject(new Error('down'));
+    const answer = pathname === '/api/transactions' ? { items, nextCursor: null } : noTotals;
+    return Promise.resolve(Response.json(answer));
+  });
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <Harness initial={{}} onOpen={() => {}} />
+    </QueryClientProvider>,
+  );
+  expect((await rowOf('Harbour Bakery')).textContent).toContain('-US$12.50');
+  const part = await rowOf('Part');
+  expect(part.textContent).toContain('-US$6.00');
+  expect(within(part).getByTitle(/The whole split is -US\$9\.00/)).toBeTruthy();
 });
 
 it('groups pending rows and months by date, and drops the groups in another order', async () => {

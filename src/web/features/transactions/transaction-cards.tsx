@@ -30,7 +30,7 @@ export function RecentCard() {
                   {formatDate(row.date)} · <CategoryCell row={row} lookup={lookup} />
                 </p>
               </div>
-              <AmountCell row={row} lookup={lookup} />
+              <AmountCell row={row} />
             </li>
           ))}
         </ul>
