@@ -204,7 +204,7 @@ export function BarSeries({
                 value: `${target.label} ${formatTick(target.value)}`,
                 position: 'insideBottomRight',
                 fill: 'var(--foreground)',
-                // An edge around the letters, which keeps them readable across a bar.
+                // An outline in the colour behind the chart, to stay readable across a bar.
                 stroke: 'var(--card)',
                 strokeWidth: 4,
                 paintOrder: 'stroke',

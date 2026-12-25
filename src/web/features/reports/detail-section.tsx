@@ -272,7 +272,11 @@ function Lines({
   return (
     <div className="space-y-3">
       <LinesTable label={`Lines of ${item.name}, ${currency}`} currency={currency} lines={lines} />
-      {page && <RegisterLink {...{ config, filter, drill, page }} />}
+      {page && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 empty:hidden">
+          <RegisterLink {...{ config, filter, drill, first: page }} />
+        </div>
+      )}
     </div>
   );
 }

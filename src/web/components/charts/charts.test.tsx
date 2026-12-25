@@ -171,8 +171,9 @@ it.each([400, 430])('leaves room for the label of a target of %i, above every ba
   const label = [...container.querySelectorAll('svg text')].find((text) =>
     text.textContent?.startsWith('Target'),
   );
-  // It can cross a bar, so it has an edge in the colour behind the chart.
+  // Outlined in the colour behind it, to stay readable where it crosses a bar.
   expect(label?.getAttribute('stroke')).toBe('var(--card)');
+  expect(label?.getAttribute('paint-order')).toBe('stroke');
   // The text stands on this line and is 12 px high.
   expect(Number(label?.getAttribute('y'))).toBeGreaterThanOrEqual(12);
 });

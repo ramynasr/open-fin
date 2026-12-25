@@ -99,45 +99,45 @@ function Lines({ title, config, filter, drill }: LinesProps) {
         />
       </div>
       {first && (
-        <RegisterLink
-          {...{ config, filter, drill }}
-          page={first}
-          className="border-t bg-muted/50 px-5 py-3"
-        />
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t bg-muted/50 px-5 py-3 empty:hidden">
+          <RegisterLink {...{ config, filter, drill, first }} />
+        </div>
       )}
     </>
   );
 }
 
-interface RegisterLinkProps extends Pick<LinesProps, 'config' | 'filter' | 'drill'> {
-  /** The answer with the first of the lines. */
-  page: ReportLinesPage;
-  className?: string;
+interface RegisterLinkProps {
+  config: ReportConfig;
+  filter: Filter;
+  drill: Drill;
+  /** Any page of the lines. */
+  first: Pick<ReportLinesPage, 'kinds' | 'range'>;
 }
 
-/** Leads to the lines behind a figure in the register, and says when that has more than these. */
-export function RegisterLink({ config, filter, drill, page, className }: RegisterLinkProps) {
+/** Opens the lines of a figure in the register, and says how that list differs. */
+export function RegisterLink({ config, filter, drill, first }: RegisterLinkProps) {
   const { data: reference } = useReference();
   if (!reference) return null;
-  const { kinds, range } = page;
+  const { kinds, range } = first;
   const { categories, accounts } = reference;
-  const inRegister = registerFilter({ filter, config, drill, kinds, range, categories, accounts });
+  const found = registerFilter({ filter, config, drill, kinds, range, categories, accounts });
   return (
-    <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-2', className)}>
+    <>
       <Link
         to="/transactions"
         // The register keeps its filter under the same names.
-        search={filterToParams(inRegister.filter) as never}
+        search={filterToParams(found.filter) as never}
         className={cn(buttonVariants({ variant: 'outline' }))}
       >
         Open in Transactions <ArrowUpRight aria-hidden />
       </Link>
       <p className="text-xs text-muted-foreground">
-        {inRegister.isExact
+        {found.isExact
           ? 'That list shows splits whole, and also has what you left out of reports.'
           : 'That list cannot be narrowed to exactly these lines, so it can hold many more.'}
       </p>
-    </div>
+    </>
   );
 }
 
