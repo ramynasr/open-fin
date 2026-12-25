@@ -391,3 +391,43 @@ test('nothing is due on an account while it is closed', async ({ page, freshApp 
   await expect(row(page, 'Rent')).not.toContainText('Account closed');
   await expect(row(page, 'Rent')).not.toContainText('None open');
 });
+
+test('what seems to repeat is added as a series, and dismissed for good', async ({
+  page,
+  freshApp,
+}) => {
+  const { url } = freshApp;
+  await page.goto(`${url}/recurring`);
+  await page.getByRole('radio', { name: /^Found/ }).click();
+  await expect(row(page, 'Toasty Badger Gas Co-op')).toContainText('Every month on the');
+  const count = await rows(page).count();
+  expect(await overflowOf(page)).toBe(0);
+
+  // The form starts from what was found, and links the payments of the last year.
+  await page.getByRole('button', { name: 'Add Humming Walnut Music as a series' }).click();
+  const form = page.getByRole('dialog', { name: 'Add something that repeats' });
+  await expect(form.getByLabel('Payee')).toHaveValue('Humming Walnut Music');
+  await expect(form.getByLabel('Amount', { exact: true })).toHaveValue('11.99');
+  await expect(form.getByRole('status')).toContainText('Every month on the 11th');
+  await form.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(form).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(count - 1);
+  await expect(row(page, 'Humming Walnut Music')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Dismiss Paper Lantern Food Shelf' }).click();
+  await expect(rows(page)).toHaveCount(count - 2);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(rows(page)).toHaveCount(count - 1);
+  await page.getByRole('button', { name: 'Dismiss Paper Lantern Food Shelf' }).click();
+  await expect(rows(page)).toHaveCount(count - 2);
+  await page.reload();
+  await expect(rows(page)).toHaveCount(count - 2);
+  await expect(row(page, 'Paper Lantern Food Shelf')).toHaveCount(0);
+
+  const paid = (await occurrencesOf(page, url, 'Humming Walnut Music')).filter(
+    ({ status }) => status === 'paid',
+  );
+  expect(paid.length).toBeGreaterThan(10);
+  await page.getByRole('radio', { name: 'All series' }).click();
+  await expect(row(page, 'Humming Walnut Music')).toContainText('Every month on the 11th');
+});

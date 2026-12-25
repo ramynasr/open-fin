@@ -1,4 +1,4 @@
-import type { Occurrence, Series } from '@/shared/recurring';
+import type { DetectedSeries, Occurrence, Series } from '@/shared/recurring';
 import { testId } from '@/web/lib/testing';
 
 /** A monthly rent of the account "Everyday". Its number is its id, from 200. */
@@ -54,5 +54,23 @@ export const testOccurrence = (
   excludeFromReports: false,
   notes: null,
   transaction: null,
+  ...rest,
+});
+
+/** Music for 11.99 a month that no series is about. */
+export const testDetected = (rest: Partial<DetectedSeries> = {}): DetectedSeries => ({
+  key: `${testId(41)}:${testId(1)}:out:-1199`,
+  payeeName: 'Humming Walnut',
+  kind: 'subscription',
+  amount: -1199,
+  currency: 'CAD',
+  accountId: testId(1),
+  categoryId: testId(10),
+  schedule: { every: 'month', interval: 1, days: [11] },
+  startDate: '2025-07-11',
+  matchMode: 'auto',
+  count: 8,
+  lastDate: '2026-02-11',
+  nextDate: '2026-03-11',
   ...rest,
 });

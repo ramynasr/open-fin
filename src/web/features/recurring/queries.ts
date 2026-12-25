@@ -8,6 +8,7 @@ import {
 import { useCallback, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type {
+  DetectedSeries,
   Occurrence,
   OccurrenceList,
   OccurrencePayment,
@@ -59,6 +60,13 @@ export const linksQuery = (transactionId: string) =>
     dependsOn,
     queryFn: () => send(api.recurring.transactions[':id'].$get({ param: { id: transactionId } })),
   });
+
+/** What seems to repeat and is no series yet. */
+export const detectedQuery = featureQuery({
+  queryKey: ['recurring', 'detected'],
+  dependsOn,
+  queryFn: () => send(api.recurring.detected.$get()),
+});
 
 /** Links belong to the transactions as much as to the series. What they add up to follows. */
 const refresh = (client: QueryClient) => invalidate(client, 'recurring', 'transactions');
@@ -228,6 +236,26 @@ export function useOccurrenceActions() {
     restore: useCallback((each: Occurrence) => start(bringBack, each), [start, bringBack]),
     unlink: useCallback((each: Occurrence) => start(release, each), [start, release]),
   };
+}
+
+/** What was dismissed is not found again, unless that is undone. */
+export function useDismissDetected() {
+  const client = useQueryClient();
+  const again = () => invalidate(client, 'recurring');
+  return useMutation({
+    mutationFn: ({ key }: DetectedSeries) =>
+      send(api.recurring.detected.dismiss.$post({ json: { key } })),
+    onSuccess(_, { key, payeeName }) {
+      offerUndo(client, `${payeeName} is not proposed again`, () =>
+        send(api.recurring.detected.restore.$post({ json: { key } })),
+      );
+      return again();
+    },
+    onError(error) {
+      toast.error(error.message);
+      void again();
+    },
+  });
 }
 
 /** Adds a series, or changes the one with this id. */

@@ -3,14 +3,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addDays, today } from '@/shared/dates';
-import type { Occurrence, RecurringList, Series } from '@/shared/recurring';
+import type { DetectedSeries, Occurrence, RecurringList, Series } from '@/shared/recurring';
 import { App } from '@/web/app';
 import { formatDate } from '@/web/lib/date-text';
 import { testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { refusal, type SentRequest, stubServer } from '../accounts/testing';
 import { testRow } from '../transactions/testing';
-import { testOccurrence, testSeries } from './testing';
+import { testDetected, testOccurrence, testSeries } from './testing';
 
 const setNow = (date: string) =>
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${date}T12:00:00`) });
@@ -64,12 +64,13 @@ const everyOccurrence = (on = today()) => [
 interface Records {
   series: Series[];
   occurrences: Occurrence[];
+  detected: DetectedSeries[];
 }
 
 /** `answer` is for changes, and for what else a test asks for. */
 function open(
   path = '/recurring',
-  { series = everySeries(), occurrences = everyOccurrence() }: Partial<Records> = {},
+  { series = everySeries(), occurrences = everyOccurrence(), detected = [] }: Partial<Records> = {},
   answer: (request: SentRequest) => object | null | Promise<object | null> = () => null,
   router = createAppRouter(createMemoryHistory({ initialEntries: [path] })),
 ) {
@@ -93,6 +94,7 @@ function open(
       );
       return { horizon: '9999-12-31', occurrences: inRange };
     }
+    if (request.method === 'GET' && pathname === '/api/recurring/detected') return { detected };
     return answer(request);
   });
   render(<App router={router} />);
@@ -536,6 +538,75 @@ describe('one series', () => {
   it('says when it is not there', async () => {
     open(`/recurring/${testId(999)}`);
     await screen.findByText('No such series');
+  });
+});
+
+describe('what was found', () => {
+  const music = testDetected();
+  const heating = testDetected({
+    ...{ key: 'heating', payeeName: 'Toasty Badger', kind: 'bill', amount: -9800 },
+    ...{ matchMode: 'any', categoryId: null },
+  });
+  const path = '/recurring?view=found';
+
+  it('has a view of its own, once there is something', async () => {
+    open('/recurring');
+    await ready();
+    expect(screen.queryByRole('radio', { name: /^Found/ })).toBeNull();
+    cleanup();
+    open('/recurring', { detected: [heating, music] });
+    await ready();
+    fireEvent.click(await screen.findByRole('radio', { name: 'Found (2)' }));
+    await screen.findByText('Toasty Badger');
+    const seen = 'Every month on the 11th8 times, last on Feb 11, 2026Mar 11, 2026';
+    expect(lines()).toEqual([
+      'Bills',
+      `Toasty BadgerEveryday${seen}-$98.00usually, it varies Add`,
+      'Subscriptions',
+      `Humming WalnutEveryday${seen}-$11.99 Add`,
+    ]);
+  });
+
+  it('is added from a form that is filled in', async () => {
+    const { changes } = open(path, { detected: [music] }, () => testSeries(205));
+    await ready();
+    await press('Add Humming Walnut as a series');
+    const form = await screen.findByRole('dialog', { name: 'Add something that repeats' });
+    expect(within(form).getByRole('status').textContent).toMatch(/^Every month on the 11th/);
+    fireEvent.click(within(form).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    expect(changes()[0]).toMatchObject({
+      ...{ method: 'POST', path: '/api/recurring' },
+      body: {
+        ...{ payeeName: 'Humming Walnut', kind: 'subscription', amount: -1199 },
+        ...{ accountId: testId(1), categoryId: testId(10), matchMode: 'auto' },
+        ...{ schedule: music.schedule, startDate: '2025-07-11', endDate: null },
+      },
+    });
+  });
+
+  it('is dismissed with a key, and that can be undone', async () => {
+    const { changes } = open(path, { detected: [music] });
+    const grid = await ready();
+    fireEvent.focus(grid);
+    fireEvent.keyDown(grid, { key: 'd' });
+    await screen.findByText('Humming Walnut is not proposed again');
+    await press('Undo');
+    await waitFor(() => expect(changes()).toHaveLength(2));
+    const body = { key: music.key };
+    expect(changes()).toEqual([
+      { method: 'POST', path: '/api/recurring/detected/dismiss', body },
+      { method: 'POST', path: '/api/recurring/detected/restore', body },
+    ]);
+  });
+
+  it('is offered when there is no series yet, and says when there is nothing', async () => {
+    open('/recurring', { series: [], occurrences: [], detected: [music] });
+    await press('See what was found');
+    await screen.findByText('Humming Walnut');
+    cleanup();
+    open(path);
+    await screen.findByText('Nothing else seems to repeat');
   });
 });
 

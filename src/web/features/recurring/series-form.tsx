@@ -6,6 +6,7 @@ import { none } from '@/shared/filters';
 import { type ExclusionField, exclusionFields } from '@/shared/lists';
 import { defaultCurrency } from '@/shared/money';
 import {
+  type DetectedSeries,
   directionOf,
   type MatchMode,
   matchModes,
@@ -95,6 +96,17 @@ function valuesOf(series: Series | undefined): Values {
   };
 }
 
+/** What was found in the payments, for the owner to check. */
+function valuesOfFound(found: DetectedSeries): Values {
+  const { kind, payeeName, amount, accountId, categoryId, schedule, startDate, matchMode } = found;
+  return {
+    ...valuesOf(undefined),
+    ...{ kind, payeeName, accountId, categoryId, startDate, matchMode },
+    amount: Math.abs(amount),
+    schedule: toDraft(schedule, startDate),
+  };
+}
+
 const hasEnd = ({ schedule, endsOnce }: Pick<Values, 'schedule' | 'endsOnce'>) =>
   schedule.every !== 'once' || endsOnce;
 
@@ -148,10 +160,12 @@ export interface SeriesFormProps {
   finalFocus?: () => HTMLElement | null;
   /** The series to edit. Without one the form adds a new one. */
   series?: Series;
+  /** What a new one starts from. */
+  found?: DetectedSeries;
 }
 
 /** Give it another `key` each time it opens, so that it starts from the series as it is then. */
-export function SeriesForm({ series, ...dialog }: SeriesFormProps) {
+export function SeriesForm({ series, found, ...dialog }: SeriesFormProps) {
   const reference = useReference().data;
   const save = useSendOnce(useSaveSeries(series?.id));
   /** The category that was filled in because of the payee, and not chosen. */
@@ -159,7 +173,10 @@ export function SeriesForm({ series, ...dialog }: SeriesFormProps) {
   /** The schedule as it was before the first date was changed. */
   const beforeStart = useRef<ScheduleDraft>(null);
   const { control, formState, getValues, handleSubmit, register, setValue, watch } =
-    useForm<Values>({ defaultValues: valuesOf(series), resolver });
+    useForm<Values>({
+      defaultValues: found ? valuesOfFound(found) : valuesOf(series),
+      resolver,
+    });
   const { errors, isDirty, isSubmitted, isSubmitting } = formState;
   const [kind, accountId, schedule, startDate, endDate, payeeName] = watch([
     ...(['kind', 'accountId', 'schedule', 'startDate', 'endDate', 'payeeName'] as const),
