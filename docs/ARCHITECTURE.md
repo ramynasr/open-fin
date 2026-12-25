@@ -2042,6 +2042,11 @@ order they are stored, each to nothing before the next. Income and refunds among
 with 50.00 linked to a split of -50.00 for food and +20.00 of income, food counts nothing and the income is
 still 20.00. `fromGoals` says how much it was.
 
+**A transfer into a goal** that the owner counts in is one thing with the contribution that names it, by either
+side (`transfersToGoals`). The goal counts it, so it comes off the transfer: of 500.00 with 200.00 for a goal,
+300.00 is a bill. `toGoals` says how much it was. What the goal released in that month stays with the transfer.
+Nothing is guessed: a contribution without a link, or a transfer with both sides in the plan, changes nothing.
+
 **A planned item** covers its category and everything under it, for one currency, from its first month to its last.
 
 - Only categories of spending (422 `not_spending`). Another item in the same months cannot have the same category,

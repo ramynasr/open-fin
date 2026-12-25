@@ -83,7 +83,8 @@ const settings = (rest: Partial<PlanSettings>): PlanSettings => ({
   ...rest,
 });
 const source = (rest: Partial<PlanSource> = {}): PlanSource => ({
-  ...{ lines: [], occurrences: [], items: [], goals: [], purchases: [], settings: [] },
+  ...{ lines: [], occurrences: [], items: [], goals: [], settings: [] },
+  ...{ purchases: [], movedToGoals: new Map() },
   customIncome: new Map(),
   accounts: [
     { id: 'chequing', currency: 'CAD' },
@@ -240,6 +241,15 @@ describe('income and bills', () => {
     const into = line('2026-06-03', 10_000, 'moved', { inPlan: true });
     const counted = plan({ lines: [{ ...out, inPlan: true }, into] });
     expect(figures(counted)).toEqual([10_000, 30_000, 0, 0, 0, -20_000]);
+  });
+
+  it('counts what a transfer put into a goal with the goal, and the rest as a bill', () => {
+    const out = line('2026-06-02', -50_000, 'moved', { inPlan: true });
+    const goal = { id: 'trip', name: 'Trip', currency: 'CAD', due: 0, released: 0 } as const;
+    const goals = [{ ...goal, contributed: 20_000, counted: 20_000 }];
+    const june = plan({ lines: [out], goals, movedToGoals: new Map([[out.id, 20_000]]) });
+    expect(figures(june)).toEqual([0, 30_000, 20_000, 0, 0, -50_000]);
+    expect(june.bills.rows).toMatchObject([{ amount: 30_000, toGoals: 20_000 }]);
   });
 
   it('leaves out what the series is left out of, paid or not, and does not call it spending', () => {

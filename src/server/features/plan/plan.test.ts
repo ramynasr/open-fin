@@ -43,7 +43,7 @@ beforeEach(() => {
   ids.fun = addCategory(db, 'Fun').id;
   ids.home = addCategory(db, 'Home').id;
   ids.pay = addCategory(db, 'Pay', { kind: 'income' }).id;
-  ids.moved = addCategory(db, 'Moved', { kind: 'transfer' }).id;
+  ids.moved = addCategory(db, 'Moved', { kind: 'transfer', systemKey: 'transfer' }).id;
 });
 
 const refusal = ({ status, body }: Awaited<ReturnType<typeof call>>) => [status, body?.error?.code];
@@ -715,6 +715,52 @@ describe('what a goal paid', () => {
     const may = await plan();
     expect(may.other).toMatchObject({ total: 0, groups: [{ key: ids.food, fromGoals: 5_000 }] });
     expect(may.income).toMatchObject({ total: 0, leftOut: [{ amount: 2_000 }] });
+  });
+});
+
+describe('a transfer that went into a goal', () => {
+  /** Moves 500.00 to savings, which the owner counts in, and links a contribution to one side. */
+  const move = async (amount: number, linkTo: 'out' | 'in' | null, goal: object = {}) => {
+    const savings = addAccount(db, { name: 'Savings', type: 'savings' }).id;
+    const out = spend('2026-05-10', -50_000, ids.moved);
+    const into = spend('2026-05-11', 50_000, ids.moved, { accountId: savings });
+    await ok('POST', '/transfers', { lineIds: [out, into] });
+    await ok('PATCH', `/transactions/${out}`, { excludeFromPlan: false });
+    const { id } = await ok('POST', '/goals', {
+      ...{ name: 'Bike', targetAmount: 90_000, startDate: '2026-05-01', targetDate: null },
+      ...{ accountId: savings, contributionMode: 'manual', monthlyAmount: 10_000 },
+      ...{ includeInPlan: true, notes: null, opening: [], ...goal },
+    });
+    const transactionId = linkTo && { out, in: into }[linkTo];
+    const entry = { accountId: savings, date: '2026-05-12', amount, transactionId };
+    await ok('POST', `/goals/${id}/entries`, { ...entry, kind: 'contribute' });
+    const release = () =>
+      ok('POST', `/goals/${id}/entries`, { ...entry, kind: 'withdraw_released' });
+    return { into, release };
+  };
+
+  it.each([
+    ['all of it, by the side that left', 50_000, 'out', 0],
+    ['a part, by the side that arrived', 20_000, 'in', 30_000],
+  ] as const)('counts once: %s', async (_, amount, side, rest) => {
+    await move(amount, side);
+    expect(figures(await plan())).toEqual([0, rest, amount, 0, 0, -50_000]);
+    const { items, total } = await linesOf({ section: 'bills' });
+    expect(items).toMatchObject([{ amount: -50_000, counted: rest, toGoals: amount }]);
+    expect(total.amount).toBe(rest);
+  });
+
+  it('counts in full without a link, for a goal outside the plan and for what it released', async () => {
+    await move(20_000, null);
+    await move(20_000, 'out', { includeInPlan: false });
+    await (await move(20_000, 'out')).release();
+    expect((await plan()).bills.total).toBe(150_000);
+  });
+
+  it('stays as it is when both sides are in the plan, which cancel', async () => {
+    const { into } = await move(50_000, 'out');
+    await ok('PATCH', `/transactions/${into}`, { excludeFromPlan: false });
+    expect(figures(await plan())).toEqual([50_000, 50_000, 50_000, 0, 0, -50_000]);
   });
 });
 
