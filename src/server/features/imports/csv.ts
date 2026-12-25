@@ -91,7 +91,7 @@ function holdsRow(cell: string, delimiter: Delimiter): boolean {
 
 export const isBlank = (cells: Cells) => cells.every((cell) => cell.trim() === '');
 
-const pendingWords = /pend|en attente|authori[sz]|\bhold\b|en cours/;
+export const pendingWords = /pend|en attente|authori[sz]|\bhold\b|en cours/;
 
 export const parseCsv = (table: Cells[], mapping: CsvMapping): ParsedSource =>
   readCsv(table, mapping).source;
