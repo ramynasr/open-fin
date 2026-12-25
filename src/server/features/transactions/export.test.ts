@@ -1,6 +1,8 @@
+import { and, eq } from 'drizzle-orm';
 import Papa from 'papaparse';
 import { beforeEach, expect, it } from 'vitest';
 import type { Db } from '../../../db/client.ts';
+import { transactions, transfers } from '../../../db/schema/index.ts';
 import { today } from '../../../shared/dates.ts';
 import { toLedgerFilter } from '../../../shared/filters.ts';
 import {
@@ -73,8 +75,38 @@ it('writes every column, with names as text that no spreadsheet runs', async () 
       ID: id,
       'Split ID': '',
       'Account ID': account.id,
+      'Transfer ID': '',
     },
   ]);
+});
+
+it('gives both sides of a transfer the same id, also a part of a split, while there are two', async () => {
+  const [chequing, savings] = [addAccount(db).id, addAccount(db, { name: 'Savings' }).id];
+  const into = addTransaction(db, { accountId: savings, amount: 500 });
+  const parts = [{ amount: -500 }, { amount: -100 }];
+  const split = addTransaction(db, { accountId: chequing, amount: -600, parts });
+  const part = db
+    .select()
+    .from(transactions)
+    .where(and(eq(transactions.parentId, split.id), eq(transactions.amount, -500)))
+    .get()?.id as string;
+  const link = db
+    .insert(transfers)
+    .values({ outTransactionId: part, inTransactionId: into.id })
+    .returning()
+    .get();
+  const ids = async (query = '') =>
+    Object.fromEntries(
+      read(await (await download(query)).text().then((text) => `\uFEFF${text}`)).map((row) => [
+        row.Amount,
+        row['Transfer ID'],
+      ]),
+    );
+  expect(await ids()).toEqual({ '5.00': link.id, '-5.00': link.id, '-1.00': '' });
+  // The other side does not have to be in the file.
+  expect(await ids(`?account=${savings}`)).toEqual({ '5.00': link.id });
+  await app.request(`/api/transactions/${split.id}`, { method: 'DELETE' });
+  expect(await ids()).toEqual({ '5.00': '' });
 });
 
 it('keeps a name that holds the mark between two names apart from two', async () => {

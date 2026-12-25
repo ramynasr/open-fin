@@ -11,7 +11,9 @@ or a filter with exceptions. The id of a split gives all its parts, and the id o
 ## Rows
 
 - One row for each line. A transaction that is split has a row for each part and none for itself, so the
-  amounts add up. A filter that finds only some parts exports only those.
+  amounts add up. A filter that finds only some parts exports only those, so a filtered file can hold a part
+  of a split and not the rest. Nothing in the file says that parts are missing.
+- When a transaction is split later, its old `ID` is on no row any more. It is the `Split ID` of its parts.
 - Oldest first. The parts of a split follow each other.
 - What is deleted is left out. What is excluded from reports or the plan is there, and its columns say so.
 
@@ -29,13 +31,15 @@ or a filter with exceptions. The id of a split gives all its parts, and the id o
 | `Notes` | Of the line itself |
 | `Split notes` | Of the whole split |
 | `Status` | `pending` or `cleared` |
-| `Reviewed`, `In plan`, `In reports` | `yes` or `no` |
+| `Reviewed` | `yes` or `no` |
+| `In plan`, `In reports` | `yes` or `no`: whether the line counts there. It is `no` as well when the split or the whole account is excluded, so it does not say that the line itself is |
 | `Flag` | A colour, or empty |
 | `Bank text` | The bank's own description |
 | `Check number` | |
 | `ID` | Of the line. It never changes, and no other line gets it |
 | `Split ID` | Of the split a part belongs to, empty for any other line |
 | `Account ID` | |
+| `Transfer ID` | The same on both sides of a linked transfer, and empty for any other line. The other side is not in the file when the filter does not find it |
 
 ## Several names in one cell
 
@@ -47,8 +51,17 @@ quotation marks, with those inside it doubled: `"Food; drink"; Trip` is two tags
 
 - UTF-8 with a byte-order mark, because Excel would otherwise misread accents. Commas between cells, CRLF
   after each row, and quotation marks around a cell where it needs them, as in RFC 4180.
-- Text that starts with `=`, `+`, `-`, `@`, a tab or a line break gets an apostrophe in front, because a
-  spreadsheet could run it as a formula. Amounts never do: they are written by the app and not taken from
-  anywhere. So a payee called `-Fees` is in the file as `'-Fees`.
-- To read a file back, take one apostrophe off where one of those characters follows it. An import that does
-  not would name that payee `'-Fees`. A name that really starts with an apostrophe and such a character loses it.
+- A spreadsheet could run text that starts with `=`, `+`, `-`, `@`, a tab or a line break as a formula. So
+  such text gets one apostrophe in front, and so does text that has any number of apostrophes before one of
+  those. In a regular expression: a cell that matches `^'*[=+\-@\t\r\n]` is written with one `'` more.
+- To read a cell back, take one apostrophe off when it starts with one and matches that same expression, and
+  leave any other cell as it is. That always gives the original: `readCsvText` in `src/shared/csv.ts` does it.
+  Do this first, before splitting `Tags` or `Category` into names, because the rule is about the whole cell.
+
+  | Original | In the file |
+  |---|---|
+  | `-Fees` | `'-Fees` |
+  | `'-Fees` | `''-Fees` |
+  | `'tis tea` | `'tis tea` |
+
+- Amounts never get an apostrophe: they are written by the app and not taken from anywhere.

@@ -4,6 +4,7 @@ import { type CsvCell, csvLine, csvStart } from '../../../shared/csv.ts';
 import type { BulkTarget } from '../../../shared/transactions.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { type LedgerFilter, type LedgerLine, ledgerLines } from '../../lib/ledger.ts';
+import { readTransfers } from './links.ts';
 import { ledgerFilterOf } from './read.ts';
 
 /** What a cell can need besides the line itself. */
@@ -13,6 +14,8 @@ interface Names {
   tag: Map<string, string>;
   /** The transaction behind a line, which for a part is the whole split. */
   whole: Map<string, { notes: string | null; checkNumber: string | null }>;
+  /** By the id of a line, its link to the other side of a transfer. */
+  transfer: Map<string, { id: string }>;
 }
 
 /**
@@ -56,6 +59,7 @@ export const exportColumns: [name: string, cell: (line: LedgerLine, names: Names
   ['ID', (line) => line.id],
   ['Split ID', (line) => line.parentId],
   ['Account ID', (line) => line.accountId],
+  ['Transfer ID', (line, { transfer }) => transfer.get(line.id)?.id ?? null],
 ];
 
 const rowsAtOnce = 1000;
@@ -125,5 +129,9 @@ function readNames(db: Db, lines: LedgerLine[]): Names {
     category: byId(categories),
     tag: byId(tags),
     whole: new Map(whole.all().map((row) => [row.id, row])),
+    transfer: readTransfers(
+      db,
+      lines.map((line) => line.id),
+    ),
   };
 }
