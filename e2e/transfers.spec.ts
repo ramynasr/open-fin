@@ -74,7 +74,8 @@ test('a transfer is made with the keyboard, and shows on both sides', async ({ p
 
   // Neither side is income or spending.
   await page.goto(`/reports?account=${from.id}.${to.id}`);
-  await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible();
+  // Which says that the report has loaded.
+  await expect(page.getByText('Nothing to report')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Canadian dollars' })).toHaveCount(0);
 });
 
@@ -143,13 +144,32 @@ test('deleting one side asks about the other', async ({ page, app }) => {
   await remove('Delete both sides');
   await expect(register(page).locator('tr[data-row]')).toHaveCount(0);
   expect(count()).toEqual([]);
-  await page.getByRole('button', { name: 'Undo' }).click();
+  // The message about the link still has its own.
+  const message = page.getByRole('listitem').filter({ hasText: 'The whole transfer is deleted' });
+  await message.getByRole('button', { name: 'Undo' }).click();
   await expect(register(page).locator('tr[data-row]')).toHaveCount(2);
   expect(count().map(({ links }) => links)).toEqual([1, 1]);
 
   await remove('Delete only this');
   await expect(register(page).locator('tr[data-row]')).toHaveCount(1);
   expect(stored(app.databasePath, to.id)).toMatchObject([{ amount: 8000 }]);
+});
+
+test('two quick clicks on a suggestion are for one pair', async ({ page, freshApp }) => {
+  await page.goto(`${freshApp.url}/transactions/transfers`);
+  const pairs = page.getByRole('list', { name: 'Suggested transfers' }).getByRole('listitem');
+  await expect(pairs).toHaveCount(2);
+  await pairs
+    .first()
+    .getByRole('button', { name: /^Link / })
+    .dblclick({ delay: 5 });
+  await expect(pairs).toHaveCount(1);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(pairs).toHaveCount(2);
+  const left = withDatabase(freshApp.databasePath, (db) =>
+    db.$client.prepare('select count(*) as count from transfer_rejections').get(),
+  );
+  expect(left).toEqual({ count: 0 });
 });
 
 test('a suggested pair is linked, another is turned down, and both stay that way', async ({
@@ -168,12 +188,28 @@ test('a suggested pair is linked, another is turned down, and both stay that way
   await expectNoSidewaysScroll(page);
 
   await tabTo(page, pairs.first().getByRole('button', { name: /^Link / }));
+  // The second press finds the row of the next pair, where it does nothing.
+  await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');
   await expect(pairs).toHaveCount(1);
-  await expect(pairs.first().getByRole('button', { name: /^Link / })).toBeFocused();
+  await expect(pairs.first()).toBeFocused();
+  await expect(page.getByText(/^\$400\.00 from .+ to /)).toBeVisible();
+  const refuse = pairs.first().getByRole('button', { name: /^Not a transfer/ });
   await page.keyboard.press('Tab');
-  await expect(pairs.first().getByRole('button', { name: /^Not a transfer/ })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(refuse).toBeFocused();
+  await expect(refuse).toBeEnabled();
   await page.keyboard.press('Enter');
+  await expect(page.getByText('No pairs left to check')).toBeVisible();
+
+  // Taken back with the keyboard, and turned down again.
+  await tabTo(page, page.getByRole('button', { name: 'Undo' }).first());
+  await page.keyboard.press('Enter');
+  await expect(pairs).toHaveCount(1);
+  await expect(pairs.first()).toContainText('$550.00');
+  await expect(pairs.first()).toBeFocused();
+  await expect(refuse).toBeEnabled();
+  await refuse.press('Enter');
   await expect(page.getByText('No pairs left to check')).toBeVisible();
 
   await page.reload();
