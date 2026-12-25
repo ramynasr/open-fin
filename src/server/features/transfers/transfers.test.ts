@@ -289,6 +289,19 @@ describe('taking back a link', () => {
     expect(await suggested()).toEqual([]);
   });
 
+  it('brings the categories back also after the amounts turned round', async () => {
+    const [out, into] = [add(everyday, -50, { categoryId: food }), add(card, 50)];
+    await change(into, { categoryId: food });
+    const undo = await link(out, into);
+    expect((await read(into)).categoryId).toBe(payment);
+    // Into the other account, and so no card payment if it were linked now.
+    await change(out, { amount: 50 });
+    await call('POST', 'transfers/undo', undo, 204);
+    for (const id of [out, into]) {
+      expect(await read(id)).toMatchObject({ categoryId: food, excludeFromReports: false });
+    }
+  });
+
   it('leaves another category for transfers alone that was chosen since', async () => {
     const own = addCategory(db, 'Cottage fund', { kind: 'transfer', parentId: move }).id;
     const [out, into] = [add(everyday, -500, { categoryId: food }), add(card, 500)];
