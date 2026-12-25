@@ -633,6 +633,8 @@ export function DataTable<T extends object>({
                     className={cn(
                       // Clear of the top bar, which stays in place on narrow screens.
                       'group/row max-md:scroll-mt-14 hover:bg-muted/50 aria-selected:bg-accent/60',
+                      // Clear of the footer, which stays in place on wider ones.
+                      footer && 'sm:scroll-mb-16',
                       row.depth > 0 && 'bg-muted/30 text-muted-foreground',
                       onRowActivate && 'cursor-pointer',
                     )}
@@ -737,16 +739,19 @@ export function DataTable<T extends object>({
             )}
           </table>
         </div>
-        {selection && (
-          <SelectionBar
-            {...selection}
-            onChange={replaceSelection}
-            loadedIds={selectableIds}
-            total={selection.matchingCount}
-            hasMore={more !== undefined}
-          />
-        )}
-        {footer && <div className="border-t px-3 py-2.5">{footer}</div>}
+        {/* In a low window both stay in view. A phone has no room for that: there only the bar does. */}
+        <div className="z-10 max-sm:contents sm:sticky sm:bottom-0">
+          {selection && (
+            <SelectionBar
+              {...selection}
+              onChange={replaceSelection}
+              loadedIds={selectableIds}
+              total={selection.matchingCount}
+              hasMore={more !== undefined}
+            />
+          )}
+          {footer && <div className="border-t bg-card px-3 py-2.5">{footer}</div>}
+        </div>
       </div>
     </div>
   );
