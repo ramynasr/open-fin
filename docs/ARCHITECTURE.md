@@ -1,0 +1,121 @@
+# Architecture and conventions
+
+Open Fin is a self-hosted, single-user personal finance app. It is an original product: its
+name, visual design, icons, wording and default category tree are its own. Research notes in
+`docs/research/` describe how comparable budgeting software behaves; they inform *what* the app
+does, never how it looks or reads. No third-party product names, logos, screenshots or help text
+belong in the product code or UI.
+
+## Stack
+
+| Layer | Choice |
+|---|---|
+| Runtime | Node 26, pnpm 10, single package (no workspace) |
+| Language | TypeScript 7 (`erasableSyntaxOnly`, `.ts` import extensions on the server) |
+| Server | Hono 5 on `@hono/node-server`, zod 4 validation |
+| Database | SQLite via `better-sqlite3` 13 + Drizzle ORM 0.45, migrations by `drizzle-kit` |
+| Web | React 19, Vite 8, TanStack Router (file routes) + Query + Table + Virtual |
+| UI | Tailwind 4, shadcn components on Base UI, lucide icons, Recharts 3 |
+| Tests | Vitest 5 (unit + API in-process), Playwright (e2e smoke per feature) |
+| Lint/format | Biome 2 |
+
+One Node process serves the API under `/api` and, in production, the built SPA.
+
+## Layout
+
+```
+src/shared/            zod contracts + pure domain logic shared by server and web
+  money.ts dates.ts    integer minor units, ISO date helpers
+  <feature>.ts         request/response schemas and types for one feature
+src/db/
+  schema/<feature>.ts  Drizzle tables (complete schema lands in the foundation PR)
+  client.ts            open DB, pragmas, migrate()
+  seed/<feature>.ts    synthetic demo data, one module per feature, registered in seed/index.ts
+drizzle/               generated SQL migrations
+src/server/
+  app.ts               mounts every feature router (pre-mounted; do not edit per feature)
+  features/<feature>/  routes.ts, service.ts, *.test.ts
+  lib/                 ledger queries shared by features (lines view, inclusion predicates)
+src/web/
+  routes/              TanStack file routes; thin, import from features
+  features/<feature>/  components, queries, tests
+  components/ui/       shadcn primitives (generated; edit sparingly)
+  components/          shared app components (pickers, money input, data table, page shell)
+e2e/                   Playwright specs, one file per feature
+fixtures/              synthetic OFX/CSV samples (invented data only)
+```
+
+A feature owns `src/shared/<feature>.ts`, `src/server/features/<feature>/`,
+`src/web/features/<feature>/`, its route files, its seed module and its e2e spec. Anything
+outside that is a shared hotspot: change it only when the roadmap entry says so.
+
+## Domain rules every feature relies on
+
+- **Money**: integer minor units (cents) in `INTEGER` columns, bank-native sign: negative is
+  money out, positive is money in. Liability balances are negative. Never use floats for money.
+- **Currency**: each account has a currency (CAD by default, USD supported). v1 does no FX
+  conversion; aggregates are computed per currency.
+- **Dates**: posted dates are `YYYY-MM-DD` text, compared lexically. Timestamps are ISO-8601 UTC
+  text. A month key is `YYYY-MM`.
+- **Ids**: UUIDv7 text primary keys.
+- **Soft delete**: `deleted_at` on transactions; queries go through helpers that filter it.
+- **Line**: the reporting unit. An unsplit transaction is one line; a split transaction
+  contributes one line per split row and its parent is never a line. All aggregates (plan,
+  reports, trackers, dashboard) read from the `ledger_lines` helper, never from raw tables.
+- **Category kind**: `income`, `expense` or `transfer`; children inherit from the root.
+  Uncategorized lines take their kind from their sign.
+- **Inclusion flags**: accounts and lines each carry `exclude_from_plan` and
+  `exclude_from_reports`. A line counts in reports when neither its own nor its account's
+  reports flag is set; same for the plan. Transfer lines are created with both flags set.
+- **Netting**: spending for a group is `-sum(amount)` over expense-kind lines, so refunds reduce
+  spending. Income is `sum(amount)` over income-kind lines.
+- **Transfers**: two transactions linked through `transfers`; edits to amount and date mirror;
+  an explicit unlink exists.
+- **Balances**: derived. `balance(account, D)` = latest anchor on or before D plus the
+  transactions after the anchor up to D. Nothing stores a running balance.
+
+## API conventions
+
+- Routes live under `/api/<feature>`; JSON in, JSON out; zod-validated with
+  `@hono/zod-validator`; schemas come from `src/shared/<feature>.ts`.
+- Errors: `{ error: { code, message, details? } }` with 400 (validation), 404, 409 (conflict),
+  422 (business rule). Use the `fail()` helper.
+- Lists that can grow (transactions) are cursor-paginated: `{ items, nextCursor }`.
+- Money crosses the wire as integer minor units; formatting happens in the web layer with
+  `formatMoney()`.
+- Feature routers are written as chained Hono calls so the typed client (`hc<AppType>`) works.
+
+## Web conventions
+
+- Data fetching through TanStack Query; query keys are `[feature, ...]`; mutations invalidate
+  their own feature key plus the keys listed in `src/web/lib/invalidation.ts`.
+- Forms: `react-hook-form` + zod resolver using the shared schema.
+- Every page renders inside `PageShell` (title, actions, content) and must work at 390 px width.
+- Empty states, loading states and error states are required for every list and chart.
+- Charts use the shared `chart` wrapper and theme tokens; no hard-coded colours.
+- Accessibility: every control reachable by keyboard, labelled inputs, visible focus.
+
+## Testing and gates
+
+Every PR must pass, locally and in CI:
+
+```
+pnpm typecheck    # tsc --noEmit
+pnpm lint         # biome check
+pnpm test         # vitest run (unit + API)
+pnpm build        # vite build
+pnpm e2e          # playwright, against a seeded scratch database
+```
+
+- Pure domain logic (money, recurrence, matching, plan math, report aggregation) gets unit tests
+  with worked examples.
+- API routes are tested in-process with `app.request()` against an in-memory database that runs
+  the real migrations.
+- Each feature adds one Playwright spec covering its acceptance checks with seeded data.
+- Test data is synthetic. Real financial data never enters the repository.
+
+## Schema changes
+
+The foundation PR creates the complete schema. A later feature that needs a schema change adds
+its own migration with `pnpm db:generate` after rebasing on current `main`; if two open PRs both
+generate, the second one to merge regenerates its migration on top of the first.
