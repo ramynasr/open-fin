@@ -633,6 +633,40 @@ describe('the filter for the same lines in the register', () => {
     });
   });
 
+  it('keeps only the groups that the filter allows, when there are several', () => {
+    const link = (
+      filter: Parameters<typeof linkFor>[0],
+      by: ReportConfig['by'],
+      ...keys: string[]
+    ) => linkFor(filter, { group: { keys } }, { by });
+    const kinds = ['expense'];
+    const exact = (filter: object) => ({ filter: { ...filter, kinds }, isExact: true });
+    const wider = (filter: object) => ({ filter: { ...filter, kinds }, isExact: false });
+
+    expect(link({ payeeIds: ['p1'] }, 'payee', 'p1', 'p2')).toEqual(exact({ payeeIds: ['p1'] }));
+    expect(link({ categoryIds: ['food'] }, 'category', 'food', 'none')).toEqual(
+      exact({ categoryIds: ['food'] }),
+    );
+    expect(link({ uncategorised: true }, 'category', 'food', 'none')).toEqual(
+      exact({ uncategorised: true }),
+    );
+    expect(
+      link({ categoryIds: ['bakery'], uncategorised: true }, 'category', 'food', 'none'),
+    ).toEqual(exact({ categoryIds: ['bakery'], uncategorised: true }));
+    expect(link({ tagIds: ['trip'] }, 'tag', 'trip', 'none')).toEqual(exact({ tagIds: ['trip'] }));
+    expect(link({ tagIds: ['trip'] }, 'tag', 'trip', 'gift')).toEqual(exact({ tagIds: ['trip'] }));
+    expect(link({ untagged: true }, 'tag', 'trip', 'none')).toEqual(exact({ untagged: true }));
+    // A line with the tags `trip` and `other` is in the figure without having `gift`.
+    expect(link({ tagIds: ['trip', 'gift'] }, 'tag', 'gift', 'other')).toEqual(
+      wider({ tagIds: ['gift', 'other'] }),
+    );
+    // The figure has no lines, and an empty list would find everything.
+    expect(link({ payeeIds: ['p1'] }, 'payee', 'p2')).toEqual(wider({ payeeIds: ['p2'] }));
+    expect(link({ categoryIds: ['home'] }, 'category', 'none')).toEqual(
+      wider({ uncategorised: true }),
+    );
+  });
+
   it('says when it finds more than the lines of the figure', () => {
     const group = (...keys: string[]) => ({ group: { keys } });
     const rest = (...keys: string[]) => ({ group: { keys, except: true } });

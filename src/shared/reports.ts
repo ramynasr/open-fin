@@ -454,20 +454,31 @@ export function registerFilter({
   }
 
   if (hasNone && !noneKey) return answer(false);
-  const wanted = groupIds.map((key) => key.replace(ownPrefix, ''));
-  const parentOf = new Map(categories.map(({ id, parentId }) => [id, parentId]));
-  const isUnder = (id: string | null | undefined, top: string): boolean =>
-    !!id && (id === top || isUnder(parentOf.get(id), top));
-  // A category that the filter has whole stays whole, whatever else the filter has inside it.
-  const narrowed = wanted.flatMap((top) =>
-    ids.some((id) => isUnder(top, id)) ? [top] : ids.filter((id) => isUnder(id, top)),
-  );
-  next[idsKey] = by === 'category' && !isExcluded && narrowed.length > 0 ? narrowed : wanted;
-  if (noneKey) next[noneKey] = hasNone || undefined;
+  const asked = group.keys.map((key) => key.replace(ownPrefix, ''));
+  const allowed = noneKey && filter[noneKey] ? [...ids, none] : ids;
+  let kept = asked;
+  let isKept = !isExcluded && !group.keys.some((key) => key.startsWith(ownPrefix));
+  if (isFiltered && !isExcluded) {
+    if (by === 'tag') {
+      // A line can have a tag of each list, so only a list that is all in the other one will do.
+      if (allowed.every((key) => asked.includes(key))) kept = allowed;
+      else isKept &&= asked.every((key) => allowed.includes(key));
+    } else {
+      const parentOf = new Map(categories.map(({ id, parentId }) => [id, parentId]));
+      const isUnder = (id: string | null | undefined, top: string): boolean =>
+        !!id && (id === top || isUnder(parentOf.get(id), top));
+      // A category that the filter has whole stays whole, whatever else the filter has inside it.
+      kept = asked.flatMap((key) =>
+        allowed.some((top) => isUnder(key, top)) ? [key] : allowed.filter((id) => isUnder(id, key)),
+      );
+      // The figure has no lines then, but a filter without ids would find them all.
+      if (kept.length === 0) [kept, isKept] = [asked, false];
+    }
+  }
+  next[idsKey] = kept.filter((key) => key !== none);
+  if (noneKey) next[noneKey] = kept.includes(none) || undefined;
   next.exclude = next.exclude?.filter((other) => other !== name);
-  // The group takes the place of what the filter said about the same field.
-  const isKept = by !== 'tag' || ids.length === 0 || wanted.every((id) => ids.includes(id));
-  return answer(!isExcluded && isKept && !group.keys.some((key) => key.startsWith(ownPrefix)));
+  return answer(isKept);
 }
 
 const filterFields = {
