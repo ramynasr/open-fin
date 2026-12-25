@@ -8,7 +8,13 @@ const button = (page: Page, name: string | RegExp) => page.getByRole('button', {
 test('the built app answers with the reference lists', async ({ request }) => {
   const response = await request.get('/api/reference?include=hidden');
   expect(response.status()).toBe(200);
-  expect(Object.keys(await response.json())).toEqual(['accounts', 'categories', 'tags', 'payees']);
+  expect(Object.keys(await response.json())).toEqual([
+    'accounts',
+    'categories',
+    'tags',
+    'payees',
+    'defaultCurrency',
+  ]);
   const refused = await request.get('/api/reference?include=all');
   expect(refused.status()).toBe(400);
   expect(await refused.json()).toMatchObject({ error: { code: 'validation' } });

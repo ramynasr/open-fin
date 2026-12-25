@@ -3,9 +3,10 @@ import { type ClientResponse, hc } from 'hono/client';
 import type { SuccessStatusCode } from 'hono/utils/http-status';
 import { z } from 'zod';
 import type { AppType } from '@/server/app';
+import { fetchData } from './data-version';
 
 /** Typed client for every endpoint. Send requests with `send(api.health.$get())`. */
-export const { api } = hc<AppType>('/');
+export const { api } = hc<AppType>('/', { fetch: fetchData });
 
 const errorBody = z.object({
   error: z.object({ code: z.string(), message: z.string(), details: z.unknown().optional() }),

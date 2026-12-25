@@ -7,7 +7,7 @@ import type { AccountProjection, CurrencyProjection } from '@/shared/projection'
 import type { AccountRef } from '@/shared/reference';
 import { LineSeries } from '@/web/components/charts/charts';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
-import { Money, useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { StatCard } from '@/web/components/stat-card';
 import { EmptyState } from '@/web/components/states';
 import { buttonVariants } from '@/web/components/ui/button';
@@ -96,7 +96,7 @@ function BalanceChart({
   );
   const busy = useMemo(() => new Set(events.map(({ day }) => day)), [events]);
   const format = (cents: boolean) => (value: number) =>
-    isHidden ? '••••' : formatMoney(value, currency, { cents });
+    isHidden ? hiddenAmount : formatMoney(value, currency, { cents });
   const chart = useRef<HTMLDivElement>(null);
   const caption = useRef<HTMLParagraphElement>(null);
   function select({ key }: { key: string }) {

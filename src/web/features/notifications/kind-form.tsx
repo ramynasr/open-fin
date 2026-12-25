@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { type Control, Controller, type Resolver, useForm } from 'react-hook-form';
+import { toast } from 'sonner';
 import { currencies } from '@/shared/money';
 import {
   type FieldValue,
@@ -22,6 +23,7 @@ import {
 } from '@/web/components/ui/input-group';
 import { ApiError } from '@/web/lib/api';
 import { referenceQueryOptions } from '@/web/lib/reference';
+import { useIsHere } from '@/web/lib/use-is-here';
 import { type TypedFieldProps, useTypedValue } from '@/web/lib/use-typed-value';
 import { FormFields } from '../accounts/form-field';
 import type { DialogProps } from '../records/changes';
@@ -52,7 +54,11 @@ export function KindForm({ kind: opened, ...dialog }: DialogProps & { kind: Noti
     });
   // `getFieldState` knows only of what is read here.
   const { dirtyFields: _, isDirty } = formState;
-  const save = useKindUpdate();
+  const isHere = useIsHere();
+  const save = useKindUpdate(({ message }) => {
+    // The form says it, unless the owner has left the page by now.
+    if (!isHere()) toast.error(`The settings for “${kind.name}” were not saved. ${message}`);
+  });
   /** Whether accounts were taken out of the form because they were deleted while it was open. */
   const [isTrimmed, setIsTrimmed] = useState(false);
 

@@ -131,6 +131,8 @@ export interface ReportRecords {
   accounts: readonly { id: string; name: string }[];
   categories: readonly ReportCategory[];
   tags: readonly { id: string; name: string; colour: Colour | null }[];
+  /** Whose section comes first. */
+  defaultCurrency?: Currency;
 }
 interface ReportCategory {
   id: string;
@@ -195,6 +197,8 @@ export interface Report<Bucket extends ReportBucket = (typeof reportBuckets)[num
   range: { from: string | null; to: string | null };
   /** The day the records begin, null without any. The API adds it, for the averages. */
   since?: string | null;
+  /** The day it is to the server. The API adds it. */
+  today?: string;
   /** The keys of the buckets, in order and without gaps. */
   periods: string[];
   /** Only currencies with lines of this type, never added together. `leads.amount` comes first. */
@@ -407,7 +411,7 @@ export function buildReport<Bucket extends ReportBucket>(
       [...(tallies.get(currency)?.periods.values() ?? [])].some((figure) =>
         sides.some((isShown) => isShown(figure)),
       );
-    const order = leadingFirst(has);
+    const order = leadingFirst(has, records.defaultCurrency);
     return { order, lead: order.find(has) ?? null };
   };
   const { order, lead } = leadOf(...own);

@@ -3,10 +3,10 @@ import type { ReactNode } from 'react';
 import { formatMoney } from '@/shared/money';
 import type { CurrencyReport, Report } from '@/shared/reports';
 import { BarSeries, StackedBars } from '@/web/components/charts/charts';
-import { Money, useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { type CardProps, OtherCurrencies, OverviewCard } from '@/web/components/overview-card';
 import { reportQueryOptions } from './queries';
-import { periodLabel, readSearch, reportSearch } from './report-search';
+import { periodLabel, readRequest, reportSearch } from './report-search';
 
 type Side = 'income' | 'spending' | 'amount';
 
@@ -15,7 +15,7 @@ type Side = 'income' | 'spending' | 'amount';
  * share this one request.
  */
 function useMonths() {
-  const { config, filter } = readSearch(reportSearch({ type: 'net' }));
+  const { config, filter } = readRequest(reportSearch({ type: 'net' }));
   return useQuery(reportQueryOptions(config, filter));
 }
 
@@ -36,7 +36,7 @@ const othersIn = ({ currencies, leads }: Report, side: Side) =>
 function useChartFormat({ currency }: Pick<CurrencyReport, 'currency'>) {
   const isHidden = useAmountsHidden();
   return {
-    formatValue: (amount: number) => (isHidden ? '••••' : formatMoney(amount, currency)),
+    formatValue: (amount: number) => (isHidden ? hiddenAmount : formatMoney(amount, currency)),
     formatTick: (amount: number) =>
       isHidden ? '••' : formatMoney(amount, currency, { cents: false }),
   };

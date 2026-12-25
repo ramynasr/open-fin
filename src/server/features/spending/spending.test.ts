@@ -47,6 +47,17 @@ const sumBetween = (side: 'expense' | 'income', from: string, to: string, where 
 const spentBetween = (from: string, to: string, where?: string) =>
   sumBetween('expense', from, to, where);
 
+it('is about the current period without one, or in place of one to come', async () => {
+  for (const unit of units) {
+    const now = periodOf(today(), unit);
+    for (const query of [`per=${unit}`, `period=${addPeriods(now, 2)}`]) {
+      expect(await spending(query), query).toEqual(await spending(`period=${now}`));
+    }
+    expect(await spending(`per=${unit}`)).toMatchObject({ period: now, today: today() });
+  }
+  expect((await spending('')).period).toBe(periodOf(today(), 'month'));
+});
+
 describe.each(periods)('the total of %s', (period) => {
   it.each([
     ['', 'true'],
@@ -182,7 +193,8 @@ it('answers without any records', async () => {
 });
 
 it.each([
-  '',
+  'period=',
+  'per=week',
   'period=2026-13',
   'period=0001',
   'period=2026-05&by=account',

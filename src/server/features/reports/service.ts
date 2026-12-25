@@ -56,7 +56,8 @@ export function readReport(
   const build = (dates?: ReportRange) => {
     const { lines, range } = readLines(db, config, filter);
     const periods = periodsShown(lines, config.bucket, dates ?? range, { on, since });
-    return { ...buildReport(lines, config, reference, dates ?? range, periods), since };
+    const report = buildReport(lines, config, reference, dates ?? range, periods);
+    return { ...report, since, today: on };
   };
   if (!compare) return build();
 
@@ -66,7 +67,7 @@ export function readReport(
   if (!found.other) return { ...now, comparison };
   const { lines } = readLines(db, config, { ...filter, dates: { kind: 'fixed', ...found.other } });
   const before = buildReport(lines, config, reference, found.other);
-  return compareReports(now, before, comparison);
+  return compareReports(now, before, comparison, reference.defaultCurrency);
 }
 
 /** All about one category, payee or tag, from one read of its months. */

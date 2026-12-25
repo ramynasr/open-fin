@@ -12,16 +12,16 @@ import {
   useRef,
   useState,
 } from 'react';
-import { periodRange, today } from '@/shared/dates';
+import { periodRange } from '@/shared/dates';
 import { formatMoney } from '@/shared/money';
 import { averageOfRow, fullPeriods, type PeriodSpan } from '@/shared/report-table';
 import type { Drill, Figure, Report, ReportGroup } from '@/shared/reports';
-import { useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, useAmountsHidden } from '@/web/components/money';
 import { formatDate } from '@/web/lib/date-text';
 import { useMediaQuery } from '@/web/lib/use-media-query';
 import { LeftOutMark } from './left-out';
 import type { FigureProps } from './report-chart';
-import { groupingLabels, periodLabel, spanLabel, typeLabels } from './report-search';
+import { dayOf, groupingLabels, periodLabel, spanLabel, typeLabels } from './report-search';
 import { TrendBars } from './trend-bars';
 
 const ROW = 36;
@@ -61,11 +61,11 @@ export function ReportMatrix({ report, section, onDrill }: FigureProps) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [active, setActive] = useState({ row: '', column: 0 });
   const { currency, groups } = section;
-  const day = today();
+  const day = dayOf(report);
   const span = useMemo(() => fullPeriods(report, day, report.since ?? null), [report, day]);
 
   const { rows, foot } = useMemo(() => {
-    const money = (amount: number) => (isHidden ? '••••' : formatMoney(amount, currency));
+    const money = (amount: number) => (isHidden ? hiddenAmount : formatMoney(amount, currency));
     const toRow = (
       row: Pick<MatrixRow, 'key' | 'name' | 'depth' | 'canOpen' | 'colour'>,
       total: Figure,
@@ -372,7 +372,7 @@ const Row = memo(function Row(props: RowProps) {
         <button
           type="button"
           tabIndex={tabIndex(column)}
-          aria-label={`${row.name}, ${heading}: ${text === '••••' ? 'amount hidden' : text}`}
+          aria-label={`${row.name}, ${heading}: ${text === hiddenAmount ? 'amount hidden' : text}`}
           className={buttonLook}
           onClick={() => onOpen(drill)}
         >

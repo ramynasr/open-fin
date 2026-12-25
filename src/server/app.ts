@@ -1,7 +1,7 @@
 import { extname } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
-import type { Db } from '../db/client.ts';
+import type { Database } from '../db/client.ts';
 import { accountsRoutes } from './features/accounts/routes.ts';
 import { calendarRoutes } from './features/calendar/routes.ts';
 import { categoriesRoutes } from './features/categories/routes.ts';
@@ -24,13 +24,17 @@ import { tagsRoutes } from './features/tags/routes.ts';
 import { trackersRoutes } from './features/trackers/routes.ts';
 import { transactionsRoutes } from './features/transactions/routes.ts';
 import { transfersRoutes } from './features/transfers/routes.ts';
+import { onlyCurrentData } from './lib/data-version.ts';
 import { handleError } from './lib/errors.ts';
+import { LiveDatabase } from './lib/live-db.ts';
 import { onlyHosts, onlySameOrigin } from './lib/same-site.ts';
 
 declare module 'hono' {
   interface ContextVariableMap {
     /** The open database. Handlers read it with `c.var.db`. */
-    db: Db;
+    db: Database;
+    /** What holds that database, for the few that need the file or replace it. */
+    live: LiveDatabase;
   }
 }
 
@@ -66,7 +70,7 @@ const routes = new Hono().route('/api', api);
 export type AppType = typeof routes;
 
 export interface AppOptions {
-  db: Db;
+  db: Database | LiveDatabase;
   /** Folder holding the built web app. Left out in development, where Vite serves it. */
   webRoot?: string;
   /** Host names to answer to, besides this machine's own. */
@@ -74,11 +78,17 @@ export interface AppOptions {
 }
 
 export function createApp({ db, webRoot, allowedHosts = [] }: AppOptions) {
+  const live = db instanceof LiveDatabase ? db : new LiveDatabase(db);
   const app = new Hono()
-    .use(onlyHosts(allowedHosts), onlySameOrigin, (c, next) => {
-      c.set('db', db);
-      return next();
-    })
+    .use(onlyHosts(allowedHosts), onlySameOrigin)
+    .use((c, next) =>
+      live.use((db) => {
+        c.set('db', db);
+        c.set('live', live);
+        return next();
+      }),
+    )
+    .use('/api/*', onlyCurrentData)
     .route('/', routes);
 
   if (webRoot) {

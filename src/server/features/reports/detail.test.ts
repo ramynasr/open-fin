@@ -359,7 +359,7 @@ describe('a few records', () => {
 
   it('answers without records, and for a category that is gone', async () => {
     const empty = await get<Detail>('detail?by=payee&key=none', testApp().app);
-    expect([empty.currencies, empty.span, empty.since]).toEqual([[], null, null]);
+    expect(empty).toMatchObject({ currencies: [], span: null, since: null, today: today() });
     const gone = `detail?by=category&key=01890000-0000-7000-8000-000000000001&date=${usual}`;
     expect((await get<Detail>(gone, app)).currencies).toEqual([]);
   });

@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useRouter } from '@tanstack/react-router';
 import { Bell, CheckCheck, Settings } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useRef } from 'react';
 import { PageShell } from '@/web/components/page-shell';
@@ -9,11 +9,33 @@ import { findPage, useKeptFocus } from '../accounts/use-kept-focus';
 import { NoticeRow } from './notice-row';
 import { noticeSettingsQuery, noticesQuery, unreadQuery, useMarkAllRead } from './queries';
 
-const settingsLink = (
-  <Link to="/settings/notifications" className={buttonVariants({ variant: 'outline' })}>
-    <Settings aria-hidden /> Notification settings
-  </Link>
-);
+/** The visit of this page from which the settings were opened. Back leads to the same visit again. */
+let leftFrom: string | undefined;
+
+/** Has the focus again after Back, as the browser drops it with the page that goes. */
+function SettingsLink() {
+  const link = useRef<HTMLAnchorElement>(null);
+  const router = useRouter();
+  useEffect(() => {
+    if (leftFrom === undefined || leftFrom !== router.latestLocation.state.__TSR_key) return;
+    leftFrom = undefined;
+    // The router brings back the place on the page.
+    if (document.activeElement === document.body) link.current?.focus({ preventScroll: true });
+  }, [router]);
+  return (
+    <Link
+      ref={link}
+      to="/settings/notifications"
+      className={buttonVariants({ variant: 'outline' })}
+      onClick={({ ctrlKey, metaKey, shiftKey }) => {
+        // Those open another tab or window, and this page stays.
+        if (!ctrlKey && !metaKey && !shiftKey) leftFrom = router.latestLocation.state.__TSR_key;
+      }}
+    >
+      <Settings aria-hidden /> Notification settings
+    </Link>
+  );
+}
 
 export function NotificationsPage() {
   const { data } = useInfiniteQuery(noticesQuery);
@@ -40,7 +62,7 @@ export function NotificationsPage() {
               <CheckCheck aria-hidden /> {markAll.isPending ? 'Saving…' : 'Mark all as read'}
             </Button>
           )}
-          {settingsLink}
+          <SettingsLink />
         </>
       }
     >

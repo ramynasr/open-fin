@@ -4,7 +4,7 @@ import { ChartColumn } from 'lucide-react';
 import { useRef } from 'react';
 import { type Drill, drillToParams } from '@/shared/reports';
 import type { ChartKind, ReportView } from '@/shared/saved-reports';
-import { Money } from '@/web/components/money';
+import { Money, useAmountsHidden } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { StatCard } from '@/web/components/stat-card';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
@@ -23,12 +23,14 @@ import {
   canBeDonut,
   currencyNames,
   datesOf,
+  dayOf,
   describeFilter,
   describeReport,
   drillFilter,
   drillTitle,
   lowerFirst,
   noDrill,
+  readRequest,
   readSearch,
   typeLabels,
 } from './report-search';
@@ -36,12 +38,14 @@ import { GroupTable, NetTable } from './report-table';
 import { PinnedReports, ReportActions, useOpenReport } from './saved-actions';
 
 export function ReportsPage() {
+  const isHidden = useAmountsHidden();
   const search = useSearch({ from: '/reports/' });
-  const state = readSearch(search);
+  const { config, filter, compare } = readRequest(search);
+  const report = useReport(config, filter, compare);
+  const state = readSearch(search, dayOf(report.data));
   const { saved, isMissing } = useOpenReport(search.saved);
   const [, change] = useUrlFilter();
-  const { config, filter, compare, isOther } = state;
-  const report = useReport(config, filter, compare);
+  const { isOther } = state;
   // Only the report itself says which dates it compares, so its lines have to wait for it.
   const loaded = report.isPlaceholderData ? undefined : report.data;
   const linesOf = compare ? loaded && drillFilter(filter, loaded, isOther) : filter;
@@ -103,8 +107,8 @@ export function ReportsPage() {
       <p className="mb-5 hidden print:block">
         {describeReport(state.saved)}. {describeRange(filter.dates)}
         {report.data && !report.isPlaceholderData && `: ${datesOf(report.data)}`}.{' '}
-        {describeFilter(filter, reference)}. This page has totals only on paper. For the chart and
-        every row, choose Export, then Print view.
+        {describeFilter(filter, reference, isHidden)}. This page has totals only on paper. For the
+        chart and every row, choose Export, then Print view.
       </p>
       <div className="print:hidden">
         <ReportControls
