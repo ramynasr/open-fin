@@ -977,7 +977,9 @@ const { range, other, missing } = compareRange(filter.dates, 'prior', today(), s
   1 to 15 March goes with 1 to 15 February. Any other dates go with as many days just before them.
   `range` is what to count on this side: fixed dates that go on after today are cut there, `cutFrom` is
   the last day that was asked for, and the page says that the period was cut.
-- Two dates of the owner's choice are compared as they are, whole, also with a period in progress.
+- Two dates of the owner's choice are compared as they are, whole, also with a period in progress. Then
+  `inProgress` says which of the two is not over on the day of the server, and the page says it as well:
+  on 25 December, less in December than in November need not be a drop.
 - The page says so whenever the two are not equally long: 1 to 31 March goes with the whole of February.
 - A report that shows what is left out takes `recordsBegin(db, 'all')`, the first day in any account.
 - `useChange` in `src/web/features/reports/use-change.ts` makes the `DeltaBadge` for all of this.

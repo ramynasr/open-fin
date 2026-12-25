@@ -160,6 +160,11 @@ export interface ComparedRanges {
    * those of the owner's choice, have nothing to compare.
    */
   missing: 'all-time' | 'not-begun' | 'no-records' | null;
+  /**
+   * Which of them is not over yet, though it is counted whole. Only dates of the owner's choice are, so
+   * a smaller amount may only mean that the rest is still to come. Left out when both are over.
+   */
+  inProgress?: 'this' | 'other' | 'both';
 }
 
 /**
@@ -183,7 +188,14 @@ export function rangesToCompare(
   if (from && from > on) return nothing('not-begun');
   const chosen = chosenDates(comparison);
   if (chosen) {
-    return chosen.from > on ? nothing('not-begun') : { ...nothing(null), other: chosen };
+    if (chosen.from > on) return nothing('not-begun');
+    const isOpen = { this: to > on, other: chosen.to > on };
+    const inProgress = isOpen.this && isOpen.other ? 'both' : isOpen.this ? 'this' : 'other';
+    return {
+      ...nothing(null),
+      other: chosen,
+      ...((isOpen.this || isOpen.other) && { inProgress }),
+    };
   }
   if (!from) return nothing('all-time');
 

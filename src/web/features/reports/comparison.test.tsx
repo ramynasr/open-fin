@@ -283,6 +283,41 @@ it.each<[dates: string, compare: string, covered: string, more: string]>([
   );
 });
 
+it.each([
+  [
+    '2026-12-01..2026-12-31',
+    '2026-11-01..2026-11-30',
+    'Dec 1, 2026 to Dec 31, 2026, compared with Nov 1, 2026 to Nov 30, 2026. These are not equally long: 31 days against 30 days. This period is still in progress, so its amounts are not final.',
+  ],
+  [
+    '2025-12-01..2025-12-31',
+    '2026-12-01..2026-12-31',
+    'Dec 1, 2025 to Dec 31, 2025, compared with Dec 1, 2026 to Dec 31, 2026. The other period is still in progress, so its amounts are not final.',
+  ],
+  [
+    '2026-12-01..2026-12-31',
+    '2026-12-20..2027-01-19',
+    'Dec 1, 2026 to Dec 31, 2026, compared with Dec 20, 2026 to Jan 19, 2027. Both periods are still in progress, so their amounts are not final.',
+  ],
+])(
+  'says that chosen dates are not over on 25 December: %s with %s',
+  async (dates, compare, note) => {
+    // The day of the server counts. Here it is still May.
+    const shop = [
+      line(140, '2025-12-03', -5000, [food]),
+      line(141, '2026-11-03', -6000, [food]),
+      line(142, '2026-12-03', -3000, [food]),
+    ];
+    serve(shop, undefined, [], '2026-12-25');
+    open(`?date=${dates}&compare=${compare}`);
+    await table(byCategory);
+    expect(screen.getByRole('note').textContent).toBe(note);
+    cleanup();
+    open(`/print?date=${dates}&compare=${compare}`);
+    expect((await screen.findByRole('note')).textContent).toBe(note);
+  },
+);
+
 it('says that a whole shorter month is not as long', async () => {
   serve([line(120, '2026-03-08', -4000, [food])]);
   open('?date=2026-03-01..2026-03-31&compare=prior');

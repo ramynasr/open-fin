@@ -371,6 +371,25 @@ describe('the dates of a filter', () => {
     expect(found.partlySince).toBeNull();
   });
 
+  it.each([
+    ['2026-12-01..2026-12-31', '2026-11-01..2026-11-30', 'this'],
+    ['2026-11-01..2026-11-30', '2026-12-01..2026-12-31', 'other'],
+    ['2026-12-01..2026-12-31', '2026-12-20..2026-12-26', 'both'],
+    ['2026-12-01..2026-12-25', '2026-11-01..2026-11-30', undefined],
+    // These are cut to the days there have been.
+    ['2026-12-01..2026-12-31', 'prior', undefined],
+  ])('say which of two dates of choice is not over: %s with %s', (dates, compare, expected) => {
+    const [from = '', to = ''] = dates.split('..');
+    const found = compareRange(
+      fixed(from, to),
+      rangeComparison.parse(compare),
+      '2026-12-25',
+      '2020-01-01',
+    );
+    expect(found.inProgress).toBe(expected);
+    expect(found.other).not.toBeNull();
+  });
+
   it('are compared whole with two dates of choice, also when they are in progress or all time', () => {
     const chosen = '2024-02-03..2024-04-05';
     const other = { from: '2024-02-03', to: '2024-04-05' };
@@ -381,6 +400,7 @@ describe('the dates of a filter', () => {
       other,
       missing: null,
       partlySince: '2024-03-01',
+      inProgress: 'this',
     });
     expect(compareRange(may, chosen, '2026-05-17', '2024-02-03').partlySince).toBeNull();
     expect(compareRange({ kind: 'all' }, chosen, '2026-05-17', '2020-01-01')).toMatchObject({

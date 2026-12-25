@@ -19,7 +19,7 @@ import { useChange } from './use-change';
 export function ComparisonNote({ report }: { report: Report }) {
   const { comparison, range } = report;
   if (!comparison) return null;
-  const { compare, cutFrom, other, missing, partlySince } = comparison;
+  const { compare, cutFrom, other, missing, partlySince, inProgress } = comparison;
   const cut =
     cutFrom && ` These dates go on to ${formatDate(cutFrom)}, and are counted up to today.`;
   if (!other) {
@@ -41,9 +41,17 @@ export function ComparisonNote({ report }: { report: Report }) {
         ` Records begin on ${formatDate(partlySince)}, so they cover ${coverage(partlySince, range, other)}.`}
       {days !== otherDays &&
         ` These are not equally long: ${days ? daysText(days) : 'all time'} against ${daysText(otherDays)}.`}
+      {inProgress && ` ${progressTexts[inProgress]}`}
     </p>
   );
 }
+
+const progressTexts = {
+  this: 'This period is still in progress, so its amounts are not final.',
+  other: 'The other period is still in progress, so its amounts are not final.',
+  both: 'Both periods are still in progress, so their amounts are not final.',
+} as const;
+
 /** How much of the two periods there are records of, when that is not all. */
 function coverage(since: string, now: Report['range'], other: DateRange): string {
   const isPart = ({ from }: Report['range']) => from !== null && since > from;
