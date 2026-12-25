@@ -551,6 +551,10 @@ changeFrom(amount, before, { isPartly: partlySince !== null }); // { amount, sha
   their first day. Name the periods it did take. A single other period (`prior`, `last-year`) that is
   covered only partly is still compared: show both amounts and the difference in money, but no
   percentage, and say from which day there are records. `partlySince` is that day, and null otherwise.
+  A period counts as covered from its first day when there is a transaction on or before that day, so
+  a first transaction on 2 January leaves January out of averages and without a percentage. Nothing is
+  marked "new" against a partly covered period: callers of `changeFrom` see to that themselves, as
+  `useChange` of the spending page does.
 - A covered period without lines counts as zero.
 - Without spans there is nothing to compare with, which is not the same as zero. `missing` says why:
   `no-records`, `first-of-year` for a `year-average` in January or the first quarter, or `not-begun` for

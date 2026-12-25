@@ -187,6 +187,6 @@ export function missingText(
   if (missing === 'first-of-year') return `This is the first ${unit} of its year`;
   if (missing === 'not-begun') return `This ${unit} has not begun`;
   return compare === 'prior' || compare === 'last-year'
-    ? 'There are no records from then'
+    ? 'There are no records from those days'
     : `The records cover none of these ${unit}s in full`;
 }

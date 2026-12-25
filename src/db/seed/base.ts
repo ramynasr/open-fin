@@ -562,7 +562,8 @@ export function seedBase({ db, today, random }: SeedContext) {
     const dayOf = (day: number) => addDays(from, day - 1);
     const lastDay = daysInRange({ from, to });
 
-    // The cards are paid off in full, so the payment is what was owed when the month began.
+    // The payment is what was owed when the month began, but for the purchases in `unsorted`: they are
+    // added later, so a small part of a card can stay unpaid.
     for (const card of ['cashback', 'travel'] as const) {
       const spent = rows
         .filter((row) => row.accountId === accountIds[card] && !row.parentId && row.date < from)

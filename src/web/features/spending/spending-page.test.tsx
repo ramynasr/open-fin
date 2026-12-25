@@ -232,7 +232,7 @@ it('says that the first month of a year has none before it to average', async ()
 it('says when there are no records to compare with', async () => {
   serve(base.slice(4), '2026-05-02');
   open();
-  expect((await card(/^Prior month/)).textContent).toMatch(/There are no records from then/);
+  expect((await card(/^Prior month/)).textContent).toMatch(/There are no records from those days/);
   expect((await card(/^Total spent/)).textContent).toMatch(/No comparison/);
 });
 
