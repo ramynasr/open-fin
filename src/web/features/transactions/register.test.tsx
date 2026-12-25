@@ -5,16 +5,17 @@ import type { Filter } from '@/shared/filters';
 import type { TransactionPage, TransactionRow, TransactionTotals } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
 import { renderWithReference, testId } from '@/web/lib/testing';
+import { AccountTransactions } from './account-transactions';
 import type { RegisterSort } from './queries';
 import { Register } from './register';
-import { refusal, type SentRequest, stubServer, testRow } from './testing';
+import { partlyFound, refusal, type SentRequest, stubServer, testRow } from './testing';
 
 const setWidth = (width: number) =>
   (window as unknown as { happyDOM: { setViewport: (size: object) => void } }).happyDOM.setViewport(
     { width },
   );
 
-const noTotals: TransactionTotals = { count: 0, currencies: [] };
+const noTotals: TransactionTotals = { count: 0, partly: 0, currencies: [] };
 /** Answers both requests of the register. */
 const serve = (page: Partial<TransactionPage>, totals = noTotals) =>
   stubServer(({ path }) =>
@@ -100,16 +101,11 @@ it('groups pending rows and months by date, and drops the groups in another orde
 });
 
 it('says when only a part of a split is counted', async () => {
-  const part = { notes: null, tagIds: [], excludeFromPlan: false, excludeFromReports: false };
-  const parts = [
-    { ...part, id: testId(101), amount: -600, categoryId: testId(11), transfer: null },
-    { ...part, id: testId(102), amount: -300, categoryId: testId(14), transfer: null },
-  ];
-  const split = { amount: -900, categoryId: null, parts };
+  const split = partlyFound(100);
   serve({
     items: [
-      testRow(100, { ...split, matchedAmount: -600 }),
-      testRow(103, { ...split, payeeName: 'Whole', matchedAmount: -900 }),
+      testRow(100, split),
+      testRow(103, { ...split, payeeName: 'Whole', matchedAmount: -900, matchedPartIds: null }),
     ],
   });
   show();
@@ -127,6 +123,7 @@ it('adds up what the filter finds, one line per currency', async () => {
     { items: [testRow(100)] },
     {
       count: 1234,
+      partly: 0,
       currencies: [
         { currency: 'CAD', count: 1200, in: 5000, out: -12_000, net: -7000 },
         { currency: 'USD', count: 34, in: 100, out: 0, net: 100 },
@@ -141,6 +138,47 @@ it('adds up what the filter finds, one line per currency', async () => {
     .map((item) => item.textContent);
   expect(lines[0]).toMatch(/In.*\$50\.00.*Out.*-\$120\.00.*Net.*-\$70\.00/);
   expect(lines[1]).toMatch(/USD.*In.*US\$1\.00/);
+});
+
+it('offers the balance after each row only for one account by date', async () => {
+  const items = [testRow(100, { balance: 123_456 })];
+  const columns = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
+    return within(await screen.findByRole('group', { name: 'Columns shown' }));
+  };
+  serve({ items });
+  show();
+  await rowOf('Harbour Bakery');
+  expect((await columns()).queryByText('Balance')).toBeNull();
+  cleanup();
+
+  serve({ items });
+  show({ accountIds: [testId(1)] });
+  const line = await rowOf('Harbour Bakery');
+  expect(screen.queryByRole('columnheader', { name: 'Balance' })).toBeNull();
+  fireEvent.click((await columns()).getByText('Balance'));
+  await waitFor(() => expect(within(line).getByText('$1,234.56')).toBeTruthy());
+  fireEvent.click(screen.getByText('Amount', { selector: 'button > span' }));
+  await waitFor(() => expect(screen.queryByText('$1,234.56')).toBeNull());
+});
+
+it('drops a request for rows that nobody waits for any more', async () => {
+  const sent = stubServer(({ path, query }) => {
+    if (path !== 'transactions') return noTotals;
+    if (query.q === 'rope') return new Promise(() => {});
+    return { items: [testRow(100)], nextCursor: null };
+  });
+  show();
+  await rowOf('Harbour Bakery');
+  const searches = () => sent.filter(({ path, query }) => path === 'transactions' && query.q);
+  const search = (text: string) =>
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: text } });
+  search('rope');
+  await waitFor(() => expect(searches()).toHaveLength(1));
+  expect(searches()[0]?.signal?.aborted).toBe(false);
+  search('ferry');
+  await waitFor(() => expect(searches()).toHaveLength(2));
+  expect(searches().map(({ signal }) => signal?.aborted)).toEqual([true, false]);
 });
 
 it('asks for the next page after the last row, once', async () => {
@@ -222,4 +260,13 @@ it('shows cards on a phone, with a choice of order', async () => {
   act(() => option.focus());
   fireEvent.click(option);
   await waitFor(() => expect(listed(sent).at(-1)).toMatchObject({ sort: 'payee', order: 'asc' }));
+});
+
+it('does not repeat the name of the account on the cards of its own page', async () => {
+  setWidth(390);
+  serve({ items: [testRow(100)] });
+  renderWithReference(<AccountTransactions accountId={testId(1)} />, createQueryClient());
+  const card = await rowOf('Harbour Bakery');
+  expect(card.textContent).toContain('-$12.50');
+  expect(card.textContent).not.toContain('Everyday');
 });

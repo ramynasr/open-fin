@@ -5,7 +5,7 @@ import type { TransactionRow } from '@/shared/transactions';
 import { Money, useAmountsHidden } from '@/web/components/money';
 import { categoryIcon } from '@/web/lib/category-icons';
 import { seriesColor } from '@/web/lib/chart-colors';
-import type { Lookup } from './lookup';
+import { currencyOf, type Lookup } from './lookup';
 
 export interface CellProps {
   row: TransactionRow;
@@ -77,9 +77,9 @@ export function TagsCell({ tagIds, lookup }: { tagIds: string[]; lookup: Lookup 
 
 export function AmountCell({ row, lookup }: CellProps) {
   const isHidden = useAmountsHidden();
-  const currency = lookup.accounts.get(row.accountId)?.currency ?? 'CAD';
+  const currency = currencyOf(row, lookup);
   const amount = <Money amount={row.matchedAmount} currency={currency} tone="direction" />;
-  if (row.matchedAmount === row.amount) return amount;
+  if (!row.matchedPartIds) return amount;
   const whole = isHidden ? 'more' : formatMoney(row.amount, currency);
   return (
     <span title={`The whole split is ${whole}. Only the parts that match count here.`}>
@@ -89,7 +89,10 @@ export function AmountCell({ row, lookup }: CellProps) {
   );
 }
 
-const flagColours: Record<NonNullable<TransactionRow['flag']>, [label: string, colour: string]> = {
+export const flagColours: Record<
+  NonNullable<TransactionRow['flag']>,
+  [label: string, colour: string]
+> = {
   red: ['Red', 'var(--destructive)'],
   orange: ['Orange', seriesColor('copper')],
   yellow: ['Yellow', seriesColor('amber')],

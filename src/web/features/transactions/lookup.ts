@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { type Currency, defaultCurrency } from '@/shared/money';
 import type { Reference } from '@/shared/reference';
 import type { Transaction } from '@/shared/transactions';
 import { useReference } from '@/web/lib/reference';
@@ -18,6 +19,9 @@ const toLookup = (reference?: Reference) => ({
   tags: byId(reference?.tags),
 });
 export type Lookup = ReturnType<typeof toLookup>;
+
+export const currencyOf = ({ accountId }: Transaction, { accounts }: Lookup): Currency =>
+  accounts.get(accountId)?.currency ?? defaultCurrency;
 
 /** Its own tags and those of its parts. */
 export const allTagIds = ({ tagIds, parts }: Transaction): string[] => [

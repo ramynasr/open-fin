@@ -61,7 +61,7 @@ test('an expense is added with the keyboard and changes the balance', async ({ p
   // The register of this account alone, reached with a link.
   await page.goto(`/transactions?account=${account.id}`);
   await expect(totals(page)).toContainText('1 transaction');
-  await row(page, 'Lantern Books').click();
+  await row(page, 'Lantern Books').getByText('Lantern Books').click();
   const editor = page.getByRole('dialog', { name: 'Edit transaction' });
   await expect(editor.getByLabel('Amount', { exact: true })).toHaveValue('24.95');
   await editor.getByRole('button', { name: 'Money out, change to in' }).click();
@@ -123,7 +123,7 @@ test('a deleted transaction comes back with Undo', async ({ page, app }) => {
   await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(payee.toLowerCase());
 
   // The second click of a double click lands beside the editor, which stays open.
-  await row(page, payee).dblclick();
+  await row(page, payee).getByText(payee).dblclick();
   await expect(page.getByRole('dialog', { name: 'Edit transaction' })).toBeVisible();
   await page.getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByText('Nothing matches')).toBeVisible();
@@ -180,4 +180,215 @@ test('the order and the search live in the URL', async ({ page }) => {
   await page.getByRole('button', { name: 'Remove Text: “parsnip”' }).click();
   await expect(page.getByRole('searchbox')).toHaveValue('');
   await expect.poll(() => new URL(page.url()).search).toBe('?sort=amount');
+});
+
+/** Adds rows of a payee of this test's own, and an account to find them by. */
+const addRows = (path: string, payee: string, count: number) =>
+  withDatabase(path, (db) => {
+    const accountId = addAccount(db, { name: `${payee} account` }).id;
+    const payeeId = addPayee(db, payee).id;
+    db.transaction((tx) => {
+      for (let index = 0; index < count; index += 1) {
+        addTransaction(tx, { accountId, payeeId, amount: -100 - index });
+      }
+    });
+    return accountId;
+  });
+
+/** How many rows there are for each value of an expression, straight from the tables. */
+const counts = (path: string, expression: string, where: string) =>
+  withDatabase(path, (db) =>
+    Object.fromEntries(
+      db.$client
+        .prepare(
+          `select ${expression} as value, count(*) as count
+           from transactions t left join categories c on c.id = t.category_id
+           where t.deleted_at is null and ${where} group by 1`,
+        )
+        .raw()
+        .all() as [string, number][],
+    ),
+  );
+const selectRow = (page: Page, index: number) =>
+  rows(page).nth(index).getByRole('checkbox').click();
+const clickIn = (page: Page, button: string) =>
+  page.getByRole('dialog').getByRole('button', { name: button, exact: true }).click();
+
+test('three rows get another category and a tag in bulk', async ({ page, app }) => {
+  const account = addRows(app.databasePath, `Pebble Stop ${test.info().project.name}`, 5);
+  await page.goto(`/transactions?account=${account}`);
+  for (const index of [0, 1, 3]) await selectRow(page, index);
+  await expect(page.getByText('3 rows selected')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Category', exact: true }).click();
+  await choose(page, 'Category', 'groceries');
+  await clickIn(page, 'Change category');
+  await expect(page.getByText('3 transactions changed')).toBeVisible();
+  await expect(rows(page).filter({ hasText: 'Groceries' })).toHaveCount(3);
+
+  await page.getByRole('button', { name: 'Tags', exact: true }).click();
+  await choose(page, 'Tags to add', 'cottage');
+  await page.keyboard.press('Escape');
+  await clickIn(page, 'Change tags');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  const own = `t.account_id = '${account}'`;
+  expect(counts(app.databasePath, "coalesce(c.name, 'none')", own)).toEqual({
+    Groceries: 3,
+    none: 2,
+  });
+  const tags = `(select group_concat(g.name) from transaction_tags tt
+    join tags g on g.id = tt.tag_id where tt.transaction_id = t.id)`;
+  expect(
+    counts(app.databasePath, `c.name || ' ' || ${tags}`, `${own} and c.id is not null`),
+  ).toEqual({ 'Groceries Cottage': 3 });
+});
+
+test('everything that matches is changed, also what is not loaded, and nothing else', async ({
+  page,
+  app,
+}) => {
+  const payee = `Quill Post ${test.info().project.name}`;
+  const account = addRows(app.databasePath, payee, 450);
+  const isOwn = `t.account_id = '${account}'`;
+  const others = () => counts(app.databasePath, 't.flag', `not ${isOwn}`);
+  const before = others();
+
+  await page.goto(`/transactions?q=${encodeURIComponent(payee)}`);
+  await expect(totals(page)).toContainText('450 transactions');
+  await page.getByRole('checkbox', { name: 'Select all loaded rows' }).click();
+  await page.getByRole('button', { name: 'Select all 450 matching rows' }).click();
+  await selectRow(page, 2);
+  await expect(page.getByText('All matching rows selected, except 1')).toBeVisible();
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Purple flag' }).click();
+  await expect(page.getByText('449 transactions changed')).toBeVisible();
+  expect(counts(app.databasePath, "coalesce(t.flag, 'none')", isOwn)).toEqual({
+    purple: 449,
+    none: 1,
+  });
+  expect(others()).toEqual(before);
+
+  // The selection is gone with the action, so all of it is selected again.
+  await expect(page.getByText('selected', { exact: false })).toHaveCount(0);
+  await page.getByRole('checkbox', { name: 'Select all loaded rows' }).click();
+  await page.getByRole('button', { name: 'Select all 450 matching rows' }).click();
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByText('Nothing matches')).toBeVisible();
+  expect(counts(app.databasePath, "'left'", isOwn)).toEqual({});
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(totals(page)).toContainText('450 transactions');
+  expect(others()).toEqual(before);
+});
+
+test('a filter that finds one part of a split changes that part only', async ({ page, app }) => {
+  const name = test.info().project.name;
+  const [account, groceries] = withDatabase(app.databasePath, (db) => {
+    const categoryOf = (wanted: string) =>
+      db.$client.prepare('select id from categories where name = ?').pluck().get(wanted) as string;
+    const { id } = addAccount(db, { name: `Heron Hardware ${name}` });
+    const [food, fuel] = [categoryOf('Groceries'), categoryOf('Fuel')];
+    const parts = [
+      { amount: -3000, categoryId: food },
+      { amount: -2000, categoryId: fuel },
+    ];
+    const payeeId = addPayee(db, `Heron Hardware ${name}`).id;
+    addTransaction(db, { accountId: id, amount: -5000, date: today(), payeeId, parts });
+    return [id, food] as const;
+  });
+  const left = () =>
+    counts(
+      app.databasePath,
+      'c.name',
+      `t.account_id = '${account}' and t.exclude_from_reports = 1`,
+    );
+  const act = async (item: string) => {
+    await page.getByRole('button', { name: 'More' }).click();
+    await page.getByRole('menuitem', { name: item }).click();
+    await expect(page.getByRole('menu')).toHaveCount(0);
+  };
+  const said = page.getByText('1 split changed only in the parts that match.').first();
+
+  await page.goto(`/transactions?account=${account}&category=${groceries}`);
+  await expect(totals(page)).toContainText('1 transaction');
+  await page.getByRole('checkbox', { name: 'Select all loaded rows' }).click();
+  await expect(page.getByText('The matching row is selected')).toBeVisible();
+  await act('Leave out of reports');
+  await expect(said).toBeVisible();
+  expect(left()).toEqual({ Groceries: 1 });
+
+  // The same with the row picked by hand.
+  await expect(page.getByText('selected', { exact: false })).toHaveCount(0);
+  await selectRow(page, 0);
+  await act('Count in reports');
+  await expect.poll(left).toEqual({});
+  await expect(page.getByRole('button', { name: 'More' })).toBeEnabled();
+  await act('Delete');
+  const dialog = page.getByRole('alertdialog', { name: 'Delete 1 transaction?' });
+  await expect(dialog).toContainText('1 split goes with all parts');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(rows(page)).toHaveCount(1);
+});
+
+test('category, tags and review are changed in the table with the keyboard', async ({
+  page,
+  app,
+}) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 640, 'cards have no cells to edit');
+  const account = addRows(app.databasePath, `Finch Garden ${test.info().project.name}`, 2);
+  await page.goto(`/transactions?account=${account}`);
+  await expect(rows(page)).toHaveCount(2);
+  const grid = page.getByRole('grid', { name: 'Transactions' });
+  await grid.focus();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('c');
+  await expect(page.getByRole('combobox', { name: 'Search: Category' })).toBeFocused();
+  await page.keyboard.type('groc');
+  await expect(page.getByRole('option').first()).toHaveAttribute('data-highlighted');
+  await page.keyboard.press('Enter');
+  await expect(rows(page).nth(1)).toContainText('Groceries');
+  await expect(grid).toBeFocused();
+
+  await page.keyboard.press('t');
+  await expect(page.getByRole('combobox', { name: 'Search: Tags' })).toBeFocused();
+  await page.keyboard.type('cott');
+  await expect(page.getByRole('option').first()).toHaveAttribute('data-highlighted');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(rows(page).nth(1)).toContainText('Cottage');
+  await expect(grid).toBeFocused();
+
+  await page.keyboard.press('r');
+  await expect(rows(page).nth(1)).toContainText('Reviewed');
+  const state = "c.name || ' ' || t.reviewed";
+  await expect
+    .poll(() => counts(app.databasePath, state, `t.account_id = '${account}' and c.id is not null`))
+    .toEqual({ 'Groceries 1': 1 });
+});
+
+test('what is reviewed leaves the list of what is left to review', async ({ page, app }) => {
+  const account = addRows(app.databasePath, `Moss Tailor ${test.info().project.name}`, 3);
+  withDatabase(app.databasePath, (db) =>
+    db.$client
+      .prepare(
+        "update transactions set category_id = (select id from categories where name = 'Groceries') where account_id = ?",
+      )
+      .run(account),
+  );
+  await page.goto('/transactions');
+  const button = page.getByRole('button', { name: /^To review/ }).first();
+  await expect(button).toHaveText(/\d/);
+  await button.click();
+  await expect.poll(() => new URL(page.url()).search).toBe('?view=review');
+
+  await page.goto(`/transactions?view=review&account=${account}`);
+  await expect(rows(page)).toHaveCount(3);
+  await selectRow(page, 0);
+  await selectRow(page, 1);
+  await page.getByRole('button', { name: 'Mark reviewed' }).click();
+  await expect(rows(page)).toHaveCount(1);
+  await expect(page.getByText(/rows? selected/)).toHaveCount(0);
+  await expect(totals(page)).toContainText('1 transaction');
 });

@@ -1,22 +1,43 @@
 import type { TransactionRow } from '@/shared/transactions';
 import type { DataColumn } from '@/web/components/data-table';
+import { Money } from '@/web/components/money';
 import { formatDate } from '@/web/lib/date-text';
-import {
-  AmountCell,
-  CategoryCell,
-  FlagMark,
-  PendingMark,
-  payeeText,
-  ReviewedMark,
-  TagsCell,
-} from './cells';
-import { allNotes, allTagIds, type Lookup } from './lookup';
+import { AmountCell, CategoryCell, FlagMark, PendingMark, payeeText, ReviewedMark } from './cells';
+import { EditableCategory, EditableReviewed, EditableTags, type EditRow } from './editable-cells';
+import { allNotes, currencyOf, type Lookup } from './lookup';
 
-/** `isGrouped` is while a heading above the rows says which of them are pending. */
-export const registerColumns = (
-  lookup: Lookup,
-  isGrouped: boolean,
-): DataColumn<TransactionRow>[] => [
+const accountColumn = ({ accounts }: Lookup): DataColumn<TransactionRow> => ({
+  id: 'account',
+  header: 'Account',
+  cell: (row) => accounts.get(row.accountId)?.name,
+  width: 140,
+});
+
+const balanceColumn = (lookup: Lookup): DataColumn<TransactionRow> => ({
+  id: 'balance',
+  header: 'Balance',
+  cell: (row) =>
+    row.balance !== null && <Money amount={row.balance} currency={currencyOf(row, lookup)} />,
+  numeric: true,
+  defaultHidden: true,
+  width: 130,
+});
+
+interface ColumnOptions {
+  lookup: Lookup;
+  onEdit: EditRow;
+  /** A heading above the rows says which of them are pending. */
+  isGrouped: boolean;
+  /** All rows are of one account, which the filter or the page already names. */
+  isOneAccount: boolean;
+}
+
+export const registerColumns = ({
+  lookup,
+  onEdit,
+  isGrouped,
+  isOneAccount,
+}: ColumnOptions): DataColumn<TransactionRow>[] => [
   {
     id: 'date',
     header: 'Date',
@@ -40,7 +61,7 @@ export const registerColumns = (
   {
     id: 'category',
     header: 'Category',
-    cell: (row) => <CategoryCell row={row} lookup={lookup} />,
+    cell: (row) => <EditableCategory row={row} lookup={lookup} onEdit={onEdit} />,
   },
   {
     id: 'amount',
@@ -51,16 +72,13 @@ export const registerColumns = (
     hideable: false,
     width: 140,
   },
-  {
-    id: 'account',
-    header: 'Account',
-    cell: (row) => lookup.accounts.get(row.accountId)?.name,
-    width: 140,
-  },
+  ...(isOneAccount ? [] : [accountColumn(lookup)]),
+  // Only a list by date can be read as one balance leading to the next.
+  ...(isOneAccount && isGrouped ? [balanceColumn(lookup)] : []),
   {
     id: 'tags',
     header: 'Tags',
-    cell: (row) => <TagsCell tagIds={allTagIds(row)} lookup={lookup} />,
+    cell: (row) => <EditableTags row={row} lookup={lookup} onEdit={onEdit} />,
     width: 120,
   },
   { id: 'notes', header: 'Notes', cell: allNotes, defaultHidden: true },
@@ -74,7 +92,7 @@ export const registerColumns = (
   {
     id: 'reviewed',
     header: 'Reviewed',
-    cell: (row) => <ReviewedMark reviewed={row.reviewed} />,
+    cell: (row) => <EditableReviewed row={row} onEdit={onEdit} />,
     align: 'center',
     width: 84,
   },
@@ -88,7 +106,14 @@ export const registerColumns = (
   },
 ];
 
-export function TransactionCard({ row, lookup }: { row: TransactionRow; lookup: Lookup }) {
+interface TransactionCardProps {
+  row: TransactionRow;
+  lookup: Lookup;
+  /** All rows are of one account, so its name says nothing. */
+  isOneAccount: boolean;
+}
+
+export function TransactionCard({ row, lookup, isOneAccount }: TransactionCardProps) {
   return (
     <div className="flex justify-between gap-3">
       <div className="min-w-0 space-y-0.5">
@@ -105,9 +130,11 @@ export function TransactionCard({ row, lookup }: { row: TransactionRow; lookup: 
       </div>
       <div className="flex max-w-[45%] shrink-0 flex-col items-end gap-0.5">
         <AmountCell row={row} lookup={lookup} />
-        <span className="max-w-full truncate text-xs text-muted-foreground">
-          {lookup.accounts.get(row.accountId)?.name}
-        </span>
+        {!isOneAccount && (
+          <span className="max-w-full truncate text-xs text-muted-foreground">
+            {lookup.accounts.get(row.accountId)?.name}
+          </span>
+        )}
       </div>
     </div>
   );
