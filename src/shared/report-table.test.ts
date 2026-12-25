@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { periodsIn } from './dates.ts';
-import { averageOf, fullPeriods } from './report-table.ts';
+import { averageOfRow, fullPeriods } from './report-table.ts';
 import type { Figure } from './reports.ts';
 
 const figure = (amount: number, count = 1): Figure => ({
@@ -60,20 +60,20 @@ describe('fullPeriods', () => {
   });
 });
 
-describe('averageOf', () => {
+describe('averageOfRow', () => {
   const periods = ['2026-01', '2026-02', '2026-03', '2026-04'];
   const span = { key: '2026-01..2026-03', count: 3 };
 
   it('counts a period without lines as zero, and leaves out what is not in the span', () => {
     const figures = [figure(3000, 2), null, figure(600, 1), figure(99_999, 9)];
-    expect(averageOf(figures, periods, span)).toEqual({ amount: 1200, count: 3 });
+    expect(averageOfRow(figures, periods, span)).toEqual({ amount: 1200, count: 3 });
     const later = { key: '2026-02..2026-03', count: 2 };
-    expect(averageOf(figures, periods, later)).toEqual({ amount: 300, count: 1 });
+    expect(averageOfRow(figures, periods, later)).toEqual({ amount: 300, count: 1 });
   });
 
   it('rounds to the nearest cent, halves away from zero', () => {
     const average = (sum: number, count: number) =>
-      averageOf([figure(sum)], periods, { key: '2026-01', count }).amount;
+      averageOfRow([figure(sum)], periods, { key: '2026-01', count }).amount;
     expect([average(100, 3), average(200, 3), average(5, 2), average(-5, 2)]).toEqual([
       33, 67, 3, -3,
     ]);
@@ -84,6 +84,6 @@ describe('averageOf', () => {
   it('can be of another amount of the figures', () => {
     const figures = [{ ...figure(10), income: 70 }];
     const one = { key: '2026-01', count: 1 };
-    expect(averageOf(figures, periods, one, ({ income }) => income).amount).toBe(70);
+    expect(averageOfRow(figures, periods, one, ({ income }) => income).amount).toBe(70);
   });
 });

@@ -5,7 +5,7 @@ import { savedReports } from '../../../db/schema/index.ts';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import { today } from '../../../shared/dates.ts';
-import { averageOf, fullPeriods } from '../../../shared/report-table.ts';
+import { averageOfRow, fullPeriods } from '../../../shared/report-table.ts';
 import type { Report, ReportGroup, ReportLinesPage } from '../../../shared/reports.ts';
 import type { SavedReport, SavedReportConfig } from '../../../shared/saved-reports.ts';
 import { reassignCategory, reassignPayee, reassignTag } from '../../lib/reassign.ts';
@@ -105,7 +105,7 @@ describe('the seeded records, against separate SQL', () => {
       [...groups, { ...total, name: 'Total', periods }].map((row) => [
         key({ currency, name: row.name }),
         row.amount,
-        averageOf(row.periods, report.periods, span).amount,
+        averageOfRow(row.periods, report.periods, span).amount,
       ]),
     );
     expect(found.toSorted()).toEqual(expected.toSorted());
@@ -133,7 +133,7 @@ describe('the seeded records, against separate SQL', () => {
     const [section] = report.currencies;
     const [group] = section?.groups ?? [];
     if (!span || !section || !group) throw new Error('Nothing was spent');
-    const { amount, count } = averageOf(group.periods, report.periods, span);
+    const { amount, count } = averageOfRow(group.periods, report.periods, span);
     const page = await get<ReportLinesPage>(
       app,
       `/lines?${dates}&currency=${section.currency}&group=${group.key}&period=${span.key}`,

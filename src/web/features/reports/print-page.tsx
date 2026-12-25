@@ -5,7 +5,7 @@ import { ArrowLeft, Printer } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { today } from '@/shared/dates';
 import { formatMoney } from '@/shared/money';
-import { averageOf, fullPeriods, type ReportRow, reportRows } from '@/shared/report-table';
+import { averageOfRow, fullPeriods, type ReportRow, reportRows } from '@/shared/report-table';
 import type { CurrencyReport, Report, ReportGroup } from '@/shared/reports';
 import type { ReportView } from '@/shared/saved-reports';
 import { Money } from '@/web/components/money';
@@ -127,7 +127,7 @@ function PaperTables({ report, section, view }: PaperProps) {
     const averages = span && {
       name: `Average per full ${bucket}`,
       cells: rows.map(({ periods, amountOf }) =>
-        money(averageOf(periods, report.periods, span, amountOf).amount),
+        money(averageOfRow(periods, report.periods, span, amountOf).amount),
       ),
     };
     return (
@@ -181,7 +181,7 @@ function PaperTables({ report, section, view }: PaperProps) {
           money(row.total.amount),
           isMatrix
             ? span
-              ? money(averageOf(row.periods, report.periods, span).amount)
+              ? money(averageOfRow(row.periods, report.periods, span).amount)
               : '–'
             : shareText('share' in row.total ? (row.total as ReportGroup).share : null),
           ...(isApart ? [money(row.total.refunds)] : []),

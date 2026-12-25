@@ -14,7 +14,7 @@ import {
 } from 'react';
 import { today } from '@/shared/dates';
 import { formatMoney } from '@/shared/money';
-import { averageOf, fullPeriods, type PeriodSpan } from '@/shared/report-table';
+import { averageOfRow, fullPeriods, type PeriodSpan } from '@/shared/report-table';
 import type { Drill, Figure, ReportGroup } from '@/shared/reports';
 import { useAmountsHidden } from '@/web/components/money';
 import { useMediaQuery } from '@/web/lib/use-media-query';
@@ -80,7 +80,7 @@ export function ReportMatrix({ report, section, onDrill }: FigureProps) {
             ? { currency, ...drill, ...(period && { period }) }
             : undefined,
       });
-      const average = span && averageOf(periods, report.periods, span, amountOf);
+      const average = span && averageOfRow(periods, report.periods, span, amountOf);
       return {
         ...row,
         leftOut: total.leftOut,

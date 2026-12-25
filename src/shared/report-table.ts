@@ -41,7 +41,7 @@ export function perPeriod(amount: number, count: number): number {
  * The average of a row per full period, and how many lines are behind it. A period without lines
  * counts as zero.
  */
-export function averageOf(
+export function averageOfRow(
   figures: readonly (Figure | null)[],
   periods: readonly string[],
   span: PeriodSpan,
@@ -147,7 +147,7 @@ export function reportCsv(report: Report, layout: ExportLayout, on: string): str
       return [
         ...[currency, kind, level, name, parent, { amount: amountOf(total) }],
         ...extras(total, row),
-        span && { amount: averageOf(periods, report.periods, span, amountOf).amount },
+        span && { amount: averageOfRow(periods, report.periods, span, amountOf).amount },
         ...periods.map((figure) => figure && { amount: amountOf(figure) }),
       ];
     }),
