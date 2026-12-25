@@ -9,7 +9,7 @@ import {
 } from '../src/shared/dates';
 import type { LedgerLine } from '../src/shared/ledger';
 import { formatMoney } from '../src/shared/money';
-import { inCurrency, readLines, rowCount, spent, spentBy } from './ledger';
+import { earned, inCurrency, readLines, rowCount, spent, spentBy } from './ledger';
 import { expect, test } from './test';
 
 const thisMonth = periodOf(today(), 'month');
@@ -136,6 +136,95 @@ for (const [by, { label, keysOf }] of Object.entries(groupings)) {
     const list = section(page).getByRole('grid');
     await expect(list).toHaveAttribute('aria-rowcount', /\d/);
     await expect(row(page, lines.at(-1)?.id ?? '')).toBeVisible();
+    expect(await overflow(page)).toBe(0);
+  });
+}
+
+test('the flow relates the spending to the income', async ({ page, app }) => {
+  const { from, to } = periodRange(lastMonth);
+  const lines = inCurrency(readLines(app.databasePath, { from, to }), 'CAD');
+  const [income, spending] = [earned(lines), spent(lines)];
+  expect(income).toBeGreaterThan(0);
+  const [largest] = spentBy(expenses(lines), groupings.category.keysOf);
+  if (!largest) throw new Error('Nothing was spent last month');
+  const share = (amount: number) => `${((amount * 100) / income).toFixed(1)}%`;
+
+  await page.goto(`/spending?period=${lastMonth}&view=flow`);
+  const flow = page.getByRole('figure', { name: 'From income to spending by category, CAD' });
+  const rest = income - spending;
+  const side = flow.getByRole('list', { name: rest < 0 ? 'Came from' : 'Went to' });
+  if (rest !== 0)
+    await expect(side.getByRole('listitem').last()).toContainText(cad(Math.abs(rest)));
+  await expect(section(page)).toContainText(`${share(spending)} of the ${cad(income)}`);
+  const group = flow.getByRole('list', { name: 'Went to' }).getByRole('button').first();
+  await expect(group).toContainText(`${cad(largest.amount)} ${share(largest.amount)}`);
+  await group.press('Enter');
+  await expect(panel(page)).toContainText(cad(largest.amount));
+  await page.keyboard.press('Escape');
+  await expect(panel(page)).toHaveCount(0);
+  await flow.locator('svg g').first().click();
+  await expect(page.getByRole('dialog', { name: /^Income: / })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel(page)).toHaveCount(0);
+
+  await choose(page, 'Payee');
+  // More can come back from a payee than was spent there, which has no place in a flow.
+  const isFlow = spentBy(expenses(lines), groupings.payee.keysOf).every(
+    ({ amount }) => amount >= 0,
+  );
+  const byPayee = isFlow ? 'From income to spending by payee, CAD' : 'Spending by payee, CAD';
+  await expect(page.getByRole('figure', { name: byPayee })).toBeVisible();
+  expect(await overflow(page)).toBe(0);
+  // Tags overlap, so their bands would add up to more than the income.
+  await choose(page, 'Tag');
+  await expect(page.getByRole('figure', { name: 'Spending by tag, CAD' })).toBeVisible();
+  await expect(section(page)).toContainText(`${share(spending)} of the ${cad(income)}`);
+  expect(await overflow(page)).toBe(0);
+});
+
+for (const [by, { keysOf }] of Object.entries(groupings)) {
+  test(`the grid has the last 12 months by ${by}`, async ({ page, app }) => {
+    const months = Array.from({ length: 12 }, (_, index) => addPeriods(lastMonth, index - 11));
+    const range = { from: `${months[0]}-01`, to: periodRange(lastMonth).to };
+    const lines = expenses(readLines(app.databasePath, range));
+    const [largest] = spentBy(lines, keysOf);
+    if (!largest) throw new Error('Nothing was spent in twelve months');
+    const own = lines.filter((line) => keysOf(line).includes(largest.key));
+    const inMonth = (all: LedgerLine[], month: string) =>
+      all.filter(({ date }) => date.startsWith(month));
+    const row = (all: LedgerLine[]) => {
+      const sums = months.map((month) => inMonth(all, month));
+      return [...sums.map((some) => (some.length > 0 ? cad(spent(some)) : '–')), cad(spent(all))];
+    };
+    const difference = (all: LedgerLine[]) =>
+      Math.abs(spent(inMonth(all, lastMonth)) - spent(inMonth(all, months[10] as string)));
+
+    await page.goto(`/spending?period=${lastMonth}&view=grid&by=${by}`);
+    const grid = page.getByRole('table', { name: `Last 12 months by ${by}, CAD` });
+    for (const [at, all] of [
+      [1, own],
+      [-1, lines],
+    ] as const) {
+      const cells = grid.getByRole('row').nth(at).getByRole('cell');
+      await expect(cells).toHaveCount(15);
+      const texts = await cells.allInnerTexts();
+      expect(texts.slice(0, 13)).toEqual(row(all));
+      expect(texts[13]).toContain(cad(difference(all)));
+    }
+    // It starts at the latest figures, with the older ones a scroll away.
+    const hidden = await grid.evaluate(({ parentElement: frame }) =>
+      frame ? frame.scrollWidth - frame.clientWidth - frame.scrollLeft : null,
+    );
+    expect(Math.abs(hidden ?? 99)).toBeLessThanOrEqual(1);
+    const first = grid.getByRole('row').nth(1);
+    await first.getByRole('cell').nth(11).getByRole('button').press('Enter');
+    await expect(panel(page)).toContainText(cad(spent(inMonth(own, lastMonth))));
+    await page.keyboard.press('Escape');
+    await expect(panel(page)).toHaveCount(0);
+    await first.getByRole('rowheader').getByRole('button').press('Enter');
+    await expect(panel(page)).toContainText(
+      `${cad(largest.amount)}${own.length.toLocaleString('en-CA')} line`,
+    );
     expect(await overflow(page)).toBe(0);
   });
 }
@@ -287,7 +376,7 @@ test('what needs a category or a look leads to its lines in the register', async
 
 test('quarters and years fit the screen in every view', async ({ page }) => {
   for (const per of ['quarter', 'year']) {
-    for (const view of ['bars', 'shares', 'list']) {
+    for (const view of ['bars', 'shares', 'flow', 'grid', 'list']) {
       await page.goto(`/spending?per=${per}&view=${view}`);
       await settled(page);
       await expect(total(page)).toBeVisible();

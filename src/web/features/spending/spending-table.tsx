@@ -6,6 +6,7 @@ import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { DeltaBadge, type DeltaBadgeProps } from '@/web/components/delta-badge';
 import { Money, useAmountsHidden } from '@/web/components/money';
 import { shareText } from '@/web/features/reports/report-table';
+import { shareOf } from './spending-flow';
 
 /**
  * What `DeltaBadge` needs for a figure and the one it is compared with. More spending is bad news. With
@@ -38,6 +39,8 @@ interface SpendingTableProps {
   /** Whether there are records of only a part of that. */
   isPartly: boolean;
   isByTag: boolean;
+  /** Shows shares of this income in place of shares of the total. */
+  income?: number;
   onOpenGroup: (key: string) => void;
 }
 
@@ -49,11 +52,14 @@ export function SpendingTable({
   comparedWith,
   isPartly,
   isByTag,
+  income,
   onOpenGroup,
 }: SpendingTableProps) {
   const { currency, groups, total, compared } = section;
   const change = useChange(currency, isPartly);
   const money = (amount: number) => <Money amount={amount} currency={currency} />;
+  const shareIn = ({ amount, share }: SpendingGroup) =>
+    income === undefined ? share : shareOf(amount, income);
   const columns: DataColumn<SpendingGroup>[] = [
     { id: 'name', header: heading, value: ({ name }) => name, width: 220, footer: 'Total' },
     {
@@ -66,10 +72,10 @@ export function SpendingTable({
     },
     {
       id: 'share',
-      header: 'Share of total',
+      header: income === undefined ? 'Share of total' : 'Share of income',
       numeric: true,
-      value: ({ share }) => share,
-      cell: ({ share }) => shareText(share),
+      value: shareIn,
+      cell: (group) => shareText(shareIn(group)),
     },
   ];
   if (comparedWith && compared !== null) {
@@ -109,7 +115,7 @@ export function SpendingTable({
         <div className="flex justify-between gap-3">
           <span className="min-w-0">
             <span className="block truncate">{group.name}</span>
-            <span className="block text-xs text-muted-foreground">{shareText(group.share)}</span>
+            <span className="block text-xs text-muted-foreground">{shareText(shareIn(group))}</span>
           </span>
           <span className="text-right">
             {money(group.amount)}
