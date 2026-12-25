@@ -30,6 +30,7 @@ import {
   groupingLabels,
   periodLabel,
 } from '@/web/features/reports/report-search';
+import { useChange } from '@/web/features/reports/use-change';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { type OwnParams, useUrlFilter } from '@/web/lib/url-filter';
@@ -49,7 +50,7 @@ import {
   spanLabel,
   withDates,
 } from './spending-search';
-import { SpendingTable, useChange } from './spending-table';
+import { SpendingTable } from './spending-table';
 
 export function SpendingPage() {
   const on = today();
@@ -146,7 +147,10 @@ function CurrencySection({ state, spending, section, show }: SectionProps) {
   const openDetail = useOpenDetail();
   const openGroup: OpenGroup = (key, options) =>
     openDetail(groupTarget(state, key, today(), options));
-  const change = useChange(currency, other.partlySince !== null)(total.amount, compared);
+  const change = useChange(currency, other.partlySince !== null, { marksNew: true })(
+    total.amount,
+    compared,
+  );
   const suffix = current.currencies.length > 1 ? `, ${currency}` : '';
   const isCompared = query.compare !== 'none';
   const comparison = compareLabel(query.compare, unit);
@@ -343,28 +347,26 @@ function Callouts({
   const { data: reference } = useReference();
   const config = spendingConfig({ period, by: 'category' });
   if (!reference || uncategorised.count + unreviewed.count === 0) return null;
-  const link = ({ count, kinds }: Unsettled, text: string, own: Filter, drill: Partial<Drill>) =>
-    count > 0 && (
+  const link = ({ count }: Unsettled, text: string, own: Filter, drill: Partial<Drill>) => {
+    const found = registerFilter({
+      filter: { ...filter, ...own },
+      config,
+      drill: { currency, ...drill },
+      categories: reference.categories,
+      accounts: reference.accounts,
+    });
+    if (count === 0 || !found) return null;
+    return (
       <Link
         to="/transactions"
         // The register keeps its filter under the same names.
-        search={
-          filterToParams(
-            registerFilter({
-              filter: { ...filter, ...own },
-              config,
-              drill: { currency, ...drill },
-              kinds,
-              categories: reference.categories,
-              accounts: reference.accounts,
-            }).filter,
-          ) as never
-        }
+        search={filterToParams(found.filter) as never}
         className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'whitespace-normal')}
       >
         {text} <ArrowUpRight aria-hidden />
       </Link>
     );
+  };
   const lines = (count: number) => (count === 1 ? 'line' : 'lines');
   return (
     <div className="flex flex-wrap gap-2">

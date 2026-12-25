@@ -2,9 +2,20 @@ import { z } from 'zod';
 import { type DateRangeSpec, dateRangeSpec, resolveRange } from './dates.ts';
 import { idSchema } from './ids.ts';
 import type { LedgerFilter } from './ledger.ts';
-import { categoryKinds, transactionStatuses } from './lists.ts';
+import { categoryKinds, countedSides, directions, transactionStatuses } from './lists.ts';
 
 const ids = z.array(idSchema).optional();
+const recordParts = {
+  accountIds: ids,
+  categoryIds: ids,
+  ownCategoryIds: ids,
+  uncategorised: z.boolean().optional(),
+  tagIds: ids,
+  untagged: z.boolean().optional(),
+  payeeIds: ids,
+  noPayee: z.boolean().optional(),
+};
+type RecordParts = z.infer<z.ZodObject<typeof recordParts>>;
 const size = z.int().min(0).optional();
 const excludable = ['accounts', 'categories', 'tags', 'payees'] as const;
 
@@ -21,20 +32,21 @@ export const filterSchema = z
       .trim()
       .transform((text) => text || undefined)
       .optional(),
-    accountIds: ids,
-    categoryIds: ids,
-    uncategorised: z.boolean().optional(),
-    tagIds: ids,
-    untagged: z.boolean().optional(),
-    payeeIds: ids,
+    ...recordParts,
+    /** Turns these lists around: everything but what is in them. */
     exclude: z.array(z.enum(excludable)).optional(),
+    /** Leaves these out of what the other parts find. */
+    except: z.strictObject(recordParts).optional(),
     dates: dateRangeSpec.optional(),
     minAmount: size,
     maxAmount: size,
+    direction: z.enum(directions).optional(),
     status: z.enum(transactionStatuses).optional(),
     reviewed: z.boolean().optional(),
     flagged: z.boolean().optional(),
     kinds: z.array(z.enum(categoryKinds)).optional(),
+    countsAs: z.enum(countedSides).optional(),
+    inReports: z.boolean().optional(),
   })
   .refine(({ minAmount = 0, maxAmount = Number.MAX_SAFE_INTEGER }) => minAmount <= maxAmount, {
     message: 'The largest amount is below the smallest',
@@ -42,8 +54,11 @@ export const filterSchema = z
   });
 export type Filter = z.infer<typeof filterSchema>;
 
-/** Stands for "without a category" or "without a tag" among ids, in URLs and in pickers. */
+/** Stands for "without a category", tag or payee among ids, in URLs and in pickers. */
 export const none = 'none';
+
+/** Goes before the id of a category to mean only what is directly in it, in URLs and in reports. */
+export const ownPrefix = 'own_';
 
 /**
  * How one part is written in the URL. Values are joined with dots, because commas and most other
@@ -56,39 +71,156 @@ interface Param<Field extends keyof Filter = keyof Filter> {
   read: (text: string) => Filter | null;
 }
 
-function picked<
-  Key extends 'accountIds' | 'categoryIds' | 'tagIds' | 'payeeIds',
-  NoneKey extends 'uncategorised' | 'untagged' = never,
->(
-  name: (typeof excludable)[number],
-  key: Key,
-  noneKey?: NoneKey,
-): Param<Key | NoneKey | 'exclude'> {
+/** Which records a filter names for one of its lists: some, only directly in some, or none at all. */
+export interface Picked {
+  ids: string[];
+  /** Categories without what is under them. Always empty for other records. */
+  own: string[];
+  none: boolean;
+}
+export type RecordList = (typeof excludable)[number];
+
+/** The word for one record of each list, as in a search, a chip or the grouping of a report. */
+export const recordLists = {
+  account: 'accounts',
+  category: 'categories',
+  tag: 'tags',
+  payee: 'payees',
+} as const satisfies Record<string, RecordList>;
+
+/** Where a filter keeps the records of each list. */
+export const recordFields = {
+  accounts: { ids: 'accountIds' },
+  categories: { ids: 'categoryIds', own: 'ownCategoryIds', none: 'uncategorised' },
+  tags: { ids: 'tagIds', none: 'untagged' },
+  payees: { ids: 'payeeIds', none: 'noPayee' },
+} as const satisfies Record<RecordList, RecordFields>;
+interface RecordFields {
+  ids: 'accountIds' | 'categoryIds' | 'tagIds' | 'payeeIds';
+  own?: 'ownCategoryIds';
+  none?: 'uncategorised' | 'untagged' | 'noPayee';
+}
+
+function readPicked(parts: RecordParts, list: RecordList): Picked {
+  const { ids, own, none }: RecordFields = recordFields[list];
   return {
-    fields: [key, ...(noneKey ? [noneKey] : []), 'exclude'],
-    write(filter) {
-      const values = [...new Set(filter[key])].sort();
-      if (noneKey && filter[noneKey]) values.push(none);
-      if (values.length === 0) return undefined;
-      return [...(filter.exclude?.includes(name) ? ['not'] : []), ...values].join('.');
-    },
-    read(text) {
-      const values = text.split('.');
-      const isExcluded = values[0] === 'not';
-      if (isExcluded) values.shift();
-      const hasNone = noneKey !== undefined && values.at(-1) === none;
-      if (hasNone) values.pop();
-      if (values.length === 0 && !hasNone) return null;
-      return {
-        ...(values.length > 0 && { [key]: values }),
-        ...(hasNone && { [noneKey]: true }),
-        ...(isExcluded && { exclude: [name] }),
-      };
-    },
+    ids: [...new Set(parts[ids])],
+    own: [...new Set(own && parts[own])],
+    none: Boolean(none && parts[none]),
   };
 }
 
-const yesOrNo = <Key extends 'reviewed' | 'flagged'>(key: Key): Param<Key> => ({
+function writePicked(list: RecordList, picked: Picked): RecordParts {
+  const { ids, own, none }: RecordFields = recordFields[list];
+  return {
+    ...(picked.ids.length > 0 && { [ids]: picked.ids }),
+    ...(own && picked.own.length > 0 && { [own]: picked.own }),
+    ...(none && picked.none && { [none]: true }),
+  };
+}
+
+export const noRecords: Picked = { ids: [], own: [], none: false };
+export const hasRecords = ({ ids, own, none }: Picked) => none || ids.length + own.length > 0;
+export const joinPicked = (a: Picked, b: Picked): Picked => ({
+  ids: [...new Set([...a.ids, ...b.ids])],
+  own: [...new Set([...a.own, ...b.own])],
+  none: a.none || b.none,
+});
+
+/** The records a filter wants and those it leaves out, whichever way it says so. */
+export function pickedIn(filter: Filter, list: RecordList): { wanted: Picked; left: Picked } {
+  const [main, left] = [readPicked(filter, list), readPicked(filter.except ?? {}, list)];
+  return filter.exclude?.includes(list)
+    ? { wanted: noRecords, left: joinPicked(main, left) }
+    : { wanted: main, left };
+}
+
+/** The filter with other records in one list, in the shortest way to say it. */
+export function withPicked(
+  filter: Filter,
+  list: RecordList,
+  { wanted, left }: { wanted: Picked; left: Picked },
+): Filter {
+  const isTurned = !hasRecords(wanted) && hasRecords(left);
+  const fields: string[] = Object.values(recordFields[list]);
+  const others = <Parts extends object>(parts: Parts) =>
+    Object.fromEntries(Object.entries(parts).filter(([key]) => !fields.includes(key))) as Parts;
+  const { exclude = [], except = {}, ...rest } = filter;
+  const turned = [...exclude.filter((other) => other !== list), ...(isTurned ? [list] : [])];
+  const apart = { ...others(except), ...(!isTurned && writePicked(list, left)) };
+  return {
+    ...others(rest),
+    ...writePicked(list, isTurned ? left : wanted),
+    ...(turned.length > 0 && { exclude: turned }),
+    ...(Object.keys(apart).length > 0 && { except: apart }),
+  };
+}
+
+/** What a filter in a URL can hold: a longer one would not fit beside the rest of the request. */
+export const mostRecords = 300;
+export const longestText = 300;
+
+/** Why a filter is too much for a URL, or null when it is not. */
+export function tooMuchFor(filter: Filter): string | null {
+  if ((filter.text?.length ?? 0) > longestText) {
+    return `This text is too long. ${longestText} characters is the most`;
+  }
+  const count = excludable
+    .flatMap((list) => Object.values(pickedIn(filter, list)))
+    .reduce((sum, { ids, own }) => sum + ids.length + own.length, 0);
+  return count > mostRecords ? `This names too many records. ${mostRecords} is the most` : null;
+}
+
+/** For a schema of what is sent: `.superRefine(refuseTooMuch)`. What is stored is still read. */
+export function refuseTooMuch(filter: Filter, context: z.core.$RefinementCtx) {
+  const message = tooMuchFor(filter);
+  if (message) context.addIssue({ code: 'custom', message });
+}
+
+type FieldsOf<List extends RecordList> =
+  (typeof recordFields)[List][keyof (typeof recordFields)[List]] & keyof Filter;
+
+const picked = <List extends RecordList>(
+  list: List,
+): Param<FieldsOf<List> | 'exclude' | 'except'> => {
+  const { own, none: noneKey }: RecordFields = recordFields[list];
+  const write = ({ ids, own, none: hasNone }: Picked) => [
+    ...ids.toSorted(),
+    ...own.toSorted().map((id) => ownPrefix + id),
+    ...(hasNone ? [none] : []),
+  ];
+  const isOwn = (value: string) => own !== undefined && value.startsWith(ownPrefix);
+  const read = (values: string[]): Picked => {
+    const hasNone = noneKey !== undefined && values.at(-1) === none;
+    const ids = hasNone ? values.slice(0, -1) : values;
+    return {
+      ids: ids.filter((value) => !isOwn(value)),
+      own: ids.filter(isOwn).map((id) => id.slice(ownPrefix.length)),
+      none: hasNone,
+    };
+  };
+  return {
+    fields: [...(Object.values(recordFields[list]) as FieldsOf<List>[]), 'exclude', 'except'],
+    write(filter) {
+      const { wanted, left } = pickedIn(filter, list);
+      const apart = hasRecords(left) ? ['not', ...write(left)] : [];
+      return [...write(wanted), ...apart].join('.') || undefined;
+    },
+    read(text) {
+      const values = text.split('.');
+      const at = values.indexOf('not');
+      const [wanted, left] = at < 0 ? [values, null] : [values.slice(0, at), values.slice(at + 1)];
+      // A list that ends in "not", or is empty, says nothing.
+      if (left?.length === 0) return null;
+      return withPicked({}, list, {
+        wanted: read(wanted),
+        left: left ? read(left) : noRecords,
+      });
+    },
+  };
+};
+
+const yesOrNo = <Key extends 'reviewed' | 'flagged' | 'inReports'>(key: Key): Param<Key> => ({
   fields: [key],
   write: ({ [key]: value }) => (value === undefined ? undefined : value ? 'yes' : 'no'),
   read: (text) => (text === 'yes' || text === 'no' ? { [key]: text === 'yes' } : null),
@@ -128,10 +260,10 @@ const params = {
     write: ({ text }) => text?.trim() || undefined,
     read: (text) => ({ text }),
   },
-  account: picked('accounts', 'accountIds'),
-  category: picked('categories', 'categoryIds', 'uncategorised'),
-  tag: picked('tags', 'tagIds', 'untagged'),
-  payee: picked('payees', 'payeeIds'),
+  account: picked('accounts'),
+  category: picked('categories'),
+  tag: picked('tags'),
+  payee: picked('payees'),
   date: {
     fields: ['dates'],
     write: ({ dates }) => dates && writeDates(dates),
@@ -149,6 +281,11 @@ const params = {
       return { ...(min && { minAmount: Number(min) }), ...(max && { maxAmount: Number(max) }) };
     },
   },
+  direction: {
+    fields: ['direction'],
+    write: ({ direction }) => direction,
+    read: (text) => ({ direction: text as Filter['direction'] }),
+  },
   status: {
     fields: ['status'],
     write: ({ status }) => status,
@@ -162,6 +299,12 @@ const params = {
       categoryKinds.filter((kind) => kinds?.includes(kind)).join('.') || undefined,
     read: (text) => ({ kinds: text.split('.') as Filter['kinds'] }),
   },
+  counts: {
+    fields: ['countsAs'],
+    write: ({ countsAs }) => countsAs,
+    read: (text) => ({ countsAs: text as Filter['countsAs'] }),
+  },
+  reports: yesOrNo('inReports'),
 } satisfies Record<string, Param>;
 
 /** `never`, so a type error below, while a field of `Filter` is in no param and would be lost. */
@@ -193,7 +336,13 @@ function readParams(values: Record<string, unknown>): { filter: Filter; unreadab
     if (!data) unreadable.push(name);
     else {
       const exclude = [...(filter.exclude ?? []), ...(data.exclude ?? [])];
-      Object.assign(filter, data, exclude.length > 0 && { exclude });
+      const except = { ...filter.except, ...data.except };
+      Object.assign(
+        filter,
+        data,
+        exclude.length > 0 && { exclude },
+        Object.keys(except).length > 0 && { except },
+      );
     }
   }
   return { filter, unreadable };
@@ -202,6 +351,10 @@ function readParams(values: Record<string, unknown>): { filter: Filter; unreadab
 /** The filter in a page's search params. Parts that cannot be read are left out. */
 export const filterFromParams = (values: Record<string, unknown>): Filter =>
   readParams(values).filter;
+
+/** The names of the parts that `filterFromParams` leaves out, for a page to say so. */
+export const unreadableParams = (values: Record<string, unknown>): string[] =>
+  readParams(values).unreadable;
 
 /** The same filter without empty parts, for example a list of accounts with nothing in it. */
 export const tidyFilter = (filter: Filter): Filter => filterFromParams(filterToParams(filter));
@@ -247,6 +400,7 @@ export const filterQuery = z
         message: 'Not a filter this can be read as',
       });
     }
+    refuseTooMuch(filter, context);
     return filter;
   });
 

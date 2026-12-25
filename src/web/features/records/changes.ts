@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { z } from 'zod';
+import type { AdjustedFilter } from '@/shared/records';
 import { ApiError } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
 import { useReference } from '@/web/lib/reference';
@@ -14,13 +15,43 @@ export const holders = [
   ...(['plan', 'recurring', 'refunds', 'notifications', 'imports'] as const),
 ];
 
+const named = z.array(
+  z.object({ use: z.enum(['savedFilters', 'savedReports']), name: z.string() }),
+) satisfies z.ZodType<AdjustedFilter[]>;
+const filterAnswer = z.object({ adjusted: named.default([]), emptied: named.default([]) });
+
+const useNames = { savedFilters: 'filter', savedReports: 'report' } as const;
+const listed = new Intl.ListFormat('en-CA', { type: 'conjunction' });
+
+/** Names the saved filters and reports that a change was not good for, for longer than other messages. */
+function tellFilters(filters: AdjustedFilter[], description: string) {
+  if (filters.length === 0) return;
+  const names = listed.format(
+    filters.map(({ use, name }) => `the saved ${useNames[use]} “${name}”`),
+  );
+  toast.warning(`Have a look at ${names}`, {
+    description,
+    duration: 20_000,
+    closeButton: true,
+  });
+}
+
 /** Sends a change to a category, tag or payee: `change.mutate(() => send(…))`. */
 export function useRecordChange(feature: RecordFeature, onDone?: () => void) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (request: () => Promise<unknown>) => request(),
-    onSuccess: () => {
+    onSuccess: (answer) => {
       onDone?.();
+      const { adjusted = [], emptied = [] } = filterAnswer.safeParse(answer).data ?? {};
+      tellFilters(
+        adjusted,
+        'What it asks for and what it leaves out became the same, so one of the two is gone from it.',
+      );
+      tellFilters(
+        emptied,
+        'It finds nothing now, because what it asks for is under something that it leaves out.',
+      );
       void invalidate(client, feature, ...holders);
     },
     onError: (error) => {

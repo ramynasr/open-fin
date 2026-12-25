@@ -3,7 +3,7 @@ import { importBatches, payeeAliases, rules } from '../../../db/schema/index.ts'
 import { randomFor } from '../../../db/seed/index.ts';
 import { nameKey } from '../../../shared/names.ts';
 import { conditionsLike, type RuleOffer } from '../../../shared/rule-offer.ts';
-import type { RuleItem } from '../../../shared/rules.ts';
+import { type RuleItem, runRules } from '../../../shared/rules.ts';
 import type { Transaction } from '../../../shared/transactions.ts';
 import { type DraftTransaction, emit } from '../../lib/hooks.ts';
 import {
@@ -15,6 +15,7 @@ import {
   requester,
   testApp,
 } from '../../lib/testing.ts';
+import { readBook } from './run.ts';
 
 const looksFor = (field: 'original' | 'payee', match: string, ...words: string[]) => ({
   payee: { field, match, groups: [words] },
@@ -199,6 +200,93 @@ describe('after “Always”, the next import', () => {
     expect(offer).toMatchObject({ kind: 'add', over: [{ name: 'Large' }, { name: 'Other card' }] });
   });
 
+  it('says which rule for some amounts no longer keeps these without a category', async () => {
+    const { coffee, dining, add, accept, broughtIn } = open();
+    const amount = { direction: 'out', compare: { is: 'greater', value: 10_000 } };
+    const maple = looksFor('original', 'contains', 'maple');
+    const actions = { reviewed: true };
+    await add({
+      name: 'Look first',
+      conditions: { ...maple, amount },
+      actions,
+      stopProcessing: true,
+    });
+    await add({ name: 'Goes on', conditions: { ...maple, amount }, actions });
+    await add({ name: 'For all', conditions: maple, actions: { categoryId: coffee } });
+    const large = { amount: -20_000 };
+    expect(await broughtIn(text, undefined, large)).toEqual([null]);
+    const over = [{ name: 'Look first', actions, isLimited: true, isUnsure: false }];
+    expect(await accept({ text }, dining)).toMatchObject({ kind: 'add', over });
+    expect(await broughtIn(text, undefined, large)).toEqual([dining]);
+  });
+
+  it('says which one may no longer decide, when its pattern fits no name known by now', async () => {
+    const { coffee, dining, transit, add, accept, broughtIn } = open();
+    const amount = { direction: 'out', compare: { is: 'greater', value: 10_000 } };
+    const rule = (name: string, pattern: string, categoryId: string) =>
+      add({
+        name,
+        conditions: { ...looksFor('payee', 'regex', pattern), amount },
+        actions: { categoryId },
+      });
+    await rule('A new name', '^maple nook$', transit);
+    // For any amount, but it does not find the names known by now either.
+    await add({
+      name: 'A new name, any amount',
+      conditions: looksFor('payee', 'regex', '^maple nook$'),
+      actions: { categoryId: coffee },
+    });
+    await rule('The same pattern below it', '^maple nook$', transit);
+    await rule('Fits a word', '^b\\w+n$', transit);
+    await rule('Another shop', '^netflix$', transit);
+    await rule('This name', '^maple bean$', transit);
+    await rule('The same category', '^maple nook$', dining);
+    await add({
+      conditions: looksFor('original', 'contains', 'maple'),
+      actions: { categoryId: coffee, reviewed: true },
+    });
+    await rule('Never got a turn', '^maple bean$', transit);
+    const large = [text, ['Maple Nook'], { amount: -20_000 }] as const;
+    expect(await broughtIn(large[0], [...large[1]], large[2])).toEqual([transit]);
+    expect(await accept({ text }, dining)).toMatchObject({
+      kind: 'add',
+      over: [
+        { name: 'A new name', isLimited: true, isUnsure: true },
+        { name: 'A new name, any amount', isLimited: false, isUnsure: true },
+        { name: 'Fits a word', isLimited: true, isUnsure: true },
+        { name: 'This name', isLimited: true, isUnsure: false },
+      ],
+    });
+    expect(await broughtIn(large[0], [...large[1]], large[2])).toEqual([dining]);
+  });
+
+  it('names no rule that decides on none of these now', async () => {
+    const { db, call, coffee, dining, transit, add, plan } = open();
+    const above = (value: number) => ({ direction: 'out', compare: { is: 'greater', value } });
+    const maple = looksFor('original', 'contains', 'maple');
+    const gone = addAccount(db, { name: 'Gone' }).id;
+    const rule = (name: string, conditions: object, more: object = {}) =>
+      add({
+        name,
+        conditions: { ...maple, ...conditions },
+        actions: { categoryId: transit },
+        ...more,
+      });
+    await rule('For an account that is gone', { accountIds: [gone] });
+    const actions = { reviewed: true };
+    await rule('Large', { amount: above(10_000) });
+    await rule('The same once more', { amount: above(10_000) });
+    await rule('Within the first', { amount: above(20_000) }, { actions: { categoryId: coffee } });
+    await rule('Partly within the first', { amount: above(5000) });
+    await rule('Stops for nothing', { amount: above(3000) }, { actions, stopProcessing: true });
+    const response = await call('DELETE', `/accounts/${gone}`, { name: 'Gone' });
+    expect(response.status).toBeLessThan(300);
+    expect(await plan({ text }, dining)).toMatchObject({
+      kind: 'add',
+      over: [{ name: 'Large' }, { name: 'Partly within the first' }],
+    });
+  });
+
   it('has it below a pattern that fits a name no one knows yet', async () => {
     const { coffee, dining, add, accept, broughtIn } = open();
     await add({
@@ -334,6 +422,41 @@ describe('after “Always” on an entry by hand', () => {
     expect(await enter('Maple Street')).toMatchObject({ categoryId: coffee });
   });
 
+  it('says which rules for imports no longer decide on those with this name', async () => {
+    const { coffee, dining, transit, add, accept, broughtIn } = open();
+    const amount = { direction: 'out', compare: { is: 'greater', value: 10_000 } };
+    const maple = looksFor('payee', 'exact', 'maple bean');
+    const rule = (name: string, conditions: object, categoryId: string, more: object = {}) =>
+      add({ name, conditions, actions: { categoryId }, ...more });
+    await rule('Large', { ...maple, amount }, transit);
+    await rule('Another name', { ...looksFor('payee', 'regex', '^maple nook$'), amount }, transit);
+    await rule('Imports', looksFor('payee', 'regex', '^maple'), coffee);
+    const sizes = [-20_000, -300];
+    const imported = async () =>
+      (
+        await Promise.all(sizes.map((size) => broughtIn('X', ['Maple Bean'], { amount: size })))
+      ).flat();
+    expect(await imported()).toEqual([transit, coffee]);
+    expect(await accept({ text: null }, dining)).toMatchObject({
+      kind: 'add',
+      over: [
+        { name: 'Large', isLimited: true, isUnsure: false },
+        { name: 'Imports', isLimited: false, isUnsure: false },
+      ],
+    });
+    expect(await imported()).toEqual([dining, dining]);
+  });
+
+  it('does not name the rule for entries by hand that gave it the category', async () => {
+    const { coffee, dining, add, plan } = open();
+    await add({
+      conditions: looksFor('payee', 'contains', 'maple'),
+      actions: { categoryId: coffee },
+      applyToManual: true,
+    });
+    expect(await plan({ text: null }, dining)).toMatchObject({ kind: 'add', over: [] });
+  });
+
   it('changes the rule for that payee, but only one for entries by hand', async () => {
     const { coffee, dining, transit, add, accept, enter, list } = open();
     const conditions = looksFor('payee', 'exact', 'maple bean');
@@ -345,6 +468,57 @@ describe('after “Always” on an entry by hand', () => {
     });
     expect(await enter('Maple Bean')).toMatchObject({ categoryId: transit });
     expect((await list()).map(({ actions }) => actions?.categoryId)).toEqual([transit, coffee]);
+  });
+
+  it('says that the changed rule files imports with this name too, but only if it does', async () => {
+    const { coffee, dining, transit, add, accept, broughtIn } = open();
+    const conditions = looksFor('payee', 'exact', 'maple bean');
+    await add({ conditions, actions: { categoryId: coffee }, applyToManual: true });
+    const row = { text: null };
+    const imported = () => broughtIn('POS 12', ['Maple Bean'], { amount: -20_000 });
+    expect(await accept(row, dining)).toMatchObject({ kind: 'change', filesImports: true });
+    expect(await imported()).toEqual([dining]);
+    // Above it, for some amounts, and not for entries by hand.
+    const amount = { direction: 'out', compare: { is: 'greater', value: 10_000 } };
+    await add({
+      conditions: { ...conditions, amount },
+      actions: { categoryId: coffee },
+      place: 'first',
+    });
+    expect(await accept(row, transit)).toMatchObject({ kind: 'change', filesImports: false });
+    expect(await imported()).toEqual([coffee]);
+  });
+
+  it.each([
+    ['gives another category', false],
+    ['only stops the others', true],
+  ])('does not say so when a rule above for the bank text %s', async (_, stops) => {
+    const { coffee, dining, transit, add, accept, broughtIn } = open();
+    await add({
+      conditions: looksFor('original', 'contains', 'pos'),
+      actions: stops ? { reviewed: true } : { categoryId: transit },
+      stopProcessing: stops,
+    });
+    const conditions = looksFor('payee', 'exact', 'maple bean');
+    await add({ conditions, actions: { categoryId: coffee }, applyToManual: true });
+    const offer = await accept({ text: null }, dining);
+    expect(offer).toMatchObject({ kind: 'change', filesImports: false });
+    expect(await broughtIn('POS 12', ['Maple Bean'])).toEqual([stops ? null : transit]);
+  });
+
+  it.each([
+    ['cannot find that name', '^pos', true],
+    ['finds it', '^maple', false],
+  ])('says so or not when a pattern above %s', async (_, pattern, filesImports) => {
+    const { coffee, dining, transit, add, accept, broughtIn } = open();
+    await add({
+      conditions: looksFor('payee', 'regex', pattern),
+      actions: { categoryId: transit },
+    });
+    const conditions = looksFor('payee', 'exact', 'maple bean');
+    await add({ conditions, actions: { categoryId: coffee }, applyToManual: true });
+    expect(await accept({ text: null }, dining)).toMatchObject({ kind: 'change', filesImports });
+    expect(await broughtIn('X', ['Maple Bean'])).toEqual([filesImports ? dining : transit]);
   });
 
   it('still knows that rule after the payee was renamed, but not one for others too', async () => {
@@ -398,13 +572,20 @@ it.each([1, 2, 3, 4, 5])(
     const pick = <T>(values: readonly T[]) => values[Math.floor(random() * values.length)] as T;
     const maybe = <T extends object>(chance: number, values: () => T) =>
       random() < chance ? values() : {};
-    const { db, accountId, other, coffee, dining, transit, add, accept, bring, enter } = open();
+    const { db, accountId, other, coffee, dining, transit, add, list, accept, bring, enter } =
+      open();
     const texts = ['MAPLE BEAN #118', 'MB*0417', 'STUDIO 54', 'BEAN', '4411 88-2', 'CAFE-7 QUAY'];
     const names = ['Maple Bean', 'Studio', 'Studio 54', 'Bean', 'Cafe', 'Old Maple'];
     for (const name of names.slice(0, 5)) addPayee(db, name);
     const words = ['maple', 'bean', 'mb*', 'studio', 'cafe', '4411', 'quay', '1'];
     const categories = [coffee, dining, transit];
-    const seen = { add: 0, change: 0, form: 0, none: 0 };
+    const allNames = [...names, ...words];
+    const entry = {
+      ...{ categoryId: null, tagIds: [], notes: null, reviewed: false, manualFields: [] },
+      ...{ excludeFromPlan: false, excludeFromReports: false, derivedExclusions: [] },
+      isLinked: false,
+    };
+    const seen = { add: 0, change: 0, form: 0, none: 0, over: 0 };
 
     for (let round = 0; round < 50; round++) {
       db.delete(rules).run();
@@ -413,10 +594,11 @@ it.each([1, 2, 3, 4, 5])(
         const match = pick(['contains', 'exact', 'starts_with']);
         const word = match === 'contains' ? pick(words) : pick(field === 'payee' ? names : texts);
         await add({
+          name: `Rule ${count}`,
           conditions: {
             ...looksFor(field, match, word),
-            ...maybe(0.2, () => ({ accountIds: [pick([accountId, other])] })),
-            ...maybe(0.2, () => ({
+            ...maybe(0.35, () => ({ accountIds: [pick([accountId, other])] })),
+            ...maybe(0.35, () => ({
               amount: { direction: 'out', compare: { is: 'less', value: pick([300, 600]) } },
             })),
           },
@@ -437,9 +619,37 @@ it.each([1, 2, 3, 4, 5])(
           amount: -pick([200, 450, 900]),
         };
         const categoryId = pick(categories);
+        const before = readBook(db);
+        const stored = await list();
         const offer = await accept(row, categoryId);
         seen[offer?.kind ?? 'none']++;
         const where = `round ${round}: ${JSON.stringify([row, offer])}`;
+        if (offer?.kind === 'add') {
+          // Those that gave another category somewhere, tried one by one.
+          const lost = (payees: (string | null)[], isManual: boolean) =>
+            payees.flatMap((payeeName) =>
+              [-200, -450, -900, 450].flatMap((amount) =>
+                [accountId, other].flatMap((id) => {
+                  const next = { ...entry, payeeName, amount, accountId: id, isManual };
+                  const outcome = runRules(before, { ...next, originalDescription: row.text });
+                  const rule = stored.find((one) => one.id === outcome?.by.category);
+                  if (!rule || rule.actions?.categoryId === categoryId) return [];
+                  const { accountIds, amount: limit } = rule.conditions ?? {};
+                  const isExpected = row.text !== null || rule.applyToManual;
+                  return accountIds || limit || !isExpected ? [rule.name] : [];
+                }),
+              ),
+            );
+          const inText = (name: string) => row.text?.toLowerCase().includes(name.toLowerCase());
+          const certain = [row.payee, ...(row.text ? [row.text, null] : [])];
+          const names = [...certain, ...allNames.filter(inText)];
+          const all = [...lost(names, row.text === null), ...lost(names, false)];
+          const named = offer.over.filter(({ actions }) => actions?.categoryId);
+          expect([...new Set(named.map(({ name }) => name))].toSorted(), where).toEqual(
+            [...new Set(all)].toSorted(),
+          );
+          seen.over += named.length;
+        }
         if (offer?.kind === 'form') continue;
         if (row.text === null) {
           const { categoryId: found } = await enter(row.payee);
@@ -462,7 +672,7 @@ it.each([1, 2, 3, 4, 5])(
         }
       }
     }
-    for (const kind of ['add', 'change', 'none'] as const)
+    for (const kind of ['add', 'change', 'none', 'over'] as const)
       expect(seen[kind], kind).toBeGreaterThan(4);
     expect(seen.form, 'a new rule always finds these').toBe(0);
   },

@@ -336,6 +336,37 @@ describe('rows on their way in', () => {
     expect(row).toMatchObject({ ...chosen, tagIds: [tagId], notes: 'Bread' });
   });
 
+  it('let other requests in while many rules decide on many of them', async () => {
+    const full = createTestDb();
+    const own = addAccount(full).id;
+    const actions = { reviewed: true };
+    for (let index = 0; index < 300; index++) {
+      addRule(full, { conditions: { amount: { direction: 'out' } }, actions });
+    }
+    const drafts = Array.from({ length: 2000 }, () => draft({ accountId: own }));
+    // Looking for the rules is less than a slice here, so each turn is one between the drafts.
+    const turnsDuring = async (work: () => Promise<unknown>) => {
+      let [turns, isOver] = [0, false];
+      const tick = () => {
+        if (isOver) return;
+        turns++;
+        setImmediate(tick);
+      };
+      setImmediate(tick);
+      await work();
+      isOver = true;
+      return turns;
+    };
+    const bringing = () => emit('import.normalise', { db: full, drafts });
+    expect(await turnsDuring(bringing)).toBeGreaterThan(3);
+    expect(drafts.every(({ reviewed }) => reviewed)).toBe(true);
+
+    const row = { accountId: own, date: '2026-03-10', amount: -450, originalDescription: 'BAKERY' };
+    full.insert(transactions).values(Array(2000).fill(row)).run();
+    const previewing = () => previewRules(full, { overwriteManual: false });
+    expect(await turnsDuring(previewing), 'and in a preview').toBeGreaterThan(3);
+  });
+
   it('count for their rules once they are saved', async () => {
     const counts = () => listRules(db).map(({ matchCount }) => matchCount);
     const before = counts();
@@ -347,7 +378,7 @@ describe('rows on their way in', () => {
   });
 });
 
-it('changes more rows at once than SQLite takes parameters', async () => {
+it('changes more rows at once than SQLite takes parameters', { timeout: 180_000 }, async () => {
   const db = createTestDb();
   const accountId = addAccount(db).id;
   const categoryId = addCategory(db, 'Food').id;

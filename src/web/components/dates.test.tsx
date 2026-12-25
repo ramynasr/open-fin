@@ -286,6 +286,23 @@ describe('DateRangePicker', () => {
     expect(onChange).toHaveBeenCalledWith({ kind: 'since', from: '2026-05-17' });
   });
 
+  it('can take two dates only, in order', async () => {
+    const onChange = vi.fn();
+    const value = { kind: 'fixed', from: '2026-02-01', to: '2026-02-28' } as const;
+    render(<DateRangePicker label="Against" onlyDates value={value} onChange={onChange} />);
+    press(/^Against/);
+    await screen.findByRole('dialog');
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Last month' })).toBeNull();
+    type('To', '2026-01-31');
+    use();
+    expect(screen.getByRole('alert').textContent).toMatch(/ends before it starts/);
+    expect(onChange).not.toHaveBeenCalled();
+    type('From', '2026-01-01');
+    use();
+    expect(onChange).toHaveBeenCalledWith({ kind: 'fixed', from: '2026-01-01', to: '2026-01-31' });
+  });
+
   it('does not submit the form it stands in', async () => {
     const onSubmit = vi.fn((event: FormEvent) => event.preventDefault());
     render(

@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { closeDatabase, type Database, openDatabase } from '../src/db/client';
 import { expect } from './test';
 
-/** Runs `work` on the database of a running app. */
+/** Runs `work`, which only reads, on the database of a running app. */
 export function withDatabase<T>(path: string, work: (db: Database) => T): T {
   const db = openDatabase(path);
   try {
@@ -11,6 +11,14 @@ export function withDatabase<T>(path: string, work: (db: Database) => T): T {
     closeDatabase(db);
   }
 }
+
+/**
+ * The same for `work` that writes. It has the database to itself from the start: a transaction that
+ * reads first and writes later fails at once, without a wait, when the server wrote in between. Do
+ * not use it to read, as the server could then fail in the same way.
+ */
+export const changeDatabase = <T>(path: string, work: (db: Database) => T): T =>
+  withDatabase(path, (db) => db.$client.transaction(() => work(db)).immediate());
 
 export const register = (page: Page) => page.getByRole('treegrid', { name: 'Transactions' });
 export const row = (page: Page, text: string) =>

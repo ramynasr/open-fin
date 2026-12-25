@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing';
 import { addDays, addMonths, today } from '../src/shared/dates';
 import {
+  changeDatabase,
   editor,
   expectNoSidewaysScroll,
   pick,
@@ -15,7 +16,7 @@ import { expect, test } from './test';
 /** Two accounts of this test alone, with one transaction in the first. */
 function twoAccounts(path: string, name: string, amount = -8000) {
   const own = `${name} ${test.info().project.name}`;
-  return withDatabase(path, (db) => {
+  return changeDatabase(path, (db) => {
     const [from, to] = [`${own} daily`, `${own} reserve`].map((name) => addAccount(db, { name }));
     if (!from || !to) throw new Error('There are no accounts');
     const date = `${addMonths(today(), -1).slice(0, 7)}-10`;
@@ -199,7 +200,7 @@ test('the focus stays where the owner types after a line has to be checked', asy
   app,
 }) => {
   const { from, to, date, payee, payeeId } = twoAccounts(app.databasePath, 'Riverbend');
-  withDatabase(app.databasePath, (db) => {
+  changeDatabase(app.databasePath, (db) => {
     for (const amount of [8000, 7100, 7150])
       addTransaction(db, { accountId: to.id, date, amount, payeeId });
   });
@@ -254,7 +255,7 @@ test('a form that is changed or saved stays when the other side arrives late', a
   app,
 }) => {
   const { from, to, date, payee, payeeId } = twoAccounts(app.databasePath, 'Ferry');
-  withDatabase(app.databasePath, (db) =>
+  changeDatabase(app.databasePath, (db) =>
     addTransaction(db, { accountId: to.id, date, amount: 8000, payeeId }),
   );
   const url = `/transactions?account=${from.id}`;
@@ -314,7 +315,7 @@ test('a form that is changed or saved stays when the other side arrives late', a
 
 test('someone who has left hears that a transfer was not saved', async ({ page, app }) => {
   const { from, to, date, payee, payeeId } = twoAccounts(app.databasePath, 'Beacon');
-  withDatabase(app.databasePath, (db) =>
+  changeDatabase(app.databasePath, (db) =>
     addTransaction(db, { accountId: to.id, date, amount: 8000, payeeId }),
   );
   const lookup = await slowServer(page, '**/api/transfers/candidates?*', 'GET');
@@ -325,7 +326,7 @@ test('someone who has left hears that a transfer was not saved', async ({ page, 
   await page.getByRole('link', { name: 'Transactions', exact: true }).click();
   // The account has a search box too.
   await expect(page.getByRole('heading', { name: 'Transactions', level: 1 })).toBeVisible();
-  await page.getByRole('searchbox', { name: 'Search transactions' }).fill(payee);
+  await page.getByRole('combobox', { name: 'Search transactions' }).fill(payee);
   await row(page, '-$80.00').getByText(payee).click();
   const dialog = editor(page);
   await dialog.getByRole('button', { name: 'Transfer to another account' }).click();
@@ -369,7 +370,7 @@ test('the keyboard goes on from an emptied list', async ({ page, app }) => {
   await expect(next).toBeFocused();
 
   // Without it, for rows that were picked.
-  withDatabase(app.databasePath, (db) =>
+  changeDatabase(app.databasePath, (db) =>
     addTransaction(db, { accountId: to.id, date, amount: 8000 }),
   );
   await page.reload();
@@ -383,7 +384,7 @@ test('the keyboard goes on from an emptied list', async ({ page, app }) => {
 
 test('deleting one side asks about the other', async ({ page, app }) => {
   const { from, to, date, payee, payeeId } = twoAccounts(app.databasePath, 'Orchard');
-  withDatabase(app.databasePath, (db) =>
+  changeDatabase(app.databasePath, (db) =>
     addTransaction(db, { accountId: to.id, date: addDays(date, 1), amount: 8000, payeeId }),
   );
   await page.goto(`/transactions?account=${from.id}.${to.id}`);

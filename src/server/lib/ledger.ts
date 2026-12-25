@@ -2,17 +2,17 @@ import {
   and,
   asc,
   eq,
+  gt,
   gte,
   isNotNull,
   isNull,
-  lt,
   lte,
   or,
   type SQL,
   type SQLWrapper,
   sql,
 } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
+import { alias, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../db/client.ts';
 import {
   accounts,
@@ -21,7 +21,12 @@ import {
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
-import { countsIn, type LedgerFilter, type LedgerLine } from '../../shared/ledger.ts';
+import {
+  countsIn,
+  type LedgerFilter,
+  type LedgerLine,
+  type RecordFilter,
+} from '../../shared/ledger.ts';
 import type { CategoryKind } from '../../shared/lists.ts';
 import { foldText } from '../../shared/names.ts';
 import { type CategoryTree, readCategoryTree } from './category-tree.ts';
@@ -51,21 +56,19 @@ const accountId = shared('accountId');
 const date = shared('date');
 const payeeId = shared('payeeId');
 const status = shared('status');
-const reviewed = shared('reviewed').mapWith(transactions.reviewed);
+const reviewed = shared('reviewed');
 const flag = shared('flag');
 const originalDescription = shared('originalDescription');
 
 const included = (key: 'excludeFromPlan' | 'excludeFromReports') =>
-  sql`not (${transactions[key]} or coalesce(${parent[key]}, 0) or ${accounts[key]})`.mapWith(
-    Boolean,
-  );
+  sql<boolean>`(not (${transactions[key]} or coalesce(${parent[key]}, 0) or ${accounts[key]}))`;
 const inPlan = included('excludeFromPlan');
 const inReports = included('excludeFromReports');
 
 const ownTags = sql`from ${transactionTags} where ${transactionTags.transactionId} in (${transactions.id}, ${parent.id})`;
-const tagIds = sql`(select json_group_array(distinct ${transactionTags.tagId}) ${ownTags})`.mapWith(
-  (ids: string): string[] => JSON.parse(ids),
-);
+const tagIds = sql<
+  string[]
+>`(select json_group_array(distinct ${transactionTags.tagId}) ${ownTags})`;
 
 const isLine = and(
   isNull(transactions.deletedAt),
@@ -73,47 +76,62 @@ const isLine = and(
   sql`not exists (select 1 from ${transactions} as part where part.parent_id = ${transactions.id} and part.deleted_at is null)`,
 );
 
+const planSection = sql<
+  LedgerLine['planSection']
+>`coalesce(${transactions.planSection}, ${parent.planSection})`;
+
+const lineColumns = {
+  id: transactions.id,
+  parentId: transactions.parentId,
+  accountId: accounts.id,
+  currency: accounts.currency,
+  date,
+  amount: transactions.amount,
+  payeeId,
+  payeeName: payees.name,
+  categoryId: transactions.categoryId,
+  tagIds,
+  notes: transactions.notes,
+  originalDescription,
+  status,
+  reviewed,
+  flag,
+  recurringOccurrenceId: shared('recurringOccurrenceId'),
+  planSection,
+  inPlan,
+  inReports,
+};
+const lineFields = Object.keys(lineColumns);
+
 /**
  * The lines that match a filter, oldest first. Every total in the app is built from these, so that
  * splits, exclusions, deleted rows and category kinds mean the same thing everywhere.
  */
 export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
   const tree = readCategoryTree(db);
-  const rows = db
-    .select({
-      id: transactions.id,
-      parentId: transactions.parentId,
-      accountId: accounts.id,
-      currency: accounts.currency,
-      date,
-      amount: transactions.amount,
-      payeeId,
-      payeeName: payees.name,
-      categoryId: transactions.categoryId,
-      tagIds,
-      notes: transactions.notes,
-      originalDescription,
-      status,
-      reviewed,
-      flag,
-      recurringOccurrenceId: shared('recurringOccurrenceId'),
-      planSection: sql<
-        LedgerLine['planSection']
-      >`coalesce(${transactions.planSection}, ${parent.planSection})`,
-      inPlan,
-      inReports,
-    })
+  const query = db
+    .select(lineColumns)
     .from(transactions)
     .leftJoin(parent, eq(parent.id, transactions.parentId))
     .innerJoin(accounts, eq(accounts.id, accountId))
     .leftJoin(payees, eq(payees.id, payeeId))
     .where(and(isLine, ...conditions(filter, tree)))
-    .orderBy(asc(date), asc(transactions.id))
-    .all();
+    .orderBy(asc(date), asc(transactions.id));
 
-  const lines = rows.map((row): LedgerLine => {
+  // `all()` works out again for each value how to read it, and takes far longer than SQLite does.
+  return query.values().map((values): LedgerLine => {
+    const raw: Record<string, unknown> = {};
+    for (const [index, field] of lineFields.entries()) raw[field] = values[index];
+    const row = {
+      ...(raw as ReturnType<typeof query.all>[number]),
+      // SQLite has no lists and no booleans.
+      tagIds: JSON.parse(raw.tagIds as string),
+      reviewed: Boolean(raw.reviewed),
+      inPlan: Boolean(raw.inPlan),
+      inReports: Boolean(raw.inReports),
+    };
     const category = row.categoryId ? tree.get(row.categoryId) : undefined;
-    const kind = category?.kind ?? (row.amount < 0 ? 'expense' : 'income');
+    const kind = category?.kind ?? (row.amount <= 0 ? 'expense' : 'income');
     return {
       ...row,
       transactionId: row.parentId ?? row.id,
@@ -123,8 +141,6 @@ export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
       countsAs: countsIn({ ...row, kind }, filter.scope === 'plan' ? 'plan' : 'reports'),
     };
   });
-  const { countsAs } = filter;
-  return countsAs ? lines.filter((line) => line.countsAs === countsAs) : lines;
 }
 
 /**
@@ -132,9 +148,9 @@ export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
  * reading every line. `matchedAmount` adds up the lines that match, so of a split it holds only the
  * parts that were asked for, which `matchedPartIds` names; it is empty for a transaction that is not
  * split. `matchedIn` and `matchedOut` add up the lines of money in and out. Not for totals of spending
- * or income: exclusions and kinds only count as far as the filter says so.
+ * or income, unless the filter has `countsAs`.
  */
-export const matchedTransactions = (db: Db, filter: Omit<LedgerFilter, 'countsAs'>) =>
+export const matchedTransactions = (db: Db, filter: LedgerFilter) =>
   db
     .select({
       id: sql<string>`coalesce(${parent.id}, ${transactions.id})`.as('matched_id'),
@@ -157,14 +173,32 @@ export const matchedTransactions = (db: Db, filter: Omit<LedgerFilter, 'countsAs
 function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)[] {
   const { scope, from, to, minAmount, maxAmount, text, transactionIds } = filter;
   const size = sql`abs(${transactions.amount})`;
-  const pick = (
-    name: NonNullable<LedgerFilter['exclude']>[number],
-    ...matches: (SQL | false | undefined)[]
-  ) => {
-    const match = or(...matches.filter((item) => item !== false));
-    if (!match || !filter.exclude?.includes(name)) return match;
-    // A comparison with a missing value is null, which NOT would leave null.
-    return sql`not coalesce(${match}, 0)`;
+  const isIn = (name: RecordList, records: RecordFilter): SQL | undefined => {
+    const matches: Record<RecordList, (SQL | false | undefined)[]> = {
+      accounts: [anyOf(accounts.id, records.accountIds)],
+      categories: [
+        anyOf(transactions.categoryId, withDescendants(tree, records.categoryIds)),
+        anyOf(transactions.categoryId, records.ownCategoryIds),
+        records.uncategorised && isNull(transactions.categoryId),
+      ],
+      tags: [
+        records.tagIds?.length
+          ? sql`exists (select 1 ${ownTags} and ${inIds(transactionTags.tagId, records.tagIds)})`
+          : undefined,
+        records.untagged && sql`not exists (select 1 ${ownTags})`,
+      ],
+      payees: [anyOf(payeeId, records.payeeIds), records.noPayee && isNull(payeeId)],
+    };
+    return or(...matches[name].filter((item) => item !== false));
+  };
+  // A comparison with a missing value is null, which NOT would leave null.
+  const not = (match: SQL | undefined) => match && sql`not coalesce(${match}, 0)`;
+  const pick = (name: RecordList) => {
+    const match = isIn(name, filter);
+    return and(
+      filter.exclude?.includes(name) ? not(match) : match,
+      filter.except && not(isIn(name, filter.except)),
+    );
   };
 
   return [
@@ -177,25 +211,18 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
           ),
         )
       : undefined,
-    pick('accounts', anyOf(accounts.id, filter.accountIds)),
-    pick(
-      'categories',
-      anyOf(transactions.categoryId, withDescendants(tree, filter.categoryIds)),
-      filter.uncategorised && isNull(transactions.categoryId),
-    ),
-    pick(
-      'tags',
-      filter.tagIds?.length
-        ? sql`exists (select 1 ${ownTags} and ${inIds(transactionTags.tagId, filter.tagIds)})`
-        : undefined,
-      filter.untagged && sql`not exists (select 1 ${ownTags})`,
-    ),
-    pick('payees', anyOf(payeeId, filter.payeeIds)),
+    pick('accounts'),
+    pick('categories'),
+    pick('tags'),
+    pick('payees'),
     from ? gte(date, from) : undefined,
     to ? lte(date, to) : undefined,
     minAmount === undefined ? undefined : gte(size, minAmount),
     maxAmount === undefined ? undefined : lte(size, maxAmount),
+    filter.direction && (filter.direction === 'in' ? gt : lte)(transactions.amount, 0),
     filter.kinds?.length ? or(...filter.kinds.map((kind) => isOfKind(kind, tree))) : undefined,
+    filter.countsAs && isCountedAs(filter.countsAs, scope, tree),
+    filter.inReports === undefined ? undefined : eq(inReports, Number(filter.inReports)),
     filter.status && eq(status, filter.status),
     filter.reviewed === undefined ? undefined : eq(reviewed, Number(filter.reviewed)),
     filter.flagged === undefined ? undefined : (filter.flagged ? isNotNull : isNull)(flag),
@@ -203,13 +230,29 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
   ];
 }
 
-/** Without a category, the sign says which kind a line is. */
+type RecordList = NonNullable<LedgerFilter['exclude']>[number];
+
+/** Without a category, the sign says which kind a line is. An amount of zero is spending. */
 function isOfKind(kind: CategoryKind, tree: CategoryTree): SQL | undefined {
   const ids = [...tree].filter(([, category]) => category.kind === kind).map(([id]) => id);
   const { categoryId, amount } = transactions;
   if (kind === 'transfer') return inIds(categoryId, ids);
-  const hasSign = kind === 'expense' ? lt(amount, 0) : gte(amount, 0);
+  const hasSign = kind === 'expense' ? lte(amount, 0) : gt(amount, 0);
   return or(inIds(categoryId, ids), and(isNull(categoryId), hasSign));
+}
+
+/** The same as `countsIn`: an included transfer counts by its direction, one of zero as spending. */
+function isCountedAs(
+  side: NonNullable<LedgerFilter['countsAs']>,
+  scope: LedgerFilter['scope'],
+  tree: CategoryTree,
+): SQL | undefined {
+  const { amount } = transactions;
+  const hasSign = side === 'expense' ? lte(amount, 0) : gt(amount, 0);
+  return and(
+    scope === 'plan' ? inPlan : inReports,
+    or(isOfKind(side, tree), and(isOfKind('transfer', tree), hasSign)),
+  );
 }
 
 const anyOf = (value: SQLWrapper, ids: string[] | undefined) =>
@@ -229,47 +272,92 @@ export interface BalancePoint {
   balance: number | null;
 }
 
+/** What one account held, whichever day is asked for. */
+export interface AccountBalances {
+  /** The day of the account's first balance or transaction. Null without either. */
+  since: string | null;
+  /** The balance at the end of a day. Null for days before the first record. */
+  on: (day: string) => number | null;
+}
+
 /**
- * The balance at the end of each day given. It is the latest anchor on or before the day plus the
- * transactions after that anchor. Before the first anchor it is worked out backwards from it;
- * without any anchor it starts from zero. Pending transactions count, so an anchor that leaves
- * them out gets those that were still pending when its day ended. Exclusions do not matter.
+ * The balances of several accounts, from one read of all of them. A balance is the latest anchor on or
+ * before the day plus the transactions after that anchor. Before the first anchor it is worked out
+ * backwards from it; without any anchor it starts from zero. Pending transactions count, so an anchor
+ * that leaves them out gets those that were still pending when its day ended. Exclusions do not matter.
  */
-export function balanceSeries(db: Db, account: string, dates: string[]): BalancePoint[] {
-  const known = db
-    .select()
-    .from(anchors)
-    .where(eq(anchors.accountId, account))
-    .orderBy(asc(anchors.date))
-    .all();
+export function readBalances(db: Db, accountIds: string[]): Map<string, AccountBalances> {
+  const [only, ...others] = accountIds;
+  // For one account SQLite then reads its own transactions by index, and not those of all.
+  const isAsked = (column: SQLiteColumn) =>
+    only && others.length === 0 ? eq(column, only) : inIds(column, accountIds);
+  const anchorsOf = Map.groupBy(
+    db.select().from(anchors).where(isAsked(anchors.accountId)).orderBy(asc(anchors.date)).all(),
+    ({ accountId }) => accountId,
+  );
   const isOwn = and(
-    eq(transactions.accountId, account),
+    isAsked(transactions.accountId),
     isNull(transactions.parentId),
     isNull(transactions.deletedAt),
   );
-  const moved = runningTotal(
+  const movedOf = Map.groupBy(
     db
-      .select({ date: transactions.date, amount: sql<number>`sum(${transactions.amount})` })
+      .select({
+        accountId: transactions.accountId,
+        date: transactions.date,
+        amount: sql<number>`sum(${transactions.amount})`,
+      })
       .from(transactions)
       .where(isOwn)
-      .groupBy(transactions.date)
+      .groupBy(transactions.accountId, transactions.date)
       .all(),
+    ({ accountId }) => accountId,
   );
-  const pending = known.some((anchor) => !anchor.includesPending)
-    ? runningTotal(pendingChanges(db, isOwn))
-    : [];
+  const leavesOutPending = [...anchorsOf]
+    .filter(([, known]) => known.some((anchor) => !anchor.includesPending))
+    .map(([id]) => id);
+  const pendingOf = Map.groupBy(
+    leavesOutPending.length > 0
+      ? pendingChanges(db, and(isOwn, inIds(transactions.accountId, leavesOutPending)))
+      : [],
+    ({ accountId }) => accountId,
+  );
 
-  const totalOn = (totals: DayAmount[], on: string) => latest(totals, on)?.amount ?? 0;
-  const firstDay = [known[0]?.date, moved[0]?.date].filter((day) => day !== undefined).sort()[0];
-  return dates.map((on) => {
-    if (firstDay && on < firstDay) return { date: on, balance: null };
-    const anchor = latest(known, on) ?? known[0];
-    if (!anchor) return { date: on, balance: totalOn(moved, on) };
-    const start = anchor.includesPending ? 0 : totalOn(pending, anchor.date);
-    const since = totalOn(moved, on) - totalOn(moved, anchor.date);
-    return { date: on, balance: anchor.balance + start + since };
-  });
+  const totalOn = (totals: DayAmount[], day: string) => latest(totals, day)?.amount ?? 0;
+  return new Map(
+    accountIds.map((id): [string, AccountBalances] => {
+      const known = anchorsOf.get(id) ?? [];
+      const moved = runningTotal(movedOf.get(id) ?? []);
+      const pending = runningTotal(pendingOf.get(id) ?? []);
+      const [since = null] = [known[0]?.date, moved[0]?.date].filter((day) => day != null).sort();
+      const on = (day: string) => {
+        if (since && day < since) return null;
+        const anchor = latest(known, day) ?? known[0];
+        if (!anchor) return totalOn(moved, day);
+        const start = anchor.includesPending ? 0 : totalOn(pending, anchor.date);
+        return anchor.balance + start + totalOn(moved, day) - totalOn(moved, anchor.date);
+      };
+      return [id, { since, on }];
+    }),
+  );
 }
+
+/** The balance of one account at the end of each day given; see `readBalances`. */
+export const balanceSeries = (db: Db, account: string, dates: string[]): BalancePoint[] =>
+  balancesOf(db, [account], dates).get(account) ?? [];
+
+/** `balanceSeries` for several accounts, with one read for all of them. */
+export const balancesOf = (
+  db: Db,
+  accountIds: string[],
+  dates: string[],
+): Map<string, BalancePoint[]> =>
+  new Map(
+    [...readBalances(db, accountIds)].map(([id, { on }]) => [
+      id,
+      dates.map((date) => ({ date, balance: on(date) })),
+    ]),
+  );
 
 interface DayAmount {
   date: string;
@@ -277,17 +365,19 @@ interface DayAmount {
 }
 
 /** What each pending transaction adds to the pending money on its date, and takes off once cleared. */
-function pendingChanges(db: Db, condition: SQL | undefined): DayAmount[] {
-  const { date, amount, status, clearedAt } = transactions;
+function pendingChanges(db: Db, condition: SQL | undefined): (DayAmount & { accountId: string })[] {
+  const { accountId, date, amount, status, clearedAt } = transactions;
   const rows = db
-    .select({ date, amount, status, clearedAt })
+    .select({ accountId, date, amount, status, clearedAt })
     .from(transactions)
     .where(and(condition, or(eq(status, 'pending'), isNotNull(clearedAt))))
     .all();
   return rows.flatMap((row) => {
-    const start = { date: row.date, amount: row.amount };
+    const start = { accountId: row.accountId, date: row.date, amount: row.amount };
     if (row.status === 'pending' || !row.clearedAt) return [start];
-    return row.clearedAt > row.date ? [start, { date: row.clearedAt, amount: -row.amount }] : [];
+    return row.clearedAt > row.date
+      ? [start, { ...start, date: row.clearedAt, amount: -row.amount }]
+      : [];
   });
 }
 
@@ -319,9 +409,10 @@ export const accountBalance = (db: Db, account: string, on: string): number | nu
 
 /**
  * The day the records begin: that of the first transaction in the accounts that reports include. A
- * comparison goes back no further, because nothing was kept before.
+ * comparison goes back no further, because nothing was kept before. With the scope `all` it is that of
+ * the first transaction in any account.
  */
-export const recordsBegin = (db: Db): string | null =>
+export const recordsBegin = (db: Db, scope: LedgerFilter['scope'] = 'reports'): string | null =>
   db
     .select({ day: sql<string | null>`min(${transactions.date})` })
     .from(transactions)
@@ -331,7 +422,7 @@ export const recordsBegin = (db: Db): string | null =>
         // Parts have the date of their split, and stay behind when that is deleted.
         isNull(transactions.parentId),
         isNull(transactions.deletedAt),
-        eq(accounts.excludeFromReports, false),
+        scope === 'all' ? undefined : eq(accounts.excludeFromReports, false),
       ),
     )
     .get()?.day ?? null;

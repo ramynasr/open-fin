@@ -120,8 +120,14 @@ export interface Account {
   transactionCount: number;
   /** Names of what repeats from or into this account, and is deleted with it. */
   recurring: string[];
+  /** Names of the goals that have set money aside here, also when it was withdrawn since. */
+  goals: string[];
   /** At the end of today. */
   balance: number;
+  /** The part of the balance that is set aside for goals. */
+  setAside: number;
+  /** What is left of the balance. Below zero when less is there than was set aside. */
+  available: number;
 }
 
 export interface ListedAccount extends Account {

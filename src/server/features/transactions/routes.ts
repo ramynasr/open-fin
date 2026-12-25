@@ -1,13 +1,17 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
+import { today } from '../../../shared/dates.ts';
 import { filterQuery } from '../../../shared/filters.ts';
 import { idSchema } from '../../../shared/ids.ts';
+import { savedFilterCreate, savedFilterUpdate } from '../../../shared/saved-filters.ts';
 import {
   type BulkRestoration,
   type BulkResult,
   bulkDelete,
   bulkRestore,
   bulkUpdate,
+  exportName,
+  exportSelected,
   type RestoredTransaction,
   transactionCreate,
   transactionListQuery,
@@ -17,8 +21,15 @@ import {
 import { emit, emitChanged } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
 import { changeInBulk, checkRemoval, removeInBulk } from './bulk.ts';
+import { exportTarget, exportTransactions } from './export.ts';
 import { readSides } from './links.ts';
-import { listTransactions, readTransaction, totalTransactions } from './read.ts';
+import { ledgerFilterOf, listTransactions, readTransaction, totalTransactions } from './read.ts';
+import {
+  createSavedFilter,
+  deleteSavedFilter,
+  listSavedFilters,
+  updateSavedFilter,
+} from './saved.ts';
 import {
   addTransaction,
   changeTransaction,
@@ -27,6 +38,12 @@ import {
 } from './write.ts';
 
 const param = validate('param', z.object({ id: idSchema }));
+
+const fileHeaders = () => ({
+  'Content-Type': 'text/csv; charset=utf-8',
+  'Content-Disposition': `attachment; filename="${exportName(today())}"`,
+  'Cache-Control': 'no-store',
+});
 
 // Later features react to a change, for example to match a bill, so read the answer afterwards.
 export const transactionsRoutes = new Hono()
@@ -37,6 +54,25 @@ export const transactionsRoutes = new Hono()
   .get('/totals', validate('query', transactionTotalsQuery.and(filterQuery)), (c) =>
     c.json(totalTransactions(c.var.db, c.req.valid('query'))),
   )
+  .get('/export', validate('query', transactionTotalsQuery.and(filterQuery)), (c) => {
+    const filter = ledgerFilterOf(c.req.valid('query'));
+    return c.body(exportTransactions(c.var.db, filter), 200, fileHeaders());
+  })
+  .post('/export', validate('json', exportSelected), (c) =>
+    c.body(exportTarget(c.var.db, c.req.valid('json').target), 200, fileHeaders()),
+  )
+  .get('/saved', (c) => c.json(listSavedFilters(c.var.db)))
+  .post('/saved', validate('json', savedFilterCreate), (c) =>
+    c.json(createSavedFilter(c.var.db, c.req.valid('json')), 201),
+  )
+  .patch('/saved/:id', param, validate('json', savedFilterUpdate), (c) => {
+    updateSavedFilter(c.var.db, c.req.valid('param').id, c.req.valid('json'));
+    return c.body(null, 204);
+  })
+  .delete('/saved/:id', param, (c) => {
+    deleteSavedFilter(c.var.db, c.req.valid('param').id);
+    return c.body(null, 204);
+  })
   .post('/', validate('json', transactionCreate), async (c) => {
     const { db } = c.var;
     const values = c.req.valid('json');
@@ -46,9 +82,9 @@ export const transactionsRoutes = new Hono()
     const lineIds = links.flatMap((link) => (link && 'lineId' in link ? link.lineId : []));
     const sides = [...readSides(db, lineIds).values()];
     const linked = new Set(sides.map(({ transactionId }) => transactionId));
-    const transactionIds = ids.filter((id) => !linked.has(id));
-    await emit('transactions.changed', { db, transactionIds, source: 'manual', isNew: true });
-    await emitChanged(db, [...linked]);
+    const newIds = ids.filter((id) => !linked.has(id));
+    const transactionIds = [...newIds, ...linked];
+    await emit('transactions.changed', { db, transactionIds, newIds, source: 'manual' });
     return c.json(readTransaction(db, ids[0] as string), 201);
   })
   .post('/bulk', validate('json', bulkUpdate), async (c) => {

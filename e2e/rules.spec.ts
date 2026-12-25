@@ -1,5 +1,8 @@
 import type { Locator, Page } from '@playwright/test';
+import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing';
+import { addDays, today } from '../src/shared/dates';
 import type { RulePreview } from '../src/shared/rules';
+import { changeDatabase } from './register';
 import { expect, test } from './test';
 
 const rows = (page: Page) => page.locator('tr[data-row]');
@@ -17,58 +20,82 @@ async function choose(page: Page, within: Locator | Page, label: string, query: 
   await page.keyboard.press('Enter');
 }
 
+/**
+ * Adds payments of a payee that the demo data does not have, one a day until today: three as an
+ * import files them, and before those one whose category was set by hand.
+ */
+function addPayments(databasePath: string, payee: string, category: string) {
+  changeDatabase(databasePath, (db) => {
+    const categoryId = db.$client
+      .prepare('select id from categories where name = ?')
+      .pluck()
+      .get(category) as string;
+    const accountId = addAccount(db, { name: 'Errands' }).id;
+    const payeeId = addPayee(db, payee).id;
+    for (const daysAgo of [0, 1, 2, 3]) {
+      const originalDescription = `${payee.toUpperCase()} 04${daysAgo}`;
+      const date = addDays(today(), -daysAgo);
+      const values = { accountId, payeeId, originalDescription, date, categoryId, amount: -725 };
+      addTransaction(db, values, daysAgo === 3 ? 'manual' : 'import');
+    }
+  });
+}
+
 async function find(page: Page, url: string, payee: string) {
   await page.goto(`${url}/transactions`);
-  await page.getByRole('searchbox').fill(payee);
+  await page.getByRole('combobox', { name: 'Search transactions' }).fill(payee);
   await expect(rows(page).first()).toContainText(payee);
   await expect(rows(page).filter({ hasNotText: payee })).toHaveCount(0);
 }
 
 test('a rule from a transaction shows its matches and changes them', async ({ page, freshApp }) => {
-  await find(page, freshApp.url, 'Striped Curb Parking');
-  await rows(page)
-    .first()
-    .getByRole('button', { name: 'Actions for Striped Curb Parking' })
-    .click();
+  addPayments(freshApp.databasePath, 'Juniper Curb Lot', 'Parking');
+  await find(page, freshApp.url, 'Juniper Curb Lot');
+  await rows(page).first().getByRole('button', { name: 'Actions for Juniper Curb Lot' }).click();
   await page.getByRole('menuitem', { name: 'Create rule from this transaction…' }).click();
   const form = page.getByRole('dialog', { name: 'Add a rule' });
   await expect(page.getByRole('menu')).toHaveCount(0);
   await expect(form.getByLabel('Name', { exact: true })).toBeFocused();
-  await expect(form.getByLabel('Text', { exact: true })).toHaveValue('STRIPED CURB PARKING');
+  await expect(form.getByLabel('Text', { exact: true })).toHaveValue('JUNIPER CURB LOT');
   await expect(form.getByRole('combobox', { name: 'Category: Parking' })).toBeVisible();
   // It is filed like that already, so there is nothing to change yet.
-  await expect(form.getByText(/needs? no change/)).toBeVisible();
+  await expect(form.getByText('4 need no change')).toBeVisible();
 
   await choose(page, form, 'Category', 'getting around');
-  await expect(samples(page).first()).toContainText('Category: Parking → Getting around');
+  await expect(samples(page)).toHaveCount(4);
+  await expect(samples(page).filter({ hasText: 'Category: Parking → Getting around' })).toHaveCount(
+    3,
+  );
+  await expect(samples(page).last()).toContainText('Set by hand, so it stays: category');
   expect(await sideways(page)).toBe(0);
   await form.getByRole('switch', { name: 'Also change the transactions so far' }).click();
-  const button = form.getByRole('button', { name: /^Save and change \d+ transactions$/ });
-  const count = /\d+/.exec((await button.textContent()) ?? '')?.[0];
-  await button.click();
+  await form.getByRole('button', { name: 'Save and change 3 transactions' }).click();
   await expect(form).toHaveCount(0);
-  await expect(page.getByText(`${count} transactions changed`)).toBeVisible();
+  await expect(page.getByText('3 transactions changed')).toBeVisible();
 
   // The list shows it without being loaded again. What was set by hand stays.
-  await expect(rows(page).filter({ hasText: 'Getting around' }).first()).toBeVisible();
-  const { items } = await (
-    await page.request.get(`${freshApp.url}/api/transactions?q=Striped+Curb+Parking&limit=200`)
-  ).json();
-  const { categories } = await (await page.request.get(`${freshApp.url}/api/reference`)).json();
-  const { id } = categories.find(({ name }: { name: string }) => name === 'Getting around');
-  const changed = items.filter((row: { categoryId: string }) => row.categoryId === id);
-  expect(changed).toHaveLength(Number(count));
+  await expect(rows(page).filter({ hasText: 'Getting around' })).toHaveCount(3);
+  await expect(rows(page).last()).toContainText('Parking');
 
   await page.goto(`${freshApp.url}/settings/rules`);
   const added = rows(page).filter({ hasText: 'Getting around' });
-  await expect(added).toContainText('Bank text contains “STRIPED … CURB … PARKING”');
-  await expect(added).toContainText(`${count} times`);
+  await expect(added).toContainText('Bank text contains “JUNIPER … CURB … LOT”');
+  await expect(added).toContainText('3 times');
   expect(await sideways(page)).toBe(0);
 });
 
 test('the order of the rules decides which one wins', async ({ page, freshApp }) => {
   const { categories } = await (await page.request.get(`${freshApp.url}/api/reference`)).json();
   const { id: categoryId } = categories.find(({ name }: { name: string }) => name === 'Trips');
+  changeDatabase(freshApp.databasePath, (db) => {
+    const accountId = addAccount(db, { name: 'Fares' }).id;
+    const { id: transitId } = categories.find(({ name }: { name: string }) => name === 'Transit');
+    const fare = { accountId, date: today(), categoryId: transitId, amount: -410 };
+    const originalDescription = 'TEAL ACORN TRANSIT ELDER GATE';
+    // “Bus and train” has something to do on the first, and nothing on the second.
+    for (const reviewed of [false, true])
+      addTransaction(db, { ...fare, originalDescription, reviewed });
+  });
   await page.request.post(`${freshApp.url}/api/rules`, {
     data: {
       name: 'Days out',
@@ -85,21 +112,21 @@ test('the order of the rules decides which one wins', async ({ page, freshApp })
   const before = ['Coffee places', 'Category: Groceries', 'Bus and train', 'Days out'];
   await expect.poll(order).toEqual(before);
 
-  /** What a run of all rules would do to the fares, and which rules decide that. */
+  /** What a run of all rules would do to the two fares, and which rules decide that. */
   async function preview() {
     const answer = page.waitForResponse(/api\/rules\/preview/);
     await page.getByRole('button', { name: 'Run all rules…' }).click();
     const found: RulePreview = await (await answer).json();
     // Until then it can show the preview from the last time.
     await expect(page.locator('[aria-busy=false]').filter({ has: samples(page) })).toBeVisible();
-    const text = (await samples(page).allTextContents()).join('\n');
+    const fares = await samples(page).filter({ hasText: 'ELDER GATE' }).allTextContents();
     await page.getByRole('button', { name: 'Cancel' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    return { changed: found.changed, text };
+    return { changed: found.changed, fares };
   }
   const first = await preview();
-  expect(first.text).toContain('(by “Bus and train”)');
-  expect(first.text).not.toContain('Trips');
+  expect(first.fares).toEqual([expect.stringContaining('(by “Bus and train”)')]);
+  expect(first.fares[0]).not.toContain('Trips');
 
   await page.getByRole('button', { name: 'Move Days out' }).focus();
   const saved = page.waitForResponse(/\/move$/);
@@ -109,8 +136,11 @@ test('the order of the rules decides which one wins', async ({ page, freshApp })
   const after = ['Coffee places', 'Category: Groceries', 'Days out', 'Bus and train'];
   await expect.poll(order).toEqual(after);
   const second = await preview();
-  expect(second.text).toContain('Category: Transit → Trips');
-  expect(second.text).toContain('“Days out”');
+  expect(second.fares).toHaveLength(2);
+  for (const fare of second.fares) {
+    expect(fare).toContain('Category: Transit → Trips');
+    expect(fare).toContain('“Days out”');
+  }
   expect(second.changed).toBeGreaterThan(first.changed);
 
   // With the pointer, and still like that after loading the page again.
@@ -131,10 +161,11 @@ test('the order of the rules decides which one wins', async ({ page, freshApp })
 });
 
 test('a new category offers a rule for the payee', async ({ page, freshApp }) => {
-  await find(page, freshApp.url, 'Flannel Loaf Bakery');
+  addPayments(freshApp.databasePath, 'Juniper Crust Bakery', 'Groceries');
+  await find(page, freshApp.url, 'Juniper Crust Bakery');
   if (isPhone()) {
     // Cards have no cells to change, so it is done in the form.
-    await rows(page).first().getByText('Flannel Loaf Bakery').click();
+    await rows(page).first().getByText('Juniper Crust Bakery').click();
     const form = page.getByRole('dialog', { name: 'Edit transaction' });
     await choose(page, form, 'Category', 'dining');
     await form.getByRole('button', { name: 'Save' }).click();
@@ -149,27 +180,26 @@ test('a new category offers a rule for the payee', async ({ page, freshApp }) =>
   }
   await expect(page.getByText('Always categorise transactions like this as Dining?')).toBeVisible();
   await page.getByRole('button', { name: 'Always', exact: true }).press('Enter');
-  const promise = 'Bank texts with “FLANNEL LOAF BAKERY” are always Dining from now on';
+  const promise = 'Bank texts with “JUNIPER CRUST BAKERY” are always Dining from now on';
   await expect(page.getByText(promise)).toBeVisible();
   await expect(page.getByRole('treegrid', { name: 'Transactions' })).toBeFocused();
 
   await page.getByRole('button', { name: 'Open rule' }).click();
   const form = page.getByRole('dialog', { name: 'Edit rule' });
-  await expect(form.getByLabel('Text', { exact: true })).toHaveValue('FLANNEL LOAF BAKERY');
+  await expect(form.getByLabel('Text', { exact: true })).toHaveValue('JUNIPER CRUST BAKERY');
   await form.getByRole('button', { name: 'Cancel' }).click();
   await expect(form).toHaveCount(0);
   await expect(page).toHaveURL(`${freshApp.url}/settings/rules`);
   await expect(page.getByRole('grid', { name: 'Rules' })).toBeFocused();
   const added = rows(page).first();
-  await expect(added).toContainText('Bank text contains “FLANNEL … LOAF … BAKERY”');
+  await expect(added).toContainText('Bank text contains “JUNIPER … CRUST … BAKERY”');
   await added.getByRole('button', { name: /^Actions for / }).click();
   await page.getByRole('menuitem', { name: 'Run on transactions so far…' }).click();
   const run = page.getByRole('dialog', { name: 'Run “Category: Dining”' });
-  const button = run.getByRole('button', { name: /^Change \d+ transactions$/ });
-  await expect(run).toContainText('stay as you set them');
-  await button.click();
+  await expect(run).toContainText('1 stays as you set it');
+  await run.getByRole('button', { name: 'Change 2 transactions' }).click();
   await expect(run).toHaveCount(0);
-  await expect(page.getByText(/^\d+ transactions changed$/)).toBeVisible();
+  await expect(page.getByText('2 transactions changed', { exact: true })).toBeVisible();
   expect(await sideways(page)).toBe(0);
 });
 

@@ -1,6 +1,7 @@
 import { z } from 'zod';
+import { rangeComparison } from './comparison.ts';
 import { dateRangeSpec } from './dates.ts';
-import { filterSchema } from './filters.ts';
+import { filterSchema, refuseTooMuch } from './filters.ts';
 import { recordName } from './records.ts';
 import { refundPolicies, reportBuckets, reportGroupings, reportTypes } from './reports.ts';
 
@@ -26,6 +27,8 @@ export const savedReportConfig = z.strictObject({
   view: z.enum(reportViews),
   /** Left out, the page picks the one that suits the dates. */
   chart: z.enum(chartKinds).optional(),
+  /** "The period before" moves along with the dates. Two dates of choice stay. */
+  compare: rangeComparison.optional(),
   /** Its dates have to be said, `{ kind: 'all' }` for all time: without them the page picks some. */
   filter: filterSchema.safeExtend({ dates: dateRangeSpec }),
 });
@@ -34,7 +37,8 @@ export type SavedReportConfig = z.infer<typeof savedReportConfig>;
 export const savedReportCreate = z.strictObject({
   name: recordName,
   pinned: z.boolean().optional(),
-  config: savedReportConfig,
+  // With more in its filter it could be saved, but its figures never asked for.
+  config: savedReportConfig.superRefine(({ filter }, context) => refuseTooMuch(filter, context)),
 });
 export type SavedReportCreate = z.infer<typeof savedReportCreate>;
 

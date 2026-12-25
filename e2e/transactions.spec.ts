@@ -1,21 +1,11 @@
 import type { Page } from '@playwright/test';
-import { closeDatabase, type Database, openDatabase } from '../src/db/client';
 import { setOpeningBalance } from '../src/server/lib/anchors';
 import { accountBalance } from '../src/server/lib/ledger';
 import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing';
 import { addMonths, today } from '../src/shared/dates';
 import { formatMoney } from '../src/shared/money';
+import { changeDatabase, withDatabase } from './register';
 import { expect, test } from './test';
-
-/** Reads or prepares records beside the running server. */
-function withDatabase<T>(path: string, work: (db: Database) => T): T {
-  const db = openDatabase(path);
-  try {
-    return work(db);
-  } finally {
-    closeDatabase(db);
-  }
-}
 
 const rows = (page: Page) => page.locator('tr[data-row]');
 const row = (page: Page, text: string) => rows(page).filter({ hasText: text });
@@ -33,7 +23,7 @@ async function choose(page: Page, label: string, query: string) {
 }
 
 test('an expense is added with the keyboard and changes the balance', async ({ page, app }) => {
-  const account = withDatabase(app.databasePath, (db) => {
+  const account = changeDatabase(app.databasePath, (db) => {
     const { id } = addAccount(db, { name: `Lantern Account ${test.info().project.name}` });
     setOpeningBalance(db, id, today(), 50_000);
     return { id, name: `Lantern Account ${test.info().project.name}` };
@@ -116,12 +106,12 @@ test('two categories and a date range add up in the footer', async ({ page, app 
 
 test('a deleted transaction comes back with Undo', async ({ page, app }) => {
   const payee = `Bramble Lodge ${test.info().project.name}`;
-  withDatabase(app.databasePath, (db) => {
+  changeDatabase(app.databasePath, (db) => {
     const accountId = addAccount(db, { name: 'Bramble Account' }).id;
     addTransaction(db, { accountId, amount: -12_300, payeeId: addPayee(db, payee).id });
   });
   await page.goto('/transactions');
-  await page.getByRole('searchbox').fill(payee.toLowerCase());
+  await page.getByRole('combobox', { name: 'Search transactions' }).fill(payee.toLowerCase());
   await expect(totals(page)).toContainText('1 transaction');
   await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(payee.toLowerCase());
 
@@ -177,7 +167,7 @@ test('a filter with many accounts does not make the page scroll sideways', async
 
 test('the order and the search live in the URL', async ({ page }) => {
   await page.goto('/transactions?sort=amount&q=parsnip');
-  await expect(page.getByRole('searchbox')).toHaveValue('parsnip');
+  await expect(page.getByRole('combobox', { name: 'Search transactions' })).toHaveValue('parsnip');
   const amounts = async () => {
     const texts = await rows(page).allInnerTexts();
     return texts.map((text) => Number(/-?\$[\d,.]+/.exec(text)?.[0].replaceAll(/[$,]/g, '')));
@@ -186,13 +176,13 @@ test('the order and the search live in the URL', async ({ page }) => {
   const found = await amounts();
   expect(found).toEqual(found.toSorted((a, b) => b - a));
   await page.getByRole('button', { name: 'Remove Text: “parsnip”' }).click();
-  await expect(page.getByRole('searchbox')).toHaveValue('');
+  await expect(page.getByRole('combobox', { name: 'Search transactions' })).toHaveValue('');
   await expect.poll(() => new URL(page.url()).search).toBe('?sort=amount');
 });
 
 /** Adds rows of a payee of this test's own, and an account to find them by. */
 const addRows = (path: string, payee: string, count: number) =>
-  withDatabase(path, (db) => {
+  changeDatabase(path, (db) => {
     const accountId = addAccount(db, { name: `${payee} account` }).id;
     const payeeId = addPayee(db, payee).id;
     db.transaction((tx) => {
@@ -264,7 +254,7 @@ test('messages below a bar stay where they are when the mouse is on them', async
 }) => {
   test.skip(isPhone(), 'there is no mouse to point with');
   const others = Array.from({ length: 9 }, (_, index) => `Number ${index}`);
-  const account = withDatabase(app.databasePath, (db) => {
+  const account = changeDatabase(app.databasePath, (db) => {
     const accountId = addAccount(db, { name: 'Hover Account' }).id;
     for (const name of ['Alder', 'Birch', 'Cedar', ...others]) {
       const payeeId = addPayee(db, `${name} Hover`).id;
@@ -397,7 +387,7 @@ test('everything that matches is changed, also what is not loaded, and nothing e
 
 test('a filter that finds one part of a split changes that part only', async ({ page, app }) => {
   const name = test.info().project.name;
-  const [account, groceries] = withDatabase(app.databasePath, (db) => {
+  const [account, groceries] = changeDatabase(app.databasePath, (db) => {
     const categoryOf = (wanted: string) =>
       db.$client.prepare('select id from categories where name = ?').pluck().get(wanted) as string;
     const { id } = addAccount(db, { name: `Heron Hardware ${name}` });
@@ -482,7 +472,7 @@ test('category, tags and review are changed in the table with the keyboard', asy
 
 test('what is reviewed leaves the list of what is left to review', async ({ page, app }) => {
   const account = addRows(app.databasePath, `Moss Tailor ${test.info().project.name}`, 3);
-  withDatabase(app.databasePath, (db) =>
+  changeDatabase(app.databasePath, (db) =>
     db.$client
       .prepare(
         "update transactions set category_id = (select id from categories where name = 'Groceries') where account_id = ?",
@@ -503,4 +493,31 @@ test('what is reviewed leaves the list of what is left to review', async ({ page
   await expect(rows(page)).toHaveCount(1);
   await expect(page.getByText(/rows? selected/)).toHaveCount(0);
   await expect(totals(page)).toContainText('1 transaction');
+});
+
+test('in a low window the keyboard acts on no row under the bars at the bottom', async ({
+  page,
+}) => {
+  const width = page.viewportSize()?.width ?? 1280;
+  await page.setViewportSize({ width, height: 520 });
+  await page.goto('/transactions');
+  const list = page.getByRole('treegrid', { name: 'Transactions' });
+  await expect(list.locator('[data-row]').first()).toBeVisible();
+  await list.focus();
+  await page.keyboard.press('Space');
+  await expect(page.getByText('1 row selected')).toBeVisible();
+  for (let row = 2; row <= 12; row += 1) {
+    await page.keyboard.press('ArrowDown');
+    const { bottom, covered } = await list.evaluate((table) => {
+      const active = document.getElementById(table.getAttribute('aria-activedescendant') ?? '');
+      const bar = document.querySelector('[data-bottom-bar]');
+      return {
+        bottom: active?.getBoundingClientRect().bottom ?? Number.NaN,
+        covered: bar?.getBoundingClientRect().top ?? Number.NaN,
+      };
+    });
+    expect(bottom, `row ${row}`).toBeLessThanOrEqual(covered + 1);
+    await page.keyboard.press('Space');
+    await expect(page.getByText(`${row} rows selected`)).toBeVisible();
+  }
 });

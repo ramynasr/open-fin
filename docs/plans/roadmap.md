@@ -30,6 +30,7 @@ independent review. Size budget: about 1,500 changed lines per PR, not counting 
 | Reports | Spending, income, net income, over time, comparisons, saved reports | `/reports` |
 | Trackers | Watch spending for chosen categories, payees or tags against a target | `/trackers` |
 | Accounts | Account list, balances, account detail | `/accounts` |
+| Net worth | What the accounts hold less what is owed, over time | `/net-worth` |
 | Recurring | Bills, subscriptions and income that repeat; upcoming; projection | `/recurring` |
 | Plan | Monthly plan: income, bills, goals, planned spending, the rest | `/plan` |
 | Goals | Savings goals with a contribution ledger | `/goals` |
@@ -67,36 +68,46 @@ Dev ports: feature `Fnn` uses web port `52nn` and API port `53nn` (`PORT`/`API_P
 
 ## Status
 
+As of 25 December 2026, `main` at `19c92ac`. Update it when a feature merges.
+
 | id | slug | wave | deps | status | PR | merge sha |
 |----|------|------|------|--------|----|-----------|
-| F00 | docs | 0 | — | planned | | |
-| F01 | scaffold | 0 | F00 | planned | | |
-| F02 | data-foundation | 0 | F01 | planned | | |
-| F03 | shared-ui | 0 | F02 | planned | | |
-| F04 | accounts | 1 | F03 | planned | | |
-| F05 | categories-tags-payees | 1 | F03 | planned | | |
-| F06 | register | 1 | F03 | planned | | |
-| F07 | rules | 2 | F06 | planned | | |
-| F08 | import | 2 | F06 | planned | | |
-| F09 | reports-core | 2 | F06 | planned | | |
-| F10 | splits-transfers | 2 | F06 | planned | | |
-| F11 | search-export | 2 | F06 | planned | | |
-| F12 | reports-advanced | 3 | F09 | planned | | |
-| F13 | reports-insights | 3 | F09 | planned | | |
-| F14 | spending | 3 | F09 | planned | | |
-| F15 | trackers | 3 | F06 | planned | | |
-| F16 | overview | 3 | F09, F14, F15 | planned | | |
+| F00 | docs | 0 | — | merged | #1, #3 | `663489d`, `2b84a9a` |
+| F01 | scaffold | 0 | F00 | merged | #2 | `33fd378` |
+| F02 | data-foundation | 0 | F01 | merged | #5, #6 | `c29e3a0`, `c361e2e` |
+| F03 | shared-ui | 0 | F02 | merged | #4, #7, #8 | `0aa53ff`, `4af5180`, `040dedc` |
+| F04 | accounts | 1 | F03 | merged | #9 | `b7320d5` |
+| F05 | categories-tags-payees | 1 | F03 | merged | #11, #12 | `21c1c6c`, `ac488ce` |
+| F06 | register | 1 | F03 | merged | #10, #14 | `68bda8c`, `1f6c71c` |
+| F07 | rules | 2 | F06 | merged; follow-ups open | #27, #30, #49 | `4f060df`, `9b4cce3` |
+| F08 | import | 2 | F06 | part A1 merged, A2 and B open | #16, #17, #18 | `19c92ac` |
+| F09 | reports-core | 2 | F06 | merged | #15 | `cea6da0` |
+| F10 | splits-transfers | 2 | F06 | merged | #23, #26, #45 | `6354638`, `bcacc16`, `be8b4cf` |
+| F11 | search-export | 2 | F06 | merged | #24, #25 | `f0cb1d7`, `24979c4` |
+| F12 | reports-advanced | 3 | F09 | merged | #20, #31 | `2d0b5c8`, `8b1f474` |
+| F13 | reports-insights | 3 | F09 | part 1 merged, part 2 open | #35, #51 | `0255ade` |
+| F14 | spending | 3 | F09 | merged | #19, #21 | `8cd9843`, `c54cb82` |
+| F15 | trackers | 3 | F06 | merged | #34 | `04e139f` |
+| F16 | overview | 3 | F09, F14, F15 | open | #48 | |
 | F17 | import-profiles-ca | 4 | F08 | planned | | |
-| F18 | bank-sync | 4 | F08 | planned | | |
-| F19 | bank-sync-provider-2 | 4 | F18 | planned | | |
-| F20 | recurring | 5 | F06 | planned | | |
-| F21 | calendar-projection | 5 | F20 | planned | | |
-| F22 | goals | 5 | F04 | planned | | |
-| F23 | plan | 5 | F20, F22 | planned | | |
-| F24 | notifications | 5 | F15 | planned | | |
-| F25 | data-preferences | 5 | F08 | planned | | |
-| F26 | refunds | 5 | F10 | planned | | |
-| F27 | net-worth | 5 | F04 | planned | | |
+| F18 | bank-sync | 4 | F08 | part 1 open | #37 | |
+| F19 | bank-sync-provider-2 | 4 | F18 | decided when F18 merges | | |
+| F20 | recurring | 5 | F06 | parts A and B merged, part C open | #28, #32, #53 | `37f40c2`, `dee4b94` |
+| F21 | calendar-projection | 5 | F20 | part A merged, part B open | #40, #43 | `3d8d28c` |
+| F22 | goals | 5 | F04 | part 1 merged, part 2 open | #38, #39 | `fecf2f8` |
+| F23 | plan | 5 | F20, F22 | in progress | | |
+| F24 | notifications | 5 | F15 | part A open | #47 | |
+| F25 | data-preferences | 5 | F08 | in progress | | |
+| F26 | refunds | 5 | F10 | in progress | | |
+| F27 | net-worth | 5 | F04 | merged | #42 | `e88f281` |
+| — | investments | — | — | noted, not built | | |
+| — | asset management | — | — | noted, not built | | |
+| — | tax | — | — | noted, not built | | |
+
+"Open" is a pull request in review. The last three are described under "Deferred" below.
+
+Merged outside a feature: #13 (`44c031a`), #29 (`670ce1c`), #33 (`a396a94`), #36 (`6604e55`), #41
+(`7f67ea6`), #46 (`9f2908b`), #50 (`b403983`). They are repairs, test limits and the time limit of a CI run.
 
 ---
 

@@ -8,12 +8,12 @@ import type { LinkMapping, SyncLink } from '@/shared/sync';
 import { AccountPicker } from '@/web/components/account-picker';
 import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
+import { LabelledSelect } from '@/web/components/labelled-select';
 import { SegmentedControl } from '@/web/components/segmented-control';
 import { Input } from '@/web/components/ui/input';
 import { FormFields } from '../accounts/form-field';
 import { typeLabels } from '../accounts/labels';
 import type { DialogProps } from '../records/changes';
-import { LabelledSelect } from '../spending/labelled-select';
 import { plural, useMapLink } from './queries';
 
 const schema = z

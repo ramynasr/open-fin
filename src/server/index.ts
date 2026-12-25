@@ -19,7 +19,14 @@ configureSync({ http: env.demoBanks ? null : createHttpClient() });
 
 const db = open(env.databasePath);
 const app = createApp({ db, webRoot, allowedHosts: env.allowedHosts });
-const server = serve({ fetch: app.fetch, hostname: env.host, port: env.apiPort }, () => {
+const options = {
+  fetch: app.fetch,
+  hostname: env.host,
+  port: env.apiPort,
+  // Room for a filter that is too long, so that the API can say so. Node would only drop it.
+  serverOptions: { maxHeaderSize: 64 * 1024 },
+};
+const server = serve(options, () => {
   console.log(`Open Fin is listening on ${apiUrl(env)}`);
   startDailyTimer(db);
 });

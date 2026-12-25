@@ -3,7 +3,7 @@ import type { Db } from '../../../db/client.ts';
 import { categories, payees } from '../../../db/schema/index.ts';
 import { named } from '../../../shared/names.ts';
 import type { PayeeItem, PayeeUpdate } from '../../../shared/payees.ts';
-import type { MergeRequest, Usage } from '../../../shared/records.ts';
+import type { AdjustedFilter, MergeRequest, Usage } from '../../../shared/records.ts';
 import { fail } from '../../lib/errors.ts';
 import { refuseTakenName } from '../../lib/names.ts';
 import { reassignPayee, renamePayeeInRules } from '../../lib/reassign.ts';
@@ -68,7 +68,12 @@ function mostUsedDefault(db: Db, ids: string[]): string | null {
  *
  * Returns the ids for `emit('transactions.changed')`.
  */
-export function replacePayees(db: Db, fromIds: MergeRequest['fromIds'], toId?: string): string[] {
+export function replacePayees(
+  db: Db,
+  fromIds: MergeRequest['fromIds'],
+  toId?: string,
+  adjusted: AdjustedFilter[] = [],
+): string[] {
   return db.transaction((tx) => {
     if (toId && !find(tx, toId).defaultCategoryId) {
       const defaultCategoryId = mostUsedDefault(tx, fromIds);
@@ -76,7 +81,7 @@ export function replacePayees(db: Db, fromIds: MergeRequest['fromIds'], toId?: s
     }
     const changed = fromIds.flatMap((id) => {
       find(tx, id);
-      const ids = reassignPayee(tx, id, toId ?? null);
+      const ids = reassignPayee(tx, id, toId ?? null, adjusted);
       tx.delete(payees).where(eq(payees.id, id)).run();
       return ids;
     });
