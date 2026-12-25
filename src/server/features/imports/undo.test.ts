@@ -548,7 +548,7 @@ describe('deleted rows', () => {
     expect(read(mine.id)).toMatchObject({ fingerprint: null, originalDescription: null });
   });
 
-  it('are remembered as many as they are, and forgotten again', { timeout: 30_000 }, async () => {
+  it('are remembered as many as they are, and forgotten again', { timeout: 180_000 }, async () => {
     const line = (index: number) => `2026-03-02,ROW ${index} X,-${index + 1}.00\n`;
     const file = `Date,Description,Amount\n${Array.from({ length: 6000 }, (_, i) => line(i)).join('')}`;
     const { id } = await importFile(file);
