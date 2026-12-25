@@ -163,11 +163,32 @@ it('keeps what is typed when the filter changes elsewhere before it runs', () =>
 });
 
 it('still says what is wrong after a cancelled composition', () => {
-  setUp();
+  const asked = setUp();
   type('category:grocer');
   wait(1000);
+  expect(screen.getByText(/No category is called “grocer”/)).toBeTruthy();
+  // What an input method composes is in the field, but it is not typed before it is accepted.
+  fireEvent.compositionStart(box());
+  type('category:grocerか');
+  expect(box().value).toBe('category:grocerか');
   type('category:grocer');
-  expect(screen.getByText(/No category is called/)).toBeTruthy();
+  // Cancelled: the end of it gives the text there was before.
+  fireEvent.compositionEnd(box());
+  expect(screen.getByText(/No category is called “grocer”/)).toBeTruthy();
+  wait(1000);
+  expect(asked).toEqual([]);
+});
+
+it('searches for what an input method composed once it is accepted', () => {
+  const asked = setUp();
+  fireEvent.compositionStart(box());
+  type('か');
+  type('かぎ');
+  wait(1000);
+  expect(asked).toEqual([]);
+  fireEvent.compositionEnd(box());
+  wait(300);
+  expect(asked).toEqual([{ text: 'かぎ' }]);
 });
 
 it('completes fields and names from the keyboard', () => {

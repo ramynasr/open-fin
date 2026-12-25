@@ -65,8 +65,10 @@ function Lines({ title, config, filter, drill }: LinesProps) {
   const count = period ? periodsIn(period, config.bucket) : 0;
   const first = lines.data?.pages[0];
 
+  // Without lines there is nothing to open, and an old URL can name a figure that is no longer there.
   const inRegister =
     first &&
+    first.total.count > 0 &&
     reference &&
     registerFilter({
       filter,

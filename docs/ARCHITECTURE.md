@@ -104,7 +104,8 @@ Requests for any other host name are refused, and so are changes sent by another
   reports flag is set; same for the plan. A line gets both flags with a transfer category, whether
   it is created, recategorised, linked or imported, and loses those again, but no others, when it
   stops being a transfer. The parent of a split has no category, so it gets none of this.
-  When the owner clears one, the line counts there by its direction: out as spending, in as income.
+  When the owner clears one, the line counts there by its direction: out as spending, in as income. One
+  of zero counts as spending, because `direction` finds it with `out`.
 - **Netting**: spending for a group is `-sum(amount)` over expense-kind lines, so refunds reduce
   spending. Income is `sum(amount)` over income-kind lines.
 - **Transfers**: two transactions linked through `transfers`; edits to amount and date mirror;
@@ -463,8 +464,10 @@ validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 're
   reports as, and In reports, which are in `allFilterTypes`. A chip shows every active part all the
   same, so nothing filters a page unseen.
 - No `date` means every date, also future ones; `all` ends today.
-- A filter names at most 300 records and has 300 characters of text, so that it fits in a URL. Over
-  that, the API answers 400 with the reason, and `tooMuchFor(filter)` gives it to a form beforehand.
+- A filter in a query names at most 300 records and has 300 characters of text, so that it fits in a
+  URL. Over that, `filterQuery` answers 400 with the reason, and `tooMuchFor(filter)` gives it to a form
+  beforehand. A body does not have this limit: `filterSchema` takes a longer filter, so a saved report
+  can hold one, but a request for its figures is refused.
   Longer lists of ids, for example the rows of a bulk action, go in the body of a request. The server
   takes headers up to 64 KB, or Node would drop such a request without a word.
 - On the page of an account, `inAccount(filter, id)` puts the account in every request, whatever the
@@ -510,8 +513,9 @@ one `Filter`. `src/shared/search/` has no state and no requests:
 
 - `parseSearch(text, { names, today })` takes any text and gives `{ filter, problems }`. A problem has a
   `start`, an `end` and a message. What it does not understand is always a problem, never left out or
-  searched for as text: that goes for `(category:food)` and `amount:50 ..100` too. Do not run a search
-  that has problems.
+  searched for as text. That goes for what is next to a term as well: `(category:food)`,
+  `category :food`, `amount:1 234`, `amount:50 to 100` and `amount:>50 <100`. In quotation marks, all of
+  these are text. Do not run a search that has problems.
 - `printSearch(filter, names)` writes a filter, and reading that gives the same filter. A name that is
   not unique gets the category above it, or `#<id>` when that does not help either. A closed or hidden
   record is only meant when no visible one can be.
@@ -525,7 +529,7 @@ one `Filter`. `src/shared/search/` has no state and no requests:
 | `-category:fuel` | Everything but these. It can stand beside `category:` |
 | `amount:50`, `>50`, `<=20`, `50..100` | A size without a sign. Several terms narrow each other. `12,50` is 12.50 |
 | `date:this-month`, `last-3-months`, `recent-3-months`, `ytd`, `all` | Stored as a rule that moves with today |
-| `date:today`, `2026-03`, `2026-q1`, `2026`, `2026-01-15..`, `>2026-03-01` | Stored as dates. An open end is today |
+| `date:today`, `2026-03`, `2026-q1`, `2026`, `>2026-03-01`, `2026-01-15..` | Stored as dates. An open end is today, or has no limit when it starts later than that |
 | `kind:income`, `spending`, `transfer` | The kind of category |
 | `is:pending`, `not:reviewed` | The states in `states` of `fields.ts`, which has every word there is |
 
@@ -579,8 +583,11 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - A `Drill` names one figure. `reportLines` gives exactly its lines and `sumLines` their amount.
   `registerFilter` makes the `filter` that shows them in the register. The register always lists
   splits whole. `isExact` is false when the filter finds other lines still: for two conditions on tags
-  that do not fit in one list, and for a figure without lines because the filter contradicts it. For a
-  period outside the range of the report it gives null, and there is no link to offer.
+  that do not fit in one list, and for a figure without lines because the filter contradicts it. True
+  is a promise: the list has exactly the lines behind the figure. It gives null, and there is no link to
+  offer, for a figure the report cannot have (a quarter in a report by month, refunds of income), for a
+  period outside its range, and for a filter with more records than the API takes. Offer no link for a
+  figure without lines either. `register-links.test.ts` checks this for every kind of figure.
 - `GET /api/reports` takes the config and the shared filter as its query and gives a `Report`.
   `GET /api/reports/lines` takes a drill-down as well (`currency`, `period`, `part`, `group`), with
   `cursor` and `limit`. Both read the ledger once. Without a `date` they cover every date; the page

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { mostRecords } from './filters.ts';
 import type { LedgerLine } from './ledger.ts';
 import {
   buildReport,
@@ -71,7 +72,7 @@ function line(category: string | null, amount: number, rest: Partial<LedgerLine>
     rootCategoryId: categoryPath[0] ?? null,
     categoryPath,
     kind,
-    countsAs: kind === 'transfer' ? (amount < 0 ? 'expense' : 'income') : kind,
+    countsAs: kind === 'transfer' ? (amount <= 0 ? 'expense' : 'income') : kind,
     tagIds: [],
     notes: null,
     originalDescription: null,
@@ -478,6 +479,15 @@ describe('a drill-down over several periods', () => {
       false,
       false,
     ]);
+  });
+
+  it('takes only ids as groups, which the register can read as well', () => {
+    const id = '01a2acdf-46f2-72b9-9ec2-9f3670000001';
+    const read = (group: string) => drillQuery.safeParse({ currency: 'CAD', group }).success;
+    for (const group of [id, 'none', `own_${id}`, `not.${id}.none`]) expect(read(group)).toBe(true);
+    for (const group of ['food', 'own_food', 'own_none', `${id}.food`, 'not']) {
+      expect(read(group), group).toBe(false);
+    }
   });
 
   it('opens the same dates in the register, within those of the report', () => {
@@ -936,10 +946,14 @@ describe('the filter for the same lines in the register', () => {
       countsAs: 'expense',
     });
     const fixed = { kind: 'fixed', from: '2026-01-15', to: '2026-03-10' } as const;
-    const on = (period: string, dates: typeof fixed | undefined) =>
+    const on = (
+      period: string,
+      dates: typeof fixed | undefined,
+      bucket: ReportConfig['bucket'] = 'month',
+    ) =>
       registerFilter({
         filter: { dates },
-        config: defaults,
+        config: { ...defaults, bucket },
         drill: { currency: 'CAD', period },
         categories: [],
         accounts: [],
@@ -947,10 +961,56 @@ describe('the filter for the same lines in the register', () => {
       })?.filter;
     expect(on('2026-01', fixed)).toEqual(between('2026-01-15', '2026-01-31'));
     expect(on('2026-03', fixed)).toEqual(between('2026-03-01', '2026-03-10'));
-    expect(on('2026-Q1', undefined)).toEqual(between('2026-01-01', '2026-03-31'));
+    expect(on('2026-Q1', undefined, 'quarter')).toEqual(between('2026-01-01', '2026-03-31'));
     // The URL can still name a period from before the range was changed. It has no lines to link to.
     expect(on('2025-12', fixed)).toBeUndefined();
     expect(on('2026-04', fixed)).toBeUndefined();
+  });
+
+  it('is not there for a figure that the report does not have', () => {
+    const { categories, tags } = records;
+    const link = (config: Partial<ReportConfig>, drill: Partial<Drill>) =>
+      registerFilter({
+        filter: {},
+        config: { ...defaults, ...config },
+        drill: { currency: 'CAD', ...drill },
+        ...{ categories, tags, accounts: [] },
+      });
+    const group = (...keys: string[]) => ({ group: { keys } });
+    for (const [config, drill] of [
+      [{}, { period: '2026-Q1' }],
+      [{}, { period: '2026' }],
+      [{ bucket: 'quarter' }, { period: '2026-02' }],
+      [{ bucket: 'year' }, { period: '2026-Q1..2026-Q2' }],
+      [{ type: 'income' }, { part: 'refunds' }],
+      [{ type: 'income' }, { part: 'spending' }],
+      [{ type: 'spending' }, { part: 'income' }],
+      // There is nothing under Dining, so no part of it is its own.
+      [{}, group('own_dining')],
+      [{}, { group: { keys: ['own_gone'], except: true } }],
+      [{ by: 'payee' }, group('p1', 'own_food')],
+    ] satisfies [Partial<ReportConfig>, Partial<Drill>][]) {
+      expect(link(config, drill), JSON.stringify([config, drill])).toBeNull();
+    }
+    expect(link({ bucket: 'year' }, { period: '2025..2026' })).not.toBeNull();
+    expect(link({ type: 'income' }, { part: 'income' })).not.toBeNull();
+    expect(link({ type: 'net' }, { part: 'refunds' })).not.toBeNull();
+    expect(link({}, group('own_food'))).not.toBeNull();
+  });
+
+  it('is not there when the register would refuse it for naming too many records', () => {
+    const many = (count: number, name: string) =>
+      Array.from({ length: count }, (_, index) => `${name}-${index}`);
+    const link = (payees: number) =>
+      registerFilter({
+        filter: { payeeIds: many(payees, 'payee') },
+        config: { ...defaults, by: 'tag' },
+        drill: { currency: 'CAD', group: { keys: ['tag-0'], except: true } },
+        tags: many(101, 'tag').map((id) => ({ id })),
+        ...{ categories: [], accounts: [] },
+      });
+    expect(link(mostRecords - 100)?.isExact).toBe(true);
+    expect(link(mostRecords - 99)).toBeNull();
   });
 });
 

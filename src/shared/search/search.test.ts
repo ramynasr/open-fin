@@ -146,6 +146,12 @@ describe('parseSearch', () => {
     ['"(category:food)" is:out', { text: '(category:food)', direction: 'out' }],
     ['amount:50 "..100"', { minAmount: 5000, maxAmount: 5000, text: '..100' }],
     ['(tea) +milk ..5', { text: '(tea) +milk ..5' }],
+    // Text that only looks a little like a part of a field.
+    ['amount:50 to mum', { minAmount: 5000, maxAmount: 5000, text: 'to mum' }],
+    ['amount:50 - tea', { minAmount: 5000, maxAmount: 5000, text: '- tea' }],
+    ['amount:50 7up', { minAmount: 5000, maxAmount: 5000, text: '7up' }],
+    ['tag:trip 24', { tagIds: [id(30)], text: '24' }],
+    ['date of payment, so it is :)', { text: 'date of payment, so it is :)' }],
   ])('reads %s', (text, expected) => {
     expect(filterOf(text)).toEqual(tidyFilter(expected));
   });
@@ -168,6 +174,10 @@ describe('parseSearch', () => {
     ['>2026-03', { kind: 'since', from: '2026-04-01' }],
     // Until today there would be nothing.
     ['>today', { kind: 'fixed', from: '2026-07-16', to: '9999-12-31' }],
+    ['>=2027', { kind: 'fixed', from: '2027-01-01', to: '9999-12-31' }],
+    ['2027..', { kind: 'fixed', from: '2027-01-01', to: '9999-12-31' }],
+    // Here the end is written out.
+    ['2026-03..today', { kind: 'since', from: '2026-03-01' }],
     ['<2026-03-01', { kind: 'fixed', from: '0001-01-01', to: '2026-02-28' }],
   ])('reads the date %s', (text, dates) => {
     expect(filterOf(`date:${text}`)).toEqual({ dates });
@@ -213,6 +223,27 @@ describe('parseSearch', () => {
     ['amount:50 .. 100', 'amount:50 ..', /without spaces/],
     ['amount:50.. 100', 'amount:50.. 100', /without spaces/],
     ['date:2026-01 ..2026-03', 'date:2026-01 ..2026-03', /without spaces/],
+    ['category :food', 'category :food', /without a space between/],
+    ['Tag : trip', 'Tag :', /without a space between/],
+    ['payee :"Cafe"', 'payee :"Cafe"', /without a space between/],
+    ['amount :50', 'amount :50', /without a space between/],
+    ['amount >50', 'amount >50', /without a space between/],
+    ['date >= 2026-01', 'date >=', /without a space between/],
+    ['amount:1 234', 'amount:1 234', /Write the amount without spaces/],
+    ['amount:1 234.50', 'amount:1 234.50', /Write the amount without spaces/],
+    ['amount:50 $100', 'amount:50 $100', /Write the amount without spaces/],
+    ['date:2026-03 05', 'date:2026-03 05', /Write the date without spaces/],
+    ['amount:50 to 100', 'amount:50 to', /a range without spaces/],
+    ['amount:50 - $100', 'amount:50 -', /a range without spaces/],
+    ['amount:50 -100', 'amount:50 -100', /a range without spaces/],
+    ['amount:>50 and <100', 'amount:>50 and', /a range without spaces/],
+    ['date:2026-01 - 2026-02', 'date:2026-01 -', /a range without spaces/],
+    ['date:2026-01 – yesterday', 'date:2026-01 –', /a range without spaces/],
+    ['date:last-month to this-month', 'date:last-month to', /a range without spaces/],
+    ['amount:>50 <100', 'amount:>50 <100', /Write “amount” again/],
+    ['date:>=2026-01 <2026-03', 'date:>=2026-01 <2026-03', /Write “date” again/],
+    ['category:food , home', 'category:food ,', /a comma without a space/],
+    ['category:food > other', 'category:food >', /in quotation marks/],
     ['(category:food)', '(category:food)', /a space before a field/],
     ['+category:food', '+category:food', /a space before a field/],
     ['--category:food', '--category:food', /a space before a field/],
@@ -295,6 +326,7 @@ describe('printSearch', () => {
     [{ minAmount: 5001, maxAmount: 9999 }, 'amount:>50 amount:<100'],
     [{ minAmount: 1250, maxAmount: 2000 }, 'amount:12.50..20'],
     [{ dates: { kind: 'fixed', from: '2026-04-01', to: '2026-06-30' } }, 'date:2026-q2'],
+    [{ dates: { kind: 'since', from: '2026-03-05' } }, 'date:2026-03-05..today'],
     [{ dates: { kind: 'last-full', count: 3, unit: 'month' } }, 'date:last-3-months'],
     [{ kinds: ['expense'], countsAs: 'expense', direction: 'in' }, 'kind:spending is:refund'],
     [{ reviewed: false, inReports: true }, 'not:reviewed is:in-reports'],
@@ -342,6 +374,7 @@ const pieces = [
   ...['<', '..', '.', '5', '50', '2026', '-03', 'none', 'all', 'today', 'last-', 'month', id(11)],
   ...['category:', 'payee:', 'tag:', 'account:', 'amount:', 'date:', 'kind:', 'is:', 'not:'],
   ...['food', 'Food > Other', 'income', 'pending', 'refund', 'untagged', 'amount', 'note:', '\t'],
+  ...['to ', ' - ', ' :', ' <', ' ,', ' 234'],
 ];
 const junk = ({ below, pick }: Random, most: number) =>
   Array.from({ length: below(most) }, () => pick(pieces)).join('');

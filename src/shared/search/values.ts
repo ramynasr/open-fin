@@ -39,6 +39,9 @@ export function readDates(value: string, today: string): DateRangeSpec | null {
   const text = value.trim().toLowerCase();
   const [, name, count, unit] =
     /^(this|last|recent)-(?:(\d{1,3})-)?(month|quarter|year)s?$/.exec(text) ?? [];
+  /** Until today, as everywhere, unless that would be nothing at all. */
+  const onwards = (from: string) =>
+    from <= today ? { kind: 'since', from } : { kind: 'fixed', from, to: lastDay };
   const spec = () => {
     if (text === 'all') return { kind: 'all' };
     if (text === 'ytd') return { kind: 'recent', count: 1, unit: 'year' };
@@ -51,7 +54,8 @@ export function readDates(value: string, today: string): DateRangeSpec | null {
     const start = readDays(from, today);
     if (to !== null) {
       const end = readDays(to, today);
-      if (start && to === '') return { kind: 'since', from: start.from };
+      if (start && to === '') return onwards(start.from);
+      if (start && to === 'today') return { kind: 'since', from: start.from };
       if (!end || (!start && from !== '')) return null;
       return { kind: 'fixed', from: start?.from ?? firstDay, to: end.to };
     }
@@ -59,11 +63,7 @@ export function readDates(value: string, today: string): DateRangeSpec | null {
     if (operator === '<') return { kind: 'fixed', from: firstDay, to: addDays(start.from, -1) };
     if (operator === '<=') return { kind: 'fixed', from: firstDay, to: start.to };
     if (operator === '' || operator === '=') return { kind: 'fixed', ...start };
-    const first = operator === '>' ? addDays(start.to, 1) : start.from;
-    // Until today, as everywhere, unless that would be nothing at all.
-    return first <= today
-      ? { kind: 'since', from: first }
-      : { kind: 'fixed', from: first, to: lastDay };
+    return onwards(operator === '>' ? addDays(start.to, 1) : start.from);
   };
   return dateRangeSpec.safeParse(spec()).data ?? null;
 }
@@ -73,7 +73,8 @@ export function writeDates(spec: DateRangeSpec): string {
     case 'all':
       return 'all';
     case 'since':
-      return `${spec.from}..`;
+      // Not with an open end, which goes on after today when it starts there.
+      return `${spec.from}..today`;
     case 'last-full':
       return spec.count === 1 ? `last-${spec.unit}` : `last-${spec.count}-${spec.unit}s`;
     case 'recent':
