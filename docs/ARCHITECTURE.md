@@ -259,17 +259,21 @@ can add the other side too. Never insert into `transfers` directly.
   the one with the lower id.
 
 **Linking from an import.** An import or a rule that finds both sides of a transfer calls `linkLines`
-with `import` or `rule`, inside its own database transaction if it likes, and passes the ids it
-returns to `emit`. It then keeps what the owner decided:
+with `import` or `rule`, inside its own database transaction if it likes. The ids it returns go into the
+one `transactions.changed` that goes out for the whole batch, each once. It keeps what the owner decided:
 
 - A category set by hand stays, also when it is not one for transfers; the line then keeps counting
   as that category. Any other is replaced by the transfer category.
 - Two lines that are linked to each other already are done. It returns no ids and changes nothing.
 
-Rules come first: they decide on the drafts, then the rows are saved and linked, and then
-`transactions.changed` goes out, on which no rules run. The transfer category replaces that of a rule,
-and later runs leave it. One thing waits for the next run: a rule that names an exclusion as off. The
-link sets both exclusions, as nothing says that a rule had left one off, and that run takes it off again.
+Rules come first. They decide on the drafts, and then, in this order:
+
+1. The rows are saved, and `linkLines` links them. The transfer category replaces that of a rule, and
+   later runs leave it.
+2. The link sets both exclusions, also one that a rule names as off. So for each linked side that has a
+   draft: `updateEach(db, [{ id, changes: {}, exclusions: draft.ruleExclusions }], 'rule')`. What is set
+   by hand stays, and a later run of the rules has nothing left to change.
+3. `transactions.changed` goes out once, on which no rules run.
 
 It refuses any other pair that it does not link, always with a 422 and one of the codes below. A refusal
 changes nothing, also inside a larger database transaction, so catch it and go on with the next pair.
@@ -431,7 +435,7 @@ in the phase `rules`, over the drafts as earlier phases left them.
   names: in the preview, in the result of the import once it is saved, and for a sync, which has no
   preview, with its result.
 - `ruleExclusions` has the exclusions that rules name themselves, apart from what a category brings. It
-  is for `fillFromDraft` below. Leave it as it is.
+  is for `fillFromDraft` below and for a side of a transfer that the import links. Leave it as it is.
 - A listener that fails makes the emit fail. Let it: the preview is not made, nothing is saved, and
   the owner sees the error and can try again. Never go on without the rules, because rows without
   their categories look just like rows that no rule is for. A sync does the same and leaves its cursor

@@ -511,6 +511,24 @@ describe('rules on a side of a transfer', () => {
       expect(stored(out)?.derivedExclusions).toEqual(['excludeFromReports']);
     });
 
+    it('get back the exclusion that a rule names as off, right after the link', async () => {
+      await addRule({ categoryId: food, excludeFromReports: false });
+      const [draft, into] = [await incoming(), add(savings, 5000)];
+      const out = save(draft);
+      const ids = linkLines(db, [out, into], 'import');
+      expect(stored(out)).toMatchObject(leftOut);
+      const { ruleExclusions: exclusions } = draft;
+      updateEach(db, [{ id: out, changes: {}, exclusions }], 'rule');
+      expect(stored(out)).toMatchObject({
+        ...{ categoryId: move, excludeFromPlan: true, excludeFromReports: false },
+      });
+      const before = [stored(out), stored(into), links()];
+      const heard = await heardDuring(() => announce(ids, draft.ruleIds));
+      expect(heard).toEqual([[out, into].toSorted()]);
+      await runAll(false);
+      expect([stored(out), stored(into), links()], 'nothing waits for a run').toEqual(before);
+    });
+
     it('leave a side that is linked by the time the bank posts it', async () => {
       const [out, into] = [add(everyday, -5000, { status: 'pending' }), add(savings, 5000)];
       linkLines(db, [out, into], 'import');
