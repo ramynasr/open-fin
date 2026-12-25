@@ -1,3 +1,4 @@
+import { cn } from 'cn';
 import { type FormEvent, useState } from 'react';
 import {
   type DateRangeSpec,
@@ -21,6 +22,8 @@ interface DateRangePickerProps {
   onChange: (value: DateRangeSpec | null) => void;
   /** Off where there must be a range. */
   allowAny?: boolean;
+  /** Takes two dates and nothing else: no preset, and no rule that moves. */
+  onlyDates?: boolean;
 }
 
 /** The dates a rule stands for today. */
@@ -30,7 +33,13 @@ function datesOf(spec: DateRangeSpec): string {
 }
 
 /** A range of dates: a preset, two dates, or a rule that moves along with today's date. */
-export function DateRangePicker({ label, value, onChange, allowAny = true }: DateRangePickerProps) {
+export function DateRangePicker({
+  label,
+  value,
+  onChange,
+  allowAny = true,
+  onlyDates = false,
+}: DateRangePickerProps) {
   const [open, setOpen] = useState(false);
   const text = value ? describeRange(value) : 'Any date';
 
@@ -53,18 +62,22 @@ export function DateRangePicker({ label, value, onChange, allowAny = true }: Dat
         aria-label={label}
         className="max-h-(--available-height) w-88 max-w-[calc(100vw-1rem)] gap-3 overflow-y-auto"
       >
-        <div className="grid grid-cols-2 gap-0.5">
-          {allowAny && <Preset label="Any date" isCurrent={!value} onChoose={() => choose(null)} />}
-          {rangePresets.map((preset) => (
-            <Preset
-              key={preset.label}
-              label={preset.label}
-              isCurrent={value !== null && presetOf(value) === preset}
-              onChoose={() => choose(preset.spec)}
-            />
-          ))}
-        </div>
-        <CustomRange start={value} onUse={choose} />
+        {!onlyDates && (
+          <div className="grid grid-cols-2 gap-0.5">
+            {allowAny && (
+              <Preset label="Any date" isCurrent={!value} onChoose={() => choose(null)} />
+            )}
+            {rangePresets.map((preset) => (
+              <Preset
+                key={preset.label}
+                label={preset.label}
+                isCurrent={value !== null && presetOf(value) === preset}
+                onChoose={() => choose(preset.spec)}
+              />
+            ))}
+          </div>
+        )}
+        <CustomRange start={value} onUse={choose} onlyDates={onlyDates} />
       </PopoverContent>
     </Popover>
   );
@@ -107,7 +120,9 @@ const explanations = {
 function CustomRange({
   start,
   onUse,
+  onlyDates,
 }: {
+  onlyDates: boolean;
   start: DateRangeSpec | null;
   onUse: (spec: DateRangeSpec) => void;
 }) {
@@ -138,13 +153,15 @@ function CustomRange({
   }
 
   return (
-    <form onSubmit={submit} className="space-y-3 border-t pt-3">
-      <SegmentedControl
-        label="Kind of range"
-        options={customKinds}
-        value={draft.kind}
-        onChange={(kind) => change({ kind })}
-      />
+    <form onSubmit={submit} className={cn('space-y-3', !onlyDates && 'border-t pt-3')}>
+      {!onlyDates && (
+        <SegmentedControl
+          label="Kind of range"
+          options={customKinds}
+          value={draft.kind}
+          onChange={(kind) => change({ kind })}
+        />
+      )}
       {hasDates ? (
         <div className="grid grid-cols-2 gap-2">
           <DatePicker

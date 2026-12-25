@@ -131,7 +131,7 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
   function submit(event: FormEvent<HTMLFormElement>) {
     // Read now, because checking the values takes a moment.
     const another = addsAnother.current;
-    void handleSubmit((values) => {
+    return handleSubmit((values) => {
       if (account && !isDirty) return onOpenChange(false);
       const { openingBalance, openingDate } = dirtyFields;
       if (account && openingDate && !openingBalance && values.openingBalance === null) {
