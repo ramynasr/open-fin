@@ -3,7 +3,12 @@ import { cn } from 'cn';
 import { CircleCheck, ReceiptText, SearchX } from 'lucide-react';
 import { useCallback, useMemo, useRef } from 'react';
 import { type Filter, filterToParams } from '@/shared/filters';
-import { onlyAccount, type RegisterFilter, type TransactionRow } from '@/shared/transactions';
+import {
+  inAccount,
+  onlyAccount,
+  type RegisterFilter,
+  type TransactionRow,
+} from '@/shared/transactions';
 import { DataTable, type SortState } from '@/web/components/data-table';
 import { type ExtraFilter, FilterBar } from '@/web/components/filter-bar';
 import { EmptyState, ErrorState } from '@/web/components/states';
@@ -17,7 +22,7 @@ import {
   SelectValue,
 } from '@/web/components/ui/select';
 import { formatDate, formatMonth } from '@/web/lib/date-text';
-import { filterTypes } from '@/web/lib/filter-chips';
+import { allFilterTypes, withoutFilter } from '@/web/lib/filter-chips';
 import type { FilterChange, OwnParams } from '@/web/lib/url-filter';
 import { useMediaQuery } from '@/web/lib/use-media-query';
 import { useLinkSeries } from '../recurring/link-series';
@@ -34,8 +39,8 @@ import {
   transactionsQuery,
   useEditRow,
 } from './queries';
-import { QuickSearch } from './quick-search';
 import { TransactionMenu } from './row-menu';
+import { SearchBox } from './search-box';
 import { RegisterTotals } from './totals';
 import { readSelection, useSelection } from './use-selection';
 
@@ -53,7 +58,7 @@ interface RegisterProps {
 }
 
 /** The text has a field of its own beside the panel. */
-const panelTypes = filterTypes.filter((type) => type !== 'text');
+const panelTypes = allFilterTypes.filter((type) => type !== 'text');
 const typesInAccount = panelTypes.filter((type) => type !== 'account');
 
 const viewFilter = (value: RegisterFilter['view']): ExtraFilter => ({
@@ -83,7 +88,7 @@ function sectionOf({ status, date }: TransactionRow, sort: SortState | null) {
 
 /** The transactions a filter finds, with their totals. Of its own it only holds the selection. */
 export function Register({
-  filter,
+  filter: wanted,
   view,
   accountId,
   onFilterChange,
@@ -94,7 +99,9 @@ export function Register({
 }: RegisterProps) {
   const lookup = useLookup();
   const isNarrow = useMediaQuery('(width < 40rem)');
-  const query: RegisterFilter = { ...filter, view, ...(accountId && { accountIds: [accountId] }) };
+  // On the page of an account, nothing in the filter may lead out of it, or say that it does.
+  const filter = accountId ? withoutFilter(wanted, 'account') : wanted;
+  const query = accountId ? inAccount({ ...filter, view }, accountId) : { ...filter, view };
   const list = useInfiniteQuery(transactionsQuery(query, sort));
   const totals = useQuery(totalsQuery(query));
   const { data, isFetching, isPlaceholderData } = list;
@@ -229,9 +236,10 @@ export function Register({
         }
         toolbar={
           <>
-            <QuickSearch
-              value={filter.text}
-              onChange={(text) => onFilterChange((previous) => ({ ...previous, text }))}
+            <SearchBox
+              value={filter}
+              onChange={onFilterChange}
+              isOneAccount={accountId !== undefined}
             />
             {isNarrow && <SortSelect value={sort} onChange={onSortChange} />}
             <FilterBar

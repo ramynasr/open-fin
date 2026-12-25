@@ -158,6 +158,35 @@ describe('a category', () => {
     db.delete(categories).where(eq(categories.id, old)).run();
   });
 
+  it('gives a filter about the category itself nothing of what was under it', () => {
+    const under = addCategory(db, 'Under', { parentId: old }).id;
+    const filter = { categoryIds: [old], ownCategoryIds: [old] };
+    const save = (name: string, position: number) =>
+      db.insert(savedFilters).values({ name, filter, position }).run();
+    save('Moved', 0);
+    reassignCategory(db, old, next, [under]);
+    save('Dropped', 1);
+    reassignCategory(db, old, null, [under]);
+    const saved = db.select().from(savedFilters).orderBy(savedFilters.position).all();
+    expect(saved.map((row) => row.filter)).toEqual([
+      { categoryIds: [next, under], ownCategoryIds: [next] },
+      { categoryIds: [under], ownCategoryIds: [old] },
+    ]);
+  });
+
+  it('is followed in what a filter leaves out', () => {
+    const filter = { text: 'x', except: { categoryIds: [old] } };
+    db.insert(savedFilters).values({ name: 'F', filter }).run();
+    const saved = () => db.select().from(savedFilters).get()?.filter;
+    reassignCategory(db, old, next);
+    expect(saved()).toEqual({ text: 'x', except: { categoryIds: [next] } });
+    reassignCategory(db, next, null);
+    expect(saved(), 'and then leaves out nothing').toEqual({
+      text: 'x',
+      except: { categoryIds: [next] },
+    });
+  });
+
   it('stays in a tracker when nothing takes its place, beside what was under it', () => {
     const add = (name: string, itemIds: string[]) =>
       db.insert(trackers).values({ name, kind: 'category', itemIds }).returning().get().id;
