@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { type DateRangeSpec, dateRangeSpec, resolveRange } from './dates.ts';
 import { idSchema } from './ids.ts';
 import type { LedgerFilter } from './ledger.ts';
-import { categoryKinds, transactionStatuses } from './lists.ts';
+import { categoryKinds, countedSides, transactionStatuses } from './lists.ts';
 
 const ids = z.array(idSchema).optional();
 const size = z.int().min(0).optional();
@@ -35,6 +35,7 @@ export const filterSchema = z
     reviewed: z.boolean().optional(),
     flagged: z.boolean().optional(),
     kinds: z.array(z.enum(categoryKinds)).optional(),
+    countsAs: z.enum(countedSides).optional(),
   })
   .refine(({ minAmount = 0, maxAmount = Number.MAX_SAFE_INTEGER }) => minAmount <= maxAmount, {
     message: 'The largest amount is below the smallest',
@@ -161,6 +162,11 @@ const params = {
     write: ({ kinds }) =>
       categoryKinds.filter((kind) => kinds?.includes(kind)).join('.') || undefined,
     read: (text) => ({ kinds: text.split('.') as Filter['kinds'] }),
+  },
+  counts: {
+    fields: ['countsAs'],
+    write: ({ countsAs }) => countsAs,
+    read: (text) => ({ countsAs: text as Filter['countsAs'] }),
   },
 } satisfies Record<string, Param>;
 

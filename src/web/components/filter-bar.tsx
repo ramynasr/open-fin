@@ -8,6 +8,7 @@ import { Checkbox } from '@/web/components/ui/checkbox';
 import { Input } from '@/web/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/web/components/ui/popover';
 import {
+  allFilterTypes,
   excludeNames,
   type FilterType,
   filterChips,
@@ -352,12 +353,26 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
     ],
     reviewed: ['Reviewed', either('reviewed', 'Reviewed', 'Reviewed', 'Not yet')],
     flagged: ['Flag', either('flagged', 'Flag', 'Flagged', 'No flag')],
+    counted: [
+      'Counts in reports as',
+      <SegmentedControl
+        key="counted"
+        label="Counts in reports as"
+        options={[
+          { value: 'any', label: 'Any' },
+          { value: 'expense', label: kindLabels.expense },
+          { value: 'income', label: kindLabels.income },
+        ]}
+        value={draft.countsAs ?? 'any'}
+        onChange={(side) => set({ countsAs: side === 'any' ? undefined : side })}
+      />,
+    ],
   };
   const isActive = new Set(filterChips(draft, undefined).map(({ type }) => type));
 
   return (
     <div className="grid gap-4 sm:grid-cols-2">
-      {filterTypes
+      {allFilterTypes
         .filter((type) => types.includes(type))
         .map((type) => {
           const [label, control] = controls[type];

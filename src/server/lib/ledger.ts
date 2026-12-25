@@ -111,7 +111,7 @@ export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
     .orderBy(asc(date), asc(transactions.id))
     .all();
 
-  const lines = rows.map((row): LedgerLine => {
+  return rows.map((row): LedgerLine => {
     const category = row.categoryId ? tree.get(row.categoryId) : undefined;
     const kind = category?.kind ?? (row.amount < 0 ? 'expense' : 'income');
     return {
@@ -123,8 +123,6 @@ export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
       countsAs: countsIn({ ...row, kind }, filter.scope === 'plan' ? 'plan' : 'reports'),
     };
   });
-  const { countsAs } = filter;
-  return countsAs ? lines.filter((line) => line.countsAs === countsAs) : lines;
 }
 
 /**
@@ -132,9 +130,9 @@ export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
  * reading every line. `matchedAmount` adds up the lines that match, so of a split it holds only the
  * parts that were asked for, which `matchedPartIds` names; it is empty for a transaction that is not
  * split. `matchedIn` and `matchedOut` add up the lines of money in and out. Not for totals of spending
- * or income: exclusions and kinds only count as far as the filter says so.
+ * or income, unless the filter has `countsAs`.
  */
-export const matchedTransactions = (db: Db, filter: Omit<LedgerFilter, 'countsAs'>) =>
+export const matchedTransactions = (db: Db, filter: LedgerFilter) =>
   db
     .select({
       id: sql<string>`coalesce(${parent.id}, ${transactions.id})`.as('matched_id'),
@@ -196,6 +194,7 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
     minAmount === undefined ? undefined : gte(size, minAmount),
     maxAmount === undefined ? undefined : lte(size, maxAmount),
     filter.kinds?.length ? or(...filter.kinds.map((kind) => isOfKind(kind, tree))) : undefined,
+    filter.countsAs && isCountedAs(filter.countsAs, scope, tree),
     filter.status && eq(status, filter.status),
     filter.reviewed === undefined ? undefined : eq(reviewed, Number(filter.reviewed)),
     filter.flagged === undefined ? undefined : (filter.flagged ? isNotNull : isNull)(flag),
@@ -210,6 +209,20 @@ function isOfKind(kind: CategoryKind, tree: CategoryTree): SQL | undefined {
   if (kind === 'transfer') return inIds(categoryId, ids);
   const hasSign = kind === 'expense' ? lt(amount, 0) : gte(amount, 0);
   return or(inIds(categoryId, ids), and(isNull(categoryId), hasSign));
+}
+
+/** The same as `countsIn`: an included transfer counts by its direction. */
+function isCountedAs(
+  side: NonNullable<LedgerFilter['countsAs']>,
+  scope: LedgerFilter['scope'],
+  tree: CategoryTree,
+): SQL | undefined {
+  const { amount } = transactions;
+  const hasSign = side === 'expense' ? lt(amount, 0) : gte(amount, 0);
+  return and(
+    scope === 'plan' ? inPlan : inReports,
+    or(isOfKind(side, tree), and(isOfKind('transfer', tree), hasSign)),
+  );
 }
 
 const anyOf = (value: SQLWrapper, ids: string[] | undefined) =>

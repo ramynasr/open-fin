@@ -25,11 +25,16 @@ const typeOf = {
   status: 'status',
   reviewed: 'reviewed',
   flagged: 'flagged',
+  countsAs: 'counted',
 } as const satisfies Record<Exclude<keyof Filter, 'exclude'>, string>;
 
 type Field = keyof typeof typeOf;
 export type FilterType = (typeof typeOf)[Field];
-export const filterTypes: readonly FilterType[] = [...new Set(Object.values(typeOf))];
+/** Every type, also those that only make sense in a list of transactions. */
+export const allFilterTypes: readonly FilterType[] = [...new Set(Object.values(typeOf))];
+/** What a page about totals sorts out by itself: which lines count, and as what. */
+const listTypes: readonly FilterType[] = ['counted'];
+export const filterTypes = allFilterTypes.filter((type) => !listTypes.includes(type));
 
 /** What the types that can be turned around are called in `Filter.exclude`. */
 export const excludeNames = {
@@ -100,7 +105,17 @@ export function filterChips(
     const isExcluded = filter.exclude?.includes(excludeNames[type]);
     return names.length > 0 && `${isExcluded ? 'all except ' : ''}${listOf(names)}`;
   };
-  const { text, dates, minAmount: min, maxAmount: max, kinds, status, reviewed, flagged } = filter;
+  const {
+    text,
+    dates,
+    minAmount: min,
+    maxAmount: max,
+    kinds,
+    status,
+    reviewed,
+    flagged,
+    countsAs,
+  } = filter;
 
   const texts: Record<FilterType, string | false | undefined> = {
     text: text?.trim() && `Text: “${text.trim()}”`,
@@ -124,8 +139,9 @@ export function filterChips(
     status: status && `Status: ${status === 'pending' ? 'Pending' : 'Cleared'}`,
     reviewed: reviewed === undefined ? undefined : reviewed ? 'Reviewed' : 'Not reviewed',
     flagged: flagged === undefined ? undefined : flagged ? 'Flagged' : 'Not flagged',
+    counted: countsAs && `Counts as ${kindLabels[countsAs].toLowerCase()}`,
   };
-  return filterTypes.flatMap((type) => {
+  return allFilterTypes.flatMap((type) => {
     const label = texts[type];
     return label ? [{ type, label }] : [];
   });

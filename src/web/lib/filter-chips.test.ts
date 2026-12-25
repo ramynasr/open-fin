@@ -24,6 +24,7 @@ describe('filter chips', () => {
     ['Not reviewed', { reviewed: false }],
     ['Flagged', { flagged: true }],
     ['Kind: Income or Transfer', { kinds: ['income', 'transfer'] }],
+    ['Counts as spending', { countsAs: 'expense' }],
   ])('says %s', (label, filter) => {
     expect(labels(filter)).toEqual([label]);
   });

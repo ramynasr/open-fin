@@ -17,7 +17,7 @@ import {
   SelectValue,
 } from '@/web/components/ui/select';
 import { formatDate, formatMonth } from '@/web/lib/date-text';
-import { filterTypes } from '@/web/lib/filter-chips';
+import { allFilterTypes } from '@/web/lib/filter-chips';
 import type { FilterChange, OwnParams } from '@/web/lib/url-filter';
 import { useMediaQuery } from '@/web/lib/use-media-query';
 import { BulkBar } from './bulk-bar';
@@ -50,7 +50,7 @@ interface RegisterProps {
 }
 
 /** The text has a field of its own beside the panel. */
-const panelTypes = filterTypes.filter((type) => type !== 'text');
+const panelTypes = allFilterTypes.filter((type) => type !== 'text');
 const typesInAccount = panelTypes.filter((type) => type !== 'account');
 
 const viewFilter = (value: RegisterFilter['view']): ExtraFilter => ({

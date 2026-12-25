@@ -80,7 +80,10 @@ export interface LedgerFilter {
   status?: LedgerLine['status'];
   /** Kinds of category. Included transfers are `transfer` here, whatever they count as. */
   kinds?: CategoryKind[];
-  /** What `line.countsAs` says. Use this one for what a spending or income total is made of. */
+  /**
+   * What `line.countsAs` says, so nothing that is excluded. Use this one for what a spending or
+   * income total is made of.
+   */
   countsAs?: 'income' | 'expense';
   reviewed?: boolean;
   flagged?: boolean;

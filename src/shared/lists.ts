@@ -15,6 +15,8 @@ export const accountKinds = ['cash', 'credit', 'loan'] as const;
 
 export const categoryKinds = ['income', 'expense', 'transfer'] as const;
 export type CategoryKind = (typeof categoryKinds)[number];
+/** The two totals a line can add to. */
+export const countedSides = ['income', 'expense'] as const satisfies CategoryKind[];
 
 /** Categories the app itself relies on. */
 export const systemCategories = ['transfer', 'card_payment', 'balance_adjustment'] as const;

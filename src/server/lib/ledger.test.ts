@@ -270,6 +270,9 @@ describe('inclusion', () => {
       expect(amounts({ scope: 'reports', countsAs: 'expense' })).toEqual([-700, -40]);
       expect(amounts({ scope: 'reports', kinds: ['expense'] })).toEqual([-40]);
       expect(amounts({ scope: 'plan', countsAs: 'income' })).toEqual([300]);
+      // With every line in scope it is about the reports.
+      expect(amounts({ countsAs: 'expense' })).toEqual([-700, -40]);
+      expect(amounts({ countsAs: 'income' })).toEqual([]);
     });
   });
 });
