@@ -76,7 +76,9 @@ it('deletes a file only after asking, and leaves the focus on the page', async (
   const sent = open([receipt]);
   fireEvent.click(await screen.findByRole('button', { name: 'Delete receipt.pdf…' }));
   const question = await screen.findByRole('alertdialog');
-  expect(question.textContent).toContain('receipt.pdf is deleted at once and for good');
+  expect(question.textContent).toContain(
+    'receipt.pdf is deleted at once, also when you do not save',
+  );
   expect(sent).toEqual([]);
   fireEvent.click(screen.getByRole('button', { name: 'Delete file' }));
   await waitFor(() => expect(screen.queryByRole('link', { name: 'receipt.pdf' })).toBeNull());

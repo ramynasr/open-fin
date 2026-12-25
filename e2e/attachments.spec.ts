@@ -72,3 +72,46 @@ test('a page that calls itself an image is refused', async ({ page, freshApp, co
   await expect(dialog.getByRole('link')).toHaveCount(0);
   expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 422')]);
 });
+
+test('the register marks what has files, and finds it', async ({ page, freshApp }) => {
+  let dialog = await openFirst(page, freshApp.url);
+  const heights = () =>
+    page
+      .locator('[role=treegrid] tr')
+      .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
+  const before = await heights();
+  expect(before.length).toBeGreaterThan(5);
+  const file = (name: string) => ({ name, mimeType: 'image/png', buffer: png });
+  await dialog.getByLabel('Files to attach').setInputFiles([file('One.png'), file('Two.png')]);
+  await expect(dialog.getByRole('link', { name: 'Two.png' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  const register = page.getByRole('treegrid', { name: 'Transactions' });
+  const mark = page.getByRole('img', { name: /files?$/ });
+  const marks = register.locator(mark);
+  await expect(marks).toHaveCount(1);
+  await expect(marks).toHaveAccessibleName('2 files');
+  const marked = register.getByRole('row').filter({ has: mark });
+  expect(await heights()).toEqual(before);
+
+  await page.getByRole('combobox', { name: 'Search transactions' }).fill('has:file');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/files=yes/);
+  await expect(page.getByRole('group', { name: 'Active filters' })).toContainText('With files');
+  // The heading of the columns and that of the month are rows too.
+  await expect(register.getByRole('row')).not.toHaveCount(before.length);
+  await expect(marked).toHaveCount(1);
+
+  // The form stays open although its row leaves the list with the last file.
+  await marked.click();
+  dialog = page.getByRole('dialog');
+  for (const name of ['One.png', 'Two.png']) {
+    await dialog.getByRole('button', { name: `Delete ${name}…` }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete file' }).click();
+    await expect(dialog.getByRole('link', { name })).toHaveCount(0);
+  }
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(marks).toHaveCount(0);
+});

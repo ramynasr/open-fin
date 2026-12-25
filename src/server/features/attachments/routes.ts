@@ -12,8 +12,10 @@ import { cleanName, savedAs } from './names.ts';
 import {
   addAttachment,
   deleteAttachment,
+  deleteOfDeleted,
   findAttachment,
   listAttachments,
+  readUsage,
   servedType,
 } from './service.ts';
 import { cleanUp, findFile } from './storage.ts';
@@ -41,6 +43,12 @@ export const attachmentsRoutes = new Hono()
       return c.json(await addAttachment(db, live.path, file, c.req.raw.body), 201);
     },
   )
+  .get('/usage', (c) => c.json(readUsage(c.var.db)))
+  /** The files of transactions that were deleted, which no page shows. */
+  .delete('/of-deleted', (c) => {
+    deleteOfDeleted(c.var.db);
+    return c.body(null, 204);
+  })
   /** Always a download. Shown here, a file could act as a page of the app. */
   .get('/:id/file', param, (c) => {
     const row = findAttachment(c.var.db, c.req.valid('param').id);

@@ -19,6 +19,7 @@
     "format": "biome check --write",
     "test": "vitest run",
     "e2e": "playwright test",
+    "reset-password": "node src/server/reset-password.ts",
     "seed": "node src/db/seed/index.ts",
     "db:generate": "drizzle-kit generate",
     "db:check": "drizzle-kit generate --name missing </dev/null | tee /dev/stderr | grep -q 'No schema changes' && test -z \"$(git status --porcelain -- drizzle)\""

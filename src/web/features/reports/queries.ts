@@ -9,7 +9,14 @@ import type { SummaryQuery } from '@/shared/summary';
 import { api, send } from '@/web/lib/api';
 import { featureQuery } from '@/web/lib/invalidation';
 
-const dependsOn = ['transactions', 'accounts', 'categories', 'tags', 'payees'] as const;
+const dependsOn = [
+  'transactions',
+  'accounts',
+  'categories',
+  'tags',
+  'payees',
+  'attachments',
+] as const;
 
 const toParams = ({ level, ...config }: Partial<ReportConfig>, filter: Filter) => ({
   ...filterToParams(filter),

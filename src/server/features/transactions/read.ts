@@ -1,6 +1,12 @@
 import { and, asc, count, desc, eq, isNull, or, type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
-import { accounts, payees, transactions, transactionTags } from '../../../db/schema/index.ts';
+import {
+  accounts,
+  attachments,
+  payees,
+  transactions,
+  transactionTags,
+} from '../../../db/schema/index.ts';
 import { today } from '../../../shared/dates.ts';
 import { toLedgerFilter } from '../../../shared/filters.ts';
 import { byCurrency } from '../../../shared/money.ts';
@@ -201,6 +207,15 @@ function readTransactions(db: Db, ids: string[]): Transaction[] {
     db.select().from(transactionTags).where(inIds(transactionTags.transactionId, all)).all(),
     (tag) => tag.transactionId,
   );
+  const files = new Map(
+    db
+      .select({ id: attachments.transactionId, count: count() })
+      .from(attachments)
+      .where(inIds(attachments.transactionId, ids))
+      .groupBy(attachments.transactionId)
+      .all()
+      .map((row) => [row.id, row.count]),
+  );
   const links = readTransfers(db, all);
   const partsOf = Map.groupBy(parts, (part) => part.parentId);
   const ownOf = (row: typeof transactions.$inferSelect): TransactionPart => ({
@@ -226,6 +241,7 @@ function readTransactions(db: Db, ids: string[]): Transaction[] {
     reviewed: row.reviewed,
     flag: row.flag,
     recurringOccurrenceId: row.recurringOccurrenceId,
+    files: files.get(row.id) ?? 0,
     parts: partsOf.get(row.id)?.map(ownOf) ?? [],
   }));
 }

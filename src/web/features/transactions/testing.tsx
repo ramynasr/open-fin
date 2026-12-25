@@ -27,6 +27,7 @@ export const testRow = (number: number, rest: Partial<TransactionRow> = {}): Tra
     excludeFromReports: false,
     derivedExclusions: [],
     recurringOccurrenceId: null,
+    files: 0,
     transfer: null,
     parts: [],
     balance: null,

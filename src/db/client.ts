@@ -17,11 +17,11 @@ const ownMigrations = fileURLToPath(new URL('../../drizzle', import.meta.url));
 const ownerOnly = 0o600;
 
 /**
- * Lets nobody but the owner of the file read it, also when it was made with wider access. It holds
- * everything, and the access to banks as plain text.
+ * Lets nobody but the owner of the files read them, also when they were made with wider access. The
+ * database holds everything, and the access to banks as plain text.
  */
-function keepPrivate(path: string) {
-  for (const file of [path, `${path}-wal`, `${path}-shm`]) {
+export function keepPrivate(files: string[]) {
+  for (const file of files) {
     if (!existsSync(file) || (statSync(file).mode & 0o777) === ownerOnly) continue;
     try {
       chmodSync(file, ownerOnly);
@@ -43,7 +43,7 @@ export function openDatabase(path: string, migrationsFolder = ownMigrations): Da
   try {
     client.pragma('busy_timeout = 5000');
     client.pragma('journal_mode = WAL');
-    if (isFile) keepPrivate(path);
+    if (isFile) keepPrivate([path, `${path}-wal`, `${path}-shm`]);
     // Overwrites what is deleted or replaced, which would otherwise stay readable in the file. It
     // lasts for one connection only, so it cannot be left to the code that deletes something.
     client.pragma('secure_delete = ON');
