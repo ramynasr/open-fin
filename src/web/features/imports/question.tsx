@@ -105,7 +105,7 @@ export function Question({ blocker, changes }: { blocker: ImportBlocker; changes
               blocker={blocker}
               changes={changes}
               // Another choice is an answer too, from someone who has seen the rows.
-              answers={isShown && !isLeftOut ? answers : undefined}
+              answers={isShown ? answers : undefined}
             />
           )}
           {answers && (

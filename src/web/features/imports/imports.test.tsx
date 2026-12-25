@@ -441,6 +441,16 @@ describe('what the file does not say itself', () => {
     expect(card.queryByRole('button', { name: 'It went the other way' })).toBeNull();
   });
 
+  it('is not settled by rows that are read another way by now', async () => {
+    open({ ...preview, blockers: [blocker('rows', 'unread', [4])] }, (request) =>
+      request.query.has('proposal') ? { items: [], nextCursor: null, plan: 'older' } : undefined,
+    );
+    const card = await question(/cannot be read/);
+    await card.findByText(/does not read as a row/);
+    const leave = card.getByRole('button', { name: 'Leave these rows out' });
+    expect(leave.getAttribute('aria-disabled')).toBe('true');
+  });
+
   it('waits for another one that it depends on', async () => {
     const waiting = { ...signs, waitsFor: ['date' as const, 'dateOrder' as const] };
     open({ ...preview, blockers: [dates, waiting] });
@@ -727,6 +737,55 @@ describe('a change to how the file is read', () => {
     release();
     await waitFor(() => expect(changes).toHaveLength(2));
     expect(body(changes), 'so the server can refuse it').toMatchObject(seen);
+  });
+
+  it('names the rows on screen, also when the import has changed elsewhere', async () => {
+    const theirs = { ...preview, plan: 'theirs' };
+    const { opened, release } = gate();
+    let hasChanged = false;
+    const changes = open(preview, async (request) => {
+      if (request.method === 'PUT') {
+        hasChanged = true;
+        return refusal(409, 'preview_changed', 'Look at the preview again.', theirs);
+      }
+      if (hasChanged && isRows(request)) {
+        await opened;
+        return { items: rows, nextCursor: null, plan: 'theirs' };
+      }
+      return hasChanged && request.method === 'GET' ? theirs : undefined;
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Change this' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Swap money in and money out' }));
+    await screen.findByText('Look at the preview again.');
+    await option('What to do with Tiny Kettle, line 2', 'Leave out');
+    release();
+    await waitFor(() => expect(changes).toHaveLength(2));
+    expect(body(changes)).toMatchObject(seen);
+  });
+
+  it('starts from what is on screen when the import is back at an earlier plan', async () => {
+    let isBack = false;
+    const changes = open(preview, ({ method, path }, now) => {
+      if (method === 'PUT') return { ...now, plan: 'plan 1' };
+      if (method === 'PATCH') {
+        isBack = true;
+        return refusal(422, 'too_late', 'That is not possible now');
+      }
+      if (!isBack) return;
+      if (path.endsWith('/rows')) return { items: rows, nextCursor: null, plan: 'plan 0' };
+      return path.endsWith(batch.id) ? preview : undefined;
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Change this' }));
+    const swap = screen.getByRole('switch', { name: 'Swap money in and money out' });
+    fireEvent.click(swap);
+    await waitFor(() => expect(changes).toHaveLength(1));
+    await canImport();
+    await option('What to do with Tiny Kettle, line 2', 'Leave out');
+    await screen.findByText('That is not possible now');
+    await canImport();
+    fireEvent.click(swap);
+    await waitFor(() => expect(changes).toHaveLength(3));
+    expect(body(changes)).toMatchObject(seen);
   });
 
   it('is not followed by more of the old rows', async () => {
