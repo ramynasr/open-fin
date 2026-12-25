@@ -94,3 +94,16 @@ test('on paper, any page is light and has no navigation around it', async ({ pag
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeHidden();
   await expect(page.getByRole('banner')).toBeHidden();
 });
+
+test('on paper, no row of the categories is split over two pages', async ({ page }) => {
+  await page.goto('/settings/categories');
+  const rows = page
+    .getByRole('button', { name: /^Actions for / })
+    .locator('xpath=ancestor::li[1]/div');
+  await expect(rows.first()).toBeVisible();
+  await page.emulateMedia({ media: 'print' });
+  const breaks = await rows.evaluateAll((all) =>
+    all.map((row) => getComputedStyle(row).breakInside),
+  );
+  expect(new Set(breaks)).toEqual(new Set(['avoid']));
+});
