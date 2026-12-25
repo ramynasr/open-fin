@@ -1,5 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { type AddressInfo, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -120,13 +122,33 @@ describe('an old secret', () => {
     expect(signal, stderr).toBe('SIGKILL');
     expect(isStored(secretOf(1)), 'the main file still has it').toBe(true);
 
-    const next = open();
-    expect(isStored(secretOf(1)), 'opening the database is enough').toBe(false);
-    const isDue = () => next.query.settings.findFirst().sync() !== undefined;
-    expect(isDue(), 'the copies of a split page can be left').toBe(true);
-    clearLeftovers(next);
-    expect(isDue()).toBe(false);
-  });
+    const probe = createServer().listen(0, '127.0.0.1');
+    await once(probe, 'listening');
+    const { port } = probe.address() as AddressInfo;
+    await new Promise((resolve) => probe.close(resolve));
+    const server = spawn(process.execPath, [join(process.cwd(), 'src/server/index.ts')], {
+      env: { ...process.env, NODE_ENV: 'test', OPENFIN_DB: path, API_PORT: String(port) },
+    });
+    const ended = once(server, 'exit');
+    try {
+      let output = '';
+      for (const stream of [server.stdout, server.stderr]) {
+        stream.on('data', (text) => {
+          output += text;
+        });
+      }
+      await expect.poll(() => output, { timeout: 20_000 }).toContain('is listening on');
+      expect(isStored(secretOf(1))).toBe(false);
+    } finally {
+      server.kill('SIGKILL');
+      await ended;
+    }
+    const keys = open()
+      .query.settings.findMany()
+      .sync()
+      .map(({ key }) => key);
+    expect(keys, 'nothing is left to clear').not.toContain('sync.leftovers');
+  }, 30_000);
 
   it('does not make the change fail while the file cannot be cleared', async () => {
     const [db, other] = [open(), open()];

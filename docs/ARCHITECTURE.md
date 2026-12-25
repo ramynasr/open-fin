@@ -543,7 +543,8 @@ app never asks for a bank password and never signs in to a bank by itself.
   for that: the row grows with what waits, and when SQLite moves a row that grew to another page, a copy
   stays behind in the old one. So `clearLeftovers` writes the file anew (`vacuum`) and empties the
   write-ahead log. A mark in `settings`, saved along with the change, makes the next start do it when
-  this was cut short. `openDatabase` empties the log of a process that was killed.
+  this was cut short. `openDatabase` does not empty the log, because that would break a change that another
+  process has under way.
 - **Two copies of the app** can use one database, so whatever reads before it writes goes through
   `inOneStep`, which takes the write lock first. Otherwise SQLite refuses the write, and a token that
   works only once would be used up with nothing saved.
