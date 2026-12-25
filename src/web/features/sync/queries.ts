@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import type {
   LinkMapping,
   LinkUpdate,
+  PostedUpdate,
   SyncConnection,
   SyncRun,
   VanishedUpdate,
@@ -154,23 +155,41 @@ export function useMapLink(id: string) {
   });
 }
 
-/** Says what becomes of a pending transaction that the bank no longer has. */
-export function useSettleVanished(id: string) {
+/** Sends what the owner decided about a transaction, and says what came of it. */
+function useSettle<Decision extends VanishedUpdate | PostedUpdate>(
+  save: (decision: Decision) => Promise<SyncConnection>,
+  said: Record<Decision['action'], string>,
+) {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: (json: VanishedUpdate) =>
-      send(api.sync.links[':id'].vanished.$post({ param: { id }, json })),
-    onSuccess: (connection, { action }) => {
-      showConnection(client, connection);
-      toast.success(action === 'remove' ? 'Transaction removed' : 'Transaction kept');
-      if (action === 'remove') void refresh(client);
-    },
-    onError: (error) => {
-      showError(error);
-      void invalidate(client, 'sync');
-    },
-  });
+  return useOneRequest(
+    useMutation({
+      mutationFn: save,
+      onSuccess: (connection, { action }) => {
+        showConnection(client, connection);
+        toast.success(said[action as Decision['action']]);
+        void refresh(client);
+      },
+      onError: (error) => {
+        showError(error);
+        void invalidate(client, 'sync');
+      },
+    }),
+  );
 }
+
+/** Says what becomes of a pending transaction that the bank no longer has. */
+export const useSettleVanished = (id: string) =>
+  useSettle(
+    (json: VanishedUpdate) => send(api.sync.links[':id'].vanished.$post({ param: { id }, json })),
+    { remove: 'Transaction removed', keep: 'Transaction kept' },
+  );
+
+/** Says what becomes of one that posted after it was deleted. */
+export const useSettlePosted = (id: string) =>
+  useSettle(
+    (json: PostedUpdate) => send(api.sync.links[':id'].posted.$post({ param: { id }, json })),
+    { add: 'Transaction added', leave: 'It stays deleted' },
+  );
 
 export function useUpdateLink(id: string) {
   const client = useQueryClient();

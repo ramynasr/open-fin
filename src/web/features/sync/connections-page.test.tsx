@@ -16,6 +16,7 @@ const link = (id: number, name: string, rest: Partial<SyncLink> = {}): SyncLink 
     waitingFromBefore: 0,
     needsCheck: false,
     vanished: [],
+    posted: [],
     lastSyncedAt: null,
     ...rest,
   },
@@ -178,25 +179,30 @@ describe('a connection', () => {
     expect(screen.queryByText('7 rows waiting')).toBeNull();
   });
 
-  it.each(['Remove', 'Keep'])(
-    'lets the owner say %s to one that is no longer at the bank',
-    async (name) => {
-      const vanished = [{ id: testId(95), date: '2026-03-08', name: 'Hotel', amount: -9000 }];
+  it.each([
+    ['Remove', 'remove', 'vanished', 'No longer at the bank'],
+    ['Keep', 'keep', 'vanished', 'No longer at the bank'],
+    ['Add', 'add', 'posted', 'Posted after you deleted it'],
+    ['Leave deleted', 'leave', 'posted', 'Posted after you deleted it'],
+  ] as const)(
+    'lets the owner say %s (%s) to one that is %s',
+    async (label, action, list, title) => {
+      const rows = [{ id: testId(95), date: '2026-03-08', name: 'Hotel', amount: -9000 }];
       const connections = [
-        connection({ links: [link(81, 'Day to Day', { account: everyday, vanished })] }),
+        connection({ links: [link(81, 'Day to Day', { account: everyday, [list]: rows })] }),
       ];
       const changes = open(connections, () => {
         connections[0] = connection();
         return connection();
       });
-      const section = within(await screen.findByRole('region', { name: 'No longer at the bank' }));
+      const section = within(await screen.findByRole('region', { name: title }));
       section.getByText(/90\.00/);
-      fireEvent.click(section.getByRole('button', { name: `${name} Hotel of Mar 8, 2026` }));
+      fireEvent.click(section.getByRole('button', { name: `${label}: Hotel of Mar 8, 2026` }));
       await waitFor(() => expect(screen.queryByText('Hotel')).toBeNull());
       expect(changes).toEqual([
         {
-          ...{ method: 'POST', path: `/api/sync/links/${testId(81)}/vanished` },
-          body: { transactionId: testId(95), action: name.toLowerCase() },
+          ...{ method: 'POST', path: `/api/sync/links/${testId(81)}/${list}` },
+          body: { transactionId: testId(95), action },
         },
       ]);
     },

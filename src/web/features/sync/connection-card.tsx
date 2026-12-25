@@ -12,6 +12,7 @@ import {
   outcomeOf,
   plural,
   useFindAccounts,
+  useSettlePosted,
   useSettleVanished,
   useSync,
 } from './queries';
@@ -193,32 +194,83 @@ const isSupported = ({ currency }: SyncLink) => currency === 'CAD' || currency =
 /** Pending transactions that the owner has worked on, so a sync does not remove them by itself. */
 function Vanished({ link: { id, currency, vanished } }: { link: SyncLink }) {
   const { mutate, isPending } = useSettleVanished(id);
+  const isOne = vanished.length === 1;
+  return (
+    <YourCall
+      title="No longer at the bank"
+      rows={vanished}
+      currency={currency}
+      actions={{ remove: 'Remove', keep: 'Keep' }}
+      disabled={isPending}
+      onDecide={(transactionId, action) => mutate({ transactionId, action })}
+    >
+      Your bank no longer has {isOne ? 'this pending transaction' : 'these'}. You have worked on{' '}
+      {isOne ? 'it' : 'them'}, so you decide.
+    </YourCall>
+  );
+}
+
+/** What the bank charged after all. Nothing says for sure that it is what the owner deleted. */
+function Posted({ link: { id, currency, posted } }: { link: SyncLink }) {
+  const { mutate, isPending } = useSettlePosted(id);
+  const isOne = posted.length === 1;
+  return (
+    <YourCall
+      title="Posted after you deleted it"
+      rows={posted}
+      currency={currency}
+      actions={{ add: 'Add', leave: 'Leave deleted' }}
+      disabled={isPending}
+      onDecide={(transactionId, action) => mutate({ transactionId, action })}
+    >
+      You deleted {isOne ? 'this' : 'these'} while {isOne ? 'it was' : 'they were'} pending, and
+      your bank has posted {isOne ? 'it' : 'them'} since. {isOne ? 'It counts' : 'They count'}{' '}
+      nowhere until you decide.
+    </YourCall>
+  );
+}
+
+/** Transactions about which only the owner can decide, each with two answers. */
+function YourCall<Action extends string>({
+  title,
+  rows,
+  currency,
+  actions,
+  disabled,
+  onDecide,
+  children,
+}: {
+  title: string;
+  rows: SyncLink['vanished'];
+  currency: string | null;
+  actions: Record<Action, string>;
+  disabled: boolean;
+  onDecide: (transactionId: string, action: Action) => void;
+  children: ReactNode;
+}) {
   const { data: known } = currencySchema.safeParse(currency);
   return (
-    <section aria-label="No longer at the bank" className="basis-full space-y-2">
-      <p>
-        Your bank no longer has {vanished.length === 1 ? 'this pending transaction' : 'these'}. You
-        have worked on {vanished.length === 1 ? 'it' : 'them'}, so you decide.
-      </p>
+    <section aria-label={title} className="basis-full space-y-2">
+      <p>{children}</p>
       <ul className="divide-y">
-        {vanished.map(({ id: transactionId, name, date, amount }) => (
-          <li key={transactionId} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2">
+        {rows.map(({ id, name, date, amount }) => (
+          <li key={id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2">
             <div className="min-w-0 flex-1 basis-40">
               <div className="break-words">{name || 'No name'}</div>
               <div className="text-xs text-muted-foreground">{formatDate(date)}</div>
             </div>
             {known && <Money amount={amount} currency={known} tone="direction" />}
             <div className="flex gap-2">
-              {(['remove', 'keep'] as const).map((action) => (
+              {(Object.entries(actions) as [Action, string][]).map(([action, label]) => (
                 <Button
                   key={action}
                   variant="outline"
                   className="max-md:h-10"
-                  disabled={isPending}
-                  aria-label={`${action === 'remove' ? 'Remove' : 'Keep'} ${name || 'No name'} of ${formatDate(date)}`}
-                  onClick={() => mutate({ transactionId, action })}
+                  disabled={disabled}
+                  aria-label={`${label}: ${name || 'No name'} of ${formatDate(date)}`}
+                  onClick={() => onDecide(id, action)}
                 >
-                  {action === 'remove' ? 'Remove' : 'Keep'}
+                  {label}
                 </Button>
               ))}
             </div>
@@ -276,6 +328,7 @@ function LinkRow({ link, ask }: { link: SyncLink; ask: Ask }) {
         </div>
       )}
       {link.vanished.length > 0 && <Vanished link={link} />}
+      {link.posted.length > 0 && <Posted link={link} />}
     </li>
   );
 }
