@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { toast } from 'sonner';
 import { afterEach, expect, it, vi } from 'vitest';
 import { signedIn } from '@/web/lib/sign-in';
 import { openPage, press, refusal } from '../records/testing';
@@ -78,7 +79,11 @@ it('sets a password, and wants it typed twice', async () => {
 
 it('shows nothing of the app after signing out', async () => {
   openLocked({ hasPassword: true, signedIn: true }, '/settings/password');
-  fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+  const signOut = await screen.findByRole('button', { name: 'Sign out' });
+  act(() => void toast('Cottage is deleted', { duration: 20_000 }));
+  expect(await screen.findByText('Cottage is deleted')).toBeTruthy();
+  fireEvent.click(signOut);
   expect(await screen.findByLabelText('Password')).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText('Cottage is deleted')).toBeNull());
   expect(screen.queryByText('Change the password')).toBeNull();
 });

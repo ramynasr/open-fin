@@ -139,6 +139,21 @@ describe('with a password', () => {
     }
   });
 
+  it('keeps the cookie to HTTPS when its time is extended, also when the proxy does not say so', async () => {
+    const { app } = testApp();
+    await setPassword(browser(app));
+    const signedIn = browser(app, { origin: 'https://localhost', host: 'localhost' });
+    await signIn(signedIn);
+    // A browser sends no `Origin` along when it only reads.
+    const reading = browser(app);
+    for (const [name, value] of signedIn.cookies) reading.cookies.set(name, value);
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + sessionLife / 2 });
+    expect((await reading.call('GET', '/accounts')).status).toBe(200);
+    expect(reading.given()).toEqual([
+      expect.stringMatching(/^__Secure-openfin_.*; HttpOnly; Secure; SameSite=Strict$/),
+    ]);
+  });
+
   it('asks for the current one to change it, and signs out the others', async () => {
     const { app } = testApp();
     const [owner, elsewhere] = [browser(app), browser(app)];

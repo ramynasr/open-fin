@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 
 /** Counts the times someone signed in here. */
 let visit = 0;
@@ -32,7 +33,11 @@ export function useSignedOut(client: QueryClient): boolean {
   const [locked, setLocked] = useState(isLocked);
   useEffect(() => {
     const update = () => {
-      if (isLocked) client.clear();
+      if (isLocked) {
+        client.clear();
+        // Messages name records, and stay for a while.
+        toast.dismiss();
+      }
       setLocked(isLocked);
     };
     listeners.add(update);

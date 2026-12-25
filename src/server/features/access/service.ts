@@ -122,7 +122,8 @@ export class Access {
   #giveCookie(c: Context, token: string) {
     const names = this.#cookieNames();
     if (!names) return;
-    const secure = isHttps(c);
+    // A request that only reads may not say how the browser came, but this cookie comes by HTTPS alone.
+    const secure = isHttps(c) || getCookie(c, names.secure) === token;
     setCookie(c, secure ? names.secure : names.plain, token, {
       path: '/api',
       httpOnly: true,
