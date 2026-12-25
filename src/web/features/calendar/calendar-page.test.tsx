@@ -104,7 +104,7 @@ it('shows the lowest point, what runs short, and each event with what it leaves'
   expect(short.textContent).toMatch(/Everyday goes below zero on Jun 1, 2026/);
   const shown = await rows();
   expect(shown).toHaveLength(4);
-  expect(shown[0]).toMatch(/May 17, 2026PhoneOverdue since May 10, 2026Bill.*\$950\.00$/);
+  expect(shown[0]).toMatch(/May 17, 2026PhoneOverdueBill.*\$950\.00$/);
   expect(shown[2]).toMatch(/Refund clubEstimateIncome/);
   expect(shown[3]).toMatch(/Harbour BakeryEntered ahead.*\$680\.00$/);
 });

@@ -44,11 +44,21 @@ const kindNames = {
   transfer: 'Transfer',
 };
 
-/** Marks for what is not as sure, or not as timely, as the rest. */
-export function EventMarks({ event }: { event: ShownEvent }): ReactNode {
+/** Marks for what is not as sure, or not as timely, as the rest. `isShort` leaves out since when. */
+export function EventMarks({
+  event,
+  isShort,
+}: {
+  event: ShownEvent;
+  isShort?: boolean;
+}): ReactNode {
   return (
     <>
-      {event.isLate && <Badge variant="destructive">Overdue since {formatDate(event.date)}</Badge>}
+      {event.isLate && (
+        <Badge variant="destructive">
+          {isShort ? 'Overdue' : `Overdue since ${formatDate(event.date)}`}
+        </Badge>
+      )}
       {event.source === 'occurrence' && event.isEstimate && (
         <Badge variant="outline">Estimate</Badge>
       )}

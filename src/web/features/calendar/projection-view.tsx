@@ -141,12 +141,12 @@ function EventList({ events, currency, nameOf, onOpenDay }: EventListProps) {
       cell: (event) => (
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate">{eventName(event)}</span>
-          <EventMarks event={event} />
+          <EventMarks event={event} isShort />
         </span>
       ),
     },
-    { id: 'kind', header: 'Kind', width: 200, cell: (event) => describeEvent(event, nameOf) },
-    { id: 'account', header: 'Account', width: 180, cell: ({ accountId }) => nameOf(accountId) },
+    { id: 'kind', header: 'Kind', width: 180, cell: (event) => describeEvent(event, nameOf) },
+    { id: 'account', header: 'Account', width: 160, cell: ({ accountId }) => nameOf(accountId) },
     { id: 'amount', header: 'Amount', width: 120, numeric: true, cell: amountOf },
     {
       ...{ id: 'balance', header: 'Balance after', width: 130, numeric: true },
