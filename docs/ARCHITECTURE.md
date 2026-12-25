@@ -270,17 +270,23 @@ can add the other side too. Never insert into `transfers` directly.
   the one with the lower id.
 
 **Linking from an import.** An import or a rule that finds both sides of a transfer calls `linkLines`
-with `import` or `rule`, inside its own database transaction if it likes, and passes the ids it
-returns to `emit`. It then keeps what the owner decided:
+with `import` or `rule`, inside its own database transaction if it likes. The ids it returns go into the
+one `transactions.changed` that goes out for the whole batch, each once. It keeps what the owner decided:
 
 - A category set by hand stays, also when it is not one for transfers; the line then keeps counting
   as that category. Any other is replaced by the transfer category.
 - Two lines that are linked to each other already are done. It returns no ids and changes nothing.
 
-Rules come first: they decide on the drafts, then the rows are saved and linked, and then
-`transactions.changed` goes out, on which no rules run. The transfer category replaces that of a rule,
-and later runs leave it. One thing waits for the next run: a rule that names an exclusion as off. The
-link sets both exclusions, as nothing says that a rule had left one off, and that run takes it off again.
+Rules come first. They decide on the drafts, and then, in this order:
+
+1. The rows are saved, and `linkLines` links them. The transfer category replaces that of a rule, and
+   later runs leave it.
+2. The link sets both exclusions, also one that a rule names as off. So for each linked side that has a
+   draft: `updateEach(db, [{ id, changes: {}, exclusions: draft.ruleExclusions }], 'rule')`. What is set
+   by hand stays, and a later run has nothing left to change on that side. One thing does wait for it:
+   a side that was there already has no draft, and when a rule names an exclusion of it as off, the run
+   takes it off again.
+3. `transactions.changed` goes out once, on which no rules run.
 
 It refuses any other pair that it does not link, always with a 422 and one of the codes below. A refusal
 changes nothing, also inside a larger database transaction, so catch it and go on with the next pair.
@@ -490,13 +496,15 @@ form, and no message says "always".
   stop the others and does nothing else than give a category, or a name to the payee, which the message
   then says. Otherwise there is a new rule above all others. "Always" never turns a rule on or moves one.
 - The new rule also wins over an older one for some amounts or accounts. The message says that it goes to
-  the top, and names those rules (`over`).
+  the top, and names those rules (`over`), also one that gave no category but stopped the others. Where a
+  rule looks for a pattern in the payee that fits no name known by now, the message says "may".
 - A rule with a pattern is never changed, because a large import may leave it out. One that looks for a
   pattern in the payee is taken to fit, because the import can give a name that no one knows yet.
 - With a bank text the rule looks for that. One for the payee is only made where there is no text.
 - After an entry by hand the offer is about entries by hand, and says so. It changes no rule that names
   payees for imports; the next import that files such a row otherwise has an offer of its own.
-  The rule also looks at imports that come with that name, and the message says that too.
+  The rule also files imports that come with that name, and the message says that too. A rule that is
+  changed stays where it is, so there the message only says it once it was tried (`filesImports`).
 - An imported row without any text gets the form: the next one like it has no payee to go by.
 - It is worked out again when the owner says yes. If another rule is needed by then, it asks once more.
 
@@ -518,6 +526,8 @@ form, and no message says "always".
   slices, so it is made of few statements, however many rules and rows there are. It is the longest
   that others wait: under a second for 30,000 rows, and one to three when each of them gets 10 tags.
   Tags of several rules add up, and so does that time.
+- A pattern on long texts in a script other than Latin takes more time for each step than others. A rule
+  with such patterns is refused too, only later.
 
 **Rules on an import or a sync.** *Before saving*, emit `import.normalise` with `{ db, drafts, slowRuleIds: [] }`. That runs the rules,
 in the phase `rules`, over the drafts as earlier phases left them.
@@ -536,7 +546,7 @@ in the phase `rules`, over the drafts as earlier phases left them.
   names: in the preview, in the result of the import once it is saved, and for a sync, which has no
   preview, with its result.
 - `ruleExclusions` has the exclusions that rules name themselves, apart from what a category brings. It
-  is for `fillFromDraft` below. Leave it as it is.
+  is for `fillFromDraft` below and for a side of a transfer that the import links. Leave it as it is.
 - A listener that fails makes the emit fail. Let it: the preview is not made, nothing is saved, and
   the owner sees the error and can try again. Never go on without the rules, because rows without
   their categories look just like rows that no rule is for. A sync does the same and leaves its cursor
@@ -544,11 +554,12 @@ in the phase `rules`, over the drafts as earlier phases left them.
 
 *What the owner chose in the preview* is set by hand. Put the value on the draft and its field in
 `manualFields`, for example `{ categoryId: null, manualFields: ['category'] }` for "no category". Rules
-leave such a field alone when the preview is made again, and `createTransaction` saves it as set by
-hand (`manual_fields`, and `category_source` `manual`) although the import adds the row. So a run of the
-rules keeps it later on. A choice for a whole category of the file, such as "their Groceries is our
-Food", is a mapping and no such choice. To tell whether the owner has worked on a row since, compare
-its `manual_fields` with those of the draft.
+leave such a field alone when the preview is made again, and `createTransaction` saves it as set by hand
+(`manual_fields`, and `category_source` `manual`) although the import adds the row. So a run of the rules
+keeps it later on. Tags are the exception, because they add up: a draft with `tagIds: []` as the owner's
+choice is saved without any, but a later run adds the tag of a rule. A choice for a whole category of the
+file, such as "their Groceries is our Food", is a mapping and no such choice. To tell whether the owner
+has worked on a row since, compare its `manual_fields` with those of the draft.
 
 *From a draft to a new row*, call `createTransaction(db, values, 'import')`, also for a sync, with the
 draft as `values` except:
@@ -594,12 +605,12 @@ So rules do run again when a pending row clears, on the text the bank posts, but
 chose the first time stays.
 
 *After saving*, outside the database transaction, emit `transactions.changed` once for the batch, with
-`source: 'import'` or `'sync'`, never with `isNew`, and with `ruleIds`: those on the draft of every new
-row and those that `fillFromDraft` returned for every match, one after another with repeats, which is
-how they are counted. Rules do not run on this event,
-except for what the owner has just entered (`isNew`), and then only those with `applyToManual`. That
-includes the other side of a transfer when it is made along with the entry, but not one that was there
-already. An edit never runs them: it would bring back a tag that the owner has just taken off.
+`source: 'import'` or `'sync'`, never with `newIds`, and with `ruleIds`: those on the draft of every new
+row and those that `fillFromDraft` returned for every match, one after another with repeats, which is how
+they are counted. Rules do not run on this event, except on what the owner has just entered (`newIds`),
+and then only those with `applyToManual`. That includes the other side of a transfer when it is made
+along with the entry, but not one that was there already, which is only in `transactionIds`. An edit
+never runs them: it would bring back a tag that the owner has just taken off.
 
 *Undoing an import* does not lower `match_count`. It says how often a rule was of use, not how many
 transactions it stands for now. Emit `transactions.changed` without `ruleIds`.
@@ -1480,8 +1491,9 @@ amount of a goal that is behind.
   counts twice; nothing else can tell. Neither a deleted transaction nor one in another currency is in it.
 - **Never more than was spent.** All amounts of one transaction together, over all goals in the plan, are at
   most what it counts as spending in the plan: 30.00 for a purchase of 30.00 with 100.00 linked to it, and
-  50.00 for one of 50.00 linked to two entries of 50.00, of which the first has it all. A transfer, income
-  and what is left out of the plan are not in it at all.
+  50.00 for one of 50.00 linked to two entries of 50.00, of which the first has it all. Income, a
+  transfer that the plan leaves out and anything else it leaves out are not in it at all. A transfer that the
+  owner counts in the plan is spending there, so it is.
 - **A split** is named as a whole, with at most what its spending parts add up to. The plan has to choose
   which of those parts, and so which categories, to reduce by the amount. That is for F23 to decide.
 - **Only the switch of the goal decides** whether it is part of the plan, for past months too. The switch only
@@ -1501,9 +1513,12 @@ transaction (`transactionId`), only to remember it by: a change to the transacti
   `currency` says so: mark it as in another currency, and do not use its amount.
 - A whole transaction can be linked, not a single part of a split.
 
+`GoalsCard` in `src/web/features/goals/goals-card.tsx` is the content of a card with the active goals, for the overview. It
+takes no props and loads its own data with one query; the frame, title and link are the overview's.
+
 ## Testing and gates
 
-Every PR must pass, locally and in CI:
+The six gates:
 
 ```
 pnpm typecheck    # tsc --noEmit
@@ -1514,10 +1529,18 @@ pnpm build        # vite build
 pnpm e2e          # playwright, against the built app and seeded scratch databases
 ```
 
-- Outside CI the test runners are capped (4 Vitest workers, 3 Playwright workers), because
-  several checkouts often run their gates on one machine at once. Raise the caps with
-  `OPENFIN_TEST_WORKERS` and `OPENFIN_E2E_WORKERS` when the machine is otherwise idle. Each
-  Playwright worker has its own server, database and browser, about 0.7 GB together.
+- **Before a push**: typecheck, lint, `db:check` if the schema is touched, and only the unit tests and e2e specs of
+  what the change touches, once: `pnpm test goals --maxWorkers=2`, `pnpm e2e goals.spec --workers=2`. A spec runs
+  against `dist/`, so build first if you run one. No full suite and no fresh clone.
+- **After merging `main` into a branch**: typecheck and the touched tests. A merge without conflicts may still not
+  compile, for example when one side moved a file that the other imports.
+- **On `main`, after every few merges**: all six gates, in a fresh clone. A green run gets the tag
+  `stable-YYYY-MM-DD-N`. A red one is fixed forward by the owner of the area, before other work, starting from
+  `git diff <last stable tag>..main`.
+- **CI** runs all six on a PR and on `main` when GitHub Actions is available. At the moment a PR does not wait for it.
+- Use at most 2 workers on a machine that others share, as above. Without the options, the caps outside CI are 4
+  Vitest and 3 Playwright workers; `OPENFIN_TEST_WORKERS` and `OPENFIN_E2E_WORKERS` change them. Each Playwright
+  worker has its own server, database and browser, about 0.7 GB together.
 - Pure domain logic (money, recurrence, matching, plan math, report aggregation) gets unit tests
   with worked examples.
 - API routes are tested in-process with `app.request()` against an in-memory database that runs
@@ -1537,20 +1560,19 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
 - One e2e run per checkout: a second one at the same time would delete the first one's databases.
 - `page.goto('/path')` opens the built app. Routes that exist only in development are opened
   through the `devUrl` fixture.
-- Run the gates from a fresh clone of the branch before opening a PR, so that the committed tree
-  is what gets tested: `git clone --branch <branch> . <temp folder>`.
 - Unit, API and e2e tests all run in the time zone `America/Toronto` (`vite.config.ts` and
   `playwright.config.ts`), so that a date that shifts by a time zone fails on every machine. In UTC,
   as in CI, it would not show.
 - Tests pass on any date. The seeded records end today, so what a month has, how many there are and
   how many are pending all change from day to day. Compare with what the database has, or with records
-  the test adds, and find a row by a filter instead of its place in the whole register. To run a suite
-  on another date, with the clock of Node and the browser moved to noon of that day:
-  `OPENFIN_TEST_DATE=2028-02-29 pnpm test`, or `pnpm e2e`. Try the first and last day of a month and
-  year, and 29 February.
+  the test adds, and find a row by a filter instead of its place in the whole register. If a change is
+  about dates, run its own tests once on another date, such as the last day of a year or 29 February:
+  `OPENFIN_TEST_DATE=2028-02-29 pnpm test goals`, or `pnpm e2e goals.spec`. It moves the clock of Node
+  and the browser to noon of that day.
 - A test in `src/web` waits up to 15 s for what it looks for (`src/web/test-setup.ts`) and any Vitest
   test may take 30 s, as a machine that runs several checkouts can be very slow. Do not set shorter
-  times in a test, except to show that something does not appear.
+  times in a test, except to show that something does not appear, and do not assert that work takes less
+  than 30 s.
 - Test data is synthetic. Real financial data never enters the repository.
 
 ## Schema changes

@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
-import { closeDatabase, openDatabase } from '../src/db/client';
 import { addAccount } from '../src/server/lib/testing';
 import type { TagItem } from '../src/shared/tags';
+import { changeDatabase } from './register';
 import { expect, test } from './test';
 
 const picker = (page: Page, label: string) =>
@@ -24,9 +24,9 @@ async function leave(page: Page) {
 
 // The gallery shows the seeded records. Only a closed account is not among them.
 test.beforeAll(({ app }) => {
-  const db = openDatabase(app.databasePath);
-  addAccount(db, { name: 'Lighthouse Closed', closedAt: '2026-01-01T00:00:00Z' });
-  closeDatabase(db);
+  changeDatabase(app.databasePath, (db) =>
+    addAccount(db, { name: 'Lighthouse Closed', closedAt: '2026-01-01T00:00:00Z' }),
+  );
 });
 
 test.beforeEach(async ({ page, devUrl }) => {

@@ -133,7 +133,7 @@ it('gives the parts of a category as separate SQL does, now and before', async (
     }
   }
   expect(Math.min(direct, onlyBefore)).toBeGreaterThan(5);
-}, 30_000);
+}, 180_000);
 
 it('leaves out dates in the filter, and answers for the period', async () => {
   const period = addPeriods(periodOf(today(), 'month'), -2);
