@@ -2,10 +2,10 @@ import { isNull } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '../../../db/client.ts';
 import { transactions } from '../../../db/schema/index.ts';
-import type { SyncConnection, WaitingRows } from '../../../shared/sync.ts';
+import type { SyncConnection, SyncOverview, WaitingRows } from '../../../shared/sync.ts';
 import { ledgerLines } from '../../lib/ledger.ts';
 import { addAccount, createTestDb, requester, testApp } from '../../lib/testing.ts';
-import { updateTransactions } from '../../lib/transactions.ts';
+import { setParts, updateTransactions } from '../../lib/transactions.ts';
 import { removeTransaction, restoreTransactions } from '../transactions/write.ts';
 import { configureSync } from './setup.ts';
 import { changeState } from './store.ts';
@@ -224,6 +224,48 @@ describe('a pending transaction that the owner deleted', () => {
     expect(linkOf(await next(connection, paid('N1'))).posted).toEqual([]);
     expect(live().filter(({ amount }) => amount === -450)).toEqual([]);
   });
+});
+
+describe('one that is asked about', () => {
+  it('and has parts says so when the bank posted another amount', async () => {
+    const connection = await started(cafe);
+    const { id } = only();
+    setParts(db, id, [{ amount: -200 }, { amount: -250 }], 'manual');
+    removeTransaction(db, id);
+    await next(connection, paid('N1', '2026-03-11', '-5.10'));
+    expect((await settle(connection, id, 'add')).status).toBe(200);
+    expect(live().find((one) => one.id === id)).toMatchObject({ amount: -450, status: 'cleared' });
+    const { connections }: SyncOverview = await ok('GET', '/sync');
+    expect(connections[0]?.runs.flatMap(({ errors }) => errors)).toContainEqual({
+      code: 'changed',
+      message: expect.stringMatching(/It stays as you left it/),
+    });
+  });
+
+  it('is not replaced by another purchase that another host sends', async () => {
+    const connection = await started(cafe);
+    const { id } = only();
+    removeTransaction(db, id);
+    await next(connection, paid('N1'));
+    await moveTo(connection, 'other.example');
+    sends(other, paid('X2', '2026-03-13'));
+    await sync(connection);
+    const after = await agree(connection);
+    expect(linkOf(after).posted).toMatchObject([{ id, date: '2026-03-11' }]);
+    expect(live()).toMatchObject([{ amount: -450, date: '2026-03-13' }, { amount: -100 }]);
+  });
+});
+
+it('adds a purchase that equals one that the owner deleted, after a move to another host', async () => {
+  const connection = await started(paid('T1', '2026-03-10'));
+  removeTransaction(db, only().id);
+  await moveTo(connection, 'other.example');
+  sends(other, paid('X1', '2026-03-10'));
+  await sync(connection);
+  await agree(connection);
+  expect(amounts(), 'the deleted one stays deleted').toEqual([-100]);
+  await next(connection, paid('X1', '2026-03-10'), paid('X2', '2026-03-10'));
+  expect(amounts()).toEqual([-450, -100]);
 });
 
 describe('an amount that the owner gave a pending transaction', () => {

@@ -13,7 +13,14 @@ import { readLinked } from '../transactions/links.ts';
 import { restoreTransactions } from '../transactions/write.ts';
 import { type Handover, refuseOutdated } from './handover.ts';
 import { findLink, hostOf, idSourceOf } from './service.ts';
-import { type Connection, changeState, findConnection, inOneStep, stateOf } from './store.ts';
+import {
+  type Connection,
+  changeState,
+  findConnection,
+  inOneStep,
+  noteLeftOut,
+  stateOf,
+} from './store.ts';
 
 /*
  * A pending transaction that the owner deleted can post under another id. Nothing says for sure that it
@@ -50,11 +57,18 @@ function findPosted(
       found.set(row.externalId, transactionId);
     }
   }
+  // Or another host sends it. One of another day or amount is not it for sure, and takes no question away.
+  for (const [transactionId, { row }] of Object.entries(posted)) {
+    if (hostOf(row.externalId) === connection.name) continue;
+    const same = open.find(
+      ({ externalId, date, amount }) =>
+        externalId && !found.has(externalId) && date === row.date && amount === row.amount,
+    );
+    if (same?.externalId) found.set(same.externalId, transactionId);
+  }
   const rows = open.filter(({ externalId }) => !found.has(externalId ?? ''));
   const candidates = loadKnown(db, rows, idSource).stored.filter(
-    ({ id, deleted, pending }) =>
-      // One that another host sent stands for the same purchase.
-      deleted && pending && hostOf(posted[id]?.row.externalId ?? '') !== connection.name,
+    ({ id, deleted, pending }) => deleted && pending && !posted[id],
   );
   if (candidates.length === 0) return found;
 
@@ -194,10 +208,12 @@ export function settlePosted(
       .onConflictDoNothing()
       .run();
     const isLinked = readLinked(tx, [transactionId]).has(transactionId);
+    const isWhole = !isLinked && !hasParts(tx, transactionId);
+    if (isAdded && !isWhole && was.amount !== row.amount) noteLeftOut(tx, runId, 1);
     const changes = {
       ...{ status: 'cleared' as const, clearedAt: row.date },
       ...(!isLinked && row.date < was.date && { date: row.date }),
-      ...(!isLinked && !hasParts(tx, transactionId) && { amount: row.amount }),
+      ...(isWhole && { amount: row.amount }),
     };
     const changedIds = updateTransactions(tx, [transactionId], changes, 'import');
     return isAdded ? [...new Set([...back, ...changedIds])] : [];

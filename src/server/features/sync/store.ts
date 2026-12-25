@@ -2,7 +2,7 @@ import { eq, getTableColumns, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { settings, syncAccountLinks, syncConnections, syncRuns } from '../../../db/schema/index.ts';
 import { addDays, today, toIsoDate } from '../../../shared/dates.ts';
-import type { SyncBudget, SyncProviderId, SyncRow } from '../../../shared/sync.ts';
+import type { SyncBudget, SyncProblem, SyncProviderId, SyncRow } from '../../../shared/sync.ts';
 import { fail } from '../../lib/errors.ts';
 import type { Posted } from './posted.ts';
 import { type Access, guarded, ProviderError } from './provider.ts';
@@ -259,6 +259,23 @@ export function changeState(
     const state = { ...old, ...change(old) };
     tx.update(syncConnections).set({ state }).where(eq(syncConnections.id, id)).run();
   });
+}
+
+/** Says something in the history of a sync, once. */
+export function addProblem(db: Db, runId: string, problem: SyncProblem) {
+  const run = db.select().from(syncRuns).where(eq(syncRuns.id, runId)).get();
+  if (!run) return;
+  const others = run.errors.filter(({ message }) => message !== problem.message);
+  db.update(syncRuns)
+    .set({ errors: [...others, problem] })
+    .where(eq(syncRuns.id, runId))
+    .run();
+}
+
+export function noteLeftOut(db: Db, runId: string, leftOut: number) {
+  if (leftOut === 0) return;
+  const message = `Your bank changed the amount of ${leftOut === 1 ? 'a transaction' : `${leftOut} transactions`} that you have changed, split or linked since. ${leftOut === 1 ? 'It stays' : 'They stay'} as you left ${leftOut === 1 ? 'it' : 'them'}.`;
+  addProblem(db, runId, { code: 'changed', message });
 }
 
 const dayMs = 86_400_000;

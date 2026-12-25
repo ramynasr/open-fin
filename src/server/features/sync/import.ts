@@ -8,7 +8,7 @@ import {
   transactions,
 } from '../../../db/schema/index.ts';
 import { toIsoDate } from '../../../shared/dates.ts';
-import type { SyncProblem, SyncRow } from '../../../shared/sync.ts';
+import type { SyncRow } from '../../../shared/sync.ts';
 import { saveAnchor } from '../../lib/anchors.ts';
 import { emit } from '../../lib/hooks.ts';
 import { checkNotices } from '../../lib/notices.ts';
@@ -23,7 +23,15 @@ import { finishHandover, type Handover, nextHandover } from './handover.ts';
 import { syncFailure } from './notices.ts';
 import { hasParts, holdPosted, nextPrint, settleRestored } from './posted.ts';
 import { syncDaily } from './run.ts';
-import { changeState, findConnection, inOneStep, readConnections, stateOf } from './store.ts';
+import {
+  addProblem,
+  changeState,
+  findConnection,
+  inOneStep,
+  noteLeftOut,
+  readConnections,
+  stateOf,
+} from './store.ts';
 import { namesOf, noteVanished } from './vanished.ts';
 
 /*
@@ -333,7 +341,9 @@ function noteIds(db: Db, reviewed: ReviewedRow[], source: string) {
   for (const { row, verdict, proposal } of reviewed) {
     const { accountId, externalId } = row;
     const existing = verdict?.existing;
-    if (proposal !== 'duplicate' || !existing || !accountId || !externalId) continue;
+    // The same for one that the owner deleted: the next equal purchase would be left out as deleted.
+    const isIt = proposal === 'duplicate' || (proposal === 'deleted' && !verdict?.isOther);
+    if (!isIt || !existing || !accountId || !externalId) continue;
     if (existing.externalIds.length > 0) continue;
     db.insert(transactionExternalIds)
       .values({ accountId, source, externalId, transactionId: existing.id })
@@ -370,22 +380,6 @@ function postBlocked(db: Db, reviewed: ReviewedRow[], source: string): string[] 
 const only = <T>(list: T[]) => (list.length === 1 ? list[0] : undefined);
 const isSameId = (one: SyncRow, { externalId }: { externalId: string }) =>
   one.externalId === externalId;
-
-function noteLeftOut(db: Db, runId: string, leftOut: number) {
-  if (leftOut === 0) return;
-  const message = `Your bank changed the amount of ${leftOut === 1 ? 'a transaction' : `${leftOut} transactions`} that you have changed, split or linked since. ${leftOut === 1 ? 'It stays' : 'They stay'} as you left ${leftOut === 1 ? 'it' : 'them'}.`;
-  addProblem(db, runId, { code: 'changed', message });
-}
-
-function addProblem(db: Db, runId: string, problem: SyncProblem) {
-  const run = db.select().from(syncRuns).where(eq(syncRuns.id, runId)).get();
-  if (!run) return;
-  const others = run.errors.filter(({ message }) => message !== problem.message);
-  db.update(syncRuns)
-    .set({ errors: [...others, problem] })
-    .where(eq(syncRuns.id, runId))
-    .run();
-}
 
 /** The next sync takes this back, and tries to import again. */
 function noteFailure(db: Db, connectionId: string) {
