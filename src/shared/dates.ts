@@ -69,12 +69,21 @@ export function addPeriods(key: string, count: number): string {
   return periodOf(addMonths(from, count * monthsIn[unit]), unit);
 }
 
+/** Counts whole periods since the year 0, so that no step goes past the last year there is. */
+const periodNumber = (date: string, unit: PeriodUnit) =>
+  Math.floor((Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1) / monthsIn[unit]);
+
+/** How many periods a range touches, without listing them: a range can be thousands of years long. */
+export const countPeriods = ({ from, to }: DateRange, unit: PeriodUnit): number =>
+  Math.max(0, periodNumber(to, unit) - periodNumber(from, unit) + 1);
+
 /** Every period a range touches, in order and without gaps. */
-export function periodsIn({ from, to }: DateRange, unit: PeriodUnit): string[] {
-  const keys: string[] = [];
-  const last = periodOf(to, unit);
-  for (let key = periodOf(from, unit); key <= last; key = addPeriods(key, 1)) keys.push(key);
-  return keys;
+export function periodsIn(range: DateRange, unit: PeriodUnit): string[] {
+  const first = periodNumber(range.from, unit);
+  return Array.from({ length: countPeriods(range, unit) }, (_, index) => {
+    const months = (first + index) * monthsIn[unit];
+    return periodOf(`${pad(Math.floor(months / 12), 4)}-${pad((months % 12) + 1)}`, unit);
+  });
 }
 
 /** Days left in a period, counting today. All of them if it has not begun, none if it is over. */
@@ -153,7 +162,7 @@ export function priorRange(range: DateRange, unit: PeriodUnit | null, on: string
     throw new RangeError(`${range.from} is not the first day of a ${unit}`);
   }
 
-  const covered = periodsIn(range, unit).length;
+  const covered = countPeriods(range, unit);
   const hasBegun = on >= range.from;
   const lastDay = hasBegun && on < range.to ? on : range.to;
   const last = periodOf(lastDay, unit);
