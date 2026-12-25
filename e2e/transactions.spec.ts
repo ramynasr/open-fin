@@ -143,6 +143,8 @@ test('every row can be scrolled to, and few are drawn at once', async ({ page, a
       .pluck()
       .get(),
   ) as number;
+  // Far more than a screen holds, and well under what the seed gives on any date.
+  expect(count).toBeGreaterThan(1000);
   await expect(totals(page)).toContainText(`${count.toLocaleString('en-CA')} transactions`);
   const grid = page.getByRole('treegrid', { name: 'Transactions' });
   await expect(async () => {

@@ -44,6 +44,7 @@ export default defineConfig({
     maxWorkers: process.env.CI ? undefined : Number(process.env.OPENFIN_TEST_WORKERS) || 4,
     // For a machine that is busy with other work. Only a test that hangs takes this long.
     testTimeout: 30_000,
+    hookTimeout: 30_000,
     // Behind UTC, so that a date that shifts by a time zone fails here and in CI alike.
     env: { TZ: 'America/Toronto', ...(clockShift && { [shiftVariable]: clockShift }) },
     setupFiles: clockShift ? ['./e2e/move-clock.ts'] : [],

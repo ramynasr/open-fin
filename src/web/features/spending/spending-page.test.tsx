@@ -150,8 +150,7 @@ afterEach(() => {
 it('starts with this month so far, against the same days of the month before', async () => {
   const asked = serve(base);
   const { search } = open();
-  // The first test here loads the whole app, which takes long on a busy machine.
-  const total = await card(/^Total spent/, 25_000);
+  const total = await card(/^Total spent/);
   expect(total.textContent).toMatch(/Total spent, May 1 – 17, 2026.*\$120\.00/);
   expect(total.textContent).toMatch(/Down \$20\.00 \(14\.3%\)/);
   expect((await card(/^Prior month/)).textContent).toMatch(/Apr 1 – 17, 2026.*\$140\.00/);
@@ -165,7 +164,7 @@ it('starts with this month so far, against the same days of the month before', a
     'Car | $0.00 | 0.0% | $40.00 | Down $40.00 (100.0%)',
     'Total | $120.00 | $140.00 | Down $20.00 (14.3%)',
   ]);
-}, 30_000);
+});
 
 it('compares with what is chosen, or with nothing', async () => {
   serve(base);
