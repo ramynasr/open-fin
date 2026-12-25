@@ -31,6 +31,7 @@ export const filterSchema = z
     dates: dateRangeSpec.optional(),
     minAmount: size,
     maxAmount: size,
+    direction: z.enum(['in', 'out']).optional(),
     status: z.enum(transactionStatuses).optional(),
     reviewed: z.boolean().optional(),
     flagged: z.boolean().optional(),
@@ -148,6 +149,11 @@ const params = {
       if (!min && !max) return null;
       return { ...(min && { minAmount: Number(min) }), ...(max && { maxAmount: Number(max) }) };
     },
+  },
+  direction: {
+    fields: ['direction'],
+    write: ({ direction }) => direction,
+    read: (text) => ({ direction: text as Filter['direction'] }),
   },
   status: {
     fields: ['status'],

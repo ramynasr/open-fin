@@ -317,6 +317,20 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
         />
       </div>,
     ],
+    direction: [
+      'In or out',
+      <SegmentedControl
+        key="direction"
+        label="In or out"
+        options={[
+          { value: 'any', label: 'Any' },
+          { value: 'in', label: 'Money in' },
+          { value: 'out', label: 'Money out' },
+        ]}
+        value={draft.direction ?? 'any'}
+        onChange={(direction) => set({ direction: direction === 'any' ? undefined : direction })}
+      />,
+    ],
     kind: [
       'Kind',
       <div key="kind" className="flex flex-wrap gap-x-4">

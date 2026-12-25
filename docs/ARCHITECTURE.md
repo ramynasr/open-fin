@@ -720,6 +720,7 @@ validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 're
 | `date` | `2026-01-01..2026-03-31`, `2026-01-01..` | Between two dates; since a date |
 | | `last-3-month`, `recent-2-quarter`, `all` | Full periods; the current one and those before it; up to today |
 | `amount` | `1000..5000`, `1000..`, `..5000` | Size in minor units, whichever way the money went |
+| `direction` | `in`, `out` | Only money in, or only money out, whatever the category |
 | `status`, `kind` | `pending`, `income.transfer` | |
 | `reviewed`, `flagged` | `yes`, `no` | |
 

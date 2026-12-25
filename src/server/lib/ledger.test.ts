@@ -332,6 +332,8 @@ describe('filters', () => {
     spend(3000, { date: '2026-02-28', flag: 'red' });
     expect(amounts({ from: '2026-02-01', to: '2026-02-28' })).toEqual([-2000, 3000]);
     expect(amounts({ minAmount: 2000, maxAmount: 2999 })).toEqual([-2000]);
+    expect(amounts({ direction: 'out' })).toEqual([-1000, -2000]);
+    expect(amounts({ direction: 'in' })).toEqual([3000]);
     expect(amounts({ status: 'pending' })).toEqual([-1000]);
     expect(amounts({ kinds: ['income'] })).toEqual([3000]);
     expect(amounts({ kinds: ['expense'] })).toEqual([-1000, -2000]);
