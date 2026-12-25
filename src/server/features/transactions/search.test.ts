@@ -1,3 +1,4 @@
+import Papa from 'papaparse';
 import { beforeAll, expect, it } from 'vitest';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
@@ -73,7 +74,7 @@ it.each([
   ['payee:none', 'payee is null'],
   [`date:${year - 1}`, `date like '${year - 1}-%'`],
   [`date:<${year}-02-01`, `date < '${year}-02-01'`],
-])('finds with %s what SQL finds', async (search, where) => {
+])('finds and exports with %s what SQL finds', async (search, where) => {
   const names = searchNames(readReference(db, true));
   const { filter, problems } = parseSearch(search, { names, today: today() });
   expect(problems).toEqual([]);
@@ -105,6 +106,21 @@ it.each([
   const { currencies }: TransactionTotals = await get('/totals', {});
   expect(currencies).toMatchObject(sums);
   expect(currencies).toHaveLength(sums.length);
+
+  const file = await app.request(
+    `/api/transactions/export?${new URLSearchParams(filterToParams(filter))}`,
+  );
+  const { data } = Papa.parse<Record<string, string>>((await file.text()).trimEnd(), {
+    header: true,
+  });
+  const exported = data.map((row) => [row.ID, row['Split ID'] || row.ID, row.Amount, row.Currency]);
+  const rows = db.$client
+    .prepare(
+      `${lines} select id, shown, printf('%.2f', amount / 100.0), currency from line where ${where}`,
+    )
+    .raw()
+    .all();
+  expect(exported.sort()).toEqual(rows.sort());
 });
 
 it('has something to find for most of these', () => {

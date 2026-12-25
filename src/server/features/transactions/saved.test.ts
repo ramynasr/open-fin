@@ -1,0 +1,120 @@
+import { beforeEach, expect, it } from 'vitest';
+import type { Db } from '../../../db/client.ts';
+import { savedFilters } from '../../../db/schema/index.ts';
+import { type Filter, filterToParams } from '../../../shared/filters.ts';
+import type { SavedFilter } from '../../../shared/saved-filters.ts';
+import {
+  addAccount,
+  addCategory,
+  addPayee,
+  addTag,
+  addTransaction,
+  requester,
+  testApp,
+} from '../../lib/testing.ts';
+
+let db: Db;
+let call: ReturnType<typeof requester>;
+beforeEach(() => {
+  const made = testApp();
+  db = made.db;
+  call = requester(made.app, '/api');
+});
+
+const list = async (): Promise<SavedFilter[]> => (await call('GET', '/transactions/saved')).body;
+const save = async (name: string, filter: object, rest: object = {}) =>
+  call('POST', '/transactions/saved', { name, filter, ...rest });
+const thisMonth: Filter = { minAmount: 5001, dates: { kind: 'recent', count: 1, unit: 'month' } };
+
+it('keeps a filter with its date rule, and lists pinned ones first', async () => {
+  const { status, body } = await save('Tea', thisMonth);
+  expect(status).toBe(201);
+  await save('Zebra', { flagged: true }, { pinned: true });
+  await save('apple', { text: ' x ' });
+  expect(await list()).toEqual([
+    { id: expect.any(String), name: 'Zebra', pinned: true, filter: { flagged: true } },
+    { id: expect.any(String), name: 'apple', pinned: false, filter: { text: 'x' } },
+    { id: body.id, name: 'Tea', pinned: false, filter: thisMonth },
+  ]);
+});
+
+it('changes only what is sent, and deletes', async () => {
+  const { id } = (await save('Tea', thisMonth)).body;
+  const path = `/transactions/saved/${id}`;
+  expect((await call('PATCH', path, { pinned: true })).status).toBe(204);
+  expect((await call('PATCH', path, { name: 'Coffee' })).status).toBe(204);
+  expect(await list()).toEqual([{ id, name: 'Coffee', pinned: true, filter: thisMonth }]);
+  await call('PATCH', path, { filter: { reviewed: false } });
+  expect((await list())[0]?.filter).toEqual({ reviewed: false });
+  expect((await call('DELETE', path)).status).toBe(204);
+  expect(await list()).toEqual([]);
+  expect((await call('PATCH', path, { pinned: true })).status).toBe(404);
+  expect((await call('DELETE', path)).status).toBe(404);
+});
+
+it('refuses a name that is taken, whatever the case and accents', async () => {
+  await save('Épicerie', thisMonth);
+  const { id } = (await save('Tea', thisMonth)).body;
+  for (const { status, body } of [
+    await save('epicerie', thisMonth),
+    await call('PATCH', `/transactions/saved/${id}`, { name: 'ÉPICERIE' }),
+  ]) {
+    expect([status, body.error.code]).toEqual([409, 'name_taken']);
+  }
+  expect((await call('PATCH', `/transactions/saved/${id}`, { name: 'tea' })).status).toBe(204);
+});
+
+it.each([
+  ['no name', { name: ' ', filter: thisMonth }],
+  ['an empty filter', { name: 'A', filter: {} }],
+  ['empty lists only', { name: 'A', filter: { tagIds: [] } }],
+  ['a part it does not know', { name: 'A', filter: { ...thisMonth, colour: 'red' } }],
+  ['sizes the wrong way around', { name: 'A', filter: { minAmount: 2, maxAmount: 1 } }],
+])('refuses %s', async (_, json) => {
+  expect((await call('POST', '/transactions/saved', json)).status).toBe(400);
+  expect(await list()).toEqual([]);
+});
+
+it('lists one it can no longer read without its filter, which can be put right', async () => {
+  const stored = { name: 'From elsewhere', filter: { colour: 'red' } };
+  const { id } = db.insert(savedFilters).values(stored).returning().get();
+  expect(await list()).toEqual([{ id, name: 'From elsewhere', pinned: false, filter: null }]);
+  await call('PATCH', `/transactions/saved/${id}`, { filter: thisMonth });
+  expect((await list())[0]?.filter).toEqual(thisMonth);
+});
+
+it('follows records that are merged or deleted, and never finds more for it', async () => {
+  const [kept, gone] = [addAccount(db, { name: 'Kept' }), addAccount(db, { name: 'Gone' })];
+  const [tea, coffee] = [addCategory(db, 'Tea'), addCategory(db, 'Coffee')];
+  const [mill, shop] = [addPayee(db, 'Mill'), addPayee(db, 'Shop')];
+  const trip = addTag(db, 'Trip');
+  const values = { amount: -100, categoryId: tea.id, payeeId: mill.id, tagIds: [trip.id] };
+  const { id } = addTransaction(db, { ...values, accountId: kept.id });
+  addTransaction(db, { ...values, accountId: gone.id });
+  addTransaction(db, { amount: -5, accountId: kept.id });
+  for (const [name, filter] of Object.entries({
+    account: { accountIds: [gone.id] },
+    category: { categoryIds: [tea.id] },
+    payee: { payeeIds: [mill.id] },
+    tag: { tagIds: [trip.id] },
+  })) {
+    await save(name, filter);
+  }
+
+  const done = [
+    await call('POST', `/categories/${tea.id}/merge`, { toId: coffee.id }),
+    await call('POST', '/payees/merge', { fromIds: [mill.id], toId: shop.id }),
+    await call('DELETE', `/tags/${trip.id}`),
+    await call('DELETE', `/accounts/${gone.id}`, { name: 'Gone' }),
+  ];
+  expect(done.map(({ status }) => status < 300)).toEqual([true, true, true, true]);
+
+  const found: Record<string, string[]> = {};
+  for (const { name, filter } of await list()) {
+    const query = new URLSearchParams(filterToParams(filter as Filter));
+    const { body } = await call('GET', `/transactions?${query}`);
+    found[name] = body.items.map((row: { id: string }) => row.id);
+  }
+  // What was about a record that is gone finds nothing, not everything.
+  expect(found).toEqual({ account: [], category: [id], payee: [id], tag: [] });
+});
