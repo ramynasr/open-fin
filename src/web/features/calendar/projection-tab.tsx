@@ -95,7 +95,7 @@ function Projections({
   onChange,
 }: ProjectionTabProps & { data: Projection }) {
   const { accounts, nameOf } = useAccounts();
-  const { whole, remember, finalFocus } = useDayOpener();
+  const { whole, remember, finalFocus } = useDayOpener(currency);
   if (currencies.length === 0) {
     return (
       <EmptyState

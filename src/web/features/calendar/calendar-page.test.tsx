@@ -91,8 +91,8 @@ const rows = async () => {
     .map((row) => row.textContent);
 };
 /** The days that can be pressed in the table behind the chart. */
-const chartDays = async () => {
-  const chart = within(await region()).getByRole('figure', { name: /^Projected balance/ });
+const chartDays = async (name?: string) => {
+  const chart = within(await region(name)).getByRole('figure', { name: /^Projected balance/ });
   return within(chart).getAllByRole('button');
 };
 
@@ -337,6 +337,62 @@ it('puts the focus on the figures when what opened the day is gone', async () =>
   await waitFor(() =>
     expect(document.activeElement?.textContent).toMatch(/^At the end of each day/),
   );
+});
+
+it.each(['a press', 'a link'])(
+  'puts it on the figures of the same currency, after %s',
+  async (how) => {
+    const events = [
+      entered(203, '2026-06-05', 90000),
+      due(210, '2026-06-05', -100, { accountId: card.id }),
+    ];
+    const search = how === 'a link' ? '?day=2026-06-05&currency=USD' : '';
+    const { state } = serve(`/calendar${search}`, { events, accounts: [everyday, card] });
+    if (how === 'a press') {
+      const [day] = (await chartDays('US dollars')) as [HTMLElement];
+      day.focus();
+      fireEvent.click(day);
+    }
+    await screen.findByRole('dialog', { name: 'Jun 5, 2026' });
+    state.events = [];
+    comeBack();
+    await screen.findByText('Nothing is known to come on this day.');
+    press('Close');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement?.textContent).toMatch(/^At the end of each day/),
+    );
+    const section = document.activeElement?.closest('section');
+    expect(section?.getAttribute('aria-label')).toBe('US dollars');
+  },
+);
+
+it('says so when it cannot refresh, and keeps the figures and the focus', async () => {
+  const { state } = serve('/calendar');
+  const before = await rows();
+  expect(screen.queryByRole('alert')).toBeNull();
+  state.refusal = refusal(500, 'internal', 'Something went wrong on the server');
+  comeBack();
+  const note = await screen.findByRole('alert');
+  expect(note.textContent).toMatch(/could not refresh, so what it shows may be out of date/);
+  expect(await rows()).toEqual(before);
+  state.refusal = null;
+  state.events = [];
+  const retry = within(note).getByRole('button', { name: 'Try again' });
+  retry.focus();
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(document.activeElement?.textContent).toMatch(/^At the end of each day/);
+});
+
+it('no longer counts what was overdue in an account that is gone', async () => {
+  const { state } = serve(`/calendar?account=${testId(1)}`);
+  await screen.findByRole('switch', { name: 'Leave out overdue (1)' });
+  // The answer from before is still at hand.
+  state.refusal = refusal(404, 'not_found', 'No such account');
+  comeBack();
+  await screen.findByText('No such account');
+  expect(screen.getByRole('switch', { name: 'Leave out overdue' })).toBeTruthy();
 });
 
 it('keeps what is typed into a transaction when its day passes', async () => {

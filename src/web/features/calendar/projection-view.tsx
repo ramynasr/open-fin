@@ -124,7 +124,11 @@ function BalanceChart({
         canSelect={({ key }) => busy.has(key)}
         className="h-64"
       />
-      <p ref={caption} {...restProps} className="text-xs text-muted-foreground outline-none">
+      <p
+        ref={caption}
+        {...restProps(currency)}
+        className="text-xs text-muted-foreground outline-none"
+      >
         At the end of each day, from what is known to come. Everyday spending is not in it. A
         transfer that you mark as paid ahead counts in one account until you enter its other side.
         Press a day to see what happens on it.

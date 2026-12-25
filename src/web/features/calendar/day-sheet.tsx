@@ -77,15 +77,24 @@ export const DayTitle = ({ date, titleRef }: Pick<DayTools, 'titleRef'> & { date
 const isThere = (element: Element | null): element is HTMLElement =>
   element instanceof HTMLElement && element.isConnected;
 
-/** For the text that takes the focus when a day closes and what opened it is gone. Tab skips it. */
-export const restProps = { tabIndex: -1, 'data-rest': '' };
+/**
+ * For the text that takes the focus when what had it is gone, such as what opened a day. Tab skips it.
+ * With several on the page, `place` tells them apart.
+ */
+export const restProps = (place = '') => ({ tabIndex: -1, 'data-rest': place });
+
+export const findRest = (within: Element | null, selector = '[data-rest]') =>
+  within?.querySelector<HTMLElement>(selector) ?? null;
 
 /**
  * Brings the focus back to what opened a day, unless a link did, or it went with the last event of
- * the day: then to the first text in `whole` with `restProps`.
+ * the day: then to the text in `whole` with `restProps` of the same place, or else to the first.
  */
-export function useDayOpener() {
+export function useDayOpener(place?: string) {
   const whole = useRef<HTMLDivElement>(null);
+  // It is no longer known by the time the panel has closed.
+  const last = useRef(place);
+  if (place !== undefined) last.current = place;
   const opener = useRef<Element | null>(null);
   return {
     whole,
@@ -96,7 +105,7 @@ export function useDayOpener() {
     finalFocus: () =>
       isThere(opener.current)
         ? opener.current
-        : (whole.current?.querySelector<HTMLElement>('[data-rest]') ?? null),
+        : (findRest(whole.current, `[data-rest="${last.current}"]`) ?? findRest(whole.current)),
   };
 }
 

@@ -1,6 +1,6 @@
 import { cn } from 'cn';
 import { SearchX, TriangleAlert } from 'lucide-react';
-import { type ReactNode, useMemo } from 'react';
+import { type ReactNode, useLayoutEffect, useMemo, useRef } from 'react';
 import { accountIdsText } from '@/shared/calendar';
 import { AccountPicker } from '@/web/components/account-picker';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
@@ -8,6 +8,7 @@ import { Button } from '@/web/components/ui/button';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { type CalendarSearch, noDay, type OnChange } from './calendar-search';
+import { findRest } from './day-sheet';
 
 /** The accounts of the app by their id. */
 export function useAccounts() {
@@ -87,12 +88,40 @@ export function Answer<T>({
         aria-busy={isPlaceholderData}
         className={cn(isPlaceholderData && 'opacity-60')}
       >
+        {error && <Outdated onRetry={() => void refetch()} />}
         {children(data, isPlaceholderData)}
       </div>
     );
   }
   if (error) return <ErrorState description={error.message} onRetry={() => void refetch()} />;
   return <LoadingState label={label} />;
+}
+
+/** Says that the figures are from before, because the server did not answer since. */
+function Outdated({ onRetry }: { onRetry: () => void }) {
+  const note = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const own = note.current;
+    // The button goes once it has worked, and would take the focus with it.
+    return () => {
+      if (own?.contains(document.activeElement)) findRest(own.parentElement)?.focus();
+    };
+  }, []);
+  return (
+    <div
+      ref={note}
+      role="alert"
+      className="mb-6 flex items-start gap-2.5 rounded-lg border px-3 py-2"
+    >
+      <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
+      <div className="space-y-2">
+        <p>The calendar could not refresh, so what it shows may be out of date.</p>
+        <Button variant="outline" onClick={onRetry}>
+          Try again
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 /** Says so when recurring items are missing before the end of what is shown. */

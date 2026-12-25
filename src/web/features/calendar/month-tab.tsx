@@ -57,7 +57,7 @@ function Month({ data, search, onChange }: MonthTabProps & { data: CalendarMonth
     <div ref={whole} className="space-y-4">
       <HorizonNote horizon={horizon} until={periodRange(month).to} />
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-        <h2 {...restProps} className="text-muted-foreground outline-none">
+        <h2 {...restProps()} className="text-muted-foreground outline-none">
           In and out in {formatMonth(month)}
         </h2>
         <p className="font-medium">
