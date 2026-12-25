@@ -1,17 +1,18 @@
 import { z } from 'zod';
-import { type Filter, filterSchema, filterToParams } from './filters.ts';
+import { filterToParams } from './filters.ts';
 import { recordName } from './records.ts';
+import { type RegisterFilter, registerFilterSchema } from './transactions.ts';
 
 /**
- * A filter of the register with a name. It is stored as `filterSchema` has it, with the dates as a
- * rule, so that "this month" is always the current one, and so that `storedIds` in
+ * A filter of the register with a name. It is stored as `registerFilterSchema` has it, with the
+ * dates as a rule, so that "this month" is always the current one, and so that `storedIds` in
  * `src/server/lib/reassign.ts` finds the ids in it.
  */
 export const savedFilterCreate = z.strictObject({
   name: recordName,
   pinned: z.boolean().optional(),
-  filter: filterSchema.refine(
-    (filter) => Object.keys(filterToParams(filter)).length > 0,
+  filter: registerFilterSchema.refine(
+    ({ view, ...filter }) => view || Object.keys(filterToParams(filter)).length > 0,
     'This filter finds everything, so there is nothing to save',
   ),
 });
@@ -27,5 +28,5 @@ export interface SavedFilter {
   /** Shown above the register. */
   pinned: boolean;
   /** Null when what is stored can no longer be read. */
-  filter: Filter | null;
+  filter: RegisterFilter | null;
 }

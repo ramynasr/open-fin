@@ -517,6 +517,9 @@ describe('the register of one account', () => {
     const { sent } = await show();
     expect(screen.queryByRole('columnheader', { name: 'Account' })).toBeNull();
     expect(screen.queryByText('Everyday')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Saved' })).toBeNull();
+    const file = screen.getByRole('link', { name: 'Export' }).getAttribute('href');
+    expect(file).toBe(`/api/transactions/export?account=${testId(1)}`);
     fireEvent.change(screen.getByRole('combobox', { name: 'Search transactions' }), {
       target: { value: 'rope' },
     });

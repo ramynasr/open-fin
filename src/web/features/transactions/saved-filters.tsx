@@ -5,10 +5,11 @@ import { useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
-import { type Filter, filterToParams } from '@/shared/filters';
 import { recordName } from '@/shared/records';
 import type { SavedFilter, SavedFilterUpdate } from '@/shared/saved-filters';
+import type { SearchNames } from '@/shared/search/names';
 import { printSearch } from '@/shared/search/print';
+import type { RegisterFilter } from '@/shared/transactions';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
@@ -25,10 +26,10 @@ import {
 import { Input } from '@/web/components/ui/input';
 import { ApiError, api, send } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
-import { savedFiltersQuery } from './queries';
+import { paramsOf, savedFiltersQuery } from './queries';
 import { useSearchNames } from './search-names';
 
-const keyOf = (filter: Filter) => JSON.stringify(filterToParams(filter));
+const keyOf = (filter: RegisterFilter) => JSON.stringify(paramsOf(filter));
 const unreadable =
   'This filter can no longer be read. Replace it with the current one, or delete it.';
 
@@ -43,8 +44,8 @@ function useSavedChange() {
 
 interface SavedFiltersProps {
   /** The filter of the page, which is what gets saved. */
-  value: Filter;
-  onApply: (filter: Filter) => void;
+  value: RegisterFilter;
+  onApply: (filter: RegisterFilter) => void;
 }
 
 /** Buttons for the pinned filters. The one that is in force is marked. */
@@ -79,7 +80,7 @@ export function SavedFilters({ value, onApply }: SavedFiltersProps) {
   const { data = [], isError } = useQuery(savedFiltersQuery);
   const [isNaming, setIsNaming] = useState(false);
   const [isManaging, setIsManaging] = useState(false);
-  const isEmpty = Object.keys(filterToParams(value)).length === 0;
+  const isEmpty = Object.keys(paramsOf(value)).length === 0;
   return (
     <>
       <DropdownMenu>
@@ -129,7 +130,7 @@ interface NameDialogProps {
   onOpenChange: (open: boolean) => void;
   /** The one to rename. Without it, `filter` is saved as a new one. */
   saved?: SavedFilter;
-  filter: Filter | null;
+  filter: RegisterFilter | null;
   finalFocus?: () => HTMLElement | null;
 }
 
@@ -180,7 +181,7 @@ function NameForm({ saved, filter, ...dialog }: NameDialogProps) {
       </Field>
       {filter && (
         <p className="text-muted-foreground">
-          Finds <SearchText>{printSearch(filter, names)}</SearchText>
+          Finds <FilterText filter={filter} names={names} />
         </p>
       )}
       {/* biome-ignore lint/a11y/noLabelWithoutControl: the checkbox is the control */}
@@ -195,16 +196,24 @@ function NameForm({ saved, filter, ...dialog }: NameDialogProps) {
   );
 }
 
-const SearchText = ({ children }: { children: string }) => (
-  <code className="text-xs break-words text-foreground">{children}</code>
-);
+/** What a filter finds, as it is typed in the search box. The view is not something to type. */
+function FilterText({ filter, names }: { filter: RegisterFilter; names: SearchNames }) {
+  const { view, ...rest } = filter;
+  const search = printSearch(rest, names);
+  return (
+    <span className="text-xs break-words text-foreground">
+      {view && `To review${search && ', '}`}
+      {search && <code>{search}</code>}
+    </span>
+  );
+}
 
 interface ManageDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   list: SavedFilter[];
   /** The filter of the page, unless it is empty. */
-  current: Filter | null;
+  current: RegisterFilter | null;
 }
 
 function ManageDialog({ open, onOpenChange, list, current }: ManageDialogProps) {
@@ -248,7 +257,7 @@ function ManageDialog({ open, onOpenChange, list, current }: ManageDialogProps) 
                   {saved.pinned && <Pin aria-label="Pinned" className="size-3.5 shrink-0" />}
                 </p>
                 {saved.filter ? (
-                  <SearchText>{printSearch(saved.filter, names)}</SearchText>
+                  <FilterText filter={saved.filter} names={names} />
                 ) : (
                   <p className="text-xs text-destructive">{unreadable}</p>
                 )}

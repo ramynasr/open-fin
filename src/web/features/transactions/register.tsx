@@ -136,12 +136,18 @@ export function Register({
   // failed page counts as failed until its next answer, also while that is on its way.
   const more = isFetching ? 'loading' : list.isFetchNextPageError ? 'error' : 'idle';
 
+  // They are for all accounts, so on the page of one they would not find what they say.
+  const savedOnes = !accountId && {
+    value: { ...filter, view },
+    onApply: ({ view, ...saved }: RegisterFilter) => onFilterChange(saved, { view }),
+  };
+
   return (
     <div
       aria-busy={isPlaceholderData}
       className={cn('space-y-3', isPlaceholderData && '**:[tbody]:opacity-60')}
     >
-      <PinnedFilters value={filter} onApply={onFilterChange} />
+      {savedOnes && <PinnedFilters {...savedOnes} />}
       <DataTable<RegisterRow>
         label="Transactions"
         rows={rows}
@@ -229,7 +235,7 @@ export function Register({
               types={accountId ? typesInAccount : panelTypes}
               extra={[viewFilter(view)]}
             />
-            <SavedFilters value={filter} onApply={onFilterChange} />
+            {savedOnes && <SavedFilters {...savedOnes} />}
             <a
               href={exportUrl(query)}
               download

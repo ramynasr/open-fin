@@ -34,7 +34,7 @@ const dependsOn = ['accounts', 'categories', 'tags', 'payees', 'transfers'] as c
 const allLists = ['transactions', 'list'];
 
 /** The register's filter as the query of a request. */
-const paramsOf = ({ view, ...filter }: RegisterFilter) => ({
+export const paramsOf = ({ view, ...filter }: RegisterFilter) => ({
   ...filterToParams(filter),
   ...(view && { view }),
 });

@@ -1,13 +1,13 @@
 import { eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { savedFilters } from '../../../db/schema/index.ts';
-import { filterSchema } from '../../../shared/filters.ts';
 import { foldName } from '../../../shared/names.ts';
 import type {
   SavedFilter,
   SavedFilterCreate,
   SavedFilterUpdate,
 } from '../../../shared/saved-filters.ts';
+import { registerFilterSchema } from '../../../shared/transactions.ts';
 import { fail } from '../../lib/errors.ts';
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
@@ -22,7 +22,7 @@ export const listSavedFilters = (db: Db): SavedFilter[] =>
       id,
       name,
       pinned,
-      filter: filterSchema.safeParse(filter).data ?? null,
+      filter: registerFilterSchema.safeParse(filter).data ?? null,
     }))
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || compare(a.name, b.name));
 

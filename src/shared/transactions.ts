@@ -12,6 +12,7 @@ export const registerViews = ['review'] as const;
 const view = z.enum(registerViews).optional();
 /** What the register filters by: the filter every page has, and its own view. */
 export type RegisterFilter = Filter & { view?: (typeof registerViews)[number] };
+export const registerFilterSchema = filterSchema.safeExtend({ view });
 
 /** The filter within one account, whatever it says about accounts itself. */
 export const inAccount = ({ view, ...filter }: RegisterFilter, id: string): RegisterFilter => ({

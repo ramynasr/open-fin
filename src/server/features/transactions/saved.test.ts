@@ -118,3 +118,13 @@ it('follows records that are merged or deleted, and never finds more for it', as
   // What was about a record that is gone finds nothing, not everything.
   expect(found).toEqual({ account: [], category: [id], payee: [id], tag: [] });
 });
+
+it('keeps the view of what is left to review, alone or with a filter', async () => {
+  await save('Alone', { view: 'review' });
+  await save('Both', { view: 'review', flagged: true });
+  expect((await list()).map(({ filter }) => filter)).toEqual([
+    { view: 'review' },
+    { view: 'review', flagged: true },
+  ]);
+  expect((await save('Other', { view: 'other' })).status).toBe(400);
+});

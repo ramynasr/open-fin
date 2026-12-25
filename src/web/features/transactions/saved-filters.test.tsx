@@ -2,6 +2,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Filter } from '@/shared/filters';
 import type { SavedFilter } from '@/shared/saved-filters';
+import type { RegisterFilter } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
 import { Held, renderWithReference, testId } from '@/web/lib/testing';
 import { PinnedFilters, SavedFilters } from './saved-filters';
@@ -22,12 +23,12 @@ const list = (): SavedFilter[] => [
 ];
 
 function setUp(
-  initial: Filter,
+  initial: RegisterFilter,
   saved: SavedFilter[],
   answer: (request: SentRequest) => object | null = () => null,
 ) {
   const sent = stubServer(answer, saved);
-  const applied: Filter[] = [];
+  const applied: RegisterFilter[] = [];
   renderWithReference(
     <Held initial={initial} onChange={(filter) => applied.push(filter)}>
       {(value, onApply) => (
@@ -133,4 +134,19 @@ it('unpins, replaces, renames and deletes, also one that cannot be read', async 
   const confirm = await screen.findByRole('alertdialog', { name: 'Delete Food?' });
   fireEvent.click(within(confirm).getByRole('button', { name: 'Delete filter' }));
   await waitFor(() => expect(last()).toEqual(['DELETE', testId(50), undefined]));
+});
+
+it('saves what is left to review as part of the filter, and says so', async () => {
+  const view = 'review' as const;
+  const saved = [{ id: testId(52), name: 'To do', pinned: true, filter: { ...groceries, view } }];
+  const { applied } = setUp({ view }, saved);
+  const pin = await screen.findByRole('button', { name: 'To do' });
+  expect(pin.getAttribute('aria-current')).toBeNull();
+  fireEvent.click(within(await openMenu()).getByRole('menuitem', { name: 'Save this filter…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Save this filter' });
+  expect(within(dialog).getByText('Finds').textContent).toBe('Finds To review');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(pin);
+  expect(applied).toEqual([{ ...groceries, view }]);
+  expect(pin.getAttribute('aria-current')).toBe('true');
 });
