@@ -1,12 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
-import { useSearch } from '@tanstack/react-router';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { ListChecks, Plus } from 'lucide-react';
 import { onlyAccount } from '@/shared/transactions';
 import { PageShell } from '@/web/components/page-shell';
 import { Badge } from '@/web/components/ui/badge';
 import { Button } from '@/web/components/ui/button';
 import { useUrlFilter } from '@/web/lib/url-filter';
+import { focusPage } from '../accounts/use-kept-focus';
 import { SuggestedTransfersLink } from '../transfers/transfers-page';
+import { LinkedTransaction } from './linked-transaction';
 import { type RegisterSort, totalsQuery } from './queries';
 import { Register } from './register';
 import { useTransactionEditor } from './use-transaction-editor';
@@ -14,9 +16,17 @@ import { useTransactionEditor } from './use-transaction-editor';
 export function TransactionsPage() {
   const [filter, setFilter] = useUrlFilter();
   const search = useSearch({ from: '/transactions' });
-  const { view, sort: sortedBy = 'date', order } = search;
+  const { view, sort: sortedBy = 'date', order, open: linkedId } = search;
   const sort: RegisterSort = { id: sortedBy, desc: order !== 'asc' };
   const editor = useTransactionEditor();
+  const navigate = useNavigate({ from: '/transactions' });
+  /** The link has done its work, so neither Back nor a reload opens the transaction again. */
+  const forgetLink = () =>
+    void navigate({
+      search: (previous) => ({ ...previous, open: undefined }),
+      replace: true,
+      resetScroll: false,
+    });
   // The only account on the page is most likely the one that something is added to.
   const add = () => editor.add(onlyAccount(filter));
 
@@ -42,6 +52,22 @@ export function TransactionsPage() {
         </>
       }
     >
+      {linkedId && (
+        <LinkedTransaction
+          key={linkedId}
+          id={linkedId}
+          onFound={(transaction) => {
+            // Whoever closes the dialog goes on from the page, because what they pressed is gone.
+            focusPage();
+            editor.edit(transaction);
+            forgetLink();
+          }}
+          onDismiss={() => {
+            forgetLink();
+            focusPage();
+          }}
+        />
+      )}
       <Register
         filter={filter}
         view={view}
