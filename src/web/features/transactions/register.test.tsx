@@ -84,6 +84,21 @@ it('names what each row refers to, and opens it', async () => {
   expect(onOpen).toHaveBeenCalledWith(row);
 });
 
+it.each([1280, 390])('marks what has files, with how many, at a width of %s', async (width) => {
+  setWidth(width);
+  serve({
+    items: [
+      testRow(100, { files: 2 }),
+      testRow(101, { payeeName: 'Northside Fuel', files: 1 }),
+      testRow(102, { payeeName: 'Corner Books' }),
+    ],
+  });
+  show();
+  expect(within(await rowOf('Harbour Bakery')).getByRole('img', { name: '2 files' })).toBeTruthy();
+  expect(within(await rowOf('Northside Fuel')).getByRole('img', { name: '1 file' })).toBeTruthy();
+  expect(within(await rowOf('Corner Books')).queryByRole('img', { name: /file/ })).toBeNull();
+});
+
 it('has the currency of each amount before the accounts are known, and without them', async () => {
   const abroad = { currency: 'USD', accountId: testId(3) } as const;
   const items = [

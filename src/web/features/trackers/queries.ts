@@ -5,7 +5,14 @@ import type { Tracker, TrackerCreate, TrackerUpdate } from '@/shared/trackers';
 import { api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 
-const dependsOn = ['transactions', 'accounts', 'categories', 'tags', 'payees'] as const;
+const dependsOn = [
+  'transactions',
+  'accounts',
+  'categories',
+  'tags',
+  'payees',
+  'attachments',
+] as const;
 
 /** Every tracker with its figures of this month. The day is in the key, because they move with it. */
 export const trackersQuery = () =>

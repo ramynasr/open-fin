@@ -1265,6 +1265,7 @@ validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 're
 | `amount` | `1000..5000`, `1000..`, `..5000` | Size in minor units, whichever way the money went |
 | `status`, `kind` | `pending`, `income.transfer` | |
 | `reviewed`, `flagged` | `yes`, `no` | |
+| `files` | `yes`, `no` | Whether files are attached. A part of a split has those of the whole |
 | `direction` | `in`, `out` | Above zero, or not |
 | `counts` | `income`, `expense` | What a line counts as in reports, so nothing that is left out of them |
 | `reports` | `yes`, `no` | Whether a line is in reports |
@@ -1347,6 +1348,7 @@ one `Filter`. `src/shared/search/` has no state and no requests:
 | `date:today`, `2026-03`, `2026-q1`, `2026`, `>2026-03-01`, `2026-01-15..` | Stored as dates. An open end is today, or has no limit when it starts later than that |
 | `kind:income`, `spending`, `transfer` | The kind of category |
 | `is:pending`, `not:reviewed` | The states in `states` of `fields.ts`, which has every word there is |
+| `has:file`, `-has:file` | With files attached, or without |
 
 A new field of `Filter` needs a term here too, or `printSearch` would lose it. Add it to `randomFilter` in
 `search.test.ts`, which then fails until the parser and the printer agree.
@@ -1887,6 +1889,9 @@ transactions that are not saved yet have none. They are added and deleted at onc
 - **`cleanUp`** runs at the start and once a day. It renames a file that nothing refers to, to
   `<sha256>.unused`, deletes it thirty days later, and gives it its name back when it is needed again. So an owner
   who puts another database in place by hand does not lose every file at once.
+- **In lists.** Each transaction of the API has `files`, how many it has, which the register shows as a
+  paperclip. `hasFiles` of `Filter` finds them (`has:file`). So a query that takes a filter names
+  `attachments` in its `dependsOn`.
 - Adding a file and cleaning up both hold the write lock of the database, for two copies of the app.
 
 ## Backup and restore

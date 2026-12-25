@@ -266,7 +266,7 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
   });
 
   const either = (
-    key: 'reviewed' | 'flagged' | 'inReports',
+    key: 'reviewed' | 'flagged' | 'hasFiles' | 'inReports',
     label: string,
     yes: string,
     no: string,
@@ -388,6 +388,7 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
     ],
     reviewed: ['Reviewed', either('reviewed', 'Reviewed', 'Reviewed', 'Not yet')],
     flagged: ['Flag', either('flagged', 'Flag', 'Flagged', 'No flag')],
+    files: ['Files', either('hasFiles', 'Files', 'With files', 'Without')],
     reports: ['In reports', either('inReports', 'In reports', 'In reports', 'Left out')],
     counted: [
       'Counts in reports as',
