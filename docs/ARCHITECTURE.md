@@ -340,7 +340,8 @@ runs again within the hour, so it must be safe to repeat.
 
 **Notices.** `src/server/lib/notices.ts` tells the owner what is new, in the app only. A feature that has
 something to tell adds a *kind* in a file of its own and registers it in its `routes.ts`. The list, the
-count, the settings page and the housekeeping then work without another line:
+count, the settings page and the housekeeping then work without another line. The steps are in "Adding a
+kind of notice":
 
 ```ts
 // src/server/features/recurring/notices.ts, without what it leaves out
@@ -639,6 +640,69 @@ in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.ran
 or `Math.random()`, and look up earlier records by name. A module may link the base transactions to
 its own records through `updateTransactions`, for example to a recurring occurrence, but may not
 change their amounts, dates or categories, because the other modules rely on them.
+
+## Adding a kind of notice
+
+For a feature that has something to tell the owner. "Notices" above says how it all works and has a whole
+kind as an example. The steps:
+
+1. **Write the kind** with `defineKind` in `src/server/features/<feature>/notices.ts`. `look` reads what is so
+   today and returns it; it never writes, and does not ask whether it was told before. Take the figures from
+   the function that the feature's own page uses, so that the two agree.
+2. **Choose what makes it the same news**, by `tells`, `subject` and `period`:
+
+   | It is | `tells` | `subject` | `period` |
+   | --- | --- | --- | --- |
+   | news once and for good: a goal is reached | `each` | the goal's id | none |
+   | news for each date: a bill is due | `each` | the series' id | the due date |
+   | news for each time it begins, and what went before is stored: a sync fails | `each` | the connection's id | when these failures began |
+   | news when it becomes so within a month: the plan runs low | `change` | what runs low, with `:near` or `:over` for two levels | the month |
+
+   With `change`, also return what is not so, with `holds: false`, and add `oncePer` when it can go back and
+   forth. A subject seen for the first time is only remembered then, so a connection that fails from its
+   first sync on would never be told: use `each` for that.
+3. **Say it**: the title without amounts, amounts and dates in `text` as `{ amount, currency }` and `{ date }`,
+   and a `link` to a page in `linkedPages` that shows the cause.
+4. **Register it** once in the feature's `routes.ts` with `registerNoticeKind`. The settings page, with the form
+   for its `fields`, needs nothing more.
+5. **Make it look** when its cause is saved. A change to transactions and the daily work do that by themselves.
+   After anything else, call `checkNotices(db, { only: ['goal_reached'] })` in the route or the job, outside
+   the database transaction. It never throws.
+6. **Add it to the table** "What is told, and when" above, and test it as below.
+
+What goes wrong most easily:
+
+- **The first look of a kind says nothing.** It only learns how things are, so that an update of the app does
+  not tell what is old. A test therefore calls `checkNotices(db)` before it makes the news.
+- **A day can be missed**, because the server was off. Look at the last days, not at today alone. The marks see
+  to it that nothing is told twice.
+- **New transactions** come from `newLines(look, { scope: 'reports', from })`, never from `ledgerLines`, which
+  does not know what is new.
+- **A closed account** gives no news from the day it was closed on, `toIsoDate(new Date(closedAt))`. Leave it out
+  in `look`; `listOccurrences` does so already. A subject that is left out keeps what was remembered.
+- **At most 20 notices** come out of one look, the first ones that `look` returns, and one more says how many
+  are left. Return the most important first. Give `sumUp` when that last one should have a link or say more.
+
+The test is `src/server/features/<feature>/notices.test.ts`, and goes through the API:
+
+```ts
+const { db, app } = testApp();
+const call = requester(app, '/api');
+const told = async () => {
+  const { items } = (await call('GET', '/notifications')).body as NoticeList;
+  return items.filter(({ kind }) => kind === 'goal_reached');
+};
+
+checkNotices(db); // the first look says nothing
+// … reach the goal through the API
+expect(await told()).toHaveLength(1);
+checkNotices(db, { isDaily: true });
+expect(await told()).toHaveLength(1); // told once
+```
+
+Test also what must not be told: what was so before the first look, the day an account was closed, and the
+same news after a day without a look, with `checkNotices(db, { now })`. The tests of all kinds together
+only name those they know, so a new one changes nothing there. The demo data need not show it.
 
 ## Reading bank files
 
