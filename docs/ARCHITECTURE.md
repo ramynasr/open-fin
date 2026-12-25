@@ -620,7 +620,8 @@ the preview until someone chooses another one.
   rows, so it gets the latest day among them, whichever row is last.
 - A balance after the rows of a CSV file that can be something else than what the account holds is not
   kept, and `balancesLeftOut` says why. `left`: a card or a loan with one above zero, as what is left
-  to spend is. A card that was overpaid looks the same.
+  to spend is. A card that was overpaid looks the same. `available`: the only balance is called that,
+  so it can leave out what is on hold or add a credit limit.
 - A match also gets what the rules decided and the category and tags of the file, by `fillFromDrafts`,
   as under "A draft that matches a transaction" above. For a single row, the owner only chooses
   whether it is saved, so no draft has `manualFields`.

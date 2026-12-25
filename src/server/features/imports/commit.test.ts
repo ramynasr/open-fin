@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  accountBalanceAnchors,
   accounts,
   categories,
   importBatches,
@@ -495,6 +496,10 @@ it('keeps decisions on rows that stay what they were, and says how many it dropp
 });
 
 describe('a balance in the file that is not kept', () => {
+  const names = 'Date,Description,Amount,Available Balance,Balance';
+  const both = `${names}\n2026-01-02,PAY,90.00,1485.00,985.00\n2026-01-03,SHOP,-20.00,1465.00,965.00\n`;
+  const alone = both.replace(',Balance', '').replaceAll(/,\d+\.00$/gm, '');
+
   it('is named, with the reason, when it can be what a card has left', async () => {
     const card = addAccount(db, { name: 'Card', type: 'credit_card' }).id;
     const text = (last: string) =>
@@ -509,6 +514,38 @@ describe('a balance in the file that is not kept', () => {
     // The same file for an account that holds money.
     const held = await upload(left);
     expect(held).toMatchObject({ balances: [{ balance: 495_000 }], balancesLeftOut: [] });
+  });
+
+  it('is named when the only one is what is available, and still checks the amounts', async () => {
+    expect(await upload(both)).toMatchObject({
+      ...{ balances: [{ date: '2026-01-03', balance: 96_500 }], balancesLeftOut: [] },
+    });
+    const { id, ...preview } = await upload(alone);
+    expect(preview).toMatchObject({
+      ...{ balances: [], balancesLeftOut: [{ accountId, reason: 'available' }] },
+      blockers: [{ about: 'sign', lines: [2], rows: 1 }],
+    });
+    await commit(id);
+    expect(db.select().from(accountBalanceAnchors).all()).toEqual([]);
+  });
+
+  it('goes with its account when that is deleted', async () => {
+    const other = addAccount(db, { name: 'Other' }).id;
+    const rows = ['AA-1', 'BB-2'].flatMap((key) => [
+      `${key},2026-01-02,PAY,90.00,1485.00`,
+      `${key},2026-01-03,SHOP,-20.00,1465.00`,
+    ]);
+    const text = ['Account,Date,Description,Amount,Available Balance', ...rows, ''].join('\n');
+    const { id, routes } = await upload(text, null);
+    const chosen = routes.map(({ key, currency }, index) => ({
+      ...{ key, currency, accountId: index ? other : accountId },
+    }));
+    const { balancesLeftOut } = await confirm(id, { routes: chosen });
+    expect(balancesLeftOut.map((left) => left.accountId)).toEqual([accountId, other]);
+    deleteAccount(db, other, 'Other');
+    expect(await call('GET', `/${id}`)).toMatchObject({
+      ...{ balances: [], balancesLeftOut: [{ accountId, reason: 'available' }] },
+    });
   });
 });
 

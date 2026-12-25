@@ -239,11 +239,12 @@ export interface ImportBalance {
 
 /**
  * A balance in the file that is not kept, because it can be something else than what the account
- * holds. `left`: for a card or a loan it is above zero, as what is left to spend is.
+ * holds. `left`: for a card or a loan it is above zero, as what is left to spend is. `available`: it
+ * is the only one, and the bank calls it that.
  */
 export interface BalanceLeftOut {
   accountId: string;
-  reason: 'left';
+  reason: 'left' | 'available';
 }
 
 /** Counts of rows. `restored` ones were deleted before, and `skipped` ones the owner left out. */

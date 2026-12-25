@@ -193,7 +193,8 @@ export function readCsv(table: Cells[], mapping: CsvMapping): CsvReading {
     running.push(parseAmount(balance ?? '', mapping.decimal));
   }
   if (rows.length > maxFileRows) refuseLong();
-  const followed = followAccounts(rows, running, mapping);
+  const name = mapping.hasHeader ? (table[mapping.skipRows]?.[mapping.balance ?? -1] ?? '') : '';
+  const followed = followAccounts(rows, running, mapping, isAvailable(name));
   return {
     source: {
       rows,
@@ -207,6 +208,9 @@ export function readCsv(table: Cells[], mapping: CsvMapping): CsvReading {
     accounts: followed.map(({ closing: _, ...account }) => account),
   };
 }
+
+/** A name of what can be spent, which leaves out what is on hold or adds a credit limit. */
+const isAvailable = (name: string) => /available|disponible/i.test(name);
 
 /** Whether a line has a date and a number, in cells of their own. */
 export const looksLikeRow = (cells: Cells) => {
@@ -510,6 +514,7 @@ function followAccounts(
   rows: ParsedRow[],
   running: (number | null)[],
   { amount, balance }: CsvMapping,
+  isAvailable: boolean,
 ): (AccountReading & { closing: ParsedBalance | undefined })[] {
   const currencies = amount?.kind === 'perCurrency' ? Object.keys(amount.columns) : [];
   const accounts = new Map<string, FileAccount & { places: number[]; posted: number[] }>();
@@ -543,7 +548,8 @@ function followAccounts(
       const { accountKey, currency } = row;
       // A balance that goes down with money in says what is owed.
       const closing = sign === 1 ? row.balance : -row.balance || 0;
-      return { accountKey, currency, date: lastDay, balance: closing };
+      const found = { accountKey, currency, date: lastDay, balance: closing };
+      return isAvailable ? { ...found, isAvailable } : found;
     });
     const [closing] = closings;
     const isCertain = closings.every(

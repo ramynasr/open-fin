@@ -225,8 +225,10 @@ async function fill(
   const reasonAgainst = ({
     accountId,
     balance,
+    isAvailable,
   }: (typeof next.balances)[number]): BalanceLeftOut['reason'] | null => {
     if (mapping.format === 'ofx') return null;
+    if (isAvailable) return 'available';
     // A card says what is left to spend in the same column where others say what is owed.
     return accounts[accountId] === 'cash' || balance <= 0 ? null : 'left';
   };

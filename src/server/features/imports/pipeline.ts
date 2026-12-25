@@ -107,7 +107,7 @@ export interface PreviewState {
   decisions: Decision[];
   rows: DraftRow[];
   categories: ImportCategory[];
-  balances: (Omit<ImportBalance, 'kept'> & { currency: string | null })[];
+  balances: (Omit<ImportBalance, 'kept'> & { currency: string | null; isAvailable?: true })[];
   /** Missing in a preview from before this was looked at. */
   balancesLeftOut?: BalanceLeftOut[];
   periods: (DateRange & { accountId: string })[];
