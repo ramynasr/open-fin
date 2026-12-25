@@ -202,8 +202,17 @@ describe('the seeded records, against separate SQL', () => {
 it('links to a filter that finds the same lines, whatever the figure', async () => {
   const reference = readReference(db, true);
   const everyone = { categories: reference.categories, accounts: reference.accounts };
-  const groceries = reference.categories.find(({ name }) => name === 'Groceries')?.id as string;
-  const filters: Filter[] = [{}, { categoryIds: [groceries] }, { untagged: true }];
+  const { id: groceries = '', parentId } =
+    reference.categories.find(({ name }) => name === 'Groceries') ?? {};
+  const food = parentId as string;
+  const filters: Filter[] = [
+    {},
+    { categoryIds: [groceries] },
+    { categoryIds: [food, groceries] },
+    { categoryIds: [groceries], exclude: ['categories'] },
+    { untagged: true },
+  ];
+  const seen = { exact: 0, wider: 0 };
   for (const by of reportGroupings) {
     for (const part of filters) {
       const filter: Filter = {
@@ -217,6 +226,10 @@ it('links to a filter that finds the same lines, whatever the figure', async () 
         { currency, period: `${lastYear}-05` },
         { currency, group: { keys: [groups[0]?.key ?? ''] } },
         { currency, group: { keys: [groups[0]?.key ?? ''], except: true } },
+        { currency, part: 'refunds' },
+        ...(by === 'category' ? [{ currency, group: { keys: [food] } }] : []),
+        ...(by === 'category' ? [{ currency, group: { keys: [`own_${food}`] } }] : []),
+        ...(by === 'payee' ? [{ currency, group: { keys: ['none'] } }] : []),
       ];
       for (const drill of drills) {
         const query = new URLSearchParams({ currency, ...clean(drillToParams(drill)) });
@@ -224,15 +237,44 @@ it('links to a filter that finds the same lines, whatever the figure', async () 
         const { type, by, level, bucket, refunds } = found;
         const config = { type, by, level, bucket, refunds };
         const link = registerFilter({ filter, config, drill, kinds, range, ...everyone });
-        const ids = matchingLineIds(db, toLedgerFilter(link, 'reports', today()));
-        expect(ids).toEqual(expect.arrayContaining(items.map(({ id }) => id)));
-        // Only some of the other tags of a line cannot be said there.
-        const isExact =
-          by !== 'tag' && !(by === 'category' && drill.group?.except && part !== filters[0]);
-        if (isExact) expect(ids.length, JSON.stringify([link, drill])).toBe(total.count);
+        const ids = matchingLineIds(db, toLedgerFilter(link.filter, 'reports', today()));
+        const about = JSON.stringify([by, filter, drill, link]);
+        expect(ids, about).toEqual(expect.arrayContaining(items.map(({ id }) => id)));
+        if (link.isExact) expect(ids.length, about).toBe(total.count);
+        seen[link.isExact ? 'exact' : 'wider'] += 1;
       }
     }
   }
+  expect(Math.min(seen.exact, seen.wider)).toBeGreaterThan(20);
+});
+
+it('pages through a whole year in small steps, without losing or repeating a line', async () => {
+  const wanted = query(`select id from line where side = 'expense' and currency = 'CAD'
+    and ${inYear} order by date desc, id desc`).map(({ id }) => id);
+  const found: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const next = cursor ? `&cursor=${cursor}` : '';
+    const page: ReportLinesPage = await linesOf(`${year}&currency=CAD&limit=30${next}`);
+    found.push(...page.items.map(({ id }) => id));
+    cursor = page.nextCursor;
+  } while (cursor && found.length <= wanted.length);
+  expect(wanted.length).toBeGreaterThan(300);
+  expect(found).toEqual(wanted);
+});
+
+it.each([
+  '2026-01-01..9999-12-31',
+  '0001-01-01..9999-11-30',
+  '0001-01-01..9999-12-31',
+  '9999-12-01..9999-12-31',
+  '0001-01-01..',
+])('answers a report over %s with no more periods than it has lines for', async (date) => {
+  for (const bucket of ['month', 'quarter', 'year']) {
+    const { periods } = await report(`date=${date}&bucket=${bucket}`);
+    expect(periods.length).toBeLessThanOrEqual(240);
+  }
+  await linesOf(`date=${date}&currency=CAD&period=9999-12`);
 });
 
 describe('a small set of records', () => {
@@ -317,6 +359,20 @@ describe('a small set of records', () => {
     }
   });
 
+  it('names closed accounts and hidden categories', async () => {
+    const { app, db } = testApp();
+    const closed = addAccount(db, { name: 'Old savings', closedAt: '2026-04-01' }).id;
+    const hidden = addCategory(db, 'Lessons', { hidden: true }).id;
+    addTransaction(db, { accountId: closed, categoryId: hidden, amount: -900 });
+    for (const [by, name] of [
+      ['account', 'Old savings'],
+      ['category', 'Lessons'],
+    ]) {
+      const { currencies } = await get<Report>(app, `?by=${by}&${march}`);
+      expect(currencies[0]?.groups).toMatchObject([{ name, amount: 900 }]);
+    }
+  });
+
   it('applies the filter and the group together', async () => {
     const count = async (query: string) =>
       (await get<ReportLinesPage>(sample.app, `/lines?${march}&currency=CAD&${query}`)).total.count;
@@ -331,6 +387,9 @@ describe('a small set of records', () => {
     '?type=profit',
     '?date=someday',
     '?category=food',
+    '?date=2026-02-30..2026-03-31',
+    '?date=2026-03-31..2026-03-01',
+    '?date=2026-01-01..10000-01-01',
     '/lines',
     '/lines?currency=EUR',
     '/lines?currency=CAD&cursor=x',

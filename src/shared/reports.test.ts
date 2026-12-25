@@ -323,9 +323,38 @@ describe('periods', () => {
     expect(build([], {}, {}).periods).toEqual([]);
   });
 
-  it('does not list thousands of empty months before the first line', () => {
-    expect(build(lines, {}, { from: '0001-01-01', to: '2026-04-30' }).periods).toHaveLength(4);
-    expect(build([], {}, { from: '0001-01-01', to: '2026-04-30' }).periods).toEqual([]);
+  it('does not list thousands of empty months before the first line or after the last', () => {
+    const count = (from: string | null, to: string, given = lines) =>
+      build(given, {}, { from, to }).periods.length;
+    expect(count('0001-01-01', '2026-04-30')).toBe(4);
+    expect(count('2026-01-01', '9999-12-31')).toBe(4);
+    expect(count('0001-01-01', '9999-12-31')).toBe(4);
+    expect(count(null, '9999-11-30')).toBe(4);
+    expect(count('0001-01-01', '9999-12-31', [])).toBe(0);
+    // Twenty years are still shown whole.
+    expect(count('2010-01-01', '2029-12-31')).toBe(240);
+    expect(count('2010-01-01', '2030-01-31')).toBe(4);
+  });
+
+  it('counts only the lines in the range, so that one read can serve several reports', () => {
+    const all = [
+      line('food', -1000, { date: '2026-10-31' }),
+      line('food', -2000, { date: '2026-11-01' }),
+      line('home', -30, { date: '2026-11-30' }),
+      line('food', -400, { date: '2026-12-01' }),
+    ];
+    const november = { from: '2026-11-01', to: '2026-11-30' };
+    const { total, periods, groups } = only(build(all, {}, november));
+    expect([total.amount, total.count]).toEqual([2030, 2]);
+    expect(periods.map(({ amount }) => amount)).toEqual([2030]);
+    expect(outline(groups)).toBe('Food 2000, Home 30');
+    const found = (range?: { from?: string; to?: string }) =>
+      reportLines(all, defaults, records, { currency: 'CAD' }, range).map(({ amount }) => amount);
+    expect(found(november)).toEqual([-2000, -30]);
+    expect(found({ from: '2026-11-30' })).toEqual([-30, -400]);
+    expect(found({ to: '2026-10-31' })).toEqual([-1000]);
+    expect(found()).toHaveLength(4);
+    expect(only(build(all, {}, { from: '2026-12-01' })).total.amount).toBe(400);
   });
 });
 
@@ -341,45 +370,80 @@ describe('the lines behind a figure', () => {
     line(null, -9, { tagIds: ['trip'] }),
     line('home', -1, { countsAs: null, inReports: false }),
   ];
-  const range = { from: '2026-02-01', to: '2026-03-31' };
+  const range = { from: '2025-11-01', to: '2026-03-31' };
+  /** In five months, three quarters of which one is empty in some groups, and two years. */
+  const spread = [
+    ...lines,
+    line('dining', -30, { date: '2025-12-15', tagIds: ['gift'] }),
+    line('pay', 700, { date: '2025-11-30' }),
+    line('home', -60, { date: '2026-01-05', payeeId: 'p1', payeeName: 'Tin Mitten' }),
+  ];
 
   const configs = (['spending', 'income', 'net'] as const).flatMap((type) =>
     (['category', 'payee', 'tag', 'account'] as const).flatMap((by) =>
       (['net', 'separate'] as const).flatMap((refunds) =>
-        [1, 2].map((level): ReportConfig => ({ type, by, refunds, level, bucket: 'month' })),
+        [1, 2].flatMap((level) =>
+          (['month', 'quarter', 'year'] as const).map(
+            (bucket): ReportConfig => ({ type, by, refunds, level, bucket }),
+          ),
+        ),
       ),
     ),
   );
 
-  it.each(configs)('add up to it: $type by $by at level $level, refunds $refunds', (config) => {
-    const report = buildReport(lines, config, records, range);
-    const check = (figure: ReportGroup['periods'][number], drill: Drill) => {
-      const found = reportLines(lines, config, records, drill);
-      const { amount, count } = figure ?? { amount: 0, count: 0 };
-      expect([sumLines(found, config), found.length], JSON.stringify(drill)).toEqual([
-        amount,
-        count,
-      ]);
-      if (config.type === 'income') return;
-      const refunds = reportLines(lines, config, records, { ...drill, part: 'refunds' });
-      expect(sumLines(refunds, config, 'refunds')).toBe(figure?.refunds ?? 0);
-    };
-    const checkGroup = (group: ReportGroup, currency: Drill['currency']) => {
-      const drill = { currency, group: { keys: [group.key] } };
-      check(group, drill);
-      group.periods.forEach((cell, index) => {
-        check(cell, { ...drill, period: report.periods[index] });
-      });
-      for (const child of group.children) checkGroup(child, currency);
-    };
-    for (const { currency, total, periods, groups } of report.currencies) {
-      check(total, { currency });
-      periods.forEach((figure, index) => {
-        check(figure, { currency, period: report.periods[index] });
-      });
-      for (const group of groups) checkGroup(group, currency);
-    }
-  });
+  it.each(configs)(
+    'add up to it: $type by $by at level $level per $bucket, refunds $refunds',
+    (config) => {
+      const lines = spread;
+      const report = buildReport(lines, config, records, range);
+      const check = (figure: ReportGroup['periods'][number], drill: Drill) => {
+        const found = reportLines(lines, config, records, drill);
+        const { amount, count } = figure ?? { amount: 0, count: 0 };
+        expect([sumLines(found, config), found.length], JSON.stringify(drill)).toEqual([
+          amount,
+          count,
+        ]);
+        if (config.type === 'income') return;
+        const refunds = reportLines(lines, config, records, { ...drill, part: 'refunds' });
+        expect(sumLines(refunds, config, 'refunds')).toBe(figure?.refunds ?? 0);
+      };
+      const checkGroup = (group: ReportGroup, currency: Drill['currency']) => {
+        const drill = { currency, group: { keys: [group.key] } };
+        check(group, drill);
+        group.periods.forEach((cell, index) => {
+          check(cell, { ...drill, period: report.periods[index] });
+        });
+        for (const child of group.children) checkGroup(child, currency);
+      };
+      for (const { currency, total, periods, groups } of report.currencies) {
+        check(total, { currency });
+        periods.forEach((figure, index) => {
+          check(figure, { currency, period: report.periods[index] });
+        });
+        for (const group of groups) checkGroup(group, currency);
+
+        // Everything but one group is the rest of the total, except by tag, where a line can be in both.
+        const all = reportLines(lines, config, records, { currency });
+        for (const { key, amount, count } of groups) {
+          const rest = reportLines(lines, config, records, {
+            currency,
+            group: { keys: [key], except: true },
+          });
+          if (config.by === 'tag') {
+            const others = all.filter(({ tagIds }) =>
+              (tagIds.length > 0 ? tagIds : ['none']).some((id) => id !== key),
+            );
+            expect(rest, key).toEqual(others);
+          } else {
+            expect([sumLines(rest, config), rest.length], key).toEqual([
+              total.amount - amount,
+              total.count - count,
+            ]);
+          }
+        }
+      }
+    },
+  );
 
   it('can be the income or the spending inside net income', () => {
     const config: ReportConfig = { ...defaults, type: 'net' };
@@ -405,12 +469,18 @@ describe('the filter for the same lines in the register', () => {
     filter: Parameters<typeof registerFilter>[0]['filter'],
     drill: Partial<Drill>,
     by: ReportConfig['by'] = 'category',
+  ) => linkFor(filter, drill, { by }).filter;
+  const linkFor = (
+    filter: Parameters<typeof registerFilter>[0]['filter'],
+    drill: Partial<Drill>,
+    config: Partial<ReportConfig> = {},
+    kinds: LedgerLine['kind'][] = ['expense'],
   ) =>
     registerFilter({
       filter,
-      config: { ...defaults, by },
+      config: { ...defaults, ...config },
       drill: { currency: 'CAD', ...drill },
-      kinds: ['expense'],
+      kinds,
       categories: records.categories,
       accounts: [
         { id: 'chequing', currency: 'CAD' },
@@ -455,7 +525,14 @@ describe('the filter for the same lines in the register', () => {
       by: ReportConfig['by'] = 'category',
     ) => {
       const config = { ...defaults, by };
-      const found = registerFilter({ filter, config, drill, kinds: [], categories: [], accounts });
+      const { filter: found } = registerFilter({
+        filter,
+        config,
+        drill,
+        kinds: [],
+        categories: [],
+        accounts,
+      });
       expect(found.exclude).toBeUndefined();
       return found.accountIds;
     };
@@ -479,8 +556,122 @@ describe('the filter for the same lines in the register', () => {
     expect(filterFor({ categoryIds: ['food'] }, { group: { keys: ['groceries'] } })).toMatchObject({
       categoryIds: ['groceries'],
     });
-    const except = filterFor({ categoryIds: ['home'], exclude: ['categories', 'tags'] }, food);
-    expect(except).toEqual({ categoryIds: ['food'], exclude: ['tags'], kinds: ['expense'] });
+  });
+
+  it('keeps a group whole when the filter has it, or one above it, beside one inside it', () => {
+    const idsFor = (categoryIds: string[], ...keys: string[]) =>
+      filterFor({ categoryIds }, { group: { keys } }).categoryIds;
+    expect(idsFor(['food', 'groceries'], 'food')).toEqual(['food']);
+    expect(idsFor(['groceries', 'food'], 'own_food')).toEqual(['food']);
+    expect(idsFor(['food', 'bakery'], 'groceries')).toEqual(['groceries']);
+    expect(idsFor(['food', 'bakery'], 'own_groceries')).toEqual(['groceries']);
+    expect(idsFor(['groceries', 'dining', 'home'], 'food')).toEqual(['groceries', 'dining']);
+    // Each group by itself.
+    expect(idsFor(['bakery', 'home'], 'food', 'home')).toEqual(['bakery', 'home']);
+  });
+
+  it('puts the group in the place of a filter that leaves out others of its sort', () => {
+    const food = { group: { keys: ['food'] } };
+    const left = {
+      categoryIds: ['home'],
+      tagIds: ['gift'],
+      payeeIds: ['p2'],
+      accountIds: ['card'],
+    };
+    const exclude = ['categories', 'tags', 'payees', 'accounts'] as const;
+    const filter = { ...left, exclude: [...exclude] };
+    const kinds = ['expense'];
+    expect(filterFor(filter, food)).toEqual({
+      ...left,
+      categoryIds: ['food'],
+      exclude: ['tags', 'payees', 'accounts'],
+      kinds,
+    });
+    expect(filterFor(filter, { group: { keys: ['none'] } })).toEqual({
+      tagIds: ['gift'],
+      payeeIds: ['p2'],
+      accountIds: ['card'],
+      uncategorised: true,
+      exclude: ['tags', 'payees', 'accounts'],
+      kinds,
+    });
+    expect(filterFor(filter, { group: { keys: ['trip'] } }, 'tag')).toEqual({
+      ...left,
+      tagIds: ['trip'],
+      exclude: ['categories', 'payees', 'accounts'],
+      kinds,
+    });
+    expect(filterFor(filter, { group: { keys: ['p1'] } }, 'payee')).toEqual({
+      ...left,
+      payeeIds: ['p1'],
+      exclude: ['categories', 'tags', 'accounts'],
+      kinds,
+    });
+    expect(filterFor(filter, { group: { keys: ['chequing'] } }, 'account')).toEqual({
+      ...left,
+      accountIds: ['chequing'],
+      exclude: ['categories', 'tags', 'payees'],
+      kinds,
+    });
+  });
+
+  it('adds "everything but some groups" to what the filter leaves out already', () => {
+    const rest = { group: { keys: ['food'], except: true } };
+    expect(filterFor({ tagIds: ['gift'], exclude: ['tags'] }, rest)).toEqual({
+      tagIds: ['gift'],
+      categoryIds: ['food'],
+      exclude: ['tags', 'categories'],
+      kinds: ['expense'],
+    });
+    // Leaving out both cannot be said, so what the filter leaves out stays.
+    const both = { categoryIds: ['home'], exclude: ['categories' as const] };
+    expect(filterFor(both, rest)).toEqual({ ...both, kinds: ['expense'] });
+    expect(filterFor({ uncategorised: true, exclude: ['categories'] }, rest)).toEqual({
+      uncategorised: true,
+      exclude: ['categories'],
+      kinds: ['expense'],
+    });
+  });
+
+  it('says when it finds more than the lines of the figure', () => {
+    const group = (...keys: string[]) => ({ group: { keys } });
+    const rest = (...keys: string[]) => ({ group: { keys, except: true } });
+    const exact = [
+      linkFor({}, {}),
+      linkFor({}, group('food')),
+      linkFor({ categoryIds: ['bakery'] }, group('food')),
+      linkFor({}, group('none')),
+      linkFor({}, group('none'), { by: 'tag' }),
+      linkFor({ tagIds: ['trip', 'gift'] }, group('trip'), { by: 'tag' }),
+      linkFor({}, group('p1'), { by: 'payee' }),
+      linkFor({}, group('card'), { by: 'account' }),
+      linkFor({}, rest('food', 'none')),
+      linkFor({}, { part: 'income' }, { type: 'net' }, ['income']),
+      linkFor({}, {}, { type: 'net', refunds: 'separate' }, ['income', 'expense', 'transfer']),
+    ];
+    expect(exact.map(({ isExact }) => isExact)).toEqual(exact.map(() => true));
+    const wider = [
+      linkFor({}, group('none'), { by: 'payee' }),
+      linkFor({}, group('own_food')),
+      linkFor({}, { part: 'refunds' }),
+      // The register cannot leave out refunds either.
+      linkFor({}, group('food'), { refunds: 'separate' }),
+      linkFor({}, { part: 'spending' }, { type: 'net', refunds: 'separate' }),
+      // It finds transfers whichever way they went.
+      linkFor({}, {}, {}, ['expense', 'transfer']),
+      linkFor({}, rest('trip'), { by: 'tag' }),
+      linkFor({}, rest('own_food')),
+      linkFor({}, rest('none'), { by: 'payee' }),
+      linkFor({ payeeIds: ['p1', 'p2'] }, rest('p1'), { by: 'payee' }),
+      linkFor({ uncategorised: true, exclude: ['categories'] }, rest('food')),
+      // One place in the filter for two conditions on tags.
+      linkFor({ tagIds: ['gift'] }, group('trip'), { by: 'tag' }),
+      linkFor({ tagIds: ['gift'], exclude: ['tags'] }, group('trip'), { by: 'tag' }),
+      linkFor({ categoryIds: ['bakery'], exclude: ['categories'] }, group('food')),
+      // Without lines there are no kinds to look for.
+      linkFor({}, {}, {}, []),
+    ];
+    expect(wider.map(({ isExact }) => isExact)).toEqual(wider.map(() => false));
   });
 
   it('turns everything but some groups into an exclusion', () => {
@@ -517,7 +708,7 @@ describe('the filter for the same lines in the register', () => {
         categories: [],
         accounts: [],
         range: { from: dates?.from ?? null, to: dates?.to ?? null },
-      });
+      }).filter;
     expect(on('2026-01', fixed)).toEqual(between('2026-01-15', '2026-01-31'));
     expect(on('2026-03', fixed)).toEqual(between('2026-03-01', '2026-03-10'));
     expect(on('2026-Q1', undefined)).toEqual(between('2026-01-01', '2026-03-31'));

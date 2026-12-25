@@ -142,13 +142,15 @@ function Lines({ title, config, filter, drill }: LinesProps) {
           <Link
             to="/transactions"
             // The register keeps its filter under the same names.
-            search={filterToParams(inRegister) as never}
+            search={filterToParams(inRegister.filter) as never}
             className={buttonVariants({ variant: 'outline' })}
           >
             Open in Transactions <ArrowUpRight aria-hidden />
           </Link>
           <p className="text-xs text-muted-foreground">
-            That list also has what you left out of reports.
+            {inRegister.isExact
+              ? 'That list shows splits whole, and also has what you left out of reports.'
+              : 'That list cannot be narrowed to exactly these lines, so it can hold many more.'}
           </p>
         </div>
       )}

@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { type DateRangeSpec, type PeriodUnit, periodOf, periodRange, periodsIn } from './dates.ts';
+import {
+  countPeriods,
+  type DateRangeSpec,
+  type PeriodUnit,
+  periodOf,
+  periodRange,
+  periodsIn,
+} from './dates.ts';
 import { type Filter, none } from './filters.ts';
 import type { LedgerLine } from './ledger.ts';
 import type { CategoryKind, colourNames } from './lists.ts';
@@ -153,7 +160,7 @@ export interface ReportLinesPage {
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 const ownPrefix = 'own_';
-/** A range with more periods than this starts at the first line, so that "since year 1" can be asked. */
+/** A range with more periods than this is shown from its first line to its last: it may be "since year 1". */
 const manyPeriods = 240;
 
 const isRefund = ({ countsAs, amount }: LedgerLine) => countsAs === 'expense' && amount > 0;
@@ -167,6 +174,9 @@ function isIn(line: LedgerLine, { type, refunds }: ReportConfig, part?: ReportPa
   if (wanted === 'income') return line.countsAs === 'income';
   return line.countsAs === 'expense' && !(refunds === 'separate' && isRefund(line));
 }
+
+const isWithin = ({ date }: LedgerLine, { from, to }: ReportRange) =>
+  (!from || date >= from) && (!to || date <= to);
 
 const signOf = ({ type }: ReportConfig, part?: ReportPart) =>
   (part ?? type) === 'spending' ? -1 : 1;
@@ -232,7 +242,8 @@ const parentsIn = (categories: readonly ReportCategory[]) =>
 
 /**
  * Turns the lines of a range into a report. Give it every line of the range at once, read with
- * scope `reports`: it sorts out by itself which ones count and in which period they fall.
+ * scope `reports`: it sorts out by itself which ones count and in which period they fall. Lines
+ * outside the range are left out, so one read can serve reports about several parts of it.
  */
 export function buildReport(
   lines: readonly LedgerLine[],
@@ -244,6 +255,7 @@ export function buildReport(
   const tallies = new Map<Currency, Tally>();
   const dates: string[] = [];
   for (const line of lines) {
+    if (!isWithin(line, { from, to })) continue;
     if (!isIn(line, config) && !isIn(line, config, 'refunds')) continue;
     dates.push(line.date);
     const period = periodOf(line.date, config.bucket);
@@ -302,13 +314,11 @@ export function buildReport(
 /** The buckets of a range, which without a limit is as long as the lines need. `dates` are sorted. */
 function periodsOf(dates: string[], range: ReportRange, bucket: PeriodUnit): string[] {
   const [first, last] = [dates[0], dates.at(-1)];
-  const to = range.to ?? last;
-  if (!to) return [];
-  if (range.from) {
-    const periods = periodsIn({ from: range.from, to }, bucket);
-    if (periods.length <= manyPeriods) return periods;
+  const [from, to] = [range.from ?? first, range.to ?? last];
+  if (from && to && countPeriods({ from, to }, bucket) <= manyPeriods) {
+    return periodsIn({ from, to }, bucket);
   }
-  return first ? periodsIn({ from: first, to }, bucket) : [];
+  return first && last ? periodsIn({ from: first, to: last }, bucket) : [];
 }
 
 /** Gives the name and colour that go with the key of a group. */
@@ -341,13 +351,14 @@ function labeller(
 
 /**
  * Exactly the lines behind a figure of a report, from the same lines that the report was made of.
- * `sumLines` of them gives the figure.
+ * `sumLines` of them gives the figure. Give it the range as well when there are lines outside it.
  */
 export function reportLines(
   lines: readonly LedgerLine[],
   config: ReportConfig,
   { categories }: Pick<ReportRecords, 'categories'>,
   { currency, period, part, group }: Drill,
+  range: ReportRange = {},
 ): LedgerLine[] {
   const parents = parentsIn(categories);
   const keys = new Set(group?.keys);
@@ -363,21 +374,28 @@ export function reportLines(
   return lines.filter(
     (line) =>
       line.currency === currency &&
+      isWithin(line, range) &&
       isIn(line, config, part) &&
       (!period || periodOf(line.date, config.bucket) === period) &&
       (!group || isInGroup(line)),
   );
 }
 
-/**
- * The filter that shows the lines of a drill-down in the register. It finds all of them, but it can
- * find more: a filter cannot say everything a report can, such as "no payee", and the register also
- * lists what is excluded from reports.
- */
+export interface RegisterFilter {
+  filter: Filter;
+  /**
+   * False when it can find other lines as well, because a filter cannot say everything a report can,
+   * such as "no payee". Apart from this, the register always shows splits whole and also lists what is
+   * excluded from reports.
+   */
+  isExact: boolean;
+}
+
+/** The filter that shows the lines of a drill-down in the register. It finds all of them. */
 export function registerFilter({
   filter,
-  config: { by },
-  drill: { currency, period, group },
+  config: { type, by, refunds },
+  drill: { currency, period, part, group },
   kinds,
   categories,
   accounts,
@@ -391,8 +409,19 @@ export function registerFilter({
   categories: readonly Pick<ReportCategory, 'id' | 'parentId'>[];
   accounts: readonly { id: string; currency: Currency }[];
   range?: Report['range'];
-}): Filter {
+}): RegisterFilter {
   const next: Filter = { ...filter, kinds };
+  // A filter knows the kinds of category, but not which way the money went.
+  const side = part ?? type;
+  const isSideExact =
+    kinds.length > 0 &&
+    side !== 'refunds' &&
+    !(side === 'spending' && refunds === 'separate') &&
+    (side === 'net' || !kinds.includes('transfer'));
+  const answer = (isExact: boolean): RegisterFilter => ({
+    filter: tidy(next),
+    isExact: isExact && isSideExact,
+  });
   if (period) next.dates = datesWithin(period, range);
   if (by === 'account' || accounts.some((account) => account.currency !== currency)) {
     const isKept = (id: string, ids: string[] | undefined, isExcluded = false) =>
@@ -404,11 +433,12 @@ export function registerFilter({
       .filter((id) => by !== 'account' || isKept(id, group?.keys, group?.except));
     next.exclude = filter.exclude?.filter((name) => name !== 'accounts');
   }
-  if (!group || by === 'account') return tidy(next);
+  if (!group || by === 'account') return answer(true);
 
   const [idsKey, name, noneKey] = filterFields[by];
-  const isExcluded = filter.exclude?.includes(name);
-  const ids = filter[idsKey];
+  const ids = filter[idsKey] ?? [];
+  const isFiltered = ids.length > 0 || Boolean(noneKey && filter[noneKey]);
+  const isExcluded = isFiltered && Boolean(filter.exclude?.includes(name));
   const hasNone = group.keys.includes(none);
   const groupIds = group.keys.filter((key) => key !== none);
 
@@ -416,25 +446,28 @@ export function registerFilter({
     // The other tags of a line, and lines directly in a category, have no counterpart there.
     const isSayable =
       by !== 'tag' && !groupIds.some((key) => key.startsWith(ownPrefix)) && (noneKey || !hasNone);
-    if (!isSayable || ids?.length || (noneKey && filter[noneKey])) return tidy(next);
+    if (!isSayable || isFiltered) return answer(false);
     next[idsKey] = groupIds;
     if (noneKey && hasNone) next[noneKey] = true;
     next.exclude = [...(next.exclude ?? []), name];
-    return tidy(next);
+    return answer(true);
   }
 
-  if (hasNone && !noneKey) return tidy(next);
+  if (hasNone && !noneKey) return answer(false);
   const wanted = groupIds.map((key) => key.replace(ownPrefix, ''));
   const parentOf = new Map(categories.map(({ id, parentId }) => [id, parentId]));
   const isUnder = (id: string | null | undefined, top: string): boolean =>
     !!id && (id === top || isUnder(parentOf.get(id), top));
-  const inside = isExcluded
-    ? []
-    : (ids ?? []).filter((id) => wanted.some((top) => id !== top && isUnder(id, top)));
-  next[idsKey] = by === 'category' && inside.length > 0 ? inside : wanted;
+  // A category that the filter has whole stays whole, whatever else the filter has inside it.
+  const narrowed = wanted.flatMap((top) =>
+    ids.some((id) => isUnder(top, id)) ? [top] : ids.filter((id) => isUnder(id, top)),
+  );
+  next[idsKey] = by === 'category' && !isExcluded && narrowed.length > 0 ? narrowed : wanted;
   if (noneKey) next[noneKey] = hasNone || undefined;
   next.exclude = next.exclude?.filter((other) => other !== name);
-  return tidy(next);
+  // The group takes the place of what the filter said about the same field.
+  const isKept = by !== 'tag' || ids.length === 0 || wanted.every((id) => ids.includes(id));
+  return answer(!isExcluded && isKept && !group.keys.some((key) => key.startsWith(ownPrefix)));
 }
 
 const filterFields = {

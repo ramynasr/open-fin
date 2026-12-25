@@ -1,9 +1,21 @@
 import { formatMoney } from '@/shared/money';
-import type { CurrencyReport, Drill, Report, ReportGroup } from '@/shared/reports';
+import {
+  type CurrencyReport,
+  type Drill,
+  type Report,
+  type ReportGroup,
+  reportParts,
+} from '@/shared/reports';
 import { BarSeries, Donut, LineSeries, StackedBars } from '@/web/components/charts/charts';
 import { useAmountsHidden } from '@/web/components/money';
 import { type ChartGroup, type FoldedGroup, foldGroups } from '@/web/lib/chart-groups';
-import { type ChartKind, groupingLabels, periodLabel, typeLabels } from './report-search';
+import {
+  type ChartKind,
+  canBeDonut,
+  groupingLabels,
+  periodLabel,
+  typeLabels,
+} from './report-search';
 
 /** As many as have a colour of their own beside "Everything else". */
 const shownGroups = 7;
@@ -15,7 +27,10 @@ export interface FigureProps {
   onDrill: (drill: Drill) => void;
 }
 
-/** The chart of one currency: bars or shares of the groups, their make-up over time, or lines for net income. */
+/**
+ * The chart of one currency: bars or shares of the groups, their make-up over time, or lines for net
+ * income. Draws bars in place of a donut that would be wrong.
+ */
 export function ReportChart({
   report,
   section,
@@ -47,7 +62,16 @@ export function ReportChart({
         label={`Income, spending and net income${suffix}`}
         periods={periods}
         lines={[line('income', 'Income'), line('spending', 'Spending'), line('amount', 'Net')]}
-        onSelect={({ key }) => onDrill({ currency, period: key })}
+        // The drawing gives a period. A figure in the table is of one line, and opens what is in that.
+        onSelect={({ key: period }, pressed) => {
+          const part = reportParts.find((name) => name === pressed?.key);
+          onDrill({ currency, period, part });
+        }}
+        canSelect={({ key }, { key: name }) => {
+          const figure = section.periods[report.periods.indexOf(key)];
+          if (name === 'amount') return Boolean(figure?.count);
+          return Boolean(figure?.[name as 'income' | 'spending']);
+        }}
       />
     );
   }
@@ -85,7 +109,7 @@ export function ReportChart({
       />
     );
   }
-  if (chart === 'donut') {
+  if (chart === 'donut' && canBeDonut(report)) {
     return (
       <Donut
         {...look}

@@ -3,6 +3,7 @@ import { type Filter, filterFromParams, filterSearch } from '@/shared/filters';
 import { currencies } from '@/shared/money';
 import {
   drillQuery,
+  type Report,
   type ReportConfig,
   type ReportGroup,
   refundPolicies,
@@ -73,6 +74,13 @@ export function readSearch(search: ReportSearch) {
   const drill = search.currency ? drillQuery.parse(search) : null;
   return { config, filter, charts, chart, drill, isOneMonth };
 }
+
+/**
+ * Whether the groups are shares of a whole. By tag they overlap. A group below zero, with more money
+ * back than spent, has no share, and without it the others would add up to more than the total.
+ */
+export const canBeDonut = ({ by, currencies }: Report) =>
+  by !== 'tag' && currencies.every(({ groups }) => groups.every(({ amount }) => amount >= 0));
 
 /** "Mar 2026", "Q1 2026" or "2026" */
 export function periodLabel(key: string): string {

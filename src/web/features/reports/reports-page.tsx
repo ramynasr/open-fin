@@ -14,6 +14,7 @@ import { type FigureProps, ReportChart } from './report-chart';
 import { ReportControls } from './report-controls';
 import {
   type ChartKind,
+  canBeDonut,
   findGroup,
   noDrill,
   partLabels,
@@ -27,8 +28,12 @@ const currencyNames: Record<Currency, string> = { CAD: 'Canadian dollars', USD: 
 export function ReportsPage() {
   const state = readSearch(useSearch({ from: '/reports' }));
   const [, change] = useUrlFilter();
-  const { config, filter, chart, drill } = state;
+  const { config, filter, drill } = state;
   const report = useReport(config, filter);
+  // Only the figures tell whether there is a donut to offer.
+  const hasDonut = !report.data || canBeDonut(report.data);
+  const charts = state.charts.filter((kind) => kind !== 'donut' || hasDonut);
+  const chart = charts.includes(state.chart) ? state.chart : 'bars';
 
   const open = (next: Drill | null) =>
     change((previous) => previous, { ...noDrill, ...(next && drillToParams(next)) });
@@ -36,9 +41,14 @@ export function ReportsPage() {
   return (
     <PageShell title="Reports" description="Spending, income and net income over any period.">
       <ReportControls
-        state={state}
+        state={{ ...state, charts, chart }}
         onChange={(filter, own) => change(filter, { ...own, ...noDrill })}
       />
+      {config.type !== 'net' && state.charts.includes('donut') && !hasDonut && (
+        <p className="mb-3 text-xs text-muted-foreground">
+          No donut here: a group below zero has no share of the whole.
+        </p>
+      )}
       {report.data ? (
         <div
           // What is still shown belongs to the settings from before.

@@ -1,7 +1,7 @@
 import { createMemoryHistory } from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { resolveRange, today } from '@/shared/dates';
+import { addPeriods, periodOf, resolveRange, today } from '@/shared/dates';
 import { filterQuery } from '@/shared/filters';
 import type { LedgerLine } from '@/shared/ledger';
 import {
@@ -20,6 +20,7 @@ const food = testId(10);
 const groceries = testId(11);
 const car = testId(13);
 const pay = testId(16);
+const lastMonth = addPeriods(periodOf(today(), 'month'), -1);
 
 const line = (id: number, amount: number, path: string[], rest: Partial<LedgerLine> = {}) => ({
   id: testId(id),
@@ -173,6 +174,7 @@ it('shows income, spending and net for each period, for the last 12 months at fi
   expect(rows[12]).toBe('Total | $900.00 | $90.00 | $810.00');
   expect(screen.getByRole('figure', { name: 'Income, spending and net income' })).toBeTruthy();
   expect(screen.queryByRole('radio', { name: 'Payee' })).toBeNull();
+  expect(screen.queryByText(/^No donut here:/)).toBeNull();
   // A month without lines has nothing to open.
   expect(within(grid).queryByRole('button', { name: '$0.00' })).toBeNull();
   fireEvent.click(within(grid).getByRole('button', { name: '$90.00' }));
@@ -202,6 +204,123 @@ it('opens the lines behind a row, and links to the same ones in the register', a
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(search().q).toBe('line');
   expect([search().currency, search().group]).toEqual([undefined, undefined]);
+});
+
+it.each([
+  {
+    chart: 'bars',
+    row: /^Food/,
+    figure: '$65.00',
+    title: 'Spending: Food',
+    count: '3 lines',
+    drill: { group: food },
+  },
+  {
+    chart: 'donut',
+    row: /^Car/,
+    figure: '$25.00',
+    title: 'Spending: Car',
+    count: '1 line',
+    drill: { group: car },
+  },
+  {
+    chart: 'time',
+    row: 'last',
+    figure: '$65.00',
+    title: 'Spending: Food',
+    count: '3 lines',
+    drill: { group: food, period: lastMonth },
+  },
+  {
+    chart: 'net',
+    row: 'last',
+    figure: '$900.00',
+    title: 'Income',
+    count: '1 line',
+    drill: { part: 'income', period: lastMonth },
+  },
+  {
+    chart: 'net',
+    row: 'last',
+    figure: '$90.00',
+    title: 'Spending',
+    count: '4 lines',
+    drill: { part: 'spending', period: lastMonth },
+  },
+  {
+    chart: 'net',
+    row: 'last',
+    figure: '$810.00',
+    title: 'Net income',
+    count: '5 lines',
+    drill: { period: lastMonth },
+  },
+])('opens $title from its figure in the chart: $chart', async (wanted) => {
+  serve(base);
+  const isNet = wanted.chart === 'net';
+  const search = open(`?date=last-3-month${isNet ? '&type=net' : `&chart=${wanted.chart}`}`);
+  const chart = await screen.findByRole('figure', { name: /^(Spending by|Income, spending)/ });
+  const row =
+    typeof wanted.row === 'string'
+      ? (within(chart).getAllByRole('row').at(-1) as HTMLElement)
+      : within(chart).getByRole('row', { name: wanted.row });
+  fireEvent.click(within(row).getByRole('button', { name: wanted.figure }));
+  const panel = await screen.findByRole('dialog', { name: wanted.title });
+  expect(await within(panel).findByText(wanted.count)).toBeTruthy();
+  expect(within(panel).getAllByText(wanted.figure).length).toBeGreaterThan(0);
+  const { currency, period, part, group } = search();
+  expect({ currency, period, part, group }).toEqual({
+    currency: 'CAD',
+    period: undefined,
+    part: undefined,
+    group: undefined,
+    ...wanted.drill,
+  });
+});
+
+it('has nothing to press in the net income chart for a figure without lines', async () => {
+  // Nothing was earned, and as much came back as was spent.
+  serve([line(120, -4000, [car]), line(121, 4000, [car])]);
+  open('?type=net&date=last-2-month');
+  const chart = await screen.findByRole('figure', { name: 'Income, spending and net income' });
+  const [, empty, last] = within(chart).getAllByRole('row') as HTMLElement[];
+  expect(within(empty as HTMLElement).queryAllByRole('button')).toEqual([]);
+  // Two lines make up this zero, and only the net figure stands for both.
+  const [net, ...others] = within(last as HTMLElement).getAllByRole('button');
+  expect(others).toEqual([]);
+  fireEvent.click(net as HTMLElement);
+  const panel = await screen.findByRole('dialog', { name: 'Net income' });
+  expect(await within(panel).findByText('2 lines')).toBeTruthy();
+});
+
+it('has no donut when more came back than was spent in a group, and says why', async () => {
+  serve([...base, line(107, 6000, [car])]);
+  const search = open('?chart=donut');
+  const chart = await screen.findByRole('figure', { name: 'Spending by category' });
+  const heads = within(chart).getAllByRole('columnheader');
+  expect(heads.map(({ textContent }) => textContent)).toEqual(['Category', 'Value']);
+  expect(within(chart).getByRole('button', { name: '-$35.00' })).toBeTruthy();
+  expect(screen.queryByRole('radio', { name: 'Donut' })).toBeNull();
+  expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Bars' }).checked).toBe(true);
+  expect(screen.getByText(/^No donut here:/)).toBeTruthy();
+  // The choice stays, for dates where a donut can be drawn.
+  expect(search().chart).toBe('donut');
+  choose('Shown apart');
+  await waitFor(() => expect(screen.getByRole('radio', { name: 'Donut' })).toBeTruthy());
+  expect(screen.queryByText(/^No donut here:/)).toBeNull();
+});
+
+it('says when the register cannot be narrowed to the same lines', async () => {
+  serve(base);
+  open(`?by=payee&currency=CAD&group=none`);
+  const panel = await screen.findByRole('dialog', { name: 'Spending: No payee' });
+  expect(await within(panel).findByRole('link', { name: 'Open in Transactions' })).toBeTruthy();
+  expect(within(panel).getByText(/cannot be narrowed to exactly these lines/)).toBeTruthy();
+  cleanup();
+  open(`?currency=CAD&group=${food}`);
+  const other = await screen.findByRole('dialog', { name: 'Spending: Food' });
+  expect(await within(other).findByText(/what you left out of reports/)).toBeTruthy();
+  expect(within(other).queryByText(/cannot be narrowed/)).toBeNull();
 });
 
 it('opens what a chart adds up as everything else', async () => {

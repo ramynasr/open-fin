@@ -173,6 +173,22 @@ test('net income has income, spending and net for the last 12 months', async ({ 
       .getByRole('cell');
     await expect(cells).toHaveText(figures.map((amount) => formatMoney(amount, 'CAD')));
   }
+
+  // From the keyboard, each figure of the chart opens its own lines.
+  const own = lines.filter(({ date }) => date.startsWith(lastMonth));
+  for (const [index, title, amount, count] of [
+    [0, 'Income', earned(own), own.filter(({ countsAs }) => countsAs === 'income').length],
+    [1, 'Spending', spent(own), own.filter(({ countsAs }) => countsAs === 'expense').length],
+    [2, 'Net income', earned(own) - spent(own), own.length],
+  ] as const) {
+    const figure = chart.getByRole('row').nth(11).getByRole('cell').nth(index);
+    await figure.getByRole('button').press('Enter');
+    await expect(page.getByRole('dialog', { name: title, exact: true })).toContainText(
+      `${formatMoney(amount, 'CAD')}${count} lines`,
+    );
+    await page.keyboard.press('Escape');
+    await expect(panel(page)).toHaveCount(0);
+  }
 });
 
 test('a view is the same again from its URL, after a reload and with Back', async ({
