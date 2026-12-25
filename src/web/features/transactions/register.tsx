@@ -32,7 +32,7 @@ import {
   transactionsQuery,
   useEditRow,
 } from './queries';
-import { QuickSearch } from './quick-search';
+import { SearchBox } from './search-box';
 import { RegisterTotals } from './totals';
 import { readSelection, useSelection } from './use-selection';
 
@@ -204,10 +204,7 @@ export function Register({
         }
         toolbar={
           <>
-            <QuickSearch
-              value={filter.text}
-              onChange={(text) => onFilterChange((previous) => ({ ...previous, text }))}
-            />
+            <SearchBox value={filter} onChange={onFilterChange} />
             {isNarrow && <SortSelect value={sort} onChange={onSortChange} />}
             <FilterBar
               value={filter}
