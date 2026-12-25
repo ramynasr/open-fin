@@ -1,7 +1,6 @@
 import { type PeriodUnit, periodOf } from './dates.ts';
-import type { Currency } from './money.ts';
-
-export type LineKind = 'income' | 'expense' | 'transfer';
+import type { CategoryKind, transactionFlags, transactionStatuses } from './lists.ts';
+import { type Currency, defaultCurrency } from './money.ts';
 
 /** The unit every total is made of: an unsplit transaction, or one part of a split. */
 export interface LedgerLine {
@@ -21,19 +20,19 @@ export interface LedgerLine {
   /** Category ids from the root down to the line's own. Empty when uncategorised. */
   categoryPath: string[];
   /** The root category's kind; the amount's sign decides when there is no category. */
-  kind: LineKind;
+  kind: CategoryKind;
   /**
-   * The total the line adds to. Transfers add to none, except those the owner let into the plan
-   * or the reports: read with that scope, they count by their direction.
+   * The total the line adds to: `countsIn` the plan when read with that scope, otherwise the
+   * reports. Null when it is excluded from there and must not be added up.
    */
   countsAs: 'income' | 'expense' | null;
   /** Its own tags and those of the split it belongs to. */
   tagIds: string[];
   notes: string | null;
   originalDescription: string | null;
-  status: 'pending' | 'cleared';
+  status: (typeof transactionStatuses)[number];
   reviewed: boolean;
-  flag: string | null;
+  flag: (typeof transactionFlags)[number] | null;
   recurringOccurrenceId: string | null;
   planSection: 'income' | 'bill' | null;
   /** False when the line, the split it belongs to or its account is excluded. */
@@ -41,10 +40,27 @@ export interface LedgerLine {
   inReports: boolean;
 }
 
+/**
+ * How a line counts in the plan or the reports: null when it is excluded there. A transfer the
+ * owner included counts by its direction.
+ */
+export function countsIn(
+  line: Pick<LedgerLine, 'kind' | 'amount' | 'inPlan' | 'inReports'>,
+  target: 'plan' | 'reports',
+): 'income' | 'expense' | null {
+  if (!(target === 'plan' ? line.inPlan : line.inReports)) return null;
+  if (line.kind !== 'transfer') return line.kind;
+  return line.amount < 0 ? 'expense' : 'income';
+}
+
 /** Filters combine with AND; the values inside one combine with OR. An empty list is no filter. */
 export interface LedgerFilter {
   /** `reports` and `plan` leave out what the owner excluded from them. */
   scope: 'reports' | 'plan' | 'all';
+  /** Exactly these transactions, with all their parts. Unlike elsewhere, an empty list is none. */
+  transactionIds?: string[];
+  /** Found in the payee, the notes or the bank's text, whatever the case. */
+  text?: string;
   accountIds?: string[];
   /** Each category includes everything under it. */
   categoryIds?: string[];
@@ -62,7 +78,10 @@ export interface LedgerFilter {
   minAmount?: number;
   maxAmount?: number;
   status?: LedgerLine['status'];
-  kinds?: LineKind[];
+  /** Kinds of category. Included transfers are `transfer` here, whatever they count as. */
+  kinds?: CategoryKind[];
+  /** What `line.countsAs` says. Use this one for what a spending or income total is made of. */
+  countsAs?: 'income' | 'expense';
   reviewed?: boolean;
   flagged?: boolean;
 }
@@ -86,7 +105,7 @@ export interface GroupTotals extends Totals {
 export interface Summary {
   /** One row per group and currency, in the order the groups first appear. */
   groups: GroupTotals[];
-  /** One row per currency. Counts each line once, even when it is in several groups. */
+  /** One row per currency, the default one first. Counts each line once, even when it is in several groups. */
   totals: Totals[];
 }
 
@@ -121,9 +140,13 @@ function summarise(
   return [...groups.values()];
 }
 
-/** Totals per currency, never added across currencies. */
+const currencyOrder = ({ currency }: Totals) => (currency === defaultCurrency ? '' : currency);
+
+/** Totals per currency, never added across currencies. The default currency comes first. */
 export const totalsOf = (lines: Iterable<LedgerLine>): Totals[] =>
-  summarise(lines, () => [null]).map(({ key: _, ...totals }) => totals);
+  summarise(lines, () => [null])
+    .map(({ key: _, ...totals }) => totals)
+    .sort((a, b) => currencyOrder(a).localeCompare(currencyOrder(b)));
 
 const sumBy = (lines: LedgerLine[], keysOf: (line: LedgerLine) => (string | null)[]): Summary => ({
   groups: summarise(lines, (line) => {

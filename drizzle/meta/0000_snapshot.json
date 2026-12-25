@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "babc1c2f-6243-4610-9bc0-8a893e10428a",
+  "id": "5c1bab9a-710f-40c1-bf1d-ff77aa458a95",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "account_balance_anchors": {
@@ -41,6 +41,14 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "includes_pending": {
+          "name": "includes_pending",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": true
         },
         "created_at": {
           "name": "created_at",
@@ -174,6 +182,14 @@
         },
         "exclude_from_reports": {
           "name": "exclude_from_reports",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "exclude_from_net_worth": {
+          "name": "exclude_from_net_worth",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
@@ -1075,6 +1091,13 @@
           "notNull": true,
           "autoincrement": false
         },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "external_id": {
           "name": "external_id",
           "type": "text",
@@ -1109,6 +1132,7 @@
           "name": "import_tombstones_external_id",
           "columns": [
             "account_id",
+            "source",
             "external_id"
           ],
           "isUnique": false
@@ -1466,10 +1490,10 @@
         }
       },
       "indexes": {
-        "payees_name_unique": {
-          "name": "payees_name_unique",
+        "payees_name": {
+          "name": "payees_name",
           "columns": [
-            "name"
+            "lower(name)"
           ],
           "isUnique": true
         }
@@ -1869,6 +1893,72 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "recurring_match_rejections": {
+      "name": "recurring_match_rejections",
+      "columns": {
+        "transaction_id": {
+          "name": "transaction_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "occurrence_id": {
+          "name": "occurrence_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "recurring_match_rejections_transaction_id_transactions_id_fk": {
+          "name": "recurring_match_rejections_transaction_id_transactions_id_fk",
+          "tableFrom": "recurring_match_rejections",
+          "tableTo": "transactions",
+          "columnsFrom": [
+            "transaction_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "recurring_match_rejections_occurrence_id_recurring_occurrences_id_fk": {
+          "name": "recurring_match_rejections_occurrence_id_recurring_occurrences_id_fk",
+          "tableFrom": "recurring_match_rejections",
+          "tableTo": "recurring_occurrences",
+          "columnsFrom": [
+            "occurrence_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "recurring_match_rejections_transaction_id_occurrence_id_pk": {
+          "columns": [
+            "transaction_id",
+            "occurrence_id"
+          ],
+          "name": "recurring_match_rejections_transaction_id_occurrence_id_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
@@ -2711,6 +2801,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "status": {
           "name": "status",
           "type": "text",
@@ -2905,10 +3002,10 @@
         }
       },
       "indexes": {
-        "tags_name_unique": {
-          "name": "tags_name_unique",
+        "tags_name": {
+          "name": "tags_name",
           "columns": [
-            "name"
+            "lower(name)"
           ],
           "isUnique": true
         }
@@ -3019,6 +3116,95 @@
       "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "transaction_external_ids": {
+      "name": "transaction_external_ids",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "external_id": {
+          "name": "external_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "transaction_id": {
+          "name": "transaction_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "transaction_external_ids_transaction": {
+          "name": "transaction_external_ids_transaction",
+          "columns": [
+            "transaction_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "transaction_external_ids_account_id_accounts_id_fk": {
+          "name": "transaction_external_ids_account_id_accounts_id_fk",
+          "tableFrom": "transaction_external_ids",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "transaction_external_ids_transaction_id_transactions_id_fk": {
+          "name": "transaction_external_ids_transaction_id_transactions_id_fk",
+          "tableFrom": "transaction_external_ids",
+          "tableTo": "transactions",
+          "columnsFrom": [
+            "transaction_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "transaction_external_ids_account_id_source_external_id_pk": {
+          "columns": [
+            "account_id",
+            "source",
+            "external_id"
+          ],
+          "name": "transaction_external_ids_account_id_source_external_id_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
@@ -3162,6 +3348,14 @@
           "notNull": false,
           "autoincrement": false
         },
+        "manual_fields": {
+          "name": "manual_fields",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'[]'"
+        },
         "notes": {
           "name": "notes",
           "type": "text",
@@ -3217,13 +3411,6 @@
         },
         "recurring_occurrence_id": {
           "name": "recurring_occurrence_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "external_id": {
-          "name": "external_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -3303,15 +3490,6 @@
             "parent_id"
           ],
           "isUnique": false
-        },
-        "transactions_external_id": {
-          "name": "transactions_external_id",
-          "columns": [
-            "account_id",
-            "external_id"
-          ],
-          "isUnique": true,
-          "where": "external_id is not null"
         },
         "transactions_fingerprint": {
           "name": "transactions_fingerprint",
@@ -3582,6 +3760,21 @@
     "columns": {}
   },
   "internal": {
-    "indexes": {}
+    "indexes": {
+      "payees_name": {
+        "columns": {
+          "lower(name)": {
+            "isExpression": true
+          }
+        }
+      },
+      "tags_name": {
+        "columns": {
+          "lower(name)": {
+            "isExpression": true
+          }
+        }
+      }
+    }
   }
 }

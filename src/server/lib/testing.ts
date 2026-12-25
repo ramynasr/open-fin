@@ -1,6 +1,7 @@
 import { type Db, openDatabase } from '../../db/client.ts';
 import * as schema from '../../db/schema/index.ts';
 import { type AppOptions, createApp } from '../app.ts';
+import { type ChangedBy, createTransaction, type NewTransaction } from './transactions.ts';
 
 /** An empty database in memory with the real migrations applied. One per test file or test. */
 export const createTestDb = () => openDatabase(':memory:');
@@ -33,25 +34,9 @@ export const addPayee = (db: Db, name: string) =>
 export const addTag = (db: Db, name: string) =>
   db.insert(schema.tags).values({ name }).returning().get();
 
-type NewTransaction = New<typeof schema.transactions> & { accountId: string; amount: number };
-type NewPart = New<typeof schema.transactions> & { amount: number; tagIds?: string[] };
-
-/** Adds a transaction with its tags and, when `parts` is given, its split rows. */
-export function addTransaction(
+/** `createTransaction` with a date filled in, as an import unless `by` says otherwise. */
+export const addTransaction = (
   db: Db,
-  { tagIds = [], parts = [], ...values }: NewTransaction & { tagIds?: string[]; parts?: NewPart[] },
-) {
-  const row = db
-    .insert(schema.transactions)
-    .values({ date: '2026-03-10', ...values })
-    .returning()
-    .get();
-  for (const tagId of tagIds) {
-    db.insert(schema.transactionTags).values({ transactionId: row.id, tagId }).run();
-  }
-  for (const part of parts) {
-    const { accountId, date } = row;
-    addTransaction(db, { accountId, date, ...part, parentId: row.id });
-  }
-  return row;
-}
+  values: Omit<NewTransaction, 'date'> & { date?: string },
+  by: ChangedBy = 'import',
+) => createTransaction(db, { date: '2026-03-10', ...values }, by);

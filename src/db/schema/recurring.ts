@@ -1,8 +1,17 @@
-import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import {
+  type AnySQLiteColumn,
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from 'drizzle-orm/sqlite-core';
 import { accounts } from './accounts.ts';
 import { categories } from './categories.ts';
-import { date, flag, id, json, money, timestamps } from './columns.ts';
+import { createdAt, date, flag, id, json, money, timestamps } from './columns.ts';
 import { payees } from './payees.ts';
+import { transactions } from './transactions.ts';
 
 /** When a series falls due, counted from its start date. Weekdays run from 0, Sunday, to 6. */
 export type Schedule =
@@ -68,6 +77,21 @@ export const recurringOccurrences = sqliteTable(
     uniqueIndex('recurring_occurrences_scheduled').on(t.seriesId, t.scheduledDate),
     index('recurring_occurrences_due').on(t.dueDate, t.status),
   ],
+);
+
+/** Matches the owner undid, which must not be made again. */
+export const recurringMatchRejections = sqliteTable(
+  'recurring_match_rejections',
+  {
+    transactionId: text()
+      .notNull()
+      .references((): AnySQLiteColumn => transactions.id, { onDelete: 'cascade' }),
+    occurrenceId: text()
+      .notNull()
+      .references(() => recurringOccurrences.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.transactionId, t.occurrenceId] })],
 );
 
 /** Detected patterns the owner said are not recurring. */

@@ -65,12 +65,14 @@ export const importTombstones = sqliteTable(
     accountId: text()
       .notNull()
       .references(() => accounts.id, { onDelete: 'cascade' }),
+    /** Which ids `externalId` belongs to, as in `transaction_external_ids`. */
+    source: text(),
     externalId: text(),
     fingerprint: text(),
     ...timestamps(),
   },
   (t) => [
-    index('import_tombstones_external_id').on(t.accountId, t.externalId),
+    index('import_tombstones_external_id').on(t.accountId, t.source, t.externalId),
     index('import_tombstones_fingerprint').on(t.accountId, t.fingerprint),
   ],
 );

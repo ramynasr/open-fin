@@ -18,13 +18,31 @@ describe('parseMoney', () => {
     ['$-45.10', -4510],
     ['(45.10)', -4510],
     ['+3', 300],
+    ['-$45.10', -4510],
+    ['$12.34 CAD', 1234],
+    ['CAD $100', 10000],
+    ['100 USD', 10000],
+    ['(1 234,56 $)', -123456],
     ['0.00', 0],
   ])('reads %s as %i minor units', (text, minor) => expect(parseMoney(text)).toBe(minor));
 
-  it.each(['', '-', '$', 'abc', '1.234', '12.345', '1,23,4', '1,2345', '1-2', '99999999999999999'])(
-    'rejects %j instead of guessing',
-    (text) => expect(parseMoney(text)).toBeNull(),
-  );
+  it.each([
+    '',
+    '-',
+    '$',
+    'abc',
+    '1.234',
+    '12.345',
+    '1,23,4',
+    '1,2345',
+    '1-2',
+    '5$5',
+    '$$5',
+    '--5',
+    '(-5)',
+    '5 CAD CAD',
+    '99999999999999999',
+  ])('rejects %j instead of guessing', (text) => expect(parseMoney(text)).toBeNull());
 });
 
 describe('formatMoney', () => {
@@ -37,6 +55,11 @@ describe('formatMoney', () => {
     expect(formatMoney(123456, 'CAD', { cents: false })).toBe('$1,235');
     expect(formatMoney(500, 'CAD', { sign: 'always' })).toBe('+$5.00');
     expect(formatMoney(-500, 'CAD', { sign: 'never' })).toBe('$5.00');
+  });
+
+  it('has no sign on an amount that rounds to zero', () => {
+    expect(formatMoney(-30, 'CAD', { cents: false })).toBe('$0');
+    expect(formatMoney(0, 'CAD', { sign: 'always' })).toBe('$0.00');
   });
 
   it('keeps every cent of a very large amount', () => {

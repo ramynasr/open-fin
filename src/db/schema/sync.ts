@@ -9,6 +9,8 @@ export const syncConnections = sqliteTable('sync_connections', {
   name: text().notNull(),
   /** The provider's access secret. Never logged and never sent to the web app. */
   secret: text(),
+  /** What the provider needs to carry on from the last sync, such as a cursor. */
+  state: json<Record<string, unknown>>(),
   status: text({ enum: ['active', 'needs_relink', 'paused'] })
     .notNull()
     .default('active'),

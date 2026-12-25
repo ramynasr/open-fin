@@ -10,28 +10,29 @@ export const moneySchema = z.int();
 
 const pointDecimal = /^(\d{1,3}(?:,\d{3})+|\d*)(?:\.(\d{0,2}))?$/;
 const commaDecimal = /^(\d{1,3}(?:\.\d{3})+|\d+),(\d{1,2})$/;
+/** Sign, currency mark, sign, digits, currency mark: "-$5", "$-5", "CAD $5", "5 $", "$5 USD". */
+const typedAmount =
+  /^([+-]?)\s*(?:(?:CAD|USD)?\s*(?:US|CA|C)?\$|CAD|USD)?\s*([+-]?)\s*([\d.,\s]*\d[\d.,\s]*?)\s*(?:\$|CAD|USD)?$/i;
 
 /**
  * Reads an amount a person typed, in English or French style, into minor units.
  * Null when it is not clearly an amount: "1.234" could be either, so it is refused.
  */
 export function parseMoney(input: string): number | null {
-  let text = input
-    .replaceAll('\u2212', '-')
-    .replace(/(?:US|CA|C)?\$|USD|CAD/i, '')
-    .trim();
-  const bracketed = /^\((.*)\)$/.exec(text);
-  if (bracketed) text = `-${bracketed[1]}`;
+  const text = input.replaceAll('\u2212', '-').trim();
+  const bracketed = /^\((.*)\)$/.exec(text)?.[1];
+  const [, before = '', after = '', digits = ''] = typedAmount.exec(bracketed ?? text) ?? [];
+  const sign = before + after;
+  if (sign.length > (bracketed === undefined ? 1 : 0)) return null;
 
-  const [, sign, digits = ''] = /^([+-]?)\s*(.*)$/.exec(text) ?? [];
   const plain = digits.replaceAll(/(?<=\d)\s(?=\d{3}(?!\d))/g, '');
   const match = pointDecimal.exec(plain) ?? commaDecimal.exec(plain);
-  if (!match || !/\d/.test(plain)) return null;
+  if (!match || plain === '') return null;
 
   const [, whole = '', cents = ''] = match;
   const minor = Number(whole.replaceAll(/[.,]/g, '') + cents.padEnd(2, '0'));
   if (!Number.isSafeInteger(minor)) return null;
-  return sign === '-' && minor !== 0 ? -minor : minor;
+  return (sign === '-' || bracketed !== undefined) && minor !== 0 ? -minor : minor;
 }
 
 export interface FormatMoneyOptions {
@@ -41,6 +42,9 @@ export interface FormatMoneyOptions {
   locale?: string;
 }
 
+/** Zero never has a sign, not even an amount that only rounds to zero. */
+const signDisplay = { auto: 'negative', always: 'exceptZero', never: 'never' } as const;
+
 export function formatMoney(
   amount: number,
   currency: Currency,
@@ -49,7 +53,7 @@ export function formatMoney(
   const formatter = new Intl.NumberFormat(locale, {
     style: 'currency',
     currency,
-    signDisplay: sign,
+    signDisplay: signDisplay[sign],
     ...(cents ? {} : { maximumFractionDigits: 0 }),
   });
   // Given as decimal text, because dividing by 100 would round very large amounts.

@@ -20,6 +20,7 @@ export interface DraftTransaction {
   reviewed?: boolean;
   excludeFromPlan?: boolean;
   excludeFromReports?: boolean;
+  /** The bank's id for the row. The batch it came in says which source it belongs to. */
   externalId?: string | null;
   checkNumber?: string | null;
 }
@@ -34,59 +35,114 @@ export interface HookEvents {
     /** What made the change, so that a listener can tell its own work from the owner's. */
     source: 'manual' | 'import' | 'sync' | 'rule' | 'recurring';
   };
-  /** Once a day, or when the server next starts. `date` is today. */
+  /** Once a day. `date` is today. */
   daily: { db: Db; date: string };
 }
 
+/** The order listeners run in, whatever order the features are loaded in. */
+const phases = ['fetch', 'normalise', 'rules', 'match', 'notify'] as const;
+
 type HookEvent = keyof HookEvents;
 type Listener<E extends HookEvent> = (payload: HookEvents[E]) => void | Promise<void>;
+interface ListenerOptions {
+  /** Unique for the event. Daily work is tracked by it, so keep it once released. */
+  name: string;
+  phase: (typeof phases)[number];
+}
+interface Registration<E extends HookEvent> extends ListenerOptions {
+  listener: Listener<E>;
+}
 
-const listeners: { [E in HookEvent]: Set<Listener<E>> } = {
-  'import.normalise': new Set(),
-  'transactions.changed': new Set(),
-  daily: new Set(),
+const registrations: { [E in HookEvent]: Registration<E>[] } = {
+  'import.normalise': [],
+  'transactions.changed': [],
+  daily: [],
 };
 
-/** Runs `listener` at every `event`, after those registered before it. Returns a way to stop. */
-export function registerListener<E extends HookEvent>(event: E, listener: Listener<E>) {
-  listeners[event].add(listener);
+/** Runs `listener` at every `event`, in the order of the phases. Returns a way to stop. */
+export function registerListener<E extends HookEvent>(
+  event: E,
+  listener: Listener<E>,
+  { name, phase }: ListenerOptions,
+) {
+  const list: Registration<E>[] = registrations[event];
+  if (list.some((other) => other.name === name)) {
+    throw new Error(`${event} already has a listener named "${name}"`);
+  }
+  const registration = { name, phase, listener };
+  list.push(registration);
+  list.sort((a, b) => phases.indexOf(a.phase) - phases.indexOf(b.phase));
   return () => {
-    listeners[event].delete(listener);
+    list.splice(list.indexOf(registration), 1);
   };
 }
+
+const logFailure = (event: string, name: string, error: unknown) =>
+  console.error(`The ${event} listener "${name}" failed:`, error);
 
 /**
  * Runs the listeners one after another. Emit outside a database transaction, once the change is
  * saved: a listener that fails is then logged and does not undo it. Only `import.normalise`, which
  * runs before anything is saved, passes the failure on.
  */
-export async function emit<E extends HookEvent>(event: E, payload: HookEvents[E]) {
-  for (const listener of listeners[event]) {
+export async function emit<E extends Exclude<HookEvent, 'daily'>>(
+  event: E,
+  payload: HookEvents[E],
+) {
+  for (const { name, listener } of [...registrations[event]]) {
     try {
       await listener(payload);
     } catch (error) {
       if (event === 'import.normalise') throw error;
-      console.error(`A listener for ${event} failed:`, error);
+      logFailure(event, name, error);
     }
   }
 }
 
-const lastDailyRun = 'server.lastDailyRun';
+const dailyKey = 'server.daily';
 const hour = 60 * 60 * 1000;
 
-/** Emits `daily` now if it has not run today, then checks every hour. Returns a way to stop. */
+/** Runs the daily listeners that have not succeeded yet today, and notes each one that does. */
+async function runDaily(db: Db) {
+  const date = today();
+  const saved = db.select().from(settings).where(eq(settings.key, dailyKey)).get()?.value;
+  const state = saved as { date: string; done: string[] } | undefined;
+  const done = state?.date === date ? state.done : [];
+  for (const { name, listener } of [...registrations.daily]) {
+    if (done.includes(name)) continue;
+    try {
+      await listener({ db, date });
+      done.push(name);
+      const value = { date, done };
+      db.insert(settings)
+        .values({ key: dailyKey, value })
+        .onConflictDoUpdate({ target: settings.key, set: { value } })
+        .run();
+    } catch (error) {
+      logFailure('daily', name, error);
+    }
+  }
+}
+
+/**
+ * Runs the daily work now and checks again every hour. A listener that failed, or that the server
+ * did not see finish, runs again at the next check or start, so it must cope with being repeated.
+ * Returns a way to stop.
+ */
 export function startDailyTimer(db: Db) {
-  const check = () => {
-    const date = today();
-    const last = db.select().from(settings).where(eq(settings.key, lastDailyRun)).get();
-    if (last?.value === date) return;
-    db.insert(settings)
-      .values({ key: lastDailyRun, value: date })
-      .onConflictDoUpdate({ target: settings.key, set: { value: date } })
-      .run();
-    void emit('daily', { db, date });
+  let isRunning = false;
+  const check = async () => {
+    if (isRunning) return;
+    isRunning = true;
+    try {
+      await runDaily(db);
+    } catch (error) {
+      console.error('The daily work could not run:', error);
+    } finally {
+      isRunning = false;
+    }
   };
-  check();
+  void check();
   const timer = setInterval(check, hour);
   return () => clearInterval(timer);
 }

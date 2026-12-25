@@ -1,8 +1,6 @@
 import { type AnySQLiteColumn, index, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { categoryKinds } from '../../shared/lists.ts';
 import { colour, flag, id, position, timestamps } from './columns.ts';
-
-export const categoryKinds = ['income', 'expense', 'transfer'] as const;
-export type CategoryKind = (typeof categoryKinds)[number];
 
 /** Uncategorised is not a row here: it is a transaction whose `categoryId` is null. */
 export const categories = sqliteTable(

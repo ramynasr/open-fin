@@ -27,6 +27,7 @@ One Node process serves the API under `/api` and, in production, the built SPA.
 src/shared/            zod contracts + pure domain logic shared by server and web
   money.ts dates.ts    integer minor units, ISO date helpers and date ranges
   ledger.ts            the line and filter types, and the totals over lines
+  lists.ts             fixed choices (account types, flags, colours) for server and web
   <feature>.ts         request/response schemas and types for one feature
 src/db/
   schema/<feature>.ts  Drizzle tables (complete schema lands in the foundation PR)
@@ -36,7 +37,8 @@ drizzle/               generated SQL migrations
 src/server/
   app.ts               mounts every feature router (pre-mounted; do not edit per feature)
   features/<feature>/  routes.ts, service.ts, *.test.ts
-  lib/                 ledger queries, hooks, fail(), validate(), test helpers
+  lib/                 ledger queries, transaction writes, anchors, hooks, fail(), validate(),
+                       test helpers
 src/web/
   routes/              TanStack file routes; thin, import from features
   features/<feature>/  components, queries, tests
@@ -80,7 +82,7 @@ Requests for any other host name are refused, and so are changes sent by another
   text. A month key is `YYYY-MM`.
 - **Ids**: UUIDv7 text primary keys.
 - **Soft delete**: `deleted_at` on transactions; queries go through helpers that filter it. The
-  row keeps its bank id, so an import still recognises it.
+  row keeps its bank ids, so an import still recognises it.
 - **Line**: the reporting unit. An unsplit transaction is one line; a split transaction
   contributes one line per split row and its parent is never a line. All aggregates (plan,
   reports, trackers, dashboard) read from `ledgerLines`, never from raw tables. A split row has
@@ -91,17 +93,18 @@ Requests for any other host name are refused, and so are changes sent by another
   Uncategorized lines take their kind from their sign.
 - **Inclusion flags**: accounts and lines each carry `exclude_from_plan` and
   `exclude_from_reports`. A line counts in reports when neither its own nor its account's
-  reports flag is set; same for the plan. Transfer lines are created with both flags set. When
-  the owner clears one, the line counts there by its direction: out as spending, in as income.
+  reports flag is set; same for the plan. A line gets both flags with a transfer category, whether
+  it is created, recategorised, linked or imported, and loses them when it stops being a transfer.
+  When the owner clears one, the line counts there by its direction: out as spending, in as income.
 - **Netting**: spending for a group is `-sum(amount)` over expense-kind lines, so refunds reduce
   spending. Income is `sum(amount)` over income-kind lines.
 - **Transfers**: two transactions linked through `transfers`; edits to amount and date mirror;
   an explicit unlink exists.
 - **Balances**: derived. `balance(account, D)` = latest anchor on or before D plus the
-  transactions after the anchor up to D. An anchor is the balance at the end of its day, so an
-  opening balance is dated the day before the first transaction. Before the first anchor the
-  balance is worked out backwards from it. Pending transactions count. Nothing stores a running
-  balance.
+  transactions after the anchor up to D. An anchor is the balance at the end of its day.
+  Before the first anchor the balance is worked out backwards from it. Pending transactions
+  count. Anchors from a bank hold posted money only, so what is pending up to that day is added.
+  Nothing stores a running balance.
 
 ## API conventions
 
@@ -136,18 +139,47 @@ const { groups, totals } = sumByCategory(lines); // also sumByTag, sumByPayee, s
   A tracker uses `reports`.
 - Rows and totals are per currency. `totals` counts each line once, while `groups` repeats a line
   under each of its tags and under each level of its category.
-- `line.countsAs` decides between income and spending; `line.kind` is only the category's kind.
+- `line.countsAs` says which total a line adds to, and is null when it is excluded. `line.kind` is
+  only the category's kind, so filter by `countsAs` to list what a spending total is made of.
+  With scope `all` it is judged for the reports; call `countsIn(line, 'plan')` for the plan.
 - Totals over lines are pure and live in `src/shared/ledger.ts`, so the web app can use them.
+- Date filters scan the whole table. Read one range and group it in memory with `sumByPeriod`;
+  never send one query per month or per card.
+- `matchingTransactionIds(db, filter)` gives the transactions behind a filter, for bulk edits,
+  rules and search.
 - Balances come from `accountBalance` and `balanceSeries`, which ignore exclusions.
 - The register lists transactions, not lines: `parent_id is null and deleted_at is null`.
 
-**Periods.** "Prior period" always comes from `priorRange`, which compares a period in progress with
-the same days of the one before. Stored date ranges are a `DateRangeSpec`, resolved when read.
+**Writing transactions.** Never insert or update `transactions` directly. Use
+`createTransaction`, `updateTransactions` and `setParts` from `src/server/lib/transactions.ts`, and
+say who makes the change: `manual`, `rule` or `import`. They keep these rules:
+
+- `manual_fields` lists what the owner set by hand: payee, category, tags, notes, exclusions,
+  reviewed. Changes by a rule or an import skip those fields, unless `overwriteManual` is set.
+  `category_source` says who chose the current category.
+- A transfer category sets both exclusions, as described under the domain rules. Code that must
+  write rows in bulk takes them from `defaultExclusions`.
+- The parts of a split add up to it, and share its account and date. A trigger copies those two, so
+  a migration that rebuilds `transactions` must create the triggers again.
+
+A bank's own ids go in `transaction_external_ids`, one row per source, because a transaction can
+have one from a file, one from a sync and a new one once it posts. Look rows up there by account,
+source and id.
+
+**Writing balances.** Use `saveAnchor` and `setOpeningBalance` from `src/server/lib/anchors.ts`. An
+opening balance is what the account held when the day began: the helper stores it for the day
+before, so that an expense entered on the same day still counts.
+
+**Periods.** "Prior period" always comes from `priorRange`, which compares finished periods whole
+and the one in progress with the same days of its counterpart. Move a date with `addMonths` and a
+period key with `addPeriods`. Stored date ranges are a `DateRangeSpec`, resolved when read.
 
 **Hooks.** `src/server/lib/hooks.ts` lets a feature react to another without importing it. Call
-`registerListener` once in the feature's `routes.ts`. After saving a change to transactions, and
-outside the database transaction, call `await emit('transactions.changed', …)`. The daily event also
-runs when the server starts, unless it already ran that day.
+`registerListener` once in the feature's `routes.ts`, with a name and a phase; phases run in the
+order fetch, normalise, rules, match, notify. After saving a change to transactions, and
+outside the database transaction, call `await emit('transactions.changed', …)`. Daily
+listeners run when the server starts and then once a day. One that fails, or is cut short, runs
+again within the hour, so it must be safe to repeat.
 
 **References.** Deleting a category or payee that is in use fails: move its transactions first,
 soft-deleted ones included. Rules, trackers, saved filters and saved reports keep ids in JSON, which
@@ -202,6 +234,7 @@ Every PR must pass, locally and in CI:
 ```
 pnpm typecheck    # tsc --noEmit
 pnpm lint         # biome check
+pnpm db:check     # the committed migrations match the schema
 pnpm test         # vitest run (unit + API)
 pnpm build        # vite build
 pnpm e2e          # playwright, against the built app and seeded scratch databases

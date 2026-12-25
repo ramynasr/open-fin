@@ -1,28 +1,28 @@
-import { sql } from 'drizzle-orm';
 import {
   type AnySQLiteColumn,
   index,
   primaryKey,
   sqliteTable,
   text,
-  uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
+import { type ManualField, transactionFlags, transactionStatuses } from '../../shared/lists.ts';
 import { accounts } from './accounts.ts';
 import { categories } from './categories.ts';
-import { date, flag, id, money, timestamp, timestamps } from './columns.ts';
+import { createdAt, date, flag, id, json, money, timestamp, timestamps } from './columns.ts';
 import { importBatches } from './imports.ts';
 import { payees } from './payees.ts';
 import { recurringOccurrences } from './recurring.ts';
 import { tags } from './tags.ts';
 
-export const transactionStatuses = ['pending', 'cleared'] as const;
-export const transactionFlags = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'] as const;
-
 /**
  * One movement on one account. A split keeps this row as the parent, with the bank's amount, and
  * adds one row per part with `parentId` set. The parts add up to the parent. A part has its own
  * amount, category, notes, tags and exclusions; account, date, payee, status, reviewed and flag
- * are the parent's, and `ledgerLines` reads them from there.
+ * are the parent's, and `ledgerLines` reads them from there. A trigger in the first migration copies
+ * the parent's account and date to its parts, so that deleting an account never takes the parts of
+ * a split that has moved to another one.
+ *
+ * Write through src/server/lib/transactions.ts, which keeps the rules that the columns cannot.
  */
 export const transactions = sqliteTable(
   'transactions',
@@ -40,21 +40,23 @@ export const transactions = sqliteTable(
     checkNumber: text(),
     /** Null is uncategorised. */
     categoryId: text().references(() => categories.id),
-    /** Who chose the category. Rules leave `manual` alone. */
     categorySource: text({ enum: ['manual', 'rule', 'import'] }),
+    /** What the owner set by hand. Rules and imports leave these alone. */
+    manualFields: json<ManualField[]>().notNull().default([]),
     notes: text(),
     status: text({ enum: transactionStatuses }).notNull().default('cleared'),
     reviewed: flag(false),
     flag: text({ enum: transactionFlags }),
     excludeFromPlan: flag(false),
     excludeFromReports: flag(false),
-    /** Counts in the plan's bills or income although no recurring occurrence claims it. */
+    /**
+     * Counts in the plan's bills or income although no recurring occurrence claims it. A part of a
+     * split without its own value takes the parent's.
+     */
     planSection: text({ enum: ['income', 'bill'] }),
     recurringOccurrenceId: text().references((): AnySQLiteColumn => recurringOccurrences.id, {
       onDelete: 'set null',
     }),
-    /** The bank's or provider's own id, unique within the account. */
-    externalId: text(),
     /** Hash that recognises the same row in a file without ids. */
     fingerprint: text(),
     /** Null on rows entered by hand. */
@@ -70,12 +72,34 @@ export const transactions = sqliteTable(
     index('transactions_category').on(t.categoryId, t.date),
     index('transactions_payee').on(t.payeeId, t.date),
     index('transactions_parent').on(t.parentId),
-    uniqueIndex('transactions_external_id')
-      .on(t.accountId, t.externalId)
-      .where(sql`external_id is not null`),
     index('transactions_fingerprint').on(t.accountId, t.fingerprint),
     index('transactions_import_batch').on(t.importBatchId),
     index('transactions_occurrence').on(t.recurringOccurrenceId),
+  ],
+);
+
+/**
+ * The ids banks and providers know a transaction by. It can have several: one from a file, one
+ * from a sync, and a new one when a pending row posts. `accountId` is the account the id was
+ * reported for, and stays when the owner moves the transaction, so an import still finds it.
+ */
+export const transactionExternalIds = sqliteTable(
+  'transaction_external_ids',
+  {
+    accountId: text()
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    /** `file` for ids in bank files, otherwise the sync provider's name. */
+    source: text().notNull(),
+    externalId: text().notNull(),
+    transactionId: text()
+      .notNull()
+      .references(() => transactions.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.accountId, t.source, t.externalId] }),
+    index('transaction_external_ids_transaction').on(t.transactionId),
   ],
 );
 

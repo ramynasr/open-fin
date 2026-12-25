@@ -33,6 +33,10 @@ describe('calendar arithmetic', () => {
     expect(addMonths('2026-03-15', -3)).toBe('2025-12-15');
   });
 
+  it('refuses a month key, which addPeriods is for', () => {
+    expect(() => addMonths('2026-03', 1)).toThrow(/addPeriods/);
+  });
+
   it('counts both ends of a range', () => {
     expect(daysInRange({ from: '2026-02-01', to: '2026-02-28' })).toBe(28);
     expect(daysInRange({ from: '2026-03-05', to: '2026-03-05' })).toBe(1);
@@ -169,6 +173,39 @@ describe('priorRange', () => {
       from: '2025-11-01',
       to: '2026-01-31',
     });
+  });
+
+  it('compares finished months whole and only the month in progress by days', () => {
+    // Counting days over the whole range would end on 23 September: the months differ in length.
+    const recentThree = { from: '2026-10-01', to: '2026-12-24' };
+    expect(priorRange(recentThree, 'month', '2026-12-24')).toEqual({
+      from: '2026-07-01',
+      to: '2026-09-24',
+    });
+    expect(priorRange({ from: '2026-01-01', to: '2026-03-31' }, 'month', '2026-02-10')).toEqual({
+      from: '2025-10-01',
+      to: '2025-11-10',
+    });
+  });
+
+  it('compares a range that has not begun with whole periods', () => {
+    expect(priorRange(periodRange('2026-08'), 'month', '2026-05-17')).toEqual(
+      periodRange('2026-07'),
+    );
+  });
+
+  it('compares a range that stops inside a period by the days it covers', () => {
+    const firstTen = { from: '2026-04-01', to: '2026-04-10' };
+    expect(priorRange(firstTen, 'month', '2026-05-17')).toEqual({
+      from: '2026-03-01',
+      to: '2026-03-10',
+    });
+  });
+
+  it('refuses a range that does not start with a period', () => {
+    const midMonth = { from: '2026-04-02', to: '2026-04-30' };
+    expect(() => priorRange(midMonth, 'month', '2026-05-17')).toThrow(RangeError);
+    expect(() => priorRange(periodRange('2026-02'), 'quarter', '2026-05-17')).toThrow(RangeError);
   });
 
   it('uses the days just before a range that is not made of whole periods', () => {

@@ -4,6 +4,7 @@ CREATE TABLE `account_balance_anchors` (
 	`date` text NOT NULL,
 	`balance` integer NOT NULL,
 	`source` text NOT NULL,
+	`includes_pending` integer DEFAULT true NOT NULL,
 	`created_at` text NOT NULL,
 	`updated_at` text NOT NULL,
 	FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON UPDATE no action ON DELETE cascade
@@ -23,6 +24,7 @@ CREATE TABLE `accounts` (
 	`payment_due_day` integer,
 	`exclude_from_plan` integer DEFAULT false NOT NULL,
 	`exclude_from_reports` integer DEFAULT false NOT NULL,
+	`exclude_from_net_worth` integer DEFAULT false NOT NULL,
 	`closed_at` text,
 	`hidden` integer DEFAULT false NOT NULL,
 	`sort_order` integer DEFAULT 0 NOT NULL,
@@ -153,6 +155,7 @@ CREATE INDEX `import_profiles_header` ON `import_profiles` (`header_hash`);--> s
 CREATE TABLE `import_tombstones` (
 	`id` text PRIMARY KEY NOT NULL,
 	`account_id` text NOT NULL,
+	`source` text,
 	`external_id` text,
 	`fingerprint` text,
 	`created_at` text NOT NULL,
@@ -160,7 +163,7 @@ CREATE TABLE `import_tombstones` (
 	FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
-CREATE INDEX `import_tombstones_external_id` ON `import_tombstones` (`account_id`,`external_id`);--> statement-breakpoint
+CREATE INDEX `import_tombstones_external_id` ON `import_tombstones` (`account_id`,`source`,`external_id`);--> statement-breakpoint
 CREATE INDEX `import_tombstones_fingerprint` ON `import_tombstones` (`account_id`,`fingerprint`);--> statement-breakpoint
 CREATE TABLE `notification_rules` (
 	`id` text PRIMARY KEY NOT NULL,
@@ -215,7 +218,7 @@ CREATE TABLE `payees` (
 	FOREIGN KEY (`default_category_id`) REFERENCES `categories`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `payees_name_unique` ON `payees` (`name`);--> statement-breakpoint
+CREATE UNIQUE INDEX `payees_name` ON `payees` (lower(name));--> statement-breakpoint
 CREATE TABLE `plan_months` (
 	`month` text NOT NULL,
 	`currency` text DEFAULT 'CAD' NOT NULL,
@@ -274,6 +277,15 @@ CREATE TABLE `recurring_dismissals` (
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX `recurring_dismissals_signature_unique` ON `recurring_dismissals` (`signature`);--> statement-breakpoint
+CREATE TABLE `recurring_match_rejections` (
+	`transaction_id` text NOT NULL,
+	`occurrence_id` text NOT NULL,
+	`created_at` text NOT NULL,
+	PRIMARY KEY(`transaction_id`, `occurrence_id`),
+	FOREIGN KEY (`transaction_id`) REFERENCES `transactions`(`id`) ON UPDATE no action ON DELETE cascade,
+	FOREIGN KEY (`occurrence_id`) REFERENCES `recurring_occurrences`(`id`) ON UPDATE no action ON DELETE cascade
+);
+--> statement-breakpoint
 CREATE TABLE `recurring_occurrences` (
 	`id` text PRIMARY KEY NOT NULL,
 	`series_id` text NOT NULL,
@@ -392,6 +404,7 @@ CREATE TABLE `sync_connections` (
 	`provider` text NOT NULL,
 	`name` text NOT NULL,
 	`secret` text,
+	`state` text,
 	`status` text DEFAULT 'active' NOT NULL,
 	`last_error` text,
 	`last_synced_at` text,
@@ -422,7 +435,7 @@ CREATE TABLE `tags` (
 	`updated_at` text NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `tags_name_unique` ON `tags` (`name`);--> statement-breakpoint
+CREATE UNIQUE INDEX `tags_name` ON `tags` (lower(name));--> statement-breakpoint
 CREATE TABLE `trackers` (
 	`id` text PRIMARY KEY NOT NULL,
 	`name` text NOT NULL,
@@ -439,6 +452,18 @@ CREATE TABLE `trackers` (
 	`updated_at` text NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE `transaction_external_ids` (
+	`account_id` text NOT NULL,
+	`source` text NOT NULL,
+	`external_id` text NOT NULL,
+	`transaction_id` text NOT NULL,
+	`created_at` text NOT NULL,
+	PRIMARY KEY(`account_id`, `source`, `external_id`),
+	FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON UPDATE no action ON DELETE cascade,
+	FOREIGN KEY (`transaction_id`) REFERENCES `transactions`(`id`) ON UPDATE no action ON DELETE cascade
+);
+--> statement-breakpoint
+CREATE INDEX `transaction_external_ids_transaction` ON `transaction_external_ids` (`transaction_id`);--> statement-breakpoint
 CREATE TABLE `transaction_tags` (
 	`transaction_id` text NOT NULL,
 	`tag_id` text NOT NULL,
@@ -459,6 +484,7 @@ CREATE TABLE `transactions` (
 	`check_number` text,
 	`category_id` text,
 	`category_source` text,
+	`manual_fields` text DEFAULT '[]' NOT NULL,
 	`notes` text,
 	`status` text DEFAULT 'cleared' NOT NULL,
 	`reviewed` integer DEFAULT false NOT NULL,
@@ -467,7 +493,6 @@ CREATE TABLE `transactions` (
 	`exclude_from_reports` integer DEFAULT false NOT NULL,
 	`plan_section` text,
 	`recurring_occurrence_id` text,
-	`external_id` text,
 	`fingerprint` text,
 	`import_batch_id` text,
 	`deleted_at` text,
@@ -486,7 +511,6 @@ CREATE INDEX `transactions_date` ON `transactions` (`date`);--> statement-breakp
 CREATE INDEX `transactions_category` ON `transactions` (`category_id`,`date`);--> statement-breakpoint
 CREATE INDEX `transactions_payee` ON `transactions` (`payee_id`,`date`);--> statement-breakpoint
 CREATE INDEX `transactions_parent` ON `transactions` (`parent_id`);--> statement-breakpoint
-CREATE UNIQUE INDEX `transactions_external_id` ON `transactions` (`account_id`,`external_id`) WHERE external_id is not null;--> statement-breakpoint
 CREATE INDEX `transactions_fingerprint` ON `transactions` (`account_id`,`fingerprint`);--> statement-breakpoint
 CREATE INDEX `transactions_import_batch` ON `transactions` (`import_batch_id`);--> statement-breakpoint
 CREATE INDEX `transactions_occurrence` ON `transactions` (`recurring_occurrence_id`);--> statement-breakpoint
@@ -510,4 +534,17 @@ CREATE TABLE `transfers` (
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX `transfers_outTransactionId_unique` ON `transfers` (`out_transaction_id`);--> statement-breakpoint
-CREATE UNIQUE INDEX `transfers_inTransactionId_unique` ON `transfers` (`in_transaction_id`);
+CREATE UNIQUE INDEX `transfers_inTransactionId_unique` ON `transfers` (`in_transaction_id`);--> statement-breakpoint
+-- Written by hand, because the schema files cannot describe triggers. A migration that rebuilds
+-- `transactions` drops them and must create them again.
+CREATE TRIGGER `transaction_parts_follow` AFTER UPDATE OF `account_id`, `date` ON `transactions`
+WHEN NEW.`parent_id` IS NULL
+BEGIN
+	UPDATE `transactions` SET `account_id` = NEW.`account_id`, `date` = NEW.`date` WHERE `parent_id` = NEW.`id`;
+END;
+--> statement-breakpoint
+CREATE TRIGGER `transaction_parts_join` AFTER INSERT ON `transactions`
+WHEN NEW.`parent_id` IS NOT NULL
+BEGIN
+	UPDATE `transactions` SET (`account_id`, `date`) = (SELECT `account_id`, `date` FROM `transactions` WHERE `id` = NEW.`parent_id`) WHERE `id` = NEW.`id`;
+END;

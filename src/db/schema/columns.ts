@@ -1,5 +1,6 @@
 import { integer, text } from 'drizzle-orm/sqlite-core';
 import { newId } from '../../shared/ids.ts';
+import { colourNames } from '../../shared/lists.ts';
 import { currencies, defaultCurrency } from '../../shared/money.ts';
 
 /**
@@ -28,15 +29,4 @@ export const timestamps = () => ({
   updatedAt: timestamp().notNull().$defaultFn(now).$onUpdateFn(now),
 });
 
-/** Stored colours are names; the web app maps each to a theme token, so dark mode works. */
-export const colourNames = [
-  'blue',
-  'green',
-  'amber',
-  'rose',
-  'violet',
-  'copper',
-  'teal',
-  'olive',
-] as const;
 export const colour = () => text({ enum: colourNames });

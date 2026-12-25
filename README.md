@@ -48,7 +48,7 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) first. Run `pnpm exec playwr
 once before the first `pnpm e2e`. Every change must pass:
 
 ```
-pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm e2e
+pnpm typecheck && pnpm lint && pnpm db:check && pnpm test && pnpm build && pnpm e2e
 ```
 
 ## Licence

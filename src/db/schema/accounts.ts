@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { accountTypes } from '../../shared/lists.ts';
 import {
   currency,
   date,
@@ -11,16 +12,6 @@ import {
   timestamp,
   timestamps,
 } from './columns.ts';
-
-export const accountTypes = [
-  'chequing',
-  'savings',
-  'cash',
-  'credit_card',
-  'line_of_credit',
-  'mortgage',
-  'loan',
-] as const;
 
 export const accounts = sqliteTable(
   'accounts',
@@ -43,6 +34,7 @@ export const accounts = sqliteTable(
     paymentDueDay: integer(),
     excludeFromPlan: flag(false),
     excludeFromReports: flag(false),
+    excludeFromNetWorth: flag(false),
     closedAt: timestamp(),
     hidden: flag(false),
     sortOrder: position(),
@@ -56,7 +48,10 @@ export const accounts = sqliteTable(
   (t) => [index('accounts_sort').on(t.sortOrder)],
 );
 
-/** A known balance at the end of a day. All other balances are worked out from these. */
+/**
+ * A known balance at the end of a day. All other balances are worked out from these. Write them
+ * with `saveAnchor` or `setOpeningBalance` in src/server/lib/anchors.ts.
+ */
 export const accountBalanceAnchors = sqliteTable(
   'account_balance_anchors',
   {
@@ -67,6 +62,8 @@ export const accountBalanceAnchors = sqliteTable(
     date: date().notNull(),
     balance: money().notNull(),
     source: text({ enum: ['opening', 'manual', 'import', 'sync'] }).notNull(),
+    /** Banks report posted money only, so theirs leave out what was pending that day. */
+    includesPending: flag(true),
     ...timestamps(),
   },
   (t) => [uniqueIndex('account_balance_anchors_day').on(t.accountId, t.date)],

@@ -11,10 +11,10 @@ import * as schema from './schema/index.ts';
 export type Db = BaseSQLiteDatabase<'sync', RunResult, typeof schema>;
 export type Database = Db & { $client: SqliteDatabase.Database };
 
-const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
+const ownMigrations = fileURLToPath(new URL('../../drizzle', import.meta.url));
 
 /** Opens a database file, or `:memory:`, and brings its tables up to date. */
-export function openDatabase(path: string): Database {
+export function openDatabase(path: string, migrationsFolder = ownMigrations): Database {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const client = new SqliteDatabase(path);
   try {
@@ -26,6 +26,13 @@ export function openDatabase(path: string): Database {
     client.pragma('foreign_keys = OFF');
     const db = drizzle({ client, schema, casing: 'snake_case' });
     migrate(db, { migrationsFolder });
+    const broken = client.pragma('foreign_key_check') as { table: string; parent: string }[];
+    if (broken[0]) {
+      const { table, parent } = broken[0];
+      throw new Error(
+        `${broken.length} rows, first in ${table}, refer to missing rows in ${parent}`,
+      );
+    }
     client.pragma('foreign_keys = ON');
     return db;
   } catch (cause) {

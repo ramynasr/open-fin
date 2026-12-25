@@ -1,12 +1,15 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../../db/client.ts';
-import { accountBalanceAnchors, transactions } from '../../db/schema/index.ts';
+import { transactions } from '../../db/schema/index.ts';
+import { saveAnchor, setOpeningBalance } from './anchors.ts';
 import {
   accountBalance,
   balanceSeries,
+  countsIn,
   type LedgerFilter,
   ledgerLines,
+  matchingTransactionIds,
   sumByAccount,
   sumByCategory,
   sumByPayee,
@@ -68,6 +71,16 @@ describe('lines', () => {
       { amount: -400, ...change, payeeName: 'Corner Grocer' },
       { amount: -500, ...change, payeeName: 'Corner Grocer' },
     ]);
+  });
+
+  it('do not bring back what a part had before its parent changed', () => {
+    const payee = addPayee(db, 'Old payee').id;
+    const old = { payeeId: payee, flag: 'red', originalDescription: 'OLD' } as const;
+    spend(-900, { parts: [{ amount: -900, ...old }] });
+    expect(ledgerLines(db, { scope: 'all' })).toMatchObject([
+      { payeeId: null, payeeName: null, flag: null, originalDescription: null },
+    ]);
+    expect(amounts({ payeeIds: [payee] })).toEqual([]);
   });
 
   it('leave out deleted transactions, and the parts of a deleted split', () => {
@@ -135,16 +148,58 @@ describe('inclusion', () => {
     expect(amounts({ scope: 'plan' })).toEqual([-10, -20, -30, -40]);
   });
 
-  it('counts a transfer only where its flag was cleared, by its direction', () => {
-    const moves = addCategory(db, 'Transfer', { kind: 'transfer' }).id;
-    spend(-5000, { categoryId: moves, excludeFromPlan: true, excludeFromReports: true });
-    spend(-700, { categoryId: moves, excludeFromPlan: true });
-    const reports = ledgerLines(db, { scope: 'reports' });
-    expect(reports).toMatchObject([{ amount: -700, kind: 'transfer', countsAs: 'expense' }]);
-    expect(totalsOf(reports)).toMatchObject([{ spending: 700, income: 0 }]);
-    expect(totalsOf(ledgerLines(db, { scope: 'all' }))).toMatchObject([
-      { spending: 0, income: 0, count: 2 },
-    ]);
+  it('of an account applies to the plan as well', () => {
+    const shared = addAccount(db, { name: 'Shared', excludeFromPlan: true }).id;
+    spend(-1, { accountId: shared });
+    spend(-20, { accountId: shared, parts: [{ amount: -15 }, { amount: -5 }] });
+    spend(-30, { excludeFromPlan: true, parts: [{ amount: -30 }] });
+    expect(amounts({ scope: 'plan' })).toEqual([]);
+    expect(amounts({ scope: 'reports' })).toEqual([-1, -15, -5, -30]);
+  });
+
+  describe('of a transfer', () => {
+    beforeEach(() => {
+      const categoryId = addCategory(db, 'Transfer', { kind: 'transfer' }).id;
+      spend(-5000, { categoryId });
+      spend(-700, { categoryId, excludeFromReports: false });
+      spend(300, { categoryId, excludeFromPlan: false });
+      spend(-40);
+    });
+
+    it('is the default, and clearing it counts the transfer by its direction', () => {
+      const reports = ledgerLines(db, { scope: 'reports' });
+      expect(reports.map((line) => [line.amount, line.kind, line.countsAs])).toEqual([
+        [-700, 'transfer', 'expense'],
+        [-40, 'expense', 'expense'],
+      ]);
+      expect(totalsOf(reports)).toMatchObject([{ spending: 740, income: 0 }]);
+      expect(totalsOf(ledgerLines(db, { scope: 'plan' }))).toMatchObject([
+        { spending: 40, income: 300 },
+      ]);
+    });
+
+    it('is judged line by line when excluded lines are shown too', () => {
+      const lines = ledgerLines(db, { scope: 'all' });
+      expect(lines.map((line) => countsIn(line, 'reports'))).toEqual([
+        null,
+        'expense',
+        null,
+        'expense',
+      ]);
+      expect(lines.map((line) => countsIn(line, 'plan'))).toEqual([
+        null,
+        null,
+        'income',
+        'expense',
+      ]);
+      expect(totalsOf(lines)).toMatchObject([{ spending: 740, income: 0, count: 4 }]);
+    });
+
+    it('decides what the income and spending filter finds, unlike the category kind', () => {
+      expect(amounts({ scope: 'reports', countsAs: 'expense' })).toEqual([-700, -40]);
+      expect(amounts({ scope: 'reports', kinds: ['expense'] })).toEqual([-40]);
+      expect(amounts({ scope: 'plan', countsAs: 'income' })).toEqual([300]);
+    });
   });
 });
 
@@ -211,6 +266,43 @@ describe('filters', () => {
     expect(amounts({ reviewed: false })).toEqual([-1000, 3000]);
     expect(amounts({ flagged: true })).toEqual([3000]);
   });
+
+  it('match nothing for an unknown id', () => {
+    spend(-1);
+    spend(-2, { categoryId: addCategory(db, 'Food').id });
+    expect(amounts({ categoryIds: ['gone'] })).toEqual([]);
+    expect(amounts({ categoryIds: ['gone'], exclude: ['categories'] })).toEqual([-1, -2]);
+  });
+
+  it('can leave accounts out', () => {
+    const savings = addAccount(db, { name: 'Savings' }).id;
+    spend(-1);
+    spend(-2, { accountId: savings });
+    expect(amounts({ accountIds: [savings], exclude: ['accounts'] })).toEqual([-1]);
+  });
+
+  it('search payee, notes and bank text without regard to case', () => {
+    spend(-1, { payeeId: addPayee(db, 'Corner Grocer').id });
+    spend(-2, { notes: 'for the corner shelf' });
+    spend(-3, { originalDescription: 'CORNER 100% 42', parts: [{ amount: -3 }] });
+    spend(-4, { notes: 'the corner desk', parts: [{ amount: -4 }] });
+    spend(-5);
+    expect(amounts({ text: 'Corner' })).toEqual([-1, -2, -3, -4]);
+    expect(amounts({ text: '0% 4' })).toEqual([-3]);
+    expect(amounts({ text: '' })).toHaveLength(5);
+  });
+
+  it('find the transactions behind the lines, each once', () => {
+    const plain = spend(-1);
+    const split = spend(-30, { parts: [{ amount: -10 }, { amount: -20 }] });
+    spend(-500);
+    expect(matchingTransactionIds(db, { scope: 'all', maxAmount: 100 })).toEqual([
+      plain.id,
+      split.id,
+    ]);
+    expect(amounts({ transactionIds: [split.id] })).toEqual([-10, -20]);
+    expect(amounts({ transactionIds: [] }), 'no ids is no transactions').toEqual([]);
+  });
 });
 
 describe('totals', () => {
@@ -226,18 +318,18 @@ describe('totals', () => {
     ]);
   });
 
-  it('never add two currencies together', () => {
+  it('never add two currencies together, and put the default currency first', () => {
     const dollars = addAccount(db, { name: 'US', currency: 'USD' }).id;
-    spend(-100);
     spend(-250, { accountId: dollars });
+    spend(-100);
     const { groups, totals } = sumByPeriod(ledgerLines(db, { scope: 'reports' }), 'month');
     expect(totals.map(({ currency, spending }) => [currency, spending])).toEqual([
       ['CAD', 100],
       ['USD', 250],
     ]);
     expect(groups.map(({ key, currency }) => [key, currency])).toEqual([
-      ['2026-03', 'CAD'],
       ['2026-03', 'USD'],
+      ['2026-03', 'CAD'],
     ]);
   });
 
@@ -287,10 +379,7 @@ describe('totals', () => {
 
 describe('balances', () => {
   const anchor = (date: string, balance: number) =>
-    db
-      .insert(accountBalanceAnchors)
-      .values({ accountId: chequing, date, balance, source: 'manual' })
-      .run();
+    saveAnchor(db, { accountId: chequing, date, balance, source: 'manual' });
 
   it('add the transactions after the latest anchor, up to and including the day', () => {
     anchor('2026-01-31', 100000);
@@ -330,5 +419,49 @@ describe('balances', () => {
     spend(-300, { excludeFromReports: true, parts: [{ amount: -100 }, { amount: -200 }] });
     spend(-50, { deletedAt: '2026-03-11T00:00:00.000Z' });
     expect(accountBalance(db, chequing, '2026-03-31')).toBe(-300);
+  });
+
+  it('of one account ignore the others and count pending rows', () => {
+    const other = addAccount(db, { name: 'Other' }).id;
+    anchor('2026-01-01', 1000);
+    saveAnchor(db, { accountId: other, date: '2026-01-02', balance: 77, source: 'manual' });
+    spend(-100, { status: 'pending' });
+    spend(-5, { accountId: other });
+    expect(accountBalance(db, chequing, '2026-03-31')).toBe(900);
+    expect(accountBalance(db, other, '2026-03-31')).toBe(72);
+  });
+
+  it('add what was still pending to a balance the bank reported', () => {
+    spend(-100, { date: '2026-03-08' });
+    spend(-30, { date: '2026-03-09', status: 'pending' });
+    saveAnchor(db, { accountId: chequing, date: '2026-03-10', balance: 5000, source: 'sync' });
+    spend(-7, { date: '2026-03-11', status: 'pending' });
+    expect(accountBalance(db, chequing, '2026-03-10')).toBe(4970);
+    expect(accountBalance(db, chequing, '2026-03-11')).toBe(4963);
+    expect(accountBalance(db, chequing, '2026-03-08'), 'worked out backwards').toBe(5000);
+  });
+
+  it('replace the anchor of the same day', () => {
+    anchor('2026-03-01', 100);
+    saveAnchor(db, { accountId: chequing, date: '2026-03-01', balance: 200, source: 'import' });
+    expect(accountBalance(db, chequing, '2026-03-01')).toBe(200);
+  });
+
+  it('count expenses entered on the day of the opening balance', () => {
+    setOpeningBalance(db, chequing, '2026-03-10', 10000);
+    spend(-250, { date: '2026-03-10' });
+    expect(accountBalance(db, chequing, '2026-03-10')).toBe(9750);
+    setOpeningBalance(db, chequing, '2026-03-05', 8000);
+    expect(accountBalance(db, chequing, '2026-03-10'), 'corrected, not added').toBe(7750);
+    expect(accountBalance(db, chequing, '2026-03-04')).toBe(8000);
+  });
+
+  it('can be asked for in any order', () => {
+    anchor('2026-01-01', 0);
+    spend(-1, { date: '2026-01-02' });
+    spend(-20, { date: '2026-01-04' });
+    const dates = ['2026-01-05', '2026-01-02', '2026-01-04', '2026-01-03'];
+    const balances = balanceSeries(db, chequing, dates).map((point) => point.balance);
+    expect(balances).toEqual([-21, -1, -21, -1]);
   });
 });

@@ -4,26 +4,40 @@ import type { Db } from '../../db/client.ts';
 import {
   accounts,
   accountBalanceAnchors as anchors,
-  categories,
   payees,
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
-import type { LedgerFilter, LedgerLine, LineKind } from '../../shared/ledger.ts';
+import { countsIn, type LedgerFilter, type LedgerLine } from '../../shared/ledger.ts';
+import { type CategoryTree, readCategoryTree } from './category-tree.ts';
 
 export * from '../../shared/ledger.ts';
 
 const parent = alias(transactions, 'parent');
-/** What a part of a split takes from its parent. */
-const shared = <K extends 'accountId' | 'date' | 'payeeId' | 'status' | 'reviewed' | 'flag'>(
+/** What a part of a split takes from its parent, even when the parent has none. */
+const shared = <
+  K extends
+    | 'accountId'
+    | 'date'
+    | 'payeeId'
+    | 'status'
+    | 'reviewed'
+    | 'flag'
+    | 'originalDescription'
+    | 'recurringOccurrenceId',
+>(
   key: K,
-) => sql<(typeof transactions.$inferSelect)[K]>`coalesce(${parent[key]}, ${transactions[key]})`;
+) =>
+  sql<
+    (typeof transactions.$inferSelect)[K]
+  >`case when ${parent.id} is null then ${transactions[key]} else ${parent[key]} end`;
 const accountId = shared('accountId');
 const date = shared('date');
 const payeeId = shared('payeeId');
 const status = shared('status');
 const reviewed = shared('reviewed').mapWith(transactions.reviewed);
 const flag = shared('flag');
+const originalDescription = shared('originalDescription');
 
 const included = (key: 'excludeFromPlan' | 'excludeFromReports') =>
   sql`not (${transactions[key]} or coalesce(${parent[key]}, 0) or ${accounts[key]})`.mapWith(
@@ -62,15 +76,11 @@ export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
       categoryId: transactions.categoryId,
       tagIds,
       notes: transactions.notes,
-      originalDescription: sql<
-        string | null
-      >`coalesce(${parent.originalDescription}, ${transactions.originalDescription})`,
+      originalDescription,
       status,
       reviewed,
       flag,
-      recurringOccurrenceId: sql<
-        string | null
-      >`coalesce(${parent.recurringOccurrenceId}, ${transactions.recurringOccurrenceId})`,
+      recurringOccurrenceId: shared('recurringOccurrenceId'),
       planSection: sql<
         LedgerLine['planSection']
       >`coalesce(${transactions.planSection}, ${parent.planSection})`,
@@ -87,24 +97,30 @@ export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
 
   const lines = rows.map((row): LedgerLine => {
     const category = row.categoryId ? tree.get(row.categoryId) : undefined;
-    const direction = row.amount < 0 ? 'expense' : 'income';
-    const kind = category?.kind ?? direction;
-    const isIncluded = filter.scope !== 'all';
+    const kind = category?.kind ?? (row.amount < 0 ? 'expense' : 'income');
     return {
       ...row,
       transactionId: row.parentId ?? row.id,
       rootCategoryId: category?.path[0] ?? null,
       categoryPath: category?.path ?? [],
       kind,
-      countsAs: kind !== 'transfer' ? kind : isIncluded ? direction : null,
+      countsAs: countsIn({ ...row, kind }, filter.scope === 'plan' ? 'plan' : 'reports'),
     };
   });
-  const { kinds } = filter;
-  return kinds?.length ? lines.filter((line) => kinds.includes(line.kind)) : lines;
+  const { kinds, countsAs } = filter;
+  return lines.filter(
+    (line) =>
+      (!kinds?.length || kinds.includes(line.kind)) && (!countsAs || line.countsAs === countsAs),
+  );
 }
 
+/** The transactions behind the matching lines, oldest first; a split is named by its parent. */
+export const matchingTransactionIds = (db: Db, filter: LedgerFilter): string[] => [
+  ...new Set(ledgerLines(db, filter).map((line) => line.transactionId)),
+];
+
 function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)[] {
-  const { scope, from, to, minAmount, maxAmount } = filter;
+  const { scope, from, to, minAmount, maxAmount, text, transactionIds } = filter;
   const size = sql`abs(${transactions.amount})`;
   const pick = (
     name: NonNullable<LedgerFilter['exclude']>[number],
@@ -118,6 +134,15 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
 
   return [
     scope === 'plan' ? inPlan : scope === 'reports' ? inReports : undefined,
+    transactionIds &&
+      or(inArray(transactions.id, transactionIds), inArray(parent.id, transactionIds)),
+    text
+      ? or(
+          ...[payees.name, transactions.notes, parent.notes, originalDescription].map(
+            (column) => sql`instr(lower(${column}), lower(${text})) > 0`,
+          ),
+        )
+      : undefined,
     pick('accounts', anyOf(accounts.id, filter.accountIds)),
     pick(
       'categories',
@@ -145,26 +170,6 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
 const anyOf = (value: Parameters<typeof inArray>[0], ids: string[] | undefined) =>
   ids?.length ? inArray(value, ids) : undefined;
 
-type CategoryTree = Map<string, { kind: LineKind; path: string[] }>;
-
-/** Every category with its path from the root, whose kind counts for all under it. */
-function readCategoryTree(db: Db): CategoryTree {
-  const { id, parentId, kind } = categories;
-  const rows = db.select({ id, parentId, kind }).from(categories).all();
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  return new Map(
-    rows.map((row) => {
-      const path = [row.id];
-      let root = row;
-      for (let up = byId.get(root.parentId ?? ''); up; up = byId.get(up.parentId ?? '')) {
-        path.unshift(up.id);
-        root = up;
-      }
-      return [row.id, { kind: root.kind, path }];
-    }),
-  );
-}
-
 function withDescendants(tree: CategoryTree, ids: string[] | undefined): string[] | undefined {
   if (!ids?.length) return undefined;
   const wanted = new Set(ids);
@@ -182,17 +187,23 @@ export interface BalancePoint {
 /**
  * The balance at the end of each day given. It is the latest anchor on or before the day plus the
  * transactions after that anchor. Before the first anchor it is worked out backwards from it;
- * without any anchor it starts from zero. Pending transactions count and exclusions do not matter.
+ * without any anchor it starts from zero. Pending transactions count, so those up to the day of an
+ * anchor that leaves them out are added to it. Exclusions do not matter.
  */
 export function balanceSeries(db: Db, account: string, dates: string[]): BalancePoint[] {
   const known = db
-    .select({ date: anchors.date, balance: anchors.balance })
+    .select()
     .from(anchors)
     .where(eq(anchors.accountId, account))
     .orderBy(asc(anchors.date))
     .all();
+  const { amount } = transactions;
   const days = db
-    .select({ date: transactions.date, amount: sql<number>`sum(${transactions.amount})` })
+    .select({
+      date: transactions.date,
+      amount: sql<number>`sum(${amount})`,
+      pending: sql<number>`sum(case when ${transactions.status} = 'pending' then ${amount} else 0 end)`,
+    })
     .from(transactions)
     .where(
       and(
@@ -205,20 +216,32 @@ export function balanceSeries(db: Db, account: string, dates: string[]): Balance
     .orderBy(asc(transactions.date))
     .all();
 
-  let running = 0;
-  const movedBy = days.map((day) => {
-    running += day.amount;
-    return { date: day.date, total: running };
-  });
-  const moved = (on: string) => movedBy.findLast((day) => day.date <= on)?.total ?? 0;
+  // From here on, each day holds everything up to its end.
+  for (const [index, day] of days.entries()) {
+    day.amount += days[index - 1]?.amount ?? 0;
+    day.pending += days[index - 1]?.pending ?? 0;
+  }
+  const movedBy = (on: string) => latest(days, on)?.amount ?? 0;
   const firstDay = [known[0]?.date, days[0]?.date].filter((day) => day !== undefined).sort()[0];
 
   return dates.map((on) => {
     if (firstDay && on < firstDay) return { date: on, balance: null };
-    const anchor = known.findLast((entry) => entry.date <= on) ?? known[0];
-    const balance = anchor ? anchor.balance + moved(on) - moved(anchor.date) : moved(on);
-    return { date: on, balance };
+    const anchor = latest(known, on) ?? known[0];
+    if (!anchor) return { date: on, balance: movedBy(on) };
+    const missing = anchor.includesPending ? 0 : (latest(days, anchor.date)?.pending ?? 0);
+    return { date: on, balance: anchor.balance + missing + movedBy(on) - movedBy(anchor.date) };
   });
+}
+
+/** The last entry on or before a day, in a list sorted by date. */
+function latest<T extends { date: string }>(sorted: T[], on: string): T | undefined {
+  let [low, high] = [0, sorted.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((sorted[middle] as T).date <= on) low = middle + 1;
+    else high = middle;
+  }
+  return sorted[low - 1];
 }
 
 /** The balance of one account at the end of a day; see `balanceSeries`. */

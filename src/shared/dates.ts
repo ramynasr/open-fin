@@ -29,8 +29,11 @@ const fromUtc = (time: number) => new Date(time).toISOString().slice(0, 10);
 
 export const addDays = (date: string, days: number): string => fromUtc(toUtc(date) + days * dayMs);
 
-/** Moves by whole months, keeping to the last day when the target month is shorter. */
+/** Moves a date by whole months, keeping to the last day when the target month is shorter. */
 export function addMonths(date: string, months: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new RangeError(`Expected a date, got "${date}". To move a period, use addPeriods.`);
+  }
   const [year = 0, month = 0, day = 0] = date.split('-').map(Number);
   const lastDay = new Date(Date.UTC(year, month + months, 0)).getUTCDate();
   return fromUtc(Date.UTC(year, month - 1 + months, Math.min(day, lastDay)));
@@ -136,25 +139,30 @@ export function resolveRange(spec: DateRangeSpec, on: string): { from: string | 
 }
 
 /**
- * The range that "prior period" means for `range`, which must start on the first day of a `unit`.
+ * The range that "prior period" means for `range`, as many `unit`s earlier as it covers.
  *
- * - Finished: the same number of whole periods just before it.
- * - Still in progress on the day `on`: day 1 to N of the prior period against day 1 to N of this
- *   one, never the whole prior period, which would make every current month look cheap.
+ * - Finished periods, and ranges that have not begun, are compared whole.
+ * - The period in progress on the day `on` is compared by days: its day 1 to N against day 1 to N
+ *   of its counterpart, or all of that when it is shorter. Comparing it whole would make every
+ *   current month look cheap. A range that stops inside a period is treated the same way.
  * - `unit` null, for a range not made of whole periods: as many days, just before it.
  */
 export function priorRange(range: DateRange, unit: PeriodUnit | null, on: string): DateRange {
-  const before = addDays(range.from, -1);
-  if (!unit) return { from: addDays(range.from, -daysInRange(range)), to: before };
+  if (!unit) return { from: addDays(range.from, -daysInRange(range)), to: addDays(range.from, -1) };
+  if (periodRange(periodOf(range.from, unit)).from !== range.from) {
+    throw new RangeError(`${range.from} is not the first day of a ${unit}`);
+  }
 
-  const covered = periodsIn(range, unit);
-  const from = addMonths(range.from, -covered.length * monthsIn[unit]);
-  const end = periodRange(periodOf(range.to, unit)).to;
-  if (on > end) return { from, to: before };
+  const covered = periodsIn(range, unit).length;
+  const hasBegun = on >= range.from;
+  const lastDay = hasBegun && on < range.to ? on : range.to;
+  const last = periodOf(lastDay, unit);
+  const counterpart = periodRange(addPeriods(last, -covered));
 
-  const elapsed = daysInRange({ from: range.from, to: on < range.to ? on : range.to });
-  const to = addDays(from, elapsed - 1);
-  // The prior period can be shorter: 31 March is compared with all of February.
-  if (to > before) return { from, to: before };
-  return { from, to };
+  const from = addMonths(range.from, -covered * monthsIn[unit]);
+  const isWhole = lastDay === periodRange(last).to && lastDay !== on;
+  const days = daysInRange({ from: periodRange(last).from, to: lastDay });
+  const sameDay = addDays(counterpart.from, days - 1);
+  if (isWhole || sameDay > counterpart.to) return { from, to: counterpart.to };
+  return { from, to: sameDay };
 }

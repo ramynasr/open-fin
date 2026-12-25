@@ -1,9 +1,10 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { accountTypes } from '../shared/lists.ts';
 import { closeDatabase, openDatabase } from './client.ts';
-import { accountBalanceAnchors, accounts } from './schema/index.ts';
+import { accountBalanceAnchors, accounts, payees, tags } from './schema/index.ts';
 
 let dir: string;
 beforeEach(() => {
@@ -50,4 +51,76 @@ it('says which file it could not open', () => {
   const path = join(dir, 'notes.db');
   writeFileSync(path, 'this is not a database, only a text file with a misleading name');
   expect(() => openDatabase(path)).toThrow(path);
+});
+
+it('knows the kind of every account type', () => {
+  const db = openDatabase(':memory:');
+  for (const type of accountTypes) db.insert(accounts).values({ name: type, type }).run();
+  const kinds = db.select({ type: accounts.type, kind: accounts.kind }).from(accounts).all();
+  expect(Object.fromEntries(kinds.map(({ type, kind }) => [type, kind]))).toEqual({
+    chequing: 'cash',
+    savings: 'cash',
+    cash: 'cash',
+    credit_card: 'credit',
+    line_of_credit: 'credit',
+    mortgage: 'loan',
+    loan: 'loan',
+  });
+});
+
+it('treats payee and tag names as the same whatever their case', () => {
+  const db = openDatabase(':memory:');
+  for (const table of [payees, tags]) {
+    db.insert(table).values({ name: 'Corner Grocer' }).run();
+    expect(() => db.insert(table).values({ name: 'CORNER GROCER' }).run()).toThrow(/UNIQUE/);
+  }
+});
+
+describe('a migration that rebuilds a table', () => {
+  /** A copy of the real migrations with one more after them. */
+  function migrationsWith(sql: string) {
+    const folder = join(dir, 'drizzle');
+    cpSync('drizzle', folder, { recursive: true });
+    const journalPath = join(folder, 'meta/_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8'));
+    journal.entries.push({
+      ...journal.entries.at(-1),
+      idx: 99,
+      when: Date.now(),
+      tag: '0099_next',
+    });
+    writeFileSync(journalPath, JSON.stringify(journal));
+    writeFileSync(join(folder, '0099_next.sql'), sql);
+    return folder;
+  }
+  const statements = (...sql: string[]) => sql.join('\n--> statement-breakpoint\n');
+
+  let path: string;
+  beforeEach(() => {
+    path = join(dir, 'openfin.db');
+    const db = openDatabase(path);
+    const { id } = db.insert(accounts).values({ name: 'A', type: 'cash' }).returning().get();
+    const anchor = { accountId: id, date: '2026-01-01', balance: 5, source: 'opening' as const };
+    db.insert(accountBalanceAnchors).values(anchor).run();
+    closeDatabase(db);
+  });
+
+  it('keeps the rows that refer to it', () => {
+    const folder = migrationsWith(
+      statements(
+        'create table new_accounts (id text primary key not null, name text not null);',
+        'insert into new_accounts select id, name from accounts;',
+        'drop table accounts;',
+        'alter table new_accounts rename to accounts;',
+      ),
+    );
+    const db = openDatabase(path, folder);
+    expect(db.select().from(accountBalanceAnchors).all()).toMatchObject([{ balance: 5 }]);
+    closeDatabase(db);
+  });
+
+  it('stops the app when it leaves rows that point at nothing', () => {
+    const folder = migrationsWith('delete from accounts;');
+    expect(() => openDatabase(path, folder)).toThrow(/account_balance_anchors/);
+  });
 });
