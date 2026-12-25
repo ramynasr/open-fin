@@ -75,6 +75,11 @@ export const recurringOccurrences = sqliteTable(
     dueDate: date().notNull(),
     /** Null uses the series amount. */
     amount: money(),
+    /**
+     * The amount is what the series had when this fell due, and nobody set it. False for amounts from
+     * before this column, because nothing says where those came from.
+     */
+    amountIsKept: integer({ mode: 'boolean' }).notNull().default(false),
     /** Overdue is not stored: it is open with a due date in the past. */
     status: text({ enum: ['open', 'paid', 'dismissed'] })
       .notNull()
