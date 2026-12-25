@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { todayHeader } from '../src/shared/dates';
 import { expect, test } from './test';
 
 const stored = (page: Page, label: string) =>
@@ -22,8 +23,13 @@ test('the built app answers with the reference lists', async ({ request }) => {
 
 test.describe('in the gallery', () => {
   test.beforeEach(async ({ page, devUrl }) => {
-    // Ranges that move with the date are checked against a day that does not.
+    // Ranges that move with the date are checked against a day that does not, on both sides.
     await page.clock.setFixedTime(new Date(2026, 4, 17, 12));
+    await page.route('**/api/**', async (route) => {
+      const response = await route.fetch();
+      const headers = { ...response.headers(), [todayHeader]: '2026-05-17' };
+      await route.fulfill({ response, headers });
+    });
     await page.goto(`${devUrl}/dev/components`);
     await expect(page.getByRole('heading', { level: 2, name: 'Money' })).toBeVisible();
   });

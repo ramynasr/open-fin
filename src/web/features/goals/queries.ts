@@ -1,9 +1,10 @@
 import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { addDays, today } from '@/shared/dates';
+import { addDays } from '@/shared/dates';
 import type { Goal, GoalUpdate } from '@/shared/goals';
 import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
+import { today } from '@/web/lib/today';
 
 export const goalsQuery = featureQuery({
   queryKey: ['goals', 'list'],

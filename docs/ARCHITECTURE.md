@@ -465,6 +465,11 @@ preview showed. `runRules` does the same for a single row, without the pauses an
 - A field the owner set by hand stays as it is, whatever happens to the others, unless
   `overwriteManual` is set. A note is only added where there is none, also then. A side of a linked
   transfer keeps its category.
+- `payeeFromText` takes the payee from what follows the text, so only with `starts_with`, and after the
+  longest of the texts that fits. `payeeAfter` drops references and numbers around the name and writes
+  capitals as an import does. When no name is left, or one with a number like that of a card or an account,
+  the rule names no payee and one below may. `payeeNamed` in `KnownRecords` then finds the payee there is:
+  by its name, by that of one merged into it, or by a name with other accents.
 - An exclusion that a rule names wins over the one a transfer category brings, also when two
   different rules give them. One that is the same as what the category brings is the category's, and
   goes when that does.
@@ -492,6 +497,25 @@ changes existing transactions shows a preview first, and its button states the c
 - `useOfferRule` gives a function to call after the owner has given a transaction another category, or
   taken it away. It asks `GET /api/rules/offer`, where `planOffer` in
   `src/server/features/rules/offer.ts` says what to offer.
+
+**Rule templates.** Ready-made rules for texts that many Canadian banks write are in
+`src/server/features/rules/templates.ts`: a name, how the bank text begins, in or out, what the rule
+does, and a made-up example. None is on by itself. "Add from templates…" on the rules page lists them
+(`GET /api/rules/templates`) with how many transactions each would match now, the same number as in a
+preview of that rule. `POST /api/rules/templates` makes ordinary rules of those that were picked, below
+the rules there are, and changes no transaction.
+
+- A rule does not store that it came from a template. It is known by its texts: while any rule looks for
+  one of them, the template shows as added and is not offered. So a rule stays known with another name,
+  other actions or some other texts, a rule of the owner's own for the same text counts too, and a
+  template is offered again once its rule is deleted. That is why no two templates may share a text.
+- A category is named as in the default tree and looked up by name and kind, wherever the owner moved it.
+  When it was deleted, merged, renamed or hidden, or several have the name, the rule is added without
+  one and the list says so. It never gets another. So each template also does something else.
+- Where the text goes on to say who was paid, as after "e-Transfer sent", the rule adds a note and leaves
+  the payee alone. It could only give one fixed name to all of them.
+- To add one, use shapes that are publicly known, and give it a line in `templates.test.ts` that it finds
+  and one that it must not.
 
 **What an offer promises.** "Always" is only offered for a rule that was tried: `runOnDrafts`, the same
 step an import goes through, runs with it over the bank's text of the transaction, once with each payee
@@ -967,8 +991,11 @@ that one is undone. The answers are 409 `edited_since` and 409 `later_import`, w
 says what happens to the edited ones names them as they were shown (`editedPlan`), so nobody removes
 work that was done after the question. Rows that this import had brought back count too, and so do rows that
 an entry of a goal names or that are the credit of a refund: `goalEntries` and `refunds` in the plan say how
-many. Those count also when the owner had deleted the row, because restoring it brings the link back. What the
-owner changed since on a matched row stays, and so does a payee, category or tag they have worked on.
+many. `payments` counts those that pay an occurrence which matching would not give them again
+(`linksToLose`), such as one that was linked by hand to the bill of another payee. A link that the next
+import would make by itself is no reason to ask. All of these count also when the owner had deleted the
+row, because restoring it brings the link back. What the owner changed since on a matched row stays, and
+so does a payee, category or tag they have worked on.
 
 Everything else that an import leaves follows from the imports that are still in place: the profile
 (a wrong mapping is a good reason to undo), how far an account is imported, and its numbers. When all
@@ -1103,7 +1130,12 @@ invented data in all its states.
 - `DatePicker` takes `min` and `max`. A date from before that lies outside them is kept. `MoneyInput` refuses an amount typed in another currency than
   its `currency`.
 - The value of `DateRangePicker` is a rule (`DateRangeSpec`), such as "the last 3 full quarters". Store
-  the rule, and call `resolveRange(rule, today())` each time it is used. `describeRange` names it.
+  the rule, and call `resolveRange(rule, useToday())` each time it is used. `describeRange` names it.
+- **The server decides what day it is.** Every answer of the API has it in the header `Open-Fin-Today`, and
+  `useToday()` from `src/web/lib/today.ts` gives it to a component (`today()` from there to other code). `today()` from
+  `src/shared/dates.ts` is the clock of the machine it runs on: in the web app that is the browser's, which can be
+  in another time zone, so nothing there decides a figure, a period or a link by it. An answer that has a `today` of its
+  own comes first, as its figures are of that day. `browserAhead()` from `src/web/lib/testing.tsx` puts a test on a day the two disagree on.
 - Amounts are hidden under a `PrivacyProvider`, and until the preferences are known. An amount that
   `Money` cannot show, for example in a chart, a label or a field, asks `useAmountsHidden()` and gives
   `hiddenAmount` instead. Files that are downloaded always have the amounts. `e2e/privacy.spec.ts` opens
@@ -2047,6 +2079,11 @@ order they are stored, each to nothing before the next. Income and refunds among
 with 50.00 linked to a split of -50.00 for food and +20.00 of income, food counts nothing and the income is
 still 20.00. `fromGoals` says how much it was.
 
+**A transfer into a goal** that the owner counts in is one thing with the contribution that names it, by either
+side (`transfersToGoals`). The goal counts it, so it comes off the transfer: of 500.00 with 200.00 for a goal,
+300.00 is a bill. `toGoals` says how much it was. What the goal released in that month stays with the transfer.
+Nothing is guessed: a contribution without a link, or a transfer with both sides in the plan, changes nothing.
+
 **A planned item** covers its category and everything under it, for one currency, from its first month to its last.
 
 - Only categories of spending (422 `not_spending`). Another item in the same months cannot have the same category,
@@ -2166,6 +2203,9 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
   the `freshApp` fixture instead: its own server and database for that one test, opened with
   `page.goto(freshApp.url)`. It costs a server start, so use it only for those cases.
 - One e2e run per checkout: a second one at the same time would delete the first one's databases.
+- `e2e/crawl.spec.ts` opens every page of the router at both widths, and fails on an error, a failed request,
+  a missing record or heading, and sideways scroll. A new page is in it without being listed. One with a
+  parameter needs a line in `e2e/pages.ts` that says which record of the demo data to open.
 - `page.goto('/path')` opens the built app. Routes that exist only in development are opened
   through the `devUrl` fixture.
 - Unit, API and e2e tests all run in the time zone `America/Toronto` (`vite.config.ts` and

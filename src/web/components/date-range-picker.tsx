@@ -1,16 +1,11 @@
 import { cn } from 'cn';
 import { type FormEvent, useState } from 'react';
-import {
-  type DateRangeSpec,
-  dateRangeSpec,
-  type PeriodUnit,
-  resolveRange,
-  today,
-} from '@/shared/dates';
+import { type DateRangeSpec, dateRangeSpec, type PeriodUnit, resolveRange } from '@/shared/dates';
 import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/web/components/ui/popover';
 import { describeRange, formatDate, presetOf, rangePresets } from '@/web/lib/date-text';
+import { useToday } from '@/web/lib/today';
 import { DatePicker } from './date-picker';
 import { PickerButton } from './picker-button';
 import { SegmentedControl } from './segmented-control';
@@ -27,8 +22,8 @@ interface DateRangePickerProps {
 }
 
 /** The dates a rule stands for today. */
-function datesOf(spec: DateRangeSpec): string {
-  const { from, to } = resolveRange(spec, today());
+function datesOf(spec: DateRangeSpec, today: string): string {
+  const { from, to } = resolveRange(spec, today);
   return from ? describeRange({ kind: 'fixed', from, to }) : `Everything up to ${formatDate(to)}`;
 }
 
@@ -40,6 +35,7 @@ export function DateRangePicker({
   allowAny = true,
   onlyDates = false,
 }: DateRangePickerProps) {
+  const today = useToday();
   const [open, setOpen] = useState(false);
   const text = value ? describeRange(value) : 'Any date';
 
@@ -53,7 +49,7 @@ export function DateRangePicker({
       <PopoverTrigger
         render={<PickerButton />}
         aria-label={`${label}: ${text}`}
-        title={value ? datesOf(value) : undefined}
+        title={value ? datesOf(value, today) : undefined}
       >
         {text}
       </PopoverTrigger>
@@ -126,6 +122,7 @@ function CustomRange({
   start: DateRangeSpec | null;
   onUse: (spec: DateRangeSpec) => void;
 }) {
+  const today = useToday();
   const [draft, setDraft] = useState(() => ({
     kind: 'fixed' as Exclude<DateRangeSpec['kind'], 'all'>,
     from: null as string | null,
@@ -140,7 +137,7 @@ function CustomRange({
   const problem =
     draft.kind === 'fixed' && draft.from && draft.to && error
       ? 'The range ends before it starts.'
-      : draft.kind === 'since' && draft.from && draft.from > today()
+      : draft.kind === 'since' && draft.from && draft.from > today
         ? 'The range starts after today.'
         : null;
   const spec = problem ? undefined : data;
@@ -206,7 +203,7 @@ function CustomRange({
       ) : (
         <div className="text-muted-foreground">
           <p>{explanations[draft.kind]}</p>
-          <p className="min-h-5 text-foreground">{spec && datesOf(spec)}</p>
+          <p className="min-h-5 text-foreground">{spec && datesOf(spec, today)}</p>
         </div>
       )}
       <Button type="submit" variant="outline" className="w-full">
