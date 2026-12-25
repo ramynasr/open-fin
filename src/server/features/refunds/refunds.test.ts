@@ -394,6 +394,43 @@ describe('suggesting credits', () => {
   });
 });
 
+describe('searching for its credit', () => {
+  const search = async (id: string, text: string) => {
+    const { status, body } = await call(
+      'GET',
+      `/refunds/${id}/credits?text=${encodeURIComponent(text)}`,
+    );
+    expect(status).toBe(200);
+    return (body as RefundCredit[]).map((each) => each.id);
+  };
+
+  it('finds any credit in the currency by payee, bank text or notes, the closest day first', async () => {
+    const { id } = await add({ expectedDate: on });
+    const { id: payeeId } = addPayee(db, 'Crêperie Moineau');
+    const savings = addAccount(db, { name: 'Savings' }).id;
+    const far = credit({ payeeId, amount: 1, date: inDays(-300) });
+    const near = credit({ notes: 'From the creperie', accountId: savings });
+    credit({ payeeId: addPayee(db, 'Somewhere Else').id });
+    expect(await suggestions(id)).not.toContain(far.id);
+    expect(await search(id, 'CREPERIE')).toEqual([near.id, far.id]);
+    expect(await search(id, '100%')).toEqual([]);
+  });
+
+  it('leaves out what cannot be linked', async () => {
+    const { id: payeeId } = addPayee(db, shop);
+    const { id } = await add();
+    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
+    credit({ payeeId, amount: -8000 });
+    credit({ payeeId, accountId: dollars });
+    credit({ payeeId, categoryId: transfers });
+    await call('DELETE', `/transactions/${credit({ payeeId }).id}`);
+    await link((await add()).id, credit({ payeeId }).id);
+    expect(await search(id, 'radish')).toEqual([]);
+    expect((await call('GET', `/refunds/${id}/credits?text=`)).status).toBe(400);
+    expect((await call('GET', `/refunds/${clothing}/credits?text=a`)).status).toBe(404);
+  });
+});
+
 describe('in the calendar', () => {
   it('counts on its day until it is received, and then through its credit only', async () => {
     const { id } = await add();

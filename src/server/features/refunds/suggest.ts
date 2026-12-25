@@ -1,8 +1,15 @@
-import { and, eq, gt, isNull, not, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, not, or, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
-import { payees, expectedRefunds as refunds, transactions } from '../../../db/schema/index.ts';
-import { addDays, daysInRange } from '../../../shared/dates.ts';
 import {
+  accounts,
+  payees,
+  expectedRefunds as refunds,
+  transactions,
+} from '../../../db/schema/index.ts';
+import { addDays, daysInRange } from '../../../shared/dates.ts';
+import { foldText } from '../../../shared/names.ts';
+import {
+  mostFound,
   mostSuggestions,
   type RefundCredit,
   suggestedWithinDays,
@@ -26,6 +33,15 @@ export function transfersAmong(db: Db, rows: Pick<Row, 'id' | 'categoryId'>[]): 
   return new Set(rows.filter(isMoved).map(({ id }) => id));
 }
 
+/** Whole transactions with money in that are nothing else yet. Those of transfers are still among them. */
+const canBeRefund = and(
+  gt(transactions.amount, 0),
+  isNull(transactions.parentId),
+  isNull(transactions.deletedAt),
+  isNull(transactions.recurringOccurrenceId),
+  not(isRefundCredit),
+);
+
 const daysApart = (a: string, b: string) =>
   daysInRange(a < b ? { from: a, to: b } : { from: b, to: a }) - 1;
 
@@ -48,15 +64,11 @@ export function suggestCredits(db: Db, refundId: string): RefundCredit[] {
       and(
         eq(transactions.accountId, accountId),
         sql`${transactions.date} between ${from} and ${to}`,
-        gt(transactions.amount, 0),
-        isNull(transactions.parentId),
-        isNull(transactions.deletedAt),
-        isNull(transactions.recurringOccurrenceId),
+        canBeRefund,
         or(
           eq(transactions.amount, amount),
           payeeId ? eq(transactions.payeeId, payeeId) : undefined,
         ),
-        not(isRefundCredit),
       ),
     )
     .all();
@@ -73,4 +85,40 @@ export function suggestCredits(db: Db, refundId: string): RefundCredit[] {
     )
     .slice(0, mostSuggestions)
     .map(({ payeeId: _, ...credit }) => credit);
+}
+
+/**
+ * For a credit that no suggestion has: every one in the currency of the refund, whatever its account,
+ * day and amount, that has this text. The closest day comes first.
+ */
+export function findCredits(db: Db, refundId: string, text: string): RefundCredit[] {
+  const { refund, currency } =
+    db
+      .select({ refund: refunds, currency: accounts.currency })
+      .from(refunds)
+      .innerJoin(accounts, eq(accounts.id, refunds.accountId))
+      .where(eq(refunds.id, refundId))
+      .get() ?? fail(404, 'No such refund');
+  const wanted = foldText(text);
+  const { originalDescription, notes, date } = transactions;
+  const found = db
+    .select(creditFields(payees))
+    .from(transactions)
+    .innerJoin(accounts, eq(accounts.id, transactions.accountId))
+    .leftJoin(payees, eq(payees.id, transactions.payeeId))
+    .where(
+      and(
+        canBeRefund,
+        eq(accounts.currency, currency),
+        or(
+          ...[payees.name, originalDescription, notes].map(
+            (column) => sql`instr(fold(${column}), ${wanted}) > 0`,
+          ),
+        ),
+      ),
+    )
+    .orderBy(sql`abs(julianday(${date}) - julianday(${refund.expectedDate}))`, asc(transactions.id))
+    .all();
+  const moved = transfersAmong(db, found);
+  return found.filter(({ id }) => !moved.has(id)).slice(0, mostFound);
 }

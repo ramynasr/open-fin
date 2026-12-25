@@ -6,6 +6,7 @@ import { type Currency, moneySchema } from './money.ts';
 /** How many days from the expected date a credit can be to be suggested. */
 export const suggestedWithinDays = 90;
 export const mostSuggestions = 5;
+export const mostFound = 20;
 
 const refundFields = z.strictObject({
   /** Finds the payee with this name, or adds one. */
@@ -42,6 +43,9 @@ export type RefundCreate = z.infer<typeof refundCreate>;
  */
 export const refundUpdate = refundFields.partial().extend({ version });
 export type RefundUpdate = z.infer<typeof refundUpdate>;
+
+/** `GET /api/refunds/:id/credits`: every credit that can be linked and has this in its payee or notes. */
+export const creditQuery = z.strictObject({ text: z.string().trim().min(1).max(200) });
 
 /** `POST /api/refunds/:id/link`: this credit is the refund. */
 export const refundLink = z.strictObject({
