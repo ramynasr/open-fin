@@ -103,14 +103,17 @@ export function registerListener<E extends HookEvent>(
 const logFailure = (event: string, name: string, error: unknown) =>
   console.error(`The ${event} listener "${name}" failed:`, error);
 
+/** Refuses a field that the event does not have, also one from a spread, which would do nothing. */
+type OnlyKnown<P, Known> = { [K in Exclude<keyof P, keyof Known>]: never };
+
 /**
  * Runs the listeners one after another. Emit outside a database transaction, once the change is
  * saved: a listener that fails is then logged and does not undo it. Only `import.normalise`, which
  * runs before anything is saved, passes the failure on.
  */
-export async function emit<E extends Exclude<HookEvent, 'daily'>>(
+export async function emit<E extends Exclude<HookEvent, 'daily'>, P extends object>(
   event: E,
-  payload: HookEvents[E],
+  payload: HookEvents[E] & P & OnlyKnown<P, HookEvents[E]>,
 ) {
   for (const { name, listener } of [...registrations[event]]) {
     try {

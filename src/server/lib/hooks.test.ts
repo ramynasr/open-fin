@@ -94,6 +94,19 @@ it('lets a failure stop an import, because nothing has been saved yet', async ()
   await expect(emit('import.normalise', { db, drafts: [] })).rejects.toThrow('broken');
 });
 
+it('has a type that refuses a field the event does not have, also from a spread', async () => {
+  const listener = vi.fn();
+  listen('transactions.changed', listener, { name: 'a', phase: 'notify' });
+  const known = { db, transactionIds: ['t'], source: 'manual' } as const;
+  await emit('transactions.changed', { ...known, transactionIds: ['t'], newIds: ['t'] });
+  // @ts-expect-error: such a field would do nothing, and nobody would notice.
+  await emit('transactions.changed', { ...known, transactionIds: ['t'], isNew: true });
+  const more = { ...known, transactionIds: ['t'], isNew: true };
+  // @ts-expect-error: the same.
+  await emit('transactions.changed', { ...more, newIds: ['t'] });
+  expect(listener).toHaveBeenCalledTimes(3);
+});
+
 describe('the daily timer', () => {
   const start = () => {
     const stop = startDailyTimer(db);
