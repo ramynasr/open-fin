@@ -66,6 +66,13 @@ const isSupported = (currency: string | null) =>
 /** Which account the rows go to: one choice, or one for each account the file speaks of. */
 export function Routes({ changes: { shown, setUp } }: { changes: Changes }) {
   const { routes } = shown;
+  const accounts = useReference().data?.accounts;
+  const list = useRef<HTMLUListElement>(null);
+  // A suggestion goes away with its button once the owner agrees to it.
+  const keepsFocus = useKeptFocus(
+    routes,
+    () => list.current?.querySelector<HTMLElement>('[role="combobox"]') ?? null,
+  );
   const choose = (chosen: ImportRoute, accountId: string | null) =>
     setUp((latest) => ({
       // Those that nobody chose yet stay open.
@@ -80,10 +87,11 @@ export function Routes({ changes: { shown, setUp } }: { changes: Changes }) {
       id={blockerId({ about: 'account', reason: 'missing' })}
       title={routes.length > 1 ? 'Accounts' : 'Account'}
     >
-      <ul className="space-y-3">
+      <ul ref={list} className="space-y-3" {...keepsFocus}>
         {routes.map((route) => {
-          const { key, currency, rows, accountId } = route;
+          const { key, currency, rows, accountId, suggestedId } = route;
           const name = routeName(route);
+          const last = accounts?.find(({ id }) => id === suggestedId);
           return (
             <li key={`${key} ${currency}`} className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <span className="min-w-48 flex-1">
@@ -121,6 +129,20 @@ export function Routes({ changes: { shown, setUp } }: { changes: Changes }) {
                   Open Fin has accounts in {currencies.join(' and ')} only, so the rows in{' '}
                   {currency} are left out.
                 </span>
+              )}
+              {last && accountId === undefined && (
+                <div className="flex w-full flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border p-3">
+                  <p className="min-w-48 flex-1 break-words">
+                    The last file like this one went to {last.name}, but this one does not say which
+                    account it is of.
+                  </p>
+                  <Button
+                    className="h-auto min-h-8 max-w-full whitespace-normal max-md:min-h-10"
+                    onClick={() => choose(route, last.id)}
+                  >
+                    Use {last.name}
+                  </Button>
+                </div>
               )}
             </li>
           );

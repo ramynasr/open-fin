@@ -232,6 +232,8 @@ export interface ImportRoute {
   rows: number;
   /** Undefined until someone chooses. Null leaves its rows out. */
   accountId?: string | null;
+  /** The account of the last file like this one, which names none. The owner has to agree to it. */
+  suggestedId?: string;
 }
 
 export interface ImportCategory {

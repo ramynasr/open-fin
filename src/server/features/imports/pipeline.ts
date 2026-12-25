@@ -123,6 +123,8 @@ export interface PreviewState {
   accounts: AccountKinds;
   /** The account the owner started from. */
   startAccountId: string | null;
+  /** The account of the last file like this one. Missing in a preview from before it was kept. */
+  suggestedAccountId?: string | null;
   routes: ImportRoute[];
   choices: { path: string; categoryId: string | null; create: boolean }[];
   decisions: Decision[];
@@ -157,7 +159,8 @@ export async function prepare(
     routes: chosen,
     choices,
     startAccountId,
-  }: Pick<PreviewState, 'routes' | 'choices' | 'startAccountId'>,
+    suggestedAccountId,
+  }: Pick<PreviewState, 'routes' | 'choices' | 'startAccountId' | 'suggestedAccountId'>,
 ): Promise<Prepared> {
   const currencyOf = mainCurrencies(source);
   const isOwn = source.rows.some(({ own }) => own);
@@ -173,7 +176,7 @@ export async function prepare(
     if (!found.has(nameOf(balance))) found.set(nameOf(balance), { name: null, rows: 0 });
   }
   const routes = new Map(
-    findRoutes(db, found, chosen, startAccountId, isOwn).map((route) => [
+    findRoutes(db, found, chosen, { startAccountId, suggestedAccountId }, isOwn).map((route) => [
       JSON.stringify([route.key, route.currency]),
       route,
     ]),
@@ -317,13 +320,17 @@ function mainCurrencies({ rows }: ParsedSource): Map<string, string> {
 
 /**
  * The account of each number: the one that the owner chose, or else the one that had it before. When
- * two had it, only the owner can say which one it is.
+ * two had it, only the owner can say which one it is. A number that is new here is another account
+ * until the owner says otherwise. Where the file names none, the last one like it is a suggestion.
  */
 function findRoutes(
   db: Db,
   found: Map<string, Pick<ImportRoute, 'name' | 'rows'>>,
   chosen: ImportRoute[],
-  startAccountId: string | null,
+  {
+    startAccountId,
+    suggestedAccountId,
+  }: Pick<PreviewState, 'startAccountId' | 'suggestedAccountId'>,
   isOwn: boolean,
 ): ImportRoute[] {
   const known = db.select().from(accounts).all();
@@ -368,7 +375,9 @@ function findRoutes(
       (own.length === 1 ? own[0] : undefined) ??
       known.find((account) => fits(account) && isOne && account.id === startAccountId) ??
       (isOwn ? twinOf(name, currency) : undefined);
-    return account ? { ...route, accountId: account.id } : route;
+    if (account) return { ...route, accountId: account.id };
+    const last = known.find(({ id }) => id === suggestedAccountId);
+    return last && fits(last) && isOne && !key ? { ...route, suggestedId: last.id } : route;
   });
 }
 
