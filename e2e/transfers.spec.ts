@@ -164,8 +164,15 @@ test('two quick clicks on a suggestion are for one pair', async ({ page, freshAp
     .getByRole('button', { name: /^Link / })
     .dblclick({ delay: 5 });
   await expect(pairs).toHaveCount(1);
-  await page.getByRole('button', { name: 'Undo' }).click();
+  // From a button of the next pair to the message, which would give the focus back to that button.
+  await pairs
+    .first()
+    .getByRole('button', { name: /^Not a transfer/ })
+    .focus();
+  await tabTo(page, page.getByRole('button', { name: 'Undo' }));
+  await page.keyboard.press('Enter');
   await expect(pairs).toHaveCount(2);
+  await expect(pairs.first()).toBeFocused();
   const left = withDatabase(freshApp.databasePath, (db) =>
     db.$client.prepare('select count(*) as count from transfer_rejections').get(),
   );

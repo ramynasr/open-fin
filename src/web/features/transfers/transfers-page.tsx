@@ -102,7 +102,10 @@ export function TransfersPage() {
     nextFocus.current = null;
     const place = 'key' in next ? keys.indexOf(next.key) : Math.min(next.place, keys.length - 1);
     const row = listRef.current?.children[place] as HTMLElement | undefined;
-    (row ?? emptyRef.current)?.focus();
+    const target = row ?? emptyRef.current;
+    target?.focus();
+    // On leaving a message, that gives the focus back to the button it came from, but only once.
+    if (document.activeElement !== target) target?.focus();
   }, [shown]);
 
   function act(pair: TransferSuggestion, name: string, isTransfer: boolean) {
