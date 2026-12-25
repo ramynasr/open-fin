@@ -22,12 +22,17 @@ import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
 import { Switch } from '@/web/components/ui/switch';
 import { useCreateTag } from '../tags/api';
+import { LinkedNote } from '../transfers/linked-note';
+import { type PartLine, TransferFields, usePartLines } from '../transfers/transfer-fields';
+import { fittingCategory, noTransfer } from '../transfers/transfer-values';
 import { useLookup } from './lookup';
-import { emptyPart, type PartValues } from './split-values';
+import { emptyPart, type PartValues, sidesOfParts } from './split-values';
 
 /** The part of the form that the editor needs. */
 export interface SplitForm {
   amount: number | null;
+  accountId: string | null;
+  date: string | null;
   parts: PartValues[];
 }
 
@@ -38,6 +43,8 @@ interface SplitEditorProps {
   direction: Direction;
   /** The other side of the transfer that a stored part belongs to. */
   linkOf: (partId: string) => TransferLink | null | undefined;
+  onUnlinked: (link: TransferLink) => void;
+  onOpenOther: (transactionId: string) => void;
   /** The owner tried to save while the parts did not add up. */
   isRefused: boolean;
   onRemoveSplit: () => void;
@@ -54,14 +61,20 @@ export function SplitEditor({
   currency,
   direction,
   linkOf,
+  onUnlinked,
+  onOpenOther,
   isRefused,
   onRemoveSplit,
 }: SplitEditorProps) {
   const headingId = useId();
   const listRef = useRef<HTMLUListElement>(null);
   const { fields, append, remove } = useFieldArray({ control, name: 'parts', keyName: 'key' });
-  const [amount, parts] = useWatch({ control, name: ['amount', 'parts'] });
+  const [amount, parts, accountId, date] = useWatch({
+    control,
+    name: ['amount', 'parts', 'accountId', 'date'],
+  });
   const amounts = parts.map((part) => part.amount);
+  const lines = usePartLines(sidesOfParts({ accountId, date, parts }));
   const isSmallest = fields.length <= 2;
   const isLargest = fields.length >= mostParts;
   const isLinked = parts.some(({ partId }) => partId && linkOf(partId));
@@ -111,7 +124,7 @@ export function SplitEditor({
       </div>
       {isLinked && (
         <p id={`${headingId}linked`} className="text-xs text-muted-foreground">
-          A part is linked to a transfer, so the split has to stay.
+          A part is linked to a transfer. Unlink that first to remove the split.
         </p>
       )}
       <div className="rounded-lg border">
@@ -125,6 +138,9 @@ export function SplitEditor({
               currency={currency}
               direction={direction}
               link={partId ? linkOf(partId) : null}
+              onUnlinked={onUnlinked}
+              onOpenOther={onOpenOther}
+              line={lines[index]}
               rest={amount === null ? null : withRest(amount, amounts, index)}
               onTakeRest={(value) => {
                 setAmount(index, value);
@@ -276,12 +292,16 @@ function RestActions({
   );
 }
 
-interface PartProps extends Pick<SplitEditorProps['form'], 'control' | 'setValue'> {
+interface PartProps
+  extends Pick<SplitEditorProps['form'], 'control' | 'setValue'>,
+    Pick<SplitEditorProps, 'onUnlinked' | 'onOpenOther'> {
   index: number;
   currency: Currency;
   /** That of the whole, and so of an amount typed without a sign. */
   direction: Direction;
   link: TransferLink | null | undefined;
+  /** What is there already and will be its other side. */
+  line: PartLine | undefined;
   /** What its amount would be with the rest on top. Null when there is nothing to add. */
   rest: number | null;
   onTakeRest: (amount: number) => void;
@@ -296,6 +316,9 @@ function Part({
   currency,
   direction,
   link,
+  onUnlinked,
+  onOpenOther,
+  line,
   rest,
   onTakeRest,
   onRemove,
@@ -305,6 +328,9 @@ function Part({
   const createTag = useCreateTag();
   const values = useWatch({ control, name: `parts.${index}` });
   const isTransfer = (id: string | null) => lookup.categories.get(id ?? '')?.kind === 'transfer';
+  const [accountId, date] = useWatch({ control, name: ['accountId', 'date'] });
+  // The other side cannot be changed from here when it is a part of a split as well.
+  const isFixed = !!link?.partId && link.mirrorsAmount;
   const [isOpen, setIsOpen] = useState(
     () =>
       !!values.notes ||
@@ -340,6 +366,7 @@ function Part({
       for (const field of exclusionFields) {
         setValue(`parts.${index}.${field}`, values.own[field] || becomesTransfer);
       }
+      setValue(`parts.${index}.transfer`, noTransfer);
     }
     setValue(`parts.${index}.categoryId`, categoryId, { shouldDirty: true });
   }
@@ -378,7 +405,7 @@ function Part({
                   aria-describedby={fieldState.error ? `${detailsId}error` : undefined}
                   currency={currency}
                   defaultDirection={direction}
-                  readOnly={!!link}
+                  readOnly={isFixed}
                 />
                 {fieldState.error && (
                   <p
@@ -397,7 +424,7 @@ function Part({
           <Button
             variant="ghost"
             size="icon"
-            disabled={rest === null || !!link}
+            disabled={rest === null || isFixed}
             aria-label={`Add the rest to ${name}`}
             title="Add the rest here"
             onClick={() => rest !== null && onTakeRest(rest)}
@@ -427,11 +454,37 @@ function Part({
           </Button>
         </div>
       </div>
-      {link && (
-        <p className="text-xs text-muted-foreground">
-          Linked to a transfer in {lookup.accounts.get(link.accountId)?.name ?? 'another account'},
-          so its amount stays as it is.
-        </p>
+      {link && accountId && (
+        <LinkedNote
+          link={link}
+          accountId={accountId}
+          suffix={`of ${name}`}
+          onUnlinked={() => onUnlinked(link)}
+          onOpenOther={onOpenOther}
+        />
+      )}
+      {!link && isTransfer(values.categoryId) && (
+        <Controller
+          control={control}
+          name={`parts.${index}.transfer`}
+          render={({ field: { value, onChange, ref }, fieldState }) => (
+            <TransferFields
+              ref={ref}
+              own={{ lineId: values.partId, accountId, date, amount: values.amount }}
+              direction={values.amount ? (values.amount > 0 ? 'in' : 'out') : direction}
+              value={value}
+              onChange={onChange}
+              part={line}
+              suffix={`of ${name}`}
+              error={fieldState.error}
+              onKindChange={(kind) => {
+                const categories = [...lookup.categories.values()];
+                const categoryId = fittingCategory(categories, values.categoryId, kind);
+                setValue(`parts.${index}.categoryId`, categoryId, { shouldDirty: true });
+              }}
+            />
+          )}
+        />
       )}
       {isOpen && (
         <div id={detailsId} className="space-y-3 rounded-lg bg-muted/40 p-3">

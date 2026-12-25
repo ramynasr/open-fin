@@ -37,7 +37,22 @@ export interface Selected {
   partly: number;
   /** Whether all of them are in the part of the list that is loaded. */
   isLoaded: boolean;
+  /** The lines, when it is exactly two that are loaded, and so could be linked as a transfer. */
+  pair: [string, string] | null;
+  /** Whether one that is loaded is linked to a transaction that is not selected. */
+  leavesSides: boolean;
 }
+
+/** Whether a transaction, or a part of it, is a side of a transfer whose other side is not here. */
+function isLinkedElsewhere(rows: TransactionRow[]): boolean {
+  const ids = new Set(rows.map(({ id }) => id));
+  return rows
+    .flatMap((row) => [row, ...row.parts])
+    .some(({ transfer }) => transfer && !ids.has(transfer.transactionId));
+}
+
+const pairOf = ([first, second, ...others]: string[]): Selected['pair'] =>
+  first && second && others.length === 0 ? [first, second] : null;
 
 /**
  * The selection as the server takes it: ids, or the query with its exceptions. A row that shows only
@@ -52,14 +67,26 @@ export function readSelection(
   const shownParts = new Map(rows.map((row) => [row.id, row.matchedPartIds]));
   const named = [...(selection.kind === 'rows' ? selection.ids : selection.except)];
   const partly = named.filter((id) => shownParts.get(id)).length;
+  const linesOf = (rowIds: string[]) => rowIds.flatMap((id) => shownParts.get(id) ?? id);
   if (selection.kind === 'rows') {
-    const ids = named.flatMap((id) => shownParts.get(id) ?? id);
-    return { target: { kind: 'rows', ids }, count: named.length, partly, isLoaded: true };
+    const ids = linesOf(named);
+    return {
+      target: { kind: 'rows', ids },
+      count: named.length,
+      partly,
+      isLoaded: true,
+      pair: pairOf(ids),
+      leavesSides: isLinkedElsewhere(rows.filter(({ id }) => selection.ids.has(id))),
+    };
   }
+  const isLoaded = totals !== undefined && totals.count <= rows.length;
+  const others = isLoaded ? rows.filter(({ id }) => !selection.except.has(id)) : [];
   return {
     target: { kind: 'matching', filter, view, except: named },
     count: totals?.count,
     partly: Math.max(0, (totals?.partly ?? 0) - partly),
-    isLoaded: totals !== undefined && totals.count <= rows.length,
+    isLoaded,
+    pair: pairOf(linesOf(others.map(({ id }) => id))),
+    leavesSides: isLinkedElsewhere(others),
   };
 }
