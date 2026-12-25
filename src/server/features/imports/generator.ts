@@ -68,6 +68,18 @@ const twists = [
   'daily balance',
   /** Cells that somebody or some program broke, in any number of rows. */
   ...(['damaged', 'damaged', 'damaged'] as const),
+  /** What moved in another account or currency, with a balance that follows that. */
+  ...(['two balances', 'two balances'] as const),
+  /** Nothing moved yet, and what will move is in a column of its own. */
+  'pending amount',
+  /** Rows end where nothing more is in them, so those with a note are longer than most. */
+  'trimmed',
+  /** Rows that lost their end, a cell in the middle, or that have one too many. */
+  ...(['cut off', 'one short', 'moved cells'] as const),
+  /** A second day in each row, and one of the two columns is all broken. */
+  'broken days',
+  /** No names, tabs between the cells, and commas in every day and amount. */
+  'commas in cells',
 ] as const;
 export type Twist = (typeof twists)[number];
 
@@ -81,6 +93,10 @@ interface TrueRow {
   isReversal: boolean;
   /** There is something where the amount belongs, and it is none. */
   isDamaged: boolean;
+  /** The amount is not in the file any more, and nothing in the row shows that. */
+  isLost: boolean;
+  /** The file says that there is another day, and that one is broken. */
+  isDayDamaged: boolean;
 }
 
 export interface WrittenFile {
@@ -109,6 +125,7 @@ const dateStyles = [
   ([y, m, d]: Day) => `${y}${pad(m)}${pad(d)}`,
 ];
 type Day = [number, number, number];
+const wordyDate = ([y, m, d]: Day) => `${months[m - 1]} ${d}, ${y}`;
 
 const usualNames = {
   date: ['Date', 'Transaction Date', 'Date de l\u2019op\u00e9ration'],
@@ -124,6 +141,12 @@ const strangeNames: Record<keyof typeof usualNames, string[]> = {
   ...{ type: ['Way', 'Kind'], balance: ['Then', 'After'] },
 };
 
+/** For the two amounts and the two balances of a file alike, so that no name tells which is which. */
+const rivalNames = {
+  amount: ['Amount', 'Billed', 'Amount (CAD)', 'Amount (USD)', 'Foreign amount'],
+  balance: ['Balance', 'New balance', 'Closing balance', 'Balance (CAD)', 'Balance (USD)'],
+};
+
 export function writeFile(random: Random): WrittenFile {
   const { chance, int, pick } = random;
   const twisted = new Set([0.5, 0.2].flatMap((share) => (chance(share) ? pick(twists) : [])));
@@ -135,9 +158,13 @@ export function writeFile(random: Random): WrittenFile {
       ? 'typed'
       : has('both currencies')
         ? 'per currency'
-        : pick(layouts);
-  const names = pick([usualNames, usualNames, usualNames, strangeNames, null]);
-  const hasBalance = chance(0.6);
+        : has('pending amount')
+          ? pick(['minus', 'brackets', 'turned', 'debit first'])
+          : pick(layouts);
+  const isAllCommas = has('commas in cells');
+  const names = isAllCommas ? null : pick([usualNames, usualNames, usualNames, strangeNames, null]);
+  // With one balance alone, the file says that the amounts which go with it are the ones.
+  const hasBalance = has('two balances') || chance(has('pending amount') ? 0.9 : 0.6);
   const isMany = (chance(0.1) || has('accounts differ')) && names === usualNames;
   const accounts = isMany ? ['00000-111', '00000-222'] : [''];
   const isOwed = chance(0.5);
@@ -149,24 +176,30 @@ export function writeFile(random: Random): WrittenFile {
       : isOwed && (account === accounts[1] ? otherKind : kind) !== 'cash'
         ? 'owed'
         : 'held';
-  const decimal = has('bare decimals') || chance(0.2) ? ',' : '.';
-  const delimiter = has('bare decimals')
-    ? ','
-    : decimal === ','
-      ? pick([';', ';', '\t', ','])
-      : pick([',', ',', ',', ';', '\t', '|']);
+  const decimal = !isAllCommas && (has('bare decimals') || chance(0.2)) ? ',' : '.';
+  const delimiter = isAllCommas
+    ? '\t'
+    : has('bare decimals')
+      ? ','
+      : decimal === ','
+        ? pick([';', ';', '\t', ','])
+        : pick([',', ',', ',', ';', '\t', '|']);
   const filler = pick(['', '', '-', '0', '\u2014']);
   const hasCents = chance(0.93);
-  const writeDate = pick(dateStyles);
+  const writeDate = isAllCommas ? wordyDate : pick(dateStyles);
   const count = chance(0.03) ? int(310, 700) : int(1, 12);
   const hasNoise = chance(0.25);
   const hasReversals = chance(0.2);
-  const sizes = chance(0.2) ? [2000] : [500, 1200, 2000, 9900, 40_000, 125_000];
+  const sizes = isAllCommas
+    ? [100_000, 106_992, 2_500_000]
+    : chance(0.2)
+      ? [2000]
+      : [500, 1200, 2000, 9900, 40_000, 125_000];
   const shareIn = pick([0, 0.1, 0.3, 0.3, 0.5, 0.9]);
 
   const money = (cents: number) => {
     const [whole = '', part = ''] = (Math.abs(cents) / 100).toFixed(2).split('.');
-    const mark = decimal === ',' ? pick([' ', '.', '']) : pick([',', '']);
+    const mark = decimal === ',' ? pick([' ', '.', '']) : isAllCommas ? ',' : pick([',', '']);
     const grouped = whole.replaceAll(/\B(?=(\d{3})+$)/g, mark);
     const isWhole = !hasCents && part === '00';
     return `${cents < 0 ? '-' : ''}${grouped}${isWhole ? '' : decimal + part}`;
@@ -181,7 +214,8 @@ export function writeFile(random: Random): WrittenFile {
   let day = Date.UTC(2024, int(0, 11), int(1, 28));
   const events = Array.from({ length: count }, (_, i) => {
     day += has('one day') ? 0 : int(0, 2) * 86_400_000;
-    const size = pick([...sizes, hasCents ? int(1, 90_000) : 100 * int(1, 900)]);
+    const other = isAllCommas ? int(100_000, 900_000) : int(1, 90_000);
+    const size = pick([...sizes, hasCents ? other : 100 * int(1, 900)]);
     const isIn =
       layout !== 'only debits' && (isNew && i < accounts.length ? true : chance(shareIn));
     const account = accounts[i % accounts.length] ?? '';
@@ -282,13 +316,17 @@ export function writeFile(random: Random): WrittenFile {
         ? 'Cheques'
         : (has('partly another') || has('partly another pair')) && name === 'amount'
           ? pick(['Amount', 'Foreign Amount', 'Billed', 'Settled', 'Transaction amount', 'Net'])
-          : has('misnamed') && name === 'amount'
-            ? pick(
-                hasCents ? ['Balance change', 'Moved', 'Cheque', 'Reference'] : ['Balance change'],
-              )
-            : has('misnamed') && name === 'balance'
-              ? pick(['Amount', 'Value', 'Total'])
-              : pick(names[name]);
+          : has('two balances') && (name === 'amount' || name === 'balance')
+            ? pick(rivalNames[name])
+            : has('misnamed') && name === 'amount'
+              ? pick(
+                  hasCents
+                    ? ['Balance change', 'Moved', 'Cheque', 'Reference']
+                    : ['Balance change'],
+                )
+              : has('misnamed') && name === 'balance'
+                ? pick(['Amount', 'Value', 'Total'])
+                : pick(names[name]);
   const amountHeads =
     layout === 'per currency'
       ? pick([
@@ -324,7 +362,7 @@ export function writeFile(random: Random): WrittenFile {
   /** Columns that hold money that did not move, or the same money in another way. */
   const seconds: {
     name: string;
-    write: (amount: number, before: number, account: string) => string;
+    write: (amount: number, before: number, account: string, isWaiting: boolean) => string;
   }[] = [];
   if (has('second amount')) {
     const [share, isWhole] = [pick([0.75, 1.13, 1.35]), chance(0.7)];
@@ -351,6 +389,51 @@ export function writeFile(random: Random): WrittenFile {
         spent -= amount;
         return money(spent);
       },
+    });
+  }
+  if (has('two balances')) {
+    const [share, isPair] = [pick([0.73, 1.35, 0.5]), chance(0.5)];
+    const other = (amount: number) => Math.round(amount * share);
+    let total = chance(0.5) ? 0 : int(-50_000, 300_000);
+    if (isPair) {
+      const heads = pick([
+        ['Withdrawals', 'Deposits'],
+        ['Spent', 'Received'],
+        ['Debit', 'Credit'],
+      ]);
+      for (const [index, name] of heads.entries()) {
+        const isShown = (amount: number) => amount < 0 === (index === 0);
+        const write = (amount: number) =>
+          isShown(amount) ? money(Math.abs(other(amount))) : empty();
+        seconds.push({ name, write });
+      }
+    } else {
+      seconds.push({ name: pick(rivalNames.amount), write: (amount) => money(other(amount)) });
+    }
+    seconds.push({
+      name: pick(rivalNames.balance),
+      write: (amount, _, __, isWaiting) => {
+        if (isWaiting) return '';
+        total += other(amount);
+        return money(total);
+      },
+    });
+  }
+  if (has('pending amount')) {
+    const isTurned = layout === 'turned';
+    seconds.push({
+      name: pick(['Pending amount', 'Pending', 'Not posted yet', 'Amount']),
+      write: (amount, _, __, isWaiting) =>
+        isWaiting ? money(isTurned ? -amount : amount) : pick([money(0), empty()]),
+    });
+  }
+  const noted = events.map(() => has('trimmed') && chance(0.3));
+  if (has('trimmed')) {
+    const [isOnlyNoted, share] = [chance(0.7), pick([0.74, 1.35])];
+    let turn = 0;
+    seconds.push({
+      name: pick(rivalNames.amount),
+      write: (amount) => (noted[turn++] || !isOnlyNoted ? money(Math.round(amount * share)) : ''),
     });
   }
   if (has('partly another') || has('partly another pair')) {
@@ -394,7 +477,8 @@ export function writeFile(random: Random): WrittenFile {
   }
   const isSecondFirst = chance(0.4);
   const isBalanceFirst = chance(0.5);
-  const hasSecondDate = chance(0.1) || has('two posted dates');
+  const hasSecondDate = chance(0.1) || has('two posted dates') || has('broken days');
+  const isFirstBroken = chance(0.5);
   const secondDate =
     has('two posted dates') && names === usualNames
       ? 'Date posted'
@@ -416,8 +500,22 @@ export function writeFile(random: Random): WrittenFile {
   const [isOnLast, isOpening] = [chance(0.6), chance(0.4)];
   const opening = new Map<string, number>();
   const isSameDay = (i: number, j: number) => +(events[j]?.day ?? 0) === +(events[i]?.day ?? 0);
+  const brokenDay = pick([broken, '#REF!', writeDate([2024, 2, 30])]);
+  // Without a name, a column that is all words is not one of days to anybody. A name such as "When"
+  // does not help the detection yet, so it is not held to that.
+  const isKnownDay = names === usualNames || (!names && /2024/.test(brokenDay));
+  const isDayBroken = has('broken days') && isFirstBroken;
+  /** Cuts off the end, takes a cell out of the middle, or puts one in. */
+  const breakRow = (row: string[]) => {
+    const place = int(1, row.length - 1);
+    if (has('cut off')) row.length = Math.max(2, place);
+    else if (has('one short')) row.splice(place, 1);
+    else if (has('moved cells') && chance(0.5)) row.push(...row.splice(place, 1).map(() => ''));
+    else if (has('moved cells')) row.splice(place, 0, pick(['', 'x']));
+  };
   const written = events.map((event, i) => {
-    const isPending = (hasStatus || hasPending) && i >= count - 2 && chance(0.5);
+    const isApart = has('pending amount') && i >= count - 2 && chance(0.8);
+    const isPending = isApart || ((hasStatus || hasPending) && i >= count - 2 && chance(0.5));
     const hasProblem = (hasNoise || has('damaged')) && unreadable > 0 && chance(0.15 + damage);
     if (hasProblem) unreadable--;
     const problem = !hasProblem
@@ -436,13 +534,19 @@ export function writeFile(random: Random): WrittenFile {
       event.day.getUTCDate(),
     ];
     const isPlain = isPending && hasPending && !/first|typed/.test(layout);
-    const { cells, notation } = isPlain
-      ? { cells: [money(Math.abs(event.amount))], notation: '?' }
-      : writeAmount(event, i);
+    const { cells, notation } = isApart
+      ? {
+          cells: writeAmount(event, i).cells.map(() => pick([money(0), money(0), ''])),
+          notation: '?',
+        }
+      : isPlain
+        ? { cells: [money(Math.abs(event.amount))], notation: '?' }
+        : writeAmount(event, i);
     if (isPlain && layout === 'per currency') cells.push(empty());
     const later: Day = [ymd[0], ymd[1], Math.max(1, ymd[2] - 1)];
-    const dayCell =
-      problem === 'day'
+    const dayCell = isDayBroken
+      ? brokenDay
+      : problem === 'day'
         ? writeDate([ymd[0], 2, 30])
         : problem === 'no day'
           ? 'Pending'
@@ -451,7 +555,7 @@ export function writeFile(random: Random): WrittenFile {
             : writeDate(ymd);
     const showsBalance =
       !isWaiting &&
-      (showsAllBalances || chance(0.5)) &&
+      (has('two balances') || showsAllBalances || chance(0.5)) &&
       !(has('daily balance') && isSameDay(i, isOnLast ? i + 1 : i - 1)) &&
       !(has('gaps') && (accounts.length > 1 ? event.account === accounts[1] : chance(0.4)));
     const balance = balanceOf(event.account);
@@ -463,14 +567,18 @@ export function writeFile(random: Random): WrittenFile {
     const ofDay = isOpening ? (opening.get(event.account) ?? 0) : atEnd;
     const shown = has('daily balance') ? ofDay : has('misnamed earlier balance') ? before : now;
     const balanceCells = balance
-      ? [showsBalance ? money(balance === 'held' ? shown : -shown) : '']
+      ? [showsBalance || isApart ? money(balance === 'held' ? shown : -shown) : '']
       : [];
-    const secondCells = seconds.map(({ write }) => write(event.amount, before, event.account));
+    const secondCells = seconds.map(({ write }) =>
+      write(event.amount, before, event.account, isWaiting),
+    );
     const row = [
       ...extras.flatMap(({ isFirst, write }) => (isFirst ? [write()] : [])),
       ...(accounts.length > 1 ? [event.account] : []),
       ...[dayCell, payees[i] ?? ''],
-      ...(hasSecondDate ? [writeDate(later)] : []),
+      ...(hasSecondDate
+        ? [has('broken days') && !isFirstBroken ? brokenDay : writeDate(later)]
+        : []),
       ...(hasStatus ? [isPending ? 'Pending' : 'Posted'] : []),
       ...(isSecondFirst ? secondCells : []),
       ...(problem === 'amount' ? cells.map((cell) => (/\d/.test(cell) ? broken : cell)) : cells),
@@ -478,8 +586,23 @@ export function writeFile(random: Random): WrittenFile {
       ...extras.flatMap(({ isFirst, write }) => (isFirst ? [] : [write()])),
       ...(isSecondFirst ? [] : secondCells),
       ...(isBalanceFirst ? [] : balanceCells),
+      ...(has('trimmed') ? [noted[i] ? 'gift' : ''] : []),
     ];
-    return { event, row, notation, isPending: isWaiting, problem, now, showsBalance };
+    const width = row.length;
+    if (chance(0.4)) breakRow(row);
+    const isLeft = (texts: string[]) =>
+      texts.some((text) => /[1-9]/.test(text) && row.includes(text));
+    // A row that ends before any money, or that has another cell where the amount was, looks whole.
+    const isLost =
+      !(problem === 'amount' && row.includes(broken)) &&
+      (!isLeft([...cells, ...balanceCells, ...secondCells]) ||
+        // One row without names above it does not say how many cells there should be.
+        ((row.length === width || (!names && count === 1)) && !isLeft(cells)));
+    while (has('trimmed') && row.at(-1) === '') row.pop();
+    return {
+      ...{ event, row, notation, isPending: isWaiting, problem, now, showsBalance, isLost },
+      isDayDamaged: isDayBroken ? isKnownDay : problem === 'day' || problem === 'lost day',
+    };
   });
 
   const postedName = has('two posted dates') ? 'Posting Date' : 'Posted Date';
@@ -496,6 +619,7 @@ export function writeFile(random: Random): WrittenFile {
     ...extras.flatMap(({ isFirst, name }) => (isFirst ? [] : [name])),
     ...(isSecondFirst ? [] : seconds.map(({ name }) => name)),
     ...(isBalanceFirst ? [] : balanceHead),
+    ...(has('trimmed') ? ['Notes'] : []),
   ];
   const quote = (cell: string) =>
     (cell.includes(delimiter) && !has(/^\D*$/.test(cell) ? 'shifted' : 'bare decimals')) ||
@@ -514,14 +638,18 @@ export function writeFile(random: Random): WrittenFile {
     inFile.reverse().sort((a, b) => (+a.event.day - +b.event.day) * (isNewestFirst ? -1 : 1));
   }
   const lines = [...titles, ...(names ? [join(header)] : [])];
-  const rows = inFile.map(({ event, row, isPending, problem }): TrueRow => {
+  const rows = inFile.map(({ event, row, isPending, problem, isLost, isDayDamaged }): TrueRow => {
     if (hasNoise && chance(0.05)) lines.push('');
     lines.push(join(row));
     return {
       ...{ line: lines.length, account: event.account, isPending, isReversal: event.isReversal },
-      date: problem?.includes('day') ? null : event.day.toISOString().slice(0, 10),
+      date:
+        isDayBroken || isDayDamaged || problem === 'no day'
+          ? null
+          : event.day.toISOString().slice(0, 10),
       amount: event.amount,
       isDamaged: problem === 'amount',
+      ...{ isLost, isDayDamaged },
     };
   });
   const hasTotal = hasNoise && chance(0.3) && names !== null;
@@ -639,6 +767,7 @@ export function judge(file: WrittenFile, change: Partial<CsvMapping> = {}): Judg
   for (const row of file.rows) {
     const { line } = row;
     const read = byLine.get(line);
+    if (row.isLost) continue;
     const isMoney = row.amount !== null && row.amount !== 0;
     if (!read || read.amount === null || (!read.date && row.date)) {
       // Without a column for the days or the money, nothing of the file is read.
@@ -659,7 +788,9 @@ export function judge(file: WrittenFile, change: Partial<CsvMapping> = {}): Judg
     }
     // A row without an amount is not imported, whatever its day.
     const isUsed = read.amount !== null && read.date !== null;
-    if (isUsed && read.date !== row.date && row.date !== null) {
+    // Whoever skips the line of names takes away what says that a broken column has days.
+    const isDayKnown = row.date !== null || (row.isDayDamaged && change.skipRows === undefined);
+    if (isUsed && read.date !== row.date && isDayKnown) {
       report('date', line, covers(line, 'date', 'dateOrder', 'rows'));
     }
   }
