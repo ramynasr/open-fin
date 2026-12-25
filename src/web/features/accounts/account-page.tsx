@@ -18,6 +18,7 @@ import { useToday } from '@/web/lib/today';
 import { useAccountDialogs } from './account-dialogs';
 import { AccountMenu } from './account-menu';
 import { AccountRegister } from './account-register';
+import { ImportNote } from './import-notes';
 import { describeAccount } from './labels';
 import { accountQuery, useRemoveCorrection } from './queries';
 import { findPage, focusPage, useKeptFocus } from './use-kept-focus';
@@ -172,7 +173,7 @@ const exclusions = [
 const listOf = new Intl.ListFormat('en-CA', { type: 'conjunction' });
 
 function KeyFacts({ account }: { account: Account }) {
-  const { currency, creditLimit, interestRateBps, openingBalance, openingDate } = account;
+  const { currency, creditLimit, interestRateBps, openingBalance, openingDate, imported } = account;
   const left = availableCredit(account);
   const leftOut = exclusions.filter(([key]) => account[key]).map(([, label]) => label);
   return (
@@ -211,7 +212,9 @@ function KeyFacts({ account }: { account: Account }) {
           </Fact>
         )}
         {leftOut.length > 0 && <Fact label="Left out of">{listOf.format(leftOut)}</Fact>}
+        {imported && <Fact label="Imported through">{formatDate(imported.through)}</Fact>}
       </dl>
+      <ImportNote account={account} />
     </section>
   );
 }

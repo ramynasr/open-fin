@@ -1,5 +1,5 @@
 import { type Filter, pickedIn, type RecordList, recordLists, tidyFilter } from '../filters.ts';
-import { kindWords, type StateName, states } from './fields.ts';
+import { fileWord, kindWords, type StateName, states } from './fields.ts';
 import type { SearchNames } from './names.ts';
 import { isQuoteMark, quote, scan } from './scan.ts';
 import { writeAmounts, writeDates } from './values.ts';
@@ -62,5 +62,6 @@ export function printSearch(value: Filter, names: SearchNames): string {
     if (direction) add(direction, true);
   }
   add('in-reports', inReports);
+  if (filter.hasFiles !== undefined) parts.push(`${filter.hasFiles ? '' : '-'}has:${fileWord}`);
   return parts.join(' ');
 }

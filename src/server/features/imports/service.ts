@@ -142,6 +142,7 @@ function detectMapping(
   accountIds: ImportRoute['accountId'][],
   kinds: Kinds,
 ): Detected {
+  const institutions = accountIds.flatMap((id) => (id ? findAccount(db, id).institution : []));
   const {
     mapping,
     signature,
@@ -149,8 +150,20 @@ function detectMapping(
   }: Pick<Detected, 'bank'> & {
     mapping: ImportMapping;
     signature: string;
-  } = format === 'csv' ? detectCsv(text, today(), kinds) : detectOfx(db, text, accountIds);
-  const profiles = readProfiles(db, eq(importProfiles.headerHash, signature));
+  } =
+    format === 'csv'
+      ? detectCsv(text, today(), kinds, {
+          institutions: institutions.flatMap((name) => name ?? []),
+        })
+      : detectOfx(text, institutions);
+  // Rows without names that many banks write say neither whose file it is nor which way its signs
+  // go. So before the account is known, they find nothing that was saved for one of those banks. Nor
+  // for an account at any other bank, unless the number of the account is there to go by.
+  const isNameless = mapping.format === 'csv' && !mapping.hasHeader && !bank;
+  const isAnyones = isNameless && !accountIds.some(Boolean);
+  const profiles = readProfiles(db, eq(importProfiles.headerHash, signature)).filter(
+    ({ mapping }) => !isAnyones || (mapping.format === 'csv' && mapping.accountKey.length > 0),
+  );
   const profile = pickProfile(profiles, only(accountIds));
   const settled = profiles.flatMap(({ answers }) => answers.filter(isPerAccount));
   if (!profile || profile.mapping.format !== format || !hasColumns(text, profile.mapping)) {
@@ -159,16 +172,16 @@ function detectMapping(
   }
   return {
     ...{ mapping: profile.mapping, signature, bank, mappingFrom: 'profile' },
-    ...{ profileName: profile.name, profileAccountId: profile.accountId },
+    profileName: profile.name,
+    profileAccountId: isAnyones ? null : profile.accountId,
     known: joinAnswers(settled, profile.answers),
   };
 }
 
 /** Files of one account share their quirks, and those of a bank that Open Fin knows all do. */
-function detectOfx(db: Db, text: string, accountIds: ImportRoute['accountId'][]) {
+function detectOfx(text: string, institutions: (string | null)[]) {
   const read = (tag: string) =>
     new RegExp(`<${tag}>([^<\\r\\n]{0,80})`, 'i').exec(text)?.[1]?.trim() ?? '';
-  const institutions = accountIds.flatMap((id) => (id ? findAccount(db, id).institution : []));
   const bank = readOfxAsBank([read('ORG'), only(institutions)]);
   const parts = bank ? [bank.id] : [read('BANKID'), routeKey(read('ACCTID')), read('FID')];
   const signature = createHash('sha256')

@@ -300,6 +300,7 @@ changes nothing, also inside a larger database transaction, so catch it and go o
 | `missing_side` | One of the two was deleted, or was never there |
 | `rejected_pair` | The owner turned it down or unlinked it, in either order. Only for `import` and `rule` |
 | `already_linked` | One of the two is linked to a third line |
+| `is_refund` | One of the two, or the split it is a part of, is a refund the owner waited for |
 | `split_side` | One of the two is a whole split. Give the part instead |
 | `same_account` | Both are in one account |
 | `same_direction` | Both are money out or both money in, or one of them is zero |
@@ -420,6 +421,7 @@ What is told, and when:
 | `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
 | `goal_reached` | Each time what is saved comes to the target | Active goals, also right after a change to a goal or its entries. One that is completed or archived, or has money set aside in a closed account, is remembered without a word, so reopening it is no news |
 | `plan_low` | Low, and over: each once for a currency and month | What is left in the plan of this month (`readPlan`), against its income. Low is at 10 % (a setting) of the income or less, and over is below zero. A bill that passes both is told as over. Without income in the plan nothing is told. It also looks right after a change to the plan. A change to a goal, a series or an account waits for the next transaction or the daily look |
+| `refund_overdue` | The refund and its expected day, so a later day is news again | Refunds still expected 1 day (a setting) or more after their day, in open accounts. Not one whose day was over when it was entered, or when it was moved to that day (`markAsTold`) |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
@@ -950,6 +952,33 @@ the answers in the profile. Insisting against proof is never kept, or it would s
 every file to come.
 [`import-profiles.md`](import-profiles.md) says what a profile keeps.
 
+**The watched folder does what an owner who uploads each file would do** (`folder.ts`). Every five
+seconds `scanFolder` lists the `.csv`, `.ofx` and `.qfx` files in the folder itself, and gives each new
+one to `createFromFile`. It looks rather than wait to be told, because a network drive tells nothing.
+
+- A file is read once two looks in a row find it with the same size and time, so not while it is
+  still written. The folder's state is in `settings` (`imports.folder` and `imports.folderFiles`), so
+  a restart or a drive that was away reads nothing twice. Files that are gone stay known for a while,
+  as a drive can look empty for a moment. A name is kept with its long numbers cut.
+- A file with the bytes of an import that waits or is in place becomes no import. One that was undone
+  or thrown away comes back only when its time or its name is another one, and then waits for the
+  owner whatever the switches say. A file that changed takes the place of
+  its own preview, unless the owner has been there.
+- It saves by itself only when the owner has switched that on *and* there is nothing left to agree to:
+  no blocker; the way it is read comes from a saved profile or a verified one; the columns have names;
+  the file gives every account by a number that is known for it, as two banks can both have an account
+  called "Chequing"; a CSV file ends with a whole line, as a copy can stop within an amount; and there
+  is nothing that the page would point out, such as a row that cannot be read, a match, a remark on a
+  row, or a category or tag that is not here. A match only says that two rows are probably the same, so
+  somebody has to look.
+- Files stay where they are. When the owner wants that, an imported one is moved to `Imported` in the
+  folder, under a name that is free. Links are followed neither to files nor to that folder.
+- The folder that holds the database is refused. One inside it is fine, as a container may share no other.
+- A folder or a file that cannot be opened is an error on the import page, and is tried again.
+- Each look takes the database anew, and not before the folder has answered: a drive that hangs would
+  keep a restore waiting. A restore brings back what was known about the folder at the time, so files
+  that came since and are still in it come in again.
+
 An account that was deleted, or that has another currency by now, is no longer chosen. Its rows leave
 the preview until someone chooses another one.
 
@@ -980,6 +1009,13 @@ the preview until someone chooses another one.
 - A row that the owner deleted stays deleted. One that is gone for good leaves tombstones with the
   bank's ids and its content, one for each time the bank reported it. `import_tombstones.row_id` says
   which are of one transaction, because together they hide one row of a file and no more.
+- `accounts.imported_through` is the last day that any import still in place covers: the end of the
+  period in the file, or its last row. `readProgress` (`progress.ts`) turns it into the last day on
+  which a new download still joins up, by how far back the bank lets the owner go. The account pages
+  remind the owner in the two weeks before that day, and say that days may be missing after it. A bank
+  of which nobody wrote that down counts as 90 days. Dismissing the reminder keeps the last day imported
+  in `settings` (`imports.dismissedReminders`), and it stays away until an import covers a later day.
+  So undoing an import, or one of older days, does not bring it back.
 - An import links no transfers. No file names both sides of one, and two amounts that fit are a
   suggestion for the owner, which the page for transfers makes.
 - Restoring and deleting one side of a transfer go through
@@ -1201,6 +1237,7 @@ validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 're
 | `amount` | `1000..5000`, `1000..`, `..5000` | Size in minor units, whichever way the money went |
 | `status`, `kind` | `pending`, `income.transfer` | |
 | `reviewed`, `flagged` | `yes`, `no` | |
+| `files` | `yes`, `no` | Whether files are attached. A part of a split has those of the whole |
 | `direction` | `in`, `out` | Above zero, or not |
 | `counts` | `income`, `expense` | What a line counts as in reports, so nothing that is left out of them |
 | `reports` | `yes`, `no` | Whether a line is in reports |
@@ -1283,6 +1320,7 @@ one `Filter`. `src/shared/search/` has no state and no requests:
 | `date:today`, `2026-03`, `2026-q1`, `2026`, `>2026-03-01`, `2026-01-15..` | Stored as dates. An open end is today, or has no limit when it starts later than that |
 | `kind:income`, `spending`, `transfer` | The kind of category |
 | `is:pending`, `not:reviewed` | The states in `states` of `fields.ts`, which has every word there is |
+| `has:file`, `-has:file` | With files attached, or without |
 
 A new field of `Filter` needs a term here too, or `printSearch` would lose it. Add it to `randomFilter` in
 `search.test.ts`, which then fails until the parser and the printer agree.
@@ -1672,19 +1710,31 @@ contract is `src/shared/refunds.ts`.
   day.
 - **Only the owner links a credit** (`POST /:id/link`). `GET /:id/suggestions` offers up to five: money in, in the
   same account, at most 90 days from the expected day, of the same payee or of exactly the amount. They go
-  by payee, then amount, then day. The owner can also link any other credit in that currency.
+  by payee, then amount, then day. The owner can also link any other credit in that currency, which
+  `GET /:id/credits?text=` finds by its payee or notes: up to 20, the nearest to the expected day first.
 - **One credit is one thing**: not a part of a split, not the side of a transfer, not what pays a recurring
-  item, and not two refunds. The amounts may differ.
+  item, and not two refunds. A split is a transfer when a part of it is linked, or when all of its parts have
+  a category for transfers. Use `isRefundCredit` in a query that must leave a refund alone, and
+  `forgetCredits` where a transaction becomes something else, or an expected refund that still remembers it
+  could claim it back.
+- **A credit settles the whole refund**, also when the amounts differ.
+- **What was unlinked is not suggested again** for that refund (`refund_rejections`), but the search still finds
+  it. Undo of a link sends `isUndo`, which remembers nothing.
 - **Linking changes nothing in the credit**, with one exception: with `fileCredit` one without a category gets
   that of the refund, as a choice of the owner. Unlinking leaves it.
+- **A linked credit can still be filed as a transfer**, by hand or by a rule. The refund stays received, and
+  `isLeftOut` says that reports do not count its credit. The page shows that on the row.
 - **A `version`** goes with each change, link and deletion. An outdated one is a 409 `refund_changed`. One that
   was received has to be unlinked before it can be changed, but not before it can be deleted.
 - **The credit of a refund is left alone** by what works by itself: it pays no recurring item, is not proposed as
-  one, and is not taken as the other side of a repeating transfer. Undoing the import it came with asks first
+  one, and is not suggested, offered or linked as the side of a transfer, nor is a part of it. Undoing the import it came with asks first
   (see "Importing"), and then the refund is expected again.
-- Deleting a refund leaves its transaction. Deleting an account deletes the refunds expected in it. Those of a
-  closed account stay, for a credit from before it was closed.
+- Deleting a refund leaves its transaction. Deleting an account deletes its refunds, and the question before
+  that says how many. Those of a closed account stay, for a credit from before it was closed.
 - To count what is still to come, use `listExpected(db, today)`.
+- **The page** is `/calendar/refunds`, under the calendar and not in the main navigation. The names in the
+  calendar and the notice `refund_overdue` lead to it. Its link dialog selects nothing by itself, also when
+  only one credit fits.
 
 ## Comparing periods
 
@@ -1811,6 +1861,9 @@ transactions that are not saved yet have none. They are added and deleted at onc
 - **`cleanUp`** runs at the start and once a day. It takes access to the files away from other accounts. It renames a file that nothing refers to, to
   `<sha256>.unused`, deletes it thirty days later, and gives it its name back when it is needed again. So an owner
   who puts another database in place by hand does not lose every file at once.
+- **In lists.** Each transaction of the API has `files`, how many it has, which the register shows as a
+  paperclip. `hasFiles` of `Filter` finds them (`has:file`). So a query that takes a filter names
+  `attachments` in its `dependsOn`.
 - Adding a file and cleaning up both hold the write lock of the database, for two copies of the app.
 
 ## Backup and restore

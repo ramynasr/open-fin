@@ -1,15 +1,27 @@
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { and, eq, isNull, ne, or } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
   categories,
+  refundRejections,
   expectedRefunds as refunds,
   transactions,
+  transfers,
 } from '../../../db/schema/index.ts';
-import type { Refund, RefundCreate, RefundLink, RefundUpdate } from '../../../shared/refunds.ts';
+import type {
+  Refund,
+  RefundCreate,
+  RefundLink,
+  RefundUnlink,
+  RefundUpdate,
+} from '../../../shared/refunds.ts';
 import { fail } from '../../lib/errors.ts';
+import { inIds } from '../../lib/in-ids.ts';
+import { markAsTold } from '../../lib/notices.ts';
 import { payeeIdFor } from '../../lib/payees.ts';
 import { updateTransactions } from '../../lib/transactions.ts';
+import { withParts } from '../transactions/links.ts';
+import { refundOverdue } from './notices.ts';
 import { readRefund } from './read.ts';
 import { transfersAmong } from './suggest.ts';
 
@@ -67,7 +79,7 @@ export function updateRefund(
 ) {
   db.transaction((tx) => {
     const refund = findExpected(tx, id, version, on);
-    const { accountId, amount, categoryId } = changes;
+    const { accountId, amount, categoryId, expectedDate } = changes;
     // The amount was entered in the currency of the account, and says nothing in another one.
     if (accountId && amount === undefined && currencyOf(tx, accountId) !== refund.currency) {
       fail(422, 'That account has another currency, so enter the amount in it', {
@@ -81,6 +93,10 @@ export function updateRefund(
       .set({ ...changes, payeeId, updatedAt })
       .where(eq(refunds.id, id))
       .run();
+    // Like entering one: whoever moves it to a day that is over knows that it is.
+    if (expectedDate && expectedDate !== refund.expectedDate && expectedDate < on) {
+      markAsTold(tx, refundOverdue, { subject: id, period: expectedDate });
+    }
   });
 }
 
@@ -136,6 +152,12 @@ export function linkCredit(
     }
     // One that only remembers it, from when it was in another currency, must not claim it back later.
     tx.update(refunds).set({ transactionId: null }).where(isOfAnother).run();
+    // The same goes for a transfer whose other side is deleted, and could come back.
+    const lineIds = withParts(tx, [transactionId]);
+    const { outTransactionId, inTransactionId } = transfers;
+    tx.delete(transfers)
+      .where(or(inIds(outTransactionId, lineIds), inIds(inTransactionId, lineIds)))
+      .run();
 
     const updatedAt = new Date().toISOString();
     tx.update(refunds).set({ transactionId, updatedAt }).where(eq(refunds.id, id)).run();
@@ -153,14 +175,27 @@ const isSplit = (db: Db, id: string) =>
     .where(and(eq(transactions.parentId, id), isNull(transactions.deletedAt)))
     .get() !== undefined;
 
-/** The refund is expected again. The credit keeps everything, also a category it got with the link. */
-export function unlinkCredit(db: Db, id: string, version: string, on: string) {
+/**
+ * For what makes these transactions something else. A refund that only remembers one of them, from when
+ * its amount or a currency was another, must not claim it back later.
+ */
+export function forgetCredits(db: Db, transactionIds: string[]) {
+  const isTheirs = inIds(refunds.transactionId, transactionIds);
+  db.update(refunds).set({ transactionId: null }).where(isTheirs).run();
+}
+
+/**
+ * The refund is expected again, and the credit is not suggested for it any more, unless this only
+ * undoes the link. The credit keeps everything, also a category it got with the link.
+ */
+export function unlinkCredit(db: Db, id: string, { version, isUndo }: RefundUnlink, on: string) {
   db.transaction((tx) => {
-    const { status } = findAsShown(tx, id, version, on);
-    if (status === 'expected') {
-      fail(409, 'This refund has not arrived yet', { code: 'is_expected' });
-    }
+    const { credit } = findAsShown(tx, id, version, on);
+    if (!credit) fail(409, 'This refund has not arrived yet', { code: 'is_expected' });
     const updatedAt = new Date().toISOString();
     tx.update(refunds).set({ transactionId: null, updatedAt }).where(eq(refunds.id, id)).run();
+    if (isUndo) return;
+    const refused = { refundId: id, transactionId: credit.id };
+    tx.insert(refundRejections).values(refused).onConflictDoNothing().run();
   });
 }

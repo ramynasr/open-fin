@@ -122,8 +122,19 @@ export interface Account {
   recurring: string[];
   /** Names of the goals that have set money aside here, also when it was withdrawn since. */
   goals: string[];
+  /** How many refunds should come, or came, into this account. They are deleted with it. */
+  refunds: { expected: number; received: number };
   /** At the end of today. */
   balance: number;
+  /** How far imports go, or null while there are none. */
+  imported: {
+    through: string;
+    /** The last day on which a new download still joins up with that, as far as anyone knows. */
+    until: string;
+    daysBack: number;
+    /** `soon` in the two weeks up to that day, and `late` after it, unless that was dismissed. */
+    state: 'fine' | 'soon' | 'late';
+  } | null;
   /** The part of the balance that is set aside for goals. */
   setAside: number;
   /** What is left of the balance. Below zero when less is there than was set aside. */

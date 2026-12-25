@@ -24,6 +24,7 @@ import {
 import { inIds } from '../../lib/in-ids.ts';
 import { linkOccurrences } from '../../lib/transactions.ts';
 import { isRefundCredit } from '../refunds/read.ts';
+import { forgetCredits } from '../refunds/service.ts';
 import { readClosings } from './closed-accounts.ts';
 import type { SeriesRow } from './generate.ts';
 import { type Match, matchPayments, type OpenOccurrence, type Payment } from './matching.ts';
@@ -47,6 +48,10 @@ export function payOccurrences(db: Db, matches: Match[]) {
   const ids = matches.map((match) => match.occurrenceId);
   forgetPayments(db, ids);
   linkOccurrences(db, matches);
+  forgetCredits(
+    db,
+    matches.map(({ transactionId }) => transactionId),
+  );
   db.update(occurrences).set({ status: 'paid' }).where(inIds(occurrences.id, ids)).run();
 }
 

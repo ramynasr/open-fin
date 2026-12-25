@@ -1,4 +1,8 @@
+import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
+import { addDays, today } from '../src/shared/dates';
+import { formatDate } from '../src/web/lib/date-text';
 import { expect, test } from './test';
 
 const overflowOf = (page: Page) =>
@@ -16,9 +20,10 @@ async function addAccount(page: Page, url: string, name: string) {
 }
 
 /** Chooses a fixture for the account that is open on the import page. */
-async function choose(page: Page, file: string) {
-  await page.getByLabel('Statement file').setInputFiles(`fixtures/imports/${file}`);
-  await expect(page.getByRole('heading', { name: file, level: 1 })).toBeVisible();
+async function choose(page: Page, file: string, path = `fixtures/imports/${file}`) {
+  await page.getByLabel('Statement file').setInputFiles(path);
+  const name = basename(file);
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
 }
 
 /** Chooses from a menu, and waits until it is gone: it would be in the way of the next one. */
@@ -28,17 +33,17 @@ async function pick(page: Page, menu: Locator, option: string) {
   await expect(page.getByRole('option')).toHaveCount(0);
 }
 
-/** Agrees to all that is asked, one after another. */
+/** Agrees to all that is asked, one after another. A question can wait for the one before it. */
 async function agreeToAll(page: Page) {
   const agree = page.getByRole('button', { name: 'This is right' });
+  const open = page.getByRole('list', { name: 'Still open' }).getByRole('listitem');
   await expect(agree.first()).toBeVisible();
-  while ((await agree.count()) > 0) {
+  while ((await open.count()) > 0) {
     await expect(agree.first()).toBeEnabled();
-    const before = await agree.count();
+    const before = await open.count();
     await agree.first().click();
-    await expect(agree).not.toHaveCount(before);
+    await expect(open).not.toHaveCount(before);
   }
-  await expect(page.getByRole('list', { name: 'Still open' })).toHaveCount(0);
 }
 
 async function openAccount(page: Page, name: string) {
@@ -48,12 +53,12 @@ async function openAccount(page: Page, name: string) {
 }
 
 /** Opens the import from the account's page, as an owner would. */
-async function importInto(page: Page, url: string, name: string, file: string) {
+async function importInto(page: Page, url: string, name: string, file: string, path?: string) {
   await page.goto(`${url}/accounts`);
   await openAccount(page, name);
   await page.getByRole('link', { name: 'Import' }).last().click();
   await expect(page.getByRole('combobox', { name: 'Account' })).toContainText(name);
-  await choose(page, file);
+  await choose(page, file, path);
 }
 
 async function balanceIs(page: Page, url: string, name: string, balance: string) {
@@ -194,6 +199,122 @@ test('one file of RBC fills accounts in two currencies, and its QFX file adds no
   await expect(page.getByText(/already here/)).toBeVisible();
   await expect(page.getByText(/added/)).toHaveCount(0);
   await balanceIs(page, url, 'Teal Everyday', '$1,313.83');
+});
+
+test('files dropped into the watched folder wait for the owner, and add nothing twice', async ({
+  page,
+  freshApp: { url },
+}, testInfo) => {
+  // A file has to stay as it is for some seconds before it is read.
+  test.setTimeout(120_000);
+  const folder = testInfo.outputPath('statements');
+  await mkdir(folder, { recursive: true });
+  const accounts = [
+    ['Chequing ending in 0001', 'Teal Everyday', 'chequing', 'CAD'],
+    ['Savings ending in 0002', 'Teal Rainy Days', 'savings', 'CAD'],
+    ['Savings ending in 0003', 'Teal Dollars', 'savings', 'USD'],
+    ['Visa ending in 4242', 'Teal Card', 'credit_card', 'CAD'],
+    ['Visa ending in 5151', 'Teal Dollar Card', 'credit_card', 'USD'],
+  ];
+  for (const [, name, type, currency] of accounts) {
+    const data = { name, type, currency, institution: 'RBC' };
+    expect((await page.request.post(`${url}/api/accounts`, { data })).ok()).toBe(true);
+  }
+  const open = async () => {
+    await page.goto(`${url}/settings/import`);
+    await expect(page.getByRole('heading', { name: 'Watched folder' })).toBeVisible();
+  };
+  const drop = (from: string, name = from) =>
+    copyFile(`fixtures/imports/ca/${from}`, join(folder, name));
+  const arrived = (name: string) =>
+    expect(page.getByRole('link', { name, exact: true })).toBeVisible({ timeout: 30_000 });
+
+  await open();
+  await page.getByRole('textbox', { name: 'Folder' }).fill(folder);
+  await page.getByRole('button', { name: 'Watch this folder' }).click();
+  await expect(page.getByText('Open Fin looks at it every few seconds.')).toBeVisible();
+  await drop('rbc.csv');
+  await arrived('rbc.csv');
+  expect(await overflowOf(page)).toBe(0);
+  await page.getByRole('link', { name: 'rbc.csv', exact: true }).click();
+  for (const [file = '', name = ''] of accounts) {
+    await pick(page, page.getByRole('combobox', { name: `Account for ${file}` }), name);
+  }
+  await agreeToAll(page);
+  await page.getByRole('button', { name: 'Import 16 transactions' }).click();
+  await expect(page.getByText('16 added.')).toBeVisible();
+  await balanceIs(page, url, 'Teal Everyday', '$1,313.83');
+  await balanceIs(page, url, 'Teal Dollars', '-US$38.88');
+
+  // The same file again is no import at all, and another file of the same days adds nothing.
+  await open();
+  await drop('rbc.csv', 'rbc again.csv');
+  const files = page.getByRole('list', { name: 'Files in the folder' });
+  await expect(files).toContainText('It is already imported.', { timeout: 30_000 });
+  await drop('rbc.qfx');
+  await arrived('rbc.qfx');
+  await expect(page.getByRole('link', { name: 'rbc again.csv' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'rbc.qfx', exact: true }).click();
+  await expect(total(page, 'Added')).toHaveText('0');
+  await agreeToAll(page);
+  await page.getByRole('button', { name: /^(Import \d|Finish)/ }).click();
+  await expect(page.getByText(/already here/)).toBeVisible();
+  await expect(page.getByText(/added/)).toHaveCount(0);
+
+  // By now all is known and agreed to, so the next one needs nobody.
+  await open();
+  await page.getByRole('switch', { name: 'Import by itself what needs no check' }).click();
+  await page.getByRole('switch', { name: /^Move imported files/ }).click();
+  const names = (await readFile('fixtures/imports/ca/rbc.csv', 'utf8')).split('\n')[0];
+  const row = 'Chequing,00000-1110001,4/7/2026,,"Service fee","MONTHLY FEE",-4.00,';
+  await writeFile(join(folder, 'april.csv'), `${names}\n${row}\n`);
+  await arrived('april.csv');
+  await expect(page.getByText('1 added', { exact: true }).first()).toBeVisible();
+  await expect.poll(() => readdir(folder), { timeout: 30_000 }).toEqual(['Imported']);
+  expect((await readdir(join(folder, 'Imported'))).sort()).toEqual([
+    ...['april.csv', 'rbc again.csv', 'rbc.csv', 'rbc.qfx'],
+  ]);
+  await balanceIs(page, url, 'Teal Everyday', '$1,309.83');
+});
+
+test('a file of another bank is known by its account, which then says how far it is imported', async ({
+  page,
+  freshApp: { url },
+}, testInfo) => {
+  const response = await page.request.post(`${url}/api/accounts`, {
+    data: { name: 'Puffin', type: 'chequing', institution: 'TD Canada Trust' },
+  });
+  expect(response.ok()).toBe(true);
+
+  // Its days are so long ago that the bank would not have those after them any more, on any date.
+  const last = addDays(today(), -200);
+  const text = await readFile('fixtures/imports/ca/td.csv', 'utf8');
+  const file = testInfo.outputPath('td.csv');
+  const moved = text.replaceAll(/^04\/(\d\d)\/2026/gm, (_, day) =>
+    addDays(last, Number(day) - 15).replace(/^(\d+)-(\d+)-(\d+)$/, '$2/$3/$1'),
+  );
+  await writeFile(file, moved);
+  await importInto(page, url, 'Puffin', 'td.csv', file);
+  await expect(page.getByText('It looks like a file from TD')).toBeVisible();
+  await agreeToAll(page);
+  await page.getByRole('button', { name: /^Import 5/ }).click();
+  await expect(page.getByRole('heading', { name: 'td.csv', level: 1 })).toBeVisible();
+
+  await page.goto(`${url}/accounts`);
+  const reminder = page.getByText(`Not imported since ${formatDate(last)}`);
+  await expect(reminder).toBeVisible();
+  expect(await overflowOf(page)).toBe(0);
+  await openAccount(page, 'Puffin');
+  const details = page.getByRole('region', { name: 'Details' });
+  await expect(details).toContainText('Imported through');
+  await expect(details.getByRole('note')).toContainText('the last 120 days');
+  expect(await overflowOf(page)).toBe(0);
+
+  await details.getByRole('button', { name: 'Dismiss the import reminder of Puffin' }).click();
+  await expect(details.getByRole('note')).toHaveCount(0);
+  await page.goto(`${url}/accounts`);
+  await expect(page.getByRole('link', { name: 'Puffin' }).first()).toBeVisible();
+  await expect(reminder).toHaveCount(0);
 });
 
 test('what a file does not say is asked, and nothing is saved before', async ({

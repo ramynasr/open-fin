@@ -44,6 +44,7 @@ export const filterSchema = z
     status: z.enum(transactionStatuses).optional(),
     reviewed: z.boolean().optional(),
     flagged: z.boolean().optional(),
+    hasFiles: z.boolean().optional(),
     kinds: z.array(z.enum(categoryKinds)).optional(),
     countsAs: z.enum(countedSides).optional(),
     inReports: z.boolean().optional(),
@@ -220,7 +221,9 @@ const picked = <List extends RecordList>(
   };
 };
 
-const yesOrNo = <Key extends 'reviewed' | 'flagged' | 'inReports'>(key: Key): Param<Key> => ({
+const yesOrNo = <Key extends 'reviewed' | 'flagged' | 'hasFiles' | 'inReports'>(
+  key: Key,
+): Param<Key> => ({
   fields: [key],
   write: ({ [key]: value }) => (value === undefined ? undefined : value ? 'yes' : 'no'),
   read: (text) => (text === 'yes' || text === 'no' ? { [key]: text === 'yes' } : null),
@@ -293,6 +296,7 @@ const params = {
   },
   reviewed: yesOrNo('reviewed'),
   flagged: yesOrNo('flagged'),
+  files: yesOrNo('hasFiles'),
   kind: {
     fields: ['kinds'],
     write: ({ kinds }) =>

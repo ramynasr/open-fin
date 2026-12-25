@@ -6,6 +6,7 @@ import { type Currency, moneySchema } from './money.ts';
 /** How many days from the expected date a credit can be to be suggested. */
 export const suggestedWithinDays = 90;
 export const mostSuggestions = 5;
+export const mostFound = 20;
 
 const refundFields = z.strictObject({
   /** Finds the payee with this name, or adds one. */
@@ -43,6 +44,9 @@ export type RefundCreate = z.infer<typeof refundCreate>;
 export const refundUpdate = refundFields.partial().extend({ version });
 export type RefundUpdate = z.infer<typeof refundUpdate>;
 
+/** `GET /api/refunds/:id/credits`: every credit that can be linked and has this in its payee or notes. */
+export const creditQuery = z.strictObject({ text: z.string().trim().min(1).max(200) });
+
 /** `POST /api/refunds/:id/link`: this credit is the refund. */
 export const refundLink = z.strictObject({
   transactionId: idSchema,
@@ -56,7 +60,12 @@ export const refundLink = z.strictObject({
 export type RefundLink = z.infer<typeof refundLink>;
 
 /** `POST /api/refunds/:id/unlink` */
-export const refundUnlink = z.strictObject({ version });
+export const refundUnlink = z.strictObject({
+  version,
+  /** Takes back a link that was just made, so the credit can still be suggested. */
+  isUndo: z.boolean().default(false),
+});
+export type RefundUnlink = z.infer<typeof refundUnlink>;
 
 /** `DELETE /api/refunds/:id` */
 export const refundDelete = z.strictObject({ version });
@@ -91,6 +100,8 @@ export interface Refund {
   /** Still expected after its day. */
   overdue: boolean;
   credit: RefundCredit | null;
+  /** The credit was filed as a transfer since it was linked, so no report counts it. */
+  isLeftOut: boolean;
   /** Stands for all of it but the credit's own details. */
   version: string;
 }

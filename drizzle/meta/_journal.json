@@ -50,6 +50,13 @@
       "when": 1798222965207,
       "tag": "0006_recurring-kept-amount",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1798224804191,
+      "tag": "0007_refund-rejections",
+      "breakpoints": true
     }
   ]
 }

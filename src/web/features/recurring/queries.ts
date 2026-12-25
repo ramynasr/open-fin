@@ -22,7 +22,7 @@ import { api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 import { useIsHere } from '@/web/lib/use-is-here';
 
-const dependsOn = ['transactions', 'accounts', 'payees', 'categories'] as const;
+const dependsOn = ['transactions', 'accounts', 'payees', 'categories', 'refunds'] as const;
 
 /** Every series, with the totals. */
 export const seriesQuery = featureQuery({

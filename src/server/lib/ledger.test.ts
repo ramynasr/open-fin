@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../db/client.ts';
-import { transactions } from '../../db/schema/index.ts';
+import { attachments, transactions } from '../../db/schema/index.ts';
 import { saveAnchor, setOpeningBalance } from './anchors.ts';
 import {
   accountBalance,
@@ -412,6 +412,24 @@ describe('filters', () => {
       [trip, work].toSorted(),
       [trip, work].toSorted(),
     ]);
+  });
+
+  it('find each part of a split that has files, once', () => {
+    const files = (transactionId: string, ...keys: string[]) =>
+      db
+        .insert(attachments)
+        .values(
+          keys.map((storageKey) => ({
+            ...{ transactionId, storageKey, fileName: 'a.pdf', mimeType: 'application/pdf' },
+            size: 1,
+          })),
+        )
+        .run();
+    files(spend(-1).id, 'a', 'b');
+    spend(-2);
+    files(spend(-7, { parts: [{ amount: -3 }, { amount: -4 }] }).id, 'c');
+    expect(amounts({ hasFiles: true })).toEqual([-1, -3, -4]);
+    expect(amounts({ hasFiles: false })).toEqual([-2]);
   });
 
   it('keep lines without a payee when payees are left out', () => {

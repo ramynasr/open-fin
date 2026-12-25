@@ -3,8 +3,8 @@ import { refuseFile } from './decode.ts';
 
 const letters = 'ABCDEFGHIJKLMNOP';
 
-/** Numbers of accounts are written with and without dashes and spaces. */
-const plain = (key: string) => key.replaceAll(/[\s-]/g, '').toUpperCase();
+/** Numbers of accounts are written with and without dashes, spaces and quotes. */
+const plain = (key: string) => key.replaceAll(/[\s'"-]/g, '').toUpperCase();
 const digitsOf = (key: string) => key.replaceAll(/\D/g, '');
 
 /**
@@ -31,8 +31,12 @@ const isWholeNumber = (text: string) =>
   /^\d[\d\s-]*$/.test(text) && digitsOf(text).length >= 13 && digitsOf(text).length <= 19;
 
 /** What to show and keep of a cell that has another role. `isAccount` says what its column holds. */
-export const hideNumber = (text: string, isAccount: boolean) =>
-  isWholeNumber(text) || (isAccount && /^[#*x\d][#*x\d\s-]*$/i.test(text)) ? shownKey(text) : text;
+export function hideNumber(text: string, isAccount: boolean): string {
+  // Some banks put quotes around a number, so that a spreadsheet leaves it as it is.
+  const bare = text.replaceAll(/^['"\s]+|['"\s]+$/g, '');
+  const isNumber = isWholeNumber(bare) || (isAccount && /^[#*x\d][#*x\d\s-]*$/i.test(bare));
+  return isNumber ? shownKey(bare) : text;
+}
 
 /**
  * The same for all rows of a file, of which most have the same number. Two numbers that would look
@@ -72,3 +76,13 @@ export function hideNumbers(text: string, keys: string[]): string {
   }
   return text;
 }
+
+/**
+ * Leaves the last four digits of every number that is long enough to be one of an account, for a
+ * text from a file whose accounts are not known. Days stay.
+ */
+export const maskNumbers = (text: string) =>
+  text.replaceAll(
+    /(?<day>(?<!\d)(?:19|20)\d\d([-_. ]?)(?:0[1-9]|1[0-2])\2(?:0[1-9]|[12]\d|3[01])(?!\d))|\d(?:[\s._-]*\d){6,}/g,
+    (found, day) => day ?? digitsOf(found).slice(-4),
+  );
