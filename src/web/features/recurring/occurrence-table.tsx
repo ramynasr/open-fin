@@ -54,7 +54,11 @@ export function OccurrenceTable({
   useEffect(() => {
     open.current = editor.open;
   });
-  const openPayment = useCallback((id: string) => open.current(id), []);
+  const openPayment = useCallback(
+    // Not over a dialog of this page that was opened before the answer came.
+    (id: string) => open.current(id, () => !document.querySelector('[role$=dialog]')),
+    [],
+  );
 
   // The parts of a row are plain functions, so they can be used in a table and in a card.
   const parts = useMemo(() => {

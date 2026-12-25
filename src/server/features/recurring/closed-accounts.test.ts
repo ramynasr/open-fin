@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../../db/client.ts';
+import type { Projection } from '../../../shared/calendar.ts';
 import type {
   Occurrence,
   OccurrenceQuery,
@@ -297,4 +298,32 @@ it('takes no closed account that it did not have', async () => {
   // What it has already is no reason to refuse another change.
   await setClosed(everyday, true);
   expect((await call('PATCH', `/${id}`, { notes: 'Ask about it' })).status).toBe(200);
+});
+
+it.each([
+  ['leaves', () => everyday],
+  ['goes to', () => savings],
+])('is no money to come while the account it %s is closed', async (_, closing) => {
+  await create({ kind: 'transfer', toAccountId: savings });
+  /** The days that the projected balances count something of it, on both accounts. */
+  const projected = async () => {
+    const query = `span=2w&account=${everyday}.${savings}`;
+    const { body } = await requester(app, '/api/calendar')('GET', `/projection?${query}`);
+    const { currencies, overdue } = body as Projection;
+    const dates = currencies.flatMap(({ events }) => events.map(({ date }) => date));
+    return { overdue, dates: [...new Set(dates)] };
+  };
+  goTo('2026-03-15');
+  await setClosed(closing(), true);
+  // It is still in the lists that the 8th is overdue.
+  expect(await until('2026-12-31')).toEqual(['2026-03-01 open', '2026-03-08 open']);
+  expect(await projected()).toEqual({ overdue: 0, dates: [] });
+  goTo('2026-04-10');
+  keepUp(db, '2026-04-10');
+  expect(await projected()).toEqual({ overdue: 0, dates: [] });
+  await setClosed(closing(), false);
+  expect(await projected()).toEqual({
+    overdue: 2,
+    dates: ['2026-03-01', '2026-03-08', '2026-04-12', '2026-04-19'],
+  });
 });
