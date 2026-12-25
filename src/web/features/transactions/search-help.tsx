@@ -18,6 +18,7 @@ export const examples: [search: string, meaning: string][] = [
   ['payee:none', 'Without a payee. Also category: and tag:'],
   ['-category:fuel', 'All but this'],
   ['amount:>50', 'More than 50, in or out. Also <=20 and 50..100'],
+  ['amount:12,50', 'The same as 12.50. A comma is not a list here'],
   ['date:this-month', 'Also last-3-months, 2026-03 and 2026-01-15..'],
   ['kind:transfer', 'Also income and spending'],
   ['is:pending', 'Also reviewed, flagged, refund, in and out'],

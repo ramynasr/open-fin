@@ -32,6 +32,8 @@ const patience = 1000;
 const noReference = { accounts: [], categories: [], tags: [], payees: [] };
 const keyOf = (filter: Filter) => JSON.stringify(filterToParams(filter));
 
+const shorten = (text: string) => (text.length > 80 ? `${text.slice(0, 80)}…` : text);
+
 interface SearchBoxProps {
   value: Filter;
   /** Gets how to change the filter there is, once typing pauses. */
@@ -55,13 +57,6 @@ export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxPr
   /** The filter this box asked for last, which comes back as `value` a moment later. */
   const [sent, setSent] = useState(value);
   const [seen, setSeen] = useState(value);
-  if (keyOf(value) !== keyOf(seen)) {
-    setSeen(value);
-    if (keyOf(value) !== keyOf(sent)) {
-      setSent(value);
-      setDraft(null);
-    }
-  }
   const [caret, setCaret] = useState(0);
   const [isOpen, setIsOpen] = useState(false);
   const [isTold, setIsTold] = useState(false);
@@ -77,20 +72,32 @@ export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxPr
   const on = { names, today: today(), isOneAccount };
   const { filter, problems } = parseSearch(text, on);
   const [problem, ...others] = draft === null ? [] : problems;
+  const isWaiting = draft !== null && !problem && keyOf(filter) !== keyOf(sent);
+  if (keyOf(value) !== keyOf(seen)) {
+    setSeen(value);
+    if (keyOf(value) !== keyOf(sent)) {
+      setSent(value);
+      // What was typed just before, for example before a chip was pressed, still counts.
+      setDraft(isWaiting ? printSearch(changeFilter(value, sent, filter), names) : null);
+    }
+  }
   const suggestions = isOpen ? suggest(text, caret, on) : [];
   const isListed = suggestions.length > 0;
 
   function edit(next: string) {
     setDraft(next);
-    setIsTold(false);
+    // An input method that is cancelled gives the same text again, and then no pause starts.
+    if (next !== text) setIsTold(false);
   }
   /** Runs the search as it is, or does nothing when there is a problem. */
   function search() {
-    if (draft === null || problem || keyOf(filter) === keyOf(sent)) return;
+    if (!isWaiting) return;
     setSent(filter);
     onChange((previous) => changeFilter(previous, sent, filter));
   }
   const searchLater = useEffectEvent(search);
+  // A new record can also put a mistake right.
+  const isMistaken = problem !== undefined;
   // biome-ignore lint/correctness/useExhaustiveDependencies: each change starts the pauses again
   useEffect(() => {
     const timers = [
@@ -98,7 +105,7 @@ export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxPr
       setTimeout(() => setIsTold(true), patience),
     ];
     return () => timers.forEach(clearTimeout);
-  }, [draft]);
+  }, [draft, isMistaken]);
 
   /** Where the caret goes once the text of a suggestion is in the field. */
   const nextCaret = useRef<number | null>(null);
@@ -108,7 +115,8 @@ export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxPr
     nextCaret.current = null;
   });
 
-  const isWrong = isTold && problem !== undefined;
+  // While there are values to choose from, it is no mistake that there is none yet.
+  const isWrong = isTold && problem !== undefined && !(isListed && problem.start === problem.end);
   return (
     <div className="w-full min-w-0 sm:max-w-lg sm:flex-1 sm:basis-80">
       <Autocomplete.Root<Option>
@@ -121,7 +129,10 @@ export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxPr
         filter={null}
         value={text}
         open={isListed}
-        onOpenChange={(open) => setIsOpen(open)}
+        // After a field is chosen, its values are next.
+        onOpenChange={(open, { reason }) => {
+          if (reason !== 'item-press') setIsOpen(open);
+        }}
         onItemHighlighted={(option) => setHighlighted(option !== undefined)}
         onValueChange={(next, { reason }) => {
           // Escape would empty the field.
@@ -188,10 +199,19 @@ export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxPr
       <p
         id={messageId}
         aria-live="polite"
-        className="mt-1.5 text-xs text-balance break-words text-destructive empty:hidden"
+        // Always there, because a screen reader may miss the first message of one that is added.
+        className="text-xs text-balance break-words text-destructive not-empty:mt-1.5"
       >
-        {isWrong && problem.message}
-        {isWrong && others.length > 0 && ` There is more to correct after that.`}
+        {isWrong && (
+          <>
+            {problem.message}
+            {others.length > 0 && ' There is more to correct after that.'}{' '}
+            <strong className="font-semibold">
+              This search has not run. The list is still the one{' '}
+              {printed ? `for “${shorten(printed)}”` : 'without a search'}.
+            </strong>
+          </>
+        )}
       </p>
     </div>
   );

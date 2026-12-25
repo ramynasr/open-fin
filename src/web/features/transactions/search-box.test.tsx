@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -5,6 +6,7 @@ import { today } from '@/shared/dates';
 import type { Filter } from '@/shared/filters';
 import { searchNames } from '@/shared/search/names';
 import { parseSearch } from '@/shared/search/parse';
+import { referenceQueryOptions } from '@/web/lib/reference';
 import { renderWithReference, testId, testReference, typeInto } from '@/web/lib/testing';
 import { SearchBox } from './search-box';
 import { examples } from './search-help';
@@ -86,6 +88,9 @@ it('does not run a search with a mistake, and says what it is', () => {
   expect(asked).toEqual([]);
   const message = screen.getByText(/No category is called “grocer”.* more to correct/);
   expect(message.getAttribute('aria-live')).toBe('polite');
+  expect(message.textContent).toContain(
+    'This search has not run. The list is still the one for “tea”.',
+  );
   expect(box().getAttribute('aria-invalid')).toBe('true');
   expect(box().getAttribute('aria-describedby')).toBe(message.id);
   press('Enter');
@@ -107,6 +112,64 @@ it('takes back a mistake with Escape when there is nothing to suggest', () => {
   expect(asked).toEqual([]);
 });
 
+it('has the place of the message there before there is one', () => {
+  setUp();
+  const place = document.querySelector('[aria-live]');
+  expect(place?.textContent).toBe('');
+  expect(place?.className).not.toContain('hidden');
+  type('category:grocer');
+  wait(1000);
+  expect(place?.textContent).toMatch(/still the one without a search/);
+});
+
+it('runs a search once a new record puts its mistake right', () => {
+  const asked: Filter[] = [];
+  const client = new QueryClient();
+  renderWithReference(<Page initial={{}} onAsk={(filter) => asked.push(filter)} />, client);
+  type('tag:Garden');
+  wait(1500);
+  expect(screen.getByText(/No tag is called “Garden”/)).toBeTruthy();
+  const tags = [...testReference.tags, { id: testId(39), name: 'Garden', colour: null }];
+  client.setQueryData(referenceQueryOptions.queryKey, { ...testReference, tags });
+  // The query client tells the page a moment later.
+  wait(1);
+  wait(300);
+  expect(screen.queryByText(/No tag is called/)).toBeNull();
+  expect(asked).toEqual([{ tagIds: [testId(39)] }]);
+});
+
+it('keeps what is typed while its own search comes back', () => {
+  const asked: Filter[] = [];
+  const withValue = (value: Filter) => (
+    <SearchBox value={value} onChange={(make) => asked.push(make(value))} />
+  );
+  const { rerender } = renderWithReference(withValue({}));
+  type('caf');
+  wait(300);
+  type('cafe');
+  rerender(withValue({ text: 'caf' }));
+  expect(box().value).toBe('cafe');
+  wait(300);
+  expect(asked).toEqual([{ text: 'caf' }, { text: 'cafe' }]);
+});
+
+it('keeps what is typed when the filter changes elsewhere before it runs', () => {
+  const asked = setUp({ text: 'tea' });
+  type('tea amount:>50');
+  fireEvent.click(screen.getByRole('button', { name: 'Change elsewhere' }));
+  expect(box().value).toBe('tea amount:>50 is:flagged');
+  wait(300);
+  expect(asked).toEqual([{ text: 'tea', flagged: true, minAmount: 5001 }]);
+});
+
+it('still says what is wrong after a cancelled composition', () => {
+  setUp();
+  type('category:grocer');
+  wait(1000);
+  type('category:grocer');
+  expect(screen.getByText(/No category is called/)).toBeTruthy();
+});
+
 it('completes fields and names from the keyboard', () => {
   const asked = setUp();
   act(() => box().focus());
@@ -116,6 +179,10 @@ it('completes fields and names from the keyboard', () => {
   press('ArrowDown');
   press('Enter');
   expect(box().value).toBe('category:');
+  // Its values come next, and until one is chosen that is no mistake.
+  expect(options()[0]).toContain('Food');
+  wait(1500);
+  expect(box().getAttribute('aria-invalid')).toBe('false');
   type('category:groc');
   expect(options()[0]).toContain('Groceries');
   press('ArrowDown');
