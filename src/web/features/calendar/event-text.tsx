@@ -23,10 +23,14 @@ export function eventName(event: ExpectedEvent): string {
       return event.name;
     case 'transaction':
       return event.name ?? 'No payee';
+    case 'refund':
+      return event.name ?? 'Refund';
     case 'balance':
       return 'Known balance';
   }
 }
+
+export const expectedRefund = 'Expected refund';
 
 /** What kind of thing it is, in a few words. */
 export function describeEvent(event: ExpectedEvent, nameOf: NameOf): string {
@@ -35,6 +39,8 @@ export function describeEvent(event: ExpectedEvent, nameOf: NameOf): string {
       return describeKind(event, nameOf);
     case 'transaction':
       return 'Entered ahead';
+    case 'refund':
+      return expectedRefund;
     case 'balance':
       return 'Balance reported for this day';
   }

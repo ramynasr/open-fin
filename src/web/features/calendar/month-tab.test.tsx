@@ -490,3 +490,24 @@ it('shows no amount in privacy mode, not even in the name of a day', async () =>
   expect(container.innerHTML).toMatch(/out amount hidden/);
   expect(document.body.innerHTML).not.toMatch(/\$\d/);
 });
+
+it('has a refund that is expected, in words, with nothing to open', async () => {
+  const refund = (id: number, date: string, status: string, name: string | null) =>
+    ({
+      ...{ ...base, source: 'refund', id: testId(id), date, status, name },
+      ...{ amount: 8000, counted: inAndOut([8000]) },
+    }) as CalendarEntry;
+  serve('/calendar?view=month', {
+    shown: [
+      refund(310, '2026-05-10', 'overdue', 'Left Radish Shoes'),
+      refund(311, '2026-05-20', 'upcoming', null),
+    ],
+  });
+  await grid();
+  expect(cell(/May 10, 2026, Left Radish Shoes \(Overdue\), in \$80\.00$/)).toBeTruthy();
+  const day = cell(/May 20, 2026, Refund \(Upcoming\), in \$80\.00$/);
+  fireEvent.click(day);
+  const item = within(await panel('May 20, 2026')).getByRole('listitem');
+  expect(item.textContent).toMatch(/^Refund\+\$80\.00Expected refund · .*Upcoming$/);
+  expect(within(item).queryByRole('button')).toBeNull();
+});
