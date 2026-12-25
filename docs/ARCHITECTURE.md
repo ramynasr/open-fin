@@ -109,16 +109,19 @@ Requests for any other host name are refused, and so are changes sent by another
   of zero counts as spending, because `direction` finds it with `out`.
 - **Netting**: spending for a group is `-sum(amount)` over expense-kind lines, so refunds reduce
   spending. Income is `sum(amount)` over income-kind lines.
-- **Transfers**: two transactions linked through `transfers`; edits to amount and date mirror;
-  an explicit unlink exists. Deleting one side keeps the row in `transfers`, but a link only counts
-  while neither side, nor the split a side is part of, is deleted. Restoring brings the link back,
-  in one currency and between two, unless an amount has changed since the first side was deleted or
-  both sides are in one account by now; then the row goes. Other changes keep it. The row remembers
-  the amounts (`rememberLinks`), so delete through `src/server/features/transactions`; one without
-  amounts, from before migration `0001_transfer-amounts`, comes back without that check. Whoever
-  links a side that has such a dormant row removes that row first.
-  Note: today a side that moved to a third account keeps its link also when that account has another
-  currency. F10 (splits and transfers) will treat a change of currency like a change of amount.
+- **Transfers**: two lines on two accounts linked through `transfers`, one with money out and one
+  with money in. A side is a whole transaction or a part of a split, never a split itself, and has
+  at most one link. A new amount goes to the other side only when both accounts have one currency
+  and the two amounts were exact opposites before (`mirrorsAmount` in the API). Otherwise each side
+  keeps its own: between two currencies, and also after an account got another currency, which never
+  changes a link or an amount. A new date goes to both in every case, and to everything else that a
+  split on the other side is linked to. Status, payee, notes and the like are each side's own. See "Transfers" under "Working with the data".
+- **Deleting a side** keeps the row in `transfers`, but a link only counts while neither side, nor
+  the split a side is part of, is deleted. Restoring brings the link back, unless an amount or a
+  currency has changed since the first side was deleted or both sides are in one account by now;
+  then the row goes. Other changes keep it. The row remembers the amounts and currencies
+  (`rememberLinks`), so delete through `src/server/features/transactions`; what a row from before
+  migrations `0001_transfer-amounts` and `0002_transfer-currencies` does not know is not checked.
 - **Balances**: derived. `balance(account, D)` = latest anchor on or before D plus the
   transactions after the anchor up to D. An anchor is the balance at the end of its day.
   Before the first anchor the balance is worked out backwards from it. Pending transactions
@@ -228,6 +231,50 @@ say who makes the change: `manual`, `rule` or `import`. They keep these rules:
   `removeTagIds`, because they may have changed as well.
 - The parts of a split add up to it, and share its account and date. A trigger copies those two, so
   a migration that rebuilds `transactions` must create the triggers again.
+
+**Transfers.** Link with `linkLines(db, [oneId, otherId], by)` from
+`src/server/features/transfers/link.ts`, which checks the two sides, drops what is left of older
+links and gives both a transfer category: "Card payment" when the money goes into a credit account,
+else "Transfers", unless they have one. `transferLine` is for what the owner enters in a form, and
+can add the other side too. Never insert into `transfers` directly.
+
+- `updateTransactions` and `setParts` know nothing of links. A feature that lets the owner change the
+  amount, date or parts of a transaction calls `changeTransaction` from
+  `src/server/features/transactions/write.ts`, which moves the other side along in the same database
+  transaction, or refuses with the code `linked_transfer` and changes nothing.
+- The other side follows also when it is cleared or in a closed account. It cannot follow when it is
+  a part of a split, which would no longer add up: the amount is then changed from there.
+- A new date can move the other side across a balance that was entered or came from the bank. As a
+  balance holds what happened up to the end of its day, that changes what the other account holds
+  from then on, like moving the transaction there by hand does.
+- `transfer_rejections` holds the pairs that the owner turned down or unlinked, in the order they
+  had then. `undoLink` takes a link back without that, and is only for Undo. It brings the categories
+  back too, unless one was changed since.
+- `suggestTransfers` offers opposite amounts in one currency, on two accounts and at most five days
+  apart, that are not linked and have no other category set by hand. Each line is in one suggestion
+  at most: that of the closest date, whichever side came first, and then of the older line, which is
+  the one with the lower id.
+
+**Linking from an import.** An import or a rule that finds both sides of a transfer calls `linkLines`
+with `import` or `rule`, inside its own database transaction if it likes, and passes the ids it
+returns to `emit`. It then keeps what the owner decided:
+
+- A category set by hand stays, also when it is not one for transfers; the line then keeps counting
+  as that category. Any other is replaced by the transfer category.
+- Two lines that are linked to each other already are done. It returns no ids and changes nothing.
+
+It refuses any other pair that it does not link, always with a 422 and one of the codes below. A refusal
+changes nothing, also inside a larger database transaction, so catch it and go on with the next pair.
+
+| Code | The pair |
+| --- | --- |
+| `missing_side` | One of the two was deleted, or was never there |
+| `rejected_pair` | The owner turned it down or unlinked it, in either order. Only for `import` and `rule` |
+| `already_linked` | One of the two is linked to a third line |
+| `split_side` | One of the two is a whole split. Give the part instead |
+| `same_account` | Both are in one account |
+| `same_direction` | Both are money out or both money in, or one of them is zero |
+| `other_amount` | In one currency, the amounts are not each other's opposite |
 
 A bank's own ids go in `transaction_external_ids`, one row per source, because a transaction can
 have one from a file, one from a sync and a new one once it posts. Look rows up there by account,
@@ -343,7 +390,7 @@ invented data in all its states.
 | Component | Use it for |
 |---|---|
 | `DataTable` | Every list of records: sorting, selection, sections, sub-rows, loading on scroll, cards below 640 px |
-| `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list |
+| `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list. `pending` from the press on Save until the answer: after "Discard changes" nothing may be written, so a form that waits for something before it sends the record adds `formState.isSubmitting` |
 | `Field` | A control in a form with its label, a hint, and what is wrong with it |
 | `ConfirmDialog` | Asking before an action; `typeToConfirm` when it cannot be undone |
 | `StatCard`, `DeltaBadge` | One headline figure; how a figure compares, and whether that is good |
