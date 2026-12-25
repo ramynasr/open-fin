@@ -9,10 +9,11 @@ import { SegmentedControl } from '@/web/components/segmented-control';
 import { EmptyState, ErrorState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { useKeptFocus } from '../accounts/use-kept-focus';
+import { DetectedTable } from './detected-table';
 import { useRecurringDialogs } from './dialogs';
 import { kindLabels } from './labels';
 import { OccurrenceTable, SectionHeading } from './occurrence-table';
-import { occurrencesQuery, seriesQuery } from './queries';
+import { detectedQuery, occurrencesQuery, seriesQuery } from './queries';
 import { SeriesTable } from './series-table';
 import { RecurringTotals } from './totals';
 
@@ -47,6 +48,10 @@ export function RecurringPage() {
     occurrencesQuery({ settledFrom: addDays(today, -paidDays), to: until }),
   );
 
+  // It is an offer, so the page works without it, and says that it failed only where it is shown.
+  const detected = useQuery(detectedQuery);
+  const found = useMemo(() => detected.data?.detected ?? [], [detected.data]);
+
   const box = useRef<HTMLElement>(null);
   const restingPlace = () => box.current?.querySelector<HTMLElement>('[role=grid]') ?? box.current;
   const { ask, dialogs } = useRecurringDialogs({ restingPlace });
@@ -66,7 +71,7 @@ export function RecurringPage() {
     const rows = series.data?.series ?? [];
     return [...rows.filter(({ ended }) => !ended), ...rows.filter(({ ended }) => ended)];
   }, [series.data]);
-  const keepsFocus = useKeptFocus(view === 'series' ? all : upcoming, restingPlace);
+  const keepsFocus = useKeptFocus({ series: all, found, upcoming }[view], restingPlace);
 
   const toSeries = (seriesId: string) =>
     void navigate({ to: '/recurring/$seriesId', params: { seriesId } });
@@ -87,18 +92,22 @@ export function RecurringPage() {
   );
   const isEmpty = series.data?.series.length === 0;
 
-  const toolbar = !isEmpty && (
+  const hasViews = !isEmpty || found.length > 0 || view === 'found';
+  const toolbar = hasViews && (
     <div className="flex w-full flex-wrap items-center justify-between gap-2">
       <SegmentedControl
         label="Show"
         options={[
           { value: 'upcoming', label: 'Upcoming' },
           { value: 'series', label: 'All series' },
+          ...(found.length > 0 || view === 'found'
+            ? [{ value: 'found' as const, label: `Found (${found.length})` }]
+            : []),
         ]}
         value={view}
         onChange={(next) =>
           void navigate({
-            search: (old) => ({ ...old, view: next === 'series' ? next : undefined }),
+            search: (old) => ({ ...old, view: next === 'upcoming' ? undefined : next }),
             resetScroll: false,
           })
         }
@@ -123,7 +132,19 @@ export function RecurringPage() {
       icon={CalendarSync}
       title="Nothing repeats yet"
       description="Add your rent, pay or a subscription. Open Fin then shows when it is due, and links the transactions that pay it."
-      action={add}
+      action={
+        <>
+          {add}
+          {found.length > 0 && (
+            <Button
+              variant="outline"
+              onClick={() => void navigate({ search: { view: 'found' }, resetScroll: false })}
+            >
+              See what was found
+            </Button>
+          )}
+        </>
+      }
     />
   );
 
@@ -151,6 +172,23 @@ export function RecurringPage() {
             loading={series.isPending}
             error={error}
             empty={nothingYet}
+            toolbar={toolbar}
+          />
+        ) : view === 'found' ? (
+          <DetectedTable
+            rows={found}
+            onAsk={ask}
+            loading={detected.isPending}
+            error={
+              detected.error &&
+              !detected.data && (
+                <ErrorState
+                  title="Your payments could not be searched"
+                  description={detected.error.message}
+                  onRetry={() => void detected.refetch()}
+                />
+              )
+            }
             toolbar={toolbar}
           />
         ) : (

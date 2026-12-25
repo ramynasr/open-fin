@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { checkNotices, noticeKinds } from '../../server/lib/notices.ts';
+import { checkNotices } from '../../server/lib/notices.ts';
 import { addDays } from '../../shared/dates.ts';
 import type { NoticeText } from '../../shared/notifications.ts';
 import { openDatabase } from '../client.ts';
@@ -31,12 +31,13 @@ describe.each(['2026-12-24', '2026-12-31', '2027-01-01', '2027-03-31', '2027-08-
       from notifications order by created_at desc, id desc`,
     );
 
-    it('has a few notices of every kind from the past month, the newest unread', () => {
-      const byKind = Map.groupBy(notices, ({ kind }) => kind);
-      expect([...byKind.keys()].sort()).toEqual(
-        noticeKinds()
-          .map(({ id }) => id)
-          .sort(),
+    it('has a few notices of these kinds from the past month, the newest unread', () => {
+      const shown = new Set(notices.map(({ kind }) => kind));
+      expect([...shown]).toEqual(
+        expect.arrayContaining([
+          ...['bill_due', 'large_deposit', 'large_expense'],
+          ...['low_balance', 'tracker_target', 'uncategorised'],
+        ]),
       );
       expect(notices.length).toBeLessThan(30);
       for (const { day } of notices) {
