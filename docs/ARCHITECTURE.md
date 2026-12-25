@@ -418,6 +418,7 @@ What is told, and when:
 | `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
 | `goal_reached` | Each time what is saved comes to the target | Active goals, also right after a change to a goal or its entries. One that is completed or archived, or has money set aside in a closed account, is remembered without a word, so reopening it is no news |
 | `plan_low` | Low, and over: each once for a currency and month | What is left in the plan of this month (`readPlan`), against its income. Low is at 10 % (a setting) of the income or less, and over is below zero. A bill that passes both is told as over. Without income in the plan nothing is told. It also looks right after a change to the plan. A change to a goal, a series or an account waits for the next transaction or the daily look |
+| `refund_overdue` | The refund and its expected day, so a later day is news again | Refunds still expected 1 day (a setting) or more after their day, in open accounts. Not one whose day was over before it was entered |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
@@ -1624,7 +1625,8 @@ contract is `src/shared/refunds.ts`.
   day.
 - **Only the owner links a credit** (`POST /:id/link`). `GET /:id/suggestions` offers up to five: money in, in the
   same account, at most 90 days from the expected day, of the same payee or of exactly the amount. They go
-  by payee, then amount, then day. The owner can also link any other credit in that currency.
+  by payee, then amount, then day. The owner can also link any other credit in that currency, which
+  `GET /:id/credits?text=` finds by its payee or notes: up to 20, the nearest to the expected day first.
 - **One credit is one thing**: not a part of a split, not the side of a transfer, not what pays a recurring
   item, and not two refunds. The amounts may differ.
 - **Linking changes nothing in the credit**, with one exception: with `fileCredit` one without a category gets
@@ -1637,6 +1639,9 @@ contract is `src/shared/refunds.ts`.
 - Deleting a refund leaves its transaction. Deleting an account deletes the refunds expected in it. Those of a
   closed account stay, for a credit from before it was closed.
 - To count what is still to come, use `listExpected(db, today)`.
+- **The page** is `/calendar/refunds`, under the calendar and not in the main navigation. The names in the
+  calendar and the notice `refund_overdue` lead to it. Its link dialog selects nothing by itself, also when
+  only one credit fits.
 
 ## Comparing periods
 

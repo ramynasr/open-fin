@@ -20,6 +20,7 @@ On `main` today:
 - **Trackers**: watch chosen categories, payees or tags against a monthly target.
 - **Recurring bills and income**, and the balance they lead to.
 - **Savings goals**: set a part of an account aside, and see what is left to spend.
+- **Expected refunds**: what you wait for, in the calendar until you link the transaction it came with.
 - **Net worth** of cash and debt accounts.
 - **Import** of CSV, OFX and QFX files, with a preview, a check for duplicates and undo.
 - **Overview and notices**: cards you can arrange, and news such as a large expense or a low balance.
@@ -27,8 +28,7 @@ On `main` today:
 In part: **bank connections** through a provider you sign up for. You can connect one and sync, but what it
 brings does not reach your transactions yet.
 
-Still to come in v1: profiles for more Canadian banks, a monthly plan, expected refunds, and backups from inside
-the app.
+Still to come in v1: profiles for more Canadian banks, a monthly plan, and backups from inside the app.
 
 Not in v1: investments, valued assets such as property and vehicles, and tax reports.
 
