@@ -600,6 +600,11 @@ answers, the decisions on rows, and the commit. If the plan is another by now, t
 the sign of a bank account that has just become a card. In the same way, a decision about a row counts
 only while the row is what it was when the owner decided.
 
+Two calls take no `expect`, because neither can change the ledger, whatever the owner overlooked.
+Throwing away a preview is refused once the import is saved; it loses the choices made in it, and
+uploading the file again gives a new preview. Deleting a profile only means that the next file of
+that kind is asked about again.
+
 **An answer counts for one question, one reason and one reading** (`answers.ts`), and one about the sign
 for one account in the file and the account it goes to. Another payee column leaves an answer alone,
 and another amount column opens the question again. No answer is taken while a question that it
