@@ -19,6 +19,7 @@ const refetchInterval = 5 * 60_000;
 export const unreadQuery = featureQuery({
   queryKey: ['notifications', 'unread'],
   dependsOn: causes,
+  isBackground: true,
   queryFn: ({ signal }) => send(api.notifications.unread.$get({}, { init: { signal } })),
   refetchInterval,
 });
