@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api, send } from '@/web/lib/api';
 import { featureQuery } from '@/web/lib/invalidation';
-import { plural } from '../records/parts';
+import { plural } from '@/web/lib/plural';
 
 export const categoriesQuery = featureQuery({
   queryKey: ['categories', 'list'],

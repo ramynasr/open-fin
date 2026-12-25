@@ -420,6 +420,35 @@ it('says why a withdrawal cannot be undone, and leaves it as it was', async () =
   expect(sent().map(({ method }) => method)).toEqual(['PATCH', 'DELETE']);
 });
 
+it('forgets what the server refused once the form itself finds something wrong', async () => {
+  open(`/goals/${testId(200)}`, {}, () => refusal(422, 'not_enough', 'Not that much'));
+  await screen.findByRole('heading', { level: 1, name: 'Bike' });
+  press('Contribute');
+  const form = await screen.findByRole('dialog', { name: 'Contribute to Bike' });
+  press('Set aside', form);
+  expect((await within(form).findByRole('alert')).textContent).toBe('Not that much');
+  change(form, 'Amount', '');
+  press('Set aside', form);
+  expect(await within(form).findByText('Enter an amount')).toBeTruthy();
+  expect(within(form).queryByText('Not that much')).toBeNull();
+});
+
+it('no longer lists an entry that turns out to be deleted elsewhere, and says so', async () => {
+  const entries = [entry(210, { notes: 'From the bonus' }), entry(211, { notes: 'Birthday' })];
+  open(`/goals/${testId(200)}`, { entries }, () => {
+    entries.shift();
+    return refusal(404, 'not_found', 'No such entry');
+  });
+  const table = await screen.findByRole('grid', { name: 'Contributions and withdrawals' });
+  fireEvent.click(await within(table).findByText('From the bonus'));
+  const form = await screen.findByRole('dialog', { name: 'Set aside: Bike' });
+  change(form, 'Amount', '10');
+  press('Save', form);
+  expect((await within(form).findByRole('alert')).textContent).toBe('No such entry');
+  await waitFor(() => expect(within(table).queryByText('From the bonus')).toBeNull());
+  expect(within(table).getByText('Birthday')).toBeTruthy();
+});
+
 it('says when an account no longer has what was set aside in it', async () => {
   const [account] = bike().accounts;
   const short = { ...account, balance: 5_000, available: -10_000 } as Goal['accounts'][number];
