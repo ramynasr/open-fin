@@ -112,16 +112,20 @@ interface RegisterLinkProps {
   filter: Filter;
   drill: Drill;
   /** Any page of the lines. */
-  first: Pick<ReportLinesPage, 'kinds' | 'range'>;
+  first: Pick<ReportLinesPage, 'kinds' | 'range' | 'total'>;
 }
 
-/** Opens the lines of a figure in the register, and says how that list differs. */
+/**
+ * Opens the lines of a figure in the register, and says how that list differs. There is none without
+ * lines, or for a figure the report cannot have, which an old URL can name.
+ */
 export function RegisterLink({ config, filter, drill, first }: RegisterLinkProps) {
   const { data: reference } = useReference();
-  if (!reference) return null;
+  if (!reference || first.total.count === 0) return null;
   const { kinds, range } = first;
-  const { categories, accounts } = reference;
-  const found = registerFilter({ filter, config, drill, kinds, range, categories, accounts });
+  const { categories, accounts, tags } = reference;
+  const found = registerFilter({ filter, config, drill, kinds, range, categories, accounts, tags });
+  if (!found) return null;
   return (
     <>
       <Link
@@ -134,7 +138,7 @@ export function RegisterLink({ config, filter, drill, first }: RegisterLinkProps
       </Link>
       <p className="text-xs text-muted-foreground">
         {found.isExact
-          ? 'That list shows splits whole, and also has what you left out of reports.'
+          ? 'That list shows splits whole.'
           : 'That list cannot be narrowed to exactly these lines, so it can hold many more.'}
       </p>
     </>

@@ -11,21 +11,34 @@ describe('filter chips', () => {
     ['Account: Everyday or Old savings', { accountIds: [testId(1), testId(2)] }],
     ['Category: Food, Fuel, Pay or 2 more', { categoryIds: [10, 14, 16, 11, 12].map(testId) }],
     ['Category: Uncategorised', { uncategorised: true }],
+    ['Category: Fuel or Food itself', { categoryIds: [testId(14)], ownCategoryIds: [testId(10)] }],
     [
       'Tag: all except Work or Untagged',
       { tagIds: [testId(31)], untagged: true, exclude: ['tags'] },
     ],
     ['Payee: Unknown', { payeeIds: [testId(99)] }],
+    ['Payee: all except No payee', { except: { noPayee: true } }],
+    [
+      'Category: Food, but not Groceries or Food itself',
+      {
+        categoryIds: [testId(10)],
+        except: { categoryIds: [testId(11)], ownCategoryIds: [testId(10)] },
+      },
+    ],
+    ['Payee: all except No payee', { noPayee: true, exclude: ['payees'] }],
     ['Date: Last quarter', { dates: { kind: 'last-full', count: 1, unit: 'quarter' } }],
     ['Amount: 10.00 to 1,250.00', { minAmount: 1000, maxAmount: 125_000 }],
     ['Amount: 10.00 or more', { minAmount: 1000 }],
     ['Amount: up to 20.00', { maxAmount: 2000 }],
-    ['Money out', { direction: 'out' }],
-    ['Money in', { direction: 'in' }],
     ['Status: Pending', { status: 'pending' }],
     ['Not reviewed', { reviewed: false }],
     ['Flagged', { flagged: true }],
     ['Kind: Income or Transfer', { kinds: ['income', 'transfer'] }],
+    ['Counts as spending', { countsAs: 'expense' }],
+    ['Money in', { direction: 'in' }],
+    ['Money out', { direction: 'out' }],
+    ['In reports', { inReports: true }],
+    ['Left out of reports', { inReports: false }],
   ])('says %s', (label, filter) => {
     expect(labels(filter)).toEqual([label]);
   });
@@ -58,9 +71,11 @@ describe('filter chips', () => {
   it('takes one part off with everything that belongs to it', () => {
     const filter: Filter = {
       categoryIds: [testId(10)],
+      ownCategoryIds: [testId(13)],
       uncategorised: true,
       tagIds: [testId(30)],
       exclude: ['categories', 'tags'],
+      except: { categoryIds: [testId(11)] },
     };
     expect(withoutFilter(filter, 'category')).toEqual({ tagIds: [testId(30)], exclude: ['tags'] });
   });

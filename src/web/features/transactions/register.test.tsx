@@ -218,7 +218,9 @@ it('drops a request for rows that nobody waits for any more', async () => {
   await rowOf('Harbour Bakery');
   const searches = () => sent.filter(({ path, query }) => path === 'transactions' && query.q);
   const search = (text: string) =>
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: text } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search transactions' }), {
+      target: { value: text },
+    });
   search('rope');
   await waitFor(() => expect(searches()).toHaveLength(1));
   expect(searches()[0]?.signal?.aborted).toBe(false);
@@ -315,4 +317,53 @@ it('does not repeat the name of the account on the cards of its own page', async
   const card = await rowOf('Harbour Bakery');
   expect(card.textContent).toContain('-$12.50');
   expect(card.textContent).not.toContain('Everyday');
+});
+
+it('never leaves the account of its page, whatever the filter or the search says', async () => {
+  const filters: Filter[] = [
+    { exclude: ['accounts'] },
+    { accountIds: [testId(3)] },
+    { accountIds: [testId(1), testId(3)], exclude: ['accounts'] },
+    { accountIds: [testId(3)], except: { accountIds: [testId(1)] } },
+  ];
+  for (const filter of filters) {
+    const sent = serve({ items: [testRow(100)] });
+    renderWithReference(
+      <Register
+        accountId={testId(1)}
+        filter={{ ...filter, flagged: true }}
+        onFilterChange={() => {}}
+        sort={{ id: 'date', desc: true }}
+        onSortChange={() => {}}
+        onOpen={() => {}}
+        onAdd={() => {}}
+      />,
+      createQueryClient(),
+    );
+    await rowOf('Harbour Bakery');
+    const paths = ['transactions', 'transactions/totals'];
+    await waitFor(() => expect([...new Set(sent.map(({ path }) => path))]).toEqual(paths));
+    for (const { query } of sent)
+      expect(query).toMatchObject({ account: testId(1), flagged: 'yes' });
+    // Neither a chip nor the text of the search names an account.
+    expect(screen.queryByRole('button', { name: /Remove.*Account/ })).toBeNull();
+    const search = screen.getByRole<HTMLInputElement>('combobox', { name: 'Search transactions' });
+    expect(search.value).toBe('is:flagged');
+    cleanup();
+  }
+});
+
+it('does not run a search for another account on the page of one', async () => {
+  const sent = serve({ items: [testRow(100)] });
+  renderWithReference(<AccountTransactions accountId={testId(1)} />, createQueryClient());
+  await rowOf('Harbour Bakery');
+  const search = screen.getByRole('combobox', { name: 'Search transactions' });
+  for (const text of ['-account:Everyday', 'account:"Travel card"', '-account:none']) {
+    fireEvent.change(search, { target: { value: text } });
+    fireEvent.blur(search);
+    expect(await screen.findByText(/This search has not run/)).toBeTruthy();
+  }
+  fireEvent.change(search, { target: { value: 'rope' } });
+  await waitFor(() => expect(listed(sent)).toHaveLength(2));
+  expect(listed(sent).map(({ account }) => account)).toEqual([testId(1), testId(1)]);
 });

@@ -8,8 +8,11 @@ import {
   filterSchema,
   filterSearch,
   filterToParams,
+  longestText,
+  mostRecords,
   tidyFilter,
   toLedgerFilter,
+  unreadableParams,
 } from './filters.ts';
 
 const [a, b] = ['01890000-0000-7000-8000-00000000000a', '01890000-0000-7000-8000-00000000000b'];
@@ -19,19 +22,24 @@ const everything: Required<Filter> = {
   text: 'café & co, "50%" off',
   accountIds: [a],
   categoryIds: [a, b],
+  ownCategoryIds: [b],
   uncategorised: true,
   tagIds: [b],
   untagged: true,
   payeeIds: [a, b],
+  noPayee: true,
   exclude: ['accounts', 'tags'],
+  except: { categoryIds: [b], ownCategoryIds: [a], uncategorised: true, payeeIds: [b] },
   dates: { kind: 'last-full', count: 3, unit: 'quarter' },
   minAmount: 1000,
   maxAmount: 250_050,
-  direction: 'out',
   status: 'pending',
   reviewed: false,
   flagged: true,
   kinds: ['expense', 'transfer'],
+  countsAs: 'expense',
+  inReports: true,
+  direction: 'in',
 };
 
 /** What reaches the other side of a real URL. */
@@ -58,11 +66,24 @@ describe('a filter in the URL', () => {
     ['amount=0..500', { minAmount: 0, maxAmount: 500 }],
     ['amount=500..', { minAmount: 500 }],
     ['amount=..500', { maxAmount: 500 }],
-    ['direction=in', { direction: 'in' }],
     [`category=not.${a}.none`, { categoryIds: [a], uncategorised: true, exclude: ['categories'] }],
     ['tag=none', { untagged: true }],
+    [`category=${b}.own_${a}.none`, { categoryIds: [b], ownCategoryIds: [a], uncategorised: true }],
+    [`category=not.own_${a}`, { ownCategoryIds: [a], exclude: ['categories'] }],
+    [`payee=not.${a}.none`, { payeeIds: [a], noPayee: true, exclude: ['payees'] }],
+    [
+      `category=${a}.${b}.not.own_${a}.none`,
+      { categoryIds: [a, b], except: { ownCategoryIds: [a], uncategorised: true } },
+    ],
+    [
+      `account=${a}.not.${b}&payee=${b}.not.none`,
+      { accountIds: [a], payeeIds: [b], except: { accountIds: [b], noPayee: true } },
+    ],
     ['reviewed=yes&flagged=no', { reviewed: true, flagged: false }],
     ['kind=income', { kinds: ['income'] }],
+    ['counts=income', { countsAs: 'income' }],
+    ['direction=out', { direction: 'out' }],
+    ['reports=no', { inReports: false }],
   ])('reads as %s', (url, filter) => {
     expect(throughUrl(filter)).toEqual({ url, filter });
   });
@@ -72,10 +93,20 @@ describe('a filter in the URL', () => {
     expect(filterToParams(mixed)).toEqual({ q: 'tea', category: `${a}.${b}` });
     // Leaving out nothing is no filter.
     expect(tidyFilter({ exclude: ['payees'], payeeIds: [], untagged: false })).toEqual({});
+    // Three ways to leave out the same two.
+    const left = { payeeIds: [a, b], exclude: ['payees' as const] };
+    expect(tidyFilter({ except: { payeeIds: [b, a] } })).toEqual(left);
+    expect(tidyFilter({ ...left, payeeIds: [b], except: { payeeIds: [a] } })).toEqual(left);
   });
 
   it.each([
     'account=everyday',
+    `account=own_${a}`,
+    'category=own_',
+    'category=not',
+    `category=${a}.not`,
+    `category=not.${a}.not.${b}`,
+    `category=none.${a}`,
     'date=2026-02-30..',
     'date=2026-02-01..2026-01-01',
     'date=recent-0-month',
@@ -84,12 +115,27 @@ describe('a filter in the URL', () => {
     'amount=900..100',
     'status=maybe',
     'kind=income.other',
+    'counts=transfer',
+    'direction=up',
     'reviewed=1',
   ])('leaves out %s, and the server refuses it', (url) => {
     const params = Object.fromEntries(new URLSearchParams(`${url}&q=tea`));
     expect(filterFromParams(params)).toEqual({ text: 'tea' });
     expect(filterSearch(params)).toEqual({ q: 'tea' });
+    expect(unreadableParams(params)).toEqual([url.split('=')[0]]);
     expect(filterQuery.safeParse(params).success).toBe(false);
+  });
+
+  it('has a most of records and of text, which the server refuses to go over', () => {
+    const ids = (count: number) =>
+      Array.from({ length: count }, (_, index) => a.slice(0, -4) + String(1000 + index)).join('.');
+    const ends = (params: object) => filterQuery.safeParse(params).success;
+    expect(ends({ payee: ids(mostRecords - 1), category: b, q: 'x'.repeat(longestText) })).toBe(
+      true,
+    );
+    // Those left out count too.
+    expect(ends({ payee: ids(mostRecords), category: `not.${b}` })).toBe(false);
+    expect(ends({ q: 'x'.repeat(longestText + 1) })).toBe(false);
   });
 
   it('can be part of a longer query', () => {
@@ -106,6 +152,7 @@ describe('filterSchema', () => {
     expect(filterSchema.parse(everything)).toEqual(everything);
     // A misspelt filter that was ignored would match every record.
     expect(filterSchema.safeParse({ accountId: [a] }).success).toBe(false);
+    expect(filterSchema.safeParse({ except: { accountId: [a] } }).success).toBe(false);
     expect(filterSchema.safeParse({ minAmount: 2, maxAmount: 1 }).success).toBe(false);
   });
 });

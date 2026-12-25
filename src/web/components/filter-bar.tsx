@@ -1,18 +1,27 @@
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
 import { ListFilter } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
-import { changeFilter, type Filter, filterSchema, filterToParams, none } from '@/shared/filters';
+import {
+  changeFilter,
+  type Filter,
+  filterSchema,
+  filterToParams,
+  none,
+  recordLists,
+  tooMuchFor,
+} from '@/shared/filters';
 import { categoryKinds } from '@/shared/lists';
 import { Button } from '@/web/components/ui/button';
 import { Checkbox } from '@/web/components/ui/checkbox';
 import { Input } from '@/web/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/web/components/ui/popover';
 import {
-  excludeNames,
+  allFilterTypes,
   type FilterType,
   filterChips,
   filterTypes,
   setExcluded,
+  unpickedParts,
   withoutFilter,
 } from '@/web/lib/filter-chips';
 import { kindLabels } from '@/web/lib/kind-labels';
@@ -118,6 +127,8 @@ export function FilterBar({ value, onChange, types = filterTypes, extra = [] }: 
   function apply() {
     const { error } = filterSchema.safeParse(draft);
     if (error) return setErrors(error.issues.map(({ message }) => message));
+    const tooMuch = tooMuchFor(draft);
+    if (tooMuch) return setErrors([tooMuch]);
     setOpen(false);
     // Only what was edited: the page may not show an earlier change yet, which has to stay.
     const own = Object.entries(ownDraft).filter(([key, text]) => text !== ownValues[key]);
@@ -234,12 +245,13 @@ interface FilterFieldsProps {
 }
 
 function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
+  const { data } = useReference();
   const set = (part: Filter) => onChange({ ...draft, ...part });
 
   /** A picker takes "none" as one of its values; the filter has a field of its own for it. */
   const picked = (
     key: 'accountIds' | 'categoryIds' | 'tagIds' | 'payeeIds',
-    noneKey?: 'uncategorised' | 'untagged',
+    noneKey?: 'uncategorised' | 'untagged' | 'noPayee',
   ) => ({
     multiple: true as const,
     placeholder: 'Any',
@@ -251,7 +263,12 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
       }),
   });
 
-  const either = (key: 'reviewed' | 'flagged', label: string, yes: string, no: string) => (
+  const either = (
+    key: 'reviewed' | 'flagged' | 'inReports',
+    label: string,
+    yes: string,
+    no: string,
+  ) => (
     <SegmentedControl
       label={label}
       options={yesNo(yes, no)}
@@ -288,7 +305,10 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
       />,
     ],
     tag: ['Tag', <TagPicker key="tag" label="Tag" allowNone {...picked('tagIds', 'untagged')} />],
-    payee: ['Payee', <PayeePicker key="payee" label="Payee" {...picked('payeeIds')} />],
+    payee: [
+      'Payee',
+      <PayeePicker key="payee" label="Payee" allowNone {...picked('payeeIds', 'noPayee')} />,
+    ],
     date: [
       'Date',
       <DateRangePicker
@@ -296,6 +316,20 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
         label="Date"
         value={draft.dates ?? null}
         onChange={(dates) => set({ dates: dates ?? undefined })}
+      />,
+    ],
+    direction: [
+      'Direction',
+      <SegmentedControl
+        key="direction"
+        label="Direction"
+        options={[
+          { value: 'any', label: 'Any' },
+          { value: 'in', label: 'Money in' },
+          { value: 'out', label: 'Money out' },
+        ]}
+        value={draft.direction ?? 'any'}
+        onChange={(way) => set({ direction: way === 'any' ? undefined : way })}
       />,
     ],
     amount: [
@@ -316,20 +350,6 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
           onChange={(amount) => set({ maxAmount: amount ?? undefined })}
         />
       </div>,
-    ],
-    direction: [
-      'In or out',
-      <SegmentedControl
-        key="direction"
-        label="In or out"
-        options={[
-          { value: 'any', label: 'Any' },
-          { value: 'in', label: 'Money in' },
-          { value: 'out', label: 'Money out' },
-        ]}
-        value={draft.direction ?? 'any'}
-        onChange={(direction) => set({ direction: direction === 'any' ? undefined : direction })}
-      />,
     ],
     kind: [
       'Kind',
@@ -366,19 +386,37 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
     ],
     reviewed: ['Reviewed', either('reviewed', 'Reviewed', 'Reviewed', 'Not yet')],
     flagged: ['Flag', either('flagged', 'Flag', 'Flagged', 'No flag')],
+    reports: ['In reports', either('inReports', 'In reports', 'In reports', 'Left out')],
+    counted: [
+      'Counts in reports as',
+      <SegmentedControl
+        key="counted"
+        label="Counts in reports as"
+        options={[
+          { value: 'any', label: 'Any' },
+          { value: 'expense', label: kindLabels.expense },
+          { value: 'income', label: kindLabels.income },
+        ]}
+        value={draft.countsAs ?? 'any'}
+        onChange={(side) => set({ countsAs: side === 'any' ? undefined : side })}
+      />,
+    ],
   };
   const isActive = new Set(filterChips(draft, undefined).map(({ type }) => type));
 
   return (
     <div className="grid gap-4 sm:grid-cols-2">
-      {filterTypes
+      {allFilterTypes
         .filter((type) => types.includes(type))
         .map((type) => {
           const [label, control] = controls[type];
-          const name = type in excludeNames && excludeNames[type as keyof typeof excludeNames];
+          const name = type in recordLists && recordLists[type as keyof typeof recordLists];
           return (
             <FilterField key={type} label={label}>
               {control}
+              {unpickedParts(draft, type, data).map(({ label, without }) => (
+                <Extra key={label} text={label} onRemove={() => onChange(without)} />
+              ))}
               {name && isActive.has(type) && (
                 <CheckField
                   label="All except these"
@@ -392,6 +430,20 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
         })}
       {children}
     </div>
+  );
+}
+
+/** A part of the filter that the control above it cannot show, only take off. */
+function Extra({ text, onRemove }: { text: string; onRemove: () => void }) {
+  return (
+    <p className="flex items-center justify-between gap-2 text-muted-foreground">
+      <span className="min-w-0 truncate" title={text}>
+        {text}
+      </span>
+      <Button variant="ghost" size="sm" aria-label={`Take off: ${text}`} onClick={onRemove}>
+        Take off
+      </Button>
+    </p>
   );
 }
 

@@ -19,7 +19,7 @@ async function choose(page: Page, within: Locator | Page, label: string, query: 
 
 async function find(page: Page, url: string, payee: string) {
   await page.goto(`${url}/transactions`);
-  await page.getByRole('searchbox').fill(payee);
+  await page.getByRole('combobox', { name: 'Search transactions' }).fill(payee);
   await expect(rows(page).first()).toContainText(payee);
   await expect(rows(page).filter({ hasNotText: payee })).toHaveCount(0);
 }

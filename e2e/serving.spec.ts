@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
+import { newId } from '../src/shared/ids';
 import { freePort, run, stop } from './server';
 import { expect, test } from './test';
 
@@ -12,6 +13,14 @@ test('the built app serves its pages and the API from one port', async ({ page, 
   ] as const) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
+  }
+});
+
+test('a filter with far too many records gets an answer that says so', async ({ request }) => {
+  for (const count of [400, 800]) {
+    const tags = Array.from({ length: count }, newId).join('.');
+    const response = await request.get(`/api/transactions?tag=${tags}`);
+    expect(response.status()).toBe(400);
   }
 });
 
