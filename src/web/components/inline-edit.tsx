@@ -86,13 +86,17 @@ function Field({
 
   function save(typed: string) {
     if (finished.current) return;
+    // Saving may move the focus or remove the field, and both would save again.
+    finished.current = true;
     const trimmed = typed.trim();
-    if (trimmed !== start) onCommit(trimmed);
+    if (trimmed !== start.trim()) onCommit(trimmed);
   }
   const saveOnRemoval = useEffectEvent(save);
 
   useEffect(() => {
     const field = ref.current;
+    // Strict mode runs the cleanup below once before anyone can type.
+    finished.current = false;
     field?.focus();
     field?.select();
     return () => saveOnRemoval(field?.value ?? '');
@@ -103,9 +107,11 @@ function Field({
     if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.key === 'Enter') save(event.currentTarget.value);
+    const field = event.currentTarget;
+    if (event.key === 'Enter') save(field.value);
     finished.current = true;
-    onClose(true);
+    // Focus goes back to the button, unless saving has sent it elsewhere.
+    onClose(document.activeElement === field);
   }
 
   return (
@@ -116,10 +122,10 @@ function Field({
       className={className}
       onKeyDown={handleKeyDown}
       onBlur={(event) => {
-        save(event.currentTarget.value);
         // Removing the field after a key press also takes focus away from it.
-        if (!finished.current) onClose(false);
-        finished.current = true;
+        if (finished.current) return;
+        save(event.currentTarget.value);
+        onClose(false);
       }}
     />
   );

@@ -75,3 +75,35 @@ it('leaves a value that arrived meanwhile alone when nothing was typed', () => {
   fireEvent.blur(screen.getByRole('textbox'));
   expect(onCommit).not.toHaveBeenCalled();
 });
+
+it('saves once when saving moves the focus, and leaves the focus there', () => {
+  const next = () => screen.getByRole('checkbox');
+  onCommit.mockImplementationOnce(() => next().focus());
+  render(<input type="checkbox" />);
+  fireEvent.keyDown(edit('Harbour Bakery'), { key: 'Enter' });
+  expect(onCommit).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(next());
+});
+
+it('does not take spaces around the stored value for an edit', () => {
+  render(
+    <StrictMode>
+      <InlineEdit label="Payee" value=" Corner Bakery " onCommit={onCommit} />
+    </StrictMode>,
+  );
+  fireEvent.click(screen.getByRole('button'));
+  fireEvent.blur(screen.getByRole('textbox'));
+  expect(onCommit).not.toHaveBeenCalled();
+});
+
+it('still saves an edit made in strict mode when the field disappears', () => {
+  render(
+    <StrictMode>
+      <InlineEdit label="Payee" value="Corner Bakery" onCommit={onCommit} />
+    </StrictMode>,
+  );
+  fireEvent.click(screen.getByRole('button'));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Harbour Bakery' } });
+  cleanup();
+  expect(onCommit.mock.calls).toEqual([['Harbour Bakery']]);
+});
