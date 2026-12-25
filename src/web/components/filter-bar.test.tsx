@@ -90,6 +90,22 @@ describe.each([
 });
 
 describe('FilterBar', () => {
+  it('keeps an amount it cannot read, and does not apply without it', async () => {
+    const onChange = setUp({ minAmount: 1000 });
+    press(/^Filters/);
+    await panel();
+    const field = screen.getByLabelText<HTMLInputElement>('Smallest amount');
+    act(() => field.focus());
+    type('Smallest amount', '5');
+    type('Smallest amount', '5x');
+    act(() => screen.getByLabelText('Largest amount').focus());
+    expect(field.value).toBe('5x');
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    press('Apply');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(field.value).toBe('5x');
+  });
+
   it('picks categories with those under them, or none at all, and can turn that around', async () => {
     const onChange = setUp({ categoryIds: [testId(10)] });
     press(/^Filters/);
