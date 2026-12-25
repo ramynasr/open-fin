@@ -2,6 +2,7 @@ import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.ts';
 import { transactionExternalIds, transactions, transactionTags } from '../../db/schema/index.ts';
 import { today } from '../../shared/dates.ts';
+import { exclusionsFrom } from '../../shared/exclusions.ts';
 import { exclusionFields, type ManualField, manualFields } from '../../shared/lists.ts';
 import {
   type CategoryTree,
@@ -298,14 +299,16 @@ function planChange(
   let derived = row.derivedExclusions;
   if (given.categoryId !== undefined) {
     if (by) next.categorySource = by;
-    const wasTransfer = isTransfer(tree, row.categoryId);
-    if (!wasTransfer && isTransfer(tree, given.categoryId)) {
-      derived = exclusionFields.filter((field) => !row[field] && !isLocked(field));
-      for (const field of derived) next[field] ??= true;
-    } else if (wasTransfer && !isTransfer(tree, given.categoryId)) {
-      for (const field of derived) next[field] ??= false;
-      derived = [];
-    }
+    const moved = exclusionsFrom(
+      row,
+      {
+        wasTransfer: isTransfer(tree, row.categoryId),
+        isTransfer: isTransfer(tree, given.categoryId),
+      },
+      isLocked,
+    );
+    derived = moved.derived;
+    for (const field of exclusionFields) next[field] ??= moved.values[field];
   }
   next.derivedExclusions = derived.filter((field) => !touched.includes(field));
 
