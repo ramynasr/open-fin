@@ -18,7 +18,8 @@ function ignoredParams(search: Record<string, unknown>): string | undefined {
 }
 
 export const Route = createFileRoute('/transactions')({
-  validateSearch: (search) => ({
+  // `ignored` is optional, so that a link to the register does not have to give it.
+  validateSearch: (search): ReturnType<typeof ownParams> & { ignored?: string | undefined } => ({
     ...filterSearch(search),
     ...ownParams(search),
     ignored: ignoredParams(search),
