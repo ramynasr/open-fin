@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allocate, formatMoney, parseMoney } from './money.ts';
+import { allocate, formatMoney, parseMoney, toDecimal } from './money.ts';
 
 describe('parseMoney', () => {
   it.each([
@@ -94,6 +94,16 @@ describe('formatMoney', () => {
   it('keeps every cent of a very large amount', () => {
     expect(formatMoney(Number.MAX_SAFE_INTEGER, 'CAD')).toBe('$90,071,992,547,409.91');
   });
+});
+
+it('writes plain decimal text', () => {
+  expect([0, 5, -5, 1200, -123456789].map(toDecimal)).toEqual([
+    '0.00',
+    '0.05',
+    '-0.05',
+    '12.00',
+    '-1234567.89',
+  ]);
 });
 
 describe('allocate', () => {
