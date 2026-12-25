@@ -197,6 +197,8 @@ export interface Report<Bucket extends ReportBucket = (typeof reportBuckets)[num
   range: { from: string | null; to: string | null };
   /** The day the records begin, null without any. The API adds it, for the averages. */
   since?: string | null;
+  /** The day it is to the server. The API adds it. */
+  today?: string;
   /** The keys of the buckets, in order and without gaps. */
   periods: string[];
   /** Only currencies with lines of this type, never added together. `leads.amount` comes first. */
