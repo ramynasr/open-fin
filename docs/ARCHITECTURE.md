@@ -32,6 +32,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   reference.ts         the lists of accounts, categories, tags and payees behind the pickers
   reports.ts           report data from ledger lines; see "Reports"
   comparison.ts        what a period is compared with; see "Comparing periods"
+  goals.ts             the arithmetic of goals; see "Goals"
   names.ts             the keys that keep names unique, and accent-free text for searching
   <feature>.ts         request/response schemas and types for one feature
 src/db/
@@ -608,6 +609,56 @@ compared with, the running total per day, and what is uncategorised or not revie
 
 `/spending` keeps its settings in its URL. Without `period` a link moves with today. Pressing a group
 goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in.
+
+## Goals
+
+A goal is an amount to save in one currency, that of its accounts. Its entries set money aside in an
+account or free it again. Nothing here moves money: no entry creates or changes a transaction, and
+balances, reports and spending do not know about goals. `src/shared/goals.ts` has the arithmetic, all of
+it pure and given today by the caller.
+
+| Entry | Set aside | Saved |
+|---|---|---|
+| `opening` (already saved), `contribute` | more | more |
+| `withdraw_spent`: spent on the goal | less | same |
+| `withdraw_released`: back for something else | less | less |
+
+**Available.** `available` = balance − what all goals have set aside in the account. `/api/accounts` gives
+`setAside`, `available` and the names of the `goals` for each account.
+
+- Only open accounts of the kind `cash` in the goal's currency take new money, and never more than they
+  have available. An account that goals use keeps its currency and kind.
+- When the balance later falls below what is set aside, no entry changes. `available` is negative, the goal
+  says how much is missing, and more can go in only when there is money again. Taking out always works.
+- An entry is not in the future nor before the goal starts, and on no day does a goal have less than
+  nothing in an account.
+
+**The amount a month** is the owner's own (`manual`), or is worked out (`auto`): what was missing as the month
+began, shared over the months up to that of the target date, both included, and rounded up. So
+it stays the same during a month, however much goes in, and is worked out again for the next.
+
+**Ahead, on track or behind** (`goalPace`) compares two months: that of the target date, and the one in which the
+goal gets there at the amount a month it began with, from what is still missing this month.
+
+- The same month is on track, an earlier one ahead and a later one behind, by the months between.
+- Past its target date a goal is behind by at least one month. At or over its target it is `reached`.
+- Without a target date, or once it has ended, there is nothing to be ahead of: `goalPace` is null.
+- A withdrawal for the goal itself changes nothing, and one for something else puts it back.
+
+**In the plan.** `goalMonth(goal, entries, month, on)` gives one month of one goal, and
+`goalsInPlan(db, month, on)` in `src/server/lib/goals.ts` that of every goal with `includeInPlan`. Both give
+`{ due, contributed, released, counted }`. `counted` is what the plan takes off: the larger of `due` and
+`contributed`, less what was released, never below zero. The opening amount is in none of them. For months to
+come, those before are taken to go as planned. An own amount that changed counts for past months too, because
+earlier amounts are not kept.
+
+**The end of a goal.** A completed goal keeps what is set aside until it is withdrawn, and takes no more.
+Archiving needs nothing set aside, and closes the entries. Reopening undoes either.
+
+**What goals refer to.** Deleting an account deletes its entries, after a question that names the goals; a goal
+that took its money from there stays, without a usual account. An entry may point to a transaction, only to
+remember it by: a change to the transaction never changes the entry, and a deleted transaction is not shown
+until it is restored.
 
 ## Testing and gates
 
