@@ -26,8 +26,13 @@ import { expectedAmount } from './settle.ts';
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 
+export interface ListedOccurrence extends Occurrence {
+  /** It can well be another amount: its series takes any, or some more or less. */
+  isEstimate: boolean;
+}
+
 /** In the order they are due. */
-function readOccurrences(db: Db, where: SQL | undefined, on: string): Occurrence[] {
+function readOccurrences(db: Db, where: SQL | undefined, on: string): ListedOccurrence[] {
   const own = getTableColumns(occurrences);
   // Without the schedule, which would be read and checked again for each date.
   const { schedule: _, ...of } = getTableColumns(series);
@@ -56,6 +61,8 @@ function readOccurrences(db: Db, where: SQL | undefined, on: string): Occurrence
         ...{ id, seriesId, name, kind, accountId, toAccountId, categoryId, currency },
         ...{ status, scheduledDate, dueDate, expected, notes },
         amount: payment?.amount ?? expected,
+        isEstimate:
+          !payment && own.amount === null && (of.matchMode === 'any' || of.matchMode === 'range'),
         overdue: status === 'open' && dueDate < on,
         edited:
           // A new amount of the series leaves the old one with what was due before; see `keepPastAmounts`.
@@ -81,7 +88,7 @@ export const listOccurrences = (
   db: Db,
   { from, to, status, seriesId }: OccurrenceQuery,
   on: string,
-): OccurrenceList => ({
+): Omit<OccurrenceList, 'occurrences'> & { occurrences: ListedOccurrence[] } => ({
   horizon: readHorizon(db, on),
   occurrences: readOccurrences(
     db,
