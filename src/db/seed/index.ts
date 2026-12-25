@@ -4,6 +4,8 @@ import { today as currentDate } from '../../shared/dates.ts';
 import { closeDatabase, type Db, openDatabase } from '../client.ts';
 import { seedBase } from './base.ts';
 import { seedRecurring } from './recurring.ts';
+import { seedRules } from './rules.ts';
+import { seedTrackers } from './trackers.ts';
 
 export interface SeedContext {
   db: Db;
@@ -21,7 +23,9 @@ export interface SeedModule {
 /** Run in this order. A later module can look up what the earlier ones made. */
 const seedModules: SeedModule[] = [
   { name: 'base', run: seedBase },
+  { name: 'rules', run: seedRules },
   { name: 'recurring', run: seedRecurring },
+  { name: 'trackers', run: seedTrackers },
 ];
 
 /** Each module draws its own numbers, so that adding one leaves the data of the others as it is. */

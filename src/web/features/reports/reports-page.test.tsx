@@ -13,6 +13,7 @@ import {
   sumLines,
 } from '@/shared/reports';
 import { App } from '@/web/app';
+import { formatDate } from '@/web/lib/date-text';
 import { testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { periodLabel } from './report-search';
@@ -60,7 +61,7 @@ const base: LedgerLine[] = [
 const dollars = line(106, -700, [car], { currency: 'USD', accountId: testId(3) });
 
 /** Answers as the server does, from these lines. The filter is not applied. */
-function serve(lines: LedgerLine[]) {
+function serve(lines: LedgerLine[], since = '2000-01-01') {
   const asked: string[] = [];
   vi.stubGlobal('fetch', async (input: string) => {
     const url = new URL(input, 'http://localhost');
@@ -72,7 +73,7 @@ function serve(lines: LedgerLine[]) {
     const { dates } = filterQuery.parse(query);
     const range = resolveRange(dates ?? { kind: 'all' }, today());
     if (url.pathname === '/api/reports') {
-      return Response.json(buildReport(lines, config, testReference, range));
+      return Response.json({ ...buildReport(lines, config, testReference, range), since });
     }
     const drill = drillQuery.parse(query);
     const items = reportLines(lines, config, testReference, drill);
@@ -641,6 +642,33 @@ it('prints the whole table, with every sub-category open', async () => {
   vi.stubGlobal('print', print);
   fireEvent.click(screen.getByRole('button', { name: 'Print or save as PDF' }));
   expect(print).toHaveBeenCalledOnce();
+});
+
+it('takes averages from where the records begin, on screen and on paper', async () => {
+  const [before, last] = [-2, -1].map((by) => addPeriods(periodOf(today(), 'month'), by));
+  const since = `${before}-02`;
+  serve(overTime, since);
+  open('?view=matrix&date=recent-3-month');
+  const grid = await table('Spending by category per month, CAD');
+  // Without the month they begin in: 65.00, and not (30.00 + 65.00) / 2.
+  expect(texts(grid)[0]).toContain('$106.00 | $65.00 | ');
+  const note = `Averages are over one full month: ${periodLabel(last ?? '')}.`;
+  expect(screen.getByText(/^Averages are/).textContent).toContain(note);
+  expect(screen.getByText(/^Averages are/).textContent).toContain(
+    `The records begin on ${formatDate(since)}.`,
+  );
+  cleanup();
+  serve(overTime, since);
+  open('/print?view=matrix&date=recent-3-month');
+  await screen.findByText(new RegExp(`^${note}`));
+  expect(document.body.textContent).toContain('$65.00');
+  expect(document.body.textContent).not.toContain('$47.50');
+  cleanup();
+  serve(overTime, `${last}-02`);
+  open('?view=matrix&date=recent-3-month');
+  expect(
+    await screen.findByText(/^There are no averages, .* a full month of records/),
+  ).toBeTruthy();
 });
 
 it('prints refunds as a column beside totals, and names the periods of its averages', async () => {

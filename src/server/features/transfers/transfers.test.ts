@@ -10,15 +10,18 @@ import type {
   TransferSuggestions,
   TransferUndo,
 } from '../../../shared/transfers.ts';
+import { fillFromDraft } from '../../lib/drafts.ts';
+import { type DraftTransaction, emit } from '../../lib/hooks.ts';
 import {
   addAccount,
   addCategory,
   addPayee,
+  addTag,
   addTransaction,
   heardDuring,
   testApp,
 } from '../../lib/testing.ts';
-import { updateTransactions } from '../../lib/transactions.ts';
+import { createTransaction, updateEach, updateTransactions } from '../../lib/transactions.ts';
 import { linkLines } from './link.ts';
 
 let db: Db;
@@ -372,6 +375,164 @@ describe('linking for an import or a rule', () => {
     });
     expect(codes).toEqual(cases.map(([code]) => code));
     expect(pairs()).toContainEqual({ out, in: into });
+  });
+});
+
+describe('rules on a side of a transfer', () => {
+  let trip: string;
+  beforeEach(() => {
+    trip = addTag(db, 'Trip').id;
+  });
+
+  const text = 'MOVE 12';
+  const addRule = (actions: object, more: object = {}) => {
+    const payee = { field: 'original', match: 'contains', groups: [['move']] };
+    return call('POST', 'rules', { name: '', conditions: { payee }, actions, ...more }, 201);
+  };
+  const runAll = async (overwriteManual: boolean) => {
+    const { token } = await call<{ token: string }>('POST', 'rules/preview', { overwriteManual });
+    return call('POST', 'rules/apply', { overwriteManual, token });
+  };
+  const stored = (id: string) => db.select().from(table).where(eq(table.id, id)).get();
+  const links = () => db.select().from(transfers).all();
+
+  it.each([
+    ['one currency', false],
+    ['one currency', true],
+    ['two currencies', false],
+    ['two currencies', true],
+  ])(
+    'change what the owner could, and never the link or an amount: %s, over what is set by hand: %s',
+    async (currencies, overwriteManual) => {
+      const there = currencies === 'one currency' ? { id: savings, amount: 5000 } : null;
+      const pair = () => [
+        add(everyday, -5000, { originalDescription: text }),
+        add(there?.id ?? dollars, there?.amount ?? 3700),
+      ];
+      const [out = '', into = ''] = pair();
+      await link(out, into);
+      const [other, before] = [stored(into), links()];
+      await addRule({
+        ...{ categoryId: food, addTagIds: [trip], addNote: 'From a rule', reviewed: true },
+        excludeFromReports: false,
+      });
+      await runAll(overwriteManual);
+
+      expect(await read(out)).toMatchObject({
+        ...{ amount: -5000, categoryId: move, notes: 'From a rule', reviewed: true },
+        ...{ tagIds: [trip], excludeFromPlan: true, excludeFromReports: false },
+        transfer: { transactionId: into, mirrorsAmount: !!there },
+      });
+      expect(stored(into)).toEqual(other);
+      expect(links()).toEqual(before);
+
+      // The owner's own change of the same fields ends in the same row.
+      const [byHand = '', second = ''] = pair();
+      await link(byHand, second);
+      await change(byHand, {
+        ...{ addTagIds: [trip], notes: 'From a rule', reviewed: true, excludeFromReports: false },
+      });
+      const { excludeFromPlan, excludeFromReports, derivedExclusions } = stored(byHand) ?? {};
+      expect(stored(out)).toMatchObject({ excludeFromPlan, excludeFromReports, derivedExclusions });
+    },
+  );
+
+  it('keep the link and the amounts when code gives a side another category as a rule', async () => {
+    const [out, into] = [add(everyday, -5000), add(savings, 5000)];
+    linkLines(db, [out, into], 'import');
+    const before = links();
+    for (const write of [
+      () => updateTransactions(db, [out], { categoryId: food }, 'rule'),
+      () => updateEach(db, [{ id: out, changes: { categoryId: food } }], 'rule'),
+    ]) {
+      updateTransactions(db, [out], { categoryId: move }, 'rule');
+      write();
+      expect(stored(out)).toMatchObject({
+        ...{ amount: -5000, categoryId: food, categorySource: 'rule' },
+        ...{ excludeFromPlan: false, excludeFromReports: false, derivedExclusions: [] },
+      });
+      expect(stored(into)).toMatchObject({ amount: 5000, categoryId: move, ...leftOut });
+      expect(links()).toEqual(before);
+    }
+    updateTransactions(db, [out], { categoryId: null }, 'rule');
+    expect(stored(out)).toMatchObject({ categoryId: null, categorySource: null });
+  });
+
+  describe('on their way in', () => {
+    const incoming = async () => {
+      const draft: DraftTransaction = {
+        ...{ accountId: everyday, date: '2026-03-10', amount: -5000, status: 'cleared' },
+        ...{ originalDescription: text, payeeName: null, tagIds: [] },
+      };
+      await emit('import.normalise', { db, drafts: [draft] });
+      return draft;
+    };
+    const save = ({ payeeName: _, ruleIds: __, ruleExclusions: ___, ...row }: DraftTransaction) =>
+      createTransaction(db, row as Parameters<typeof createTransaction>[1], 'import').id;
+    const announce = (transactionIds: string[], ruleIds?: string[]) =>
+      emit('transactions.changed', { db, transactionIds, source: 'import', ruleIds });
+
+    it('decide first, then the import links, and neither undoes the other', async () => {
+      await addRule({ categoryId: food, addTagIds: [trip], excludeFromPlan: true });
+      const [draft, into] = [await incoming(), add(savings, 5000)];
+      expect(draft).toMatchObject({ categoryId: food, categorySource: 'rule' });
+      const out = save(draft);
+      expect(linkLines(db, [out, into], 'import')).toEqual([out, into]);
+      const linked = {
+        ...{ amount: -5000, categoryId: move, tagIds: [trip] },
+        ...{ ...leftOut, transfer: { transactionId: into } },
+      };
+      expect(await read(out)).toMatchObject(linked);
+      expect(stored(out)).toMatchObject({ categorySource: 'import' });
+      const before = [stored(out), stored(into), links()];
+      await announce([out, into], draft.ruleIds);
+      for (const overwriteManual of [false, true]) await runAll(overwriteManual);
+      expect([stored(out), stored(into), links()]).toEqual(before);
+      expect(await read(out)).toMatchObject(linked);
+      // The rule still has its own exclusion when the transfer category goes.
+      expect(stored(out)?.derivedExclusions).toEqual(['excludeFromReports']);
+    });
+
+    it('leave a side that is linked by the time the bank posts it', async () => {
+      const [out, into] = [add(everyday, -5000, { status: 'pending' }), add(savings, 5000)];
+      linkLines(db, [out, into], 'import');
+      await addRule({ categoryId: food, addTagIds: [trip] });
+      const [draft, before] = [await incoming(), links()];
+      const ruleIds = fillFromDraft(db, out, draft);
+      expect(ruleIds).toEqual(draft.ruleIds);
+      await announce([out], ruleIds);
+      expect(await read(out)).toMatchObject({
+        ...{ amount: -5000, categoryId: move, tagIds: [trip] },
+        ...leftOut,
+      });
+      expect(links()).toEqual(before);
+    });
+  });
+
+  it('for entries by hand run on what was entered, not on the side that was there', async () => {
+    const isManual = { applyToManual: true, conditions: { accountIds: [everyday, savings] } };
+    await addRule({ categoryId: food, addTagIds: [trip] }, isManual);
+    const entry = { date: '2026-03-10', accountId: everyday, amount: -5000 };
+    const enter = (more: object) => call('POST', 'transactions', { ...entry, ...more }, 201);
+    const sideOfRule = { categoryId: move, ...leftOut, tagIds: [trip] };
+
+    const both = await enter({ transfer: { accountId: savings } });
+    expect(both).toMatchObject({ ...sideOfRule, amount: -5000 });
+    expect(await otherSideOf(both)).toMatchObject({ ...sideOfRule, amount: 5000 });
+
+    const there = add(savings, 5000);
+    const part = add(savings, 9000, { parts: [{ amount: 8000 }, { amount: 1000 }] });
+    const partId = (await read(part)).parts[1]?.id;
+    let made: Transaction[] = [];
+    const heard = await heardDuring(async () => {
+      made = [
+        await enter({ transfer: { lineId: there } }),
+        await enter({ amount: -1000, transfer: { lineId: partId } }),
+      ];
+    });
+    for (const entered of made) expect(entered).toMatchObject(sideOfRule);
+    expect(await read(there)).toMatchObject({ categoryId: move, ...leftOut, tagIds: [] });
+    expect(heard).toEqual([[made[0]?.id], [there], [made[1]?.id], [part]]);
   });
 });
 

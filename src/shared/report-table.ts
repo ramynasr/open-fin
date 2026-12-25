@@ -12,19 +12,22 @@ export interface PeriodSpan {
 }
 
 /**
- * The periods of a report that are over by the day `on` and that its dates cover from the first day
- * to the last. Averages are taken over these: one that has only just begun, or that the dates cut
- * short, would pull them down. Null when there are none.
+ * The periods of a report that are over by the day `on`, and that both its dates and the records
+ * cover from the first day to the last. Averages are taken over these: one that has only just begun,
+ * that the dates cut short, or that is from before the records begin on the day `since`, would pull
+ * them down. Null when there are none.
  */
 export function fullPeriods(
   { periods, range: { from, to }, bucket }: Pick<Report, 'periods' | 'range' | 'bucket'>,
   on: string,
+  since: string | null,
 ): PeriodSpan | null {
+  if (!since) return null;
   const current = periodOf(on, bucket);
   const full = periods.filter((key) => {
     if (key >= current) return false;
     const whole = periodRange(key);
-    return (!from || from <= whole.from) && (!to || to >= whole.to);
+    return since <= whole.from && (!from || from <= whole.from) && (!to || to >= whole.to);
   });
   const [first, last] = [full[0], full.at(-1)];
   if (!first || !last) return null;
@@ -135,7 +138,7 @@ export function reportCsv(
   const parentOf = parentNamer(report, categories);
   const isApart = report.type === 'spending' && report.refunds === 'separate';
   const isShowingAll = report.excluded === 'show';
-  const span = fullPeriods(report, on);
+  const span = fullPeriods(report, on, report.since ?? null);
   const extraHeads = [
     ...(isApart ? ['Refunds'] : []),
     'Lines',
