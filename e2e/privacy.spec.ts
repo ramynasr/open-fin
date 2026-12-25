@@ -144,6 +144,7 @@ test('panels and forms keep hidden amounts to themselves', async ({ page, freshA
   await page.goto(`${freshApp.url}/spending`);
   await settle(page);
   await page.locator('main tr[data-row]').first().click();
+  await page.getByRole('button', { name: /^See the \d+ lines?$/ }).click();
   await opened('the lines behind a figure');
 
   await page.goto(`${freshApp.url}/accounts/${accountId}`);
