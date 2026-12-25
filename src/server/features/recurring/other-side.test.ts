@@ -1,16 +1,30 @@
 import { eq } from 'drizzle-orm';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../../db/client.ts';
-import { accounts, transactions, transfers } from '../../../db/schema/index.ts';
+import {
+  accounts,
+  rules,
+  transactions,
+  transactionTags,
+  transfers,
+} from '../../../db/schema/index.ts';
 import type { PaidOccurrence } from '../../../shared/recurring.ts';
+import { fail } from '../../lib/errors.ts';
 import {
   addAccount,
   addCategory,
+  addTag,
   addTransaction,
   heardDuring,
   requester,
   testApp,
 } from '../../lib/testing.ts';
+import { linkLines } from '../transfers/link.ts';
+
+vi.mock('../transfers/link.ts', async (original) => {
+  const actual = await original<typeof import('../transfers/link.ts')>();
+  return { ...actual, linkLines: vi.fn(actual.linkLines) };
+});
 
 const today = '2026-03-10';
 let db: Db;
@@ -34,6 +48,12 @@ afterEach(() => {
 
 /** Marks a transfer of 100.00 to the savings account as paid today. */
 async function pay(before = () => {}): Promise<PaidOccurrence> {
+  const paid = await tryToPay(before);
+  expect(paid.status, JSON.stringify(paid.body)).toBe(200);
+  expect(paid.body.status).toBe('paid');
+  return paid.body;
+}
+async function tryToPay(before = () => {}) {
   const made = await request('POST', '/recurring', {
     ...{ kind: 'transfer', payeeName: 'Rainy Day', amount: -10_000, accountId },
     ...{ toAccountId: savings, startDate: '2026-03-15' },
@@ -44,10 +64,7 @@ async function pay(before = () => {}): Promise<PaidOccurrence> {
   const query = `seriesId=${made.body.id}&from=2026-03-15&to=2026-03-15`;
   const { occurrences } = (await request('GET', `/recurring/occurrences?${query}`)).body;
   const values = { date: today, amount: -10_000 };
-  const paid = await request('POST', `/recurring/occurrences/${occurrences[0].id}/pay`, values);
-  expect(paid.status, JSON.stringify(paid.body)).toBe(200);
-  expect(paid.body.status).toBe('paid');
-  return paid.body;
+  return request('POST', `/recurring/occurrences/${occurrences[0].id}/pay`, values);
 }
 const lines = (inAccount: string) =>
   db.select().from(transactions).where(eq(transactions.accountId, inAccount)).all();
@@ -121,4 +138,83 @@ it('pays only the side it leaves when the other account is closed', async () => 
   expect(paid.undo).toEqual({ addedIds: [], linked: null });
   expect(lines(accountId)).toHaveLength(1);
   expect(lines(savings)).toEqual([]);
+});
+
+const there = () =>
+  addTransaction(db, { accountId: savings, date: today, amount: 10_000 }, 'import').id;
+
+describe('when the two cannot be linked', () => {
+  it('keeps the payment and leaves a side that is there as it was', async () => {
+    const id = there();
+    vi.mocked(linkLines).mockImplementationOnce(() => fail(422, 'No', { code: 'already_linked' }));
+    const paid = await pay();
+    expect(paid.undo).toEqual({ addedIds: [], linked: null });
+    expect(lines(accountId)).toMatchObject([{ id: paymentId(paid), amount: -10_000 }]);
+    expect(lines(savings)).toMatchObject([{ id, categoryId: null }]);
+    expect(links()).toEqual([]);
+  });
+
+  it('keeps the payment and the side that was added, and undoing takes back both', async () => {
+    vi.mocked(linkLines).mockImplementationOnce(() => fail(422, 'No', { code: 'other_amount' }));
+    const { undo } = await pay();
+    expect(lines(savings)).toMatchObject([{ id: undo.addedIds[0], amount: 10_000 }]);
+    expect(links()).toEqual([]);
+  });
+
+  it('pays nothing at all when something else goes wrong', async () => {
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+    vi.mocked(linkLines).mockImplementationOnce(() => {
+      throw new Error('Broken');
+    });
+    expect((await tryToPay()).status).toBe(500);
+    expect(db.select().from(transactions).all()).toEqual([]);
+  });
+});
+
+describe('the rules of the owner', () => {
+  const addRule = async (values: object) => {
+    const made = await request('POST', '/rules', {
+      ...{ name: 'Savings', conditions: { accountIds: [savings] } },
+      ...values,
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    return made.body.id as string;
+  };
+  const usesOf = (id: string) =>
+    db.select().from(rules).where(eq(rules.id, id)).get()?.matchCount ?? null;
+
+  it('are not counted for a side that was linked, and do not take its category later', async () => {
+    const food = addCategory(db, 'Food').id;
+    const rule = await addRule({ actions: { categoryId: food } });
+    const values = { accountId: savings, date: today, amount: 10_000, originalDescription: 'TRF' };
+    const side = addTransaction(db, values, 'import').id;
+    await pay();
+    expect(lines(savings)).toMatchObject([{ id: side, categoryId: transfer }]);
+    expect(usesOf(rule)).toBe(0);
+
+    const run = { ruleId: rule };
+    const { token, matched, changed } = (await request('POST', '/rules/preview', run)).body;
+    expect([matched, changed]).toEqual([1, 0]);
+    await request('POST', '/rules/apply', { ...run, token });
+    expect(lines(savings)).toMatchObject([{ id: side, categoryId: transfer }]);
+    expect(usesOf(rule)).toBe(0);
+  });
+
+  it('run on what is added when they are for entries by hand', async () => {
+    const trip = addTag(db, 'Trip').id;
+    const rule = await addRule({ actions: { addTagIds: [trip] }, applyToManual: true });
+    const { undo } = await pay();
+    const tagged = db.select().from(transactionTags).all();
+    expect(tagged).toEqual([{ transactionId: undo.addedIds[0], tagId: trip }]);
+    expect(usesOf(rule)).toBe(1);
+  });
+
+  it('do not run on a side that was there', async () => {
+    const trip = addTag(db, 'Trip').id;
+    await addRule({ actions: { addTagIds: [trip] }, applyToManual: true });
+    there();
+    await pay();
+    expect(links()).toHaveLength(1);
+    expect(db.select().from(transactionTags).all()).toEqual([]);
+  });
 });

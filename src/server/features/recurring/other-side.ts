@@ -10,8 +10,10 @@ import { linkLines, readUndo } from '../transfers/link.ts';
 import { findCandidates } from '../transfers/suggest.ts';
 import { findAccount } from './series.ts';
 
-interface Paid {
-  /** The transactions to announce as changed, the payment among them. */
+export interface Paid {
+  /** What was entered, the payment first. Rules for entries by hand are for these. */
+  newIds: string[];
+  /** What was there already and is linked now. */
   changedIds: string[];
   undo: PaymentUndo;
 }
@@ -19,22 +21,25 @@ interface Paid {
 /**
  * Links the payment of a transfer to the side that arrives, and adds that side unless it is there
  * already. Does nothing when the money cannot arrive as it left: the account is closed, or is in
- * another currency by now. The owner did not choose the pair, so it is linked as a rule does it.
+ * another currency by now. The owner did not choose the pair, so it is linked with `rule`: nothing
+ * reads that as one of the rules of the owner, and what they decided about a line stays.
  */
 export function payOtherSide(
   db: Db,
   payment: typeof transactions.$inferSelect,
   { toAccountId }: typeof recurringSeries.$inferSelect,
 ): Paid {
-  const alone = { changedIds: [payment.id], undo: { addedIds: [], linked: null } };
+  const alone = { newIds: [payment.id], changedIds: [], undo: { addedIds: [], linked: null } };
   if (!toAccountId) return alone;
   const to = findAccount(db, toAccountId);
   if (to.closedAt || to.currency !== findAccount(db, payment.accountId).currency) return alone;
 
   const there = findArrived(db, payment, toAccountId);
   if (there) {
-    const changedIds = link(db, [payment.id, there.id]);
-    return changedIds ? { changedIds, undo: { addedIds: [], linked: there.undo } } : alone;
+    const linkedIds = link(db, [payment.id, there.id]);
+    if (!linkedIds) return alone;
+    const changedIds = linkedIds.filter((id) => id !== payment.id);
+    return { ...alone, changedIds, undo: { addedIds: [], linked: there.undo } };
   }
   const { date, status, payeeId, categoryId } = payment;
   const added = createTransaction(
@@ -46,7 +51,7 @@ export function payOtherSide(
     'manual',
   );
   link(db, [payment.id, added.id]);
-  return { changedIds: [payment.id, added.id], undo: { addedIds: [added.id], linked: null } };
+  return { ...alone, newIds: [payment.id, added.id], undo: { addedIds: [added.id], linked: null } };
 }
 
 /**

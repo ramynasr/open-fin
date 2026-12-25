@@ -94,9 +94,13 @@ export const recurringRoutes = new Hono()
   )
   .post('/occurrences/:id/pay', param, validate('json', occurrencePayment), async (c) => {
     const { id } = c.req.valid('param');
-    const { changedIds, undo } = payOccurrence(c.var.db, id, c.req.valid('json'));
-    await emitChanged(c.var.db, changedIds);
-    return c.json<PaidOccurrence>({ ...readOccurrence(c.var.db, id, today()), undo });
+    const { db } = c.var;
+    const { newIds, changedIds, undo } = payOccurrence(db, id, c.req.valid('json'));
+    await emit('transactions.changed', {
+      ...{ db, transactionIds: newIds, source: 'manual', isNew: true },
+    });
+    if (changedIds.length > 0) await emitChanged(db, changedIds);
+    return c.json<PaidOccurrence>({ ...readOccurrence(db, id, today()), undo });
   })
   .post('/occurrences/:id/link', param, validate('json', occurrenceLink), async (c) => {
     const { id } = c.req.valid('param');
