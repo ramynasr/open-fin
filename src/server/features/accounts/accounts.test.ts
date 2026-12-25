@@ -1,0 +1,587 @@
+import { eq, sql } from 'drizzle-orm';
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  accountBalanceAnchors as anchors,
+  importTombstones,
+  recurringOccurrences,
+  recurringSeries,
+  tags,
+  transactionExternalIds,
+  transactions,
+  transactionTags,
+  transfers,
+} from '../../../db/schema/index.ts';
+import type {
+  AccountCreate,
+  AccountDetail,
+  AccountList,
+  BalanceCorrection,
+} from '../../../shared/accounts.ts';
+import { kindOf } from '../../../shared/accounts.ts';
+import { addDays, today } from '../../../shared/dates.ts';
+import { newId } from '../../../shared/ids.ts';
+import { accountTypes } from '../../../shared/lists.ts';
+import type { Reference } from '../../../shared/reference.ts';
+import { saveAnchor } from '../../lib/anchors.ts';
+import { registerListener } from '../../lib/hooks.ts';
+import { accountBalance } from '../../lib/ledger.ts';
+import { addAccount, addCategory, addTag, addTransaction, testApp } from '../../lib/testing.ts';
+
+let { app, db } = testApp();
+beforeEach(() => {
+  ({ app, db } = testApp());
+});
+
+async function call(method: string, path = '', body?: unknown) {
+  const response = await app.request(`/api/accounts${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  return { status: response.status, body: text ? JSON.parse(text) : null };
+}
+
+async function create(values: Partial<AccountCreate> = {}): Promise<string> {
+  const { status, body } = await call('POST', '', {
+    name: 'Everyday',
+    type: 'chequing',
+    ...values,
+  });
+  expect(status).toBe(201);
+  return body.id;
+}
+const list = async (query = '') => (await call('GET', query)).body as AccountList;
+const detail = async (id: string, query = '') =>
+  (await call('GET', `/${id}${query}`)).body as AccountDetail;
+const names = ({ groups }: AccountList) =>
+  groups.flatMap(({ accounts }) => accounts.map(({ name }) => name));
+const yesterday = addDays(today(), -1);
+
+describe('creating', () => {
+  it('keeps every detail and starts from the opening balance', async () => {
+    const values = {
+      name: 'Card',
+      type: 'credit_card',
+      institution: 'Copper Loon Bank',
+      currency: 'USD',
+      creditLimit: 500_000,
+      interestRateBps: 1999,
+      openingBalance: -12_345,
+      openingDate: '2026-03-01',
+    } as const;
+    const id = await create(values);
+    const { account } = await detail(id);
+    expect(account).toMatchObject({
+      ...values,
+      id,
+      kind: 'credit',
+      balance: -12_345,
+      closed: false,
+      hidden: false,
+      transactionCount: 0,
+    });
+  });
+
+  it('needs only a name and a type, and then counts from zero in Canadian dollars', async () => {
+    const id = await create({ name: '  Jar  ', type: 'cash', institution: ' ' });
+    expect((await detail(id)).account).toMatchObject({
+      name: 'Jar',
+      institution: null,
+      currency: 'CAD',
+      balance: 0,
+      openingBalance: null,
+      openingDate: null,
+    });
+  });
+
+  it('counts what was spent on the opening day itself', async () => {
+    const accountId = await create({ openingBalance: 100_000, openingDate: today() });
+    addTransaction(db, { accountId, amount: -2_500, date: today() }, 'manual');
+    expect((await detail(accountId)).account).toMatchObject({
+      balance: 97_500,
+      openingBalance: 100_000,
+      openingDate: today(),
+    });
+  });
+
+  it('adds the account at the end of its group', async () => {
+    addAccount(db, { name: 'First', sortOrder: 4 });
+    addAccount(db, { name: 'Loan', type: 'loan', sortOrder: 9 });
+    await create({ name: 'Another' });
+    expect(names(await list())).toEqual(['First', 'Another', 'Loan']);
+  });
+
+  it.each([
+    ['no name', { name: ' ' }],
+    ['an unknown type', { type: 'brokerage' }],
+    ['another currency', { currency: 'EUR' }],
+    ['part of a cent', { openingBalance: 1.5, openingDate: '2026-03-01' }],
+    ['an opening balance without its day', { openingBalance: 100 }],
+    ['an opening day without its balance', { openingDate: '2026-03-01' }],
+    ['a day that does not exist', { openingBalance: 100, openingDate: '2026-02-30' }],
+    ['a day before 1900', { openingBalance: 100, openingDate: '1899-12-31' }],
+    ['a negative limit', { type: 'credit_card', creditLimit: -1 }],
+    ['a field it does not know', { balance: 5 }],
+  ])('refuses %s', async (_, values) => {
+    const { status, body } = await call('POST', '', { name: 'A', type: 'chequing', ...values });
+    expect([status, body.error.code]).toEqual([400, 'validation']);
+    expect(names(await list())).toEqual([]);
+  });
+
+  it('refuses a limit on an account that has none, and an opening day still to come', async () => {
+    const limit = await call('POST', '', { name: 'A', type: 'savings', creditLimit: 100 });
+    expect([limit.status, limit.body.error.code]).toEqual([422, 'no_credit_limit']);
+    const openingDate = addDays(today(), 1);
+    const late = await call('POST', '', {
+      name: 'A',
+      type: 'cash',
+      openingBalance: 1,
+      openingDate,
+    });
+    expect([late.status, late.body.error.code]).toEqual([422, 'future_date']);
+    expect(names(await list()), 'nothing is left behind').toEqual([]);
+  });
+});
+
+describe('the list', () => {
+  it('groups by kind and never adds up different currencies', async () => {
+    const opening = { openingDate: '2026-01-01' };
+    await create({ name: 'Dollars', currency: 'USD', openingBalance: 7_000, ...opening });
+    await create({ name: 'Bills', openingBalance: 10_000, ...opening });
+    await create({ name: 'Savings', type: 'savings', openingBalance: 2_500, ...opening });
+    await create({ name: 'Card', type: 'credit_card', openingBalance: -900, ...opening });
+    const { groups } = await list();
+    expect(groups.map(({ kind, subtotals }) => ({ kind, subtotals }))).toEqual([
+      {
+        kind: 'cash',
+        subtotals: [
+          { currency: 'CAD', balance: 12_500 },
+          { currency: 'USD', balance: 7_000 },
+        ],
+      },
+      { kind: 'credit', subtotals: [{ currency: 'CAD', balance: -900 }] },
+    ]);
+  });
+
+  it('shows the last 90 days, ending with the balance today', async () => {
+    const accountId = await create({ openingBalance: 500, openingDate: addDays(today(), -9) });
+    addTransaction(db, { accountId, amount: 300, date: addDays(today(), -2) });
+    addTransaction(db, { accountId, amount: 9_999, date: addDays(today(), 5) });
+    const [group] = (await list()).groups;
+    const { trend, balance } = group?.accounts[0] ?? { trend: [], balance: null };
+    expect(balance).toBe(800);
+    expect(trend).toHaveLength(90);
+    expect(trend.slice(-4)).toEqual([500, 800, 800, 800]);
+    expect(trend[0]).toBeNull();
+  });
+
+  it('shows zero for an account whose only record is still to come', async () => {
+    const accountId = await create();
+    addTransaction(db, { accountId, amount: 900, date: addDays(today(), 5) });
+    expect((await list()).groups[0]?.accounts[0]).toMatchObject({ balance: 0 });
+  });
+
+  it('leaves closed and hidden accounts out, also of the subtotals, until asked', async () => {
+    const opening = { openingBalance: 100, openingDate: '2026-01-01' };
+    await create({ name: 'Open', ...opening });
+    await call('PATCH', `/${await create({ name: 'Closed', ...opening })}`, { closed: true });
+    await call('PATCH', `/${await create({ name: 'Hidden', ...opening })}`, { hidden: true });
+    const short = await list();
+    expect([names(short), short.hiddenCount]).toEqual([['Open'], 2]);
+    expect(short.groups[0]?.subtotals).toEqual([{ currency: 'CAD', balance: 100 }]);
+    const full = await list('?include=hidden');
+    expect([names(full), full.hiddenCount]).toEqual([['Open', 'Closed', 'Hidden'], 2]);
+    expect(full.groups[0]?.subtotals).toEqual([{ currency: 'CAD', balance: 300 }]);
+    expect((await call('GET', '?include=all')).status).toBe(400);
+  });
+
+  it('counts a split once and leaves out what was deleted', async () => {
+    const accountId = await create();
+    addTransaction(db, { accountId, amount: -300, parts: [{ amount: -100 }, { amount: -200 }] });
+    addTransaction(db, { accountId, amount: -50, deletedAt: '2026-03-11T00:00:00Z' });
+    expect((await list()).groups[0]?.accounts[0]).toMatchObject({
+      transactionCount: 1,
+      balance: -300,
+    });
+  });
+
+  it('groups every type the way the database does', () => {
+    for (const type of accountTypes) expect(addAccount(db, { type }).kind).toBe(kindOf(type));
+  });
+});
+
+describe('one account', () => {
+  it('gives the balance on each day of a range', async () => {
+    const accountId = await create({ openingBalance: 1_000, openingDate: '2026-03-02' });
+    addTransaction(db, { accountId, amount: -400, date: '2026-03-03' });
+    const { series, range } = await detail(accountId, '?from=2026-02-28&to=2026-03-04');
+    expect(range).toEqual({ from: '2026-02-28', to: '2026-03-04' });
+    expect(series).toEqual([
+      { date: '2026-02-28', balance: null },
+      { date: '2026-03-01', balance: 1_000 },
+      { date: '2026-03-02', balance: 1_000 },
+      { date: '2026-03-03', balance: 600 },
+      { date: '2026-03-04', balance: 600 },
+    ]);
+  });
+
+  it('spreads a long range over fewer days, and keeps the last one', async () => {
+    const id = await create({ openingBalance: 1_000, openingDate: '2020-01-01' });
+    const { series, range } = await detail(id);
+    expect(range).toEqual({ from: '2019-12-31', to: today() });
+    expect(series.length).toBeGreaterThan(90);
+    expect(series.length).toBeLessThanOrEqual(180);
+    expect(series.at(-1)).toEqual({ date: today(), balance: 1_000 });
+    expect(series.every(({ balance }) => balance === 1_000)).toBe(true);
+  });
+
+  it('keeps every sampled day exact while the balance changes', async () => {
+    const accountId = await create({ openingBalance: 0, openingDate: '2024-01-01' });
+    for (let month = 1; month <= 12; month++) {
+      const date = `2024-${String(month).padStart(2, '0')}-15`;
+      addTransaction(db, { accountId, amount: month * 100, date });
+    }
+    const { series } = await detail(accountId, '?from=2024-01-01&to=2024-12-31');
+    expect(series).toHaveLength(122);
+    expect(series.map(({ date }) => date).slice(-2)).toEqual(['2024-12-28', '2024-12-31']);
+    for (const { date, balance } of series) {
+      const past = Number(date.slice(5, 7)) - Number(date.slice(8) < '15');
+      expect(balance, date).toBe((past * (past + 1) * 100) / 2);
+    }
+  });
+
+  it('starts today when the account has no records', async () => {
+    const id = await create();
+    expect((await detail(id)).series).toEqual([{ date: today(), balance: 0 }]);
+  });
+
+  it('refuses a range that ends before it starts, and an account it does not have', async () => {
+    const id = await create();
+    expect((await call('GET', `/${id}?from=2026-03-02&to=2026-03-01`)).status).toBe(400);
+    expect((await call('GET', '/nonsense')).status).toBe(400);
+    for (const [method, path, body] of [
+      ['GET', '', undefined],
+      ['PATCH', '', { hidden: true }],
+      ['DELETE', '', { name: 'A' }],
+      ['POST', '/corrections', { date: '2026-03-01', balance: 1 }],
+    ] as const) {
+      expect((await call(method, `/${newId()}${path}`, body)).status, method).toBe(404);
+    }
+  });
+});
+
+describe('changing', () => {
+  it('changes what is sent and nothing else', async () => {
+    const id = await create({ institution: 'Copper Loon Bank', interestRateBps: 100 });
+    const { status } = await call('PATCH', `/${id}`, { name: 'Bills', excludeFromPlan: true });
+    expect(status).toBe(200);
+    expect((await detail(id)).account).toMatchObject({
+      name: 'Bills',
+      institution: 'Copper Loon Bank',
+      interestRateBps: 100,
+      excludeFromPlan: true,
+      excludeFromReports: false,
+      excludeFromNetWorth: false,
+    });
+    await call('PATCH', `/${id}`, { excludeFromReports: true, excludeFromNetWorth: true });
+    expect((await detail(id)).account).toMatchObject({
+      excludeFromPlan: true,
+      excludeFromReports: true,
+      excludeFromNetWorth: true,
+    });
+  });
+
+  it('accepts a change of nothing', async () => {
+    expect((await call('PATCH', `/${await create()}`, {})).status).toBe(200);
+  });
+
+  it('closes and reopens, which the pickers follow', async () => {
+    const id = await create();
+    const picked = async (query: string) => {
+      const response = await app.request(`/api/reference${query}`);
+      return ((await response.json()) as Reference).accounts.map(({ closed }) => closed);
+    };
+    await call('PATCH', `/${id}`, { closed: true });
+    expect(await picked('')).toEqual([]);
+    expect(await picked('?include=hidden')).toEqual([true]);
+    expect((await detail(id)).account.closed).toBe(true);
+    await call('PATCH', `/${id}`, { closed: false });
+    expect(await picked('')).toEqual([false]);
+  });
+
+  it('drops the limit and moves to the end of the new group when the kind changes', async () => {
+    await create({ name: 'Savings', type: 'savings' });
+    const id = await create({ name: 'Card', type: 'credit_card', creditLimit: 5_000 });
+    await call('PATCH', `/${id}`, { type: 'chequing' });
+    expect((await detail(id)).account).toMatchObject({ kind: 'cash', creditLimit: null });
+    expect(names(await list())).toEqual(['Savings', 'Card']);
+    const { status } = await call('PATCH', `/${id}`, { creditLimit: 100 });
+    expect(status).toBe(422);
+  });
+
+  it('moves, corrects and removes the opening balance', async () => {
+    const accountId = await create({ openingBalance: 1_000, openingDate: '2026-03-05' });
+    addTransaction(db, { accountId, amount: -100, date: '2026-03-05' });
+    await call('PATCH', `/${accountId}`, { openingBalance: 5_000, openingDate: '2026-03-01' });
+    expect((await detail(accountId)).account).toMatchObject({
+      openingBalance: 5_000,
+      openingDate: '2026-03-01',
+      balance: 4_900,
+    });
+    expect(db.select().from(anchors).all()).toHaveLength(1);
+    await call('PATCH', `/${accountId}`, { openingBalance: null, openingDate: null });
+    expect((await detail(accountId)).account).toMatchObject({
+      openingBalance: null,
+      balance: -100,
+    });
+  });
+
+  it('refuses an opening balance from after a balance that is already known', async () => {
+    const id = await create();
+    saveAnchor(db, { accountId: id, date: '2026-03-10', balance: 700, source: 'import' });
+    for (const openingDate of ['2026-03-11', '2026-03-20']) {
+      const change = { name: 'New name', openingBalance: 1, openingDate };
+      const { status, body } = await call('PATCH', `/${id}`, change);
+      expect([status, body.error.code]).toEqual([422, 'balance_known']);
+    }
+    expect((await detail(id)).account).toMatchObject({ name: 'Everyday', balance: 700 });
+  });
+
+  it('can still be edited when a bank later reports an older balance', async () => {
+    const opening = { openingBalance: 1_000, openingDate: '2026-03-05' };
+    const id = await create(opening);
+    saveAnchor(db, { accountId: id, date: '2026-02-01', balance: 700, source: 'import' });
+    expect((await call('PATCH', `/${id}`, { name: 'Bills', ...opening })).status).toBe(200);
+    // A new amount for the same day as well. Only another day would need permission.
+    expect((await call('PATCH', `/${id}`, { ...opening, openingBalance: 900 })).status).toBe(200);
+    expect((await detail(id)).account).toMatchObject({ openingBalance: 900, balance: 900 });
+    const later = { openingBalance: 900, openingDate: '2026-03-06' };
+    expect((await call('PATCH', `/${id}`, later)).status).toBe(422);
+  });
+});
+
+describe('reordering', () => {
+  it('keeps the new order, and the place of those it was not told about', async () => {
+    const ids: Record<string, string> = {};
+    for (const name of ['A', 'B', 'C', 'D']) ids[name] = await create({ name });
+    await call('PATCH', `/${ids.B}`, { hidden: true });
+    const { status } = await call('PUT', '/order', {
+      kind: 'cash',
+      accountIds: [ids.D, ids.A, ids.C],
+    });
+    expect(status).toBe(204);
+    expect(names(await list())).toEqual(['D', 'A', 'C']);
+    expect(names(await list('?include=hidden'))).toEqual(['D', 'B', 'A', 'C']);
+  });
+
+  it('refuses accounts of another group, unknown ones and repeats', async () => {
+    const cash = await create();
+    const card = await create({ type: 'credit_card' });
+    const order = (accountIds: string[]) => call('PUT', '/order', { kind: 'cash', accountIds });
+    expect((await order([cash, card])).status).toBe(422);
+    expect((await order([cash, newId()])).status).toBe(422);
+    expect((await order([cash, cash])).status).toBe(400);
+  });
+});
+
+describe('correcting the balance', () => {
+  const correct = (id: string, date: string, balance: number) =>
+    call('POST', `/${id}/corrections`, { date, balance });
+
+  it('holds from the end of its day, until it is removed', async () => {
+    const accountId = await create({ openingBalance: 1_000, openingDate: '2026-03-01' });
+    addTransaction(db, { accountId, amount: -100, date: '2026-03-10' });
+    addTransaction(db, { accountId, amount: -10, date: '2026-03-11' });
+    const { status, body } = await correct(accountId, '2026-03-10', 850);
+    expect(status).toBe(201);
+    expect(accountBalance(db, accountId, '2026-03-09')).toBe(1_000);
+    expect(accountBalance(db, accountId, '2026-03-10')).toBe(850);
+    expect((await detail(accountId)).account.balance).toBe(840);
+
+    const { id } = body as BalanceCorrection;
+    expect((await detail(accountId)).corrections).toEqual([
+      { id, date: '2026-03-10', balance: 850 },
+    ]);
+    expect((await call('DELETE', `/${accountId}/corrections/${id}`)).status).toBe(204);
+    expect((await detail(accountId)).account.balance).toBe(890);
+  });
+
+  it('replaces an earlier one for the day, and lists the latest first', async () => {
+    const id = await create();
+    await correct(id, '2026-03-10', 1);
+    await correct(id, '2026-03-12', 2);
+    await correct(id, '2026-03-10', 3);
+    expect((await detail(id)).corrections).toMatchObject([
+      { date: '2026-03-12', balance: 2 },
+      { date: '2026-03-10', balance: 3 },
+    ]);
+  });
+
+  it('never takes the place of the opening balance or of what a bank reported', async () => {
+    const id = await create({ openingBalance: 1_000, openingDate: '2026-03-02' });
+    saveAnchor(db, { accountId: id, date: '2026-03-10', balance: 700, source: 'sync' });
+    const codes = [];
+    for (const date of ['2026-02-20', '2026-03-01', '2026-03-10', addDays(today(), 1)]) {
+      const { status, body } = await correct(id, date, 5);
+      codes.push([status, body.error.code]);
+    }
+    expect(codes).toEqual([
+      [422, 'before_opening'],
+      [422, 'before_opening'],
+      [422, 'balance_known'],
+      [422, 'future_date'],
+    ]);
+    expect((await correct(id, '2026-03-02', 5)).status, 'the opening day itself').toBe(201);
+  });
+
+  it('can fall between an older bank balance and the opening day', async () => {
+    const id = await create({ openingBalance: 1_000, openingDate: '2026-03-02' });
+    saveAnchor(db, { accountId: id, date: '2026-02-10', balance: 700, source: 'import' });
+    expect((await correct(id, '2026-02-09', 5)).body.error.code).toBe('before_opening');
+    expect((await correct(id, '2026-02-10', 5)).body.error.code).toBe('balance_known');
+    expect((await correct(id, '2026-02-20', 650)).status).toBe(201);
+    expect((await correct(id, '2026-03-01', 5)).body.error.code).toBe('before_opening');
+    expect((await detail(id)).account).toMatchObject({ openingBalance: 1_000, balance: 1_000 });
+  });
+
+  it('is not from before 1900', async () => {
+    expect((await correct(await create(), '1899-12-31', 5)).status).toBe(400);
+  });
+
+  it('removes only the corrections of the owner on that account', async () => {
+    const id = await create({ openingBalance: 1_000, openingDate: '2026-03-02' });
+    const opening = db.select().from(anchors).get();
+    expect((await call('DELETE', `/${id}/corrections/${opening?.id}`)).status).toBe(404);
+    const other = await create({ name: 'Other' });
+    const { body } = await correct(other, yesterday, 5);
+    expect((await call('DELETE', `/${id}/corrections/${body.id}`)).status).toBe(404);
+    expect(db.select().from(anchors).all()).toHaveLength(2);
+  });
+});
+
+/** The transactions other features hear of while something is done. */
+async function changedBy(work: () => Promise<unknown>): Promise<string[]> {
+  const changed: string[] = [];
+  const stop = registerListener(
+    'transactions.changed',
+    ({ transactionIds }) => void changed.push(...transactionIds),
+    { name: 'test.accounts', phase: 'notify' },
+  );
+  await work();
+  stop();
+  return changed;
+}
+
+describe('deleting', () => {
+  it('needs the exact name', async () => {
+    const id = await create();
+    for (const name of ['', 'everyday', 'Everyday 2']) {
+      const { status, body } = await call('DELETE', `/${id}`, { name });
+      expect([status, body.error.code]).toEqual([422, 'name_mismatch']);
+    }
+    expect((await call('DELETE', `/${id}`, {})).status).toBe(400);
+    expect(names(await list())).toEqual(['Everyday']);
+  });
+
+  it('removes the transactions, split parts and balances of that account only', async () => {
+    const accountId = await create({ openingBalance: 5, openingDate: '2026-03-01' });
+    const other = await create({ name: 'Other', openingBalance: 7, openingDate: '2026-03-01' });
+    const parts = [{ amount: -100 }, { amount: -200 }];
+    addTransaction(db, { accountId, amount: -300, parts });
+    addTransaction(db, { accountId, amount: -1, deletedAt: '2026-03-11T00:00:00Z' });
+    const kept = addTransaction(db, { accountId: other, amount: -300, parts });
+    expect((await call('DELETE', `/${accountId}`, { name: 'Everyday' })).status).toBe(204);
+    expect((await call('GET', `/${accountId}`)).status).toBe(404);
+    const rows = db.select().from(transactions).all();
+    expect(rows.map((row) => row.parentId ?? row.id)).toEqual([kept.id, kept.id, kept.id]);
+    expect(db.select().from(anchors).all()).toMatchObject([{ accountId: other }]);
+  });
+
+  it('keeps the other side of a transfer, still a transfer but no longer linked', async () => {
+    const accountId = await create();
+    const other = await create({ name: 'Other' });
+    const category = addCategory(db, 'Transfer', { kind: 'transfer', systemKey: 'transfer' });
+    const common = { categoryId: category.id };
+    const out = addTransaction(db, { ...common, accountId: other, amount: -500 });
+    const into = addTransaction(db, { ...common, accountId, amount: 500 });
+    // One part of a split can be a side as well.
+    const split = addTransaction(db, {
+      accountId: other,
+      amount: -90,
+      parts: [{ ...common, amount: -50 }, { amount: -40 }],
+    });
+    const part = db.select().from(transactions).where(eq(transactions.amount, -50)).get();
+    const intoToo = addTransaction(db, { ...common, accountId, amount: 50 });
+    db.insert(transfers)
+      .values([
+        { outTransactionId: out.id, inTransactionId: into.id },
+        { outTransactionId: part?.id ?? '', inTransactionId: intoToo.id },
+      ])
+      .run();
+
+    const changed = await changedBy(() => call('DELETE', `/${accountId}`, { name: 'Everyday' }));
+
+    expect(db.select().from(transfers).all()).toEqual([]);
+    expect(accountBalance(db, other, today())).toBe(-590);
+    const left = db.select().from(transactions).where(eq(transactions.id, out.id)).get();
+    expect(left).toMatchObject({ categoryId: category.id, excludeFromReports: true });
+    // Other features hear of both the removed transactions and the ones that lost their link.
+    expect(changed.toSorted()).toEqual([out.id, into.id, split.id, intoToo.id].toSorted());
+  });
+
+  it('takes along what repeats from or into the account, and tells whose payments that frees', async () => {
+    const accountId = await create();
+    const other = await create({ name: 'Other' });
+    const common = { amount: -5, schedule: { every: 'once' }, startDate: today() } as const;
+    const addSeries = (values: Pick<typeof recurringSeries.$inferInsert, 'name' | 'accountId'>) =>
+      db
+        .insert(recurringSeries)
+        .values({ kind: 'transfer', ...common, ...values, toAccountId: accountId })
+        .returning()
+        .get();
+    addSeries({ name: 'Rent', accountId });
+    const { id: seriesId } = addSeries({ name: 'Weekly saving', accountId: other });
+    const occurrence = db
+      .insert(recurringOccurrences)
+      .values({ seriesId, scheduledDate: today(), dueDate: today() })
+      .returning()
+      .get();
+    const paid = addTransaction(db, {
+      accountId: other,
+      amount: -5,
+      recurringOccurrenceId: occurrence.id,
+    });
+    expect((await detail(accountId)).account.recurring).toEqual(['Rent', 'Weekly saving']);
+    expect((await detail(other)).account.recurring).toEqual(['Weekly saving']);
+
+    const changed = await changedBy(() => call('DELETE', `/${accountId}`, { name: 'Everyday' }));
+    expect(db.select().from(recurringSeries).all()).toEqual([]);
+    expect(changed).toEqual([paid.id]);
+  });
+
+  it('leaves nothing behind that points at the account', async () => {
+    const accountId = await create();
+    const tag = addTag(db, 'Trip');
+    addTransaction(db, {
+      accountId,
+      amount: -300,
+      tagIds: [tag.id],
+      externalIds: [{ source: 'file', externalId: 'A1' }],
+      parts: [{ amount: -100, tagIds: [tag.id] }, { amount: -200 }],
+    });
+    db.insert(importTombstones).values({ accountId, source: 'file', externalId: 'A2' }).run();
+    await call('DELETE', `/${accountId}`, { name: 'Everyday' });
+    for (const table of [
+      transactions,
+      transactionTags,
+      transactionExternalIds,
+      importTombstones,
+      anchors,
+    ]) {
+      expect(db.select().from(table).all()).toEqual([]);
+    }
+    expect(db.select().from(tags).all()).toHaveLength(1);
+    expect(db.all(sql`pragma foreign_key_check`)).toEqual([]);
+  });
+});

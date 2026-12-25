@@ -1,0 +1,320 @@
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { type FormEvent, type MouseEvent, useEffect, useRef, useState } from 'react';
+import { Controller, type Resolver, useForm } from 'react-hook-form';
+import { toast } from 'sonner';
+import {
+  type Account,
+  type AccountCreate,
+  type AccountType,
+  type AccountUpdate,
+  accountCreate,
+  kindOf,
+  typesByKind,
+} from '@/shared/accounts';
+import { today } from '@/shared/dates';
+import { accountKinds } from '@/shared/lists';
+import { type Currency, currencies, defaultCurrency } from '@/shared/money';
+import { DatePicker } from '@/web/components/date-picker';
+import { FormDialog } from '@/web/components/form-dialog';
+import { MoneyInput } from '@/web/components/money-input';
+import { Button } from '@/web/components/ui/button';
+import { Input } from '@/web/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from '@/web/components/ui/select';
+import { api, send } from '@/web/lib/api';
+import { invalidate } from '@/web/lib/invalidation';
+import { FormField, FormFields } from './form-field';
+import { isDebt, kindLabels, typeLabels } from './labels';
+import { showSaved } from './queries';
+
+/** The API takes less, but the form always has a value for every field. */
+type Values = Required<AccountCreate>;
+
+const currencyLabels: Record<Currency, string> = {
+  CAD: 'Canadian dollar (CAD)',
+  USD: 'US dollar (USD)',
+};
+
+const valuesOf = (account?: Account): Values => ({
+  name: account?.name ?? '',
+  type: account?.type ?? 'chequing',
+  institution: account?.institution ?? '',
+  currency: account?.currency ?? defaultCurrency,
+  creditLimit: account?.creditLimit ?? null,
+  interestRateBps: account?.interestRateBps ?? null,
+  openingBalance: account?.openingBalance ?? null,
+  openingDate: account?.openingDate ?? today(),
+});
+
+/**
+ * Only what the owner changed: the account may have newer values than the form started from. The
+ * opening balance and its day go together.
+ */
+function changesOf(values: Values, dirty: Partial<Record<keyof Values, boolean>>): AccountUpdate {
+  const { openingBalance, openingDate, ...rest } = values;
+  const changes = Object.entries(rest).filter(([key]) => dirty[key as keyof Values]);
+  const opens = dirty.openingBalance || (dirty.openingDate && openingBalance !== null);
+  return {
+    ...Object.fromEntries(changes),
+    ...(dirty.type && !hasLimit(values.type) && { creditLimit: null }),
+    ...(dirty.type && !hasInterest(values.type) && { interestRateBps: null }),
+    ...(opens && { openingBalance, openingDate }),
+  };
+}
+
+const hasLimit = (type: AccountType) => kindOf(type) === 'credit';
+const hasInterest = (type: AccountType) => isDebt(type) || type === 'savings';
+
+interface AccountFormDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  finalFocus?: () => HTMLElement | null;
+  /** The account to edit. Without one the form adds a new account. */
+  account?: Account;
+}
+
+/** Give it another `key` each time it opens, so that it starts from the account as it is then. */
+export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps) {
+  const { onOpenChange } = dialog;
+  const client = useQueryClient();
+  const {
+    control,
+    formState,
+    getValues,
+    handleSubmit,
+    reset,
+    setError,
+    setFocus,
+    setValue,
+    watch,
+  } = useForm<Values>({
+    defaultValues: valuesOf(account),
+    resolver: zodResolver(accountCreate) as Resolver<Values>,
+  });
+  const { dirtyFields, isDirty } = formState;
+  const [type, currency] = watch(['type', 'currency']);
+  const addsAnother = useRef(false);
+  const [formKey, setFormKey] = useState(0);
+  useEffect(() => {
+    if (formKey > 0) setFocus('name');
+  }, [formKey, setFocus]);
+
+  const save = useMutation({
+    mutationFn: ({ values }: { values: Values; another: boolean }) => {
+      if (!account) return send(api.accounts.$post({ json: values }));
+      const json = changesOf(values, dirtyFields);
+      return send(api.accounts[':accountId'].$patch({ param: { accountId: account.id }, json }));
+    },
+    onSuccess: (saved, { another }) => {
+      // Whoever opens the form again finds the new values.
+      if (account) showSaved(client, saved);
+      void invalidate(client, 'accounts', 'reference');
+      if (!another) return onOpenChange(false);
+      toast.success(`${saved.name} is added`);
+      reset(valuesOf());
+      setFormKey((key) => key + 1);
+    },
+  });
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    // Read now, because checking the values takes a moment.
+    const another = addsAnother.current;
+    void handleSubmit((values) => {
+      if (account && !isDirty) return onOpenChange(false);
+      const { openingBalance, openingDate } = dirtyFields;
+      if (account && openingDate && !openingBalance && values.openingBalance === null) {
+        const message = 'Enter the balance of this day';
+        return setError('openingBalance', { message }, { shouldFocus: true });
+      }
+      // A field that no longer shows for the type keeps no value.
+      const creditLimit = hasLimit(values.type) ? values.creditLimit : null;
+      const interestRateBps = hasInterest(values.type) ? values.interestRateBps : null;
+      save.mutate({ values: { ...values, creditLimit, interestRateBps }, another });
+    })(event);
+  }
+
+  function changeType(next: AccountType) {
+    const balance = getValues('openingBalance');
+    // 500 typed for a new chequing account that turns out to be a card is 500 owed.
+    // An amount whose direction the owner changed keeps it.
+    const isUsual = balance !== null && balance < 0 === isDebt(type);
+    if (!account && balance && isUsual && isDebt(next) !== isDebt(type)) {
+      setValue('openingBalance', -balance);
+    }
+    setValue('type', next, { shouldDirty: true });
+  }
+
+  function saveAndAddAnother(event: MouseEvent<HTMLButtonElement>) {
+    addsAnother.current = true;
+    event.currentTarget.form?.requestSubmit();
+    addsAnother.current = false;
+  }
+
+  return (
+    <FormDialog
+      {...dialog}
+      title={account ? 'Edit account' : 'Add an account'}
+      onSubmit={submit}
+      submitLabel={account ? 'Save' : 'Add account'}
+      pending={save.isPending}
+      dirty={isDirty}
+      errors={save.error ? [save.error.message] : []}
+      extraActions={
+        !account && (
+          <Button variant="ghost" disabled={save.isPending} onClick={saveAndAddAnother}>
+            Save and add another
+          </Button>
+        )
+      }
+    >
+      <FormFields key={formKey} locked={save.isPending}>
+        <Controller
+          control={control}
+          name="name"
+          render={({ field, fieldState }) => (
+            <FormField label="Name" error={fieldState.error?.message}>
+              {(props) => <Input autoComplete="off" {...field} {...props} />}
+            </FormField>
+          )}
+        />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <FormField label="Type">
+            {({ id, ...props }) => (
+              <Select
+                items={typeLabels}
+                value={type}
+                onValueChange={(next) => next && changeType(next)}
+              >
+                <SelectTrigger id={id} className="w-full" {...props}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  {accountKinds.map((kind) => (
+                    <SelectGroup key={kind}>
+                      <SelectLabel>{kindLabels[kind]}</SelectLabel>
+                      {typesByKind[kind].map((option) => (
+                        <SelectItem key={option} value={option}>
+                          {typeLabels[option]}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </FormField>
+          <FormField
+            label="Currency"
+            hint={
+              account &&
+              currency !== account.currency &&
+              'Amounts keep their figures. Nothing is converted.'
+            }
+          >
+            {({ id, ...props }) => (
+              <Select
+                items={currencyLabels}
+                value={currency}
+                onValueChange={(next) => next && setValue('currency', next, { shouldDirty: true })}
+              >
+                <SelectTrigger id={id} className="w-full" {...props}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  {currencies.map((option) => (
+                    <SelectItem key={option} value={option}>
+                      {currencyLabels[option]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </FormField>
+        </div>
+        <Controller
+          control={control}
+          name="institution"
+          render={({ field, fieldState }) => (
+            <FormField
+              label="Institution"
+              hint="The bank or lender, if you want to see it."
+              error={fieldState.error?.message}
+            >
+              {(props) => (
+                <Input autoComplete="off" {...field} value={field.value ?? ''} {...props} />
+              )}
+            </FormField>
+          )}
+        />
+        <div className="grid items-start gap-4 sm:grid-cols-2">
+          <Controller
+            control={control}
+            name="openingBalance"
+            render={({ field, fieldState }) => (
+              <FormField
+                label="Opening balance"
+                hint={`${isDebt(type) ? 'Out is what you owed' : 'What it held'} when the day began. Empty counts from zero.`}
+                error={fieldState.error?.message}
+              >
+                {(props) => (
+                  <MoneyInput
+                    // Made anew when it turns into a debt, because it starts out as money out then.
+                    key={String(isDebt(type))}
+                    currency={currency}
+                    defaultDirection={isDebt(type) ? 'out' : 'in'}
+                    {...field}
+                    {...props}
+                  />
+                )}
+              </FormField>
+            )}
+          />
+          <Controller
+            control={control}
+            name="openingDate"
+            render={({ field, fieldState }) => (
+              <FormField label="Opening day" error={fieldState.error?.message}>
+                {(props) => <DatePicker max={today()} {...field} {...props} />}
+              </FormField>
+            )}
+          />
+        </div>
+        <div className="grid items-start gap-4 empty:hidden sm:grid-cols-2">
+          {hasLimit(type) && (
+            <Controller
+              control={control}
+              name="creditLimit"
+              render={({ field, fieldState }) => (
+                <FormField label="Credit limit" error={fieldState.error?.message}>
+                  {(props) => (
+                    <MoneyInput signed={false} currency={currency} {...field} {...props} />
+                  )}
+                </FormField>
+              )}
+            />
+          )}
+          {hasInterest(type) && (
+            <Controller
+              control={control}
+              name="interestRateBps"
+              render={({ field, fieldState }) => (
+                <FormField label="Interest rate, % a year" error={fieldState.error?.message}>
+                  {/* Hundredths of a percent are read and shown just like cents. */}
+                  {(props) => <MoneyInput signed={false} {...field} {...props} />}
+                </FormField>
+              )}
+            />
+          )}
+        </div>
+      </FormFields>
+    </FormDialog>
+  );
+}

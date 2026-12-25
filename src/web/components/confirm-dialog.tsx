@@ -13,6 +13,8 @@ import { Input } from '@/web/components/ui/input';
 interface ConfirmDialogProps extends ConfirmFormProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Where the focus goes on closing, for when the opener may be gone. Null: back to the opener. */
+  finalFocus?: () => HTMLElement | null;
 }
 
 interface ConfirmFormProps {
@@ -30,10 +32,10 @@ interface ConfirmFormProps {
 }
 
 /** Asks before an action. The caller closes it, when the action is done if that takes time. */
-export function ConfirmDialog({ open, onOpenChange, ...form }: ConfirmDialogProps) {
+export function ConfirmDialog({ open, onOpenChange, finalFocus, ...form }: ConfirmDialogProps) {
   return (
     <Dialog open={open} onOpenChange={(next) => !form.pending && onOpenChange(next)}>
-      <DialogContent role="alertdialog" showCloseButton={false}>
+      <DialogContent finalFocus={finalFocus} role="alertdialog" showCloseButton={false}>
         {/* Unmounts with the dialog, so that a typed name never carries over to the next one. */}
         <ConfirmForm {...form} open={open} onCancel={() => onOpenChange(false)} />
       </DialogContent>

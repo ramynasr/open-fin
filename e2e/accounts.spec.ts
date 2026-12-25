@@ -1,0 +1,359 @@
+import type { Page } from '@playwright/test';
+import { closeDatabase, openDatabase } from '../src/db/client';
+import { createTransaction } from '../src/server/lib/transactions';
+import type { AccountList } from '../src/shared/accounts';
+import { today } from '../src/shared/dates';
+import type { Reference } from '../src/shared/reference';
+import { expect, test } from './test';
+
+const row = (page: Page, name: string) =>
+  page.locator('[data-row]').filter({ has: page.getByRole('link', { name, exact: true }) });
+const names = (page: Page) => page.locator('[data-row] a').allTextContents();
+
+/** How far the page scrolls sideways. */
+const overflowOf = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+async function act(page: Page, name: string, action: string) {
+  await page.getByRole('button', { name: `Actions for ${name}` }).click();
+  await page.getByRole('menuitem', { name: action, exact: true }).click();
+}
+
+async function addAccount(page: Page, url: string, name: string, opening: string) {
+  await page.goto(`${url}/accounts`);
+  await page.getByRole('button', { name: 'Add account' }).click();
+  const form = page.getByRole('dialog', { name: 'Add an account' });
+  await form.getByRole('textbox', { name: 'Name' }).fill(name);
+  await form.getByRole('textbox', { name: 'Opening balance' }).fill(opening);
+  await form.getByRole('button', { name: 'Add account' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(row(page, name)).toBeVisible();
+}
+
+/** Changes the database next to the running server, for what has no page yet. */
+async function inDatabase<T>(path: string, work: (db: ReturnType<typeof openDatabase>) => T) {
+  const db = openDatabase(path);
+  try {
+    return work(db);
+  } finally {
+    closeDatabase(db);
+  }
+}
+
+test('a new account opens with its balance, and counts what was spent the same day', async ({
+  page,
+  freshApp,
+}) => {
+  await addAccount(page, freshApp.url, 'Cottage Fund', '1250.50');
+  await expect(row(page, 'Cottage Fund')).toContainText('$1,250.50');
+
+  const response = await page.request.get(`${freshApp.url}/api/reference`);
+  const { accounts } = (await response.json()) as Reference;
+  const accountId = accounts.find(({ name }) => name === 'Cottage Fund')?.id ?? '';
+  await inDatabase(freshApp.databasePath, (db) =>
+    createTransaction(db, { accountId, amount: -5_050, date: today() }, 'manual'),
+  );
+  await page.reload();
+  await expect(row(page, 'Cottage Fund')).toContainText('$1,200.00');
+});
+
+test('a closed account leaves the list and the pickers until it is reopened', async ({
+  page,
+  freshApp,
+}) => {
+  const closed = async () => {
+    const response = await page.request.get(`${freshApp.url}/api/reference?include=hidden`);
+    const { accounts } = (await response.json()) as Reference;
+    return accounts.find(({ name }) => name === 'Rainy Day Savings')?.closed;
+  };
+  await page.goto(`${freshApp.url}/accounts`);
+  await act(page, 'Rainy Day Savings', 'Close…');
+  const question = page.getByRole('alertdialog', { name: 'Close Rainy Day Savings?' });
+  await expect(question).toContainText('It still has a balance of $');
+  await question.getByRole('button', { name: 'Close account' }).click();
+  await expect(row(page, 'Rainy Day Savings')).toHaveCount(0);
+  expect(await closed()).toBe(true);
+
+  await page.getByRole('switch', { name: 'Show closed and hidden (1)' }).click();
+  await expect(row(page, 'Rainy Day Savings')).toContainText('Closed');
+  await act(page, 'Rainy Day Savings', 'Reopen');
+  await expect(row(page, 'Rainy Day Savings')).not.toContainText('Closed');
+  expect(await closed()).toBe(false);
+});
+
+test('a closed account leaves the account picker', async ({ page, app, devUrl }, { project }) => {
+  // The gallery has the picker, on the records that the tests of this worker share.
+  const name = `Heron Fund ${project.name}`;
+  const data = { name, type: 'savings', openingBalance: 5_000, openingDate: today() };
+  const response = await page.request.post(`${app.url}/api/accounts`, { data });
+  const { id } = (await response.json()) as { id: string };
+  const field = page.getByRole('combobox', { name: 'Search: Account', exact: true });
+  const search = async () => {
+    await page.goto(`${devUrl}/dev/components`);
+    await page.getByRole('combobox', { name: /^Account: / }).press('Enter');
+    await expect(field).toBeFocused();
+    await page.keyboard.type(name);
+    await expect(field).toHaveValue(name);
+  };
+  const options = page.getByRole('option');
+  await search();
+  await expect(options).toHaveText([name]);
+
+  await page.goto(`${app.url}/accounts`);
+  await act(page, name, 'Close…');
+  await page.getByRole('button', { name: 'Close account' }).click();
+  await expect(row(page, name)).toHaveCount(0);
+  await search();
+  await expect(options).toHaveCount(0);
+  await page.request.delete(`${app.url}/api/accounts/${id}`, { data: { name } });
+});
+
+test('hiding an account says so, keeps the focus and can be undone', async ({ page, freshApp }) => {
+  await page.goto(`${freshApp.url}/accounts`);
+  await page.getByRole('button', { name: 'Actions for Bills Chequing' }).press('Enter');
+  await page.getByRole('menuitem', { name: 'Hide' }).press('Enter');
+  await expect(page.getByText('Bills Chequing is hidden')).toBeVisible();
+  await expect(row(page, 'Bills Chequing')).toHaveCount(0);
+  await expect(page.getByRole('grid', { name: 'Accounts' })).toBeFocused();
+  await page.getByRole('button', { name: 'Undo' }).press('Enter');
+  await expect(row(page, 'Bills Chequing')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
+  await expect(page.locator('main:focus, main :focus')).toHaveCount(1);
+});
+
+test('a row dropped beside its handle does not open the account', async ({ page, freshApp }) => {
+  await page.goto(`${freshApp.url}/accounts`);
+  const boxOf = async (name: string) => {
+    const box = await row(page, name).boundingBox();
+    if (!box) throw new Error(`${name} is not on the page`);
+    return box;
+  };
+  await page.getByRole('button', { name: 'Move Travel Card' }).hover();
+  const over = await boxOf('Cash Back Card');
+  const saved = page.waitForResponse((response) => response.url().endsWith('/order'));
+  await page.mouse.down();
+  // Beside the name, where a click opens the account.
+  await page.mouse.move(over.x + over.width * 0.5, over.y + 6, { steps: 8 });
+  await page.mouse.up();
+  await saved;
+  await expect
+    .poll(async () => (await boxOf('Travel Card')).y - (await boxOf('Cash Back Card')).y)
+    .toBeLessThan(0);
+  await expect(page).toHaveURL(`${freshApp.url}/accounts`);
+
+  // Only the drop is not a click. The next one is.
+  await row(page, 'Travel Card').click({ position: { x: over.width * 0.5, y: 6 } });
+  await expect(page.getByRole('heading', { level: 1, name: 'Travel Card' })).toBeVisible();
+  await expect(page.getByRole('figure', { name: 'Balance over time' })).toBeVisible();
+});
+
+test('a refused save keeps the focus in the form', async ({ page, freshApp }) => {
+  await page.goto(`${freshApp.url}/accounts`);
+  await act(page, 'Bills Chequing', 'Edit…');
+  const form = page.getByRole('dialog', { name: 'Edit account' });
+  const name = form.getByRole('textbox', { name: 'Name' });
+  let answer = () => {};
+  await page.route('**/api/accounts/*', async (route) => {
+    await new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    // The browser logs an error for a real refusal, which fails the test. A page of HTML will do.
+    await route.fulfill({ body: 'not an account', contentType: 'text/html' });
+  });
+  await name.fill('Household');
+  await name.press('Enter');
+  await expect(name).toBeDisabled();
+  await expect(form.locator(':focus')).toHaveCount(1);
+  answer();
+  await expect(form.getByRole('alert')).toBeVisible();
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue('Household');
+});
+
+test('a form outlives a turn of the phone', async ({ page, freshApp }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${freshApp.url}/accounts`);
+  await act(page, 'Bills Chequing', 'Edit…');
+  const form = page.getByRole('dialog', { name: 'Edit account' });
+  await form.getByRole('textbox', { name: 'Name' }).fill('Household');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(
+    page.getByRole('columnheader', { name: 'Balance', includeHidden: true }),
+  ).toHaveCount(1);
+  await expect(form.getByRole('textbox', { name: 'Name' })).toHaveValue('Household');
+  await expect(form.getByRole('textbox', { name: 'Name' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Actions for Bills Chequing' })).toBeFocused();
+});
+
+test('the arrow keys keep the active account in view', async ({ page, freshApp }) => {
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 0, height: 360 });
+  await page.goto(`${freshApp.url}/accounts`);
+  await row(page, 'Car Loan').waitFor();
+  await page.getByRole('grid', { name: 'Accounts' }).focus();
+  for (let step = 0; step < 6; step++) await page.keyboard.press('ArrowDown');
+  await expect(row(page, 'Car Loan')).toHaveAttribute('data-active');
+  await expect(row(page, 'Car Loan')).toBeInViewport({ ratio: 1 });
+  for (let step = 0; step < 6; step++) await page.keyboard.press('ArrowUp');
+  await expect(row(page, 'Everyday Chequing')).toBeInViewport({ ratio: 1 });
+});
+
+test('a long name fits the page', async ({ page, freshApp }) => {
+  const name = 'Joint Household Everyday Expenses';
+  const response = await page.request.post(`${freshApp.url}/api/accounts`, {
+    data: { name, type: 'line_of_credit', creditLimit: 1_500_000 },
+  });
+  const { id } = (await response.json()) as { id: string };
+  for (const path of ['/accounts', `/accounts/${id}`]) {
+    await page.goto(freshApp.url + path);
+    await expect(page.getByText(name).first()).toBeVisible();
+    expect(await overflowOf(page), path).toBe(0);
+  }
+  if (test.info().project.name === 'phone') return;
+
+  // The table has its own frame, which gets narrow beside the menu.
+  await page.goto(`${freshApp.url}/accounts`);
+  const table = page.getByRole('grid', { name: 'Accounts' });
+  const credit = page.getByText('$15,000.00 of $15,000.00 left');
+  for (const width of [900, 768]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await credit.evaluate((line) => line.scrollWidth - line.clientWidth)).toBe(0);
+    const hidden = () =>
+      table.evaluate(({ parentElement: frame }) => frame && frame.scrollWidth - frame.clientWidth);
+    await expect.poll(hidden, `${width} px`).toBe(0);
+  }
+});
+
+test('accounts keep the order given with the keyboard and by dragging', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(`${freshApp.url}/accounts`);
+  await expect(row(page, 'Everyday Chequing')).toBeVisible();
+  expect(await names(page)).toEqual([
+    ...['Everyday Chequing', 'Bills Chequing', 'Rainy Day Savings', 'US Dollar Account'],
+    ...['Cash Back Card', 'Travel Card', 'Car Loan'],
+  ]);
+
+  const saved = () => page.waitForResponse((response) => response.url().endsWith('/order'));
+  const handle = page.getByRole('button', { name: 'Move Everyday Chequing' });
+  await handle.focus();
+  for (let step = 0; step < 2; step++) {
+    const answer = saved();
+    await page.keyboard.press('ArrowDown');
+    await answer;
+  }
+  await expect(handle).toBeFocused();
+  const status = 'Everyday Chequing is now 3 of 4 in Cash';
+  await expect(page.getByText(status)).toBeAttached();
+
+  // Past the other card and on to the loan, which is another group.
+  const answer = saved();
+  await page.getByRole('button', { name: 'Move Cash Back Card' }).hover();
+  await page.mouse.down();
+  for (const over of ['Travel Card', 'Car Loan']) {
+    const box = await row(page, over).boundingBox();
+    if (!box) throw new Error(`${over} is not on the page`);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
+  }
+  await page.mouse.up();
+  await answer;
+
+  await page.reload();
+  await expect(row(page, 'Everyday Chequing')).toBeVisible();
+  expect(await names(page)).toEqual([
+    ...['Bills Chequing', 'Rainy Day Savings', 'Everyday Chequing', 'US Dollar Account'],
+    ...['Travel Card', 'Cash Back Card', 'Car Loan'],
+  ]);
+});
+
+test('subtotals never mix currencies', async ({ page, freshApp }) => {
+  const response = await page.request.get(`${freshApp.url}/api/accounts`);
+  const { groups } = (await response.json()) as AccountList;
+  const cash = groups.find(({ kind }) => kind === 'cash');
+  const total = (currency: string) =>
+    cash?.accounts
+      .filter((account) => account.currency === currency)
+      .reduce((sum, { balance }) => sum + balance, 0);
+  expect(cash?.subtotals).toEqual([
+    { currency: 'CAD', balance: total('CAD') },
+    { currency: 'USD', balance: total('USD') },
+  ]);
+  await page.goto(`${freshApp.url}/accounts`);
+  const heading = page.getByRole('gridcell', { name: /^Cash ?\$/ });
+  await expect(heading).toHaveText(/^Cash\$[\d,.]+US\$[\d,.]+$/);
+});
+
+test('an account is deleted by typing its exact name, with its transactions', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(`${freshApp.url}/accounts`);
+  await page.getByRole('link', { name: 'Travel Card' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Travel Card' })).toBeVisible();
+  const accountId = page.url().split('/').at(-1) ?? '';
+  const refused = await page.request.delete(`${freshApp.url}/api/accounts/${accountId}`, {
+    data: { name: 'travel card' },
+  });
+  expect(refused.status()).toBe(422);
+
+  const countTransactions = () =>
+    inDatabase(freshApp.databasePath, (db) =>
+      ['=', '<>'].map((compare) =>
+        db.$client
+          .prepare(`select count(*) from transactions where account_id ${compare} ?`)
+          .pluck()
+          .get(accountId),
+      ),
+    );
+  const [own, others] = await countTransactions();
+  expect(own).toBeGreaterThan(100);
+  await act(page, 'Travel Card', 'Delete…');
+  const question = page.getByRole('alertdialog', { name: 'Delete Travel Card?' });
+  const confirm = question.getByRole('button', { name: 'Delete account' });
+  await question.getByRole('textbox').fill('Travel');
+  await expect(confirm).toBeDisabled();
+  await question.getByRole('textbox').fill('Travel Card');
+  await confirm.click();
+  await expect(page).toHaveURL(`${freshApp.url}/accounts`);
+  await expect(row(page, 'Cash Back Card')).toBeVisible();
+  await expect(row(page, 'Travel Card')).toHaveCount(0);
+  await expect(page.locator('main')).toBeFocused();
+
+  // The payments to the card came from other accounts, which keep their side.
+  expect(await countTransactions()).toEqual([0, others]);
+});
+
+test('the page of an account shows its balance over time, corrections and transactions', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(`${freshApp.url}/accounts`);
+  await page.getByRole('link', { name: 'Bills Chequing' }).click();
+  const chart = page.getByRole('figure', { name: 'Balance over time' });
+  await expect(chart).toBeVisible();
+  await expect(chart.locator('path.recharts-line-curve')).toBeVisible();
+  const accountId = page.url().split('/').at(-1);
+
+  await page.getByRole('button', { name: /^Period:/ }).click();
+  await page.getByRole('button', { name: 'All time' }).click();
+  await expect(page.getByRole('button', { name: 'Period: All time' })).toBeVisible();
+  await expect(chart.getByRole('row').nth(100)).toBeAttached();
+
+  const balance = page.getByRole('region', { name: 'Balance', exact: true });
+  await act(page, 'Bills Chequing', 'Correct the balance…');
+  const form = page.getByRole('dialog', { name: 'Correct the balance' });
+  await form.getByRole('textbox', { name: 'Right balance' }).fill('99.99');
+  await form.getByRole('button', { name: 'Save correction' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(balance).toContainText('Balance today$99.99');
+  await page.getByRole('button', { name: /^Remove the correction/ }).press('Enter');
+  await expect(balance).not.toContainText('$99.99');
+  await expect(page.getByRole('heading', { name: 'Balance corrections' })).toBeFocused();
+
+  expect(await overflowOf(page)).toBe(0);
+  await page.getByRole('link', { name: 'See all transactions in Bills Chequing' }).click();
+  await expect(page).toHaveURL(`${freshApp.url}/transactions?account=${accountId}`);
+});

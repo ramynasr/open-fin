@@ -25,6 +25,8 @@ export interface FormDialogProps {
   size?: 'sm' | 'md' | 'lg';
   /** Buttons at the start of the footer, for example "Delete". */
   extraActions?: ReactNode;
+  /** Where the focus goes on closing, for when the opener may be gone. Null: back to the opener. */
+  finalFocus?: () => HTMLElement | null;
   children: ReactNode;
 }
 
@@ -58,6 +60,7 @@ export function FormDialog({
   variant = 'dialog',
   size = 'md',
   extraActions,
+  finalFocus,
   children,
 }: FormDialogProps) {
   const [confirming, setConfirming] = useState(false);
@@ -114,7 +117,9 @@ export function FormDialog({
       : [DialogContent, 'flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden'];
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : requestClose())}>
-      <Content className={cn('gap-0 p-0', look, widths[variant][size])}>{form}</Content>
+      <Content finalFocus={finalFocus} className={cn('gap-0 p-0', look, widths[variant][size])}>
+        {form}
+      </Content>
       <ConfirmDialog
         open={open && confirming}
         onOpenChange={setConfirming}
