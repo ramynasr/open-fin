@@ -492,6 +492,8 @@ changes existing transactions shows a preview first, and its button states the c
   send the one they were shown, and get a 409 `rule_changed` when the rule is another by now, so a form
   that is out of date never takes back what another window did. It keeps what was typed and offers to
   load the rule again. Moving a rule, using it or turning it on or off leaves its version as it is.
+- What a rule does that the form has no field for (`otherActions`) goes back with the save as it came. Give
+  a new action a field in the form, and its key in `shownActions`.
 - The form never drops a condition by itself: when all accounts of a rule are gone, it asks which to look
   in now.
 - `useOfferRule` gives a function to call after the owner has given a transaction another category, or
@@ -956,7 +958,7 @@ the preview until someone chooses another one.
 - `transactions.fingerprint` holds the content key and how many equal rows came before it. A
   transaction that was seen with another content too has that key in `transaction_external_ids`,
   under the source `content`.
-- The name of a payee that was merged stays as an alias, so the next file finds the one that is left.
+- The name of a payee that was merged or renamed stays as an alias, so the next file finds the one there is.
 - A balance from a file never replaces one the owner gave for the same day. It is the one after all
   rows, so it gets the latest day among them, whichever row is last.
 - A balance after the rows of a CSV file that can be something else than what the account holds is not

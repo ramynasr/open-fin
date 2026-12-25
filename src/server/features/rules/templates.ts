@@ -254,6 +254,8 @@ function ruleFinder(rules: RuleItem[]) {
   };
 }
 
+const payeesShown = 5;
+
 /** Every template, with what it would do and find now below the rules there are. */
 export async function listTemplates(db: Db, signal?: AbortSignal): Promise<RuleTemplate[]> {
   const categories = readCategories(db);
@@ -266,12 +268,22 @@ export async function listTemplates(db: Db, signal?: AbortSignal): Promise<RuleT
   }));
   const book = prepareRules([...above, ...drafts], readKnown(db));
   const slow = new Set<string>();
-  const matching = await findRules(book, readRows(db), (id) => void slow.add(id), { signal });
+  const rows = readRows(db);
+  const matching = await findRules(book, rows, (id) => void slow.add(id), { signal });
   const counts = new Map<string, number>();
-  for (const { id } of matching.flat()) counts.set(id, (counts.get(id) ?? 0) + 1);
+  const names = new Map<string, Set<string>>();
+  for (const [index, row] of rows.entries()) {
+    for (const { id, payeeOf } of matching[index] ?? []) {
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+      const own = names.get(id) ?? new Set();
+      const name = own.size < payeesShown && payeeOf?.(row);
+      if (name) names.set(id, own.add(name));
+    }
+  }
   return filled.map((template) => ({
     ...template,
     matched: slow.has(template.key) ? null : (counts.get(template.key) ?? 0),
+    payees: [...(names.get(template.key) ?? [])],
     ruleId: findRule(template.key),
   }));
 }

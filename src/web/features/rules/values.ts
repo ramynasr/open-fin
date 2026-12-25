@@ -1,4 +1,4 @@
-import type { ExclusionField } from '@/shared/lists';
+import { type ExclusionField, exclusionFields } from '@/shared/lists';
 import { conditionsLike } from '@/shared/rule-offer';
 import {
   type amountMatches,
@@ -37,6 +37,8 @@ export interface RuleValues extends Record<ExclusionField | 'reviewed', YesNo> {
   addNote: string;
   stopProcessing: boolean;
   applyToManual: boolean;
+  /** What the rule does that this form has no field for. It stays as it is. */
+  otherActions: Record<string, unknown>;
 }
 
 export const emptyValues: RuleValues = {
@@ -60,6 +62,7 @@ export const emptyValues: RuleValues = {
   reviewed: 'leave',
   stopProcessing: false,
   applyToManual: false,
+  otherActions: {},
 };
 
 const toYesNo = (value: boolean | undefined): YesNo =>
@@ -76,11 +79,19 @@ const textValues = ({ payee }: RuleConditions): Partial<RuleValues> =>
       }
     : {};
 
+const shownActions: ReadonlySet<string> = new Set([
+  ...(['payeeName', 'payeeFromText', 'categoryId', 'addTagIds', 'addNote', 'reviewed'] as const),
+  ...exclusionFields,
+] satisfies (keyof RuleActions)[]);
+
 /** A stored rule as the form shows it. One the app cannot read has nothing filled in. */
 export function valuesOf(rule: RuleItem): RuleValues {
   const { name, stopProcessing, applyToManual } = rule;
   const { payee, accountIds = [], amount }: RuleConditions = rule.conditions ?? {};
   const actions: RuleActions = rule.actions ?? {};
+  const otherActions = Object.fromEntries(
+    Object.entries(actions).filter(([key]) => !shownActions.has(key)),
+  );
   return {
     ...emptyValues,
     ...{ name, stopProcessing, applyToManual, accountIds },
@@ -94,6 +105,7 @@ export function valuesOf(rule: RuleItem): RuleValues {
     categoryId: actions.categoryId ?? null,
     addTagIds: actions.addTagIds ?? [],
     addNote: actions.addNote ?? '',
+    otherActions,
     excludeFromPlan: toYesNo(actions.excludeFromPlan),
     excludeFromReports: toYesNo(actions.excludeFromReports),
     reviewed: toYesNo(actions.reviewed),
@@ -167,12 +179,23 @@ export function partsOf(values: RuleValues) {
 
 /** The rule that the form describes, or what is wrong, by the field to put it right in. */
 export function readValues(values: RuleValues): ReadValues {
-  const checked = ruleCreate.safeParse(partsOf(values));
+  const { otherActions } = values;
+  const hasOthers = Object.keys(otherActions).length > 0;
+  const parts = partsOf(values);
+  // They are the server's to check, and enough for a rule to do.
+  const checked = ruleCreate.safeParse({
+    ...parts,
+    stopProcessing: parts.stopProcessing || hasOthers,
+  });
   // Without its accounts, a rule that found nothing any more would find everything.
   const isLost = values.lostAccounts && values.accountIds.length === 0;
   if (checked.success && !isLost) {
-    const { place: _, enabled: __, ...rule } = checked.data;
-    return { rule, errors: {} };
+    const { place: _, enabled: __, actions, ...rule } = checked.data;
+    const { stopProcessing } = parts;
+    return {
+      rule: { ...rule, stopProcessing, actions: { ...otherActions, ...actions } },
+      errors: {},
+    };
   }
 
   const texts = filledIn(values);

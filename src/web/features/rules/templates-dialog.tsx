@@ -81,7 +81,7 @@ const reasons = {
 };
 
 function Template({
-  template: { name, example, conditions, actions, leftOut, matched, ruleId },
+  template: { name, example, conditions, actions, leftOut, matched, payees, ruleId },
   rule,
   lookup,
   checked,
@@ -132,13 +132,18 @@ function Template({
           {isAdded ? (
             rule && <p>{`Your rule “${ruleTitle(rule, lookup)}” looks for this.`}</p>
           ) : (
-            <p className="font-medium">
-              {matched === null
-                ? 'It would take too long to count what it finds.'
-                : matched === 0
-                  ? 'Finds no transaction so far'
-                  : `Finds ${countTransactions(matched)} so far`}
-            </p>
+            <>
+              <p className="font-medium">
+                {matched === null
+                  ? 'It would take too long to count what it finds.'
+                  : matched === 0
+                    ? 'Finds no transaction so far'
+                    : `Finds ${countTransactions(matched)} so far`}
+              </p>
+              {payees.length > 0 && (
+                <p>Payees it takes from them, for example: {payees.join(', ')}</p>
+              )}
+            </>
           )}
         </div>
       </div>

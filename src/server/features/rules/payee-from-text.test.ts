@@ -12,7 +12,7 @@ import {
   requester,
   testApp,
 } from '../../lib/testing.ts';
-import { replacePayees } from '../payees/service.ts';
+import { replacePayees, updatePayee } from '../payees/service.ts';
 import { runOnDrafts } from './run.ts';
 
 let db: Database;
@@ -126,6 +126,13 @@ it('does not bring back a payee that was merged into another', async () => {
   replacePayees(db, [old.id], kept.id);
   await add();
   expect(await importing('SENT ROBIN PUFFIN K7P2QX')).toEqual(['Robin']);
+});
+
+it('does not bring back the name that a payee had before', async () => {
+  const { id } = addPayee(db, 'Robin Puffin');
+  updatePayee(db, id, { name: 'Robin at work' });
+  await add();
+  expect(await importing('SENT ROBIN PUFFIN K7P2QX')).toEqual(['Robin at work']);
 });
 
 it('leaves a payee set by hand, and goes from the top down like other rules', async () => {

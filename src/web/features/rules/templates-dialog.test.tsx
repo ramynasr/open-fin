@@ -24,7 +24,7 @@ const template = (
   rest: Partial<RuleTemplate> = {},
 ): RuleTemplate => ({
   ...{ key, name, example: `${name.toUpperCase()} TEAL`, conditions: starts(name) },
-  ...{ actions: { addNote: name }, leftOut: null, matched: 0, ruleId: null },
+  ...{ actions: { addNote: name }, leftOut: null, matched: 0, payees: [], ruleId: null },
   ...rest,
 });
 const rule = (id: number, name: string): RuleItem => ({
@@ -80,14 +80,20 @@ it('says what each would do and find, with none picked', async () => {
 it('says which payee the rule takes from the example', async () => {
   const actions = { payeeFromText: true, addNote: 'Bill' } as const;
   const templates = [
-    template('bill_payment', 'Bills', { actions, example: 'BILLS COPPER KITE 0042' }),
+    template('bill_payment', 'Bills', {
+      ...{ actions, example: 'BILLS COPPER KITE 0042' },
+      ...{ matched: 2, payees: ['Studio', 'Mossy Pine'] },
+    }),
     template('pay', 'Pay', { actions, example: 'PAY 0042' }),
   ];
   await open(() => null, { rules: [], templates });
   expect(item('Bills').getByText('Payee: from the rest of the text · Note: Bill')).toBeTruthy();
   const example = 'For example: BILLS COPPER KITE 0042 gives the payee “Copper Kite”';
   expect(item('Bills').getByText(example)).toBeTruthy();
+  const names = 'Payees it takes from them, for example: Studio, Mossy Pine';
+  expect(item('Bills').getByText(names)).toBeTruthy();
   expect(item('Pay').getByText('For example: PAY 0042')).toBeTruthy();
+  expect(item('Pay').queryByText(/^Payees it takes/)).toBeNull();
 });
 
 it('shows one that is a rule already as added, and does not offer it', async () => {

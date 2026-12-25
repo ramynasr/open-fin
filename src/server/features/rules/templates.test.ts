@@ -264,6 +264,32 @@ describe('what it would match', () => {
   });
 });
 
+it('names the payees it would take, as a run would then give them', async () => {
+  const texts = ['STUDIO 54', 'ROBIN PUFFIN K7P2QX', 'ROBIN PUFFIN R3T9MB', 'K7P2QX'];
+  for (const text of texts) {
+    addTransaction(db, { accountId, amount: -500, originalDescription: `E-TRANSFER SENT ${text}` });
+  }
+  const { matched, payees } = await find('etransfer_sent');
+  expect(matched).toBe(4);
+  expect(payees.toSorted()).toEqual(['Robin Puffin', 'Studio']);
+  expect((await find('bank_fee')).payees).toEqual([]);
+  const [rule] = await add('etransfer_sent');
+  const { body } = await call('POST', '/preview', { ruleId: rule?.id });
+  const given = body.samples.flatMap(
+    ({ changes }: { changes: { payeeName?: string } }) => changes.payeeName ?? [],
+  );
+  expect([...new Set(given)].sort()).toEqual(['Robin Puffin', 'Studio']);
+});
+
+it('leaves a rule that was added before the payee came from the text', async () => {
+  const [{ name, conditions } = {}] = (await list()).filter(({ key }) => key === 'etransfer_sent');
+  const before = { name, conditions, actions: { addNote: 'e-Transfer sent' } };
+  const { body: rule } = await call('POST', '', before);
+  expect((await find('etransfer_sent')).ruleId).toBe(rule.id);
+  expect(await add('etransfer_sent')).toEqual([]);
+  expect(await rulesNow()).toEqual([rule]);
+});
+
 describe('a template that is a rule by now', () => {
   it('goes below the others, is an ordinary rule, and is known', async () => {
     const own = createRule(
