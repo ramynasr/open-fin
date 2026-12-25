@@ -1,0 +1,292 @@
+import { createMemoryHistory } from '@tanstack/react-router';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { toast } from 'sonner';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { addDays, today } from '@/shared/dates';
+import type { Occurrence, RecurringList, Series } from '@/shared/recurring';
+import { App } from '@/web/app';
+import { formatDate } from '@/web/lib/date-text';
+import { testId, testReference } from '@/web/lib/testing';
+import { createAppRouter } from '@/web/router';
+import { refusal, type SentRequest, stubServer } from '../accounts/testing';
+import { testOccurrence, testSeries } from './testing';
+
+const setNow = (date: string) =>
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${date}T12:00:00`) });
+
+beforeEach(() => {
+  setNow('2026-03-09');
+  // happy-dom does no layout, and the table draws nothing in a box without height.
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(4000);
+  vi.stubGlobal('scrollTo', () => {});
+});
+afterEach(() => {
+  toast.dismiss();
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const zero = { income: 0, bill: 0, subscription: 0, transfer: 0 };
+const pay = {
+  seriesId: testId(201),
+  name: 'Pay',
+  kind: 'income',
+  amount: 250_000,
+} satisfies Partial<Occurrence>;
+const hosting = {
+  ...{ seriesId: testId(202), name: 'Hosting', kind: 'subscription', amount: -1200 },
+  ...{ currency: 'USD', accountId: testId(3) },
+} satisfies Partial<Occurrence>;
+const everySeries = () => [
+  testSeries(201, { name: 'Pay', kind: 'income', amount: 250_000, yearly: 6_500_000 }),
+  testSeries(200, { overdueCount: 1, problem: 'no_payee' }),
+  testSeries(202, { name: 'Hosting', kind: 'subscription', amount: -1200, currency: 'USD' }),
+  testSeries(203, { name: 'Old gym', ended: true, endDate: '2025-12-31' }),
+];
+/** Open ones, then paid ones, around today. */
+const everyOccurrence = (on = today()) => [
+  testOccurrence(210, addDays(on, -3), { overdue: true }),
+  testOccurrence(211, on, pay),
+  testOccurrence(212, addDays(on, 1), hosting),
+  testOccurrence(213, addDays(on, 28)),
+  testOccurrence(214, addDays(on, -32), {
+    amount: -119_000,
+    expected: -120_000,
+    transaction: {
+      ...{ id: testId(300), date: addDays(on, -30), amount: -119_000, accountId: testId(1) },
+    },
+  }),
+];
+
+interface Records {
+  series: Series[];
+  occurrences: Occurrence[];
+}
+
+/** `answer` is for changes, and for what else a test asks for. */
+function open(
+  path = '/recurring',
+  { series = everySeries(), occurrences = everyOccurrence() }: Partial<Records> = {},
+  answer: (request: SentRequest) => object | null = () => null,
+) {
+  const list: RecurringList = {
+    today: today(),
+    series,
+    totals: [
+      { currency: 'CAD', month: { ...zero, bill: -120_000 }, year: { ...zero, income: 6_500_000 } },
+      { currency: 'USD', month: zero, year: { ...zero, subscription: -14_400 } },
+    ],
+  };
+  const sent = stubServer((request) => {
+    const { pathname, searchParams } = new URL(request.path, 'http://localhost');
+    if (pathname === '/api/reference') return testReference;
+    if (request.method === 'GET' && pathname === '/api/recurring') return list;
+    if (request.method === 'GET' && pathname === '/api/recurring/occurrences') {
+      const status = searchParams.get('status');
+      const to = searchParams.get('to') ?? '9999';
+      return occurrences.filter(
+        (each) => (!status || each.status === status) && each.dueDate <= to,
+      );
+    }
+    return answer(request);
+  });
+  render(<App router={createAppRouter(createMemoryHistory({ initialEntries: [path] }))} />);
+  return { changes: () => sent.filter(({ method }) => method !== 'GET') };
+}
+
+const lines = () =>
+  within(screen.getByRole('grid'))
+    .getAllByRole('row')
+    .slice(1)
+    .map((row) => row.textContent);
+/** The first test here loads the whole app, which takes long on a busy machine. */
+const ready = () => screen.findByRole('grid', {}, { timeout: 25_000 });
+const press = async (name: RegExp | string) =>
+  fireEvent.click(await screen.findByRole('button', { name }));
+async function act(menu: RegExp, item: string) {
+  await press(menu);
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+}
+
+// The first and last day of a month, and a leap day.
+it.each(['2026-03-01', '2027-01-31', '2028-02-29'])(
+  'groups what is overdue, comes up and was paid, on %s',
+  async (on) => {
+    setNow(on);
+    open();
+    await ready();
+    const day = (days: number) => formatDate(addDays(on, days));
+    expect(lines()).toEqual([
+      'Overdue',
+      `${day(-3)}3 days lateRentEveryday-$1,200.00 Mark paid`,
+      'Income$2,500.00',
+      `${day(0)}todayPayEveryday$2,500.00 Mark paid`,
+      'Bills-$1,200.00',
+      `${day(28)}in 28 daysRentEveryday-$1,200.00 Mark paid`,
+      'Subscriptions-US$12.00',
+      `${day(1)}tomorrowHostingTravel card-US$12.00 Mark paid`,
+      'Paid in the last 30 days',
+      `${day(-32)}paid ${day(-30)}RentEveryday-$1,190.00expected -$1,200.00`,
+    ]);
+    const usd = screen.getByRole('table', { name: 'Totals in USD' });
+    expect(within(usd).getAllByRole('row')[1]?.textContent).toBe('SubscriptionsUS$0.00-US$144.00');
+  },
+  30_000,
+);
+
+it('lists every series by kind, with what is wrong and what has ended', async () => {
+  open();
+  await ready();
+  fireEvent.click(screen.getByRole('radio', { name: 'All series' }));
+  await screen.findByText('Old gym');
+  const words = 'Every month on the 1st';
+  expect(lines()).toEqual([
+    'Income',
+    `Pay${words}None open$2,500.00$65,000.00`,
+    'Bills',
+    `Rent1 overdueNo payee${words}None open-$1,200.00-$14,400.00`,
+    'Subscriptions',
+    `Hosting${words}None open-US$12.00-US$14,400.00`,
+    'Ended',
+    `Old gym${words}Ended Dec 31, 2025-$1,200.00-$14,400.00`,
+  ]);
+});
+
+describe('one date', () => {
+  it('is marked as paid on the day it was due, and that can be undone', async () => {
+    const [late] = everyOccurrence();
+    const transaction = {
+      ...{ id: testId(301), date: '2026-03-06', amount: -120_000, accountId: testId(1) },
+    };
+    const { changes } = open('/recurring', {}, ({ method }) =>
+      method === 'DELETE' ? null : { ...late, status: 'paid', transaction },
+    );
+    await ready();
+    await press('Mark Rent as paid, Mar 6, 2026');
+    const dialog = await screen.findByRole('dialog', { name: 'Mark Rent as paid' });
+    fireEvent.change(within(dialog).getByLabelText('Amount'), { target: { value: '1210' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mark as paid' }));
+    await screen.findByText('Rent is marked as paid');
+    await press('Undo');
+    await waitFor(() => expect(changes()).toHaveLength(2));
+    expect(changes()).toEqual([
+      {
+        method: 'POST',
+        path: `/api/recurring/occurrences/${testId(210)}/pay`,
+        body: { date: '2026-03-06', amount: -121_000 },
+      },
+      { method: 'DELETE', path: `/api/transactions/${testId(301)}`, body: null },
+    ]);
+  });
+
+  it('is dismissed at once, says so, and tells when that fails', async () => {
+    let isRefused = false;
+    const { changes } = open('/recurring', {}, () =>
+      isRefused ? refusal(409, 'is_paid', 'This one is paid') : testOccurrence(211, today(), pay),
+    );
+    await ready();
+    await act(/^Actions for Pay/, 'Dismiss');
+    await screen.findByText('Pay is dismissed for this date');
+    await press('Undo');
+    await waitFor(() =>
+      expect(changes().map(({ path }) => path.split('/').at(-1))).toEqual(['dismiss', 'restore']),
+    );
+    isRefused = true;
+    await act(/^Actions for Pay/, 'Dismiss');
+    await screen.findByText('This one is paid');
+  });
+
+  it('is changed alone, and sends only that', async () => {
+    const { changes } = open('/recurring', {}, () => testOccurrence(213, '2026-04-07'));
+    await ready();
+    await act(/^Actions for Rent, Apr 6/, 'Change this date only…');
+    const due = await screen.findByLabelText('Due');
+    fireEvent.change(due, { target: { value: '2026-04-07' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Rent is changed for this date only');
+    expect(changes().map(({ method, body }) => [method, body])).toEqual([
+      ['PATCH', { dueDate: '2026-04-07' }],
+    ]);
+  });
+
+  it('is linked to one of the transactions that could pay it', async () => {
+    const payment = {
+      ...{ id: testId(310), date: '2026-04-05', amount: -118_000, accountId: testId(1) },
+      name: 'Harbour Bakery',
+    };
+    const { changes } = open('/recurring', {}, ({ method }) =>
+      method === 'GET' ? [payment] : testOccurrence(213, '2026-04-06'),
+    );
+    await ready();
+    await act(/^Actions for Rent, Apr 6/, 'Link a transaction…');
+    const link = await screen.findByRole<HTMLButtonElement>('button', { name: 'Link' });
+    expect(link.disabled).toBe(true);
+    fireEvent.click(await screen.findByRole('radio', { name: 'Harbour Bakery, Apr 5, 2026' }));
+    fireEvent.click(link);
+    await screen.findByText('The transaction is linked to Rent');
+    expect(changes()[0]?.body).toEqual({ transactionId: testId(310) });
+  });
+});
+
+describe('one series', () => {
+  const path = `/recurring/${testId(200)}`;
+
+  it('shows what it is, what is wrong with it, and all of its dates', async () => {
+    const own = everyOccurrence().filter(({ seriesId }) => seriesId === testId(200));
+    const dismissed = testOccurrence(215, '2026-01-06', { status: 'dismissed' });
+    open(path, { occurrences: [...own, dismissed] });
+    await ready();
+    expect(screen.getByRole('heading', { name: 'Rent' })).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toMatch(/^Its payee was deleted/);
+    expect(lines().map((line) => line?.slice(0, 12))).toEqual([
+      ...['Overdue', 'Mar 6, 20263', 'Coming up', 'Apr 6, 2026i'],
+      ...['Paid', 'Feb 5, 2026p', 'Dismissed', 'Jan 6, 2026d'],
+    ]);
+  });
+
+  it('is deleted after asking, and leaves its page', async () => {
+    const { changes } = open(path);
+    await ready();
+    await act(/^Actions for Rent$/, 'Delete…');
+    await press('Delete series');
+    await screen.findByRole('heading', { name: 'Recurring' });
+    expect(changes()).toEqual([
+      { method: 'DELETE', path: `/api/recurring/${testId(200)}`, body: null },
+    ]);
+  });
+
+  it('says when it is not there', async () => {
+    open(`/recurring/${testId(999)}`);
+    await screen.findByText('No such series');
+  });
+});
+
+describe('without records', () => {
+  it('starts with the form', async () => {
+    open('/recurring', { series: [], occurrences: [] });
+    await screen.findByText('Nothing repeats yet');
+    await press('Add recurring');
+    await screen.findByRole('dialog', { name: 'Add something that repeats' });
+  });
+
+  it('says when nothing is due, and looks further', async () => {
+    open('/recurring', { occurrences: [testOccurrence(210, addDays(today(), 50))] });
+    await screen.findByText('Nothing is due in the next 30 days');
+    fireEvent.click(screen.getByRole('radio', { name: '60 days' }));
+    await ready();
+    expect(lines()).toHaveLength(2);
+  });
+
+  it('offers to try again when it cannot load', async () => {
+    stubServer(({ path }) =>
+      path.startsWith('/api/reference') ? testReference : refusal(400, 'x', 'It broke'),
+    );
+    render(
+      <App router={createAppRouter(createMemoryHistory({ initialEntries: ['/recurring'] }))} />,
+    );
+    await screen.findByText('What repeats could not load');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+});

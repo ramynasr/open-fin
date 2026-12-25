@@ -1,0 +1,192 @@
+import { useQuery } from '@tanstack/react-query';
+import { useNavigate, useSearch } from '@tanstack/react-router';
+import { CalendarCheck, CalendarSync, Plus } from 'lucide-react';
+import { useMemo, useRef } from 'react';
+import { addDays, today as currentDay } from '@/shared/dates';
+import { type Occurrence, seriesKinds } from '@/shared/recurring';
+import { PageShell } from '@/web/components/page-shell';
+import { SegmentedControl } from '@/web/components/segmented-control';
+import { EmptyState, ErrorState } from '@/web/components/states';
+import { Button } from '@/web/components/ui/button';
+import { useKeptFocus } from '../accounts/use-kept-focus';
+import { useRecurringDialogs } from './dialogs';
+import { kindLabels } from './labels';
+import { OccurrenceTable, SectionHeading } from './occurrence-table';
+import { occurrencesQuery, seriesQuery } from './queries';
+import { SeriesTable } from './series-table';
+import { RecurringTotals } from './totals';
+
+/** How far ahead the page looks. The first is what it opens with. */
+export const reaches = ['30', '60', '90'] as const;
+const reachOptions = reaches.map((value) => ({ value, label: `${value} days` }));
+/** How long what was paid stays on the page. */
+const paidDays = 30;
+
+type SectionKey = 'overdue' | Occurrence['kind'] | 'paid';
+const sectionLabels: Record<SectionKey, string> = {
+  overdue: 'Overdue',
+  ...(Object.fromEntries(seriesKinds.map((kind) => [kind, kindLabels[kind][1]])) as Record<
+    Occurrence['kind'],
+    string
+  >),
+  paid: `Paid in the last ${paidDays} days`,
+};
+const sectionOrder = Object.keys(sectionLabels) as SectionKey[];
+const keyOf = ({ status, overdue, kind }: Occurrence): SectionKey =>
+  status === 'paid' ? 'paid' : overdue ? 'overdue' : kind;
+
+export function RecurringPage() {
+  const { view = 'upcoming', days = reaches[0] } = useSearch({ from: '/recurring/' });
+  const navigate = useNavigate({ from: '/recurring/' });
+  const series = useQuery(seriesQuery);
+  const today = series.data?.today ?? currentDay();
+  const until = addDays(today, Number(days));
+  const open = useQuery(occurrencesQuery({ status: 'open', to: until }));
+  // A payment can be up to some days before or after the date it was due.
+  const paid = useQuery(
+    occurrencesQuery({ status: 'paid', from: addDays(today, -2 * paidDays), to: until }),
+  );
+
+  const box = useRef<HTMLElement>(null);
+  const restingPlace = () => box.current?.querySelector<HTMLElement>('[role=grid]') ?? box.current;
+  const { ask, dialogs } = useRecurringDialogs({ restingPlace });
+
+  const sections = useMemo(() => {
+    const since = addDays(today, -paidDays);
+    const recent = (paid.data ?? [])
+      .filter(({ transaction }) => transaction && transaction.date >= since)
+      .sort((a, b) => ((a.transaction?.date ?? '') < (b.transaction?.date ?? '') ? 1 : -1));
+    const groups = Map.groupBy([...(open.data ?? []), ...recent], keyOf);
+    return sectionOrder.flatMap((key) => {
+      const rows = groups.get(key);
+      return rows ? [{ key, rows }] : [];
+    });
+  }, [open.data, paid.data, today]);
+  const upcoming = useMemo(() => sections.flatMap(({ rows }) => rows), [sections]);
+  const all = useMemo(() => {
+    const rows = series.data?.series ?? [];
+    return [...rows.filter(({ ended }) => !ended), ...rows.filter(({ ended }) => ended)];
+  }, [series.data]);
+  const keepsFocus = useKeptFocus(view === 'series' ? all : upcoming, restingPlace);
+
+  const toSeries = (seriesId: string) =>
+    void navigate({ to: '/recurring/$seriesId', params: { seriesId } });
+  const add = (
+    <Button onClick={() => ask({ name: 'add' })}>
+      <Plus aria-hidden /> Add recurring
+    </Button>
+  );
+  const failed = [series, open, paid].find(({ data, error }) => error && !data);
+  const error = failed && (
+    <ErrorState
+      title="What repeats could not load"
+      description={failed.error?.message}
+      onRetry={() => {
+        for (const query of [series, open, paid]) if (query.isError) void query.refetch();
+      }}
+    />
+  );
+  const isEmpty = series.data?.series.length === 0;
+
+  const toolbar = !isEmpty && (
+    <div className="flex w-full flex-wrap items-center justify-between gap-2">
+      <SegmentedControl
+        label="Show"
+        options={[
+          { value: 'upcoming', label: 'Upcoming' },
+          { value: 'series', label: 'All series' },
+        ]}
+        value={view}
+        onChange={(next) =>
+          void navigate({
+            search: (old) => ({ ...old, view: next === 'series' ? next : undefined }),
+            resetScroll: false,
+          })
+        }
+      />
+      {view === 'upcoming' && (
+        <SegmentedControl
+          label="How far ahead"
+          options={reachOptions}
+          value={days}
+          onChange={(next) =>
+            void navigate({
+              search: (old) => ({ ...old, days: next === reaches[0] ? undefined : next }),
+              resetScroll: false,
+            })
+          }
+        />
+      )}
+    </div>
+  );
+  const nothingYet = (
+    <EmptyState
+      icon={CalendarSync}
+      title="Nothing repeats yet"
+      description="Add your rent, pay or a subscription. Open Fin then shows when it is due, and links the transactions that pay it."
+      action={add}
+    />
+  );
+
+  return (
+    <PageShell
+      title="Recurring"
+      description="Bills, subscriptions and income that repeat."
+      actions={!isEmpty && add}
+    >
+      {series.data && !isEmpty && (
+        <RecurringTotals totals={series.data.totals} today={series.data.today} />
+      )}
+      <section
+        ref={box}
+        tabIndex={-1}
+        aria-label="What repeats"
+        className="outline-none"
+        {...keepsFocus}
+      >
+        {view === 'series' ? (
+          <SeriesTable
+            rows={all}
+            onAsk={ask}
+            onOpen={({ id }) => toSeries(id)}
+            loading={series.isPending}
+            error={error}
+            empty={nothingYet}
+            toolbar={toolbar}
+          />
+        ) : (
+          <OccurrenceTable
+            label="Upcoming"
+            rows={upcoming}
+            today={today}
+            sectionOf={(row) => {
+              const key = keyOf(row);
+              const label = sectionLabels[key];
+              // Money in and money out come together in the others, where a sum says nothing.
+              if (key === 'overdue' || key === 'paid') return { key, label };
+              const rows = sections.find((section) => section.key === key)?.rows ?? [];
+              return { key, label: <SectionHeading label={label} rows={rows} /> };
+            }}
+            onAsk={ask}
+            onOpen={({ seriesId }) => toSeries(seriesId)}
+            loading={series.isPending || open.isPending || paid.isPending}
+            error={error}
+            empty={
+              isEmpty ? (
+                nothingYet
+              ) : (
+                <EmptyState
+                  icon={CalendarCheck}
+                  title={`Nothing is due in the next ${days} days`}
+                  description="Look further ahead, or see all series."
+                />
+              )
+            }
+            toolbar={toolbar}
+          />
+        )}
+      </section>
+      {dialogs}
+    </PageShell>
+  );
+}
