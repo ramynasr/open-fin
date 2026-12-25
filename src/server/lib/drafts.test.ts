@@ -78,6 +78,18 @@ it('fills in what the file said as the file’s, and lets an exclusion that a ru
   });
 });
 
+it('gives an exclusion that a rule names to one that has a category already', () => {
+  const [spent, moved] = [pending({ categoryId: fun }), pending({ categoryId: moves })];
+  fillFromDraft(db, spent, draft({ ruleExclusions: { excludeFromReports: true } }));
+  expect(read(spent)).toMatchObject({
+    ...{ categoryId: fun, excludeFromPlan: false, excludeFromReports: true, derivedExclusions: [] },
+  });
+  fillFromDraft(db, moved, draft({ ruleExclusions: { excludeFromPlan: false } }));
+  expect(read(moved)).toMatchObject({
+    ...{ categoryId: moves, excludeFromPlan: false, excludeFromReports: true },
+  });
+});
+
 it('gives a side of a transfer no category, as a run of the rules does not', () => {
   const other = addAccount(db).id;
   // A link does not count while its other side is deleted.

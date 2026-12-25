@@ -76,7 +76,10 @@ export async function planOffer(
     const actions = { ...rule.actions, categoryId };
     const changed = rules.map((other) => (other === rule ? { ...rule, actions } : other));
     if (isRightForAny(about, changed) && (await isRight(about, changed))) {
-      return { kind: 'change', rule, actions, givesPayee };
+      const imported = { ...about, next: { ...next, isManual: false, isDraft: true } };
+      const filesImports =
+        isManual && isRightForAny(imported, changed) && (await isRight(imported, changed));
+      return { kind: 'change', rule, actions, givesPayee, filesImports };
     }
   }
 
@@ -119,8 +122,9 @@ function isRightForAny({ known, next, names, categoryId }: Case, rules: Rule[]):
       const { payee, accountIds, amount } = (rule.conditions ?? {}) as RuleConditions;
       const conditions = { payee, accountIds: [next.accountId] };
       const [ready] = prepareRules([{ ...rule, conditions }], known).rules;
-      // A pattern can fit a name that the import makes of the text, and that nobody knows yet.
-      const isUnsure = !next.isManual && payee?.field === 'payee' && payee.match === 'regex';
+      // An import has a bank text, and nothing is known of it when the entry was by hand.
+      const isNewText = !next.isManual && !next.originalDescription && payee?.field === 'original';
+      const isUnsure = isNewText || canFitNewName(next, payee);
       if (!ready || (!isUnsure && !ready.matches(row, texts, { done: 0 }))) continue;
       const given = ready.actions.categoryId;
       if (given) {
@@ -133,11 +137,12 @@ function isRightForAny({ known, next, names, categoryId }: Case, rules: Rule[]):
 }
 
 /**
- * The rules for some amounts or accounts that gave such a one another category, and will not once
- * there is a rule above them. The owner made them for that, so the offer names them.
+ * The rules for some amounts or accounts that gave such a one another category, or none by stopping
+ * the others, and will not once there is a rule above them. The owner made them for that, so the
+ * offer names them.
  */
 function findOverruled({ known, next, names, categoryId }: Case, rules: RuleItem[]) {
-  const over = new Set<RuleItem>();
+  const over = new Map<RuleItem, { isUnsure: boolean }>();
   for (const payeeName of names) {
     const row = { ...next, payeeName };
     const texts = textsOf(row, { done: 0 });
@@ -145,15 +150,26 @@ function findOverruled({ known, next, names, categoryId }: Case, rules: RuleItem
       const { payee, accountIds, amount } = rule.conditions ?? {};
       const conditions = { payee, accountIds: [next.accountId] };
       const [ready] = prepareRules([{ ...rule, conditions }], known).rules;
-      if (!ready?.matches(row, texts, { done: 0 })) continue;
+      if (!ready) continue;
+      const isFound = ready.matches(row, texts, { done: 0 });
+      if (!isFound && !canFitNewName(next, payee)) continue;
       const given = ready.actions.categoryId;
-      const isForAll = !accountIds && !amount;
-      if (isForAll && (given || ready.stops)) break;
-      if (given && given !== categoryId) over.add(rule);
+      const decides = given ? given !== categoryId : ready.stops;
+      if (accountIds || amount) {
+        if (decides && (isFound || !over.has(rule))) over.set(rule, { isUnsure: !isFound });
+      } else if (isFound && (given || ready.stops)) break;
     }
   }
-  return rules.filter((rule) => over.has(rule)).map(({ name, actions }) => ({ name, actions }));
+  return rules.flatMap((rule) => {
+    const { name, actions } = rule;
+    const how = over.get(rule);
+    return how ? [{ name, actions, ...how }] : [];
+  });
 }
+
+/** A pattern can fit a name that the import makes of the text, and that nobody knows yet. */
+const canFitNewName = ({ isManual }: Case['next'], payee: RuleConditions['payee']) =>
+  !isManual && payee?.field === 'payee' && payee.match === 'regex';
 
 /**
  * The payees an import can give this text. It takes the name from the text, without what the bank
