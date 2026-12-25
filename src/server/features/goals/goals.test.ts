@@ -1,4 +1,6 @@
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { transactions } from '../../../db/schema/index.ts';
 import type { Account, AccountDetail, AccountList } from '../../../shared/accounts.ts';
 import { today } from '../../../shared/dates.ts';
 import type { EntryCreate, Goal, GoalCreate, GoalDetail, GoalList } from '../../../shared/goals.ts';
@@ -234,6 +236,33 @@ describe('one currency', () => {
     expect(same.status).toBe(200);
     expect((await accounts('PATCH', `/${chequing}`, { currency: 'USD' })).status).toBe(200);
   });
+
+  it('lets go of an account that is only the usual one, once another or none is chosen', async () => {
+    const goal = await make();
+    const accounts = requester(app, '/api/accounts');
+    const without = await call('PATCH', `/${goal.id}`, { accountId: null });
+    expect(without.body).toMatchObject({ accountId: null, currency: 'CAD', accounts: [] });
+    expect((await accounts('PATCH', `/${savings}`, { currency: 'USD' })).status).toBe(200);
+    expect(refusal(await enter(goal.id))).toEqual([422, 'other_currency']);
+    await added(goal.id, { accountId: chequing });
+    const create = { ...bike(), accountId: null };
+    expect(refusal(await call('POST', '', create))).toEqual([400, 'validation']);
+  });
+
+  it('lets an archived goal block nothing, and puts nothing back into an account that changed', async () => {
+    const goal = await make({ opening: [{ accountId: savings, amount: 10_000 }] });
+    const { entries } = await added(goal.id, { kind: 'withdraw_spent' });
+    await call('PATCH', `/${goal.id}`, { status: 'archived' });
+    const accounts = requester(app, '/api/accounts');
+    expect((await accounts('PATCH', `/${savings}`, { currency: 'USD' })).status).toBe(200);
+    expect((await read(goal.id)).goal).toMatchObject({
+      ...{ accountId: null, currency: 'CAD', saved: 10_000, accounts: [] },
+    });
+    expect((await call('PATCH', `/${goal.id}`, { status: 'active' })).status).toBe(200);
+    const [out] = entries.map(({ id }) => `/${goal.id}/entries/${id}`) as [string];
+    expect(refusal(await call('DELETE', out))).toEqual([422, 'other_currency']);
+    expect(refusal(await call('PATCH', out, { amount: 1 }))).toEqual([422, 'other_currency']);
+  });
 });
 
 describe('what an entry can be', () => {
@@ -291,6 +320,70 @@ describe('what an entry can be', () => {
   });
 });
 
+describe('what goes in and what comes out', () => {
+  const close = (id: string) =>
+    requester(app, '/api/accounts')('PATCH', `/${id}`, { closed: true });
+
+  it('takes money out of a closed account, and puts none in', async () => {
+    const goal = await make({ opening: [{ accountId: savings, amount: 10_000 }] });
+    await close(savings);
+    expect(refusal(await enter(goal.id, { amount: 1 }))).toEqual([422, 'closed_account']);
+    await added(goal.id, { kind: 'withdraw_spent', amount: 4_000 });
+    const { goal: empty } = await added(goal.id, { kind: 'withdraw_released', amount: 6_000 });
+    expect(empty).toMatchObject({ saved: 4_000, setAside: 0 });
+    expect((await call('PATCH', `/${goal.id}`, { status: 'archived' })).status).toBe(200);
+  });
+
+  it('holds an edit to what a new entry of the same amount could do', async () => {
+    const goal = await make({ opening: [{ accountId: savings, amount: 10_000 }] });
+    const { entries } = await added(goal.id, { amount: 10_000 });
+    const [put, opening] = entries.map(({ id }) => `/${goal.id}/entries/${id}`) as [string, string];
+    const old = addAccount(db, { name: 'Old', closedAt: '2026-01-01T00:00:00Z' }).id;
+    setOpeningBalance(db, old, '2026-01-01', 100_000);
+    expect(refusal(await call('PATCH', put, { accountId: old }))).toEqual([422, 'closed_account']);
+
+    await close(savings);
+    for (const path of [put, opening]) {
+      expect(refusal(await call('PATCH', path, { amount: 30_000 }))).toEqual([
+        ...[422, 'closed_account'],
+      ]);
+    }
+    expect((await call('PATCH', put, { amount: 9_000, notes: 'Less' })).status).toBe(200);
+    await requester(app, '/api/accounts')('PATCH', `/${savings}`, { closed: false });
+
+    await call('PATCH', `/${goal.id}`, { status: 'completed' });
+    for (const change of [{ amount: 40_000 }, { accountId: chequing }]) {
+      expect(refusal(await call('PATCH', put, change))).toEqual([422, 'not_active']);
+    }
+    expect((await call('PATCH', put, { amount: 8_000, date: '2026-05-16' })).status).toBe(200);
+    expect((await read(goal.id)).goal.saved).toBe(18_000);
+  });
+
+  it('can say later that a withdrawal was for the goal, or that it was not', async () => {
+    const goal = await make({ targetAmount: 100_000 });
+    await added(goal.id, { amount: 100_000 });
+    const taken = await added(goal.id, { kind: 'withdraw_released', amount: 100_000 });
+    expect(taken.goal).toMatchObject({ saved: 0, spent: 0, setAside: 0 });
+    const [out, put] = taken.entries
+      .toSorted((a, b) => b.kind.localeCompare(a.kind))
+      .map(({ id }) => `/${goal.id}/entries/${id}`) as [string, string];
+    // The money has left the account by now.
+    addTransaction(db, { accountId: savings, amount: -100_000, date: today() });
+    const spent = await call('PATCH', out, { kind: 'withdraw_spent' });
+    expect(spent.body.goal).toMatchObject({ saved: 100_000, spent: 100_000, setAside: 0 });
+    const back = await call('PATCH', out, { kind: 'withdraw_released' });
+    expect(back.body.goal).toMatchObject({ saved: 0, spent: 0, setAside: 0 });
+    // What went in stays what it is, and so does what came out.
+    const answers = [
+      await call('PATCH', put, { kind: 'withdraw_spent' }),
+      await call('PATCH', out, { kind: 'contribute' }),
+      await call('PATCH', put, { kind: 'opening' }),
+    ];
+    expect(answers.map(refusal)).toEqual(Array(3).fill([422, 'other_kind']));
+    expect((await call('PATCH', put, { kind: 'contribute', notes: 'Same' })).status).toBe(200);
+  });
+});
+
 describe('changing a goal', () => {
   it('checks what fits together against what is stored', async () => {
     const goal = await make();
@@ -307,6 +400,48 @@ describe('changing a goal', () => {
     expect(body.thisMonth.due).toBe(6_000);
   });
 
+  it('moves what was there already along with the first day', async () => {
+    const goal = await make({ opening: [{ accountId: savings, amount: 15_000 }] });
+    const { entries } = await added(goal.id, { date: '2026-05-10' });
+    const move = (startDate: string) => call('PATCH', `/${goal.id}`, { startDate });
+    const opened = async () =>
+      (await read(goal.id)).entries.find(({ kind }) => kind === 'opening')?.date;
+    // 450.00 over March to July, as if it had been so from the start.
+    expect((await move('2026-03-20')).body).toMatchObject({ saved: 25_000 });
+    expect(await opened()).toBe('2026-03-20');
+    expect((await move('2026-05-10')).body.thisMonth.due).toBe(15_000);
+    expect(await opened()).toBe('2026-05-10');
+    const late = await move('2026-05-11');
+    expect([...refusal(late), late.body.error.message]).toEqual([
+      ...[422, 'before_start'],
+      'This goal has an entry on 2026-05-10. Choose that day or an earlier one.',
+    ]);
+    const path = `/${goal.id}/entries/${entries.find(({ kind }) => kind === 'opening')?.id}`;
+    const apart = await call('PATCH', path, { date: '2026-05-12' });
+    expect(refusal(apart)).toEqual([422, 'opening_date']);
+    expect((await call('PATCH', path, { date: '2026-05-10', amount: 9_000 })).status).toBe(200);
+  });
+
+  it('leaves the months that are over as they were in the plan', async () => {
+    const goal = await make({ startDate: '2026-03-01' });
+    await added(goal.id, { date: '2026-03-10', amount: 12_000 });
+    await added(goal.id, { date: '2026-03-20', amount: 2_000, kind: 'withdraw_released' });
+    const past = () =>
+      ['2026-03', '2026-04'].map((month) => goalsInPlan(db, month, today())[0]?.counted ?? 0);
+    expect(past()).toEqual([10_000, 0]);
+    for (const change of [
+      { targetAmount: 900_000 },
+      { targetDate: '2028-01-01' },
+      { contributionMode: 'manual', monthlyAmount: 7_000 },
+      { status: 'completed' },
+      { status: 'active' },
+      { startDate: '2026-01-01' },
+    ]) {
+      expect((await call('PATCH', `/${goal.id}`, change)).status).toBe(200);
+      expect(past(), JSON.stringify(change)).toEqual([10_000, 0]);
+    }
+  });
+
   it('deletes it with its entries, which frees the money', async () => {
     const goal = await make({ opening: [{ accountId: savings, amount: 40_000 }] });
     expect((await call('DELETE', `/${goal.id}`)).status).toBe(204);
@@ -319,7 +454,7 @@ describe('changing a goal', () => {
 describe('what else is deleted', () => {
   it('names a linked transaction, and keeps the entry without it', async () => {
     const goal = await make();
-    const transactions = requester(app, '/api/transactions');
+    const send = requester(app, '/api/transactions');
     const payeeId = addPayee(db, 'Tin Bell Cycles').id;
     const purchase = { accountId: chequing, amount: -8_000, date: '2026-05-10', payeeId };
     const { id } = addTransaction(db, purchase);
@@ -327,21 +462,30 @@ describe('what else is deleted', () => {
     const linked = await added(goal.id, {
       ...{ kind: 'withdraw_spent', amount: 7_500, transactionId: id },
     });
-    const transaction = { id, date: '2026-05-10', amount: -8_000, payee: 'Tin Bell Cycles' };
+    const transaction = {
+      ...{ id, date: '2026-05-10', amount: -8_000, payee: 'Tin Bell Cycles' },
+      ...{ currency: 'CAD', deleted: false },
+    };
     expect(linked.entries.find(({ kind }) => kind !== 'contribute')).toMatchObject({
-      ...{ amount: 7_500, transaction },
+      ...{ amount: 7_500, transactionId: id, transaction },
     });
 
-    await transactions('DELETE', `/${id}`);
+    await send('DELETE', `/${id}`);
     const without = await read(goal.id);
     const entry = without.entries.find(({ kind }) => kind === 'withdraw_spent');
-    expect(entry).toMatchObject({ amount: 7_500, transaction: null });
+    expect(entry).toMatchObject({
+      ...{ amount: 7_500, transactionId: id, transaction: { ...transaction, deleted: true } },
+    });
     expect(without.goal.spent).toBe(7_500);
-    // Another change leaves the link in place, and the transaction can come back.
-    await call('PATCH', `/${goal.id}/entries/${entry?.id}`, { notes: 'Bell too' });
+    // Another change leaves the link in place, also when it is sent along, and the transaction can
+    // come back.
+    const back = { notes: 'Bell too', transactionId: entry?.transactionId };
+    const kept = await call('PATCH', `/${goal.id}/entries/${entry?.id}`, back);
+    expect(kept.status).toBe(200);
     expect(refusal(await enter(goal.id, { transactionId: id }))).toEqual([422, 'no_transaction']);
-    await transactions('POST', `/${id}/restore`);
-    expect((await read(goal.id)).entries.some((row) => row.transaction?.id === id)).toBe(true);
+    await send('POST', `/${id}/restore`);
+    const restored = (await read(goal.id)).entries.find((row) => row.transactionId === id);
+    expect(restored).toMatchObject({ notes: 'Bell too', transaction: { deleted: false } });
 
     // Gone for good along with its account, which the goal has nothing in.
     await requester(app, '/api/accounts')('DELETE', `/${chequing}`, { name: 'Chequing' });
@@ -350,10 +494,25 @@ describe('what else is deleted', () => {
     expect(after.entries.every((row) => row.transaction === null)).toBe(true);
   });
 
-  it('refuses a link to a transaction in another currency', async () => {
+  it('refuses a link to a transaction in another currency, and names the one it moves to', async () => {
     const goal = await make();
     const { id } = addTransaction(db, { accountId: dollars, amount: 500 });
     expect(refusal(await enter(goal.id, { transactionId: id }))).toEqual([422, 'other_currency']);
+    const moved = addTransaction(db, { accountId: chequing, amount: -500 }).id;
+    await added(goal.id, { transactionId: moved });
+    db.update(transactions).set({ accountId: dollars }).where(eq(transactions.id, moved)).run();
+    expect((await read(goal.id)).entries[0]).toMatchObject({
+      ...{ transactionId: moved, transaction: { amount: -500, currency: 'USD' } },
+    });
+  });
+
+  it('refuses a link to one part of a split', async () => {
+    const goal = await make();
+    const whole = addTransaction(db, { accountId: chequing, amount: -500 }).id;
+    const part = addTransaction(db, { accountId: chequing, amount: -500 }).id;
+    db.update(transactions).set({ parentId: whole }).where(eq(transactions.id, part)).run();
+    expect(refusal(await enter(goal.id, { transactionId: part }))).toEqual([422, 'no_transaction']);
+    await added(goal.id, { transactionId: whole });
   });
 
   it('loses what was set aside in an account that is deleted, and stays', async () => {
@@ -391,4 +550,34 @@ it('tells the plan what each included goal takes in a month', async () => {
     ['Dollars', 'USD', 20_000, 20_000],
   ]);
   expect(plan('2026-08')).toEqual([]);
+});
+
+it('tells the plan what was bought from a goal, in the month of the purchase', async () => {
+  const goal = await make({
+    ...{ startDate: '2026-03-01', opening: [{ accountId: savings, amount: 50_000 }] },
+  });
+  const other = await make({
+    ...{ name: 'Left out', includeInPlan: false, opening: [{ accountId: savings, amount: 9_000 }] },
+  });
+  const buy = (date: string, accountId = chequing) =>
+    addTransaction(db, { accountId, amount: -8_000, date }).id;
+  const [april, may, gone, moved] = [
+    ...[buy('2026-04-30'), buy('2026-05-02'), buy('2026-05-03'), buy('2026-05-04')],
+  ] as [string, string, string, string];
+  const spend = (transactionId: string | null, amount: number, goalId = goal.id) =>
+    added(goalId, { kind: 'withdraw_spent', date: '2026-05-05', amount, transactionId });
+  await spend(april, 8_000);
+  await spend(may, 7_500);
+  await spend(gone, 100);
+  await spend(moved, 100);
+  await spend(null, 100);
+  await spend(may, 500, other.id);
+  await added(goal.id, { kind: 'withdraw_released', amount: 100, transactionId: may });
+  db.update(transactions).set({ deletedAt: today() }).where(eq(transactions.id, gone)).run();
+  db.update(transactions).set({ accountId: dollars }).where(eq(transactions.id, moved)).run();
+  const plan = (month: string) =>
+    goalsInPlan(db, month, today()).map(({ name, purchases }) => [name, purchases]);
+  expect(plan('2026-04')).toEqual([['Bike', [{ transactionId: april, amount: 8_000 }]]]);
+  expect(plan('2026-05')).toEqual([['Bike', [{ transactionId: may, amount: 7_500 }]]]);
+  expect(plan('2026-03')).toEqual([]);
 });

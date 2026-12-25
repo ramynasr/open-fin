@@ -120,7 +120,7 @@ export interface Account {
   transactionCount: number;
   /** Names of what repeats from or into this account, and is deleted with it. */
   recurring: string[];
-  /** Names of the goals that hold money here, or take their contributions from it. */
+  /** Names of the goals that have set money aside here, also when it was withdrawn since. */
   goals: string[];
   /** At the end of today. */
   balance: number;

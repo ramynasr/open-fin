@@ -26,7 +26,12 @@ import { addDays, type DateRange, daysInRange, today } from '../../../shared/dat
 import { accountKinds } from '../../../shared/lists.ts';
 import { saveAnchor, setOpeningBalance } from '../../lib/anchors.ts';
 import { fail } from '../../lib/errors.ts';
-import { type AccountGoals, goalsByAccount } from '../../lib/goals.ts';
+import {
+  type AccountGoals,
+  dropUsualAccount,
+  goalsByAccount,
+  goalsNeeding,
+} from '../../lib/goals.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { accountBalance, balanceSeries } from '../../lib/ledger.ts';
 
@@ -193,6 +198,7 @@ export function updateAccount(db: Db, id: string, changes: AccountUpdate): Accou
     checkLimit(kind, details.creditLimit);
     if (kind !== row.kind || (details.currency ?? row.currency) !== row.currency) {
       refuseForGoals(tx, row);
+      dropUsualAccount(tx, id);
     }
     if (kind !== row.kind) {
       next.sortOrder = nextPosition(tx, kind);
@@ -206,9 +212,9 @@ export function updateAccount(db: Db, id: string, changes: AccountUpdate): Accou
 
 /** Goals hold money of one currency, and only in accounts that have money in them. */
 function refuseForGoals(db: Db, { id, name }: Row) {
-  const names = goalsByAccount(db).get(id)?.names;
-  if (!names) return;
-  const message = `${name} is used by ${listOf.format(names)}, so it keeps its currency and stays an account for money. Take it out of its goals first.`;
+  const names = goalsNeeding(db, id);
+  if (names.length === 0) return;
+  const message = `${name} is used by ${listOf.format(names)}, so it keeps its currency and stays an account for money. Choose another account there first, or archive what is done.`;
   fail(422, message, { code: 'used_by_goals' });
 }
 

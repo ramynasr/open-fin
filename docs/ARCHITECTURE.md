@@ -478,6 +478,10 @@ stays in the rules for it: such a rule finds nothing there, and the owner is tol
 `emitChanged(db, ids)`. Ids inside longer text, such as a `dedupe_key`,
 are not replaced.
 
+*Two transactions that become one*, as when an import finds that a row is there twice: what points to the one that
+goes has to move to the one that stays before it is deleted. That includes the link of a goal's entry
+(`goal_entries.transaction_id`), which the database would otherwise only empty.
+
 **Seed modules.** Add `src/db/seed/<feature>.ts` exporting `(context: SeedContext) => void` and list it
 in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.random`, never the clock
 or `Math.random()`, and look up earlier records by name. A module may link the base transactions to
@@ -906,39 +910,77 @@ it pure and given today by the caller.
 **Available.** `available` = balance − what all goals have set aside in the account. `/api/accounts` gives
 `setAside`, `available` and the names of the `goals` for each account.
 
-- Only open accounts of the kind `cash` in the goal's currency take new money, and never more than they
-  have available. An account that goals use keeps its currency and kind.
+- Money goes only into an active goal, an open account of the kind `cash` in the goal's currency, and never
+  more than the account has available. What comes out needs neither an active goal nor an open account.
+- An edit that puts more into an account follows the rules of a new entry. A withdrawal can change into the
+  other kind, for money that was taken back and then spent on the goal after all. No other kind changes.
+- An account that goals use keeps its currency and kind, until another usual account or none (null) is
+  chosen and no entry is left there. An archived goal blocks nothing.
 - When the balance later falls below what is set aside, no entry changes. `available` is negative, the goal
   says how much is missing, and more can go in only when there is money again. Taking out always works.
 - An entry is not in the future nor before the goal starts, and on no day does a goal have less than
-  nothing in an account.
+  nothing in an account. `opening` entries are always on the day the goal starts, and move with it.
 
 **The amount a month** is the owner's own (`manual`), or is worked out (`auto`): what was missing as the month
 began, shared over the months up to that of the target date, both included, and rounded up. So
 it stays the same during a month, however much goes in, and is worked out again for the next.
 
 **Ahead, on track or behind** (`goalPace`) compares two months: that of the target date, and the one in which the
-goal gets there at the amount a month it began with, from what is still missing this month.
+goal gets there at an even amount a month, from what is still missing this month. For `auto` the even amount is
+the target without the opening amount, shared over all months from the start to the target date.
 
 - The same month is on track, an earlier one ahead and a later one behind, by the months between.
-- Past its target date a goal is behind by at least one month. At or over its target it is `reached`.
-- Without a target date, or once it has ended, there is nothing to be ahead of: `goalPace` is null.
+- It is worked out from the terms as they are now. A target that doubles halfway asks more of the months before
+  too, so the goal may be months behind at once, and that is right.
+- Past its target date a goal is behind by at least one month. At or over its target it is `reached`, also
+  without a target date. Otherwise it is null without one, and always null once the goal has ended.
 - A withdrawal for the goal itself changes nothing, and one for something else puts it back.
 
-**In the plan.** `goalMonth(goal, entries, month, on)` gives one month of one goal, and
-`goalsInPlan(db, month, on)` in `src/server/lib/goals.ts` that of every goal with `includeInPlan`. Both give
-`{ due, contributed, released, counted }`. `counted` is what the plan takes off: the larger of `due` and
-`contributed`, less what was released, never below zero. The opening amount is in none of them. For months to
-come, those before are taken to go as planned. An own amount that changed counts for past months too, because
-earlier amounts are not kept.
+**When it gets there** (`goalFinish`) takes it that the owner puts in what is due from now on. For `auto` that
+always is the month of the target date, until it has passed, also for a goal that is behind. The two do not
+disagree: `goalPace` says how the past went, and `goalFinish` where the amount that is due now leads. A goal that
+missed a month stays behind while the owner pays what is due, until the last payment, because it never has what the
+even amount would have saved by then. Where both are shown, the page has to say so: "from now on" with the
+amount of a goal that is behind.
+
+**In the plan.** `goalMonth(goal, entries, month, on)` gives one month of one goal:
+`{ due, contributed, released, counted }`. `counted` is what the plan takes off.
+
+| Month | `counted`, never below zero |
+|---|---|
+| over | `contributed` − `released`, what really went in |
+| this one and later | the larger of `due` and `contributed`, − `released` |
+
+- **A month that is over is a fact.** No change to the target, a date, the monthly amount or the state of a goal
+  changes it, and nothing is due in it any more. Only its entries count, so correcting one of those does change
+  it. What a missed month left out is part of what is due later.
+- **Releases** come off in full, not only up to the amount of the month: with 200.00 due, 500.00 in and 350.00 out,
+  150.00 counts. They do not have to go in again in the same month; the months after it make up for them.
+- For months to come, those before are taken to go as planned. The opening amount is in no month.
+
+`goalsInPlan(db, month, on)` in `src/server/lib/goals.ts` gives that of every goal with `includeInPlan`, and its
+`purchases` in the month.
+
+- **Spending from a goal.** The plan took the money off when it was set aside, so a purchase paid from it must
+  not count as spending again. `purchases` has the transactions that `withdraw_spent` entries are linked to, by
+  the date of the transaction, each with the amount that came from the goal. The plan leaves that amount out of
+  other spending. A purchase without a link counts twice; nothing else can tell. Neither a deleted
+  transaction nor one in another currency is in it.
+- **Only the switch of the goal decides** whether it is part of the plan, for past months too. That its account
+  is left out of the plan (`excludeFromPlan`) changes nothing here.
 
 **The end of a goal.** A completed goal keeps what is set aside until it is withdrawn, and takes no more.
 Archiving needs nothing set aside, and closes the entries. Reopening undoes either.
 
-**What goals refer to.** Deleting an account deletes its entries, after a question that names the goals; a goal
-that took its money from there stays, without a usual account. An entry may point to a transaction, only to
-remember it by: a change to the transaction never changes the entry, and a deleted transaction is not shown
-until it is restored.
+**What goals refer to.** Deleting an account deletes its entries, after a question that names the goals with
+entries there; a goal that only took its money from there stays, without a usual account. An entry may point to a
+transaction (`transactionId`), only to remember it by: a change to the transaction never changes the entry.
+
+- `transaction` has `deleted` while it is in the bin. The link stays and is good again once it is restored, so a
+  form sends `transactionId` only when the owner chose another.
+- A link starts in the goal's currency. When the transaction later moves to an account in another one, its
+  `currency` says so: mark it as in another currency, and do not use its amount.
+- A whole transaction can be linked, not a single part of a split.
 
 ## Testing and gates
 

@@ -105,9 +105,34 @@ describe('the amount of a month', () => {
     expect(due(bike, [], '2026-02')).toBe(0);
     expect(due(bike, [entry('2026-03-05', 700_000)], '2026-04')).toBe(0);
     const ended = terms({ endedOn: '2026-05-20' });
-    expect(
-      ['04', '05', '06'].map((month) => due(ended, [], `2026-${month}`, '2026-05-25')),
-    ).toEqual([75_000, 0, 0]);
+    expect(['05', '06'].map((month) => due(ended, [], `2026-${month}`, '2026-05-25'))).toEqual([
+      ...[0, 0],
+    ]);
+  });
+
+  it('is the same for later months when money is spent on the goal, and more when it is taken back', () => {
+    const paid = [opening, entry('2026-03-05', 53_334)];
+    const seen = (...entries: EntryAmount[]) =>
+      ['2026-04', '2026-05', '2026-11'].map((month) => due(bike, [...paid, ...entries], month));
+    expect(seen()).toEqual([53_334, 53_334, 53_333]);
+    expect(seen(entry('2026-03-06', 100_000, 'withdraw_spent'))).toEqual(seen());
+    // 800.00 over the eight months that are left.
+    expect(seen(entry('2026-03-06', 80_000, 'withdraw_released'))).toEqual([
+      ...[63_334, 63_334, 63_333],
+    ]);
+  });
+
+  it('is for next month what it will be then, also when money went out and in again', () => {
+    const all: EntryAmount[][] = [
+      [entry('2026-03-05', 53_334)],
+      [entry('2026-03-05', 53_334), entry('2026-03-06', 100_000, 'withdraw_released')],
+      [entry('2026-03-05', 70_000), entry('2026-03-06', 20_000, 'withdraw_released')],
+      [entry('2026-03-05', 53_334), entry('2026-03-06', 53_334, 'withdraw_released')],
+    ];
+    for (const entries of all) {
+      const now = due(bike, [opening, ...entries], '2026-04');
+      expect(now).toBe(due(bike, [opening, ...entries], '2026-04', '2026-04-01'));
+    }
   });
 });
 
@@ -136,6 +161,32 @@ describe('what the plan counts in a month', () => {
     expect(goalMonth(bike, [opening], '2026-03', '2026-03-10')).toEqual({
       ...{ due: 53_334, contributed: 0, released: 0, counted: 53_334 },
     });
+  });
+
+  it('is what really went in for a month that is over, whatever changes later', () => {
+    const entries = [
+      ...[opening, entry('2026-03-05', 60_000), entry('2026-05-06', 50_000)],
+      ...[entry('2026-05-20', 35_000, 'withdraw_released'), entry('2026-06-02', 9_000)],
+      ...[entry('2026-06-03', 20_000, 'withdraw_released')],
+    ];
+    const months = ['2026-02', '2026-03', '2026-04', '2026-05', '2026-06'];
+    const past = (goal: GoalTerms) =>
+      months.map((month) => goalMonth(goal, entries, month, '2026-07-10'));
+    // Nothing went in during April, and in June more was taken back than went in.
+    expect(past(bike).map((month) => month.counted)).toEqual([0, 60_000, 0, 15_000, 0]);
+    expect(past(bike)[2]).toEqual({ due: 0, contributed: 0, released: 0, counted: 0 });
+    const edits: Partial<GoalTerms>[] = [
+      { targetAmount: 1_200_000 },
+      { targetAmount: 1 },
+      { targetDate: '2028-01-01' },
+      { targetDate: '2026-07-01' },
+      { startDate: '2025-01-01' },
+      { contributionMode: 'manual', monthlyAmount: 45_000 },
+      { contributionMode: 'manual', monthlyAmount: 1, targetDate: null },
+      { endedOn: '2026-05-10' },
+      { endedOn: '2026-07-09' },
+    ];
+    for (const edit of edits) expect(past(terms(edit)), JSON.stringify(edit)).toEqual(past(bike));
   });
 
   it('is what really went in for a month in which the goal ended', () => {
@@ -168,6 +219,38 @@ describe('how it stands against its target date', () => {
     expect(pace('2026-06-01', [opening])).toBe('behind 3');
     // Half of March is missing, which takes one month more.
     expect(pace('2026-04-01', [opening, entry('2026-03-31', 26_000)])).toBe('behind 1');
+  });
+
+  it('stays behind after a missed month until the end, though what is due gets there in time', () => {
+    const entries = [opening];
+    const seen: unknown[] = [];
+    for (const month of ['04', '05', '06', '07', '08', '09', '10', '11']) {
+      const on = `2026-${month}-10`;
+      expect(goalFinish(bike, entries, on)).toBe('2026-11');
+      const { due } = goalMonth(bike, entries, `2026-${month}`, on);
+      entries.push(entry(on, due));
+      seen.push(pace(on, entries));
+    }
+    expect(seen).toEqual([...Array(7).fill('behind 1'), 'reached 0']);
+  });
+
+  it('goes by the terms as they are now, when they change halfway', () => {
+    const paid = [3, 4, 5, 6].map((month) => entry(`2026-0${month}-20`, 53_334));
+    const on = '2026-07-01';
+    const see = (changes: Partial<GoalTerms>) => {
+      const goal = terms(changes);
+      const { due } = goalMonth(goal, [opening, ...paid], '2026-07', on);
+      return [pace(on, [opening, ...paid], goal), due];
+    };
+    // 2,666.64 is left, over the five months to November.
+    expect(see({})).toEqual(['on-track 0', 53_333]);
+    // Twice the target asks 1,200.00 a month from the start, and 1,733.33 from now on.
+    expect(see({ targetAmount: 1_200_000 })).toEqual(['behind 3', 173_333]);
+    expect(see({ targetDate: '2027-03-01' })).toEqual(['ahead 1', 29_630]);
+    expect(see({ targetDate: '2026-08-31' })).toEqual(['behind 2', 133_332]);
+    // Completed and open again, it goes on where it was.
+    expect(see({ endedOn: '2026-06-30' })).toEqual([null, 0]);
+    expect(see({ endedOn: null })).toEqual(see({}));
   });
 
   it('is ahead by the months it would finish early', () => {

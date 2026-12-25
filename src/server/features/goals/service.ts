@@ -16,6 +16,7 @@ import {
   goalMonth,
   goalPace,
   goalTotals,
+  type LinkedTransaction,
   overdrawn,
   setAsideBy,
   termsProblem,
@@ -31,7 +32,7 @@ import {
 import { inIds } from '../../lib/in-ids.ts';
 import { accountBalance } from '../../lib/ledger.ts';
 
-/** What is free in each account a goal uses. Balances take time, so each is read only once. */
+/** What is free in each account. Balances take time, so each is read only once. */
 function accountReader(db: Db, all: Map<string, AccountGoals>) {
   const balances = new Map<string, number>();
   return (accountId: string) => {
@@ -41,12 +42,26 @@ function accountReader(db: Db, all: Map<string, AccountGoals>) {
   };
 }
 
-function toGoal({ goal, entries }: GoalRecord, readFree: ReturnType<typeof accountReader>): Goal {
+type FreeReader = ReturnType<typeof accountReader>;
+
+/** The accounts that hold money in a currency. One that changed since may be left in old entries. */
+const readSuitable = (db: Db, currency: Goal['currency']) =>
+  new Set(
+    db
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(and(eq(accounts.currency, currency), eq(accounts.kind, 'cash')))
+      .all()
+      .map(({ id }) => id),
+  );
+
+function toGoal(db: Db, { goal, entries }: GoalRecord, readFree: FreeReader): Goal {
   const on = today();
   const { id, name, currency, accountId, includeInPlan, status, notes, endedOn } = goal;
   const { targetAmount, startDate, targetDate, contributionMode, monthlyAmount } = goal;
   const totals = goalTotals(entries);
   const used = new Set([accountId, ...entries.map((entry) => entry.accountId)]);
+  const suitable = readSuitable(db, currency);
   return {
     ...{ id, name, currency, accountId, includeInPlan, status, notes, endedOn },
     ...{ targetAmount, startDate, targetDate, contributionMode, monthlyAmount },
@@ -56,7 +71,7 @@ function toGoal({ goal, entries }: GoalRecord, readFree: ReturnType<typeof accou
     pace: goalPace(goal, entries, on),
     finish: goalFinish(goal, entries, on),
     accounts: [...used].flatMap((account) => {
-      if (account === null) return [];
+      if (account === null || !suitable.has(account)) return [];
       const own = entries.filter((entry) => entry.accountId === account);
       const setAside = own.reduce((sum, entry) => sum + setAsideBy(entry), 0);
       return [{ accountId: account, setAside, ...readFree(account) }];
@@ -66,7 +81,7 @@ function toGoal({ goal, entries }: GoalRecord, readFree: ReturnType<typeof accou
 
 export function listGoals(db: Db): GoalList {
   const readFree = accountReader(db, goalsByAccount(db));
-  return { goals: readGoalRecords(db).map((record) => toGoal(record, readFree)) };
+  return { goals: readGoalRecords(db).map((record) => toGoal(db, record, readFree)) };
 }
 
 const findRecord = (db: Db, id: string): GoalRecord =>
@@ -81,13 +96,13 @@ export function readGoal(db: Db, id: string): GoalDetail {
   const entries = record.entries.map((row): GoalEntry => {
     const { id, accountId, date, amount, kind, notes, transactionId } = row;
     const transaction = (transactionId && linked.get(transactionId)) || null;
-    return { id, accountId, date, amount, kind, notes, transaction };
+    return { id, accountId, date, amount, kind, notes, transactionId, transaction };
   });
-  const goal = toGoal(record, accountReader(db, goalsByAccount(db)));
+  const goal = toGoal(db, record, accountReader(db, goalsByAccount(db)));
   return { goal, entries: entries.reverse() };
 }
 
-/** The transactions that are not deleted, by id. */
+/** The transactions, also those that are deleted, by id. */
 const readLinked = (db: Db, ids: string[]) =>
   new Map(
     db
@@ -95,13 +110,19 @@ const readLinked = (db: Db, ids: string[]) =>
         id: transactions.id,
         date: transactions.date,
         amount: transactions.amount,
+        currency: accounts.currency,
         payee: payees.name,
+        deletedAt: transactions.deletedAt,
       })
       .from(transactions)
+      .innerJoin(accounts, eq(accounts.id, transactions.accountId))
       .leftJoin(payees, eq(payees.id, transactions.payeeId))
-      .where(and(inIds(transactions.id, ids), isNull(transactions.deletedAt)))
+      .where(inIds(transactions.id, ids))
       .all()
-      .map((row) => [row.id, row]),
+      .map(({ deletedAt, ...row }): [string, LinkedTransaction] => [
+        row.id,
+        { ...row, deleted: deletedAt !== null },
+      ]),
   );
 
 /** An account that can hold money for a goal: one with money in it, and in the goal's currency. */
@@ -141,15 +162,17 @@ function changeEntries(db: Db, goalId: string, change: () => void) {
   change();
   const after = goalsByAccount(db);
   const readFree = accountReader(db, after);
+  const { goal, entries } = findRecord(db, goalId);
   for (const [accountId, { setAside }] of after) {
     const more = setAside - (before.get(accountId)?.setAside ?? 0);
+    if (more <= 0) continue;
+    // Also when a withdrawal is undone: the account may have changed since the goal was archived.
+    const { name, currency } = findFunding(db, accountId, goal.currency);
     const { available } = readFree(accountId);
-    if (more <= 0 || available >= 0) continue;
-    const { name, currency } = findFunding(db, accountId);
+    if (available >= 0) continue;
     const free = formatMoney(Math.max(0, available + more), currency);
     fail(422, `${name} has ${free} that is not set aside yet`, { code: 'not_enough' });
   }
-  const { goal, entries } = findRecord(db, goalId);
   const early = entries.find(({ date }) => date < goal.startDate);
   if (early) {
     fail(422, `This goal starts on ${goal.startDate}. Choose that day or a later one.`, {
@@ -187,7 +210,7 @@ export function createGoal(db: Db, { opening, ...values }: GoalCreate): Goal {
   });
 }
 
-/** The same for new money, which does not go into an account that is closed. */
+/** The same for money that goes in, which an account that is closed does not take. */
 function findOpen(db: Db, id: string, currency?: Goal['currency']) {
   const account = findFunding(db, id, currency);
   if (account.closedAt) fail(422, `${account.name} is closed`, { code: 'closed_account' });
@@ -200,6 +223,12 @@ export function updateGoal(db: Db, id: string, changes: GoalUpdate): Goal {
     const { status = goal.status, accountId } = changes;
     checkTerms({ ...goal, ...changes });
     if (accountId && accountId !== goal.accountId) findOpen(tx, accountId, goal.currency);
+    const { startDate = goal.startDate } = changes;
+    const first = entries.find(({ kind }) => kind !== 'opening');
+    if (first && first.date < startDate) {
+      const message = `This goal has an entry on ${first.date}. Choose that day or an earlier one.`;
+      fail(422, message, { code: 'before_start' });
+    }
     const { setAside } = goalTotals(entries);
     if (status === 'archived' && setAside > 0) {
       const held = formatMoney(setAside, goal.currency);
@@ -211,7 +240,12 @@ export function updateGoal(db: Db, id: string, changes: GoalUpdate): Goal {
     const completedAt = status === 'active' ? null : (goal.completedAt ?? now);
     // With `updatedAt` there is always something to set, which Drizzle asks for.
     const values = { ...changes, completedAt, updatedAt: now };
-    changeEntries(tx, id, () => tx.update(goals).set(values).where(eq(goals.id, id)).run());
+    changeEntries(tx, id, () => {
+      tx.update(goals).set(values).where(eq(goals.id, id)).run();
+      // What was there already counts from the first day, whichever that is.
+      const isOpening = and(eq(goalEntries.goalId, id), eq(goalEntries.kind, 'opening'));
+      tx.update(goalEntries).set({ date: startDate }).where(isOpening).run();
+    });
     return readGoal(tx, id).goal;
   });
 }
@@ -222,17 +256,23 @@ export function deleteGoal(db: Db, id: string) {
   if (changes === 0) fail(404, 'No such goal');
 }
 
-function checkEntry(db: Db, { goal }: GoalRecord, values: EntryUpdate) {
-  if (values.date) checkNotFuture(values.date);
-  if (values.accountId) findOpen(db, values.accountId, goal.currency);
-  if (!values.transactionId) return;
+/** Money goes into an active goal and an open account. What comes out needs neither. */
+function checkPut(db: Db, { goal }: GoalRecord, accountId: string) {
+  if (goal.status !== 'active') {
+    fail(422, 'This goal is completed. Reopen it to save more.', { code: 'not_active' });
+  }
+  findOpen(db, accountId, goal.currency);
+}
+
+function checkLink(db: Db, { goal }: GoalRecord, transactionId: string | null | undefined) {
+  if (!transactionId) return;
   const transaction = db
     .select({ currency: accounts.currency })
     .from(transactions)
     .innerJoin(accounts, eq(accounts.id, transactions.accountId))
     .where(
       and(
-        eq(transactions.id, values.transactionId),
+        eq(transactions.id, transactionId),
         isNull(transactions.parentId),
         isNull(transactions.deletedAt),
       ),
@@ -258,12 +298,10 @@ function findChangeable(db: Db, id: string): GoalRecord {
 export function addEntry(db: Db, goalId: string, values: EntryCreate): GoalDetail {
   return db.transaction((tx) => {
     const record = findChangeable(tx, goalId);
-    if (values.kind === 'contribute') {
-      if (record.goal.status !== 'active') {
-        fail(422, 'This goal is completed. Reopen it to save more.', { code: 'not_active' });
-      }
-    }
-    checkEntry(tx, record, values);
+    if (values.kind === 'contribute') checkPut(tx, record, values.accountId);
+    else findFunding(tx, values.accountId, record.goal.currency);
+    checkNotFuture(values.date);
+    checkLink(tx, record, values.transactionId);
     changeEntries(tx, goalId, () =>
       tx
         .insert(goalEntries)
@@ -281,13 +319,25 @@ export function updateEntry(db: Db, goalId: string, id: string, changes: EntryUp
   return db.transaction((tx) => {
     const record = findChangeable(tx, goalId);
     const entry = record.entries.find((row) => row.id === id) ?? fail(404, 'No such entry');
+    const next = { ...entry, ...changes };
+    const isWithdrawal = setAsideBy(entry) < 0;
+    if (next.kind !== entry.kind && !(isWithdrawal && setAsideBy(next) < 0)) {
+      fail(422, 'Only a withdrawal can change, into the other kind. Delete this and add another.', {
+        code: 'other_kind',
+      });
+    }
+    if (entry.kind === 'opening' && next.date !== entry.date) {
+      fail(422, 'This counts from the day the goal starts. Change that day in the goal.', {
+        code: 'opening_date',
+      });
+    }
     // What stays is not checked: the account may be closed by now, or the linked transaction deleted.
-    const { transactionId, accountId, date } = changes;
-    checkEntry(tx, record, {
-      date,
-      ...(accountId !== entry.accountId && { accountId }),
-      ...(transactionId !== entry.transactionId && { transactionId }),
-    });
+    const isMoved = next.accountId !== entry.accountId;
+    if (!isWithdrawal && (isMoved || next.amount > entry.amount)) {
+      checkPut(tx, record, next.accountId);
+    } else if (isMoved) findFunding(tx, next.accountId, record.goal.currency);
+    checkNotFuture(next.date);
+    if (next.transactionId !== entry.transactionId) checkLink(tx, record, next.transactionId);
     const values = { ...changes, updatedAt: new Date().toISOString() };
     changeEntries(tx, goalId, () =>
       tx.update(goalEntries).set(values).where(isEntry(goalId, id)).run(),
