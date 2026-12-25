@@ -10,7 +10,7 @@ const STEP = 14;
 
 /**
  * How far from the bottom of the window a message has to be, in pixels, to cover none of these
- * bars.
+ * bars. One that leaves no room above it is covered: a message has to be in the window.
  */
 export function bottomClearOf(
   bars: readonly { top: number; bottom: number }[],
@@ -21,7 +21,8 @@ export function bottomClearOf(
   for (const { top, bottom } of bars.toSorted((a, b) => b.bottom - a.bottom)) {
     const isInWindow = top < windowHeight && bottom > 0;
     const [from, to] = [windowHeight - offset - height, windowHeight - offset];
-    if (isInWindow && top < to && bottom > from) offset = windowHeight - top + GAP;
+    const hasRoom = top - GAP - height >= 0;
+    if (isInWindow && hasRoom && top < to && bottom > from) offset = windowHeight - top + GAP;
   }
   return offset;
 }
@@ -48,8 +49,8 @@ function measure(): number {
 
 /**
  * Shows what `toast` of sonner says, at the bottom of the window. A bar with buttons that can be
- * there too, such as the foot of a dialog, has the attribute `data-bottom-bar`: messages stay above
- * it.
+ * there too, such as the foot of a dialog or a menu that opens from one, has the attribute
+ * `data-bottom-bar`: messages stay above it.
  */
 export function Messages() {
   const isShown = useSonner().toasts.length > 0;

@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Toaster, toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BulkResult, TransactionRow } from '@/shared/transactions';
+import { today } from '@/shared/dates';
+import { type BulkResult, exportName, type TransactionRow } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
 import { renderWithReference, testId } from '@/web/lib/testing';
 import { AccountTransactions } from './account-transactions';
@@ -338,6 +339,38 @@ describe('the bulk bar', () => {
     expect(changes()[1]?.body).toMatchObject({ target: target(110) });
   });
 
+  it('exports what is selected as a file, and keeps it selected', async () => {
+    const files: Blob[] = [];
+    const started: string[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((file) => {
+      files.push(file as Blob);
+      return 'blob:file';
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      started.push(this.download);
+    });
+    let isBroken = false;
+    const { changes } = await show(() =>
+      isBroken ? refusal(500, 'internal', 'It broke') : new Response('Date,Payee'),
+    );
+    select('Kiosk');
+    await choose('Export as CSV');
+    await screen.findByText(/^Exported to transactions-/);
+    expect(started).toEqual([exportName(today())]);
+    expect(await files[0]?.text()).toBe('Date,Payee');
+    isBroken = true;
+    await choose('Export as CSV');
+    await screen.findByText('It broke');
+    expect(started).toHaveLength(1);
+    expect(bar()).toBeTruthy();
+    expect(changes().map(({ path, body }) => [path, body])).toEqual([
+      ['transactions/export', { target: target(110) }],
+      ['transactions/export', { target: target(110) }],
+    ]);
+  });
+
   it('asks before it deletes all that matches, and brings back what was deleted', async () => {
     const ids = [testId(100), testId(110), testId(120)];
     const { list, changes } = await show(({ path }) => {
@@ -618,6 +651,9 @@ describe('the register of one account', () => {
     const { sent } = await show();
     expect(screen.queryByRole('columnheader', { name: 'Account' })).toBeNull();
     expect(screen.queryByText('Everyday')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Saved' })).toBeNull();
+    const file = screen.getByRole('link', { name: 'Export' }).getAttribute('href');
+    expect(file).toBe(`/api/transactions/export?account=${testId(1)}`);
     fireEvent.change(screen.getByRole('combobox', { name: 'Search transactions' }), {
       target: { value: 'rope' },
     });

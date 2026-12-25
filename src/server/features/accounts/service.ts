@@ -34,6 +34,7 @@ import {
 } from '../../lib/goals.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { accountBalance, balanceSeries } from '../../lib/ledger.ts';
+import { forgetAccount } from '../../lib/reassign.ts';
 
 type Row = typeof accounts.$inferSelect;
 
@@ -367,6 +368,7 @@ export function deleteAccount(db: Db, id: string, name: string): string[] {
       .innerJoin(recurringSeries, eq(recurringSeries.id, recurringOccurrences.seriesId))
       .where(repeatsOn(id))
       .all();
+    forgetAccount(tx, id);
     tx.delete(accounts).where(eq(accounts.id, id)).run();
     return [...new Set([...rows, ...linked, ...paid].map((row) => row.parentId ?? row.id))];
   });

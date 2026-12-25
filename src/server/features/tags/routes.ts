@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { idSchema } from '../../../shared/ids.ts';
-import { mergeRequest } from '../../../shared/records.ts';
+import { type AdjustedFilter, mergeRequest } from '../../../shared/records.ts';
 import { tagCreate, tagUpdate } from '../../../shared/tags.ts';
 import { emitChanged } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
@@ -17,8 +17,9 @@ export const tagsRoutes = new Hono()
   .post('/merge', validate('json', mergeRequest), async (c) => {
     const { db } = c.var;
     const { fromIds, toId } = c.req.valid('json');
-    await emitChanged(db, replaceTags(db, fromIds, toId));
-    return c.body(null, 204);
+    const adjusted: AdjustedFilter[] = [];
+    await emitChanged(db, replaceTags(db, fromIds, toId, adjusted));
+    return adjusted.length > 0 ? c.json({ adjusted }) : c.body(null, 204);
   })
   .patch('/:id', param, validate('json', tagUpdate), (c) => {
     updateTag(c.var.db, c.req.valid('param').id, c.req.valid('json'));
