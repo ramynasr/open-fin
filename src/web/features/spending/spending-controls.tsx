@@ -2,12 +2,12 @@ import { comparisonsFor } from '@/shared/comparison';
 import { periodOf } from '@/shared/dates';
 import { spendingGroupings } from '@/shared/spending';
 import { FilterBar } from '@/web/components/filter-bar';
+import { LabelledSelect } from '@/web/components/labelled-select';
 import { SegmentedControl } from '@/web/components/segmented-control';
 import { Setting } from '@/web/features/reports/report-controls';
 import { groupingLabels } from '@/web/features/reports/report-search';
 import { filterTypes } from '@/web/lib/filter-chips';
 import type { FilterChange, OwnParams } from '@/web/lib/url-filter';
-import { LabelledSelect } from './labelled-select';
 import { PeriodSwitcher } from './period-switcher';
 import {
   compareLabel,
