@@ -104,11 +104,15 @@ describe('patterns made to take forever', () => {
         .concat('!'),
     );
     const matcher = readPattern(pattern);
-    const start = performance.now();
-    for (const text of texts) matcher.test(text);
-    matcher.test(`${'a'.repeat(100_000)}!`);
-    // Generous, for a busy machine: the slowest takes about a tenth of it.
-    expect(performance.now() - start).toBeLessThan(10_000);
+    const costOf = (text: string) => {
+      const work = { done: 0 };
+      matcher.test(text, work);
+      return work.done;
+    };
+    for (const text of texts) expect(costOf(text)).toBeLessThan(200_000);
+    // It grows with the text and no faster, or this would never end.
+    const [short, long] = [1000, 100_000].map((length) => costOf(`${'a'.repeat(length)}!`));
+    expect(long).toBeLessThan((short ?? 0) * 110);
   });
 });
 
