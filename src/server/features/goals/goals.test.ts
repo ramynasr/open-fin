@@ -5,9 +5,11 @@ import type { Account, AccountDetail, AccountList } from '../../../shared/accoun
 import { today } from '../../../shared/dates.ts';
 import type { EntryCreate, Goal, GoalCreate, GoalDetail, GoalList } from '../../../shared/goals.ts';
 import { newId } from '../../../shared/ids.ts';
+import type { NoticeList } from '../../../shared/notifications.ts';
 import { setOpeningBalance } from '../../lib/anchors.ts';
 import { goalsInPlan } from '../../lib/goals.ts';
 import { accountBalance } from '../../lib/ledger.ts';
+import { checkNotices } from '../../lib/notices.ts';
 import {
   addAccount,
   addCategory,
@@ -717,4 +719,114 @@ it('leaves out no more of a purchase than it counts as spending', async () => {
     ],
     ['Trip', [{ transactionId: shared, amount: 1_000 }]],
   ]);
+});
+
+describe('the notice of a goal that is reached', () => {
+  const told = async () => {
+    const response = await app.request('/api/notifications');
+    return ((await response.json()) as NoticeList).items.filter(
+      ({ kind }) => kind === 'goal_reached',
+    );
+  };
+  const patch = (id: string, values: object) => call('PATCH', `/${id}`, values);
+  // The first look of a kind only learns how things are.
+  beforeEach(() => void checkNotices(db));
+
+  it('comes once each time the target is reached, however often it is looked at', async () => {
+    const { id } = await make();
+    await added(id, { amount: 59_999 });
+    expect(await told()).toEqual([]);
+    const { entries } = await added(id, { amount: 101 });
+    expect(await told()).toMatchObject([
+      {
+        ...{ title: 'Goal reached: Bike', link: `/goals/${id}` },
+        text: [
+          { amount: 60_100, currency: 'CAD' },
+          ' saved, of a target of ',
+          { amount: 60_000, currency: 'CAD' },
+        ],
+      },
+    ]);
+    checkNotices(db);
+    checkNotices(db, { isDaily: true });
+    // More goes in, and it is spent on the goal: it was reached before and still is.
+    await added(id, { amount: 500 });
+    await added(id, { kind: 'withdraw_spent', amount: 40_000 });
+    expect(await told()).toHaveLength(1);
+
+    await added(id, { kind: 'withdraw_released', amount: 5_000 });
+    expect(await told()).toHaveLength(1);
+    await added(id, { amount: 5_000 });
+    expect(await told()).toHaveLength(2);
+
+    const last = entries[0]?.id;
+    await call('DELETE', `/${id}/entries/${last}`);
+    await patch(id, { targetAmount: 70_000 });
+    expect(await told()).toHaveLength(2);
+    await patch(id, { targetAmount: 60_000 });
+    expect(await told()).toHaveLength(3);
+  });
+
+  it('is in the currency of the goal, and also comes after a change to an entry', async () => {
+    const { id } = await make({ accountId: dollars });
+    const { entries } = await added(id, { accountId: dollars, amount: 100 });
+    await call('PATCH', `/${id}/entries/${entries[0]?.id}`, { amount: 60_000 });
+    expect((await told()).map(({ text }) => text[0])).toEqual([
+      { amount: 60_000, currency: 'USD' },
+    ]);
+  });
+
+  it('does not come for a goal that begins with all it needs, nor again when it is reopened', async () => {
+    await make({ opening: [{ accountId: savings, amount: 60_000 }] });
+    expect(await told()).toEqual([]);
+    const { id } = await make({ accountId: chequing });
+    await added(id, { accountId: chequing, amount: 60_000 });
+    for (const status of ['completed', 'active']) await patch(id, { status });
+    expect(await told()).toHaveLength(1);
+  });
+
+  it('fails without failing the change that it is about, which is saved and answered', async () => {
+    const { id } = await make();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    db.$client.exec('drop table notification_marks');
+    const { entries, goal } = await added(id, { amount: 60_000 });
+    expect(goal.saved).toBe(60_000);
+    const path = `/${id}/entries/${entries[0]?.id}`;
+    const changed = await call('PATCH', path, { amount: 50_000 });
+    expect([changed.status, changed.body.goal.saved]).toEqual([200, 50_000]);
+    const renamed = await patch(id, { name: 'Tandem' });
+    expect([renamed.status, renamed.body.name]).toEqual([200, 'Tandem']);
+    const second = await make({ name: 'Second' });
+    expect((await read(id)).goal).toMatchObject({ name: 'Tandem', saved: 50_000 });
+    expect((await call('DELETE', path)).body.goal.saved).toBe(0);
+    expect((await read(second.id)).goal.name).toBe('Second');
+    // Every one of the five looked, and said in the log that it could not.
+    expect(logged.mock.calls.map(([message]) => message)).toEqual(
+      Array(5).fill('The notices of kind "goal_reached" could not be checked:'),
+    );
+    logged.mockRestore();
+  });
+
+  it('does not come for a goal that has ended, or has money in a closed account', async () => {
+    const lower = { targetAmount: 10_000 };
+    const completed = await make({ name: 'Completed' });
+    await added(completed.id);
+    await patch(completed.id, { status: 'completed' });
+    const archived = await make({ name: 'Archived' });
+    await added(archived.id, { amount: 10_000 });
+    await added(archived.id, { kind: 'withdraw_spent', amount: 10_000 });
+    await patch(archived.id, { status: 'archived' });
+    const closed = await make({ name: 'Closed', accountId: chequing });
+    await added(closed.id, { accountId: chequing });
+    const account = requester(app, '/api/accounts');
+    expect((await account('PATCH', `/${chequing}`, { closed: true })).status).toBe(200);
+    for (const { id } of [completed, archived, closed]) {
+      expect((await patch(id, lower)).status).toBe(200);
+    }
+    // Nor when it is open again.
+    for (const { id } of [completed, archived]) await patch(id, { status: 'active' });
+    await account('PATCH', `/${chequing}`, { closed: false });
+    checkNotices(db, { isDaily: true });
+    expect(await told()).toEqual([]);
+  });
 });
