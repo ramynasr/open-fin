@@ -31,8 +31,8 @@ export function CorrectionDialog({ open, onOpenChange, account }: CorrectionDial
       send(
         api.accounts[':accountId'].corrections.$post({ param: { accountId: account.id }, json }),
       ),
-    onSuccess: () => {
-      void invalidate(client, 'accounts');
+    onSuccess: async () => {
+      await invalidate(client, 'accounts');
       onOpenChange(false);
     },
   });
@@ -56,6 +56,8 @@ export function CorrectionDialog({ open, onOpenChange, account }: CorrectionDial
           <FormField label="Right balance" error={fieldState.error && 'Enter the balance'}>
             {(props) => (
               <MoneyInput
+                // The button for the direction comes first and would get the focus.
+                autoFocus
                 currency={account.currency}
                 defaultDirection={isDebt(account.type) ? 'out' : 'in'}
                 {...field}

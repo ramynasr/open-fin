@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, SearchX, Trash2 } from 'lucide-react';
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useRef, useState } from 'react';
 import { type Account, type AccountDetail, availableCredit } from '@/shared/accounts';
 import { type DateRangeSpec, dateRangePresets, resolveRange, today } from '@/shared/dates';
 import { formatMoney } from '@/shared/money';
@@ -18,6 +18,7 @@ import { AccountMenu } from './account-menu';
 import { AccountRegister } from './account-register';
 import { describeAccount } from './labels';
 import { accountQuery, useRemoveCorrection } from './queries';
+import { focusPage, useKeptFocus } from './use-kept-focus';
 
 /** Give it the account as its `key`. */
 export function AccountPage({ accountId }: { accountId: string }) {
@@ -27,9 +28,21 @@ export function AccountPage({ accountId }: { accountId: string }) {
   const { data, error, isPlaceholderData, refetch } = useQuery(accountQuery(accountId, range));
   const navigate = useNavigate();
 
-  if (!data) {
-    // An id that is not one gets a 400, which to the owner is the same.
-    const isMissing = error instanceof ApiError && [400, 404].includes(error.status);
+  async function leave() {
+    await navigate({ to: '/accounts' });
+    // The dialog that had the focus is gone with this page.
+    focusPage();
+  }
+
+  // Stays on the page when another period cannot load.
+  const lastGood = useRef<AccountDetail>(undefined);
+  if (data) lastGood.current = data;
+  const detail = lastGood.current;
+  const status = error instanceof ApiError ? error.status : null;
+  // An id that is not one gets a 400, which to the owner is the same.
+  const isMissing = status === 404 || (status === 400 && !detail);
+
+  if (!detail || isMissing) {
     return (
       <PageShell title="Account">
         {isMissing ? (
@@ -52,7 +65,7 @@ export function AccountPage({ accountId }: { accountId: string }) {
     );
   }
 
-  const { account, series, corrections } = data;
+  const { account, series, corrections } = detail;
   return (
     <PageShell
       title={account.name}
@@ -63,7 +76,7 @@ export function AccountPage({ accountId }: { accountId: string }) {
             <ArrowLeft />
             All accounts
           </Link>
-          <AccountMenu account={account} onDeleted={() => navigate({ to: '/accounts' })} />
+          <AccountMenu account={account} onDeleted={leave} />
         </>
       }
     >
@@ -190,34 +203,44 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 
 function Corrections({ account, corrections }: Pick<AccountDetail, 'account' | 'corrections'>) {
   const remove = useRemoveCorrection(account.id);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const keepsFocus = useKeptFocus(corrections, () => heading.current);
   return (
     <section
       aria-label="Balance corrections"
       className="space-y-3 rounded-xl border bg-card p-4 sm:p-5"
+      {...keepsFocus}
     >
-      <h2 className="text-base">Balance corrections</h2>
+      <h2 ref={heading} tabIndex={-1} className="text-base outline-none">
+        Balance corrections
+      </h2>
       {corrections.length === 0 ? (
         <p className="text-muted-foreground">
           None. When your bank shows another balance, correct it from the menu above.
         </p>
       ) : (
         <ul className="max-h-72 space-y-1 overflow-y-auto">
-          {corrections.map(({ id, date, balance }) => (
-            <li key={id} className="flex items-center gap-2">
-              <span className="mr-auto text-muted-foreground">{formatDate(date)}</span>
-              <Money amount={balance} currency={account.currency} />
-              <Button
-                variant="ghost"
-                size="icon"
-                className="max-md:size-11"
-                disabled={remove.isPending}
-                aria-label={`Remove the correction of ${formatDate(date)}`}
-                onClick={() => remove.mutate(id)}
-              >
-                <Trash2 />
-              </Button>
-            </li>
-          ))}
+          {corrections.map((correction) => {
+            const { id, date, balance } = correction;
+            return (
+              <li key={id} className="flex items-center gap-2">
+                <span className="mr-auto text-muted-foreground">{formatDate(date)}</span>
+                <Money amount={balance} currency={account.currency} />
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="max-md:size-11"
+                  disabled={remove.isPending}
+                  // Keeps the focus until the row goes, and `useKeptFocus` takes over.
+                  focusableWhenDisabled
+                  aria-label={`Remove the correction of ${formatDate(date)}`}
+                  onClick={() => remove.mutate(correction)}
+                >
+                  <Trash2 />
+                </Button>
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>

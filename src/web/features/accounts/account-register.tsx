@@ -20,9 +20,10 @@ export function AccountRegister({ account }: { account: Account }) {
       <Link
         to="/transactions"
         search={{ account: account.id }}
+        aria-label={`See all transactions in ${account.name}`}
         className={buttonVariants({ variant: 'outline' })}
       >
-        See all transactions in {account.name}
+        See all transactions
         <ArrowRight />
       </Link>
     </section>

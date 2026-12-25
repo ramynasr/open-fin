@@ -1,5 +1,6 @@
 import { GripVertical } from 'lucide-react';
-import { type KeyboardEvent, type PointerEvent, useEffect, useRef } from 'react';
+import { type KeyboardEvent, type PointerEvent, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import { Button } from '@/web/components/ui/button';
 
 interface MoveHandleProps {
@@ -16,33 +17,32 @@ interface MoveHandleProps {
 }
 
 /** Drags a table row to another place, or moves it with the arrow keys. */
-export function MoveHandle({ name, position, count, onPlace, onPlaceAt, onSave }: MoveHandleProps) {
+export function MoveHandle(props: MoveHandleProps) {
   const button = useRef<HTMLButtonElement>(null);
-  const isMoving = useRef(false);
-  const latest = useRef({ position, onPlaceAt, onSave });
-  latest.current = { position, onPlaceAt, onSave };
+  const latest = useRef(props);
+  latest.current = props;
 
-  // The browser takes the focus off an element that moves in the page.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the place has changed
-  useEffect(() => {
-    if (isMoving.current) button.current?.focus({ preventScroll: true });
-    isMoving.current = false;
-  }, [position]);
+  /** Draws the move at once, so that the next event finds the rows where they are by then. */
+  function show(place: () => void): boolean {
+    const before = latest.current.position;
+    flushSync(place);
+    return latest.current.position !== before;
+  }
 
   function move(event: KeyboardEvent) {
     const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
     if (!step) return;
     event.preventDefault();
-    const next = position + step;
-    if (next < 0 || next >= count) return;
-    isMoving.current = true;
-    onPlace(next);
-    onSave();
+    const next = props.position + step;
+    if (next < 0 || next >= props.count || !show(() => props.onPlace(next))) return;
+    // The browser takes the focus off an element that moves in the page.
+    button.current?.focus();
+    latest.current.onSave();
   }
 
   function drag({ button: pressed }: PointerEvent) {
     if (pressed !== 0) return;
-    const start = position;
+    let hasMoved = false;
     const listening = new AbortController();
     const { signal } = listening;
     // On the window, because the row under the pointer moves while it is dragged.
@@ -50,13 +50,16 @@ export function MoveHandle({ name, position, count, onPlace, onPlaceAt, onSave }
       'pointermove',
       ({ clientX, clientY }) => {
         const row = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>('[data-row]');
-        if (row?.dataset.row) latest.current.onPlaceAt(row.dataset.row);
+        const { row: rowId } = row?.dataset ?? {};
+        if (rowId && show(() => latest.current.onPlaceAt(rowId))) hasMoved = true;
       },
       { signal },
     );
     const end = () => {
       listening.abort();
-      if (latest.current.position !== start) latest.current.onSave();
+      if (!hasMoved) return;
+      ignoreNextClick();
+      latest.current.onSave();
     };
     window.addEventListener('pointerup', end, { signal });
     window.addEventListener('pointercancel', end, { signal });
@@ -68,7 +71,7 @@ export function MoveHandle({ name, position, count, onPlace, onPlaceAt, onSave }
       variant="ghost"
       size="icon"
       className="cursor-grab touch-none text-muted-foreground active:cursor-grabbing max-md:size-11"
-      aria-label={`Move ${name}`}
+      aria-label={`Move ${props.name}`}
       aria-keyshortcuts="ArrowUp ArrowDown"
       title="Drag, or press the up and down arrow keys"
       onKeyDown={move}
@@ -77,4 +80,15 @@ export function MoveHandle({ name, position, count, onPlace, onPlaceAt, onSave }
       <GripVertical />
     </Button>
   );
+}
+
+/** A drop beside the handle is a click on the row to the browser, which would open the account. */
+function ignoreNextClick() {
+  const listening = new AbortController();
+  window.addEventListener('click', (event) => event.stopPropagation(), {
+    capture: true,
+    signal: listening.signal,
+  });
+  // The click comes along with the release, or not at all.
+  setTimeout(() => listening.abort());
 }

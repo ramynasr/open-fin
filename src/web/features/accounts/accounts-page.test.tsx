@@ -1,10 +1,12 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { AccountList } from '@/shared/accounts';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Account, AccountDetail, AccountList } from '@/shared/accounts';
+import { today } from '@/shared/dates';
 import { App } from '@/web/app';
+import { testId } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
-import { refusal, type SentRequest, stubServer, testAccount, testId } from './testing';
+import { refusal, type SentRequest, stubServer, testAccount } from './testing';
 
 beforeEach(() => {
   // happy-dom does no layout, and the table draws nothing in a box without height.
@@ -62,7 +64,7 @@ it('groups accounts, with a subtotal for each currency', async () => {
   expect(screen.getByText('Credit').closest('td')?.textContent).toBe('Credit-$305.00');
   expect(names()).toEqual(['Everyday', 'Dollars', 'Card', 'Store card']);
   const everyday = within(await row('Everyday'));
-  expect(everyday.getByText('Copper Loon Bank')).toBeTruthy();
+  expect(everyday.getByText('Chequing · Copper Loon Bank')).toBeTruthy();
   expect(everyday.getByText('$1,200.00')).toBeTruthy();
   expect(everyday.getByRole('img', { name: 'Balance over the last 90 days' })).toBeTruthy();
 });
@@ -132,6 +134,192 @@ it('drags with the main mouse button only', async () => {
   await waitFor(() => expect(sent.filter(({ method }) => method === 'PUT')).toHaveLength(1));
 });
 
+/** Lets a list answer wait until the test says so. */
+function gate() {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  return { opened: promise, open: () => act(async () => resolve()) };
+}
+/** The server as it is once the changes sent to it are made. */
+function serverWith(...accounts: Account[]) {
+  const stored = new Map(accounts.map((account) => [account.id, account]));
+  return ({ method, path, body }: SentRequest) => {
+    const id = path.split('/')[3] ?? '';
+    const current = stored.get(id);
+    if (method === 'PATCH' && current) stored.set(id, { ...current, ...(body as object) });
+    if (method === 'DELETE') stored.delete(id);
+    if (method !== 'GET') return stored.get(id) ?? null;
+    const shown = [...stored.values()].filter(({ hidden, closed }) => !hidden && !closed);
+    const cash = { kind: 'cash', accounts: shown, subtotals: [] };
+    return { groups: shown.length > 0 ? [cash] : [], hiddenCount: stored.size - shown.length };
+  };
+}
+async function openMenu(name: string) {
+  fireEvent.click(await screen.findByRole('button', { name: `Actions for ${name}` }));
+  return screen.findByRole('menu');
+}
+async function choose(name: string, action: string) {
+  await openMenu(name);
+  fireEvent.click(screen.getByRole('menuitem', { name: action }));
+}
+const puts = (sent: SentRequest[]) => sent.filter(({ method }) => method === 'PUT');
+
+it('saves a move that the browser reports together with the release', async () => {
+  const sent = open((request) => (request.method === 'GET' ? list : null));
+  const handle = await screen.findByRole('button', { name: 'Move Dollars' });
+  document.elementFromPoint = () => screen.getByRole('link', { name: 'Everyday' });
+  fireEvent.pointerDown(handle, { button: 0 });
+  act(() => {
+    window.dispatchEvent(new PointerEvent('pointermove'));
+    window.dispatchEvent(new PointerEvent('pointerup'));
+  });
+  await waitFor(() => expect(puts(sent)).toHaveLength(1));
+  expect(puts(sent)[0]?.body).toEqual({ kind: 'cash', accountIds: [testId(2), testId(1)] });
+});
+
+it('keeps the place of a dragged account when the list loads again', async () => {
+  let balance = 120_000;
+  const [cash, ...others] = list.groups;
+  const sent = open((request) => {
+    if (request.method !== 'GET') return null;
+    const [everyday, dollars] = cash?.accounts ?? [];
+    return {
+      ...list,
+      groups: [{ ...cash, accounts: [{ ...everyday, balance }, dollars] }, ...others],
+    };
+  });
+  await openMenu('Card');
+  const handle = screen.getByRole('button', { name: 'Move Dollars', hidden: true });
+  document.elementFromPoint = () => screen.getByRole('link', { name: 'Everyday', hidden: true });
+  fireEvent.pointerDown(handle, { button: 0 });
+  fireEvent.pointerMove(window);
+  balance = 99_900;
+  fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Plan' }));
+  expect(await screen.findByText('$999.00')).toBeTruthy();
+  const shown = screen.getAllByRole('link', { name: /^(Everyday|Dollars)$/, hidden: true });
+  expect(shown.map((link) => link.textContent)).toEqual(['Dollars', 'Everyday']);
+  fireEvent.pointerUp(window);
+  await waitFor(() => expect(puts(sent)).toHaveLength(1));
+  expect(puts(sent)[0]?.body).toEqual({ kind: 'cash', accountIds: [testId(2), testId(1)] });
+});
+
+it.each([
+  ['Hide', { hidden: true }, 'Everyday is hidden', { hidden: false }],
+  ['Close', { closed: true }, 'Everyday is closed', { closed: false }],
+])('%s can be undone, and the focus stays on the page', async (action, change, message, undo) => {
+  const sent = open(serverWith(testAccount(1, 'Everyday'), testAccount(2, 'Bills')));
+  await choose('Everyday', action);
+  const toast = (await screen.findByText(message)).closest('li') as HTMLElement;
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'Everyday' })).toBeNull());
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole('grid', { name: 'Accounts' })),
+  );
+  fireEvent.click(within(toast).getByRole('button', { name: 'Undo' }));
+  expect(await row('Everyday')).toBeTruthy();
+  const changes = sent.filter(({ method }) => method === 'PATCH');
+  expect(changes.map(({ body }) => body)).toEqual([change, undo]);
+});
+
+it('says what deleting removes, and gives the focus to the page when no account is left', async () => {
+  const recurring = ['Rent', 'Weekly saving'];
+  open(serverWith(testAccount(1, 'Everyday', { transactionCount: 12, recurring })));
+  await choose('Everyday', 'Delete…');
+  const question = await screen.findByRole('alertdialog', { name: 'Delete Everyday?' });
+  expect(question.textContent).toContain('with all 12 of its transactions.');
+  expect(question.textContent).toContain('What repeats goes too: Rent and Weekly saving.');
+  expect(question.textContent).toContain('Payments from other accounts stay as transfers');
+  fireEvent.change(within(question).getByRole('textbox'), { target: { value: 'Everyday' } });
+  fireEvent.click(within(question).getByRole('button', { name: 'Delete account' }));
+  expect(await screen.findByRole('heading', { name: 'No accounts yet' })).toBeTruthy();
+  expect(await screen.findByText('Everyday is deleted')).toBeTruthy();
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Your accounts' })),
+  );
+});
+
+it('leaves an account out of one thing at a time', async () => {
+  const answer = serverWith(testAccount(1, 'Everyday'));
+  const saved = gate();
+  const sent = open(async (request) => {
+    if (request.method === 'PATCH') await saved.opened;
+    return answer(request);
+  });
+  await openMenu('Everyday');
+  const option = (name: string) => screen.getByRole('menuitemcheckbox', { name });
+  const isTicked = (name: string) => option(name).getAttribute('aria-checked');
+  fireEvent.click(option('Plan'));
+  await waitFor(() => expect(option('Plan').getAttribute('aria-disabled')).toBe('true'));
+  await saved.open();
+  for (const [name, isOn] of [
+    ['Plan', true],
+    ['Reports', true],
+    ['Net worth', true],
+    ['Reports', false],
+  ] as const) {
+    if (name !== 'Plan') fireEvent.click(option(name));
+    await waitFor(() => expect(isTicked(name)).toBe(String(isOn)));
+    await waitFor(() => expect(option(name).getAttribute('aria-disabled')).not.toBe('true'));
+  }
+  const changes = sent.filter(({ method }) => method === 'PATCH');
+  expect(changes.map(({ body }) => body)).toEqual([
+    { excludeFromPlan: true },
+    { excludeFromReports: true },
+    { excludeFromNetWorth: true },
+    { excludeFromReports: false },
+  ]);
+});
+
+it('starts each edit from the account as it is then', async () => {
+  const answer = serverWith(testAccount(1, 'Everyday'), testAccount(2, 'Bills'));
+  const loaded = gate();
+  let isSaved = false;
+  open(async (request) => {
+    if (request.method === 'PATCH') isSaved = true;
+    else if (isSaved) await loaded.opened;
+    return answer(request);
+  });
+  const nameField = async () =>
+    within(await screen.findByRole('dialog', { name: 'Edit account' })).getByRole<HTMLInputElement>(
+      'textbox',
+      { name: 'Name' },
+    );
+  await choose('Everyday', 'Edit…');
+  fireEvent.change(await nameField(), { target: { value: 'Never saved' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  await choose('Bills', 'Edit…');
+  expect((await nameField()).value).toBe('Bills');
+  fireEvent.change(await nameField(), { target: { value: 'Household' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(isSaved).toBe(true));
+  expect(await nameField(), 'open until the list is up to date').toBeTruthy();
+  await loaded.open();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  await choose('Household', 'Edit…');
+  expect((await nameField()).value).toBe('Household');
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await choose('Everyday', 'Edit…');
+  expect((await nameField()).value).toBe('Everyday');
+});
+
+it('corrects a balance from the first key typed', async () => {
+  const sent = open(serverWith(testAccount(1, 'Everyday')));
+  await choose('Everyday', 'Correct the balance…');
+  const amount = await screen.findByRole('textbox', { name: 'Right balance' });
+  await waitFor(() => expect(document.activeElement).toBe(amount));
+  fireEvent.change(amount, { target: { value: '55' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save correction' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(sent.find(({ method }) => method === 'POST')).toEqual({
+    method: 'POST',
+    path: `/api/accounts/${testId(1)}/corrections`,
+    body: { balance: 5_500, date: today() },
+  });
+});
+
 it('invites to add the first account', async () => {
   open(() => ({ groups: [], hiddenCount: 0 }));
   expect(await screen.findByRole('heading', { name: 'No accounts yet' })).toBeTruthy();
@@ -148,7 +336,68 @@ it('says so when the list cannot load, and tries again', async () => {
   expect(await row('Everyday')).toBeTruthy();
 });
 
-it('says so when an account does not exist', async () => {
-  open(() => refusal(404, 'not_found', 'No such account'), `/accounts/${testId(9)}`);
-  expect(await screen.findByRole('heading', { name: 'No such account' })).toBeTruthy();
+describe('the page of an account', () => {
+  const account = testAccount(1, 'Everyday', { balance: 120_000 });
+  const detail: AccountDetail = {
+    account,
+    range: { from: '2026-01-01', to: '2026-01-02' },
+    series: [
+      { date: '2026-01-01', balance: 0 },
+      { date: '2026-01-02', balance: 120_000 },
+    ],
+    corrections: [{ id: testId(50), date: '2026-01-02', balance: 120_000 }],
+  };
+  const path = `/accounts/${account.id}`;
+  async function choosePeriod(name: string) {
+    fireEvent.click(await screen.findByRole('button', { name: /^Period:/ }));
+    fireEvent.click(await screen.findByRole('button', { name }));
+  }
+
+  it('says so when it does not exist', async () => {
+    open(() => refusal(404, 'not_found', 'No such account'), path);
+    expect(await screen.findByRole('heading', { name: 'No such account' })).toBeTruthy();
+  });
+
+  it('keeps everything but the chart when a period cannot load', async () => {
+    let isBroken = false;
+    open(() => (isBroken ? refusal(422, 'broken', 'Not today') : detail), path);
+    const register = await screen.findByRole('region', { name: 'Transactions' });
+    isBroken = true;
+    await choosePeriod('All time');
+    const balance = screen.getByRole('region', { name: 'Balance' });
+    expect((await within(balance).findByRole('alert')).textContent).toContain('Not today');
+    expect(balance.textContent).toContain('$1,200.00');
+    expect(screen.getByRole('region', { name: 'Transactions' })).toBe(register);
+    isBroken = false;
+    fireEvent.click(within(balance).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(within(balance).queryByRole('alert')).toBeNull());
+    expect(screen.getByRole('region', { name: 'Transactions' })).toBe(register);
+  });
+
+  it('is gone when the account was deleted elsewhere', async () => {
+    let isDeleted = false;
+    open(({ method }) => {
+      if (method === 'PATCH') isDeleted = true;
+      return isDeleted && method === 'GET' ? refusal(404, 'not_found', 'No such account') : detail;
+    }, path);
+    await openMenu('Everyday');
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Plan' }));
+    expect(await screen.findByRole('heading', { name: 'No such account' })).toBeTruthy();
+  });
+
+  it('removes a correction, says so and keeps the focus in its section', async () => {
+    let { corrections } = detail;
+    open(({ method }) => {
+      if (method === 'GET') return { ...detail, corrections };
+      corrections = [];
+      return null;
+    }, path);
+    const section = await screen.findByRole('region', { name: 'Balance corrections' });
+    const button = within(section).getByRole('button', { name: /^Remove the correction of/ });
+    button.focus();
+    fireEvent.click(button);
+    expect(await screen.findByText(/^The correction of .+ is removed$/)).toBeTruthy();
+    await waitFor(() => expect(within(section).queryByRole('button')).toBeNull());
+    expect(document.activeElement).toBe(within(section).getByRole('heading'));
+  });
 });

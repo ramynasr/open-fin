@@ -24,13 +24,20 @@ const switches = [
   ['excludeFromNetWorth', 'Net worth'],
 ] as const;
 
-function describeLoss(transactions: number) {
-  if (transactions === 0) return 'This removes the account for good.';
+const listOf = new Intl.ListFormat('en-CA', { type: 'conjunction' });
+
+function describeLoss({ transactionCount: count, recurring }: Account) {
   const lost =
-    transactions === 1
-      ? 'its only transaction'
-      : `all ${transactions.toLocaleString()} of its transactions`;
-  return `This removes the account for good, with ${lost}.`;
+    count === 1 ? 'its only transaction' : `all ${count.toLocaleString()} of its transactions`;
+  return [
+    `This removes the account for good${count > 0 ? `, with ${lost}` : ''}.`,
+    recurring.length > 0 && `What repeats goes too: ${listOf.format(recurring)}.`,
+    count > 0 &&
+      'Payments from other accounts stay as transfers, still left out of spending and income, and you can recategorise them.',
+    'To keep the record, close the account instead.',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 type DialogName = 'edit' | 'correct' | 'close' | 'delete';
@@ -46,7 +53,7 @@ export function AccountMenu({
   const [dialog, setDialog] = useState<DialogName | null>(null);
   // Counts openings: the forms start anew each time.
   const [opened, setOpened] = useState(0);
-  const update = useUpdateAccount(account.id);
+  const update = useUpdateAccount(account);
   const remove = useDeleteAccount(account.id, onDeleted);
 
   function open(name: DialogName) {
@@ -57,7 +64,7 @@ export function AccountMenu({
     open: dialog === name,
     onOpenChange: (isOpen: boolean) => setDialog(isOpen ? name : null),
   });
-  const { name, closed, hidden, balance, currency, transactionCount } = account;
+  const { name, closed, hidden, balance, currency } = account;
 
   return (
     <>
@@ -84,6 +91,8 @@ export function AccountMenu({
               <DropdownMenuCheckboxItem
                 key={key}
                 checked={account[key]}
+                // Until the new state shows, another press would send the same again.
+                disabled={update.isPending}
                 onCheckedChange={(checked) => update.mutate({ [key]: checked })}
               >
                 {label}
@@ -124,7 +133,7 @@ export function AccountMenu({
       <ConfirmDialog
         {...dialogProps('delete')}
         title={`Delete ${name}?`}
-        description={`${describeLoss(transactionCount)} To keep the record, close the account instead.`}
+        description={describeLoss(account)}
         confirmLabel="Delete account"
         destructive
         typeToConfirm={name}

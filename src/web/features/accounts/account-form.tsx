@@ -7,6 +7,7 @@ import {
   type Account,
   type AccountCreate,
   type AccountType,
+  type AccountUpdate,
   accountCreate,
   kindOf,
   typesByKind,
@@ -52,6 +53,22 @@ const valuesOf = (account?: Account): Values => ({
   openingDate: account?.openingDate ?? today(),
 });
 
+/**
+ * Only what the owner changed: the account may have newer values than the form started from. The
+ * opening balance and its day go together, and a day without a balance is no change.
+ */
+function changesOf(values: Values, dirty: Partial<Record<keyof Values, boolean>>): AccountUpdate {
+  const { openingBalance, openingDate, ...rest } = values;
+  const changes = Object.entries(rest).filter(([key]) => dirty[key as keyof Values]);
+  const opens = dirty.openingBalance || (dirty.openingDate && openingBalance !== null);
+  return {
+    ...Object.fromEntries(changes),
+    ...(dirty.type && !hasLimit(values.type) && { creditLimit: null }),
+    ...(dirty.type && !hasInterest(values.type) && { interestRateBps: null }),
+    ...(opens && { openingBalance, openingDate }),
+  };
+}
+
 const hasLimit = (type: AccountType) => kindOf(type) === 'credit';
 const hasInterest = (type: AccountType) => isDebt(type) || type === 'savings';
 
@@ -70,6 +87,7 @@ export function AccountFormDialog({ open, onOpenChange, account }: AccountFormDi
       defaultValues: valuesOf(account),
       resolver: zodResolver(accountCreate) as Resolver<Values>,
     });
+  const { dirtyFields, isDirty } = formState;
   const [type, currency] = watch(['type', 'currency']);
   const addsAnother = useRef(false);
   const [formKey, setFormKey] = useState(0);
@@ -78,13 +96,18 @@ export function AccountFormDialog({ open, onOpenChange, account }: AccountFormDi
   }, [formKey, setFocus]);
 
   const save = useMutation({
-    mutationFn: ({ json }: { json: Values; another: boolean }) =>
-      account
-        ? send(api.accounts[':accountId'].$patch({ param: { accountId: account.id }, json }))
-        : send(api.accounts.$post({ json })),
-    onSuccess: ({ name }, { another }) => {
-      void invalidate(client, 'accounts', 'reference');
-      if (!another) return onOpenChange(false);
+    mutationFn: ({ values }: { values: Values; another: boolean }) => {
+      if (!account) return send(api.accounts.$post({ json: values }));
+      const json = changesOf(values, dirtyFields);
+      return send(api.accounts[':accountId'].$patch({ param: { accountId: account.id }, json }));
+    },
+    onSuccess: async ({ name }, { another }) => {
+      const updated = invalidate(client, 'accounts', 'reference');
+      if (!another) {
+        // Whoever opens the form again finds the new values.
+        await updated;
+        return onOpenChange(false);
+      }
       toast.success(`${name} is added`);
       reset(valuesOf());
       setFormKey((key) => key + 1);
@@ -95,17 +118,22 @@ export function AccountFormDialog({ open, onOpenChange, account }: AccountFormDi
     // Read now, because checking the values takes a moment.
     const another = addsAnother.current;
     void handleSubmit((values) => {
+      if (account && !isDirty) return onOpenChange(false);
       // A field that no longer shows for the type keeps no value.
       const creditLimit = hasLimit(values.type) ? values.creditLimit : null;
       const interestRateBps = hasInterest(values.type) ? values.interestRateBps : null;
-      save.mutate({ json: { ...values, creditLimit, interestRateBps }, another });
+      save.mutate({ values: { ...values, creditLimit, interestRateBps }, another });
     })(event);
   }
 
   function changeType(next: AccountType) {
     const balance = getValues('openingBalance');
     // 500 typed for a new chequing account that turns out to be a card is 500 owed.
-    if (!account && balance && isDebt(next) !== isDebt(type)) setValue('openingBalance', -balance);
+    // An amount whose direction the owner changed keeps it.
+    const isUsual = balance !== null && balance < 0 === isDebt(type);
+    if (!account && balance && isUsual && isDebt(next) !== isDebt(type)) {
+      setValue('openingBalance', -balance);
+    }
     setValue('type', next, { shouldDirty: true });
   }
 
@@ -123,7 +151,7 @@ export function AccountFormDialog({ open, onOpenChange, account }: AccountFormDi
       onSubmit={submit}
       submitLabel={account ? 'Save' : 'Add account'}
       pending={save.isPending}
-      dirty={formState.isDirty}
+      dirty={isDirty}
       errors={save.error ? [save.error.message] : []}
       extraActions={
         !account && (

@@ -1,8 +1,6 @@
 import { vi } from 'vitest';
-import type { AccountDetail, AccountList, ListedAccount } from '@/shared/accounts';
-
-export const testId = (number: number) =>
-  `01890000-0000-7000-8000-${String(number).padStart(12, '0')}`;
+import type { ListedAccount } from '@/shared/accounts';
+import { testId } from '@/web/lib/testing';
 
 export const testAccount = (
   number: number,
@@ -37,10 +35,10 @@ export interface SentRequest {
   body: unknown;
 }
 
-type Answer = AccountList | AccountDetail | object | null;
+type Answer = Response | object | null;
 
 /** Stands in for the server. `answer` gives the body of a success, or a `Response` as it is. */
-export function stubServer(answer: (request: SentRequest) => Answer | Response) {
+export function stubServer(answer: (request: SentRequest) => Answer | Promise<Answer>) {
   const sent: SentRequest[] = [];
   vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
     const { pathname, search } = new URL(input, 'http://localhost');
@@ -50,7 +48,7 @@ export function stubServer(answer: (request: SentRequest) => Answer | Response) 
       body: init.body ? JSON.parse(String(init.body)) : null,
     };
     sent.push(request);
-    const result = answer(request);
+    const result = await answer(request);
     if (result instanceof Response) return result;
     return result === null ? new Response(null, { status: 204 }) : Response.json(result);
   });

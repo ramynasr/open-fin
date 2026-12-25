@@ -1,9 +1,18 @@
 import { keepPreviousData, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { toast } from 'sonner';
-import type { AccountKind, AccountList, AccountOrder, AccountUpdate } from '@/shared/accounts';
+import type {
+  Account,
+  AccountGroup,
+  AccountOrder,
+  AccountUpdate,
+  BalanceCorrection,
+} from '@/shared/accounts';
 import type { DateRange } from '@/shared/dates';
 import { api, send } from '@/web/lib/api';
+import { formatDate } from '@/web/lib/date-text';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
+import { focusPage } from './use-kept-focus';
 
 export const accountsQuery = (showHidden: boolean) =>
   featureQuery({
@@ -24,14 +33,41 @@ export const accountQuery = (accountId: string, range: Partial<DateRange>) =>
 
 const showError = (error: Error) => toast.error(error.message);
 
-export function useUpdateAccount(accountId: string) {
+/** What a change that takes an account out of the lists, or puts it back, is called. */
+function describeChange({ hidden, closed }: AccountUpdate): string | null {
+  if (hidden !== undefined) return hidden ? 'is hidden' : 'is no longer hidden';
+  if (closed !== undefined) return closed ? 'is closed' : 'is open again';
+  return null;
+}
+
+/** Changes a switch of an account, and offers to undo what takes it out of the lists. */
+export function useUpdateAccount({ id: accountId, name }: Pick<Account, 'id' | 'name'>) {
   const client = useQueryClient();
-  return useMutation({
+  const update = useMutation({
     mutationFn: (json: AccountUpdate) =>
       send(api.accounts[':accountId'].$patch({ param: { accountId }, json })),
-    onSuccess: () => invalidate(client, 'accounts', 'reference'),
+    onSuccess: (_, changes) => {
+      const message = describeChange(changes);
+      const undo = changes.hidden ? { hidden: false } : changes.closed ? { closed: false } : null;
+      if (message) {
+        toast.success(`${name} ${message}`, {
+          // Long enough to reach the button with the keyboard.
+          duration: undo ? 10_000 : undefined,
+          action: undo && {
+            label: 'Undo',
+            onClick: () => {
+              update.mutate(undo);
+              // The button goes with the message.
+              focusPage();
+            },
+          },
+        });
+      }
+      return invalidate(client, 'accounts', 'reference');
+    },
     onError: showError,
   });
+  return update;
 }
 
 /** `onDeleted` leaves a page about the account, before that page would ask for it again. */
@@ -58,49 +94,53 @@ export function useDeleteAccount(accountId: string, onDeleted?: () => Promise<vo
 export function useRemoveCorrection(accountId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) =>
+    mutationFn: ({ id }: BalanceCorrection) =>
       send(api.accounts[':accountId'].corrections[':id'].$delete({ param: { accountId, id } })),
-    onSuccess: () => invalidate(client, 'accounts'),
+    onSuccess: (_, { date }) => {
+      toast.success(`The correction of ${formatDate(date)} is removed`);
+      return invalidate(client, 'accounts');
+    },
     onError: showError,
   });
 }
 
-/** The list with one account at another place in its group. */
-export function withMoved(list: AccountList, kind: AccountKind, id: string, to: number) {
-  const groups = list.groups.map((group) => {
-    const moved = group.accounts.find((account) => account.id === id);
-    if (group.kind !== kind || !moved) return group;
-    const others = group.accounts.filter((account) => account !== moved);
-    return { ...group, accounts: others.toSpliced(to, 0, moved) };
-  });
-  return { ...list, groups };
+type Orders = Partial<Record<AccountOrder['kind'], string[]>>;
+
+/** Accounts that the order does not name, because they are new, come last. */
+function inOrder(group: AccountGroup, ids: string[] | undefined): AccountGroup {
+  if (!ids) return group;
+  const place = ({ id }: Account) => (ids.includes(id) ? ids.indexOf(id) : ids.length);
+  return { ...group, accounts: group.accounts.toSorted((a, b) => place(a) - place(b)) };
 }
 
-/** `place` moves an account on screen at once, `save` then stores the order its group has. */
-export function useReorder(showHidden: boolean) {
+/**
+ * `place` shows a group in another order at once, and `save` stores it. Until the list has loaded
+ * with that order, `arrange` puts it over whatever list arrives, so that nothing moves back.
+ */
+export function useReorder() {
   const client = useQueryClient();
-  const { queryKey } = accountsQuery(showHidden);
-  const mutationKey = ['accounts', 'order'];
+  const [orders, setOrders] = useState<Orders>({});
   const { mutate } = useMutation({
-    mutationKey,
     // One after another, so that the last order sent is the one that stays.
     scope: { id: 'accounts.order' },
     mutationFn: (json: AccountOrder) => send(api.accounts.order.$put({ json })),
     onError: showError,
-    onSettled: () => {
-      // An answer from in between would undo the moves still waiting to be saved.
-      if (client.isMutating({ mutationKey }) === 1)
-        return invalidate(client, 'accounts', 'reference');
+    onSettled: (_data, _error, { kind, accountIds }) => {
+      // Not waited for, so that the next order can be sent. A newer one stays.
+      void invalidate(client, 'accounts', 'reference').then(() =>
+        setOrders((current) =>
+          current[kind] === accountIds ? { ...current, [kind]: undefined } : current,
+        ),
+      );
     },
   });
   return {
-    place(kind: AccountKind, id: string, to: number) {
-      void client.cancelQueries({ queryKey });
-      client.setQueryData(queryKey, (list) => list && withMoved(list, kind, id, to));
-    },
-    save(kind: AccountKind) {
-      const group = client.getQueryData(queryKey)?.groups.find((item) => item.kind === kind);
-      if (group) mutate({ kind, accountIds: group.accounts.map(({ id }) => id) });
+    arrange: (groups: AccountGroup[]) => groups.map((group) => inOrder(group, orders[group.kind])),
+    orders,
+    place: (kind: AccountOrder['kind'], ids: string[]) => setOrders({ ...orders, [kind]: ids }),
+    save(kind: AccountOrder['kind']) {
+      const accountIds = orders[kind];
+      if (accountIds) mutate({ kind, accountIds });
     },
   };
 }

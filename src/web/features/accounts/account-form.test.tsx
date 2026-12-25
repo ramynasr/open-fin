@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Account } from '@/shared/accounts';
 import { today } from '@/shared/dates';
+import { testId } from '@/web/lib/testing';
 import { AccountFormDialog } from './account-form';
-import { refusal, stubServer, testAccount, testId } from './testing';
+import { refusal, stubServer, testAccount } from './testing';
 
 afterEach(() => {
   cleanup();
@@ -97,6 +99,19 @@ it('takes the opening balance of a debt as money owed', async () => {
   expect(sent[0]?.body).toMatchObject({ openingBalance: -4_000 });
 });
 
+it('keeps the direction of an opening balance that the owner chose', async () => {
+  const sent = stubServer(() => testAccount(1, 'Line'));
+  open();
+  fill('Name', 'Line');
+  fill('Opening balance', '40');
+  press('Money in, change to out');
+  await choose('Type', 'Line of credit');
+  expect(screen.getByRole('button', { name: 'Money out, change to in' })).toBeTruthy();
+  press('Add account');
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]?.body).toMatchObject({ openingBalance: -4_000 });
+});
+
 it('starts again after saving one of several', async () => {
   const sent = stubServer(() => testAccount(1, 'First'));
   const onOpenChange = open();
@@ -153,7 +168,64 @@ it('edits what is there, and says why the server refused', async () => {
     {
       method: 'PATCH',
       path: `/api/accounts/${testId(7)}`,
-      body: { name: 'Travel card', openingBalance: -2_500, openingDate: '2026-01-05' },
+      body: { name: 'Travel card' },
     },
   ]);
+  // A second try sends the same again.
+  press('Save');
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1]?.body).toEqual({ name: 'Travel card' });
+});
+
+describe('an edit sends only what changed, because the rest may be newer on the server', () => {
+  const card: Partial<Account> = {
+    ...({ type: 'credit_card', kind: 'credit' } as const),
+    ...{ creditLimit: 200_000, interestRateBps: 1999 },
+    ...{ openingBalance: -50_000, openingDate: '2026-01-05' },
+  };
+  async function bodyAfter(account: ReturnType<typeof testAccount>, change: () => unknown) {
+    const sent = stubServer(() => account);
+    const onOpenChange = open(account);
+    await change();
+    press('Save');
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    return sent.map(({ body }) => body);
+  }
+
+  it('leaves out an opening balance and a limit that were not touched', async () => {
+    const change = () => fill('Name', 'Travel card');
+    expect(await bodyAfter(testAccount(7, 'Card', card), change)).toEqual([
+      { name: 'Travel card' },
+    ]);
+  });
+
+  it('does not take away an opening balance added since', async () => {
+    const change = () => {
+      fill('Name', 'Bills');
+      // The day alone says nothing, because there is no balance for it.
+      fill('Opening day', '2026-02-01');
+    };
+    expect(await bodyAfter(testAccount(7, 'Everyday'), change)).toEqual([{ name: 'Bills' }]);
+  });
+
+  it('keeps the opening balance and its day together', async () => {
+    const change = () => fill('Opening day', '2026-02-01');
+    expect(await bodyAfter(testAccount(7, 'Card', card), change)).toEqual([
+      { openingBalance: -50_000, openingDate: '2026-02-01' },
+    ]);
+  });
+
+  it('takes away what the new type does not have', async () => {
+    const change = async () => {
+      fill('Credit limit', '9000');
+      await choose('Type', 'Chequing');
+    };
+    expect(await bodyAfter(testAccount(7, 'Card', card), change)).toEqual([
+      { type: 'chequing', creditLimit: null, interestRateBps: null },
+    ]);
+  });
+
+  it('sends nothing when nothing changed', async () => {
+    expect(await bodyAfter(testAccount(7, 'Card', card), () => {})).toEqual([]);
+  });
 });
