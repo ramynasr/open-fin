@@ -415,7 +415,6 @@ function restoreRows(db: Db, matched: BatchChanges['matched']) {
     const isCategoryBack = !('categoryId' in after) || back.includes('categoryId');
     if (
       exclusions.some((field) => field in after) &&
-      exclusions.every(isSame) &&
       exclusionFields.every((field) => !row.manualFields.includes(field)) &&
       isCategoryBack &&
       !split.has(id)
