@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "0f2ddb69-837f-41dd-a5cb-55929f33e3b5",
+  "id": "780af40f-820b-4402-8a34-8290201ea6ee",
   "prevId": "29f9c391-8a65-472d-8373-af9b9323d3e6",
   "tables": {
     "account_balance_anchors": {
@@ -859,13 +859,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "account_ids": {
-          "name": "account_ids",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "profile": {
           "name": "profile",
           "type": "text",
@@ -1039,13 +1032,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "answers": {
-          "name": "answers",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "confirmed": {
           "name": "confirmed",
           "type": "integer",
@@ -1119,13 +1105,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "row_id": {
-          "name": "row_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         },
         "source": {
@@ -1202,6 +1181,76 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "notification_marks": {
+      "name": "notification_marks",
+      "columns": {
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "subject": {
+          "name": "subject",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "period": {
+          "name": "period",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "holds": {
+          "name": "holds",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": true
+        },
+        "times": {
+          "name": "times",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "notification_marks_kind_subject_period_pk": {
+          "columns": [
+            "kind",
+            "subject",
+            "period"
+          ],
+          "name": "notification_marks_kind_subject_period_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "notification_rules": {
       "name": "notification_rules",
       "columns": {
@@ -1235,6 +1284,13 @@
           "autoincrement": false,
           "default": "'{}'"
         },
+        "since": {
+          "name": "since",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "text",
@@ -1250,7 +1306,15 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "notification_rules_kind_unique": {
+          "name": "notification_rules_kind_unique",
+          "columns": [
+            "kind"
+          ],
+          "isUnique": true
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
