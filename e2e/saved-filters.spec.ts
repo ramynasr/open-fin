@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import Papa from 'papaparse';
 import { closeDatabase, openDatabase } from '../src/db/client';
 import { savedFilters } from '../src/db/schema/index';
@@ -24,6 +24,16 @@ test('a search is saved with the keyboard, applied again after a reload, and exp
   freshApp,
 }) => {
   await page.goto(`${freshApp.url}/transactions`);
+  // The message of a mistake is below the box, and moves nothing that is beside it.
+  await box(page).fill('category:groceris');
+  await expect(page.getByText('This search has not run')).toBeVisible();
+  const saved = page.getByRole('button', { name: 'Saved', exact: true });
+  const exported = page.getByRole('link', { name: 'Export' });
+  const topOf = async (part: Locator) => Math.round((await part.boundingBox())?.y ?? -1);
+  const isWide = page.viewportSize()?.width === 1280;
+  if (isWide) expect(Math.abs((await topOf(saved)) - (await topOf(box(page))))).toBeLessThan(3);
+  const borderOf = (part: Locator) => part.evaluate((node) => getComputedStyle(node).borderColor);
+  expect(await borderOf(exported)).toBe(await borderOf(saved));
   await box(page).fill(search.toLowerCase());
   await expect(page.getByRole('button', { name: 'Remove Category: Groceries' })).toBeVisible();
   await expect(totals(page)).toContainText(/^\d+ transaction/);

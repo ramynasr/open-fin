@@ -481,7 +481,8 @@ export function DataTable<T extends object>({
   }
 
   const toolbarRow = (toolbar || (chooser && !asCards)) && (
-    <div className="flex flex-wrap items-center gap-2">
+    // At the top, as a search can have a message below it.
+    <div className="flex flex-wrap items-start gap-2">
       {toolbar}
       {!asCards && <div className="ml-auto">{chooser}</div>}
     </div>

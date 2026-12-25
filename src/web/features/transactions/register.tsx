@@ -234,7 +234,7 @@ export function Register({
               href={exportUrl(query)}
               download
               title="Download the transactions of this list as a CSV file"
-              className={buttonVariants({ variant: 'outline' })}
+              className={cn(buttonVariants({ variant: 'outline' }))}
             >
               <Download aria-hidden /> Export
             </a>
