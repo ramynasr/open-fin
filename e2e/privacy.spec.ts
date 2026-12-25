@@ -141,10 +141,8 @@ test('panels and forms keep hidden amounts to themselves', async ({ page, freshA
   await part.blur();
   await opened('a split that does not add up');
 
-  await page.goto(`${freshApp.url}/spending`);
-  await settle(page);
-  await page.locator('main tr[data-row]').first().click();
-  await page.getByRole('button', { name: /^See the \d+ lines?$/ }).click();
+  await page.goto(`${freshApp.url}/reports?date=recent-6-month&currency=CAD`);
+  await expect(page.getByRole('dialog').getByRole('grid')).toBeVisible();
   await opened('the lines behind a figure');
 
   // The rules of the seed data have no amounts.
