@@ -17,9 +17,11 @@ import type {
 } from '../../../shared/refunds.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
+import { markAsTold } from '../../lib/notices.ts';
 import { payeeIdFor } from '../../lib/payees.ts';
 import { updateTransactions } from '../../lib/transactions.ts';
 import { withParts } from '../transactions/links.ts';
+import { refundOverdue } from './notices.ts';
 import { readRefund } from './read.ts';
 import { transfersAmong } from './suggest.ts';
 
@@ -77,7 +79,7 @@ export function updateRefund(
 ) {
   db.transaction((tx) => {
     const refund = findExpected(tx, id, version, on);
-    const { accountId, amount, categoryId } = changes;
+    const { accountId, amount, categoryId, expectedDate } = changes;
     // The amount was entered in the currency of the account, and says nothing in another one.
     if (accountId && amount === undefined && currencyOf(tx, accountId) !== refund.currency) {
       fail(422, 'That account has another currency, so enter the amount in it', {
@@ -91,6 +93,10 @@ export function updateRefund(
       .set({ ...changes, payeeId, updatedAt })
       .where(eq(refunds.id, id))
       .run();
+    // Like entering one: whoever moves it to a day that is over knows that it is.
+    if (expectedDate && expectedDate !== refund.expectedDate && expectedDate < on) {
+      markAsTold(tx, refundOverdue, { subject: id, period: expectedDate });
+    }
   });
 }
 
