@@ -225,3 +225,20 @@ test('the built app has no gallery', async ({ page }) => {
   expect(code).toContain('Page not found');
   expect(code).not.toContain('Fernhill Studio');
 });
+
+test('a table can change between rows and cards while it is shown', async ({ page, devUrl }) => {
+  const warnings: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'warning') warnings.push(message.text());
+  });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`${devUrl}/dev/components`);
+  const table = page.getByRole('treegrid').first();
+  await expect(table.locator('tr[data-index]').first()).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(table.locator('tr[data-index]')).toHaveCount(0);
+  await expect(table.getByRole('row').nth(1)).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(table.locator('tr[data-index]').first()).toBeVisible();
+  expect(warnings).toEqual([]);
+});

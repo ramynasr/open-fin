@@ -22,9 +22,13 @@ import { categoryIcon } from '@/web/lib/category-icons';
 import type { SwatchKey } from '@/web/lib/chart-colors';
 import { demoGroups, demoPeriods, demoTotals, formatCents, formatCentsShort } from './demo-data';
 import { DateDemo, FormDemo, MoneyDemo } from './inputs-demo';
+import { FilterDemo, PickerDemo } from './records-demo';
 import { TableDemo } from './table-demo';
 
-/** Every shared component with invented data. Development only: see routes/dev/components.tsx. */
+/**
+ * Every shared component with invented data; the pickers offer the records of the database.
+ * Development only: see routes/dev/components.tsx.
+ */
 export default function Gallery() {
   return (
     <PageShell title="Components" description="Shared building blocks, with invented data.">
@@ -49,6 +53,12 @@ export default function Gallery() {
         </Section>
         <Section title="Form">
           <FormDemo />
+        </Section>
+        <Section title="Pickers">
+          <PickerDemo />
+        </Section>
+        <Section title="Filters">
+          <FilterDemo />
         </Section>
       </div>
     </PageShell>

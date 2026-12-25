@@ -28,6 +28,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   money.ts dates.ts    integer minor units, ISO date helpers and date ranges
   ledger.ts            the line and filter types, and the totals over lines
   lists.ts             fixed choices (account types, flags, colours) for server and web
+  filters.ts           the filter of a page: its schema, URL format and `toLedgerFilter`
   reference.ts         the lists of accounts, categories, tags and payees behind the pickers
   names.ts             the keys that keep names unique, and accent-free text for searching
   <feature>.ts         request/response schemas and types for one feature
@@ -251,7 +252,7 @@ change their amounts, dates or categories, because the other modules rely on the
   - Define a query once and share its options. A second one with the same key but without `meta`
     takes the dependencies away from the first.
 - Requests go through the typed client in `src/web/lib/api.ts`: `send(api.reference.$get({ query }))`
-  gives what a success holds: its JSON, its text, or null when it is empty, as for a 204. An endpoint with several
+  gives what a success holds: its JSON, its text, or null when it has no body, as with a 204. An endpoint with several
   successful answers gives a union of them. Every failure is an `ApiError` with a `message` fit to
   show, a `code`, the `details` if there are any, and the `status`, which is 0 (`unreachable`) when
   the server did not answer. Queries try again by themselves, except after a 4xx. Requests are also
@@ -261,6 +262,11 @@ change their amounts, dates or categories, because the other modules rely on the
   for the whole app; never fetch these lists again. It includes closed and hidden records, so that
   an old transaction can name them: leave those out wherever something new is chosen.
 - Forms: `react-hook-form` + zod resolver using the shared schema.
+- Search params are text: `?page=2` gives `'2'`, and nothing is taken for JSON. Keep them as text in
+  `validateSearch` too, and convert them in the page: after a conversion there, a `Link` to the same
+  URL is no longer marked as active. A page declares its own params with `ownSearch`
+  (`src/web/lib/search-params.ts`). Whatever `validateSearch` refuses must be `undefined` in its
+  result, not missing, or the router keeps the refused text.
 - Every page renders inside `PageShell` (title, actions, content) and must work at 390 px width.
 - Empty states, loading states and error states are required for every list and chart.
 - Charts use the shared `chart` wrapper and theme tokens; no hard-coded colours.
@@ -288,6 +294,11 @@ invented data in all its states.
 | `DatePicker` | One date, typed or taken from a calendar |
 | `MonthSwitcher` | The month a page is about, within `min` and `max` |
 | `DateRangePicker` | The dates a report or filter covers: presets, two dates, or a range that moves |
+| `AccountPicker`, `CategoryPicker`, `PayeePicker` | Choosing one record, or several with `multiple` |
+| `TagPicker`, `SingleTagPicker` | Choosing tags, shown as chips; `onCreate` lets the owner add one. Choosing one tag |
+| `PayeeInput` | The payee of a transaction: completes known names, accepts new ones |
+| `FilterBar` | The filters of a page, with a chip for each active one. See "Filters" below |
+| `ChipRow` | Chosen things, each with a button to take it off |
 | `charts/`: `BarSeries`, `StackedBars`, `LineSeries`, `Donut` | One figure over time; its make-up over time; movement; shares of one total |
 | `charts/`: `Heatgrid`, `Sparkline` | Groups against periods; a trend inside a card or table row |
 
@@ -298,13 +309,20 @@ invented data in all its states.
   tree depth first, tags by name, payees by use. A category comes with the kind of its root, its
   inherited colour, and `hidden` when one above it is. Closed and hidden records need
   `?include=hidden`. The contract is `src/shared/reference.ts`.
+- The pickers load their own records. They leave out closed and hidden ones unless `includeHidden` is
+  set, but always show one that is already chosen. `CategoryPicker` adds transfer categories with
+  `includeTransfers`; with `withDescendants` a chosen category covers everything under it. `allowNone`
+  offers "Uncategorised" or "Untagged", whose value is `none` from `src/shared/filters.ts`.
+  `offers` leaves out more, for example the record that is being replaced.
+  They take all that a `Controller` gives, like the fields below.
 - `MoneyInput` and `DatePicker` give null for an empty field and for text they cannot read. In the
   second case the browser also refuses to submit the form around them, so do not set `noValidate`.
 - In a form they take everything a `Controller` gives, and its error state:
   `<MoneyInput {...field} aria-invalid={fieldState.invalid} />`. Whoever holds the value may store it
   later, but must store it.
 - To empty a form that stays open, call `reset(values)` and give its fields another `key`, as the
-  "Form" section of the gallery does. Text a field could not read is null to the form, so a reset
+  "Form" section of the gallery does, and then `setFocus` on the first field: the one that had the
+  focus is gone, and the keyboard would start at the top of the page. Text a field could not read is null to the form, so a reset
   from null to null does not reach the field. Outside a form, another `key` on the field clears such
   text too. A bare `reset()` is only enough in a form that also has a `register`ed input.
 - `DatePicker` takes `min` and `max`. A date from before that lies outside them is kept. `MoneyInput` refuses an amount typed in another currency than
@@ -321,6 +339,85 @@ invented data in all its states.
   the ones the app can draw, which must include every icon of the default category tree.
 - A development-only route returns `notFound()` unless `import.meta.env.DEV`, and loads its page with
   a dynamic import behind the same check, which keeps the page out of the build.
+
+### Filters
+
+One model, `Filter` in `src/shared/filters.ts`, serves the register, reports, spending and trackers. Its
+fields are those of `LedgerFilter`, except that `dates` is a rule. Parts combine with AND, values
+inside a part with OR. `exclude` names the lists of ids that are turned around: everything but these.
+
+A page keeps its filter in the URL:
+
+```tsx
+// route
+validateSearch: filterSearch,
+// page
+const [filter, setFilter] = useUrlFilter();
+<FilterBar value={filter} onChange={setFilter} types={['account', 'category', 'date']} />;
+useQuery(
+  featureQuery({
+    queryKey: ['transactions', 'list', filter],
+    dependsOn: ['accounts', 'categories', 'tags', 'payees'],
+    queryFn: () => send(api.transactions.$get({ query: filterToParams(filter) })),
+  }),
+);
+// server
+validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 'reports', today())
+```
+
+| Param | Example | Meaning |
+|---|---|---|
+| `q` | `coffee` | Text in the payee, notes or bank text |
+| `account`, `category`, `tag`, `payee` | `<id>.<id>` | Any of these; a category includes all under it |
+| | `<id>.none` | Also what has no category or tag. `category` and `tag` only |
+| | `not.<id>` | Everything but these |
+| `date` | `2026-01-01..2026-03-31`, `2026-01-01..` | Between two dates; since a date |
+| | `last-3-month`, `recent-2-quarter`, `all` | Full periods; the current one and those before it; up to today |
+| `amount` | `1000..5000`, `1000..`, `..5000` | Size in minor units, whichever way the money went |
+| `status`, `kind` | `pending`, `income.transfer` | |
+| `reviewed`, `flagged` | `yes`, `no` | |
+
+- A page must not use these names for anything else. The same filter always gives the same text.
+- The page leaves out a part it cannot read. The API refuses it with a 400, because without it the
+  request would match more records than were asked for. Use `filterQuery` for a query and
+  `filterSchema` for a body or a stored filter; never `filterFromParams` on the server.
+- `types` chooses what the panel offers. A chip shows every active part all the same, so nothing
+  filters a page unseen.
+- No `date` means every date, also future ones; `all` ends today.
+- A URL holds about 420 ids, because the server refuses headers over 16 KB. Longer lists of ids, for
+  example the rows of a bulk action, go in the body of a request.
+
+A new field of `Filter` needs a param in `src/shared/filters.ts`, and a type, a chip and a control in
+`filter-chips.ts` and `filter-bar.tsx`. It is a type error until it has them. What only one page
+filters by stays out of `Filter`. It is a search param of that page, which `FilterBar` shows, applies
+and clears with the others:
+
+```tsx
+// route: `paid` is 'card', 'cash' or undefined, whatever the URL says
+const ownParams = ownSearch({ paid: ['card', 'cash'] });
+validateSearch: (search) => ({ ...filterSearch(search), ...ownParams(search) }),
+// page
+const { paid } = Route.useSearch();
+<FilterBar
+  value={filter}
+  onChange={setFilter} // of useUrlFilter: it stores `paid` in the same step
+  extra={[{ key: 'paid', label: 'Paid with', value: paid, chip: (paid) => `Paid with ${paid}`,
+    control: (value, onChange) => <PaidPicker value={value} onChange={onChange} /> }]}
+/>;
+useQuery(
+  featureQuery({
+    queryKey: ['transactions', 'list', filter, { paid }],
+    dependsOn: ['accounts', 'categories', 'tags', 'payees'],
+    queryFn: () => send(api.transactions.$get({ query: { ...filterToParams(filter), paid } })),
+  }),
+);
+// server
+const ownQuery = z.object({ paid: z.enum(['card', 'cash']).optional() });
+validate('query', ownQuery.and(filterQuery));
+```
+
+`onChange` of `FilterBar` gets a filter or a function that makes one from the filter there is by then,
+like the setter of `useState`. The changed values of `extra` are its second argument.
 
 ## Testing and gates
 

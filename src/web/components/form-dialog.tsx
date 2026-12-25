@@ -42,7 +42,8 @@ const widths = {
  *
  * The fields are made anew each time it opens. To empty the form while it stays open, for example
  * after "Save and add another", call `form.reset(values)` and give the fields another `key`: a
- * field with text it cannot read does not see a reset from nothing to nothing.
+ * field with text it cannot read does not see a reset from nothing to nothing. Then put the focus in
+ * the first field, because the one that had it is gone. The gallery's "Form" section shows how.
  */
 export function FormDialog({
   open,
