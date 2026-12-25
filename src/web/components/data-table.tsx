@@ -503,6 +503,8 @@ export function DataTable<T extends object>({
             onKeyDown={handleKeyDown}
             onFocus={(event) => {
               if (event.target === event.currentTarget) return ensureActive();
+              // A popup that a cell opened can have a table, with rows of its own.
+              if (!event.currentTarget.contains(event.target)) return;
               // From a control in a row, the arrow keys go on from that row.
               const row = event.target.closest<HTMLElement>('[data-row]');
               if (row?.dataset.row) setActiveId(row.dataset.row);

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { noRows, type RowSelection } from '@/web/lib/row-selection';
 import {
@@ -251,6 +252,21 @@ describe('keyboard', () => {
       expect(activeRow()).toBe('r225');
       expect(frame().scrollTop).toBe(9000);
     }
+  });
+
+  it('keeps its active row while a popup from a cell has a table of its own', () => {
+    const inner = <DataTable {...defaults} label="Inner" rows={[{ ...rows[0], id: 'z' } as Row]} />;
+    const popup = (row: Row) => row.id === 'b' && createPortal(inner, document.body);
+    show({ columns: [...columns, { id: 'popup', header: 'Popup', cell: popup }] });
+    const outer = screen.getByRole('grid', { name: 'Transactions' });
+    const activeOf = (table: HTMLElement) =>
+      document.getElementById(table.getAttribute('aria-activedescendant') ?? '')?.dataset.row;
+    fireEvent.focus(outer);
+    fireEvent.keyDown(outer, { key: 'ArrowDown' });
+    expect(activeOf(outer)).toBe('b');
+    const row = screen.getByRole('grid', { name: 'Inner' }).querySelector('[data-row]');
+    fireEvent.focus(row as HTMLElement);
+    expect(activeOf(outer)).toBe('b');
   });
 
   it('goes on from the row whose control had the focus', () => {
