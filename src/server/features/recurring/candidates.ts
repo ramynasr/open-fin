@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, lt, not, or, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
@@ -16,6 +16,7 @@ import {
   type TransactionLinks,
 } from '../../../shared/recurring.ts';
 import { fail } from '../../lib/errors.ts';
+import { isRefundCredit } from '../refunds/read.ts';
 import { readOccurrences } from './read.ts';
 
 /* What the owner can choose from when linking by hand. `linkTransaction` accepts all of it. */
@@ -52,6 +53,7 @@ export function findPayments(db: Db, occurrenceId: string, text = ''): PaymentCa
         isNull(transactions.deletedAt),
         isNull(transactions.parentId),
         isNull(transactions.recurringOccurrenceId),
+        not(isRefundCredit),
         eq(accounts.currency, currency),
         directionOf(of.kind) > 0 ? gt(amount, 0) : lt(amount, 0),
         wanted === ''
@@ -77,9 +79,12 @@ const distance = (a: string, b: string) =>
 
 /** What a transaction pays, or else the open occurrence of each series nearest to it. */
 export function findOccurrences(db: Db, transactionId: string, on: string): TransactionLinks {
-  const { row, currency } =
+  const { row, currency, isRefund } =
     db
-      .select({ row: transactions, currency: accounts.currency })
+      .select({
+        ...{ row: transactions, currency: accounts.currency },
+        isRefund: isRefundCredit.mapWith(Boolean),
+      })
       .from(transactions)
       .innerJoin(accounts, eq(accounts.id, transactions.accountId))
       .where(
@@ -94,6 +99,8 @@ export function findOccurrences(db: Db, transactionId: string, on: string): Tran
     const isPaid = eq(occurrences.id, row.recurringOccurrenceId);
     return { paid: readOccurrences(db, isPaid, on)[0] ?? null, open: [] };
   }
+
+  if (isRefund) return { paid: null, open: [] };
 
   const isIncome = eq(series.kind, 'income');
   const open = readOccurrences(

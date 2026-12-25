@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, not } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 import type { Db } from '../../../db/client.ts';
 import { type recurringSeries, transactions } from '../../../db/schema/index.ts';
@@ -7,6 +7,7 @@ import type { PaymentUndo } from '../../../shared/recurring.ts';
 import { suggestedWithin } from '../../../shared/transfers.ts';
 import { isTransfer, readCategoryTree } from '../../lib/category-tree.ts';
 import { createTransaction } from '../../lib/transactions.ts';
+import { isRefundCredit } from '../refunds/read.ts';
 import { linkWithUndo } from '../transfers/link.ts';
 import { findCandidates } from '../transfers/suggest.ts';
 import { findAccount } from './series.ts';
@@ -57,7 +58,7 @@ export function payOtherSide(
 
 /**
  * A transaction in that account that a suggestion would pair with the payment. One whose category the
- * owner chose, and not one for transfers, is something else.
+ * owner chose, and not one for transfers, is something else, and so is a refund they waited for.
  */
 function findArrived(db: Db, payment: typeof transactions.$inferSelect, toAccountId: string) {
   const { id, accountId, amount, date } = payment;
@@ -67,7 +68,8 @@ function findArrived(db: Db, payment: typeof transactions.$inferSelect, toAccoun
     const isNear =
       side.date >= addDays(date, -suggestedWithin) && side.date <= addDays(date, suggestedWithin);
     if (!isNear || side.isRejected) continue;
-    const row = db.select().from(transactions).where(eq(transactions.id, side.id)).get();
+    const isFree = and(eq(transactions.id, side.id), not(isRefundCredit));
+    const row = db.select().from(transactions).where(isFree).get();
     const isChosen = row?.categorySource === 'manual' || row?.manualFields.includes('category');
     if (row && (!isChosen || isTransfer(tree, row.categoryId))) return row.id;
   }
