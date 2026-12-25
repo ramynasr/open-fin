@@ -506,6 +506,21 @@ describe('after “Always” on an entry by hand', () => {
     expect(await broughtIn('POS 12', ['Maple Bean'])).toEqual([stops ? null : transit]);
   });
 
+  it.each([
+    ['cannot find that name', '^pos', true],
+    ['finds it', '^maple', false],
+  ])('says so or not when a pattern above %s', async (_, pattern, filesImports) => {
+    const { coffee, dining, transit, add, accept, broughtIn } = open();
+    await add({
+      conditions: looksFor('payee', 'regex', pattern),
+      actions: { categoryId: transit },
+    });
+    const conditions = looksFor('payee', 'exact', 'maple bean');
+    await add({ conditions, actions: { categoryId: coffee }, applyToManual: true });
+    expect(await accept({ text: null }, dining)).toMatchObject({ kind: 'change', filesImports });
+    expect(await broughtIn('X', ['Maple Bean'])).toEqual([filesImports ? dining : transit]);
+  });
+
   it('still knows that rule after the payee was renamed, but not one for others too', async () => {
     const { db, coffee, dining, add, plan } = open();
     const payee = { field: 'payee', match: 'exact', groups: [['Old Maple'], ['Maple Bean']] };

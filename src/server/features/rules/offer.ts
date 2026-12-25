@@ -129,21 +129,19 @@ function isRightForAny({ known, next, names, categoryId }: Case, rules: Rule[]):
       const [ready] = prepareRules([{ ...rule, conditions }], known).rules;
       // An import has a bank text, and nothing is known of it when the entry was by hand.
       const isNewText = !next.isManual && !next.originalDescription && payee?.field === 'original';
-      const isUnsure = isNewText || canFitNewName(next, payee);
-      if (!ready || (!isUnsure && !ready.matches(row, texts, { done: 0 }))) continue;
+      const isPattern = !next.isManual && payee?.field === 'payee' && payee.match === 'regex';
+      // It can fit a name that the import makes of the text, and that nobody knows yet.
+      const canFit = isNewText || (isPattern && !!next.originalDescription);
+      if (!ready || (!canFit && !ready.matches(row, texts, { done: 0 }))) continue;
       const given = ready.actions.categoryId;
       if (given) {
         if (given !== categoryId) return false;
-        if (!accountIds && !amount && !isUnsure) return true;
+        if (!accountIds && !amount && !isNewText && !isPattern) return true;
       } else if (ready.stops) return false;
     }
     return false;
   });
 }
-
-/** A pattern can fit a name that the import makes of the text, and that nobody knows yet. */
-const canFitNewName = ({ isManual }: Case['next'], payee: RuleConditions['payee']) =>
-  !isManual && payee?.field === 'payee' && payee.match === 'regex';
 
 /**
  * The payees an import can give this text. It takes the name from the text, without what the bank
