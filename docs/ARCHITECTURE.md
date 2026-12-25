@@ -592,7 +592,7 @@ invented data in all its states.
 | `Money` | Every amount on a page. `tone="direction"` colours money in |
 | `MoneyInput` | Typing an amount, with a button for in or out. `onDirectionChange` tells which, also before there is an amount. `signed={false}` for sizes such as a limit |
 | `DatePicker` | One date, typed or taken from a calendar |
-| `MonthSwitcher` | The month a page is about, within `min` and `max` |
+| `MonthSwitcher` | The month a page is about, within `min` and `max`. Give it `thisMonth` from the server's answer |
 | `DateRangePicker` | The dates a report or filter covers: presets, two dates, or a range that moves |
 | `AccountPicker`, `CategoryPicker`, `PayeePicker` | Choosing one record, or several with `multiple` |
 | `TagPicker`, `SingleTagPicker` | Choosing tags, shown as chips; `onCreate` lets the owner add one, with `useCreateTag()` from `features/tags/api.ts`; the form then blocks its Save with `useIsCreatingTag()`, as the tag is not in it until it is made. Choosing one tag |
@@ -958,15 +958,28 @@ and the web app never works one out.
 
 `GET /api/calendar/month` takes a `month`, this one when it is left out, and `account`, all of them when it is
 left out. It gives full weeks from Sunday (there is no setting for the first day), with what is due and
-what happened on each day.
+what happened on each day. It has the years of `isUsualYear` (`dates.ts`), 1900 to 2199, and answers
+another one with 422 (`unusual_year`): a mistyped year would ask for thousands of years of days.
 
 - **Each thing is there once.** An open or dismissed occurrence stands on its due date, also when it is
   overdue. A paid one stands on the day it was paid, as its transaction, with the name of its series.
 - **Transactions** are those of the register for the same day and accounts, so the link to it shows exactly
   them: a split once, nothing deleted, hidden and closed accounts included.
-- **Totals** are of transactions and open occurrences, per currency. Dismissed ones do not count, nor does
-  what moves between two of the chosen accounts (`counted`): of a split, only the part that is a transfer.
-  Days outside the month have totals of their own and are not in those of the month.
+- **Totals** are of transactions and open occurrences, per currency (`counted`). Those of transactions are
+  the register's: a split counts line by line, so 50.00 in and 3.00 out, not 47.00 in. Two things differ.
+  Dismissed occurrences do not count, nor does what moves between two of the chosen accounts and cancels
+  out there. Between currencies nothing cancels out, so there both sides count. Days outside the month have
+  totals of their own and are not in those of the month.
+- **A repeating transfer that is marked as paid** counts on the side that was recorded until the other is
+  entered. The page says so.
+- **Known balances** are not in the month. They are no money in or out, only a level that a projection
+  starts from again.
+- **Without a choice of accounts** the month has all of them, because it stands beside the register, which
+  has them too. A projection has the cash accounts, because it asks how long the money lasts. So the picker
+  says "All accounts" in one tab and "Cash accounts" in the other.
+- **The URL** has no month while it is this one, so that the page turns with it. An open day comes with its
+  month, or it would close when the month turns. A day outside the weeks of the month in a link shows its
+  own month (`monthToShow`).
 - As above, nothing falls due when an account of the series is closed, only the side of the amount counts
   when the accounts have different currencies, and the page says when `horizon` is before the end of the
   month.
