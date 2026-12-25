@@ -116,6 +116,59 @@ describe('MoneyInput', () => {
     expect(onChange).toHaveBeenLastCalledWith(700);
   });
 
+  it.each([
+    ['2700', 270_000],
+    ['0.50', 50],
+  ])('keeps the direction of an existing amount when %s is typed over it', (text, amount) => {
+    const { type, onChange } = setUp({ value: 268_000 });
+    type('');
+    for (let end = 1; end <= text.length; end++) type(text.slice(0, end));
+    expect(onChange).toHaveBeenLastCalledWith(amount);
+    cleanup();
+
+    const out = setUp({ value: -268_000, defaultDirection: 'in' });
+    out.type('');
+    for (let end = 1; end <= text.length; end++) out.type(text.slice(0, end));
+    expect(out.onChange).toHaveBeenLastCalledWith(-amount);
+  });
+
+  it('follows a value that comes from outside', () => {
+    const onChange = vi.fn();
+    const page = (value: number | null) => (
+      <MoneyInput aria-label="Amount" value={value} onChange={onChange} />
+    );
+    const { rerender } = render(page(null));
+    rerender(page(4200));
+    expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('42.00');
+    expect(screen.getByRole('button', { name: /^Money in/ })).toBeTruthy();
+    // Another, empty record starts with the usual direction again.
+    rerender(page(null));
+    expect(screen.getByRole('button', { name: /^Money out/ })).toBeTruthy();
+  });
+
+  it('refuses an amount in another currency', () => {
+    const { type, onChange, input } = setUp({ value: -100 });
+    type('US$50');
+    expect(onChange).toHaveBeenLastCalledWith(null);
+    expect(input.validationMessage).toMatch(/in CAD/);
+    type('CA$50');
+    expect(onChange).toHaveBeenLastCalledWith(-5000);
+  });
+
+  it('counts only spaces as empty', () => {
+    const { input, type, onChange } = setUp({ value: -100, required: true });
+    type('  ');
+    expect(onChange).toHaveBeenLastCalledWith(null);
+    expect(input.value).toBe('');
+    expect(input.validity.customError).toBe(false);
+    expect(input.validity.valueMissing).toBe(true);
+  });
+
+  it('cannot be turned around while it is read-only', () => {
+    setUp({ value: -100, readOnly: true });
+    expect(screen.getByRole<HTMLButtonElement>('button').disabled).toBe(true);
+  });
+
   it('takes only sizes when it has no direction', () => {
     const { type, onChange } = setUp({ signed: false });
     expect(screen.queryByRole('button')).toBeNull();

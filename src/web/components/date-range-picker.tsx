@@ -120,9 +120,15 @@ function CustomRange({
     count: start && 'count' in start ? String(start.count) : '2',
   }));
   const change = (part: Partial<typeof draft>) => setDraft({ ...draft, ...part });
-  const { data: spec, error } = dateRangeSpec.safeParse({ ...draft, count: Number(draft.count) });
+  const { data, error } = dateRangeSpec.safeParse({ ...draft, count: Number(draft.count) });
   const hasDates = draft.kind === 'fixed' || draft.kind === 'since';
-  const isBackwards = draft.kind === 'fixed' && draft.from && draft.to && error;
+  const problem =
+    draft.kind === 'fixed' && draft.from && draft.to && error
+      ? 'The range ends before it starts.'
+      : draft.kind === 'since' && draft.from && draft.from > today()
+        ? 'The range starts after today.'
+        : null;
+  const spec = problem ? undefined : data;
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -176,9 +182,9 @@ function CustomRange({
           />
         </div>
       )}
-      {isBackwards ? (
+      {problem ? (
         <p role="alert" className="text-destructive">
-          The range ends before it starts.
+          {problem}
         </p>
       ) : (
         <div className="text-muted-foreground">

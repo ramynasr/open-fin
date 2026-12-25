@@ -1,5 +1,5 @@
 import { Minus, Plus } from 'lucide-react';
-import { type ComponentProps, useState } from 'react';
+import { useState } from 'react';
 import { type Currency, defaultCurrency, formatMoney, parseMoney } from '@/shared/money';
 import {
   InputGroup,
@@ -8,14 +8,13 @@ import {
   InputGroupInput,
   InputGroupText,
 } from '@/web/components/ui/input-group';
-import { useTypedValue } from '@/web/lib/use-typed-value';
+import { type TypedFieldProps, useTypedValue } from '@/web/lib/use-typed-value';
 
-interface MoneyInputProps
-  extends Omit<ComponentProps<'input'>, 'value' | 'onChange' | 'onBlur' | 'ref' | 'type'> {
+interface MoneyInputProps extends TypedFieldProps {
   /** Minor units; negative is money out. Null when empty, or when the text is not an amount. */
   value: number | null;
   onChange: (value: number | null) => void;
-  /** Shown after the amount. */
+  /** Shown after the amount. An amount typed in another currency is refused. */
   currency?: Currency;
   /** Off for sizes that have no direction, such as a credit limit or a filter. */
   signed?: boolean;
@@ -39,30 +38,35 @@ export function MoneyInput({
   defaultDirection = 'out',
   ...props
 }: MoneyInputProps) {
-  const [chosen, setChosen] = useState(defaultDirection);
-  const direction = value ? (value < 0 ? 'out' : 'in') : chosen;
+  const directionOf = (amount: number | null) =>
+    amount ? (amount < 0 ? 'out' : 'in') : defaultDirection;
+  // Outlives the amount, so that an amount typed over another one goes the same way.
+  const [direction, setDirection] = useState(() => directionOf(value));
 
-  const field = useTypedValue({
-    value,
-    onChange(next) {
-      if (next) setChosen(next < 0 ? 'out' : 'in');
-      onChange(next);
+  const example = `${currency ? ` in ${currency}` : ''}${signed ? '' : ' without a sign'}, such as 12.50`;
+  const field = useTypedValue(
+    {
+      value,
+      onChange(next) {
+        if (next) setDirection(directionOf(next));
+        onChange(next);
+      },
+      onReplace: (next) => setDirection(directionOf(next)),
+      format,
+      parse(text) {
+        const amount = parseMoney(text, currency);
+        if (!amount) return amount;
+        if (!signed) return amount < 0 ? null : amount;
+        return amount < 0 || text.includes('+') || direction === 'in' ? amount : -amount;
+      },
+      hint: `Enter an amount${example}`,
     },
-    format,
-    parse(text) {
-      const amount = parseMoney(text);
-      if (!amount) return amount;
-      if (!signed) return amount < 0 ? null : amount;
-      return amount < 0 || text.includes('+') || direction === 'in' ? amount : -amount;
-    },
-    hint: signed
-      ? 'Enter an amount, such as 12.50'
-      : 'Enter an amount without a sign, such as 12.50',
-  });
+    props,
+  );
 
   function flip() {
-    setChosen(direction === 'out' ? 'in' : 'out');
-    if (value) onChange(-value);
+    setDirection(direction === 'out' ? 'in' : 'out');
+    if (field.current) field.set(-field.current);
   }
 
   return (
@@ -73,7 +77,7 @@ export function MoneyInput({
             variant="secondary"
             className="w-13 justify-start"
             aria-label={direction === 'out' ? 'Money out, change to in' : 'Money in, change to out'}
-            disabled={props.disabled}
+            disabled={props.disabled || props.readOnly}
             onClick={flip}
           >
             {direction === 'out' ? <Minus aria-hidden /> : <Plus aria-hidden />}
@@ -81,13 +85,7 @@ export function MoneyInput({
           </InputGroupButton>
         </InputGroupAddon>
       )}
-      <InputGroupInput
-        inputMode="decimal"
-        autoComplete="off"
-        placeholder="0.00"
-        {...props}
-        {...field}
-      />
+      <InputGroupInput inputMode="decimal" autoComplete="off" placeholder="0.00" {...field.input} />
       {currency && (
         <InputGroupAddon align="inline-end">
           <InputGroupText>{currency}</InputGroupText>

@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ComponentProps, FormEvent } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DateRangeSpec } from '@/shared/dates';
 import { Held } from '@/web/lib/testing';
@@ -19,11 +20,16 @@ const type = (name: string, value: string) =>
   fireEvent.change(screen.getByLabelText(name), { target: { value } });
 
 describe('DatePicker', () => {
-  function setUp(initial: string | null = null) {
+  function setUp(
+    initial: string | null = null,
+    props: Partial<ComponentProps<typeof DatePicker>> = {},
+  ) {
     const onChange = vi.fn();
     render(
       <Held initial={initial} onChange={onChange}>
-        {(value, change) => <DatePicker aria-label="Date" value={value} onChange={change} />}
+        {(value, change) => (
+          <DatePicker aria-label="Date" {...props} value={value} onChange={change} />
+        )}
       </Held>,
     );
     return { onChange, input: screen.getByRole<HTMLInputElement>('textbox', { name: 'Date' }) };
@@ -50,6 +56,68 @@ describe('DatePicker', () => {
     expect(onChange).toHaveBeenLastCalledWith('2026-03-31');
     expect(input.value).toBe('2026-03-31');
     await waitFor(() => expect(screen.queryByRole('grid')).toBeNull());
+  });
+
+  it('keeps the date when its day is chosen again', async () => {
+    const { input, onChange } = setUp('2026-03-09');
+    press('Open the calendar');
+    fireEvent.click(await screen.findByRole('button', { name: /March 9/ }));
+    await waitFor(() => expect(screen.queryByRole('grid')).toBeNull());
+    expect(input.value).toBe('2026-03-09');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+it('runs behind UTC, where a date that shifts by a time zone would show', () => {
+  expect(new Date(2026, 0, 1).getTimezoneOffset()).toBe(300);
+});
+
+describe('DatePicker, limits', () => {
+  function setUp(props: Partial<ComponentProps<typeof DatePicker>>) {
+    const onChange = vi.fn();
+    render(<DatePicker aria-label="Date" value={null} {...props} onChange={onChange} />);
+    return { onChange, input: screen.getByRole<HTMLInputElement>('textbox', { name: 'Date' }) };
+  }
+  const limits = { min: '2026-03-05', max: '2026-04-20' };
+
+  it('refuses a typed date outside them', () => {
+    const { input, onChange } = setUp(limits);
+    type('Date', '2026-03-04');
+    expect(input.validationMessage).toBe('Enter a date from Mar 5, 2026 to Apr 20, 2026');
+    type('Date', '2026-04-21');
+    expect(onChange).not.toHaveBeenCalled();
+    type('Date', '2026-04-20');
+    expect(onChange).toHaveBeenLastCalledWith('2026-04-20');
+    type('Date', '2026-03-05');
+    expect(onChange).toHaveBeenLastCalledWith('2026-03-05');
+    expect(input.validationMessage).toBe('');
+  });
+
+  it('offers no day outside them in the calendar', async () => {
+    const { onChange } = setUp(limits);
+    press('Open the calendar');
+    // Today is after the last date.
+    const april = await screen.findByRole('grid', { name: /April 2026/ });
+    const day = (grid: HTMLElement, name: RegExp) =>
+      within(grid).getByRole<HTMLButtonElement>('button', { name });
+    expect(day(april, /April 21/).disabled).toBe(true);
+    expect(day(april, /April 20/).disabled).toBe(false);
+    press(/previous month/i);
+    const march = await screen.findByRole('grid', { name: /March 2026/ });
+    expect(day(march, /March 4/).disabled).toBe(true);
+    fireEvent.click(day(march, /March 5/));
+    expect(onChange).toHaveBeenLastCalledWith('2026-03-05');
+  });
+
+  it('keeps a date that was there before', () => {
+    const { input } = setUp({ ...limits, value: '2025-01-01' });
+    expect(input.value).toBe('2025-01-01');
+    expect(input.validationMessage).toBe('');
+  });
+
+  it('cannot be changed from the calendar while it is read-only', () => {
+    setUp({ value: '2026-03-09', readOnly: true });
+    expect(screen.getByRole<HTMLButtonElement>('button').disabled).toBe(true);
   });
 });
 
@@ -163,6 +231,35 @@ describe('DateRangePicker', () => {
     use();
     const range = { kind: 'fixed', from: '2026-02-01', to: '2026-02-28' };
     expect(onChange).toHaveBeenLastCalledWith(range);
+  });
+
+  it('refuses a range since a date that is still to come', async () => {
+    const onChange = setUp();
+    await screen.findByRole('dialog');
+    custom('Since');
+    type('From', '2026-05-18');
+    expect(screen.getByRole('alert').textContent).toMatch(/starts after today/);
+    use();
+    expect(onChange).not.toHaveBeenCalled();
+    type('From', '2026-05-17');
+    expect(screen.queryByRole('alert')).toBeNull();
+    use();
+    expect(onChange).toHaveBeenCalledWith({ kind: 'since', from: '2026-05-17' });
+  });
+
+  it('does not submit the form it stands in', async () => {
+    const onSubmit = vi.fn((event: FormEvent) => event.preventDefault());
+    render(
+      <form onSubmit={onSubmit}>
+        <DateRangePicker label="Dates" value={{ kind: 'all' }} onChange={() => {}} />
+      </form>,
+    );
+    press(/^Dates/);
+    await screen.findByRole('dialog');
+    custom('Recent');
+    use();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it('can go back to any date', async () => {
