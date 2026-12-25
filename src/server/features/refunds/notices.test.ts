@@ -82,3 +82,17 @@ it('waits as long as the owner wants', async () => {
   expect(await toldOn('2026-03-14')).toEqual([]);
   expect(await toldOn('2026-03-15')).toHaveLength(1);
 });
+
+it('says nothing of a day that was over when the refund was moved to it', async () => {
+  const { id, version } = await add('2026-03-20');
+  goTo('2026-03-10');
+  const move = { version, expectedDate: '2026-03-05' };
+  const { body: moved } = await call('PATCH', `/refunds/${id}`, move);
+  expect(await toldOn('2026-03-19')).toEqual([]);
+  // Another day is news again, and a change of something else does not keep it from being told.
+  const next = { version: moved.version, expectedDate: '2026-03-25' };
+  const { body: later } = await call('PATCH', `/refunds/${id}`, next);
+  goTo('2026-03-26');
+  await call('PATCH', `/refunds/${id}`, { version: later.version, notes: 'They were called' });
+  expect(await toldOn('2026-03-26')).toHaveLength(1);
+});
