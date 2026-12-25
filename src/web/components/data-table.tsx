@@ -355,6 +355,8 @@ export function DataTable<T extends object>({
     if (!target) return;
     setActiveId(target.key);
     virtualizer.scrollToIndex(items.indexOf(target));
+    // A frame without a height of its own leaves the scrolling to the page.
+    document.getElementById(`${gridId}${target.key}`)?.scrollIntoView({ block: 'nearest' });
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTableElement>) {
@@ -525,7 +527,8 @@ export function DataTable<T extends object>({
                     aria-expanded={row.getCanExpand() ? row.getIsExpanded() : undefined}
                     aria-selected={selection && row.depth === 0 ? selected : undefined}
                     className={cn(
-                      'group/row hover:bg-muted/50 aria-selected:bg-accent/60',
+                      // Clear of the top bar, which stays in place on narrow screens.
+                      'group/row max-md:scroll-mt-14 hover:bg-muted/50 aria-selected:bg-accent/60',
                       row.depth > 0 && 'bg-muted/30 text-muted-foreground',
                       onRowActivate && 'cursor-pointer',
                     )}

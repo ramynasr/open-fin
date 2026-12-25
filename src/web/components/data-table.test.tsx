@@ -248,6 +248,16 @@ describe('keyboard', () => {
     }
   });
 
+  it('scrolls the page as well when the frame is as tall as its rows', () => {
+    const shown = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+    show({ className: 'max-h-none' });
+    fireEvent.focus(grid());
+    expect(shown, 'the focus alone moves nothing').not.toHaveBeenCalled();
+    press('ArrowDown');
+    expect(shown.mock.contexts).toEqual([screen.getByText('Alder Rent').closest('tr')]);
+    expect(shown).toHaveBeenCalledWith({ block: 'nearest' });
+  });
+
   it('does not act on a row that has just been scrolled out of view', () => {
     const selection = showSelectable({ rows: many });
     fireEvent.click(screen.getByText('P0'));
