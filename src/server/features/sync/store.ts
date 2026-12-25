@@ -58,6 +58,8 @@ export interface WaitingAccount {
   postedThatDay?: number;
   /** Rows that are as they were, and pending. Another purchase must not be taken for one of them. */
   stillPending?: SyncRow[];
+  /** Only for a complete answer with rows. See `Seen` in vanished.ts. */
+  seen?: { reach: string; present: string[] };
 }
 
 /** What one sync brought, as long as some of it waits. */
@@ -91,7 +93,12 @@ type ConnectionState = {
   /** For each link, the rows that went to the import and that the next sync can bring again. */
   handedOver: Record<string, SyncRow[]>;
   /** What became of the rows of the latest runs. */
-  imported: Record<string, { added: number; matched: number }>;
+  imported: Record<string, { added: number; matched: number; removed?: number }>;
+  /**
+   * By their id, the pending transactions that the bank no longer has: since which day, and whether the
+   * owner is asked about it or said to keep it.
+   */
+  missing: Record<string, { linkId: string; since: string; is: 'missing' | 'asked' | 'kept' }>;
 };
 
 // Rows of a connection are read without the secret, so that it cannot get anywhere by accident.
@@ -222,7 +229,7 @@ export const inOneStep = <T>(db: Db, change: (tx: Db) => T): T =>
 export function stateOf({ state }: Pick<Connection, 'state'>): ConnectionState {
   const empty = {
     ...{ requests: [], checked: {}, moved: [], waiting: [] },
-    ...{ sentFrom: {}, rowsAt: {}, replacedBy: {}, handedOver: {}, imported: {} },
+    ...{ sentFrom: {}, rowsAt: {}, replacedBy: {}, handedOver: {}, imported: {}, missing: {} },
   };
   return { ...empty, ...(state as Partial<ConnectionState> | null) };
 }

@@ -2,7 +2,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { transactions } from '../../../db/schema/index.ts';
 import { randomFor } from '../../../db/seed/index.ts';
-import type { SyncConnection, WaitingRows } from '../../../shared/sync.ts';
+import type { SyncConnection, SyncOverview, WaitingRows } from '../../../shared/sync.ts';
 import { addAccount, requester, testApp } from '../../lib/testing.ts';
 import { configureSync } from './setup.ts';
 import { accessUrl, accountSet, fakeBridge, setupToken } from './testing.ts';
@@ -26,7 +26,7 @@ interface BankRow {
 }
 
 /**
- * A bank that adds and posts rows from day to day, reached by one host after another, each with its own
+ * A bank that adds, posts and cancels rows from day to day, reached by one host after another, each with its own
  * memory, and with answers that lack some or all. The owner agrees now and then. In the end the account
  * has each row that was ever sent, once, as the bank has it.
  */
@@ -45,19 +45,23 @@ it.each(Array.from({ length: 15 }, (_, index) => index))(
     const link = links.find(({ name }) => name.startsWith('Chequing')) ?? expect.fail();
     await call('PUT', `/links/${link.id}/mapping`, { to: 'account', accountId });
 
-    const rows: BankRow[] = [];
+    let rows: BankRow[] = [];
+    let made = 0;
     const add = (daysAgo: number, pending: boolean) => {
-      const cents = -1000 - rows.length;
-      rows.push({ id: `R${rows.length}`, day: Date.now() - daysAgo * dayMs, cents, pending });
+      made += 1;
+      const cents = -1000 - made;
+      rows.push({ id: `R${made}`, day: Date.now() - daysAgo * dayMs, cents, pending });
     };
     for (let count = 0; count < 12; count += 1) add(Math.floor(random() * 80), false);
     const memory = hosts.map(() => [28, 45, 90][Math.floor(random() * 3)] ?? 90);
     const sentOnce = new Set<number>();
     let host = 0;
 
-    for (let day = 0; day < 30; day += 1) {
-      const isLast = day === 29;
+    for (let day = 0; day < 32; day += 1) {
+      // The last answers have all, and nothing new after that is cancelled.
+      const isLast = day >= 29;
       vi.setSystemTime(Date.now() + dayMs);
+      rows = rows.filter(({ pending }) => isLast || !pending || !chance(0.15));
       for (const row of rows) {
         if (!row.pending || !(chance(0.4) || Date.now() - row.day >= 2 * dayMs)) continue;
         Object.assign(row, { pending: false, day: Date.now() });
@@ -97,6 +101,13 @@ it.each(Array.from({ length: 15 }, (_, index) => index))(
       }
     }
 
+    // The owner agrees that those of an earlier host are gone.
+    const overview = (await call('GET', '')).body as SyncOverview;
+    for (const { id: transactionId } of overview.connections[0]?.links.flatMap(
+      ({ vanished }) => vanished,
+    ) ?? []) {
+      await call('POST', `/links/${link.id}/vanished`, { transactionId, action: 'remove' });
+    }
     const { body } = await call('GET', `/links/${link.id}/waiting`);
     expect((body as WaitingRows).rows).toEqual([]);
     const imported = db

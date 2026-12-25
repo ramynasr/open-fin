@@ -1,10 +1,20 @@
 import { ChevronRight, RefreshCw, TriangleAlert } from 'lucide-react';
 import { type ReactNode, useRef } from 'react';
+import { currencySchema } from '@/shared/money';
 import type { SyncConnection, SyncLink, SyncRun } from '@/shared/sync';
+import { Money } from '@/web/components/money';
 import { Badge } from '@/web/components/ui/badge';
 import { Button } from '@/web/components/ui/button';
+import { formatDate } from '@/web/lib/date-text';
 import { RowAction, RowMenu } from '../records/parts';
-import { isRunning, outcomeOf, plural, useFindAccounts, useSync } from './queries';
+import {
+  isRunning,
+  outcomeOf,
+  plural,
+  useFindAccounts,
+  useSettleVanished,
+  useSync,
+} from './queries';
 
 const moment = new Intl.DateTimeFormat('en-CA', { dateStyle: 'medium', timeStyle: 'short' });
 const formatMoment = (time: string) => moment.format(new Date(time));
@@ -180,6 +190,45 @@ function Trouble({
 
 const isSupported = ({ currency }: SyncLink) => currency === 'CAD' || currency === 'USD';
 
+/** Pending transactions that the owner has worked on, so a sync does not remove them by itself. */
+function Vanished({ link: { id, currency, vanished } }: { link: SyncLink }) {
+  const { mutate, isPending } = useSettleVanished(id);
+  const { data: known } = currencySchema.safeParse(currency);
+  return (
+    <section aria-label="No longer at the bank" className="basis-full space-y-2">
+      <p>
+        Your bank no longer has {vanished.length === 1 ? 'this pending transaction' : 'these'}. You
+        have worked on {vanished.length === 1 ? 'it' : 'them'}, so you decide.
+      </p>
+      <ul className="divide-y">
+        {vanished.map(({ id: transactionId, name, date, amount }) => (
+          <li key={transactionId} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2">
+            <div className="min-w-0 flex-1 basis-40">
+              <div className="break-words">{name || 'No name'}</div>
+              <div className="text-xs text-muted-foreground">{formatDate(date)}</div>
+            </div>
+            {known && <Money amount={amount} currency={known} tone="direction" />}
+            <div className="flex gap-2">
+              {(['remove', 'keep'] as const).map((action) => (
+                <Button
+                  key={action}
+                  variant="outline"
+                  className="max-md:h-10"
+                  disabled={isPending}
+                  aria-label={`${action === 'remove' ? 'Remove' : 'Keep'} ${name || 'No name'} of ${formatDate(date)}`}
+                  onClick={() => mutate({ transactionId, action })}
+                >
+                  {action === 'remove' ? 'Remove' : 'Keep'}
+                </Button>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function LinkRow({ link, ask }: { link: SyncLink; ask: Ask }) {
   const { id: linkId, name, institution, currency, account, problem, waiting, needsCheck } = link;
   const rows = plural(waiting, 'row');
@@ -226,6 +275,7 @@ function LinkRow({ link, ask }: { link: SyncLink; ask: Ask }) {
           </Button>
         </div>
       )}
+      {link.vanished.length > 0 && <Vanished link={link} />}
     </li>
   );
 }

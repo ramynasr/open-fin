@@ -755,7 +755,7 @@ app never asks for a bank password and never signs in to a bank by itself.
   all is read again. What cannot be imported goes on waiting, `lastError` says so, and the next sync tries again.
 - **A row that comes again under its id** is skipped by the import, even with another amount. `correctRows`
   changes the transaction first, but only when it still has the amount that the bank sent before and is
-  not split or linked. Otherwise it stays as the owner left it, and the run says so (`changed`).
+  not split or linked, and gives it the content key of the new amount. Otherwise it stays as the owner left it, and the run says so (`changed`).
 - **Rows that are pending still** go along at the end of the hand-over (`stillPending`), although nothing about
   them changed. The import gives one transaction to one row, so another purchase at the same shop is not taken
   for one of them.
@@ -763,7 +763,15 @@ app never asks for a bank password and never signs in to a bank by itself.
   the hand-over takes off what posted on that day and gives the balance of the day before. It gives none when
   some rows of that day may be missing, and never replaces one that the owner entered. A balance that is
   only "available" is not read at all.
-- **Not done yet**: a pending row that was imported and then vanished at the bank stays as pending. A bank that
+- **A pending row that the bank no longer has**, such as a cancelled hold, is noted in `missing` (`vanished.ts`)
+  by each complete answer that has rows, and forgotten when the bank has it again. For these, too, the bank is asked
+  as far back as they are. When it is missing on a second day, it is deleted, and the run says so. The transaction
+  gives up its bank ids and its content key then, so that a purchase which posts later is a new one, and not one that
+  the owner had deleted. Undoing the import works as before.
+- **Never by itself** goes one that the owner changed, flagged, reviewed, split, linked, gave a file or entered by hand,
+  nor one that only an earlier host knows. The owner is asked on the Connections page (`SyncLink.vanished`), and
+  `POST /api/sync/links/:id/vanished` removes or keeps it.
+- **Not done yet**: a bank that
   gives amounts with the opposite sign cannot be used. When purchases of nearly the same amount at one shop are
   pending just while the owner moves to another host, one can be taken for the other. A transaction that the owner
   deleted comes again when another host sends it with another text.

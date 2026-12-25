@@ -7,12 +7,15 @@ import {
   transactionExternalIds,
   transactions,
 } from '../../../db/schema/index.ts';
+import { toIsoDate } from '../../../shared/dates.ts';
 import type { SyncProblem, SyncRow } from '../../../shared/sync.ts';
 import { saveAnchor } from '../../lib/anchors.ts';
 import { emit } from '../../lib/hooks.ts';
 import { checkNotices } from '../../lib/notices.ts';
 import { type TransactionChanges, updateEach } from '../../lib/transactions.ts';
 import { commitBatch } from '../imports/commit.ts';
+import { contentKey, keyOf, occurrenceOf } from '../imports/dedupe.ts';
+import { contentSource, hasContent } from '../imports/known.ts';
 import { ownerBalance } from '../imports/pipeline.ts';
 import { createFromSource, discard } from '../imports/service.ts';
 import { readLinked } from '../transactions/links.ts';
@@ -20,11 +23,14 @@ import { finishHandover, type Handover, nextHandover } from './handover.ts';
 import { syncFailure } from './notices.ts';
 import { syncDaily } from './run.ts';
 import { changeState, findConnection, inOneStep, readConnections, stateOf } from './store.ts';
+import { noteVanished } from './vanished.ts';
 
 /*
  * Brings what waits into the ledger, through the same import that a file takes: once the owner has
  * agreed with the first rows of an account, nobody looks at a preview any more.
  */
+
+type Transaction = typeof transactions.$inferSelect;
 
 /** Something else changed the same things meanwhile. What waits is read again then. */
 const isOutrun = (error: unknown) => {
@@ -35,6 +41,7 @@ const isDeleted = (error: unknown) => (error as { status?: unknown } | null)?.st
 const TRIES = 5;
 /** More than the page shows. */
 const RUNS_KEPT = 30;
+const NAMES_SAID = 5;
 
 /**
  * Imports all that may be imported, the oldest result first. It never throws: what could not be
@@ -66,6 +73,7 @@ async function importOne(db: Db, connectionId: string, handover: Handover) {
       saveBalances(tx, handover);
       finishHandover(tx, connectionId, handover, null);
     });
+    await clearVanished(db, connectionId, handover);
     return;
   }
   const batchId = await createFromSource(db, parsed, {
@@ -86,14 +94,9 @@ async function importOne(db: Db, connectionId: string, handover: Handover) {
     });
     // The import skips one that posts with another amount when it is split or linked.
     noteLeftOut(db, runId, leftOut + counts.skipped);
-    changeState(db, connectionId, ({ imported }) => {
-      const { added = 0, matched = 0 } = imported[runId] ?? {};
-      const now = {
-        added: added + counts.added,
-        matched: matched + counts.matched + counts.duplicate - stillPending,
-      };
-      const others = Object.entries(imported).filter(([id]) => id !== runId);
-      return { imported: Object.fromEntries([...others.slice(-RUNS_KEPT), [runId, now]]) };
+    countImported(db, connectionId, runId, {
+      ...{ added: counts.added, removed: 0 },
+      matched: counts.matched + counts.duplicate - stillPending,
     });
   } catch (error) {
     dropPreview(db, batchId);
@@ -102,6 +105,46 @@ async function importOne(db: Db, connectionId: string, handover: Handover) {
   if (corrected.length > 0) {
     await emit('transactions.changed', { db, transactionIds: corrected, source: 'sync' });
   }
+  await clearVanished(db, connectionId, handover);
+}
+
+function countImported(
+  db: Db,
+  connectionId: string,
+  runId: string,
+  more: Record<'added' | 'matched' | 'removed', number>,
+) {
+  changeState(db, connectionId, ({ imported }) => {
+    const { added = 0, matched = 0, removed = 0 } = imported[runId] ?? {};
+    const now = {
+      added: added + more.added,
+      matched: matched + more.matched,
+      removed: removed + more.removed,
+    };
+    const others = Object.entries(imported).filter(([id]) => id !== runId);
+    return { imported: Object.fromEntries([...others.slice(-RUNS_KEPT), [runId, now]]) };
+  });
+}
+
+/** After the import, because one that posted is no longer pending then. */
+async function clearVanished(db: Db, connectionId: string, { runId, seen }: Handover) {
+  const run = db.select().from(syncRuns).where(eq(syncRuns.id, runId)).get();
+  if (!run || seen.length === 0) return;
+  const day = toIsoDate(new Date(run.startedAt));
+  const { removedIds, names, asked } = noteVanished(db, connectionId, seen, day);
+  if (asked > 0) {
+    const [those, them] =
+      asked === 1 ? ['a pending transaction', 'it'] : [`${asked} pending transactions`, 'them'];
+    const message = `Your bank no longer has ${those} that you have worked on. Say above whether to keep ${them}.`;
+    addProblem(db, runId, { code: 'notice', message });
+  }
+  if (removedIds.length === 0) return;
+  countImported(db, connectionId, runId, { added: 0, matched: 0, removed: names.length });
+  const some = names.slice(0, NAMES_SAID).join(', ');
+  const more = names.length > NAMES_SAID ? ` and ${names.length - NAMES_SAID} more` : '';
+  const message = `Removed, because your bank no longer has ${names.length === 1 ? 'it' : 'them'} as pending: ${some}${more}.`;
+  addProblem(db, runId, { code: 'notice', message });
+  await emit('transactions.changed', { db, transactionIds: removedIds, source: 'sync' });
 }
 
 /** As an import saves them: never over one that the owner gave for the same day. */
@@ -160,10 +203,44 @@ function correctRows(db: Db, connectionId: string, { parsed, routes, idSource }:
     if (!isWhole) leftOut += 1;
     else {
       const moves = date === was.date && row.date !== was.date;
-      wanted.push({ id, changes: { amount: row.amount, ...(moves && { date: row.date }) } });
+      const changes = { amount: row.amount, ...(moves && { date: row.date }) };
+      wanted.push({ id, changes: { ...changes, ...printOf(db, found, changes) } });
     }
   }
   return { changed: updateEach(db, wanted, 'import'), leftOut };
+}
+
+/**
+ * The import knows a transaction by its content, too. Without the new one, it would look as if the owner
+ * had changed the amount, and undoing the import would ask about it. The old one is kept beside it.
+ */
+function printOf(
+  db: Db,
+  was: Transaction,
+  changes: Pick<Transaction, 'amount'> & Partial<Transaction>,
+) {
+  const { fingerprint, id: transactionId, accountId } = was;
+  const keyFor = (row: Transaction) => contentKey({ ...row, description: row.originalDescription });
+  // Otherwise the owner did change it, for example its day.
+  if (!fingerprint || keyOf(fingerprint) !== keyFor(was)) return {};
+  const known = transactionExternalIds;
+  const old = { accountId, source: contentSource, externalId: fingerprint, transactionId };
+  db.insert(known).values(old).onConflictDoNothing().run();
+  const key = keyFor({ ...was, ...changes });
+  const same = [
+    ...db
+      .select({ print: transactions.fingerprint })
+      .from(transactions)
+      .where(hasContent(transactions.fingerprint, [key]))
+      .all(),
+    ...db
+      .select({ print: known.externalId })
+      .from(known)
+      .where(and(eq(known.source, contentSource), hasContent(known.externalId, [key])))
+      .all(),
+  ];
+  const next = Math.max(-1, ...same.map(({ print }) => occurrenceOf(print ?? ''))) + 1;
+  return { fingerprint: `${key}:${next}` };
 }
 
 const only = <T>(list: T[]) => (list.length === 1 ? list[0] : undefined);

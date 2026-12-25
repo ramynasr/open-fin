@@ -21,6 +21,7 @@ import {
   stateOf,
   type WaitingAccount,
 } from './store.ts';
+import type { Seen } from './vanished.ts';
 
 /** One row for the import. Its `accountKey` is the id of the link, which `routes` leads on. */
 interface HandoverRow {
@@ -55,6 +56,8 @@ export interface Handover {
    * The import finds their transactions by their ids, and so gives those to no other row.
    */
   stillPending: number;
+  /** What the answer says of pending transactions that are here already. */
+  seen: Seen[];
   parsed: {
     rows: HandoverRow[];
     balances: { accountKey: string; currency: string | null; date: string; balance: number }[];
@@ -101,11 +104,14 @@ const readyLinks = (db: Db, connection: Connection): Map<string, MappedLink> =>
 export function nextHandover(db: Db, connectionId: string): Handover | null {
   const connection = findConnection(db, connectionId);
   const links = readyLinks(db, connection);
-  for (const { runId, accounts } of stateOf(connection).waiting) {
+  const { waiting, sentFrom } = stateOf(connection);
+  for (const { runId, accounts } of waiting) {
     const host = accounts[0]?.host ?? connection.name;
     const ready = accounts.flatMap((account) => {
       const link = links.get(account.linkId);
-      const isSettled = account.host === connection.name || link?.lastSyncedAt;
+      // One that was pending can have posted since, which an answer without rows does not show.
+      const canTell = sentFrom[account.linkId] || !account.rows.some(({ pending }) => pending);
+      const isSettled = account.host === connection.name || (link?.lastSyncedAt && canTell);
       return link && isSettled && account.currency === link.currency
         ? [{ ...account, link, of: { accountKey: link.id, currency: link.currency } }]
         : [];
@@ -130,6 +136,9 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
       // One run asks one host only.
       idSource,
       stillPending: stillPending.length,
+      seen: ready.flatMap(({ link, seen, host }) =>
+        seen && host === connection.name ? [{ linkId: link.id, ...seen }] : [],
+      ),
       routes: ready.map(({ link, rows }) => {
         return {
           ...{ key: link.id, currency: link.currency },

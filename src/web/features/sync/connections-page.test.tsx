@@ -15,13 +15,14 @@ const link = (id: number, name: string, rest: Partial<SyncLink> = {}): SyncLink 
     waiting: 0,
     waitingFromBefore: 0,
     needsCheck: false,
+    vanished: [],
     lastSyncedAt: null,
     ...rest,
   },
 });
 const run = (id: number, rest: Partial<SyncRun> = {}): SyncRun => ({
   ...{ id: testId(id), trigger: 'manual', status: 'succeeded', requests: 1, errors: [] },
-  ...{ waiting: 3, added: 0, matched: 0 },
+  ...{ waiting: 3, added: 0, matched: 0, removed: 0 },
   ...{ startedAt: '2026-03-10T15:00:00.000Z', finishedAt: '2026-03-10T15:00:01.000Z', ...rest },
 });
 const everyday = { id: testId(1), name: 'Everyday' };
@@ -176,6 +177,30 @@ describe('a connection', () => {
     await screen.findByText(lastError);
     expect(screen.queryByText('7 rows waiting')).toBeNull();
   });
+
+  it.each(['Remove', 'Keep'])(
+    'lets the owner say %s to one that is no longer at the bank',
+    async (name) => {
+      const vanished = [{ id: testId(95), date: '2026-03-08', name: 'Hotel', amount: -9000 }];
+      const connections = [
+        connection({ links: [link(81, 'Day to Day', { account: everyday, vanished })] }),
+      ];
+      const changes = open(connections, () => {
+        connections[0] = connection();
+        return connection();
+      });
+      const section = within(await screen.findByRole('region', { name: 'No longer at the bank' }));
+      section.getByText(/90\.00/);
+      fireEvent.click(section.getByRole('button', { name: `${name} Hotel of Mar 8, 2026` }));
+      await waitFor(() => expect(screen.queryByText('Hotel')).toBeNull());
+      expect(changes).toEqual([
+        {
+          ...{ method: 'POST', path: `/api/sync/links/${testId(81)}/vanished` },
+          body: { transactionId: testId(95), action: name.toLowerCase() },
+        },
+      ]);
+    },
+  );
 
   it('asks for a new token once access was taken away', async () => {
     const lastError = 'Your provider no longer accepts this connection.';

@@ -1,6 +1,12 @@
 import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import type { LinkMapping, LinkUpdate, SyncConnection, SyncRun } from '@/shared/sync';
+import type {
+  LinkMapping,
+  LinkUpdate,
+  SyncConnection,
+  SyncRun,
+  VanishedUpdate,
+} from '@/shared/sync';
 import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 
@@ -8,7 +14,7 @@ export const isRunning = ({ runs: [latest] }: SyncConnection) => latest?.status 
 
 export const connectionsQuery = featureQuery({
   queryKey: ['sync', 'connections'],
-  dependsOn: ['accounts'],
+  dependsOn: ['accounts', 'transactions'],
   queryFn: () => send(api.sync.$get()),
   // A sync can also be the daily one, or have been started in another window.
   refetchInterval: ({ state }) => (state.data?.connections.some(isRunning) ? 3000 : false),
@@ -43,9 +49,10 @@ export const plural = (count: number, one: string) =>
   `${count.toLocaleString('en-CA')} ${count === 1 ? one : `${one}s`}`;
 
 /** What became of the rows of a sync, in the order in which the owner cares. */
-export const outcomeOf = ({ added, matched, waiting }: SyncRun) => [
+export const outcomeOf = ({ added, matched, waiting, removed }: SyncRun) => [
   ...(added > 0 ? [plural(added, 'new transaction')] : []),
   ...(matched > 0 ? [`${matched.toLocaleString('en-CA')} already here`] : []),
+  ...(removed > 0 ? [`${removed.toLocaleString('en-CA')} removed`] : []),
   ...(waiting > 0 ? [`${plural(waiting, 'row')} waiting`] : []),
 ];
 
@@ -126,6 +133,24 @@ export function useMapLink(id: string) {
     onSuccess: (connection, { to }) => {
       showConnection(client, connection);
       if (to === 'new') void invalidate(client, 'accounts', 'reference');
+    },
+  });
+}
+
+/** Says what becomes of a pending transaction that the bank no longer has. */
+export function useSettleVanished(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (json: VanishedUpdate) =>
+      send(api.sync.links[':id'].vanished.$post({ param: { id }, json })),
+    onSuccess: (connection, { action }) => {
+      showConnection(client, connection);
+      toast.success(action === 'remove' ? 'Transaction removed' : 'Transaction kept');
+      if (action === 'remove') void refresh(client);
+    },
+    onError: (error) => {
+      showError(error);
+      void invalidate(client, 'sync');
     },
   });
 }
