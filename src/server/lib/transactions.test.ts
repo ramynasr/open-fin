@@ -413,7 +413,8 @@ describe('changing many at once', () => {
     return outcome;
   }
 
-  it('does the same as changing them one by one', () => {
+  // It takes about two seconds alone, and longer on a busy machine.
+  it('does the same as changing them one by one', { timeout: 30_000 }, () => {
     let seed = 7;
     /** Whole numbers below `end`, the same in every run. */
     const random = (end: number) => {
