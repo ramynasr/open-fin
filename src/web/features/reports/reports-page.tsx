@@ -84,28 +84,19 @@ function CurrencySection({ chart, ...props }: FigureProps & { chart: ChartKind }
   const { currency, total } = section;
   const isNet = report.type === 'net';
   const isApart = report.refunds === 'separate' && report.type !== 'income';
-  const cards: [string, number][] = [
-    ...(isNet
-      ? ([
-          ['Income', total.income],
-          ['Spending', total.spending],
-        ] as [string, number][])
-      : []),
-    ...(isApart ? ([['Refunds', total.refunds]] as [string, number][]) : []),
-    [isNet ? 'Net income' : `Total ${typeLabels[report.type].toLowerCase()}`, total.amount],
-  ];
+  const card = (label: string, amount: number) => (
+    <StatCard label={label} value={<Money amount={amount} currency={currency} />} />
+  );
   const Table = isNet ? NetTable : GroupTable;
   return (
     <section aria-label={currencyNames[currency]} className="space-y-5">
       {report.currencies.length > 1 && <h2 className="text-lg">{currencyNames[currency]}</h2>}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {cards.map(([label, amount]) => (
-          <StatCard
-            key={label}
-            label={label}
-            value={<Money amount={amount} currency={currency} />}
-          />
-        ))}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {isNet && card('Income', total.income)}
+        {isNet && card('Spending', total.spending)}
+        {!isNet && card(`Total ${typeLabels[report.type].toLowerCase()}`, total.amount)}
+        {isApart && card('Refunds', total.refunds)}
+        {isNet && card('Net income', total.amount)}
       </div>
       <div className="rounded-xl border bg-card p-4">
         <ReportChart {...props} chart={chart} />

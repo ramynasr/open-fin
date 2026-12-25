@@ -26,6 +26,12 @@ export function GroupTable({ report, section, onDrill }: FigureProps) {
   const { currency, groups, total } = section;
   const isApart = report.refunds === 'separate' && report.type === 'spending';
 
+  const refundsOf = ({ key, refunds }: ReportGroup) =>
+    refunds > 0 && (
+      <DrillCell onClick={() => onDrill({ currency, part: 'refunds', group: { keys: [key] } })}>
+        <Money amount={refunds} currency={currency} />
+      </DrillCell>
+    );
   const columns: DataColumn<ReportGroup>[] = [
     {
       id: 'name',
@@ -55,6 +61,7 @@ export function GroupTable({ report, section, onDrill }: FigureProps) {
       numeric: true,
       width: 90,
       value: ({ count }) => count,
+      cell: ({ count }) => count.toLocaleString(),
       footer: total.count.toLocaleString(),
     },
   ];
@@ -64,12 +71,7 @@ export function GroupTable({ report, section, onDrill }: FigureProps) {
       header: 'Refunds',
       numeric: true,
       value: ({ refunds }) => refunds,
-      cell: ({ key, refunds }) =>
-        refunds > 0 && (
-          <DrillCell onClick={() => onDrill({ currency, part: 'refunds', group: { keys: [key] } })}>
-            <Money amount={refunds} currency={currency} />
-          </DrillCell>
-        ),
+      cell: refundsOf,
       footer: <Money amount={total.refunds} currency={currency} />,
     });
   }
@@ -85,18 +87,14 @@ export function GroupTable({ report, section, onDrill }: FigureProps) {
       getSubRows={hasParts ? ({ children }) => children : undefined}
       defaultSort={{ id: 'amount', desc: true }}
       onRowActivate={({ key }) => onDrill({ currency, group: { keys: [key] } })}
-      renderCard={({ name, amount, share, refunds }) => (
+      renderCard={(group) => (
         <div className="flex justify-between gap-3">
-          <span className="min-w-0 truncate">{name}</span>
+          <span className="min-w-0 truncate">{group.name}</span>
           <span className="text-right">
-            <Money amount={amount} currency={currency} />
+            <Money amount={group.amount} currency={currency} />
             <span className="block text-xs text-muted-foreground">
-              {shareText(share)}
-              {isApart && refunds > 0 && (
-                <>
-                  , refunds <Money amount={refunds} currency={currency} />
-                </>
-              )}
+              {shareText(group.share)}
+              {isApart && group.refunds > 0 && <>, refunds {refundsOf(group)}</>}
             </span>
           </span>
         </div>

@@ -2,7 +2,18 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import { today } from '../../../shared/dates.ts';
-import type { Figure, Report, ReportGroup, ReportLinesPage } from '../../../shared/reports.ts';
+import { type Filter, filterToParams, toLedgerFilter } from '../../../shared/filters.ts';
+import {
+  type Drill,
+  drillToParams,
+  type Figure,
+  type Report,
+  type ReportGroup,
+  type ReportLinesPage,
+  registerFilter,
+  reportGroupings,
+} from '../../../shared/reports.ts';
+import { matchingLineIds } from '../../lib/ledger.ts';
 import {
   addAccount,
   addCategory,
@@ -12,6 +23,7 @@ import {
   createTestDb,
   testApp,
 } from '../../lib/testing.ts';
+import { readReference } from '../reference/service.ts';
 
 const db = createTestDb();
 const { app } = testApp({ db });
@@ -22,6 +34,7 @@ async function get<T>(on: typeof app, path: string): Promise<T> {
   expect(response.status, path).toBe(200);
   return (await response.json()) as T;
 }
+const clean = (params: object): Record<string, string> => JSON.parse(JSON.stringify(params));
 const report = (query: string) => get<Report>(app, `?${query}`);
 const linesOf = (query: string) => get<ReportLinesPage>(app, `/lines?${query}`);
 
@@ -184,6 +197,42 @@ describe('the seeded records, against separate SQL', () => {
       ),
     );
   });
+});
+
+it('links to a filter that finds the same lines, whatever the figure', async () => {
+  const reference = readReference(db, true);
+  const everyone = { categories: reference.categories, accounts: reference.accounts };
+  const groceries = reference.categories.find(({ name }) => name === 'Groceries')?.id as string;
+  const filters: Filter[] = [{}, { categoryIds: [groceries] }, { untagged: true }];
+  for (const by of reportGroupings) {
+    for (const part of filters) {
+      const filter: Filter = {
+        ...part,
+        dates: { kind: 'fixed', from: `${lastYear}-03-10`, to: `${lastYear}-05-20` },
+      };
+      const params = `by=${by}&limit=200&${new URLSearchParams(filterToParams(filter))}`;
+      const found = await report(params);
+      const { currency, groups } = found.currencies[0] as Report['currencies'][number];
+      const drills: Drill[] = [
+        { currency, period: `${lastYear}-05` },
+        { currency, group: { keys: [groups[0]?.key ?? ''] } },
+        { currency, group: { keys: [groups[0]?.key ?? ''], except: true } },
+      ];
+      for (const drill of drills) {
+        const query = new URLSearchParams({ currency, ...clean(drillToParams(drill)) });
+        const { items, total, kinds, range } = await linesOf(`${params}&${query}`);
+        const { type, by, level, bucket, refunds } = found;
+        const config = { type, by, level, bucket, refunds };
+        const link = registerFilter({ filter, config, drill, kinds, range, ...everyone });
+        const ids = matchingLineIds(db, toLedgerFilter(link, 'reports', today()));
+        expect(ids).toEqual(expect.arrayContaining(items.map(({ id }) => id)));
+        // Only some of the other tags of a line cannot be said there.
+        const isExact =
+          by !== 'tag' && !(by === 'category' && drill.group?.except && part !== filters[0]);
+        if (isExact) expect(ids.length, JSON.stringify([link, drill])).toBe(total.count);
+      }
+    }
+  }
 });
 
 describe('a small set of records', () => {
