@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { cn } from 'cn';
-import { CircleCheck, ReceiptText, SearchX } from 'lucide-react';
+import { CircleCheck, Download, ReceiptText, SearchX } from 'lucide-react';
 import { useMemo } from 'react';
 import { type Filter, filterToParams } from '@/shared/filters';
 import {
@@ -12,7 +12,7 @@ import {
 import { DataTable, type SortState } from '@/web/components/data-table';
 import { type ExtraFilter, FilterBar } from '@/web/components/filter-bar';
 import { EmptyState, ErrorState } from '@/web/components/states';
-import { Button } from '@/web/components/ui/button';
+import { Button, buttonVariants } from '@/web/components/ui/button';
 import { Checkbox } from '@/web/components/ui/checkbox';
 import {
   Select,
@@ -31,12 +31,14 @@ import { registerColumns, TransactionCard } from './columns';
 import { useLookup } from './lookup';
 import { partRows, type RegisterRow } from './part-rows';
 import {
+  exportUrl,
   queryName,
   type RegisterSort,
   totalsQuery,
   transactionsQuery,
   useEditRow,
 } from './queries';
+import { PinnedFilters, SavedFilters } from './saved-filters';
 import { SearchBox } from './search-box';
 import { RegisterTotals } from './totals';
 import { readSelection, useSelection } from './use-selection';
@@ -135,7 +137,11 @@ export function Register({
   const more = isFetching ? 'loading' : list.isFetchNextPageError ? 'error' : 'idle';
 
   return (
-    <div aria-busy={isPlaceholderData} className={cn(isPlaceholderData && '**:[tbody]:opacity-60')}>
+    <div
+      aria-busy={isPlaceholderData}
+      className={cn('space-y-3', isPlaceholderData && '**:[tbody]:opacity-60')}
+    >
+      <PinnedFilters value={filter} onApply={onFilterChange} />
       <DataTable<RegisterRow>
         label="Transactions"
         rows={rows}
@@ -223,6 +229,15 @@ export function Register({
               types={accountId ? typesInAccount : panelTypes}
               extra={[viewFilter(view)]}
             />
+            <SavedFilters value={filter} onApply={onFilterChange} />
+            <a
+              href={exportUrl(query)}
+              download
+              title="Download the transactions of this list as a CSV file"
+              className={buttonVariants({ variant: 'outline' })}
+            >
+              <Download aria-hidden /> Export
+            </a>
           </>
         }
         footer={<RegisterTotals filter={query} />}

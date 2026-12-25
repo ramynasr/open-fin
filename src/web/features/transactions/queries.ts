@@ -62,6 +62,17 @@ export const transactionsQuery = (filter: RegisterFilter, { id: sort, desc }: Re
   });
 };
 
+export const savedFiltersQuery = featureQuery({
+  queryKey: ['transactions', 'saved'],
+  // They hold the ids of these, which a merge replaces.
+  dependsOn: ['accounts', 'categories', 'tags', 'payees'],
+  queryFn: () => send(api.transactions.saved.$get()),
+});
+
+/** Where the file of a filter is, for a plain link that downloads it. */
+export const exportUrl = (filter: RegisterFilter) =>
+  `/api/transactions/export?${new URLSearchParams(paramsOf(filter))}`;
+
 /** How many rows a filter finds, and what they add up to. */
 export const totalsQuery = (filter: RegisterFilter) => {
   const query = paramsOf(filter);
