@@ -12,11 +12,12 @@ import {
   useRef,
   useState,
 } from 'react';
-import { today } from '@/shared/dates';
+import { periodRange, today } from '@/shared/dates';
 import { formatMoney } from '@/shared/money';
 import { averageOfRow, fullPeriods, type PeriodSpan } from '@/shared/report-table';
-import type { Drill, Figure, ReportGroup } from '@/shared/reports';
+import type { Drill, Figure, Report, ReportGroup } from '@/shared/reports';
 import { hiddenAmount, useAmountsHidden } from '@/web/components/money';
+import { formatDate } from '@/web/lib/date-text';
 import { useMediaQuery } from '@/web/lib/use-media-query';
 import { LeftOutMark } from './left-out';
 import type { FigureProps } from './report-chart';
@@ -61,7 +62,7 @@ export function ReportMatrix({ report, section, onDrill }: FigureProps) {
   const [active, setActive] = useState({ row: '', column: 0 });
   const { currency, groups } = section;
   const day = today();
-  const span = useMemo(() => fullPeriods(report, day), [report, day]);
+  const span = useMemo(() => fullPeriods(report, day, report.since ?? null), [report, day]);
 
   const { rows, foot } = useMemo(() => {
     const money = (amount: number) => (isHidden ? hiddenAmount : formatMoney(amount, currency));
@@ -304,22 +305,25 @@ export function ReportMatrix({ report, section, onDrill }: FigureProps) {
           </table>
         </div>
       </div>
-      <MatrixNotes byTag={report.by === 'tag'} bucket={report.bucket} span={span} />
+      <MatrixNotes report={report} span={span} />
     </div>
   );
 }
 
 /** What the averages cover, and how lines with several tags count. */
-export function MatrixNotes(props: { byTag: boolean; bucket: string; span: PeriodSpan | null }) {
-  const { byTag, bucket, span } = props;
+export function MatrixNotes({ report, span }: { report: Report; span: PeriodSpan | null }) {
+  const { type, by, bucket, periods, since } = report;
+  // Only worth a word when it takes a period out of the averages.
+  const isPartly = since && periods[0] && since > periodRange(periods[0]).from;
   return (
     <div className="space-y-1 text-xs text-muted-foreground">
       <p>
         {span
           ? `Averages are over ${span.count === 1 ? `one full ${bucket}` : `${span.count} full ${bucket}s`}: ${spanLabel(span.key)}. A ${bucket} still in progress, or cut short by the dates, is not in them.`
-          : `There are no averages, because these dates do not cover a full ${bucket}.`}
+          : `There are no averages, because these dates do not cover a full ${bucket} of records.`}
+        {isPartly && ` The records begin on ${formatDate(since)}.`}
       </p>
-      {byTag && (
+      {by === 'tag' && type !== 'net' && (
         <p>A line with several tags is listed under each of them, but counts once in the total.</p>
       )}
     </div>

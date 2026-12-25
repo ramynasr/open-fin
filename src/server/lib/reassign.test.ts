@@ -7,6 +7,7 @@ import {
   payeeAliases,
   payees,
   plannedItems,
+  recurringOccurrences,
   recurringSeries,
   rules,
   savedFilters,
@@ -16,7 +17,7 @@ import {
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
-import { reassignCategory, reassignPayee, reassignTag } from './reassign.ts';
+import { reassignCategory, reassignPayee, reassignTag, renamePayeeInRules } from './reassign.ts';
 import {
   addAccount,
   addCategory,
@@ -236,6 +237,89 @@ it.each([
   expect(stored()[0]?.config).toBe(broken(next));
 });
 
+it('follows a payee in rules that look for exactly that one', () => {
+  const [old, next] = [addPayee(db, 'Grocer 042').id, addPayee(db, 'Grocer').id];
+  const add = (field: 'payee' | 'original', match: 'exact' | 'contains') => {
+    const payee = { field, match, groups: [['grocer 042'], ['Bakery']] };
+    const values = { name: 'R', conditions: { payee }, actions: { reviewed: true } };
+    return db.insert(rules).values(values).returning().get().id;
+  };
+  const groupsOf = (id: string) =>
+    db.select().from(rules).where(eq(rules.id, id)).get()?.conditions.payee?.groups;
+  const [mine, words, bankText] = [
+    add('payee', 'exact'),
+    add('payee', 'contains'),
+    add('original', 'exact'),
+  ];
+  // A rule that nobody can read is in nobody's way.
+  db.run(sql`insert into rules (id, name, conditions, actions, created_at, updated_at)
+    values ('broken', 'R', '{', 'null', '', '')`);
+  reassignPayee(db, old, next);
+  // The bank goes on sending the old name.
+  expect(groupsOf(mine)).toEqual([['grocer 042'], ['Bakery'], ['Grocer']]);
+  for (const id of [words, bankText]) expect(groupsOf(id)).toEqual([['grocer 042'], ['Bakery']]);
+  reassignPayee(db, next, null);
+  expect(groupsOf(mine), 'the next import may bring the name again').toEqual([
+    ['grocer 042'],
+    ['Bakery'],
+    ['Grocer'],
+  ]);
+  db.delete(rules).run();
+});
+
+it('finds the name in a rule as the rule finds the payee, and keeps the rule readable', () => {
+  const look = (groups: string[][]) => ({
+    payee: { field: 'payee' as const, match: 'exact' as const, groups },
+  });
+  const add = (conditions: object) =>
+    db
+      .insert(rules)
+      .values({ name: 'R', conditions, actions: { reviewed: true } })
+      .returning()
+      .get().id;
+  const groupsOf = (id: string) =>
+    db.select().from(rules).where(eq(rules.id, id)).get()?.conditions.payee?.groups;
+  const others = Array.from({ length: 49 }, (_, index) => [`Shop ${index}`]);
+  const [plain, full] = [add(look([['cafe lune']])), add(look([...others, ['CAFE LUNE']]))];
+  renamePayeeInRules(db, 'Café Lune', 'Moon');
+  expect(groupsOf(plain)).toEqual([['cafe lune'], ['Moon']]);
+  expect(groupsOf(full), 'no room for both').toEqual([...others, ['Moon']]);
+  renamePayeeInRules(db, 'Moon', 'MOON');
+  expect(groupsOf(plain)).toEqual([['cafe lune'], ['Moon']]);
+});
+
+it('is not stopped by rules that nobody can read', () => {
+  const [old, next] = [addCategory(db, 'Old').id, addCategory(db, 'New').id];
+  const [oldTag, nextTag] = [addTag(db, 'a').id, addTag(db, 'b').id];
+  const [shop, store] = [addPayee(db, 'Shop').id, addPayee(db, 'Store').id];
+  const wrong = [
+    '{"payee":{"field":"payee","match":"exact"}}',
+    '{"payee":{"field":"payee","match":"exact","groups":[[5]]}}',
+    '{"payee":"exact"}',
+    'null',
+    '[]',
+  ];
+  const broken = [`{"categoryId":"${old}"`, `{"addTagIds":["${oldTag}"`, `["${shop}`];
+  const add = (id: string, conditions: string, actions: string) =>
+    db.run(sql`insert into rules (id, name, conditions, actions, created_at, updated_at)
+      values (${id}, 'R', ${conditions}, ${actions}, '', '')`);
+  for (const [index, conditions] of wrong.entries()) {
+    add(`wrong ${index}`, conditions, '{"payeeName":"Shop"}');
+  }
+  for (const [index, actions] of broken.entries()) add(`broken ${index}`, '{}', actions);
+  reassignCategory(db, old, next);
+  reassignTag(db, oldTag, nextTag);
+  reassignPayee(db, shop, store);
+  const stored = db.all<{ conditions: string; actions: string }>(
+    sql`select conditions, actions from rules order by id`,
+  );
+  expect(stored.map(({ actions }) => actions)).toEqual([
+    ...broken,
+    ...wrong.map(() => '{"payeeName":"Store"}'),
+  ]);
+  expect(stored.slice(broken.length).map(({ conditions }) => conditions)).toEqual(wrong);
+});
+
 it('moves a tag, also where both were present', () => {
   const [old, next] = [addTag(db, 'Trip').id, addTag(db, 'Travel').id];
   const one = addTransaction(db, { accountId, amount: -1, tagIds: [old] }).id;
@@ -250,4 +334,29 @@ it('moves a tag, also where both were present', () => {
   expect(reassignTag(db, next, null).toSorted()).toEqual([one, both].toSorted());
   expect(db.select().from(rules).get()?.actions).toEqual({ addTagIds: [] });
   db.delete(tags).run();
+});
+
+it('names what can now pay the series that came to a payee, and nothing else of it', () => {
+  const [from, to] = [addPayee(db, 'Brick Parsnip').id, addPayee(db, 'Brick Parsnip Inc').id];
+  const series = db
+    .insert(recurringSeries)
+    .values({
+      ...{ name: 'Rent', kind: 'bill', amount: -1, accountId, payeeId: from },
+      ...{ schedule: { every: 'once' }, startDate: '2026-03-10' },
+    })
+    .returning()
+    .get();
+  const dates = { scheduledDate: '2026-03-10', dueDate: '2026-03-10' };
+  db.insert(recurringOccurrences)
+    .values({ seriesId: series.id, ...dates })
+    .run();
+  const add = (date: string, more = {}) =>
+    addTransaction(db, { accountId, amount: -1, payeeId: to, date, ...more }).id;
+  const near = [add('2026-02-28'), add('2026-03-20')];
+  add('2026-02-27');
+  add('2026-03-21');
+  add('2026-03-10', { payeeId: null });
+  add('2026-03-10', { deletedAt: '2026-03-10T00:00:00Z' });
+  expect(reassignPayee(db, from, to).toSorted()).toEqual(near.toSorted());
+  expect(reassignPayee(db, to, null)).toHaveLength(5);
 });

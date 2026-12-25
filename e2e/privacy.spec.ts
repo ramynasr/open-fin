@@ -22,7 +22,8 @@ function pages(databasePath: string): string[] {
     .map((file) =>
       file
         .replace(/(^|\/)index\.tsx$|\.tsx$/, '')
-        .split('/')
+        // In the name of a file a dot is a slash, and a "_" keeps the page out of the one above it.
+        .split(/_?[./]/)
         .map((part) => {
           if (!part.startsWith('$')) return part;
           if (!idOf[part]) throw new Error(`Say here which record stands for ${part}`);
@@ -63,7 +64,10 @@ async function settle(page: Page) {
 const views = [
   '/transactions?amount=1000..500000',
   '/transactions?category=none',
-  '/spending?view=table',
+  '/spending?view=shares',
+  '/spending?view=flow',
+  '/spending?view=grid',
+  '/spending?view=list',
   '/spending?by=tag&compare=average-3',
   '/reports?date=recent-6-month&view=matrix',
   '/reports?date=recent-6-month&type=net',
@@ -78,7 +82,14 @@ test('no page shows an amount while amounts are hidden', async ({ page, freshApp
     page.request.patch(`${freshApp.url}/api/data/preferences`, { data: { hideAmounts } });
 
   // First that amounts are found where there are some. Else a page that is empty would pass.
-  const withAmounts = ['/transactions', '/accounts', '/spending', '/reports', ...views];
+  const withAmounts = [
+    '/transactions',
+    '/transactions/transfers',
+    '/accounts',
+    '/spending',
+    '/reports',
+    ...views,
+  ];
   for (const path of withAmounts) {
     await page.goto(freshApp.url + path);
     await settle(page);

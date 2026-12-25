@@ -6,6 +6,7 @@ import { PageShell } from '@/web/components/page-shell';
 import { Badge } from '@/web/components/ui/badge';
 import { Button } from '@/web/components/ui/button';
 import { useUrlFilter } from '@/web/lib/url-filter';
+import { SuggestedTransfersLink } from '../transfers/transfers-page';
 import { type RegisterSort, totalsQuery } from './queries';
 import { Register } from './register';
 import { useTransactionEditor } from './use-transaction-editor';
@@ -34,6 +35,7 @@ export function TransactionsPage() {
                 : setFilter((previous) => previous, { view: undefined })
             }
           />
+          <SuggestedTransfersLink />
           <Button onClick={add}>
             <Plus aria-hidden /> Add transaction
           </Button>

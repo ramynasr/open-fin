@@ -4,13 +4,22 @@ import type { Database, Db } from '../../db/client.ts';
 import {
   accounts,
   attachments,
+  recurringOccurrences,
+  recurringSeries,
   transactionExternalIds,
   transactions,
   transactionTags,
   transfers,
 } from '../../db/schema/index.ts';
 import { addAccount, addCategory, addPayee, addTag, createTestDb } from './testing.ts';
-import { createTransaction, type NewPart, setParts, updateTransactions } from './transactions.ts';
+import {
+  createTransaction,
+  linkOccurrences,
+  type NewPart,
+  setParts,
+  updateEach,
+  updateTransactions,
+} from './transactions.ts';
 
 let db: Database;
 let accountId: string;
@@ -312,6 +321,16 @@ describe('fields set by hand', () => {
     });
   });
 
+  it('do not name a rule that leaves a transaction without a category', () => {
+    const { id } = createTransaction(db, { ...base(), categoryId: food }, 'import');
+    updateTransactions(db, [id], { categoryId: null }, 'rule');
+    expect(read(id)).toMatchObject({ categoryId: null, categorySource: null, manualFields: [] });
+    // The owner can choose to have none.
+    updateTransactions(db, [id], { categoryId: food }, 'rule');
+    updateTransactions(db, [id], { categoryId: null }, 'manual');
+    expect(read(id)).toMatchObject({ categorySource: 'manual', manualFields: ['category'] });
+  });
+
   it('are left alone by rules, unless the owner says otherwise', () => {
     const tag = addTag(db, 'Trip').id;
     const { id } = createTransaction(db, { ...base(), categoryId: food }, 'manual');
@@ -535,5 +554,101 @@ describe('changing many at once', () => {
     updateTransactions(db, ids, { notes: 'Bulk', addTagIds: [tag] }, 'manual');
     expect(prepare.mock.calls.length).toBeLessThan(12);
     expect(ids.map(tagsOf)).toEqual(ids.map(() => [tag]));
+  });
+});
+
+it('marks what the owner chose before an import saved it, also when that was nothing', () => {
+  const chosen = createTransaction(
+    db,
+    { ...base(), categoryId: transfer, manualFields: ['category', 'excludeFromPlan'] },
+    'import',
+  );
+  expect(chosen).toMatchObject({
+    ...{ categorySource: 'manual', manualFields: ['category', 'excludeFromPlan'] },
+    derivedExclusions: ['excludeFromReports'],
+  });
+  const { id } = createTransaction(db, { ...base(), manualFields: ['category'] }, 'import');
+  updateTransactions(db, [id], { categoryId: food, notes: 'x' }, 'rule');
+  expect(read(id)).toMatchObject({ categoryId: null, categorySource: null, notes: 'x' });
+});
+
+it('gives each transaction changes of its own, as one after another would', () => {
+  const trip = addTag(db, 'Trip').id;
+  const make = () => [
+    createTransaction(db, base(), 'import').id,
+    createTransaction(db, { ...base(), notes: 'Mine', reviewed: true }, 'manual').id,
+    createTransaction(db, { ...base(), categoryId: transfer }, 'import').id,
+    createTransaction(db, { ...base(), parts: [{ amount: -400 }, { amount: -600 }] }, 'import').id,
+    createTransaction(db, base(), 'import').id,
+  ];
+  const changes = [
+    { categoryId: transfer, addTagIds: [trip] },
+    { categoryId: food, notes: 'Theirs', reviewed: false },
+    { categoryId: food },
+    { categoryId: food, reviewed: true },
+    {},
+  ];
+  const exclusions = [{ excludeFromPlan: false }, {}, { excludeFromReports: true }, {}, {}];
+  const [together, single] = [make(), make()];
+  const changed = updateEach(
+    db,
+    together.map((id, index) => ({
+      ...{ id, changes: changes[index] ?? {}, exclusions: exclusions[index] },
+    })),
+    'rule',
+  );
+  single.forEach((id, index) => {
+    updateTransactions(db, [id], changes[index] ?? {}, 'rule');
+    updateTransactions(db, [id], exclusions[index] ?? {}, 'rule');
+  });
+  const plain = (id: string) => {
+    const { id: _, createdAt: __, updatedAt: ___, ...row } = read(id);
+    return { ...row, tags: tagsOf(id) };
+  };
+  expect(together.map(plain)).toEqual(single.map(plain));
+  expect(plain(together[0] as string)).toMatchObject({
+    ...{ excludeFromPlan: false, excludeFromReports: true, tags: [trip] },
+    derivedExclusions: ['excludeFromReports'],
+  });
+  expect(changed.toSorted()).toEqual(together.slice(0, 4).toSorted());
+});
+
+describe('linking to recurring occurrences', () => {
+  it('gives each transaction its own, takes links away, and leaves everything else alone', () => {
+    const seriesId = db
+      .insert(recurringSeries)
+      .values({
+        ...{ name: 'Rent', kind: 'bill', amount: -1000, accountId, startDate: '2026-03-01' },
+        schedule: { every: 'month', interval: 1, days: [1] },
+      })
+      .returning()
+      .get().id;
+    const [march, april] = ['2026-03-01', '2026-04-01'].map(
+      (date) =>
+        db
+          .insert(recurringOccurrences)
+          .values({ seriesId, scheduledDate: date, dueDate: date })
+          .returning()
+          .get().id,
+    ) as [string, string];
+    const parts = [{ amount: -400 }, { amount: -600 }];
+    const split = createTransaction(db, { ...base(), parts }, 'import').id;
+    const whole = createTransaction(db, base(), 'import').id;
+    const part = partsOf(split)[0]?.id ?? '';
+    const before = read(whole);
+
+    linkOccurrences(db, [
+      { transactionId: split, occurrenceId: march },
+      { transactionId: whole, occurrenceId: april },
+      { transactionId: part, occurrenceId: april },
+    ]);
+    expect(read(split).recurringOccurrenceId).toBe(march);
+    const { updatedAt } = read(whole);
+    expect(read(whole)).toEqual({ ...before, recurringOccurrenceId: april, updatedAt });
+    expect(read(part).recurringOccurrenceId).toBeNull();
+
+    linkOccurrences(db, [{ transactionId: whole, occurrenceId: null }]);
+    expect(read(whole)).toEqual({ ...before, updatedAt: read(whole).updatedAt });
+    expect(read(split).recurringOccurrenceId).toBe(march);
   });
 });

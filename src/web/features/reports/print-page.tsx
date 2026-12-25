@@ -115,7 +115,7 @@ interface PaperProps {
 function PaperTables({ report, section, view }: PaperProps) {
   const { currency } = section;
   const { type, by, bucket, refunds } = report;
-  const span = fullPeriods(report, today());
+  const span = fullPeriods(report, today(), report.since ?? null);
   const money = (amount: number) => <Money amount={amount} currency={currency} />;
   const rows = reportRows(report, section);
   const label = `${describeReport({ ...report, view })}, ${currency}`;
@@ -148,7 +148,7 @@ function PaperTables({ report, section, view }: PaperProps) {
             ...(averages ? [averages] : []),
           ]}
         />
-        <MatrixNotes byTag={false} bucket={bucket} span={span} />
+        <MatrixNotes report={report} span={span} />
       </>
     );
   }
@@ -224,7 +224,7 @@ function PaperTables({ report, section, view }: PaperProps) {
           }))}
         />
       ))}
-      <MatrixNotes byTag={by === 'tag'} bucket={bucket} span={span} />
+      <MatrixNotes report={report} span={span} />
     </>
   );
 }

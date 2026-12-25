@@ -33,6 +33,10 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   reports.ts           report data from ledger lines; see "Reports"
   comparison.ts        what a period is compared with; see "Comparing periods"
   names.ts             the keys that keep names unique, and accent-free text for searching
+  rules.ts             what a rule is, and the engine that runs rules; see "Rules"
+  text-pattern.ts      regular expressions that somebody typed, matched in linear time
+  exclusions.ts        what a new category does to the exclusions of a line
+  recurrence.ts        the dates on which something that repeats falls due; see "Recurring"
   <feature>.ts         request/response schemas and types for one feature
 src/db/
   schema/<feature>.ts  Drizzle tables (complete schema lands in the foundation PR)
@@ -105,16 +109,19 @@ Requests for any other host name are refused, and so are changes sent by another
   When the owner clears one, the line counts there by its direction: out as spending, in as income.
 - **Netting**: spending for a group is `-sum(amount)` over expense-kind lines, so refunds reduce
   spending. Income is `sum(amount)` over income-kind lines.
-- **Transfers**: two transactions linked through `transfers`; edits to amount and date mirror;
-  an explicit unlink exists. Deleting one side keeps the row in `transfers`, but a link only counts
-  while neither side, nor the split a side is part of, is deleted. Restoring brings the link back,
-  in one currency and between two, unless an amount has changed since the first side was deleted or
-  both sides are in one account by now; then the row goes. Other changes keep it. The row remembers
-  the amounts (`rememberLinks`), so delete through `src/server/features/transactions`; one without
-  amounts, from before migration `0001_transfer-amounts`, comes back without that check. Whoever
-  links a side that has such a dormant row removes that row first.
-  Note: today a side that moved to a third account keeps its link also when that account has another
-  currency. F10 (splits and transfers) will treat a change of currency like a change of amount.
+- **Transfers**: two lines on two accounts linked through `transfers`, one with money out and one
+  with money in. A side is a whole transaction or a part of a split, never a split itself, and has
+  at most one link. A new amount goes to the other side only when both accounts have one currency
+  and the two amounts were exact opposites before (`mirrorsAmount` in the API). Otherwise each side
+  keeps its own: between two currencies, and also after an account got another currency, which never
+  changes a link or an amount. A new date goes to both in every case, and to everything else that a
+  split on the other side is linked to. Status, payee, notes and the like are each side's own. See "Transfers" under "Working with the data".
+- **Deleting a side** keeps the row in `transfers`, but a link only counts while neither side, nor
+  the split a side is part of, is deleted. Restoring brings the link back, unless an amount or a
+  currency has changed since the first side was deleted or both sides are in one account by now;
+  then the row goes. Other changes keep it. The row remembers the amounts and currencies
+  (`rememberLinks`), so delete through `src/server/features/transactions`; what a row from before
+  migrations `0001_transfer-amounts` and `0002_transfer-currencies` does not know is not checked.
 - **Balances**: derived. `balance(account, D)` = latest anchor on or before D plus the
   transactions after the anchor up to D. An anchor is the balance at the end of its day.
   Before the first anchor the balance is worked out backwards from it. Pending transactions
@@ -183,8 +190,8 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   counts the splits that changed only partly (`partly`).
 - The categories of a whole split picked by hand stay as they are, because its parts were given
   different ones on purpose; "all matching" and parts that are named do change them.
-- `changeInBulk(db, target, changes, 'rule')` runs a rule over transactions that are there already:
-  it leaves alone what the owner set by hand. Emit `transactions.changed` with its `changedIds`.
+- `changeInBulk` is for one change to many rows, picked or found by a filter. Rules do not go through
+  it, because they give each row a change of its own; see Rules.
 - `toReview` finds the lines that are not reviewed or have no category. It is only in `LedgerFilter`;
   the register offers it as its own view, `?view=review`.
 - `text` finds accents and capitals either way: "epicerie" finds "ÉPICERIE". Other searches do the
@@ -202,7 +209,8 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
 
 **Writing transactions.** Never insert or update `transactions` directly. Use
 `createTransaction`, `updateTransactions` and `setParts` from `src/server/lib/transactions.ts`, and
-say who makes the change: `manual`, `rule` or `import`. They keep these rules:
+say who makes the change: `manual`, `rule` or `import`. For many rows that each change differently,
+`updateEach` does in one go what `updateTransactions` does for one change. They keep these rules:
 
 - `manual_fields` lists what the owner set by hand: payee, category, tags, notes, reviewed and each
   of the two exclusions. Changes by a rule or an import skip those fields, unless `overwriteManual`
@@ -224,6 +232,55 @@ say who makes the change: `manual`, `rule` or `import`. They keep these rules:
   `removeTagIds`, because they may have changed as well.
 - The parts of a split add up to it, and share its account and date. A trigger copies those two, so
   a migration that rebuilds `transactions` must create the triggers again.
+
+**Transfers.** Link with `linkLines(db, [oneId, otherId], by)` from
+`src/server/features/transfers/link.ts`, which checks the two sides, drops what is left of older
+links and gives both a transfer category: "Card payment" when the money goes into a credit account,
+else "Transfers", unless they have one. `transferLine` is for what the owner enters in a form, and
+can add the other side too. Never insert into `transfers` directly.
+
+- `updateTransactions` and `setParts` know nothing of links. A feature that lets the owner change the
+  amount, date or parts of a transaction calls `changeTransaction` from
+  `src/server/features/transactions/write.ts`, which moves the other side along in the same database
+  transaction, or refuses with the code `linked_transfer` and changes nothing.
+- The other side follows also when it is cleared or in a closed account. It cannot follow when it is
+  a part of a split, which would no longer add up: the amount is then changed from there.
+- A new date can move the other side across a balance that was entered or came from the bank. As a
+  balance holds what happened up to the end of its day, that changes what the other account holds
+  from then on, like moving the transaction there by hand does.
+- `transfer_rejections` holds the pairs that the owner turned down or unlinked, in the order they
+  had then. `undoLink` takes a link back without that, and is only for Undo. It brings the categories
+  back too, unless one was changed since.
+- `suggestTransfers` offers opposite amounts in one currency, on two accounts and at most five days
+  apart, that are not linked and have no other category set by hand. Each line is in one suggestion
+  at most: that of the closest date, whichever side came first, and then of the older line, which is
+  the one with the lower id.
+
+**Linking from an import.** An import or a rule that finds both sides of a transfer calls `linkLines`
+with `import` or `rule`, inside its own database transaction if it likes, and passes the ids it
+returns to `emit`. It then keeps what the owner decided:
+
+- A category set by hand stays, also when it is not one for transfers; the line then keeps counting
+  as that category. Any other is replaced by the transfer category.
+- Two lines that are linked to each other already are done. It returns no ids and changes nothing.
+
+Rules come first: they decide on the drafts, then the rows are saved and linked, and then
+`transactions.changed` goes out, on which no rules run. The transfer category replaces that of a rule,
+and later runs leave it. One thing waits for the next run: a rule that names an exclusion as off. The
+link sets both exclusions, as nothing says that a rule had left one off, and that run takes it off again.
+
+It refuses any other pair that it does not link, always with a 422 and one of the codes below. A refusal
+changes nothing, also inside a larger database transaction, so catch it and go on with the next pair.
+
+| Code | The pair |
+| --- | --- |
+| `missing_side` | One of the two was deleted, or was never there |
+| `rejected_pair` | The owner turned it down or unlinked it, in either order. Only for `import` and `rule` |
+| `already_linked` | One of the two is linked to a third line |
+| `split_side` | One of the two is a whole split. Give the part instead |
+| `same_account` | Both are in one account |
+| `same_direction` | Both are money out or both money in, or one of them is zero |
+| `other_amount` | In one currency, the amounts are not each other's opposite |
 
 A bank's own ids go in `transaction_external_ids`, one row per source, because a transaction can
 have one from a file, one from a sync and a new one once it posts. Look rows up there by account,
@@ -262,6 +319,147 @@ outside the database transaction, call `await emit('transactions.changed', …)`
 when the server starts and then once a day. One that fails, is cut short or takes over ten minutes
 runs again within the hour, so it must be safe to repeat.
 
+**Rules.** A rule says what to look for and what to change. `src/shared/rules.ts` has their form and
+the engine, which is pure and never throws: `prepareRules` makes stored rules ready, each then has
+`matches` for one row, and `decide` takes the rules that match and says what changes, and which rule
+decided on each field. Imports, new entries by hand, previews and runs over what is there already all go
+through `findRules` and `decide` in `src/server/features/rules/run.ts`, so a run does exactly what its
+preview showed. `runRules` does the same for a single row, without the pauses and limits below.
+
+- From the top down, the first rule to name a field decides on it, and tags add up. A rule with
+  `stopProcessing` that matches ends the run for that row. Every rule sees the row as it was before
+  any of them, so a rule never matches the payee that another one has just given. For the same reason
+  a second run can find more to do: a rule that looks for that payee only matches from then on.
+- Asked for one rule only, a run writes what that rule decides. The rules above it still go first.
+- Text is compared without case, accents and repeated spaces (`matchText`), and only its first 1,000
+  characters. The samples of a preview show no more of it either. The words of a group must
+  all be there in their order, and any one group will do. "Bank text" is `original_description`. An
+  entry by hand has none, so the payee stands in for it. An entry by hand is a transaction with
+  neither a bank text nor an import.
+- A regular expression goes through `readPattern` and never through `RegExp`, which a short pattern
+  can keep busy for years. It works on the text as it is compared, reads its first 200 characters,
+  and has no references back and no looking around. Never build SQL from a pattern. `[À-Ö]` or `[가]`
+  is refused, because the text has no such characters once it is folded.
+- An amount is a direction and a size: "out, more than 50" is every amount below -50.00. `between`
+  includes both ends. Zero is neither in nor out. Sizes are in the currency of the account.
+- A field the owner set by hand stays as it is, whatever happens to the others, unless
+  `overwriteManual` is set. A note is only added where there is none, also then. A side of a linked
+  transfer keeps its category.
+- An exclusion that a rule names wins over the one a transfer category brings, also when two
+  different rules give them. One that is the same as what the category brings is the category's, and
+  goes when that does.
+- Rules leave splits alone, both the whole and its parts. Those were divided on purpose.
+- Stored rules are read with `readRule`. One that it cannot read does not run, and the list says so. A
+  category, tag or account that is gone is left out of the rule, and never makes it match more.
+- `POST /api/rules/preview` gives counts, samples and a `token`. `POST /api/rules/apply` takes the
+  token and the same `ruleId` and `overwriteManual`. It answers 409 `preview_outdated` when it would
+  make other changes, or replace other values than the preview showed. A token of a draft also works
+  for the rule it is saved as. There is no undo: the owner agrees to the counts first.
+- `match_count` counts the transactions a rule decided something about, in real runs only, never in a
+  preview. The demo data makes these counts up, like everything else in it.
+
+**Rules never hold up the server.** They run over every transaction, on the one thread there is.
+
+- What a rule costs is counted in steps (`Work`), not in time, so it does not depend on how busy the
+  machine is. After every slice of about 20 ms other requests get their turn.
+- One rule may take a second or two and all of them together some ten. Beyond that a preview or a run
+  answers 422 `rule_too_slow` and names the rule in `details.ruleId`. An import leaves that rule out for
+  all of its rows, not only for those that were left, and goes on.
+- A preview stops when whoever asked for it has left. Give `previewRules` the signal of the request.
+- A rule is refused when it is saved with patterns that are too large, by themselves or together. There
+  is room for 300 rules, and the lists in a rule have limits too. It adds at most 10 tags, because each
+  of them makes the write below longer.
+- A run works out its changes while others may write, and saves them in one database transaction, only
+  if nothing was written in between. Otherwise it starts over. That one write cannot be cut into
+  slices, so it is made of few statements, however many rules and rows there are. It is the longest
+  that others wait: under a second for 30,000 rows, and one to three when each of them gets 10 tags.
+  Tags of several rules add up, and so does that time.
+
+**Rules on an import or a sync.** *Before saving*, emit `import.normalise` with `{ db, drafts, slowRuleIds: [] }`. That runs the rules,
+in the phase `rules`, over the drafts as earlier phases left them.
+
+- Rules may change `payeeName`, `categoryId`, `tagIds`, `notes`, `reviewed` and the two exclusions. They
+  replace what the file said, except a note. They never change the account, date, amount, status, ids
+  or `originalDescription`.
+- A category from a rule comes with `categorySource: 'rule'`. One that you fill in yourself, before or
+  after, is `'import'`.
+- **Leave the exclusions undefined**, unless the file or the owner says something about them.
+  `createTransaction` works them out from the category, and what is given wins over that. A rule that
+  changes one that was given updates it, so what is on the draft afterwards is always right to save.
+- Nothing is saved or counted, so a preview can be made as often as needed, each time from fresh
+  drafts. A rule that changes in the meantime only counts once the preview is made again.
+- `slowRuleIds` has the rules that were left out because they took too long. Show the owner their
+  names: in the preview, in the result of the import once it is saved, and for a sync, which has no
+  preview, with its result.
+- `ruleExclusions` has the exclusions that rules name themselves, apart from what a category brings. It
+  is for `fillFromDraft` below. Leave it as it is.
+- A listener that fails makes the emit fail. Let it: the preview is not made, nothing is saved, and
+  the owner sees the error and can try again. Never go on without the rules, because rows without
+  their categories look just like rows that no rule is for. A sync does the same and leaves its cursor
+  where it was, so the next one brings the same rows.
+
+*What the owner chose in the preview* is set by hand. Put the value on the draft and its field in
+`manualFields`, for example `{ categoryId: null, manualFields: ['category'] }` for "no category". Rules
+leave such a field alone when the preview is made again, and `createTransaction` saves it as set by
+hand (`manual_fields`, and `category_source` `manual`) although the import adds the row. So a run of the
+rules keeps it later on. A choice for a whole category of the file, such as "their Groceries is our
+Food", is a mapping and no such choice. To tell whether the owner has worked on a row since, compare
+its `manual_fields` with those of the draft.
+
+*From a draft to a new row*, call `createTransaction(db, values, 'import')`, also for a sync, with the
+draft as `values` except:
+
+| On the draft | In the row |
+|---|---|
+| `payeeName` | `payeeId`: from `payeeIdFor(db, name)`, or null without a name |
+| `externalId` | `externalIds: [{ source, externalId }]` |
+| `ruleIds` | nothing; keep them for `transactions.changed` |
+| `ruleExclusions` | nothing; a new row takes the exclusions of the draft |
+| nothing | `importBatchId`: the batch. A sync has one for each run |
+
+A row with neither a batch nor a bank text counts as entered by hand. Most rules then skip it.
+
+*A draft that matches a transaction* that is there already, such as a pending one that has cleared
+or one the owner entered, never replaces what that has. In the database transaction of the import, in
+this order:
+
+1. What the owner chose for it in the preview, if anything, as `manual`:
+   `updateEach(db, [{ id, changes, exclusions, manualFields: draft.manualFields }], 'manual')`, with only
+   the chosen fields in `changes` and `exclusions`. `manualFields` marks them as set by hand also when
+   the transaction has that value already, so no rule changes them later.
+   A split has its categories on its parts and answers 422 `split_category`, so leave the category out
+   for one, and do not offer it in the preview.
+2. `const ruleIds = fillFromDraft(db, id, draft)` from `src/server/lib/drafts.ts`, also without any
+   rules. It writes the category if there is none, as `import` or as `rule`, whichever it came from; the
+   tags, added to those there are; `reviewed`; and the exclusions. Those that the draft has because of
+   its category only come along with that category, and one that a rule names always does. A side of a
+   linked transfer gets no category, as in any run of the rules. It leaves alone what is set by hand,
+   on the transaction or in the draft, and everything on a split or a part. So an empty transaction
+   ends up just like a new row from the same draft.
+3. `updateTransactions(db, [id], …, 'import')` with the bank's own facts, and with a payee and a note
+   where there is none.
+4. The bank's id: insert `{ source, externalId, accountId, transactionId: id }` into
+   `transaction_external_ids`, so that the next sync knows the row. `createTransaction` does this for a
+   new row, and nothing else does it for a matched one.
+
+The row counts as a match for the rules that step 2 returns, which are none when nothing changed. To
+undo it later, keep the columns and the tags as they were before step 1. A draft that is a duplicate
+changes nothing and counts for nothing.
+
+So rules do run again when a pending row clears, on the text the bank posts, but the category they
+chose the first time stays.
+
+*After saving*, outside the database transaction, emit `transactions.changed` once for the batch, with
+`source: 'import'` or `'sync'`, never with `isNew`, and with `ruleIds`: those on the draft of every new
+row and those that `fillFromDraft` returned for every match, one after another with repeats, which is
+how they are counted. Rules do not run on this event,
+except for what the owner has just entered (`isNew`), and then only those with `applyToManual`. That
+includes the other side of a transfer when it is made along with the entry, but not one that was there
+already. An edit never runs them: it would bring back a tag that the owner has just taken off.
+
+*Undoing an import* does not lower `match_count`. It says how often a rule was of use, not how many
+transactions it stands for now. Emit `transactions.changed` without `ruleIds`.
+
 **Merging and deleting.** The database refuses to delete a category or payee that is in use. First
 call `reassignCategory`, `reassignPayee` or `reassignTag` from `src/server/lib/reassign.ts`, with the
 replacement or null. They change every record that refers to it, soft-deleted transactions
@@ -271,8 +469,12 @@ import batches), which the database does not check. A new JSON column that keeps
 tells the owner what refers to a record before it goes. Merge a category only into one of the same
 kind, because the exclusions of a transfer differ, and never take a transfer category away without
 another in its place. A filter with a category also covers what is under it. When that moves
-elsewhere, give its ids as `released`, and the filters name them from then on. Rules hold a payee's name, not its id: call `renamePayeeInRules` when
-it changes. Tell others with `emitChanged(db, ids)`. Ids inside longer text, such as a `dedupe_key`,
+elsewhere, give its ids as `released`, and the filters name them from then on. Rules hold a
+payee's name, not its id: call `renamePayeeInRules` when it changes. A rule that gives this payee then
+gives the new name, and one that looks for exactly this payee looks for both, because the bank goes on
+sending the old one. An account that is deleted
+stays in the rules for it: such a rule finds nothing there, and the owner is told. Tell others with
+`emitChanged(db, ids)`. Ids inside longer text, such as a `dedupe_key`,
 are not replaced.
 
 **Seed modules.** Add `src/db/seed/<feature>.ts` exporting `(context: SeedContext) => void` and list it
@@ -337,7 +539,7 @@ invented data in all its states.
 | Component | Use it for |
 |---|---|
 | `DataTable` | Every list of records: sorting, selection, sections, sub-rows, loading on scroll, cards below 640 px |
-| `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list |
+| `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list. `pending` from the press on Save until the answer: after "Discard changes" nothing may be written, so a form that waits for something before it sends the record adds `formState.isSubmitting` |
 | `Field` | A control in a form with its label, a hint, and what is wrong with it |
 | `ConfirmDialog` | Asking before an action; `typeToConfirm` when it cannot be undone |
 | `StatCard`, `DeltaBadge` | One headline figure; how a figure compares, and whether that is good |
@@ -356,6 +558,7 @@ invented data in all its states.
 | `FilterBar` | The filters of a page, with a chip for each active one. See "Filters" below |
 | `ChipRow` | Chosen things, each with a button to take it off |
 | `charts/`: `BarSeries`, `StackedBars`, `LineSeries`, `Donut` | One figure over time; its make-up over time; movement; shares of one total |
+| `charts/`: `Flow` | What came in on the left and where it went on the right, as shares of one total |
 | `charts/`: `Heatgrid`, `Sparkline` | Groups against periods; a trend inside a card or table row |
 
 - Charts take plain numbers and a `formatValue` callback. Colours come from
@@ -511,7 +714,11 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - Lines outside the range are left out, so several reports can come from one read of a longer range.
   Give `reportLines` the same range then, as its last argument.
 - A range of more than 240 periods is shown from its first line to its last. By day, that is more than
-  366.
+  366. A report with averages takes its periods from `periodsShown` instead: without a limit, or with
+  too many, they go from the day the records begin until today, so that months before the first line
+  of a filter count as zero. An older line, from an account that is left out of reports but shown,
+  makes them begin earlier, and a line dated after today makes them end later. The limits that the
+  range does have still cut them off.
 - Code can also ask for the bucket `day`, for a running total. The API and `/reports` do not offer it.
 - A `Report` has a section per currency, the default one first and none for a currency without lines.
   Each has a `total`, one figure per period, and `groups` with a figure per period and their
@@ -536,9 +743,14 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   when it comes in. Only then does a figure have `leftOut`, the number of such lines among those of its
   `amount`, and `leftOutRefunds`, the same for refunds shown apart. The page says so above the figures
   and beside each group.
+- A share or a change in percent comes from `shareOf` in `src/shared/rounding.ts`, and is shown with
+  `shareText`. It is rounded once, from the exact ratio to the tenth of a percent that is shown, halves
+  away from zero. Never round it on the way. Only the donut works out its own, in whole percents, also
+  rounded once. A column of shares sorts by `shareOrder`, as two that differ can look the same.
 - Averages come from `src/shared/report-table.ts`, for the screen, the file and paper alike.
-  `fullPeriods` gives the periods that are over and that the dates cover from the first day to the last:
-  a month in progress, or cut short by the dates, is not in an average. A period without lines counts as
+  `fullPeriods` gives the periods that are over, and that both the dates and the records cover from the
+  first day to the last: a month in progress, cut short by the dates, or from before the records begin
+  is not in an average. The day they begin is `since` in the answer. A period without lines counts as
   zero. The result is rounded to the nearest cent, halves away from zero.
 - The `period` of a drill-down may be several, `2026-01..2026-11`. That opens the lines behind an average.
 - `GET /api/reports/export` takes the same query with a `layout`. `flat` has a row per group and period,
@@ -566,6 +778,77 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   `src/web/features/reports/` has `useReport` and `reportLinesOptions` in `queries.ts`, `LinesPanel` in
   `lines-panel.tsx`, and `ReportChart`, `GroupTable`, `ReportMatrix` and `NetTable`, which draw one
   currency of a report.
+
+## Recurring
+
+A series is a schedule with an amount, a payee and an account. An occurrence is one due date of it.
+
+- **Dates** come only from `src/shared/recurrence.ts`, which is pure: `occurrencesBetween(series, range)`
+  and `nextOccurrences(series, from, count)`. The rules for short months, weeks and ends are at its top.
+- **Generation** keeps a row for each date up to 13 months ahead. It runs when a series is saved and in
+  the `daily` hook. The setting `recurring.horizon` holds the day every series has got to, and `extendAll`
+  starts after it. So nothing is missing when the app did not run for years, and a date that was dropped,
+  dismissed or moved never comes back. Whatever makes or changes a series calls `extendAll` first, and
+  then makes dates up to that same day, which is later than 13 months ahead after the clock was wrong. A
+  series that is entered or changed while the clock is years ahead takes that day for today: its dates
+  begin then, or every date before it keeps the old values as its own. Another date repairs one that was
+  entered then, but nothing repairs one that was changed: delete it and enter it again.
+- A new series also gets the past 12 months, and keeps of those what matching finds paid and what is at
+  most 10 days late.
+- **A bill that falls due once has exactly one occurrence**, however far off that is, and a change of the
+  bill changes it (`changeOnce`). It takes the new day, and a new amount or exclusion also where it had its
+  own; its notes stay. Once paid it keeps its day and its payment, and nothing new falls due. A dismissed
+  one moves and stays dismissed. Ending the bill dismisses it, and taking the end away opens it again,
+  also when the owner had dismissed it before. A bill that used to repeat also keeps what was paid,
+  dismissed or overdue by then: with four overdue months and the new date, five are open.
+- **An occurrence that was paid early** is open again when its payment is unlinked or deleted, on the day
+  it is due, which can still be to come.
+- **A change of a series** applies to what is open and due from today on. An open occurrence is made
+  again from the schedule unless it has values of its own. What is paid, dismissed, overdue or changed by
+  hand stays, and the nearest new date gives way to it. What was due before today keeps its old amount.
+  An amount set by hand is never changed by a new amount of a series that repeats. `edited` stops counting it once
+  its date has passed, because every amount of then is stored the same way. An occurrence with only a
+  note is `edited` too: it keeps its date, but follows a new amount.
+  Ending a series removes every open occurrence that is due after the end; the due date counts, and not
+  the scheduled one. A payment for a date after the end can still be unlinked or deleted: that date is
+  then dismissed instead of open.
+- **Kind and exclusions are not kept per date.** An occurrence reads them from its series, so changing them
+  there also changes how the past ones read, paid ones included. Only an `excludeFromPlan` of its own stays.
+- **A date moved by hand past the end** of its series stays until the schedule, the start or the end of the
+  series changes, or the series is ended. If it is dismissed, it can be restored. What the schedule itself
+  had after the end cannot (409 `after_end`), and `afterEnd` says so beforehand.
+- **A payment the owner unlinked** is refused by the whole series, and that is noted with an occurrence.
+  When a change removes every occurrence, one of those that were refused stays as dismissed to keep the
+  note. It stays dismissed when the series goes on again.
+- **A stored schedule is checked whenever it is read.** One that cannot be read is null, gets no more
+  dates and has the `problem` `schedule_unreadable`. Every other series goes on, and it can still be ended,
+  deleted or given another schedule. A start or end date that cannot be read has the same effect. A new
+  schedule alone does not repair it; send the date as well.
+- **A transfer** that repeats needs two accounts in the same currency (422 `other_currency`). Marking one as
+  paid creates only the side it leaves.
+- **Matching** is `settle(db)`, in the phase `match` of `transactions.changed` and `daily`. It looks at
+  all open occurrences, so it needs no list of what changed and may run at any time. Rules are in
+  `matching.ts` and in `amountFits` of `src/shared/recurring.ts`: same payee, same account, 10 days, the
+  amount of the occurrence. A split is matched by its total. The closest date goes first, then the closest
+  amount, the oldest occurrence and the oldest payment. What is still equal goes by id, older first.
+- The link is `transactions.recurring_occurrence_id`, written with `linkOccurrences`. `status` is `paid`
+  exactly when a live transaction has the link. The owner takes a link away, which the whole series
+  remembers, and so does deleting the transaction. **Matching itself only adds links**, with one exception:
+  it lets go of a transaction that was moved to an account in another currency. On a deleted transaction
+  the link stays only if it was made by hand, so that restoring it brings the link back.
+- A linked transaction changes in nothing else: its category and exclusions stay what they were.
+- Totals per month and year count occurrences by due date, with the real amount once paid.
+  `totalRanges` says which: this month, and the 12 full months after it.
+- Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&status&seriesId`. The
+  answer is `{ horizon, occurrences }`. No dates are made after `horizon`, so a list for a later range is
+  incomplete: work those dates out with `occurrencesBetween`. Ask for what is overdue without `from`,
+  because it can be from any time before.
+- `amount` is what to count, and `overdue` is worked out from the day it is read. `excludeFromPlan` and
+  `excludeFromReports` are what the occurrence and its series say. Whoever counts them, such as the plan,
+  also applies the exclusions of the account and of the transaction that paid it.
+- **Deleting an account** deletes the series from and into it for good, with their dates. There is no way to
+  restore an account. The transactions on other accounts stay and lose their link. Closing an account
+  changes nothing about its series except `problem`, so opening it again leaves them as they were.
 
 ## Comparing periods
 
@@ -603,8 +886,10 @@ changeFrom(amount, before, { isPartly: partlySince !== null }); // { amount, sha
 `GET /api/spending` takes a `period` (`2026-05`, `2026-Q2`, `2026`), `by`, `compare` and the shared
 filter. The period takes the place of the filter's dates. `buildSpending` in `src/shared/spending.ts`
 makes the whole answer from one read of the ledger: `current` is the spending report of the period,
-`history` that of the twelve periods up to it, and each section of `current` also has what it is
-compared with, the running total per day, and what is uncategorised or not reviewed.
+`income` the income report of the same days, by the categories under the top one, and `history` the
+spending of the twelve periods up to it. `current` has a section for each currency in any of these or
+in the comparison. Each also has what it is compared with, the running total per day, and what is
+uncategorised or not reviewed.
 
 `/spending` keeps its settings in its URL. Without `period` a link moves with today. Pressing a group
 goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in.

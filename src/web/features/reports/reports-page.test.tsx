@@ -13,6 +13,7 @@ import {
   sumLines,
 } from '@/shared/reports';
 import { App } from '@/web/app';
+import { formatDate } from '@/web/lib/date-text';
 import { testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { periodLabel } from './report-search';
@@ -60,7 +61,7 @@ const base: LedgerLine[] = [
 const dollars = line(106, -700, [car], { currency: 'USD', accountId: testId(3) });
 
 /** Answers as the server does, from these lines. The filter is not applied. */
-function serve(lines: LedgerLine[]) {
+function serve(lines: LedgerLine[], since = '2000-01-01') {
   const asked: string[] = [];
   vi.stubGlobal('fetch', async (input: string) => {
     const url = new URL(input, 'http://localhost');
@@ -72,7 +73,7 @@ function serve(lines: LedgerLine[]) {
     const { dates } = filterQuery.parse(query);
     const range = resolveRange(dates ?? { kind: 'all' }, today());
     if (url.pathname === '/api/reports') {
-      return Response.json(buildReport(lines, config, testReference, range));
+      return Response.json({ ...buildReport(lines, config, testReference, range), since });
     }
     const drill = drillQuery.parse(query);
     const items = reportLines(lines, config, testReference, drill);
@@ -136,6 +137,35 @@ it('starts with last month by category, and opens a category into its parts', as
   ]);
   expect(screen.getByRole('figure', { name: 'Spending by category' })).toBeTruthy();
 }, 30_000);
+
+it('rounds a share once, from the exact one', async () => {
+  // 92.447%, which would be 92.5% by way of 92.45%.
+  serve([line(101, -92447, [food]), line(102, -7553, [car])]);
+  open();
+  expect(texts(await table('Spending by category, CAD'))).toEqual([
+    'Food | $924.47 | 92.4% | 1',
+    'Car | $75.53 | 7.6% | 1',
+    'Total | $1,000.00 | 2',
+  ]);
+});
+
+it('sorts shares that look the same by what is behind them', async () => {
+  // 47.15%, 26.44% and 26.41%.
+  serve([line(101, -4715, []), line(102, -2644, [food]), line(103, -2641, [car])]);
+  open();
+  const grid = await table('Spending by category, CAD');
+  const inOrder = (direction: string) => {
+    fireEvent.click(within(grid).getByRole('button', { name: 'Share of total' }));
+    const head = within(grid).getByRole('columnheader', { name: 'Share of total' });
+    expect(head.getAttribute('aria-sort')).toBe(direction);
+    return texts(grid)
+      .slice(0, 3)
+      .map((row) => row.split(' | ').slice(0, 3).join(' '));
+  };
+  const largestFirst = ['Uncategorised $47.15 47.2%', 'Food $26.44 26.4%', 'Car $26.41 26.4%'];
+  expect(inOrder('descending')).toEqual(largestFirst);
+  expect(inOrder('ascending')).toEqual(largestFirst.toReversed());
+});
 
 it('keeps every setting in the URL, and leaves out the ones that change nothing', async () => {
   serve(base);
@@ -571,6 +601,33 @@ it('prints the whole table, with every sub-category open', async () => {
   vi.stubGlobal('print', print);
   fireEvent.click(screen.getByRole('button', { name: 'Print or save as PDF' }));
   expect(print).toHaveBeenCalledOnce();
+});
+
+it('takes averages from where the records begin, on screen and on paper', async () => {
+  const [before, last] = [-2, -1].map((by) => addPeriods(periodOf(today(), 'month'), by));
+  const since = `${before}-02`;
+  serve(overTime, since);
+  open('?view=matrix&date=recent-3-month');
+  const grid = await table('Spending by category per month, CAD');
+  // Without the month they begin in: 65.00, and not (30.00 + 65.00) / 2.
+  expect(texts(grid)[0]).toContain('$106.00 | $65.00 | ');
+  const note = `Averages are over one full month: ${periodLabel(last ?? '')}.`;
+  expect(screen.getByText(/^Averages are/).textContent).toContain(note);
+  expect(screen.getByText(/^Averages are/).textContent).toContain(
+    `The records begin on ${formatDate(since)}.`,
+  );
+  cleanup();
+  serve(overTime, since);
+  open('/print?view=matrix&date=recent-3-month');
+  await screen.findByText(new RegExp(`^${note}`));
+  expect(document.body.textContent).toContain('$65.00');
+  expect(document.body.textContent).not.toContain('$47.50');
+  cleanup();
+  serve(overTime, `${last}-02`);
+  open('?view=matrix&date=recent-3-month');
+  expect(
+    await screen.findByText(/^There are no averages, .* a full month of records/),
+  ).toBeTruthy();
 });
 
 it('prints refunds as a column beside totals, and names the periods of its averages', async () => {

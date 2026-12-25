@@ -4,6 +4,7 @@ import {
   buildReport,
   type Drill,
   drillQuery,
+  periodsShown,
   type Report,
   type ReportConfig,
   type ReportGroup,
@@ -248,6 +249,15 @@ describe('what counts', () => {
   });
 });
 
+it('rounds the share of a group once, to the tenth of a percent that is shown', () => {
+  const sharesOf = (...amounts: number[]) =>
+    only(build(amounts.map((amount, index) => line(index ? 'home' : 'food', -amount)))).groups.map(
+      ({ share }) => share,
+    );
+  expect(sharesOf(92_447, 7553)).toEqual([9240, 760]);
+  expect(sharesOf(7355, 2645)).toEqual([7360, 2650]);
+});
+
 describe('currencies', () => {
   it('are kept apart, the default one first', () => {
     const { currencies } = build([
@@ -280,9 +290,9 @@ describe('order and shares', () => {
     expect(names(lines.toReversed())).toEqual(['Oak', 'Étoile', 'Fern', 'zebra']);
   });
 
-  it('gives shares in hundredths of a percent of the total', () => {
+  it('gives shares of the total, to the tenth of a percent', () => {
     const lines = [line('food', -1), line('home', -2)];
-    expect(only(build(lines)).groups.map(({ share }) => share)).toEqual([6667, 3333]);
+    expect(only(build(lines)).groups.map(({ share }) => share)).toEqual([6670, 3330]);
   });
 
   it('gives no share of a total that is zero or less', () => {
@@ -335,6 +345,16 @@ describe('periods', () => {
     // Twenty years are still shown whole.
     expect(count('2010-01-01', '2029-12-31')).toBe(240);
     expect(count('2010-01-01', '2030-01-31')).toBe(4);
+  });
+
+  it('can have periods that are given, or none', () => {
+    const range = { from: '2026-01-01', to: '2026-04-30' };
+    const report = buildReport(lines, defaults, records, range, ['2025-12', '2026-01']);
+    expect(report.periods).toEqual(['2025-12', '2026-01']);
+    expect(only(report).periods).toHaveLength(2);
+    const bare = buildReport(lines, defaults, records, range, []);
+    expect(bare.currencies[0]?.total).toEqual(only(build(lines, {}, range)).total);
+    expect(bare.currencies[0]?.groups[0]?.periods).toEqual([]);
   });
 
   it('lists every period between the first line and the last, however many there are', () => {
@@ -897,4 +917,44 @@ describe('reportQuery', () => {
       expect(reportQuery.safeParse(query).success).toBe(false);
     },
   );
+});
+
+describe('the periods of the records', () => {
+  const on = '2026-05-17';
+  const few = [line('food', -1, { date: '2026-03-05' }), line('food', -1, { date: '2026-04-05' })];
+  const shown = (
+    from: string | null,
+    to: string | null,
+    since: string | null,
+    { given = few, bucket = 'month' as const } = {},
+  ) => {
+    const keys = periodsShown(given, bucket, { from, to }, { on, since });
+    return [keys[0], keys.at(-1), keys.length];
+  };
+
+  it('are those of the dates', () => {
+    expect(shown('2025-01-10', '2026-12-31', '2026-02-01')).toEqual(['2025-01', '2026-12', 24]);
+    expect(shown('2006-06-01', '2026-05-17', null)).toEqual(['2006-06', '2026-05', 240]);
+  });
+
+  it('begin with the records and go on until today when the dates have no limit', () => {
+    expect(shown(null, on, '2025-01-20')).toEqual(['2025-01', '2026-05', 17]);
+    expect(shown(null, null, '2025-01-20')).toEqual(['2025-01', '2026-05', 17]);
+    expect(shown(null, '2025-12-31', '2025-01-20')).toEqual(['2025-01', '2025-12', 12]);
+    expect(shown('2026-02-01', null, '2025-01-20')).toEqual(['2026-02', '2026-05', 4]);
+    // What is left out of reports can be older, and a line can be of a day to come.
+    const given = [
+      line('food', -1, { date: '2024-12-31' }),
+      line('food', -1, { date: '2026-07-01' }),
+    ];
+    expect(shown(null, null, '2025-01-20', { given })).toEqual(['2024-12', '2026-07', 20]);
+    expect(shown(null, null, '1990-01-05')).toEqual(['1990-01', '2026-05', 437]);
+  });
+
+  it('are none without records, and those with records when the dates have too many', () => {
+    expect(shown(null, on, null, { given: [] })).toEqual([undefined, undefined, 0]);
+    expect(shown('0001-01-01', '9999-12-31', '2025-01-20')).toEqual(['2025-01', '2026-05', 17]);
+    expect(shown('1990-01-01', '2026-04-30', '2025-01-20')).toEqual(['2025-01', '2026-04', 16]);
+    expect(shown('1900-01-01', '1950-12-31', '2025-01-20')).toEqual([undefined, undefined, 0]);
+  });
 });

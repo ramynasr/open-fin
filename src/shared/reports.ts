@@ -14,6 +14,7 @@ import { type Filter, none } from './filters.ts';
 import { countsIn, type LedgerLine } from './ledger.ts';
 import type { CategoryKind, colourNames } from './lists.ts';
 import { byCurrency, type Currency, currencies, currencySchema } from './money.ts';
+import { shareOf } from './rounding.ts';
 
 export const reportTypes = ['spending', 'income', 'net'] as const;
 export const reportGroupings = ['category', 'payee', 'tag', 'account'] as const;
@@ -145,7 +146,7 @@ export interface ReportGroup extends Figure {
   name: string;
   /** The record's own colour. A category that takes it from the one above has none. */
   colour: Colour | null;
-  /** Hundredths of a percent of the total. Null when the total is zero or less. */
+  /** What it is of the total, as `shareOf` gives it. Null when the total is zero or less. */
   share: number | null;
   /** One for each of the report's periods. Null when the group has no lines in it. */
   periods: (Figure | null)[];
@@ -169,6 +170,8 @@ export type ReportRange = Partial<Report['range']>;
 export interface Report<Bucket extends ReportBucket = (typeof reportBuckets)[number]>
   extends ReportConfig<Bucket> {
   range: { from: string | null; to: string | null };
+  /** The day the records begin, null without any. The API adds it, for the averages. */
+  since?: string | null;
   /** The keys of the buckets, in order and without gaps. */
   periods: string[];
   /** Only currencies with lines of this type, the default one first. Never added together. */
@@ -318,6 +321,8 @@ export function buildReport<Bucket extends ReportBucket>(
   config: ReportConfig<Bucket>,
   records: ReportRecords,
   { from = null, to = null }: ReportRange,
+  /** The buckets to show, in place of those of the range. None for figures of the whole range alone. */
+  shownPeriods?: string[],
 ): Report<Bucket> {
   const parents = parentsIn(records.categories);
   const tallies = new Map<Currency, Tally>();
@@ -342,7 +347,7 @@ export function buildReport<Bucket extends ReportBucket>(
     }
   }
 
-  const periods = periodsOf(dates.sort(), { from, to }, config.bucket);
+  const periods = shownPeriods ?? periodsOf(dates.sort(), { from, to }, config.bucket);
   const label = labeller(lines, config, records);
   return {
     ...config,
@@ -358,8 +363,7 @@ export function buildReport<Bucket extends ReportBucket>(
             key,
             ...label(key),
             ...child.figure,
-            share:
-              total.amount > 0 ? Math.round((child.figure.amount * 10_000) / total.amount) : null,
+            share: total.amount > 0 ? shareOf(child.figure.amount, total.amount) : null,
             periods: periods.map((period) => child.periods.get(period) ?? null),
             // Lines directly in a category are only worth a row beside its sub-categories.
             children: [...child.children.keys()].every((id) => id.startsWith(ownPrefix))
@@ -383,6 +387,26 @@ function periodsOf(dates: string[], range: ReportRange, bucket: ReportBucket): s
   const [from, to] = [range.from ?? first, range.to ?? last];
   if (from && to && !isLong({ from, to }, bucket)) return bucketsIn({ from, to }, bucket);
   return first && last ? bucketsIn({ from: first, to: last }, bucket) : [];
+}
+
+/**
+ * The buckets of a range for a report with averages. Where the range has no limit, or has too many
+ * buckets, they go from the day the records begin until today: from its first line to its last, a
+ * report of a few lines would miss the periods without any. `lines` are sorted by date.
+ */
+export function periodsShown(
+  lines: readonly LedgerLine[],
+  bucket: ReportBucket,
+  { from = null, to = null }: ReportRange,
+  { on, since }: { on: string; since: string | null },
+): string[] {
+  if (from && to && !isLong({ from, to }, bucket)) return bucketsIn({ from, to }, bucket);
+  // A line can be of a day to come, or of an account whose lines the records do not begin with.
+  const [first] = [since, lines[0]?.date].filter((day) => day != null).sort();
+  if (!first) return [];
+  const last = [on, lines.at(-1)?.date ?? on].sort().at(-1) ?? on;
+  const shown = { from: from && from > first ? from : first, to: to && to < last ? to : last };
+  return shown.from <= shown.to ? bucketsIn(shown, bucket) : [];
 }
 
 /** Gives the name and colour that go with the key of a group. */
