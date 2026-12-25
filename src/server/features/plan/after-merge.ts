@@ -1,6 +1,6 @@
 import type { Db } from '../../../db/client.ts';
 import { categories } from '../../../db/schema/index.ts';
-import { doOverlap, type PlanItem } from '../../../shared/plan.ts';
+import { carriesOnFrom, doOverlap, type PlanItem } from '../../../shared/plan.ts';
 import type { WidenedItem } from '../../../shared/records.ts';
 import { type CategoryTree, readCategoryTree } from '../../lib/category-tree.ts';
 import { readItems } from './read.ts';
@@ -13,7 +13,7 @@ export interface PlanBefore {
 
 /**
  * The planned items that cover more once `toId` has taken the place of `fromId`: those that moved along,
- * and those that covered only one of the two. An item is in several rows after it was changed from a
+ * those that covered only one of the two, and those that go on from an item that had ended. An item is in several rows after it was changed from a
  * month on, and is named once.
  */
 export function widenedItems(
@@ -35,18 +35,28 @@ export function widenedItems(
       .all()
       .map(({ id, name }) => [id, name]),
   );
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const doesCarryOn = (item: PlanItem) => {
+    const from = carriesOnFrom(item, now);
+    const old = byId.get(item.id);
+    return from !== undefined && from.id !== (old && carriesOnFrom(old, items))?.id;
+  };
   const widened = now
-    .filter(
-      ({ id, categoryId }) =>
-        paths.get(toId)?.includes(categoryId) &&
-        !(isCoveredBefore(id, fromId) && isCoveredBefore(id, toId)),
-    )
     .map((item) => ({
+      ...{ item, carriesOn: doesCarryOn(item) },
+      coversMore:
+        paths.get(toId)?.includes(item.categoryId) &&
+        !(isCoveredBefore(item.id, fromId) && isCoveredBefore(item.id, toId)),
+    }))
+    .filter(({ carriesOn, coversMore }) => carriesOn || coversMore)
+    .map(({ item, carriesOn }) => ({
       name: item.name ?? names.get(item.categoryId) ?? '',
       overlaps: now.some((other) => doOverlap(item, other, paths)),
+      carriesOn,
     }));
   return [...Map.groupBy(widened, ({ name }) => name)].map(([name, rows]) => ({
     name,
     overlaps: rows.some(({ overlaps }) => overlaps),
+    carriesOn: rows.some(({ carriesOn }) => carriesOn),
   }));
 }

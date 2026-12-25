@@ -418,7 +418,7 @@ it('merges into a category that has room for what comes along', async () => {
 });
 
 it('says before a merge what the plan has for the category, and after it what covers more', async () => {
-  const planned = [{ name: 'Days out', overlaps: false }];
+  const planned = [{ name: 'Days out', overlaps: false, carriesOn: false }];
   open({ planned: 1 }, () => ({ planned }));
   await act('Groceries', 'Merge into another…');
   const note =
@@ -432,8 +432,8 @@ it('says before a merge what the plan has for the category, and after it what co
 
 it('says after a merge that two items are for the same spending', async () => {
   const planned = [
-    { name: 'Days out', overlaps: true },
-    { name: 'Fuel', overlaps: true },
+    { name: 'Days out', overlaps: true, carriesOn: false },
+    { name: 'Fuel', overlaps: true, carriesOn: false },
   ];
   open({ planned: 1 }, () => ({ planned }));
   await act('Groceries', 'Merge into another…');
@@ -441,6 +441,17 @@ it('says after a merge that two items are for the same spending', async () => {
   press('Merge');
   expect(await screen.findByText('Have a look at “Days out” and “Fuel” in your plan')).toBeTruthy();
   expect(screen.getByText(/^Two items are now for the same spending/)).toBeTruthy();
+});
+
+it('says after a merge that an item goes on from one that had ended', async () => {
+  const planned = [{ name: 'Days out', overlaps: false, carriesOn: true }];
+  open({ planned: 1 }, () => ({ planned }));
+  await act('Groceries', 'Merge into another…');
+  await choose(/^Category/, /^Fuel/);
+  press('Merge');
+  expect(
+    await screen.findByText(/“Days out” goes on with what it had left or was over/),
+  ).toBeTruthy();
 });
 
 it('moves a category only to where it fits', async () => {

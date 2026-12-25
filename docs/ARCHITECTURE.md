@@ -1752,6 +1752,7 @@ still 20.00. `fromGoals` says how much it was.
   and to the first of two items for the same one. `overlaps` names the other item, and the page says so
   until the owner takes one out or changes it. The answer to a merge names in `planned` every item that covers
   more by then, also one that was planned for the category above, and whether it overlaps another.
+  It names an item with `carriesOn` when that goes on from one that had ended, with what was left of it or over.
 - **It counts** with its target, or with what was spent when that is more. `targets` is the plain sum of the
   targets, and `total` = `targets` + `overCounted` - `givenBack`. What is not spent stays reserved, also once the
   month is over.
@@ -1763,9 +1764,12 @@ still 20.00. `fromGoals` says how much it was.
   pass on only what they are over. The owner can give the amount brought into a month. A month that is left
   out passes it on.
 - **A change from a month on** ends the item in the month before, and a new row goes on (`updateItem`). The
-  months before keep what they had. The new row takes over what is left when it has rollover too, the same category and
+  months before keep what they had. Rows of one item share their `position`. The new row takes over what is left when it has rollover too, the same category and
   the same currency (`carriesOnFrom`). For another category it starts afresh. The answer has the `id` of the
-  row from then on. Only a new name changes it in place.
+  row from then on. Only a new name changes it in place. `once` is for an item that has one month in all. A
+  month between two changes cannot turn on rollover (422 `changes_next`).
+- What an item was over in the months before counts nowhere when it ends, moves to another category or stops
+  rolling over. The page says so before.
 - `PATCH /api/plan/items/:id/months/:month` changes one month alone: another target, what it brings along,
   released, or left out. Removing an item from a month on also removes what later changes made of it.
 

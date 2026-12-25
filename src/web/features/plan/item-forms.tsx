@@ -7,6 +7,7 @@ import { type ItemCreate, type ItemUpdate, itemCreate } from '@/shared/plan-api'
 import { CategoryPicker } from '@/web/components/category-picker';
 import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
+import { Money } from '@/web/components/money';
 import { type Direction, MoneyInput } from '@/web/components/money-input';
 import { SegmentedControl } from '@/web/components/segmented-control';
 import { Input } from '@/web/components/ui/input';
@@ -38,7 +39,7 @@ interface ItemFormProps extends PlanDialogProps {
 /** Give it another `key` each time it opens, like the other forms here. */
 export function ItemForm({ row, nameOf, month, currency, ...dialog }: ItemFormProps) {
   const switchId = useId();
-  const isOnce = row !== undefined && row.startMonth === row.endMonth && !row.rollover;
+  const isOnce = row?.once ?? false;
   const { control, formState, handleSubmit, register, setValue, watch } = useForm<ItemValues>({
     defaultValues: {
       ...{ name: row?.name ?? '', categoryId: row?.categoryId ?? null, currency },
@@ -48,7 +49,9 @@ export function ItemForm({ row, nameOf, month, currency, ...dialog }: ItemFormPr
     resolver: zodResolver(itemCreate) as unknown as Resolver<ItemValues>,
   });
   const { dirtyFields, errors, isDirty } = formState;
-  const [once, rollover] = watch(['once', 'rollover']);
+  const [once, rollover, categoryId] = watch(['once', 'rollover', 'categoryId']);
+  const overBefore = Math.max(0, 0 - (row?.rolloverIn ?? 0));
+  const isCutOff = !rollover || (categoryId !== row?.categoryId && !row?.hasOwnRollover);
   const save = usePlanChange(() => dialog.onOpenChange(false));
   const isTaken = save.error instanceof ApiError && save.error.code === 'category_planned';
 
@@ -78,7 +81,9 @@ export function ItemForm({ row, nameOf, month, currency, ...dialog }: ItemFormPr
           ? 'Sets money aside for a category and everything under it.'
           : isOnce
             ? `Planned for ${formatMonth(month)} only.`
-            : `Changes the plan from ${formatMonth(month)} on. The months before stay as they are.`
+            : row.endMonth === null
+              ? `Changes the plan from ${formatMonth(month)} on. The months before stay as they are.`
+              : `Changes the plan from ${formatMonth(month)} to ${formatMonth(row.endMonth)}. The other months stay as they are.`
       }
       onSubmit={submit}
       submitLabel={row ? 'Save' : 'Add to plan'}
@@ -160,6 +165,12 @@ export function ItemForm({ row, nameOf, month, currency, ...dialog }: ItemFormPr
             What is left adds to the next month. What goes over shows there as already spent.
           </p>
         </div>
+      )}
+      {overBefore > 0 && isCutOff && (
+        <p role="status" className="text-xs">
+          The <Money amount={overBefore} currency={currency} /> that it was over before counts in no
+          month once you save this.
+        </p>
       )}
     </FormDialog>
   );

@@ -38,6 +38,8 @@ export interface WidenedItem {
   name: string;
   /** Another item is planned for some of the same spending in the same months. */
   overlaps: boolean;
+  /** It goes on with what is left of an item that had ended, or what that was over. */
+  carriesOn: boolean;
 }
 
 /** How many records of each sort refer to one directly, not through what is under it. */

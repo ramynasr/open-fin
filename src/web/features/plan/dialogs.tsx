@@ -3,6 +3,7 @@ import type { Currency } from '@/shared/money';
 import type { PlannedRow } from '@/shared/plan';
 import type { MonthPlan } from '@/shared/plan-api';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
+import { Money } from '@/web/components/money';
 import { useDialogs } from '@/web/features/records/changes';
 import { formatMonth } from '@/web/lib/date-text';
 import { ItemForm, ItemMonthForm, type PlanDialogProps, type VersionedRow } from './item-forms';
@@ -67,26 +68,30 @@ export function usePlanDialogs({ month, currency, nameOf, restingPlace }: Option
 export const menuId = (id: string) => `plan-item-${id}`;
 
 function RemoveDialog({
-  row: { id, version, startMonth, endMonth },
+  row: { id, version, once, rolloverIn },
   name,
   month,
-  currency: _,
+  currency,
   ...dialog
 }: PlanDialogProps & { row: VersionedRow; name: string }) {
   const remove = usePlanChange(() => dialog.onOpenChange(false));
-  const isWhole = startMonth === month;
   return (
     <ConfirmDialog
       {...dialog}
       title={`Take ${name} out of the plan?`}
       description={
         <>
-          {startMonth === endMonth
+          {once
             ? `It was planned for ${formatMonth(month)} only.`
-            : isWhole
-              ? 'It goes from every month.'
-              : `It goes from ${formatMonth(month)} on. The months before stay as they are.`}{' '}
+            : `It goes from ${formatMonth(month)} on. The months before stay as they are.`}{' '}
           Your transactions stay, and count as other spending.
+          {rolloverIn < 0 && (
+            <>
+              {' '}
+              The <Money amount={0 - rolloverIn} currency={currency} /> that it was over before then
+              counts in no month.
+            </>
+          )}
           {remove.error && (
             <span role="alert" className="mt-2 block text-destructive">
               {remove.error.message}

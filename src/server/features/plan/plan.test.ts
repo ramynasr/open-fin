@@ -500,6 +500,40 @@ describe('planned items', () => {
     ]);
   });
 
+  it('are named after a merge when they go on from one that had ended', async () => {
+    goTo('2026-04-20');
+    const ended = await addItem({ startMonth: '2026-04', rollover: true });
+    spend('2026-04-21', -5_000, ids.dining);
+    const fun = { categoryId: ids.fun, rollover: true, openingRollover: -700 };
+    goTo('2026-05-17');
+    const id = await addItem({ ...fun, name: 'Days out' });
+    const version = await versionOf(ended);
+    await ok('DELETE', `/plan/items/${ended}`, { month: '2026-05', version });
+    expect((await row(id)).rolloverIn).toBe(-700);
+    // The two never share a month, so nothing overlaps.
+    expect(await ok('POST', `/categories/${ids.fun}/merge`, { toId: ids.dining })).toEqual({
+      planned: [
+        // In April, which was its last month, it covers more as well.
+        { name: 'Dining', overlaps: false, carriesOn: false },
+        { name: 'Days out', overlaps: false, carriesOn: true },
+      ],
+    });
+    expect((await row(id)).rolloverIn).toBe(15_000);
+  });
+
+  it('say of a month between two changes that it is one of several', async () => {
+    const id = await addItem({ startMonth: '2026-04' });
+    const may = await change(id, '2026-05', { target: 30_000 });
+    const june = await change(may, '2026-06', { target: 40_000 });
+    expect([(await row(may)).once, (await row(june, '2026-06')).once]).toEqual([false, false]);
+    const rollover = { month: '2026-05', version: await versionOf(may), rollover: true };
+    expect(refusal(await call('PATCH', `/plan/items/${may}`, rollover))).toEqual([
+      ...[422, 'changes_next'],
+    ]);
+    const once = await addItem({ categoryId: ids.fun, once: true });
+    expect((await row(once)).once).toBe(true);
+  });
+
   it('can be for one month only', async () => {
     const id = await addItem({ once: true });
     expect((await plan('2026-06')).planned.rows).toEqual([]);
@@ -553,7 +587,7 @@ describe('planned items', () => {
     const merge = { toId: ids.fun };
     // And afterwards, by the names that both have now.
     expect(await ok('POST', `/categories/${ids.cafes}/merge`, merge)).toEqual({
-      planned: [{ name: 'Fun', overlaps: true }],
+      planned: [{ name: 'Fun', overlaps: true, carriesOn: false }],
     });
     const { planned, ...rest } = await plan();
     // Both are for one category now. Nothing counts twice, and each says which other one there is.
@@ -574,13 +608,13 @@ describe('planned items', () => {
     expect(await merge(bars, ids.cafes)).toBeNull();
     // This one comes under the category of an item.
     expect(await merge(bakeries, ids.cafes)).toEqual({
-      planned: [{ name: 'Eating out', overlaps: false }],
+      planned: [{ name: 'Eating out', overlaps: false, carriesOn: false }],
     });
     const replacement = { replacementId: ids.dining };
     expect(await ok('DELETE', `/categories/${ids.fun}`, replacement)).toEqual({
       planned: [
-        { name: 'Eating out', overlaps: true },
-        { name: 'Days out', overlaps: true },
+        { name: 'Eating out', overlaps: true, carriesOn: false },
+        { name: 'Days out', overlaps: true, carriesOn: false },
       ],
     });
   });
