@@ -9,7 +9,7 @@ import {
 } from '../../../shared/transfers.ts';
 import { emitChanged } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
-import { allowPair, linkLines, readUndo, rejectPair, undoLink, unlinkTransfer } from './link.ts';
+import { allowPair, linkWithUndo, rejectPair, undoLink, unlinkTransfer } from './link.ts';
 import { findCandidates, suggestTransfers } from './suggest.ts';
 
 export const transfersRoutes = new Hono()
@@ -18,9 +18,8 @@ export const transfersRoutes = new Hono()
     c.json(findCandidates(c.var.db, c.req.valid('query'))),
   )
   .post('/', validate('json', transferCreate), async (c) => {
-    const { lineIds } = c.req.valid('json');
-    const undo = readUndo(c.var.db, lineIds);
-    await emitChanged(c.var.db, linkLines(c.var.db, lineIds, 'manual'));
+    const { changedIds, undo } = linkWithUndo(c.var.db, c.req.valid('json').lineIds);
+    await emitChanged(c.var.db, changedIds);
     return c.json(undo);
   })
   .post('/undo', validate('json', transferUndo), async (c) => {
