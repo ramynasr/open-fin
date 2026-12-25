@@ -344,6 +344,11 @@ describe('in the register', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(table));
 
-    expect(screen.queryByRole('button', { name: 'Actions for Market Hall' })).toBeNull();
+    // Rules pass over a split, so its menu has only the rest.
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Market Hall' }));
+    await screen.findByRole('menu', { name: 'Actions for Market Hall' });
+    expect(screen.getAllByRole('menuitem').map(({ textContent }) => textContent)).toEqual([
+      'Link to a recurring series…',
+    ]);
   });
 });
