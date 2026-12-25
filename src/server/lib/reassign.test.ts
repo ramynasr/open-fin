@@ -263,6 +263,27 @@ it('follows a payee in rules, which know it by its name', () => {
   expect(actionsOf(other)).toEqual({ payeeName: 'Bakery', reviewed: true });
 });
 
+it('keeps the name of a merged payee as another spelling of the one that stays', () => {
+  const [old, next, last] = ['Grocer 042', 'Grocer', 'The Grocer'].map((name) =>
+    addPayee(db, name),
+  );
+  const aliases = () =>
+    db
+      .select()
+      .from(payeeAliases)
+      .all()
+      .map(({ match, pattern, payeeId }) => [match, pattern, payeeId]);
+  if (!old || !next || !last) throw new Error('No payees');
+  reassignPayee(db, old.id, next.id);
+  expect(aliases()).toEqual([['exact', 'grocer 042', next.id]]);
+  reassignPayee(db, next.id, last.id);
+  reassignPayee(db, last.id, null);
+  expect(aliases()).toEqual([
+    ['exact', 'grocer 042', last.id],
+    ['exact', 'grocer', last.id],
+  ]);
+});
+
 it.each([
   ['category', addCategory, reassignCategory],
   ['payee', addPayee, reassignPayee],
