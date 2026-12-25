@@ -21,7 +21,7 @@ import { formatDate } from '@/web/lib/date-text';
 import { FormFields } from '../accounts/form-field';
 import { menuId } from './labels';
 import { LinkPaymentDialog } from './link-payment';
-import { useChangeOccurrence, useDeleteSeries, useEndSeries, usePay, useSendOnce } from './queries';
+import { useChangeOccurrence, useDeleteSeries, useEndSeries, usePay } from './queries';
 import { SeriesForm } from './series-form';
 
 export type Asked =
@@ -101,15 +101,15 @@ export function useRecurringDialogs({ restingPlace, onDeleted }: Options) {
 }
 
 function EndDialog({ series, ...dialog }: DialogState & { series: Series }) {
-  const end = useSendOnce(useEndSeries(series));
+  const end = useEndSeries(series);
   return (
     <ConfirmDialog
       {...dialog}
       title={`End ${series.name}?`}
       description="Nothing falls due after today any more. What was paid or is overdue stays, and you can take the end date out again by editing the series."
       confirmLabel="End series"
-      pending={end.isSending}
-      onConfirm={() => end.send(undefined, { onSettled: () => dialog.onOpenChange(false) })}
+      pending={end.isPending}
+      onConfirm={() => end.mutate(undefined, { onSettled: () => dialog.onOpenChange(false) })}
     />
   );
 }
@@ -119,7 +119,7 @@ function DeleteDialog({
   onDeleted,
   ...dialog
 }: DialogState & { series: Series; onDeleted?: () => Promise<void> }) {
-  const remove = useSendOnce(useDeleteSeries(series, onDeleted));
+  const remove = useDeleteSeries(series, onDeleted);
   return (
     <ConfirmDialog
       {...dialog}
@@ -127,8 +127,8 @@ function DeleteDialog({
       description="This removes the series with all of its dates for good. The transactions that paid it stay. To keep the history, end the series instead."
       confirmLabel="Delete series"
       destructive
-      pending={remove.isSending}
-      onConfirm={() => remove.send(undefined, { onSettled: () => dialog.onOpenChange(false) })}
+      pending={remove.isPending}
+      onConfirm={() => remove.mutate(undefined, { onSettled: () => dialog.onOpenChange(false) })}
     />
   );
 }
@@ -148,7 +148,7 @@ function PayDialog({
 }: OccurrenceDialogProps & { focusOncePaid: () => HTMLElement | null }) {
   const isPaid = useRef(false);
   const { name, kind, currency, dueDate, expected } = occurrence;
-  const pay = useSendOnce(usePay(occurrence));
+  const pay = usePay(occurrence);
   const check = zodResolver(occurrencePayment) as unknown as Resolver<Values>;
   const { control, formState, handleSubmit } = useForm<Values>({
     defaultValues: {
@@ -166,18 +166,18 @@ function PayDialog({
       description={`Adds the transaction for what is due on ${formatDate(dueDate)}. If your bank brings it in anyway, wait for it or link it instead.`}
       submitLabel="Mark as paid"
       onSubmit={handleSubmit((values) =>
-        pay.send(values as { date: string; amount: number }, {
+        pay.mutate(values as { date: string; amount: number }, {
           onSuccess() {
             isPaid.current = true;
             dialog.onOpenChange(false);
           },
         }),
       )}
-      pending={formState.isSubmitting || pay.isSending}
+      pending={formState.isSubmitting || pay.isPending}
       dirty={formState.isDirty}
       errors={pay.error ? [pay.error.message] : []}
     >
-      <FormFields locked={pay.isSending}>
+      <FormFields locked={pay.isPending}>
         <div className="grid items-start gap-4 sm:grid-cols-2">
           <Controller
             control={control}
@@ -212,7 +212,7 @@ interface ChangeValues extends Omit<Required<OccurrenceUpdate>, 'dueDate' | 'amo
 function ChangeDialog({ occurrence, ...dialog }: OccurrenceDialogProps) {
   const { name, kind, currency, dueDate, scheduledDate, expected, excludeFromPlan, notes } =
     occurrence;
-  const save = useSendOnce(useChangeOccurrence(occurrence));
+  const save = useChangeOccurrence(occurrence);
   const check = zodResolver(occurrenceUpdate.required()) as unknown as Resolver<ChangeValues>;
   const { control, formState, handleSubmit, register } = useForm<ChangeValues>({
     defaultValues: { dueDate, amount: Math.abs(expected), excludeFromPlan, notes },
@@ -230,13 +230,13 @@ function ChangeDialog({ occurrence, ...dialog }: OccurrenceDialogProps) {
           ([key]) => dirtyFields[key as keyof ChangeValues],
         );
         if (changes.length === 0) return dialog.onOpenChange(false);
-        save.send(Object.fromEntries(changes), { onSuccess: () => dialog.onOpenChange(false) });
+        save.mutate(Object.fromEntries(changes), { onSuccess: () => dialog.onOpenChange(false) });
       })}
-      pending={formState.isSubmitting || save.isSending}
+      pending={formState.isSubmitting || save.isPending}
       dirty={isDirty}
       errors={save.error ? [save.error.message] : []}
     >
-      <FormFields locked={save.isSending}>
+      <FormFields locked={save.isPending}>
         <div className="grid items-start gap-4 sm:grid-cols-2">
           <Controller
             control={control}

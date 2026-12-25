@@ -33,8 +33,15 @@
     {
       "idx": 4,
       "version": "6",
-      "when": 1798222249587,
-      "tag": "0004_recurring-kept-amount",
+      "when": 1798205759658,
+      "tag": "0004_notification-marks",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1798222547450,
+      "tag": "0005_recurring-kept-amount",
       "breakpoints": true
     }
   ]

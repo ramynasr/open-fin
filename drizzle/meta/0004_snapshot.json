@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "9aff799c-2387-4108-bc78-bcd37e5f6d93",
+  "id": "780af40f-820b-4402-8a34-8290201ea6ee",
   "prevId": "29f9c391-8a65-472d-8373-af9b9323d3e6",
   "tables": {
     "account_balance_anchors": {
@@ -1181,6 +1181,76 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "notification_marks": {
+      "name": "notification_marks",
+      "columns": {
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "subject": {
+          "name": "subject",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "period": {
+          "name": "period",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "holds": {
+          "name": "holds",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": true
+        },
+        "times": {
+          "name": "times",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "notification_marks_kind_subject_period_pk": {
+          "columns": [
+            "kind",
+            "subject",
+            "period"
+          ],
+          "name": "notification_marks_kind_subject_period_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "notification_rules": {
       "name": "notification_rules",
       "columns": {
@@ -1214,6 +1284,13 @@
           "autoincrement": false,
           "default": "'{}'"
         },
+        "since": {
+          "name": "since",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "text",
@@ -1229,7 +1306,15 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "notification_rules_kind_unique": {
+          "name": "notification_rules_kind_unique",
+          "columns": [
+            "kind"
+          ],
+          "isUnique": true
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
@@ -2022,14 +2107,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "amount_is_kept": {
-          "name": "amount_is_kept",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
         },
         "status": {
           "name": "status",

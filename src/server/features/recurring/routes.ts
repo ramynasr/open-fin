@@ -14,8 +14,10 @@ import {
   seriesUpdate,
 } from '../../../shared/recurring.ts';
 import { emit, emitChanged, registerListener } from '../../lib/hooks.ts';
+import { registerNoticeKind } from '../../lib/notices.ts';
 import { validate } from '../../lib/validate.ts';
 import { findPayments } from './candidates.ts';
+import { billDue } from './notices.ts';
 import {
   dismissOccurrence,
   linkTransaction,
@@ -52,6 +54,8 @@ registerListener('daily', ({ db, date }) => announce(db, keepUp(db, date)), {
   name: 'recurring.occurrences',
   phase: 'match',
 });
+
+registerNoticeKind(billDue);
 
 const param = validate('param', z.object({ id: idSchema }));
 
