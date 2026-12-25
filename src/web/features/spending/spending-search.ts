@@ -14,17 +14,24 @@ import {
   periodRange,
   periodUnit,
 } from '@/shared/dates';
+import type { DetailType } from '@/shared/detail';
 import { type Filter, filterFromParams, filterSearch } from '@/shared/filters';
 import { currencies } from '@/shared/money';
 import { type Drill, drillQuery, drillToParams } from '@/shared/reports';
-import { historyRange, type Spending, spendingGroupings, spendingQuery } from '@/shared/spending';
+import {
+  historyRange,
+  type Spending,
+  shownPeriods,
+  spendingGroupings,
+  spendingQuery,
+} from '@/shared/spending';
 import type { DetailTarget } from '@/web/features/reports/detail-search';
 import { periodLabel } from '@/web/features/reports/report-search';
 import { ownSearch } from '@/web/lib/search-params';
 import type { OwnParams } from '@/web/lib/url-filter';
 
 export const units = ['month', 'quarter', 'year'] as const satisfies PeriodUnit[];
-export const views = ['bars', 'shares', 'list'] as const;
+export const views = ['bars', 'shares', 'flow', 'grid', 'list'] as const;
 export type View = (typeof views)[number];
 
 const { period } = spendingQuery.shape;
@@ -40,7 +47,9 @@ const ownParams = ownSearch({
   view: views,
   // The figure whose lines are open beside the page.
   currency: currencies,
-  /** One of the twelve periods in the chart. Without it, the period of the page. */
+  /** Set when the figure is of income and not of spending. */
+  part: ['income'],
+  /** One of the last twelve periods. Without it, the period of the page. */
   bar: isPeriod,
   group: (text) => group.safeParse(text).success,
   /** Everything up to and including this day of the period. */
@@ -58,6 +67,7 @@ export type SpendingSearch = ReturnType<typeof spendingSearch>;
 /** Takes the open figure out of the URL. */
 export const nothingOpen: OwnParams = {
   currency: undefined,
+  part: undefined,
   bar: undefined,
   group: undefined,
   until: undefined,
@@ -97,13 +107,14 @@ export type SpendingState = ReturnType<typeof readSearch>;
 
 /** The figure whose lines are open, and the filter with the dates that go with it. */
 function readOpen(search: SpendingSearch, { period }: { period: string }, on: string) {
-  const { currency, bar, group: text, until } = search;
+  const { currency, part, bar, group: text, until } = search;
   if (!currency) return null;
   const { from, to } = currentSpan(period, on);
   // An old link can name a day outside the period.
   const day = until && until >= from && until <= to ? until : null;
   const drill: Drill = drillQuery.parse({
     currency,
+    part,
     period: day ? undefined : (bar ?? period),
     group: text,
   });
@@ -120,19 +131,21 @@ export const openFigure = ({ period, ...drill }: Drill, until?: string): OwnPara
 });
 
 /**
- * What pressing a group opens: the page of that category, payee or tag, over the same period. The one
- * in progress stays a rule, so that a link to it moves with today.
+ * What pressing a group opens: the page of that category, payee or tag, over the same period, or over
+ * all twelve that the page shows. Dates that end today stay a rule, so that a link to them moves on.
+ * The `type` is that of a source of income.
  */
 export function groupTarget(
   { query: { by, period }, unit, filter }: Pick<SpendingState, 'query' | 'unit' | 'filter'>,
   key: string,
   on: string,
+  { type = 'spending', isAllPeriods }: { type?: DetailType; isAllPeriods?: boolean } = {},
 ): DetailTarget {
   const isCurrent = period === periodOf(on, unit);
   const dates: DateRangeSpec = isCurrent
-    ? { kind: 'recent', count: 1, unit }
-    : { kind: 'fixed', ...periodRange(period) };
-  return { by, key, type: 'spending', filter: { ...filter, dates } };
+    ? { kind: 'recent', count: isAllPeriods ? shownPeriods : 1, unit }
+    : { kind: 'fixed', ...(isAllPeriods ? historyRange(period, on) : periodRange(period)) };
+  return { by, key, type, filter: { ...filter, dates } };
 }
 
 export const withDates = (filter: Filter, { from, to }: DateRange): Filter => ({
