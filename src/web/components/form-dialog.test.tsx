@@ -93,6 +93,32 @@ describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
+  it('takes the question back when saving starts, because nothing can be dropped by then', async () => {
+    const onOpenChange = vi.fn();
+    const dialog = (pending: boolean) => (
+      <FormDialog
+        open
+        dirty
+        title="Edit"
+        {...{ variant, pending, onOpenChange }}
+        onSubmit={vi.fn()}
+      >
+        <input aria-label="Name" />
+      </FormDialog>
+    );
+    const { rerender } = render(dialog(false));
+    press('Cancel');
+    const discard = await screen.findByRole('button', { name: 'Discard changes' });
+    rerender(dialog(true));
+    // It can still be pressed while it fades out.
+    fireEvent.click(discard);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    // Not again by itself when saving fails.
+    rerender(dialog(false));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
   it('can be closed but not sent while there is nothing to send yet', () => {
     const { onOpenChange, onSubmit } = open({ submitDisabled: true });
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true);
