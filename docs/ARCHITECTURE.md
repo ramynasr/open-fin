@@ -961,10 +961,10 @@ the preview until someone chooses another one.
 - The name of a payee that was merged or renamed stays as an alias, so the next file finds the one there is.
 - A balance from a file never replaces one the owner gave for the same day. It is the one after all
   rows, so it gets the latest day among them, whichever row is last.
-- A balance after the rows of a CSV file that can be something else than what the account holds is not
-  kept, and `balancesLeftOut` says why. `left`: a card or a loan with one above zero, as what is left
-  to spend is. A card that was overpaid looks the same. `available`: the only balance is called that,
-  so it can leave out what is on hold or add a credit limit.
+- A balance in a file that can be something else than what the account holds is not kept, and
+  `balancesLeftOut` says why. `left`: a card or a loan in a CSV file with one above zero, as what is
+  left to spend is. A card that was overpaid looks the same. `available`: the only balance is called
+  that, so it can leave out what is on hold or add a credit limit.
 - Some banks use an id again. A row that is skipped for its id, although its day, text or amount is
   not that of the transaction it is taken for, has the note `id_reused`, and `reusedIds` counts them.
   When the owner adds one of them, it comes in as a row of its own, and later files find it by its
