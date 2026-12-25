@@ -162,7 +162,8 @@ function aboutText(blocker: ImportBlocker, isRouted: boolean) {
   }
   const count = `This is about ${plural(rows, 'row')}`;
   if (lines.length === 0) return `${count}.`;
-  if (!isRouted) return `${count}, such as ${place}. Choose an account to see how it is read.`;
+  if (!isRouted)
+    return `${count}, such as ${place}. Choose where the rows go to see how they are read.`;
   return lines.length < rows ? `${count}, such as:` : `${count}:`;
 }
 

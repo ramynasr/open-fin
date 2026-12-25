@@ -1,6 +1,11 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type QueryKey,
+  type UseQueryOptions,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { defaultSpan } from '@/shared/calendar';
+import { type CalendarMonth, defaultSpan } from '@/shared/calendar';
 import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery } from '@/web/lib/invalidation';
 import type { CalendarSearch } from './calendar-search';
@@ -18,16 +23,25 @@ export const projectionOptions = ({
   });
 };
 
+const monthOptions = ({ month, account }: Pick<CalendarSearch, 'month' | 'account'>) => {
+  const query = { month, account };
+  return featureQuery({
+    queryKey: ['calendar', 'month', query],
+    dependsOn: ['transactions', 'accounts', 'recurring', 'payees'],
+    queryFn: () => send(api.calendar.month.$get({ query })),
+  });
+};
+
 /**
  * The last answer stays while the next is loading, but not once a request failed: what was shown of
  * an account that is gone by now would come back for a moment.
  */
-export function useProjection(search: CalendarSearch) {
+function useAnswer<T extends object, K extends QueryKey>(options: UseQueryOptions<T, Error, T, K>) {
   const client = useQueryClient();
   const hasFailed = useRef(false);
   const query = useQuery({
-    ...projectionOptions(search),
-    placeholderData: (previous) => (hasFailed.current ? undefined : previous),
+    ...options,
+    placeholderData: (previous) => (hasFailed.current ? undefined : previous) as never,
   });
   if (query.isError) hasFailed.current = true;
   else if (query.isSuccess && !query.isPlaceholderData) hasFailed.current = false;
@@ -37,4 +51,14 @@ export function useProjection(search: CalendarSearch) {
     if (isMissing) client.removeQueries({ queryKey: ['calendar'], type: 'inactive' });
   }, [client, isMissing]);
   return { ...query, isMissing };
+}
+
+export const useProjection = (search: CalendarSearch) => useAnswer(projectionOptions(search));
+export const useCalendarMonth = (search: CalendarSearch) => useAnswer(monthOptions(search));
+
+/** Keeps the answer for "this month" under its name too, so that naming the month loads nothing. */
+export function useNamedMonth({ account }: CalendarSearch) {
+  const client = useQueryClient();
+  return (data: CalendarMonth) =>
+    client.setQueryData(monthOptions({ month: data.month, account }).queryKey, data);
 }

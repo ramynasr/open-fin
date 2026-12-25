@@ -33,7 +33,7 @@ const mapping: CsvMapping = {
   ...{ format: 'csv', delimiter: ',', skipRows: 0, hasHeader: true, date: 0, dateOrder: 'YMD' },
   ...{ decimal: '.', amount: { kind: 'signed', column: 2 }, payee: [1], memo: [] },
   ...{ category: null, tags: null, notes: null, externalId: null, checkNumber: null },
-  ...{ status: null, balance: null, currency: null, accountKey: [] },
+  ...{ status: null, balance: null, currency: null, accountKey: [], accountName: null },
   ...{ negate: false, idsUnstable: false, memoAsPayee: false },
 };
 const column = (index: number, name: string, sample: string, words: string[] = []) => ({
@@ -43,6 +43,7 @@ const preview: ImportPreview = {
   ...{ ...batch, status: 'preview', committedAt: null, mapping, blockers: [], plan: 'plan 0' },
   ...{ mappingFrom: 'detected', profileName: null, profileAccountId: null, lapsed: 0 },
   ...{ categories: [], newTags: [], balancesLeftOut: [], reusedIds: 0 },
+  bank: null,
   columns: [
     column(0, 'Date', '2026-03-02'),
     column(1, 'Description', 'TINY KETTLE'),
@@ -50,7 +51,7 @@ const preview: ImportPreview = {
     column(3, 'Other', '9.00'),
     column(4, 'Kind', 'Achat', ['Achat', 'Dépôt', 'Frais']),
   ],
-  routes: [{ key: '', currency: null, rows: 3, accountId: testId(1) }],
+  routes: [{ key: '', name: null, currency: null, rows: 3, accountId: testId(1) }],
   balances: [{ accountId: testId(1), date: '2026-03-16', balance: 507_873, kept: false }],
   sums: [{ currency: 'CAD', moneyIn: 0, moneyOut: -475 }],
   proposed: { new: 1, match: 1, duplicate: 1, deleted: 0, invalid: 0 },
@@ -185,8 +186,8 @@ describe('a waiting import', () => {
 
   it('sends each account of the file to one here, or leaves it out', async () => {
     const routes = [
-      { key: '00-1', currency: 'CAD', rows: 2 },
-      { key: '00-2', currency: 'USD', rows: 1 },
+      { key: '00-1', name: null, currency: 'CAD', rows: 2 },
+      { key: '00-2', name: null, currency: 'USD', rows: 1 },
     ];
     const changes = open({ ...preview, routes, blockers: [blocker('account', 'missing', [])] });
     await waitFor(() => expect(stillOpen()).toEqual(['Choose an account']));
@@ -290,7 +291,10 @@ describe('a waiting import', () => {
   it('counts what is left out and what cannot be read, each for itself', async () => {
     open({
       ...{ ...preview, counts: { ...counts, invalid: 4 } },
-      routes: [...preview.routes, { key: '00-9', currency: 'CAD', rows: 5, accountId: null }],
+      routes: [
+        ...preview.routes,
+        { key: '00-9', name: null, currency: 'CAD', rows: 5, accountId: null },
+      ],
     });
     const totals = await screen.findByRole('region', { name: 'What will happen' });
     expect(totals.textContent).toContain('Left out6');
@@ -353,7 +357,7 @@ describe('a waiting import', () => {
   });
 
   it('says why rows in another currency are left out, and offers no account for them', async () => {
-    const other = { key: '00-9', currency: 'EUR', rows: 5, accountId: null };
+    const other = { key: '00-9', name: null, currency: 'EUR', rows: 5, accountId: null };
     open({ ...preview, routes: [...preview.routes, other] });
     expect(await screen.findByText(/the rows in EUR are left out/)).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: /Account 00-9/ })).toBeNull();
@@ -465,9 +469,9 @@ describe('what the file does not say itself', () => {
 
   it('is asked for each account in the file, and answered for that one', async () => {
     const routes = [
-      { key: '00 1', currency: 'CAD', rows: 2, accountId: testId(1) },
-      { key: '00 1', currency: 'USD', rows: 2, accountId: testId(3) },
-      { key: 'B-2', currency: 'CAD', rows: 1, accountId: testId(1) },
+      { key: '00 1', name: null, currency: 'CAD', rows: 2, accountId: testId(1) },
+      { key: '00 1', name: null, currency: 'USD', rows: 2, accountId: testId(3) },
+      { key: 'B-2', name: null, currency: 'CAD', rows: 1, accountId: testId(1) },
     ];
     const of = (accountKey: string, currency: string) => ({
       ...blocker('sign', 'unproven'),
@@ -568,11 +572,11 @@ describe('what the file does not say itself', () => {
     await waitFor(() => expect(agree.getAttribute('aria-disabled')).not.toBe('true'));
     cleanup();
 
-    const routes = [{ key: '', currency: null, rows: 3 }];
-    const waiting = { routes, blockers: [blocker('account', 'missing', []), signs] };
-    open({ ...preview, ...waiting });
+    const routes = [{ key: '', name: null, currency: null, rows: 3 }];
+    const each = blocker('sign', 'unproven', [2, 3, 5]);
+    open({ ...preview, routes, blockers: [blocker('account', 'missing', []), each] });
     const early = await question(/Nothing in this file proves/);
-    expect(early.getByText(/such as lines 2 and 3 of the file\. Choose an account/)).toBeTruthy();
+    expect(early.getByText(/such as lines 2, 3 and 5 of the file\. Choose where/)).toBeTruthy();
     expect(early.getByRole('button', { name: 'This is right' }).getAttribute('aria-disabled')).toBe(
       'true',
     );
@@ -586,6 +590,42 @@ describe('what the file does not say itself', () => {
     expect(card.queryByRole('button')).toBeNull();
     expect(stillOpen()).toEqual(['Something this page does not know is open (tides, unproven)']);
     expect(await isHeld()).toBe(true);
+  });
+
+  it('names the bank it looks like, and asks about each account by a name to read', async () => {
+    const routes = [
+      { key: '4567#ABC', name: 'Chequing', currency: 'CAD', rows: 2, accountId: testId(1) },
+      { key: '4242#ABD', name: null, currency: 'USD', rows: 1, accountId: testId(3) },
+    ];
+    const of = (accountKey: string, currency: string, lines: number[]) => ({
+      ...blocker('bank', 'unproven', lines),
+      account: { accountKey, currency },
+    });
+    const blockers = [of('4567#ABC', 'CAD', [2]), of('4242#ABD', 'USD', [3])];
+    const bank = { name: 'Puffin Bank', isVerified: false };
+    const changes = open({ ...preview, routes, bank, blockers }, settle);
+    expect(
+      await screen.findByText(/a file from Puffin Bank.*not checked with a real file yet/),
+    ).toBeTruthy();
+    for (const name of ['Chequing ending in 4567', 'Account ending in 4242']) {
+      const choice = await screen.findByRole('combobox', { name: RegExp(`^Account for ${name}`) });
+      expect(choice).toBeTruthy();
+    }
+    const task = 'Check that the bank’s file is read the right way in';
+    expect(stillOpen()).toEqual([
+      `${task} Chequing ending in 4567`,
+      `${task} account ending in 4242`,
+    ]);
+    const card = await question(/^Account ending in 4242: .*never seen a real file/);
+    expect(await question(/^Chequing ending in 4567: /)).toBeTruthy();
+    const agree = card.getByRole('button', { name: 'This is right' });
+    await waitFor(() => expect(agree.getAttribute('aria-disabled')).not.toBe('true'));
+    fireEvent.click(agree);
+    await waitFor(() => expect(stillOpen()).toHaveLength(1));
+    const account = { accountKey: '4242#ABD', currency: 'USD' };
+    expect(body(changes)).toEqual({
+      ...{ ...seen, answers: [{ about: 'bank', reason: 'unproven', account }] },
+    });
   });
 
   it('is asked again when another account makes it a question', async () => {
