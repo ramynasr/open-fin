@@ -264,6 +264,11 @@ returns to `emit`. It then keeps what the owner decided:
   as that category. Any other is replaced by the transfer category.
 - Two lines that are linked to each other already are done. It returns no ids and changes nothing.
 
+Rules come first: they decide on the drafts, then the rows are saved and linked, and then
+`transactions.changed` goes out, on which no rules run. The transfer category replaces that of a rule,
+and later runs leave it. One thing waits for the next run: a rule that names an exclusion as off. The
+link sets both exclusions, as nothing says that a rule had left one off, and that run takes it off again.
+
 It refuses any other pair that it does not link, always with a 422 and one of the codes below. A refusal
 changes nothing, also inside a larger database transaction, so catch it and go on with the next pair.
 
@@ -448,8 +453,9 @@ chose the first time stays.
 `source: 'import'` or `'sync'`, never with `isNew`, and with `ruleIds`: those on the draft of every new
 row and those that `fillFromDraft` returned for every match, one after another with repeats, which is
 how they are counted. Rules do not run on this event,
-except for what the owner has just entered (`isNew`), and then only those with `applyToManual`. An edit
-never runs them: it would bring back a tag that the owner has just taken off.
+except for what the owner has just entered (`isNew`), and then only those with `applyToManual`. That
+includes the other side of a transfer when it is made along with the entry, but not one that was there
+already. An edit never runs them: it would bring back a tag that the owner has just taken off.
 
 *Undoing an import* does not lower `match_count`. It says how often a rule was of use, not how many
 transactions it stands for now. Emit `transactions.changed` without `ruleIds`.
