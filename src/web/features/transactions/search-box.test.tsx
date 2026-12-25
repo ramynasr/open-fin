@@ -104,6 +104,16 @@ it('does not run a search with a mistake, and says what it is', () => {
   expect(asked).toEqual([]);
 });
 
+it('does not run the part of a search that is right while another part has a mistake', () => {
+  const asked = setUp();
+  type('tea amount:>5 category:grocer');
+  wait(2000);
+  press('Enter');
+  wait(2000);
+  expect(asked).toEqual([]);
+  expect(screen.getByText(/This search has not run/)).toBeTruthy();
+});
+
 it('takes back a mistake with Escape when there is nothing to suggest', () => {
   const asked = setUp({ text: 'tea' });
   type('tea category:grocer amount:-5');
