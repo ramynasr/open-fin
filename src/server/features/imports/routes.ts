@@ -29,6 +29,7 @@ import {
   viewBatch,
   viewPreview,
   viewRows,
+  viewSaved,
 } from './service.ts';
 import { planUndo, undoBatch } from './undo.ts';
 
@@ -61,7 +62,7 @@ export const importsRoutes = new Hono()
     const batch = findBatch(db, c.req.valid('param').id);
     return batch.status === 'preview'
       ? c.json(viewPreview(db, batch))
-      : c.json(viewBatch(db, batch));
+      : c.json(viewSaved(db, batch));
   })
   .delete('/:id', param, (c) => {
     discard(c.var.db, c.req.valid('param').id);
@@ -88,7 +89,7 @@ export const importsRoutes = new Hono()
     const { expect, profileName } = c.req.valid('json');
     const check = (plan: string) => checkSeen(db, id, plan, expect);
     await commitBatch(db, id, { check, profileName });
-    return c.json(viewBatch(db, findBatch(db, id)));
+    return c.json(viewSaved(db, findBatch(db, id)));
   })
   .get('/:id/undo', param, (c) =>
     c.json(planUndo(c.var.db, findBatch(c.var.db, c.req.valid('param').id))),

@@ -6,6 +6,7 @@ import {
   accountBalanceAnchors as anchors,
   categories,
   tags,
+  transactions,
 } from '../../../db/schema/index.ts';
 import { kindOf } from '../../../shared/accounts.ts';
 import { addDays, type DateRange, today } from '../../../shared/dates.ts';
@@ -110,6 +111,8 @@ export interface PreviewState {
   linesLeftOut: number;
   hasInvestments: boolean;
   balanceDisagrees: boolean;
+  /** Rules that were left out because they took too long. */
+  slowRuleIds: string[];
 }
 
 const maxDepth = 3;
@@ -117,7 +120,10 @@ const maxDepth = 3;
 /** Numbers of accounts are written with and without dashes and spaces. */
 export const routeKey = (key: string) => key.replaceAll(/[\s-]/g, '').toUpperCase();
 
-type Prepared = Pick<PreviewState, 'routes' | 'rows' | 'categories' | 'balances' | 'periods'>;
+type Prepared = Pick<
+  PreviewState,
+  'routes' | 'rows' | 'categories' | 'balances' | 'periods' | 'slowRuleIds'
+>;
 
 /**
  * Finds the account of each row, suggests payees and categories, and lets the listeners of
@@ -212,15 +218,19 @@ export async function prepare(
   });
 
   const drafts = rows.flatMap(({ draft }) => draft ?? []);
-  await emit('import.normalise', { db, drafts });
-  for (const { draft, newCategory } of rows) {
-    if (!draft || draft.categoryId || newCategory || !draft.payeeName) continue;
+  const slowRuleIds: string[] = [];
+  await emit('import.normalise', { db, drafts, slowRuleIds });
+  for (const row of rows) {
+    const { draft } = row;
+    // What a rule chose takes the place of what the file said.
+    if (draft?.categoryId) row.newCategory = null;
+    if (!draft || draft.categoryId || row.newCategory || !draft.payeeName) continue;
     const usual = findPayee(draft.payeeName, null)?.defaultCategoryId;
     if (usual) Object.assign(draft, { categoryId: usual, categorySource: 'import' });
   }
   return {
     routes: [...routes.values()],
-    rows,
+    ...{ rows, slowRuleIds },
     categories: [...paths.values()],
     balances: source.balances.flatMap(({ accountKey, currency, date, balance }) => {
       const accountId = accountOf({ accountKey, currency });
@@ -403,7 +413,7 @@ export function summarise(db: Db, state: PreviewState, rows: ReviewedRow[]) {
   return {
     ...{ counts: countRows(rows), proposed, sums, plan: planOf(db, state, rows) },
     lapsed: state.decisions.length - rows.filter(({ isDecided }) => isDecided).length,
-    newTags: newTags(db, added),
+    newTags: newTags(db, rows),
     balances: readBalances(db, state),
   };
 }
@@ -413,8 +423,24 @@ const readBalances = (db: Db, { balances }: PreviewState): ImportBalance[] =>
     ...{ accountId, date, balance, kept: ownerBalance(db, accountId, date) },
   }));
 
-/** Tags the rows name that do not exist, each once. */
+/** Tags that are to be added: rows that are saved name them, and there are none yet. Each once. */
 export function newTags(db: Db, rows: ReviewedRow[]): string[] {
+  const matched = rows.flatMap(({ action, verdict }) =>
+    action === 'match' && verdict?.existing ? verdict.existing.id : [],
+  );
+  // What the owner did with the tags of a transaction stays as it is, and so does a split.
+  const closed = new Set(
+    db
+      .select()
+      .from(transactions)
+      .where(inIds(transactions.id, matched))
+      .all()
+      .flatMap(({ id, manualFields }) => (manualFields.includes('tags') ? id : [])),
+  );
+  const takesTags = ({ action, verdict }: ReviewedRow) => {
+    if (action !== 'match') return action === 'add';
+    return !!verdict?.existing && !verdict.existing.hasParts && !closed.has(verdict.existing.id);
+  };
   const known = new Set(
     db
       .select()
@@ -423,6 +449,7 @@ export function newTags(db: Db, rows: ReviewedRow[]): string[] {
       .map((tag) => tag.nameKey),
   );
   return rows
+    .filter(takesTags)
     .flatMap(({ row }) => row.tags)
     .filter((name) => !known.has(nameKey(name)) && known.add(nameKey(name)));
 }

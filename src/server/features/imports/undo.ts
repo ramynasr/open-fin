@@ -16,11 +16,12 @@ import {
   transactionTags,
 } from '../../../db/schema/index.ts';
 import type { ImportUndo, UndoPlan } from '../../../shared/imports.ts';
+import { exclusionFields, type ManualField } from '../../../shared/lists.ts';
 import { saveAnchor } from '../../lib/anchors.ts';
 import { fail } from '../../lib/errors.ts';
 import { emit } from '../../lib/hooks.ts';
 import { inIds } from '../../lib/in-ids.ts';
-import { type TransactionChanges, updateEach } from '../../lib/transactions.ts';
+import { type OwnChanges, updateEach } from '../../lib/transactions.ts';
 import { readUsage } from '../../lib/usage.ts';
 import { readLinked, rememberLinks } from '../transactions/links.ts';
 import { type BatchChanges, giveKey, inGroups, usual } from './commit.ts';
@@ -211,7 +212,11 @@ function takeBack(
     db,
     deletedAgain.map((row) => row.id),
   );
-  updateEach(db, new Map(deletedAgain.map(({ id, deletedAt }) => [id, { deletedAt }])), 'import');
+  updateEach(
+    db,
+    deletedAgain.map(({ id, deletedAt }) => ({ id, changes: { deletedAt } })),
+    'import',
+  );
   // Two statements can have had one for the same day. What was there before is that of the first.
   for (const { accountId, date, balance, before } of changes.balances.toReversed()) {
     const isDay = and(eq(anchors.accountId, accountId), eq(anchors.date, date));
@@ -350,8 +355,15 @@ function bury(
 /** Fields that come back through the write helper, which sees to all that follows from them. */
 const plainFields = [
   ...(['date', 'amount', 'payeeId', 'categoryId', 'notes', 'checkNumber'] as const),
-  ...(['originalDescription', 'fingerprint'] as const),
+  ...(['originalDescription', 'fingerprint', 'reviewed'] as const),
 ];
+/** These say together which exclusions come from the category. */
+const exclusions = [...exclusionFields, 'derivedExclusions'] as const;
+
+/** Columns that stay when the owner has set them by hand, whatever they hold. */
+const byHand = {
+  ...{ payeeId: 'payee', categoryId: 'category', notes: 'notes', reviewed: 'reviewed' },
+} satisfies Partial<Record<keyof Row, ManualField>>;
 
 /** Puts back the values that are still those the import gave. */
 function restoreRows(db: Db, matched: BatchChanges['matched']) {
@@ -367,13 +379,14 @@ function restoreRows(db: Db, matched: BatchChanges['matched']) {
   );
   const linked = readLinked(db, ids);
   const split = idsOf(db, and(isOne, hasParts));
-  const changes = new Map<string, TransactionChanges>();
+  const changes: OwnChanges[] = [];
   const uncategorised: string[] = [];
-  const clearing: { id: string; values: Pick<Row, 'status' | 'clearedAt'> }[] = [];
-  for (const { id, before, after } of matched) {
+  const direct: { id: string; values: Partial<Row> }[] = [];
+  for (const { id, before, after, tags } of matched) {
     const row = rows.get(id);
     if (!row) continue;
-    const isSame = (field: keyof Row) => !(field in after) || row[field] === after[field];
+    const isSame = (field: keyof Row) =>
+      !(field in after) || JSON.stringify(row[field]) === JSON.stringify(after[field]);
     const fields = plainFields.filter((field) => field in after && isSame(field));
     // By now the parts add up to the amount, and the other side of a transfer has the same one and
     // the same day.
@@ -382,24 +395,41 @@ function restoreRows(db: Db, matched: BatchChanges['matched']) {
       ...(linked.has(id) ? ['date'] : []),
       // The owner chose it again. The import only filled in what nobody had chosen.
       ...(isSame('categorySource') ? [] : ['categoryId']),
-      ...Object.entries({ payeeId: 'payee', categoryId: 'category', notes: 'notes' } as const)
+      ...Object.entries(byHand)
         .filter(([, field]) => row.manualFields.includes(field))
         .map(([column]) => column),
     ]);
     const back = fields.filter((field) => !kept.has(field));
-    changes.set(id, Object.fromEntries(back.map((field) => [field, before[field] ?? null])));
+    const had = new Set(tags?.before);
+    const removeTagIds = row.manualFields.includes('tags')
+      ? []
+      : (tags?.added ?? []).filter((tagId) => !had.has(tagId));
+    const values = Object.fromEntries(back.map((field) => [field, before[field] ?? null]));
+    changes.push({ id, changes: { ...values, removeTagIds } });
     if (back.includes('categoryId')) uncategorised.push(id);
     // The status and the day it cleared only make sense together.
     if (('status' in after || 'clearedAt' in after) && isSame('status') && isSame('clearedAt')) {
       const { status, clearedAt } = { ...row, ...before };
-      clearing.push({ id, values: { status, clearedAt } });
+      direct.push({ id, values: { status, clearedAt } });
+    }
+    const isCategoryBack = !('categoryId' in after) || back.includes('categoryId');
+    if (
+      exclusions.some((field) => field in after) &&
+      exclusions.every(isSame) &&
+      exclusionFields.every((field) => !row.manualFields.includes(field)) &&
+      isCategoryBack &&
+      !split.has(id)
+    ) {
+      const { excludeFromPlan, excludeFromReports, derivedExclusions } = { ...row, ...before };
+      direct.push({ id, values: { excludeFromPlan, excludeFromReports, derivedExclusions } });
     }
   }
   updateEach(db, changes, 'import', { keepProvenance: true });
-  // Two things the helper is there to prevent, so they do not go through it. It keeps the day a row
-  // cleared when the row goes back to pending, and here that day has to be as it was. And it lets
+  // Three things the helper is there to prevent, so they do not go through it. It keeps the day a row
+  // cleared when the row goes back to pending, and here that day has to be as it was. It takes an
+  // exclusion that is given for a choice, and here it may be that of the category again. And it lets
   // nobody say who chose a category: the import only filled in empty ones, so now nobody did.
-  for (const { id, values } of clearing) {
+  for (const { id, values } of direct) {
     db.update(transactions).set(values).where(eq(transactions.id, id)).run();
   }
   db.update(transactions)

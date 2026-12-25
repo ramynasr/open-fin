@@ -59,7 +59,9 @@ describe('a file with a header', () => {
     expect(preview).toMatchObject({
       ...{ status: 'preview', fileName: 'signed.csv', accountIds: [accountId] },
       ...{ firstDate: '2026-03-02', lastDate: '2026-03-16', mappingFrom: 'detected' },
-      ...{ blockers: [], importedBefore: null, newTags: [], linesLeftOut: 0 },
+      ...{ importedBefore: null, newTags: [], linesLeftOut: 0, slowRuleIds: [] },
+      // No balance says which way the oldest row went.
+      blockers: [{ about: 'sign', reason: 'unproven', lines: [2], rows: 1, waitsFor: [] }],
       counts: { ...nothing, added: 7 },
       proposed: { new: 7, duplicate: 0, match: 0, deleted: 0, invalid: 0 },
       sums: [{ currency: 'CAD', moneyIn: 430_000, moneyOut: -22_127 }],
@@ -503,6 +505,7 @@ describe('the list and the pages', () => {
 
   it('saves all or nothing', async () => {
     const { id } = await upload('signed.csv');
+    await confirm(id);
     const silent = vi.spyOn(console, 'error').mockImplementation(() => {});
     db.run(
       "create trigger stop before insert on transactions when new.amount = -9640 begin select raise(abort, 'no'); end",

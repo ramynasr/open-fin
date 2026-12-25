@@ -10,16 +10,19 @@ import {
   tags,
   transactionExternalIds,
   transactions,
+  transactionTags,
 } from '../../../db/schema/index.ts';
 import { today } from '../../../shared/dates.ts';
 import type { ImportCounts } from '../../../shared/imports.ts';
 import { named, nameKey } from '../../../shared/names.ts';
 import { saveAnchor } from '../../lib/anchors.ts';
+import { fillFromDrafts } from '../../lib/drafts.ts';
 import { emit } from '../../lib/hooks.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import {
   createTransactions,
   type NewTransaction,
+  type OwnChanges,
   type TransactionChanges,
   updateEach,
   updateTransactions,
@@ -53,7 +56,7 @@ type Tombstone = typeof importTombstones.$inferSelect;
 /** What undo needs to know, kept in `import_batches.changes`. */
 export interface BatchChanges {
   /** Existing rows, with the columns the import changed. */
-  matched: { id: string; before: Partial<Row>; after: Partial<Row> }[];
+  matched: Matched[];
   /** Rows brought back, with the time they had been deleted at, and how they were then. */
   restored: { id: string; deletedAt: string; work: string }[];
   /** Ids given to matched rows. */
@@ -76,6 +79,16 @@ export interface BatchChanges {
   profile: { id: string; lesson: Lesson } | null;
   /** Records that were added for the rows. All have the time of the batch in both columns. */
   created: { payees: string[]; categories: string[]; tags: string[] };
+  /** Rules that were left out because they took too long. */
+  slowRuleIds: string[];
+}
+
+interface Matched {
+  id: string;
+  before: Partial<Row>;
+  after: Partial<Row>;
+  /** Only when it was given tags: those it had, and those it got. */
+  tags?: { before: string[]; added: string[] };
 }
 
 /** What most added rows have in the columns that `BatchChanges.given` is about. */
@@ -102,9 +115,9 @@ export async function commitBatch(
   options: CommitOptions = {},
 ): Promise<ImportCounts> {
   const saved = db.transaction((tx) => save(tx, id, options));
-  const { counts, transactionIds, source } = saved;
+  const { counts, transactionIds, source, ruleIds } = saved;
   if (transactionIds.length > 0) {
-    await emit('transactions.changed', { db, transactionIds, source });
+    await emit('transactions.changed', { db, transactionIds, source, ruleIds });
   }
   return counts;
 }
@@ -122,12 +135,12 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
     const existing = reviewed.action === 'match' && reviewed.verdict?.existing;
     return existing ? [{ ...reviewed, existing }] : [];
   });
-  const earlier = readRows(db, matches);
+  const [earlier, earlierTags] = [readRows(db, matches), readTags(db, matches)];
   const canFill = ({ existing }: Match, field: 'payee' | 'category') => {
     const row = earlier.get(existing.id);
     const isFree = row && !row.manualFields.includes(field);
     if (field === 'payee') return isFree && row.payeeId === null;
-    return isFree && row.categoryId === null && !existing.hasParts;
+    return isFree && row.categoryId === null && !existing.hasParts && !existing.isLinked;
   };
   const { created, payeeIdOf, categoryIdOf, tagIdsOf } = addRecords(
     db,
@@ -135,12 +148,13 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
       ...rows.filter(({ action }) => action === 'add').map(({ row }) => row),
       ...matches.filter((match) => canFill(match, 'category')).map(({ row }) => row),
     ],
-    rows.filter(({ action }) => action === 'add'),
+    rows,
     committedAt,
   );
 
   const changes: BatchChanges = {
     ...{ matched: [], restored: [], externalIds: [], given: [], unburied: [], created },
+    slowRuleIds: state.slowRuleIds,
     balances: saveBalances(db, state, source),
     reached: saveProgress(db, state),
     keys: saveKeys(db, state),
@@ -149,7 +163,21 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
   const isNewId = newIds(db, state, rows);
   const nextOccurrence = occurrences(db, rows);
 
-  const wanted = new Map<string, TransactionChanges>();
+  // What the file and the rules say comes first, and then what only the bank knows.
+  const ruleIds = fillFromDrafts(
+    db,
+    matches.flatMap(({ row, existing }) => {
+      if (!row.draft) return [];
+      const { categorySource = null, tagIds } = row.draft;
+      const own = {
+        categoryId: categoryIdOf(row),
+        categorySource: row.draft.categoryId ? categorySource : ('import' as const),
+        tagIds: [...tagIds, ...tagIdsOf(row)],
+      };
+      return [{ id: existing.id, draft: { ...row.draft, ...own } }];
+    }),
+  );
+  const wanted: OwnChanges[] = [];
   for (const match of matches) {
     const { row, existing } = match;
     const { key, externalId, accountId } = row;
@@ -160,12 +188,10 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
     const details = {
       ...{ notes: row.draft?.notes, checkNumber: row.draft?.checkNumber },
       payeeId: canFill(match, 'payee') ? payeeIdOf(row) : null,
-      categoryId: canFill(match, 'category') ? categoryIdOf(row) : null,
     };
-    wanted.set(existing.id, {
-      ...changesOf(row, before, existing, details),
-      ...(isFirstKey && content && { fingerprint: content }),
-    });
+    const facts = changesOf(row, before, existing, details);
+    const print = isFirstKey && content && { fingerprint: content };
+    wanted.push({ id: existing.id, changes: { ...facts, ...print } });
     const ids = { accountId, transactionId: existing.id };
     if (externalId && isNewId(match)) {
       changes.externalIds.push({ ...ids, source: state.idSource, externalId });
@@ -177,7 +203,7 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
   }
   updateEach(db, wanted, 'import');
   inGroups(changes.externalIds, (some) => db.insert(transactionExternalIds).values(some).run());
-  changes.matched = compare(earlier, readRows(db, matches));
+  changes.matched = compare([earlier, readRows(db, matches)], [earlierTags, readTags(db, matches)]);
 
   const back = new Set<string>();
   const added: NewTransaction[] = [];
@@ -192,7 +218,15 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
       continue;
     }
     if (verdict?.tombstone) goneRows.set(added.length, verdict.tombstone.id);
-    const { payeeName: _, externalId: __, tagIds, ...values } = draft;
+    const {
+      payeeName: _,
+      externalId: __,
+      tagIds,
+      ruleIds: own = [],
+      ruleExclusions,
+      ...values
+    } = draft;
+    ruleIds.push(...own);
     added.push({
       ...values,
       ...{ payeeId: payeeIdOf(row), categoryId: categoryIdOf(row) },
@@ -234,7 +268,7 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
     .where(eq(importBatches.id, batch.id))
     .run();
   const touched = [...addedRows, ...changes.matched, ...changes.restored].map(({ id }) => id);
-  return { counts, source, transactionIds: touched } as const;
+  return { counts, source, transactionIds: touched, ruleIds } as const;
 }
 
 type Match = ReviewedRow & { existing: Stored };
@@ -321,7 +355,7 @@ function changesOf(
   { draft, date, amount, clearedAt, pending }: DraftRow,
   before: Row,
   existing: Stored,
-  details: Partial<Pick<Row, 'payeeId' | 'categoryId' | 'notes' | 'checkNumber'>>,
+  details: Partial<Pick<Row, 'payeeId' | 'notes' | 'checkNumber'>>,
 ): TransactionChanges {
   const wanted: TransactionChanges = {};
   if (!draft || !date || amount === null) return wanted;
@@ -343,8 +377,22 @@ function changesOf(
   return wanted;
 }
 
-/** The columns that are different now, with both values. */
-function compare(earlier: Map<string, Row>, later: Map<string, Row>): BatchChanges['matched'] {
+/** The tags of the matched transactions. */
+function readTags(db: Db, matches: Match[]) {
+  const ids = matches.map(({ existing }) => existing.id);
+  const isOne = inIds(transactionTags.transactionId, ids);
+  return Map.groupBy(
+    db.select().from(transactionTags).where(isOne).all(),
+    ({ transactionId }) => transactionId,
+  );
+}
+type Tagged = ReturnType<typeof readTags>;
+
+/** The columns and tags that are different now, with both values. */
+function compare(
+  [earlier, later]: [Map<string, Row>, Map<string, Row>],
+  [earlierTags, laterTags]: [Tagged, Tagged],
+): Matched[] {
   return [...later].flatMap(([id, after]) => {
     const before = earlier.get(id);
     if (!before) return [];
@@ -353,7 +401,11 @@ function compare(earlier: Map<string, Row>, later: Map<string, Row>): BatchChang
       return field !== 'updatedAt' && a !== b && JSON.stringify(a) !== JSON.stringify(b);
     });
     const pick = (row: Row) => Object.fromEntries(different.map((field) => [field, row[field]]));
-    return [{ id, before: pick(before), after: pick(after) }];
+    const idsOf = (tags: Tagged) => tags.get(id)?.map(({ tagId }) => tagId) ?? [];
+    const had = new Set(idsOf(earlierTags));
+    const added = idsOf(laterTags).filter((tagId) => !had.has(tagId));
+    const tags = added.length > 0 && { tags: { before: [...had], added } };
+    return [{ id, before: pick(before), after: pick(after), ...tags }];
   });
 }
 
@@ -361,7 +413,7 @@ function compare(earlier: Map<string, Row>, later: Map<string, Row>): BatchChang
  * Adds the payees, categories and tags that are needed, and says which one each row gets. Payees
  * are added when a row asks for one.
  */
-function addRecords(db: Db, categorised: DraftRow[], added: ReviewedRow[], createdAt: string) {
+function addRecords(db: Db, categorised: DraftRow[], rows: ReviewedRow[], createdAt: string) {
   const created: BatchChanges['created'] = { payees: [], categories: [], tags: [] };
 
   const find = payeeFinder(db);
@@ -390,7 +442,7 @@ function addRecords(db: Db, categorised: DraftRow[], added: ReviewedRow[], creat
   const categoryIdOf = ({ draft, newCategory }: DraftRow) =>
     draft?.categoryId ?? categoryIds.get(newCategory) ?? null;
 
-  for (const name of newTags(db, added)) {
+  for (const name of newTags(db, rows)) {
     const values = { ...named(name), createdAt, updatedAt: createdAt };
     created.tags.push(db.insert(tags).values(values).returning().get().id);
   }

@@ -293,6 +293,8 @@ export interface ImportPreview extends ImportBatch {
   hasInvestments: boolean;
   /** The balance column does not agree with the amounts, so it is not used. */
   balanceDisagrees: boolean;
+  /** Rules that took too long, so they were left out for all rows. */
+  slowRuleIds: string[];
   /** The same file was imported before, then. */
   importedBefore: string | null;
   /**
@@ -423,6 +425,12 @@ export interface UndoPlan {
   balances: number;
   /** Later imports that build on this one, and have to be undone first. */
   blockedBy: { id: string; fileName: string | null; committedAt: string | null }[];
+}
+
+/** One import that is no longer waiting. */
+export interface SavedImport extends ImportBatch {
+  /** Rules that took too long, so they were left out for all rows. */
+  slowRuleIds: string[];
 }
 
 /** An import that was taken back. */

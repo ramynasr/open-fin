@@ -33,3 +33,10 @@ it('takes names for alike without their accents, but not without the marks of ot
   expect(foldName('МОЙ'), 'case').toBe(foldName('мой'));
   expect(foldText('かぎ'), 'a search still finds both').toBe(foldText('かき'));
 });
+
+it('folds alike what has the same key, also where a word ends in a sigma', () => {
+  const ways = ['ΜΑΣΟΥΤΗΣ', 'Μασουτης'];
+  expect(new Set(ways.map(nameKey)).size).toBe(1);
+  expect(new Set(ways.map(foldText)).size).toBe(1);
+  expect(foldText('Μασουτης'), 'part of a word').toContain(foldText('ΜΑΣ'));
+});

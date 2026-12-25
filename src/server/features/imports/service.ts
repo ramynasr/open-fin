@@ -25,6 +25,7 @@ import {
   type ImportStatus,
   importMapping,
   type Proposal,
+  type SavedImport,
 } from '../../../shared/imports.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
@@ -40,6 +41,7 @@ import {
   waitsFor,
 } from './answers.ts';
 import { columnsOf } from './columns.ts';
+import type { BatchChanges } from './commit.ts';
 import { readCsv, readTable } from './csv.ts';
 import { decode } from './decode.ts';
 import { detectCsv } from './detect.ts';
@@ -113,7 +115,7 @@ const emptyState = (idSource: string): PreviewState => ({
   ...{ proven: [], signs: [] },
   ...{ columns: [], accounts: {}, startAccountId: null, routes: [] },
   ...{ choices: [], decisions: [], rows: [], categories: [], balances: [], periods: [] },
-  ...{ linesLeftOut: 0, hasInvestments: false, balanceDisagrees: false },
+  ...{ linesLeftOut: 0, hasInvestments: false, balanceDisagrees: false, slowRuleIds: [] },
 });
 
 const facts = ({ linesLeftOut, hasInvestments, balanceDisagrees }: ParsedSource) => ({
@@ -557,10 +559,16 @@ export function viewBatch(db: Db, batch: Listed): ImportBatch {
   };
 }
 
+/** An import that is saved, with what is only of interest when looking at that one. */
+export function viewSaved(db: Db, batch: Batch): SavedImport {
+  const { slowRuleIds = [] } = (batch.changes ?? {}) as Partial<BatchChanges>;
+  return { ...viewBatch(db, batch), slowRuleIds };
+}
+
 export function viewPreview(db: Db, batch: Batch): ImportPreview {
   const state = readState(db, batch);
   const { mapping, mappingFrom, profileName, profileAccountId, routes, categories } = state;
-  const { linesLeftOut, hasInvestments, balanceDisagrees } = state;
+  const { linesLeftOut, hasInvestments, balanceDisagrees, slowRuleIds } = state;
   const isSameFile = and(
     eq(importBatches.fileHash, batch.fileHash ?? ''),
     eq(importBatches.status, 'committed'),
@@ -571,7 +579,7 @@ export function viewPreview(db: Db, batch: Batch): ImportPreview {
     accountIds: [...new Set(routes.flatMap(({ accountId }) => accountId ?? []))],
     ...{ mapping, mappingFrom, profileName, profileAccountId, routes, categories },
     ...{ columns: state.columns, blockers: blockersOf(state) },
-    ...{ linesLeftOut, hasInvestments, balanceDisagrees },
+    ...{ linesLeftOut, hasInvestments, balanceDisagrees, slowRuleIds },
     ...summarise(db, state, review(db, state)),
     importedBefore: before?.committedAt ?? null,
   };

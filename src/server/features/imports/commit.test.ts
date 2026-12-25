@@ -434,7 +434,9 @@ describe('questions about a file', () => {
     const missing = { about: 'amount', reason: 'missing' };
     expect(openIn(await setUp(id, { answers: [missing] }))).toContain('amount missing');
     const amount = { kind: 'signed', column: 2 };
-    expect(openIn(await setUp(id, { mapping: { ...mapping, amount } }))).toEqual(['sign unproven']);
+    // Two of its rows have a word there, and are left out if nobody says otherwise.
+    const now = await setUp(id, { mapping: { ...mapping, amount } });
+    expect(openIn(now)).toEqual(['rows unread', 'sign unproven']);
   });
 
   it('are asked about words that nobody placed', async () => {
@@ -473,9 +475,13 @@ describe('questions about a file', () => {
     const one = await refused('PUT', `/${id}/setup`, { mapping: { ...mapping, delimiter: ';' } });
     expect(one.code).toBe('no_such_column');
     const nothingLeft = await setUp(id, { mapping: { ...mapping, skipRows: 2 } });
-    expect(openIn(nothingLeft)).toEqual(['rows missing']);
+    expect(openIn(nothingLeft)).toEqual(['rows unread', 'rows missing']);
     const blocked = await refused('POST', `/${id}/commit`, { expect: await planOf(id) });
-    expect(blocked.code).toBe('no_rows');
+    expect(blocked.code).toBe('open_questions');
+    const empty = await setUp(id, { answers: [{ about: 'rows', reason: 'unread' }] });
+    expect(openIn(empty)).toEqual(['rows missing']);
+    const nothing = await refused('POST', `/${id}/commit`, { expect: empty.plan });
+    expect(nothing.code).toBe('no_rows');
   });
 });
 
@@ -541,12 +547,15 @@ describe('what the owner said about a file', () => {
     const { id, mapping } = await upload(dates('2'));
     await confirm(id, { mapping: { ...mapping, dateOrder: 'MDY' } });
     await commit(id);
-    expect(openIn(await upload(dates('3')))).toEqual(['dateOrder contradicted']);
+    // Read that way, the row of the 28th has no day.
+    expect(openIn(await upload(dates('3')))).toEqual(['dateOrder contradicted', 'rows unread']);
 
     const columns = (rows: string) => `Date,Description,Debit,Credit,Balance\n${rows}`;
     const unclear = '2026-01-02,A,5.00,,3.00\n2026-01-03,B,,7.00,90.00\n2026-01-04,C,1.00,,89.00\n';
     await importFile(columns(unclear));
-    expect(openIn(await upload(columns(unclear.replaceAll('-01-', '-02-'))))).toEqual([]);
+    // A balance that does not follow is a question in each file that has one.
+    const again = await upload(columns(unclear.replaceAll('-01-', '-02-')));
+    expect(openIn(again)).toEqual(['sign contradicted']);
     const opposite = '2026-03-05,PAY,50.00,,150.00\n2026-03-16,SHOP,,12.00,138.00\n';
     expect(openIn(await upload(columns(opposite)))).toEqual(['sign contradicted']);
   });
