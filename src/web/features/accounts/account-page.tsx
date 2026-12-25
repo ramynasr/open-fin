@@ -184,6 +184,16 @@ function KeyFacts({ account }: { account: Account }) {
             <Money amount={creditLimit} currency={currency} />
           </Fact>
         )}
+        {account.setAside > 0 && (
+          <>
+            <Fact label="Set aside for goals">
+              <Money amount={account.setAside} currency={currency} />
+            </Fact>
+            <Fact label="Available">
+              <Money amount={account.available} currency={currency} />
+            </Fact>
+          </>
+        )}
         {interestRateBps !== null && <Fact label="Interest">{interestRateBps / 100}% a year</Fact>}
         {openingBalance !== null && openingDate && (
           <Fact label={`Opened with, ${formatDate(openingDate)}`}>

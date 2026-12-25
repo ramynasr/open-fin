@@ -82,6 +82,22 @@ it('shows what is left of a limit, where one is set', async () => {
   expect((await row('Store card')).textContent).not.toContain(' of ');
 });
 
+it('shows what goals leave of a balance, where they set some aside', async () => {
+  const saving = testAccount(1, 'Everyday', {
+    ...{ balance: 120_000, setAside: 45_000, available: 75_000, goals: ['Bike', 'Canoe'] },
+  });
+  const [cash] = list.groups;
+  const answer = { ...list, groups: [{ ...cash, accounts: [saving, testAccount(2, 'Dollars')] }] };
+  open(() => answer as AccountList);
+  expect((await row('Everyday')).textContent).toContain('$750.00 available');
+  expect((await row('Dollars')).textContent).not.toContain('available');
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Everyday' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }));
+  expect((await screen.findByRole('alertdialog')).textContent).toContain(
+    'These goals lose what they saved and spent here: Bike and Canoe.',
+  );
+});
+
 it('asks for closed and hidden accounts only when told to', async () => {
   const sent = open(() => list);
   fireEvent.click(await screen.findByRole('switch', { name: 'Show closed and hidden (1)' }));
