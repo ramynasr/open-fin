@@ -34,8 +34,9 @@ const figureOf = ({
 /**
  * Puts the groups of other reports, made with the same settings, beside those of one report. Groups that
  * only the others have come last, with nothing in them now: by their exact amount in all the others
- * together, largest first, and equal ones by name. When a category has sub-categories on any side, the lines directly in it are a part of it on every side, so that the
- * parts add up. `periods` is how many the report has.
+ * together, largest first, and equal ones by name. When a category has sub-categories on any side, the
+ * lines directly in it are a part of it on every side, so that the parts add up. `periods` is how many
+ * the report has.
  */
 export function alignGroups(
   now: readonly ReportGroup[],
