@@ -209,7 +209,13 @@ export interface StackedBarsProps extends ChartProps {
    * shows every group in the order given.
    */
   layout?: 'stacked' | 'grouped';
+  /** For `grouped`: one more bar beside the others, in grey, so that it reads as background to them. */
+  comparison?: ChartGroup;
+  /** What the periods are: the first heading of the table. */
+  heading?: string;
   onSelect?: (selection: ChartSelection) => void;
+  /** Leaves out the button of a figure in the table with nothing behind it. */
+  canSelect?: (selection: ChartSelection) => boolean;
 }
 
 /** What made up a total over periods, for example spending by category. */
@@ -218,21 +224,25 @@ export function StackedBars({
   groups,
   topN = TOP_N,
   layout = 'stacked',
+  comparison,
+  heading = 'Period',
   onSelect,
+  canSelect,
   ...props
 }: StackedBarsProps) {
   const { formatValue, formatTick = formatValue } = props;
   const stacked = layout === 'stacked';
   const { shown, other } = stacked ? foldGroups(groups, topN) : { shown: groups };
-  const stacks = other ? [...shown, other] : shown;
-  const colors = seriesColors(shown).set(OTHER_KEY, neutralColor);
+  const last = stacked ? other : comparison;
+  const stacks = last ? [...shown, last] : shown;
+  const colors = seriesColors(shown).set(last?.key ?? OTHER_KEY, neutralColor);
   return (
     <ChartFrame
       {...props}
-      isEmpty={isBlank(groups)}
+      isEmpty={isBlank(stacks)}
       legend={stacks.map(({ key, label }) => ({ key, label, color: colors.get(key) ?? '' }))}
-      headings={['Period', ...stacks.map(({ label }) => label)]}
-      rows={toTable(periods, stacks, formatValue, onSelect)}
+      headings={[heading, ...stacks.map(({ label }) => label)]}
+      rows={toTable(periods, stacks, formatValue, onSelect, canSelect)}
       chart={
         <BarChart data={toChartData(periods, stacks)} stackOffset="sign" accessibilityLayer={false}>
           {axes(formatTick)}

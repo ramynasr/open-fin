@@ -155,6 +155,38 @@ it('neither folds nor reorders groups that stand side by side', () => {
   expect(rowTexts()[0]).toBe('Period|Food|Home|Fun');
 });
 
+it('sets a comparison beside the bars in grey, and opens only figures with something behind them', () => {
+  giveSize();
+  const onSelect = vi.fn();
+  const now = { key: 'now', label: 'Now', color: 'blue' as const, values: [5, 0] };
+  const before = { key: 'before', label: 'Before', values: [0, 3] };
+  const { container } = render(
+    <StackedBars
+      label="By category"
+      layout="grouped"
+      heading="Category"
+      periods={[
+        { key: 'food', label: 'Food' },
+        { key: 'home', label: 'Home' },
+      ]}
+      groups={[now]}
+      comparison={before}
+      formatValue={formatValue}
+      onSelect={onSelect}
+      canSelect={({ group, period }) => group.values[period.key === 'food' ? 0 : 1] !== 0}
+    />,
+  );
+  expect(rowTexts()[0]).toBe('Category|Now|Before');
+  const fills = [...container.querySelectorAll('.recharts-bar')].map(
+    (bar) => bar.querySelector('path')?.getAttribute('fill') ?? null,
+  );
+  expect(fills).toEqual(['var(--chart-1)', 'var(--input)']);
+  const buttons = screen.getAllByRole('button');
+  expect(buttons).toHaveLength(2);
+  fireEvent.click(buttons[1] as HTMLElement);
+  expect(onSelect).toHaveBeenCalledWith({ period: { key: 'home', label: 'Home' }, group: before });
+});
+
 it('marks a point that has no neighbours, which a line alone would not show', () => {
   giveSize();
   const lines = [{ key: 'a', label: 'A', values: [1, null, 5, null, 2, 3] }];
