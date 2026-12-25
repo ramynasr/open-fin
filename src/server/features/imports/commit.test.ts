@@ -524,6 +524,21 @@ describe('a balance in the file that is not kept', () => {
     });
   });
 
+  it('is named when an OFX file only says what is available', async () => {
+    const own = statement([['1', '2026-03-02', '30.00', 'REFUND']], { balance: '25.00' });
+    const other = '<AVAILBAL><BALAMT>75.00<DTASOF>20260331</AVAILBAL>';
+    const both = own.replace('</LEDGERBAL>', `</LEDGERBAL>${other}`);
+    expect(await upload(both)).toMatchObject({
+      ...{ balances: [{ balance: 2500 }], balancesLeftOut: [] },
+    });
+    const { id, ...preview } = await upload(own.replace(/<LEDGERBAL>.*<\/LEDGERBAL>/, other));
+    expect(preview).toMatchObject({
+      ...{ balances: [], balancesLeftOut: [{ accountId, reason: 'available' }] },
+    });
+    await commit(id);
+    expect(db.select().from(accountBalanceAnchors).all()).toEqual([]);
+  });
+
   it('is named when the only one is what is available, and still checks the amounts', async () => {
     expect(await upload(both)).toMatchObject({
       ...{ balances: [{ date: '2026-01-03', balance: 96_500 }], balancesLeftOut: [] },

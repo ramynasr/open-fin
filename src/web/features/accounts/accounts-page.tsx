@@ -21,6 +21,7 @@ import { Switch } from '@/web/components/ui/switch';
 import { useAccountDialogs } from './account-dialogs';
 import { AccountFormDialog } from './account-form';
 import { AccountMenu } from './account-menu';
+import { ImportReminder } from './import-notes';
 import { describeAccount, kindLabels } from './labels';
 import { accountsQuery, useReorder } from './queries';
 import { useKeptFocus } from './use-kept-focus';
@@ -237,12 +238,13 @@ function NameLink({ account: { id, name, closed, hidden } }: { account: Account 
 
 function NameCell({ account }: { account: Account }) {
   return (
-    <>
+    <div className="py-1">
       <NameLink account={account} />
       <span className="block truncate text-xs text-muted-foreground">
         {describeAccount(account)}
       </span>
-    </>
+      <ImportReminder account={account} />
+    </div>
   );
 }
 
@@ -287,6 +289,7 @@ function AccountCard({ account, actions }: { account: ListedAccount; actions: Re
         <div className="min-w-0 flex-1 text-xs text-muted-foreground">
           <p className="truncate">{describeAccount(account)}</p>
           <CreditLeft account={account} />
+          <ImportReminder account={account} />
           <LeftByGoals account={account} />
         </div>
         <span className="w-16 shrink-0">

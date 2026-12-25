@@ -246,6 +246,8 @@ test('templates become rules, and show as added from then on', async ({ page, fr
     const accountId = addAccount(db, { name: 'Fees and pay' }).id;
     const originalDescription = 'FX FEE TEAL ACORN';
     addTransaction(db, { accountId, date: today(), originalDescription, amount: -125 });
+    const transfer = { accountId, date: today(), amount: -6000 };
+    addTransaction(db, { ...transfer, originalDescription: 'E-TRANSFER SENT ROBIN PUFFIN K7P2QX' });
   });
   await page.goto(`${freshApp.url}/settings/rules`);
   await expect(rows(page)).toHaveCount(3);
@@ -256,6 +258,9 @@ test('templates become rules, and show as added from then on', async ({ page, fr
   const fees = templates.filter({ hasText: 'Currency conversion fees' });
   await expect(fees).toContainText('Payee: Currency conversion fee · Category: Account fees');
   await expect(fees).toContainText('Finds 1 transaction so far');
+  await expect(templates.filter({ hasText: 'e-Transfers sent' })).toContainText(
+    'Payees it takes from them, for example: Robin Puffin',
+  );
   await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Add rules' })).toBeDisabled();
   expect(await sideways(page)).toBe(0);
@@ -286,4 +291,21 @@ test('templates become rules, and show as added from then on', async ({ page, fr
   await page.getByRole('menuitem', { name: 'Run on transactions so far…' }).click();
   await page.getByRole('button', { name: 'Change 1 transaction' }).click();
   await expect(page.getByText('1 transaction changed', { exact: true })).toBeVisible();
+
+  // The form has the payee from the text, and shows the name before anything is saved.
+  await rows(page)
+    .nth(3)
+    .getByRole('button', { name: /^Actions for / })
+    .press('Enter');
+  await page.getByRole('menuitem', { name: 'Edit…' }).click();
+  const form = page.getByRole('dialog', { name: 'Edit rule' });
+  const takes = form.getByRole('switch', { name: 'Take the payee from the rest of the text' });
+  await expect(takes).toBeChecked();
+  await expect(samples(page)).toContainText('Payee: Robin Puffin');
+  expect(await sideways(page)).toBe(0);
+  await form.getByLabel('Name', { exact: true }).fill('To people');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(rows(page).nth(3)).toContainText('To people');
+  await expect(rows(page).nth(3)).toContainText('Payee: from the rest of the text');
 });

@@ -335,11 +335,13 @@ it.each([
 
 it('says what deleting removes, and gives the focus to the page when no account is left', async () => {
   const recurring = ['Rent', 'Weekly saving'];
-  open(serverWith(testAccount(1, 'Everyday', { transactionCount: 12, recurring })));
+  const refunds = { expected: 2, received: 1 };
+  open(serverWith(testAccount(1, 'Everyday', { transactionCount: 12, recurring, refunds })));
   await choose('Everyday', 'Delete…');
   const question = await screen.findByRole('alertdialog', { name: 'Delete Everyday?' });
   expect(question.textContent).toContain('with all 12 of its transactions.');
   expect(question.textContent).toContain('What repeats goes too: Rent and Weekly saving.');
+  expect(question.textContent).toContain('Its refunds go too: 2 expected and 1 received.');
   expect(question.textContent).toContain('Payments from other accounts stay as transfers');
   fireEvent.change(within(question).getByRole('textbox'), { target: { value: 'Everyday' } });
   fireEvent.click(within(question).getByRole('button', { name: 'Delete account' }));
@@ -610,5 +612,82 @@ describe('the page of an account', () => {
     expect(await screen.findByText(/^The correction of .+ is removed$/)).toBeTruthy();
     await waitFor(() => expect(within(section).queryByRole('button')).toBeNull());
     expect(document.activeElement).toBe(within(section).getByRole('heading'));
+  });
+});
+
+describe('how far an account is imported', () => {
+  const importedAs = (state: 'fine' | 'soon' | 'late') => ({
+    imported: { through: '2026-03-31', until: '2026-06-29', daysBack: 90, state },
+  });
+  const listWith = (account: Partial<Account>): AccountList => ({
+    groups: [{ kind: 'cash', accounts: [testAccount(1, 'Everyday', account)], subtotals: [] }],
+    hiddenCount: 0,
+  });
+
+  it('is only in the list when it is time for another file', async () => {
+    open(() => listWith(importedAs('fine')));
+    expect((await row('Everyday')).textContent).not.toMatch(/import/i);
+    cleanup();
+    open(() => listWith(importedAs('soon')));
+    expect((await row('Everyday')).textContent).toContain('Import a file by Jun 29, 2026');
+    cleanup();
+    open(() => listWith(importedAs('late')));
+    expect((await row('Everyday')).textContent).toContain('Not imported since Mar 31, 2026');
+  });
+
+  it('is always on the page of the account, with what to do and why', async () => {
+    const detail = (account: Partial<Account>): AccountDetail => ({
+      ...{ account: testAccount(1, 'Everyday', account), series: [], corrections: [] },
+      range: { from: '2026-01-01', to: today() },
+    });
+    const path = `/accounts/${testId(1)}`;
+    const details = async () => within(await screen.findByRole('region', { name: 'Details' }));
+    open(() => detail({}), path);
+    expect((await details()).queryByText('Imported through')).toBeNull();
+    cleanup();
+    open(() => detail(importedAs('fine')), path);
+    expect((await details()).getByText('Imported through').parentElement?.textContent).toBe(
+      'Imported throughMar 31, 2026',
+    );
+    expect((await details()).queryByRole('note')).toBeNull();
+    cleanup();
+    open(() => detail(importedAs('soon')), path);
+    expect((await details()).getByRole('note').textContent).toBe(
+      'Import a file by Jun 29, 2026. Your bank may only let you download the last 90 days.',
+    );
+    cleanup();
+    open(() => detail(importedAs('late')), path);
+    expect((await details()).getByRole('note').textContent).toBe(
+      'Your bank may only let you download the last 90 days, so the days after Mar 31, 2026 may not all be there any more. Import what you can get, and correct the balance if it is off.',
+    );
+  });
+
+  it('has a reminder that can be dismissed, in the list and on the page', async () => {
+    for (const path of ['/accounts', `/accounts/${testId(1)}`]) {
+      let state: 'late' | 'fine' = 'late';
+      const sent = open((request) => {
+        if (request.method === 'PUT') {
+          state = 'fine';
+          return null;
+        }
+        const account = importedAs(state);
+        return path === '/accounts'
+          ? listWith(account)
+          : {
+              ...{ account: testAccount(1, 'Everyday', account), series: [], corrections: [] },
+              range: { from: '2026-01-01', to: today() },
+            };
+      }, path);
+      const name = 'Dismiss the import reminder of Everyday';
+      const button = await screen.findByRole('button', { name });
+      button.focus();
+      fireEvent.click(button);
+      await waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull());
+      expect(sent.filter(({ method }) => method === 'PUT')).toMatchObject([
+        { path: `/api/imports/reminders/${testId(1)}`, body: { through: '2026-03-31' } },
+      ]);
+      expect(document.activeElement).toBe(document.querySelector('main'));
+      cleanup();
+    }
   });
 });

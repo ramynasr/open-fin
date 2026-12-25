@@ -300,6 +300,7 @@ changes nothing, also inside a larger database transaction, so catch it and go o
 | `missing_side` | One of the two was deleted, or was never there |
 | `rejected_pair` | The owner turned it down or unlinked it, in either order. Only for `import` and `rule` |
 | `already_linked` | One of the two is linked to a third line |
+| `is_refund` | One of the two, or the split it is a part of, is a refund the owner waited for |
 | `split_side` | One of the two is a whole split. Give the part instead |
 | `same_account` | Both are in one account |
 | `same_direction` | Both are money out or both money in, or one of them is zero |
@@ -421,6 +422,7 @@ What is told, and when:
 | `goal_reached` | Each time what is saved comes to the target | Active goals, also right after a change to a goal or its entries. One that is completed or archived, or has money set aside in a closed account, is remembered without a word, so reopening it is no news |
 | `plan_low` | Low, and over: each once for a currency and month | What is left in the plan of this month (`readPlan`), against its income. Low is at 10 % (a setting) of the income or less, and over is below zero. A bill that passes both is told as over. Without income in the plan nothing is told. It also looks right after a change to the plan. A change to a goal, a series or an account waits for the next transaction or the daily look |
 | `sync_failure` | The connection and when its failures began | The syncs since the last one that worked. At once when only the owner can help: sign in again, link again or choose an account. Else after three daily tries, as a provider can be away for a day. Failures of syncs by hand are not counted, because the owner sees those. Also when what came cannot be imported |
+| `refund_overdue` | The refund and its expected day, so a later day is news again | Refunds still expected 1 day (a setting) or more after their day, in open accounts. Not one whose day was over before it was entered |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
@@ -493,6 +495,8 @@ changes existing transactions shows a preview first, and its button states the c
   send the one they were shown, and get a 409 `rule_changed` when the rule is another by now, so a form
   that is out of date never takes back what another window did. It keeps what was typed and offers to
   load the rule again. Moving a rule, using it or turning it on or off leaves its version as it is.
+- What a rule does that the form has no field for (`otherActions`) goes back with the save as it came. Give
+  a new action a field in the form, and its key in `shownActions`.
 - The form never drops a condition by itself: when all accounts of a rule are gone, it asks which to look
   in now.
 - `useOfferRule` gives a function to call after the owner has given a transaction another category, or
@@ -513,8 +517,8 @@ the rules there are, and changes no transaction.
 - A category is named as in the default tree and looked up by name and kind, wherever the owner moved it.
   When it was deleted, merged, renamed or hidden, or several have the name, the rule is added without
   one and the list says so. It never gets another. So each template also does something else.
-- Where the text goes on to say who was paid, as after "e-Transfer sent", the rule adds a note and leaves
-  the payee alone. It could only give one fixed name to all of them.
+- Where the text goes on to say who was paid, as after "e-Transfer sent", the rule takes the payee from
+  there and adds a note.
 - To add one, use shapes that are publicly known, and give it a line in `templates.test.ts` that it finds
   and one that it must not.
 
@@ -976,13 +980,13 @@ the preview until someone chooses another one.
 - `transactions.fingerprint` holds the content key and how many equal rows came before it. A
   transaction that was seen with another content too has that key in `transaction_external_ids`,
   under the source `content`.
-- The name of a payee that was merged stays as an alias, so the next file finds the one that is left.
+- The name of a payee that was merged or renamed stays as an alias, so the next file finds the one there is.
 - A balance from a file never replaces one the owner gave for the same day. It is the one after all
   rows, so it gets the latest day among them, whichever row is last.
-- A balance after the rows of a CSV file that can be something else than what the account holds is not
-  kept, and `balancesLeftOut` says why. `left`: a card or a loan with one above zero, as what is left
-  to spend is. A card that was overpaid looks the same. `available`: the only balance is called that,
-  so it can leave out what is on hold or add a credit limit.
+- A balance in a file that can be something else than what the account holds is not kept, and
+  `balancesLeftOut` says why. `left`: a card or a loan in a CSV file with one above zero, as what is
+  left to spend is. A card that was overpaid looks the same. `available`: the only balance is called
+  that, so it can leave out what is on hold or add a credit limit.
 - Some banks use an id again. A row that is skipped for its id, although its day, text or amount is
   not that of the transaction it is taken for, has the note `id_reused`, and `reusedIds` counts them.
   When the owner adds one of them, it comes in as a row of its own, and later files find it by its
@@ -998,6 +1002,13 @@ the preview until someone chooses another one.
 - A row that the owner deleted stays deleted. One that is gone for good leaves tombstones with the
   bank's ids and its content, one for each time the bank reported it. `import_tombstones.row_id` says
   which are of one transaction, because together they hide one row of a file and no more.
+- `accounts.imported_through` is the last day that any import still in place covers: the end of the
+  period in the file, or its last row. `readProgress` (`progress.ts`) turns it into the last day on
+  which a new download still joins up, by how far back the bank lets the owner go. The account pages
+  remind the owner in the two weeks before that day, and say that days may be missing after it. A bank
+  of which nobody wrote that down counts as 90 days. Dismissing the reminder keeps the last day imported
+  in `settings` (`imports.dismissedReminders`), and it stays away until an import covers a later day.
+  So undoing an import, or one of older days, does not bring it back.
 - An import links no transfers. No file names both sides of one, and two amounts that fit are a
   suggestion for the owner, which the page for transfers makes.
 - Restoring and deleting one side of a transfer go through
@@ -1690,19 +1701,29 @@ contract is `src/shared/refunds.ts`.
   day.
 - **Only the owner links a credit** (`POST /:id/link`). `GET /:id/suggestions` offers up to five: money in, in the
   same account, at most 90 days from the expected day, of the same payee or of exactly the amount. They go
-  by payee, then amount, then day. The owner can also link any other credit in that currency.
+  by payee, then amount, then day. The owner can also link any other credit in that currency, which
+  `GET /:id/credits?text=` finds by its payee or notes: up to 20, the nearest to the expected day first.
 - **One credit is one thing**: not a part of a split, not the side of a transfer, not what pays a recurring
-  item, and not two refunds. The amounts may differ.
+  item, and not two refunds. A split is a transfer when a part of it is linked, or when all of its parts have
+  a category for transfers. Use `isRefundCredit` in a query that must leave a refund alone, and
+  `forgetCredits` where a transaction becomes something else, or an expected refund that still remembers it
+  could claim it back.
+- **A credit settles the whole refund**, also when the amounts differ.
+- **What was unlinked is not suggested again** for that refund (`refund_rejections`), but the search still finds
+  it. Undo of a link sends `isUndo`, which remembers nothing.
 - **Linking changes nothing in the credit**, with one exception: with `fileCredit` one without a category gets
   that of the refund, as a choice of the owner. Unlinking leaves it.
 - **A `version`** goes with each change, link and deletion. An outdated one is a 409 `refund_changed`. One that
   was received has to be unlinked before it can be changed, but not before it can be deleted.
 - **The credit of a refund is left alone** by what works by itself: it pays no recurring item, is not proposed as
-  one, and is not taken as the other side of a repeating transfer. Undoing the import it came with asks first
+  one, and is not suggested, offered or linked as the side of a transfer, nor is a part of it. Undoing the import it came with asks first
   (see "Importing"), and then the refund is expected again.
-- Deleting a refund leaves its transaction. Deleting an account deletes the refunds expected in it. Those of a
-  closed account stay, for a credit from before it was closed.
+- Deleting a refund leaves its transaction. Deleting an account deletes its refunds, and the question before
+  that says how many. Those of a closed account stay, for a credit from before it was closed.
 - To count what is still to come, use `listExpected(db, today)`.
+- **The page** is `/calendar/refunds`, under the calendar and not in the main navigation. The names in the
+  calendar and the notice `refund_overdue` lead to it. Its link dialog selects nothing by itself, also when
+  only one credit fits.
 
 ## Comparing periods
 

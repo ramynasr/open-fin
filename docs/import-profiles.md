@@ -88,16 +88,41 @@ profile keeps it. So a file with several accounts only asks about those that had
 
 ## Built-in profiles
 
-`src/server/features/imports/banks.ts` holds what is known about the files of some banks:
+`src/server/features/imports/bank-profiles.ts` holds what is known about the files of some banks in
+Canada, and `banks.ts` finds the one for a file. None is verified yet: nothing here comes from the
+banks, and nobody compared it with a file that one of them made.
 
-| Id | For | Verified |
-|---|---|---|
-| `ca.rbc.csv` | The CSV file with all accounts, a column for each currency and English or French names | no |
-| `ca.rbc.ofx` | OFX and QFX files: ids that may change, and the payee in the memo | no |
+| Id | For | Known by | Verified |
+|---|---|---|---|
+| `ca.rbc.csv` | All accounts in one file, with a column for each currency | names or rows | no |
+| `ca.td.csv` | Accounts and cards | rows, and the account | no |
+| `ca.cibc.csv` | Accounts | rows, and the account | no |
+| `ca.cibc.card.csv` | Cards, with a number that has stars in it | rows | no |
+| `ca.simplii.csv` | Accounts and cards | names | no |
+| `ca.scotia.csv` | Accounts and cards | names, in any order | no |
+| `ca.scotia.old-bank.csv`, `ca.scotia.old-card.csv` | The files from before | rows, and the account for cards | no |
+| `ca.bmo.bank.csv`, `ca.bmo.card.csv` | Accounts, and cards | names | no |
+| `ca.national.csv` | Accounts and cards | names, and the account | no |
+| `ca.desjardins.csv` | Several accounts in one file | rows | no |
+| `ca.tangerine.csv`, `ca.eq.csv`, `ca.wealthsimple.csv` | Accounts | names | no |
+| `ca.amex.csv`, `ca.amex.old.csv` | Cards | names in any order, or rows | no |
+| `ca.pcfinancial.csv`, `ca.capitalone.csv` | Cards | names | no |
+| `ca.rogers.csv` | Cards, with rows that are not posted yet | names, in any order | no |
+| `ca.rbc.ofx` | OFX and QFX: ids that may change, and the payee in the memo | | no |
+| `ca.tangerine.ofx` | OFX and QFX: rows that share an id | | no |
+| `ca.pcfinancial.ofx` | OFX and QFX: signs that may be the wrong way round | | no |
 
-A CSV file is recognised by the names and the places of its columns. Without names it is recognised
-by what its first 20 rows look like. An OFX file is recognised by the name of the bank in it, or by
-the institution of the account it goes to.
+A CSV file is recognised by the names of its columns, or without names by what its first 20 rows look
+like. Some layouts are the same at many banks. Those profiles have `isCommon`, and only count when the
+owner's account is at that bank, by the name in its "Institution" field. Until the account is chosen
+the file is read like any other, and without names it does not go to an account by itself. An OFX file
+is recognised by the name of the bank in it, or by the institution of the account it goes to.
+
+What a file proves goes before what the profile says: the order of its dates, its decimal mark, and
+the words for money in and out when no amount has a sign.
+
+To add a bank, put its profile in `bank-profiles.ts`, an invented file in `fixtures/imports/ca` and what
+the file should become in `bank-profiles.test.ts`. A test fails for a profile without a file.
 
 **A built-in profile proposes, and only a verified one proves.** `isVerified` may only be set after a
 check with a file that the bank itself made. The settings of another program, documentation and

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CsvMapping } from '../../../shared/imports.ts';
 import { followBalance, parseCsv, readTable } from './csv.ts';
 import { detectCsv } from './detect.ts';
-import { examine, type Kinds } from './examine.ts';
+import { examine, findDoubts, type Kinds } from './examine.ts';
 import { changeMapping, createRandom, judge, today, writeFile } from './generator.ts';
 import { simpleMapping } from './testing.ts';
 
@@ -21,6 +21,17 @@ function read(text: string, kinds?: Kinds) {
   };
 }
 const file = (...lines: string[]) => `${lines.join('\n')}\n`;
+/** What each row is called, and those of which the sign is not asked about. */
+function provenIn(text: string) {
+  const { mapping } = detectCsv(text, today, 'cash');
+  const table = readTable(text, mapping.delimiter);
+  const source = parseCsv(table, mapping).rows;
+  const open = findDoubts(table, mapping, today, 'cash').flatMap(({ about, lines }) =>
+    about === 'sign' ? lines : [],
+  );
+  const proven = source.filter(({ amount, line }) => amount && !open.includes(line));
+  return { source, proven: proven.map(({ description }) => description) };
+}
 const signOf = ({ asked }: { asked: string[] }) => asked.filter((one) => one.startsWith('sign'));
 
 describe('a sign is proven by the balance of an account that holds money', () => {
@@ -992,8 +1003,16 @@ describe('thousands of files in all the ways banks write them', () => {
       try {
         judged = judge(written);
       } catch (error) {
-        // A quote in the wrong place can swallow rows, and a comma tear every amount.
-        const isTorn = written.twists.has('stray quote') || written.twists.has('bare decimals');
+        // A quote in the wrong place can swallow rows, a comma tear every amount, and a row that is
+        // cut off have nothing left to read.
+        const torn = [
+          'stray quote',
+          'bare decimals',
+          'cut off',
+          'one short',
+          'moved cells',
+        ] as const;
+        const isTorn = torn.some((twist) => written.twists.has(twist));
         expect(isTorn, `${error}\n${written.text}`).toBe(true);
         refused++;
         continue;
@@ -1147,5 +1166,182 @@ describe('another reading is never passed over', () => {
       ...['2026-06-05,WIRE,5.00 CR,-61.73,,5.00', '2026-06-04,WIRE,5.00 CR,-66.73,,5.00'],
     );
     expect(signOf(read(text, 'cash'))).not.toEqual([]);
+  });
+});
+
+describe('a row that looks whole although its cells moved', () => {
+  const linesAbout = (text: string, about: string, kinds: Kinds = 'cash') =>
+    read(text, kinds).asked.filter((one) => one.startsWith(about));
+
+  it('is no row that a balance proves the sign of', () => {
+    // An unquoted mark in the name puts the money out into the column for money in.
+    const names = 'Date|Details|Total|Paid out|Paid in|Balance|Notes';
+    const rows = [
+      '2026-10-22|RENT|-16.00|12.00||88.00|',
+      '2026-10-23|PAY|27.00||20.00|108.00|gift',
+    ];
+    const moved = '2026-10-25|SHOP| INC||20.00||88.00';
+    for (const text of [file(names, ...rows, moved), file(names, moved, ...rows.toReversed())]) {
+      const { source, proven } = provenIn(text);
+      expect(
+        source.find(({ amount, description }) => description === 'SHOP' && amount),
+      ).toBeTruthy();
+      expect(proven).not.toContain('SHOP');
+    }
+    // One that only has no balance is like the others.
+    const { proven } = provenIn(file(names, ...rows, '2026-10-25|SHOP|20.00||20.00||'));
+    expect(proven).toContain('SHOP');
+  });
+
+  it('nor one of which the amount is taken for granted', () => {
+    const text = file(
+      ...['Date,Details,Amount,Balance', '2026-08-23,PAY,400.00,-1206.38'],
+      ...['2026-08-19,?,-1606.38,', '2026-08-18,WIRE,-20.00,-1250.00'],
+    );
+    expect(linesAbout(text, 'amount')).toEqual(['amount contradicted: 3 of 1']);
+    // A word can have moved to where the balance was.
+    const worded = file(
+      ...['Date,Details,Status,Amount,Balance,Way', '2026-02-03,PAY,Posted,-20.00,980.00,Debit'],
+      ...['2026-02-05,SHOP,?,960.00,Debit,', '2026-02-06,CAFE,,Posted,-5.00,955.00,Debit'],
+      '2026-02-07,WIRE,Posted,-5.00,950.00,Debit',
+    );
+    expect(linesAbout(worded, 'amount')).toEqual(['amount contradicted: 3 of 1']);
+    // A row that waits has no balance yet.
+    const waiting = file(
+      ...['Date,Details,Status,Amount,Balance', '2026-08-23,SHOP,Pending,-5.00,'],
+      ...['2026-08-22,PAY,Posted,400.00,500.00', '2026-08-18,WIRE,Posted,-20.00,100.00'],
+    );
+    expect(linesAbout(waiting, 'amount')).toEqual([]);
+  });
+
+  it('nor one whose cents went into the next cell', () => {
+    const text = file(
+      ...['Date,Details,Amount,Balance', '2026-02-23,SHOP,-188,81'],
+      ...['2026-02-23,CAFE,-5,00,-588,81', '2026-02-21,PAY,12,00,12,00'],
+    );
+    expect(linesAbout(text, 'amount')).toEqual(['amount contradicted: 2 of 1']);
+  });
+});
+
+describe('a day that does not exist', () => {
+  it('is a day all the same, also when its column has no name', () => {
+    for (const [day, other] of [
+      ['20260230', '20260410'],
+      ['Feb 30, 2026', 'Apr 10, 2026'],
+      ['30 Feb 2026', '10 Apr 2026'],
+    ]) {
+      const rows = ['SHOP;-20.00', 'PAY;50.00'].map((rest) => `${day};${other};${rest}`);
+      expect(read(file(...rows), 'cash').asked, day).toContain('date several: 1, 2 of 2');
+    }
+  });
+
+  it('and a column called "When" or "On" has days, also when none can be read', () => {
+    for (const name of ['When', 'On']) {
+      const text = file(`${name},Value date,Details,Amount`, '#REF!,2026-04-10,SHOP,-20.00');
+      expect(read(text, 'cash').asked, name).toContain('date several: 2 of 1');
+    }
+  });
+
+  it('but eight digits that are no such day are only a number', () => {
+    const text = file('20261350;2026-04-10;SHOP;-20.00', '20269930;2026-04-11;PAY;50.00');
+    expect(read(text, 'cash').asked.filter((one) => one.startsWith('date'))).toEqual([]);
+  });
+});
+
+describe('a row that lost its day or its amount is named', () => {
+  const unread = (text: string) =>
+    read(text, 'cash').questions.find(({ about }) => about === 'rows')?.lines ?? [];
+
+  it('when nothing of it can be read, but its texts are there', () => {
+    const names = 'Account Type,Date,Details,Amount';
+    const row = 'Credit,2026-02-03,SHOP,-20.00';
+    expect(unread(file(names, row, 'Credit,PUFFIN 12,660,'))).toEqual([3]);
+    expect(unread(file(names, row, 'Credit,CAFE,Lunch,1.2.3'))).toEqual([3]);
+    expect(unread(file(names, row, ',Credit', row))).toEqual([3]);
+    expect(
+      unread(file('When;What;Value date;Size', 'x;CAFE;2026-02-03;5.00', '2026-02-04;CAFE;?;')),
+    ).toEqual([3]);
+  });
+
+  it('but not a title between the rows, the names once more or a total', () => {
+    const names = 'Account Type,Date,Details,Amount';
+    const row = 'Credit,2026-02-03,SHOP,-20.00';
+    expect(unread(file(names, row, 'Posted,,,', names, row, 'Total,,,'))).toEqual([]);
+  });
+
+  it('also as the first line of a file without names', () => {
+    const rows = ['2026-02-03,SHOP,-20.00', '2026-02-02,PAY,50.00'];
+    expect(unread(file('2026-02-04,CAFE', ...rows))).toEqual([1]);
+    expect(unread(file('Statement date,2026-02-04', ...rows))).toEqual([]);
+  });
+});
+
+describe('which column holds the money is only asked where it matters', () => {
+  const amountOf = (text: string) =>
+    read(text, 'cash').asked.filter((one) => one.startsWith('amount'));
+  const names = 'Date,Details,Amount,Billed';
+
+  it('not when the other column says the same, zero or nothing in every row', () => {
+    const rows = [
+      '2026-02-03,SHOP,-20.00,-20.00',
+      '2026-02-02,PAY,50.00,',
+      '2026-02-01,A,0.00,0.00',
+    ];
+    expect(amountOf(file(names, ...rows))).toEqual([]);
+    const zeros = rows.map((row) => `${row.split(',').slice(0, 3)},0.00`);
+    expect(amountOf(file(names, ...zeros))).toEqual([]);
+    // Also where no name says which one it is.
+    expect(amountOf(file('When,What,Size,After', ...rows))).toEqual([]);
+    expect(
+      amountOf(file('When,What,Size,After', ...rows, '2026-01-31,B,-3.00,-4.00')),
+    ).toHaveLength(1);
+    expect(amountOf(file(names, ...rows, '2026-01-31,B,-3.00,-4.00'))).toHaveLength(1);
+    expect(amountOf(file(names, ...rows, '2026-01-31,B,-3.00,#REF!'))).toHaveLength(1);
+    expect(amountOf(file(names, ...rows, '2026-01-31,B,0.00,-4.00'))).toHaveLength(1);
+  });
+
+  it('but when the column that has the same elsewhere says that no money moved', () => {
+    const rows = ['2026-02-01,PAY,100.00,100.00', '2026-02-02,HOTEL,-40.00,0.00'];
+    for (const own of [names, 'Date,Details,Requested,Settled']) {
+      expect(amountOf(file(own, ...rows)), own).toEqual([expect.stringMatching(/several.* of 2$/)]);
+    }
+    // One half of a pair says zero because the other one has the money.
+    const pair = ['2026-02-01,PAY,100.00,0.00,100.00', '2026-02-02,SHOP,-40.00,40.00,0.00'];
+    expect(amountOf(file('Date,Details,Amount,Taken,Given', ...pair))).toEqual([]);
+    // A total that has the same is no such half.
+    const total = ['2026-02-01,PAY,100.00,100.00,100.00', '2026-02-02,HOTEL,100.00,0.00,100.00'];
+    expect(amountOf(file('Date,Details,Total,Settled,After', ...total))).toHaveLength(1);
+  });
+
+  it('not for a column that only says what kind of row it is', () => {
+    const rows = (...words: string[]) =>
+      file(...words.map((word, i) => `2026-02-0${i + 1},SHOP ${'ABCD'[i]},${word},-2${i}.00`));
+    expect(amountOf(rows('Posted', 'Posted', 'Pending'))).toEqual([]);
+    expect(amountOf(rows('Debit', 'Debit', 'Debit', 'Bonus'))).toEqual([]);
+    // What nobody knows can be a damaged amount.
+    expect(amountOf(rows('tbd', 'tbd', 'Debit'))).toHaveLength(1);
+    expect(amountOf(rows('Debit', 'Debit', '#REF!'))).toHaveLength(1);
+  });
+
+  it('but when two columns have names that say nothing and no amount of them can be read', () => {
+    const rows = ['2026-02-03,SHOP,#REF!,,-15.00', '2026-02-02,PAY,,#REF!,37.00'];
+    expect(amountOf(file('Date,Details,Spent,Received,Value', ...rows))).toEqual([
+      'amount several: 2, 3 of 2',
+    ]);
+  });
+
+  it('and not for a row that a balance proves and that ends before its empty cells', () => {
+    const rows = [
+      '2026-02-03,SHOP,-20.00,130.00',
+      '2026-02-02,PAY,50.00,150.00',
+      '2026-02-01,A,1.00,100.00,x',
+    ];
+    expect(amountOf(file('Date,Details,Amount,Balance,Notes', ...rows))).toEqual([]);
+    // A zero can stand there because the amount was in the cell that is gone.
+    const zero = ['2026-02-03,SHOP,0.00,150.00', '2026-02-02,PAY,50.00,150.00,0.00'];
+    const more = ['2026-02-01,A,0.00,100.00,9.00', '2026-01-31,B,5.00,100.00,0.00'];
+    expect(amountOf(file('Date,Details,Montant,Balance,Amount', ...zero, ...more))).toContain(
+      'amount contradicted: 2 of 1',
+    );
   });
 });

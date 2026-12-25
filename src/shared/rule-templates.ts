@@ -28,6 +28,8 @@ export interface RuleTemplate {
   leftOut: { name: string; why: 'gone' | 'hidden' } | null;
   /** How many transactions it would match now, or null when that took too long to find out. */
   matched: number | null;
+  /** The first few payees that it would take from the texts of those transactions. */
+  payees: string[];
   /** The rule that looks for the same already. The template is then not offered. */
   ruleId: string | null;
 }

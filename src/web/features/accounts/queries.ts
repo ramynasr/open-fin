@@ -26,7 +26,7 @@ import { focusPage } from './use-kept-focus';
 export const accountsQuery = (showHidden: boolean) =>
   featureQuery({
     queryKey: ['accounts', 'list', showHidden],
-    dependsOn: ['transactions', 'goals'],
+    dependsOn: ['transactions', 'goals', 'refunds'],
     queryFn: () => send(api.accounts.$get({ query: showHidden ? { include: 'hidden' } : {} })),
     placeholderData: keepPreviousData,
   });
@@ -34,7 +34,7 @@ export const accountsQuery = (showHidden: boolean) =>
 export const accountQuery = (accountId: string, range: Partial<DateRange>) =>
   featureQuery({
     queryKey: ['accounts', 'detail', accountId, range],
-    dependsOn: ['transactions', 'goals'],
+    dependsOn: ['transactions', 'goals', 'refunds'],
     queryFn: () => send(api.accounts[':accountId'].$get({ param: { accountId }, query: range })),
   });
 
@@ -151,6 +151,26 @@ export function useRemoveCorrection(accountId: string) {
     onSuccess: (_, { date }) => {
       toast.success(`The correction of ${formatDate(date)} is removed`);
       return invalidate(client, 'accounts');
+    },
+    onError: showError,
+  });
+}
+
+/** Dismisses the reminder to import into an account, as it is shown. */
+export function useDismissReminder({ id, imported }: Account) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      send(
+        api.imports.reminders[':id'].$put({
+          param: { id },
+          json: { through: imported?.through ?? '' },
+        }),
+      ),
+    onSuccess: () => {
+      // The button goes, and would take the focus with it.
+      focusPage();
+      void invalidate(client, 'accounts');
     },
     onError: showError,
   });
