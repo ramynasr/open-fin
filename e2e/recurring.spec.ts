@@ -472,6 +472,9 @@ test('the link dialog of the register has the keyboard, and gives it back', asyn
   await grid.focus();
   await page.keyboard.press('Home');
   await page.keyboard.press('m');
+  // The key does nothing until the menu has the focus.
+  await expect(page.locator('[role=menuitem]:focus')).toHaveCount(1);
+  await page.keyboard.press('End');
   await expect(page.getByRole('menuitem', { name: 'Link to a recurring series…' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(dialog).toBeVisible();
