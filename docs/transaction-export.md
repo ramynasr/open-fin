@@ -47,6 +47,29 @@ A name that holds the mark between names (`;` for tags, `>` for categories) or a
 quotation marks, with those inside it doubled: `"Food; drink"; Trip` is two tags. So split `Tags` at `;` and
 `Category` at `>` only outside quotation marks, and take the spaces off around each name.
 
+## Importing it again
+
+Settings → Import reads this file as what it is, without questions.
+
+- **Into the database it came from:** a transaction that is still there is left as it is now, whatever was
+  changed since the export. One that was deleted is offered, and comes back as it was.
+- **Into another one:** each account goes to the one with the same name and currency, or the owner chooses.
+  Payees, categories and tags that are missing are added. The parts of a split become one split again.
+  Importing the file a second time adds nothing.
+
+What the file does not hold cannot come back:
+
+- Links between transfers. The page for transfers suggests them again.
+- Which part of a split a filter left out. The split then has only the parts in the file, and a single one
+  becomes a plain transaction with both notes.
+- Whether a tag is of a split or of its parts: the parts get it. In the same way, `no` in `In plan` or
+  `In reports` goes to the parts or the transaction, unless its account is excluded here too.
+- What kind of category one is. A new one is income when more came in than went out, and an expense otherwise.
+- Attached files, recurring items, goals and refunds. The backup has everything.
+
+A file has at most 100,000 lines and 25 MB. A spreadsheet that saves the file can write days another way;
+those rows are shown as not readable. When it also uses other separators, the file is read as any CSV file.
+
 ## Format
 
 - UTF-8 with a byte-order mark, because Excel would otherwise misread accents. Commas between cells, CRLF

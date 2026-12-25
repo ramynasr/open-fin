@@ -7,7 +7,7 @@ take them elsewhere.
 |---|---|---|
 | `open-fin-backup-<date>.tar.gz` | Everything, attached files too | Yes |
 | `open-fin-export-<date>.json` | Every record as text, without the keys to your bank connections | No |
-| `transactions-<date>.csv` | Every transaction, for a spreadsheet; see `docs/transaction-export.md` | No |
+| `transactions-<date>.csv` | Every transaction, for a spreadsheet; see `docs/transaction-export.md` | No, but it can be imported |
 
 Hiding amounts (Settings → Preferences) changes what is on the screen. The files always have the amounts.
 

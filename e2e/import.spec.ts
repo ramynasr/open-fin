@@ -17,6 +17,7 @@ async function addAccount(page: Page, url: string, name: string) {
     data: { name, type: 'chequing' },
   });
   expect(response.ok()).toBe(true);
+  return ((await response.json()) as { id: string }).id;
 }
 
 /** Chooses a fixture for the account that is open on the import page. */
@@ -142,6 +143,49 @@ test('an OFX file imported twice adds nothing the second time', async ({
   await page.getByRole('button', { name: 'Finish without changes' }).click();
   await expect(page.getByText('4 already here.')).toBeVisible();
   await balanceIs(page, url, name, '$2,840.50');
+});
+
+test('an export of the app adds nothing here, and comes in whole where it is new', async ({
+  page,
+  freshApp: { url },
+}) => {
+  const name = 'Plover Chequing';
+  const accountId = await addAccount(page, url, name);
+  const add = async (data: object) =>
+    expect((await page.request.post(`${url}/api/transactions`, { data })).ok()).toBe(true);
+  const base = { accountId, date: today() };
+  await add({
+    ...base,
+    amount: -4210,
+    parts: [{ amount: -4000, notes: 'Paint' }, { amount: -210 }],
+  });
+  await add({ ...base, amount: 5000, notes: "'=two\nlines" });
+  const response = await page.request.get(`${url}/api/transactions/export?account=${accountId}`);
+  const text = await response.text();
+
+  const path = test.info().outputPath('export.csv');
+  await writeFile(path, text);
+  await page.goto(`${url}/settings/import`);
+  await choose(page, 'export.csv', path);
+  await expect(page.getByText('This is an export of Open Fin')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: `Account for ${name}` })).toContainText(name);
+  await expect(total(page, 'Added')).toHaveText('0');
+  await expect(total(page, 'Left out')).toHaveText('2');
+
+  // As from another database, where all ids are others and the account has the same name.
+  const rename = await page.request.patch(`${url}/api/accounts/${accountId}`, {
+    data: { name: 'Plover before' },
+  });
+  expect(rename.ok()).toBe(true);
+  await addAccount(page, url, name);
+  await writeFile(path, text.replaceAll(/\b0([0-9a-f]{7}(?:-[0-9a-f]{4}){3}-)/g, '1$1'));
+  await page.goto(`${url}/settings/import`);
+  await choose(page, 'export.csv', path);
+  await expect(page.getByText('Split into 2')).toBeVisible();
+  expect(await overflowOf(page)).toBe(0);
+  await page.getByRole('button', { name: 'Import 2 transactions' }).click();
+  await expect(page.getByText('2 added.')).toBeVisible();
+  await balanceIs(page, url, name, '$7.90');
 });
 
 test('one file of RBC fills accounts in two currencies, and its QFX file adds nothing', async ({

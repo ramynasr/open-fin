@@ -3,7 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { FileInput, FileUp, Trash2 } from 'lucide-react';
 import { type DragEvent, useCallback, useId, useMemo, useRef, useState } from 'react';
-import { type ImportBatch, maxFileBytes } from '@/shared/imports';
+import { type ImportBatch, maxOwnFileBytes } from '@/shared/imports';
 import { AccountPicker } from '@/web/components/account-picker';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { Field } from '@/web/components/field';
@@ -47,8 +47,8 @@ function Upload({ startAccountId }: { startAccountId: string | null }) {
     if (!file || upload.isPending) return;
     upload.reset();
     if (others.length > 0) setRefused('Choose one file at a time.');
-    else if (file.size > maxFileBytes) {
-      setRefused('This file is too large. Files can have 10 MB.');
+    else if (file.size > maxOwnFileBytes) {
+      setRefused('This file is too large. Files can have 10 MB, and an export of Open Fin 25 MB.');
     } else {
       setRefused(null);
       upload.mutate(
@@ -98,7 +98,8 @@ function Upload({ startAccountId }: { startAccountId: string | null }) {
       >
         <FileUp aria-hidden className="size-6 text-muted-foreground" strokeWidth={1.75} />
         <p id={hintId} className="text-muted-foreground">
-          Drop a CSV, OFX or QFX file here, or choose one. It stays on your own server.
+          Drop a CSV, OFX or QFX file here, or choose one. An export of transactions from Open Fin
+          works too. It stays on your own server.
         </p>
         <input
           ref={input}

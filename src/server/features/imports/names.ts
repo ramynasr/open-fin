@@ -72,8 +72,29 @@ export function payeeFinder(db: Db) {
   };
 }
 
+/** The names between the marks. One in quotation marks can hold the mark, and two of them are one. */
+export function splitNames(text: string, mark: ';' | '>'): string[] {
+  const names: string[] = [];
+  let [name, isQuoted] = ['', false];
+  for (let i = 0; i < text.length; i++) {
+    const char = text.charAt(i);
+    if (char === '"' && isQuoted && text.charAt(i + 1) === '"') {
+      name += char;
+      i++;
+    } else if (char === '"' && (isQuoted || name.trim() === '')) isQuoted = !isQuoted;
+    else if (char === mark && !isQuoted) {
+      names.push(name);
+      name = '';
+    } else name += char;
+  }
+  // One that never closes is part of a name.
+  const all = isQuoted ? text.split(mark) : [...names, name];
+  return all.flatMap((name) => name.trim() || []);
+}
+
 /** The names of a category path. A slash and a colon only separate where " > " does not. */
 export function splitPath(path: string): string[] {
+  if (/(?:^|> ?)"/.test(path)) return splitNames(path, '>');
   const mark = path.includes('>') ? '>' : path.includes(':') ? ':' : ' / ';
   return path.split(mark).flatMap((name) => name.trim() || []);
 }

@@ -18,14 +18,14 @@ type Cells = string[];
 const maxColumns = 5000;
 
 /** Files that would take a lot of time or memory before anybody could tell what is in them. */
-function refuseHuge(text: string) {
+export function refuseHuge(text: string, maxRows = maxFileRows) {
   let lines = 0;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
     // A carriage return ends a line too, unless a line feed follows.
     if (code === 10 || (code === 13 && text.charCodeAt(i + 1) !== 10)) lines++;
   }
-  if (lines > 10 * maxFileRows) refuseFile('This file has too many lines');
+  if (lines > 10 * maxRows) refuseFile('This file has too many lines');
 }
 
 /** Whether a line has more cells than any bank writes. What is in quotes is one cell. */

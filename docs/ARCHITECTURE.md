@@ -989,10 +989,29 @@ the preview until someone chooses another one.
   of which nobody wrote that down counts as 90 days. Dismissing the reminder keeps the last day imported
   in `settings` (`imports.dismissedReminders`), and it stays away until an import covers a later day.
   So undoing an import, or one of older days, does not bring it back.
-- An import links no transfers. No file names both sides of one, and two amounts that fit are a
+- An import links no transfers. No file of a bank names both sides of one, and two amounts that fit are a
   suggestion for the owner, which the page for transfers makes.
 - Restoring and deleting one side of a transfer go through
   `src/server/features/transactions/links.ts`, as everywhere else.
+
+**The app's own export is a format of its own** (`own.ts`, `{ "format": "open-fin" }`), known by the names of
+its columns. The app wrote all of it, so there are no questions, no profile and nothing to change about the
+reading. `docs/transaction-export.md` says what comes back and what does not. It differs from the file of a
+bank in this:
+
+- The lines of a split are one row with `parts`, whose id is the `Split ID`.
+- `compareOwn` goes by the ids first: the row is the transaction with that id, or the one that an import made
+  of it (`transaction_external_ids`, source `open-fin`), whatever was changed since and in any account. All
+  others go through `compareRows`.
+- An account is found by its id, then by an earlier import, then as the only one with that name and currency.
+- Categories that are missing are added unless the owner says otherwise. Rules (`import.normalise`), the
+  usual category of a payee and `cleanPayee` are left out, because the file has what became of each
+  transaction.
+- It does not move `accounts.imported_through`: a filter made the file, so it says nothing about what a bank
+  has.
+- `BatchChanges.made` keeps `readWork` of rows that came with parts or a flag. For the rows of a bank, having
+  those means that the owner has worked on them, and undo asks; here it only does when they have changed.
+- It may have 100,000 lines and 25 MB, where any other file has 50,000 and 10 MB.
 
 **Undo asks before it removes edited rows, and refuses when a later import builds on this one.** An
 import can be undone long after it was made. By then the owner may have split, linked or annotated

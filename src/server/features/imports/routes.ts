@@ -11,9 +11,8 @@ import {
   importSetup,
   importUndo,
   importUpload,
-  maxFileBytes,
+  maxOwnFileBytes,
 } from '../../../shared/imports.ts';
-import { fail } from '../../lib/errors.ts';
 import { validate } from '../../lib/validate.ts';
 import { commitBatch } from './commit.ts';
 import { dismissReminder } from './progress.ts';
@@ -27,6 +26,7 @@ import {
   listBatches,
   listProfiles,
   setUp,
+  tooLarge,
   viewPreview,
   viewRows,
   viewSaved,
@@ -36,9 +36,7 @@ import { planUndo, undoBatch } from './undo.ts';
 const param = validate('param', z.object({ id: idSchema }));
 
 /** The form around the file takes some room too. */
-const tooLarge = () =>
-  fail(413, 'This file is too large. Files can have 10 MB.', { code: 'file_too_large' });
-const limit = bodyLimit({ maxSize: maxFileBytes + 100_000, onError: tooLarge });
+const limit = bodyLimit({ maxSize: maxOwnFileBytes + 100_000, onError: tooLarge });
 
 export const importsRoutes = new Hono()
   .get('/', validate('query', importListQuery), (c) =>
@@ -47,7 +45,6 @@ export const importsRoutes = new Hono()
   .post('/', limit, validate('form', importUpload), async (c) => {
     const { db } = c.var;
     const { file, accountId = null } = c.req.valid('form');
-    if (file.size > maxFileBytes) tooLarge();
     const bytes = new Uint8Array(await file.arrayBuffer());
     const id = await createFromFile(db, { bytes, name: file.name, accountId });
     return c.json(viewPreview(db, findBatch(db, id)), 201);

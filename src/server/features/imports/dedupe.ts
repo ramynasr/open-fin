@@ -282,6 +282,46 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
   );
 }
 
+/**
+ * The same for the app's own export. Its ids name one transaction for ever, so a row with the id of
+ * one that is here is that one, whatever was changed since and whichever account it is in now. All
+ * other rows go the usual way.
+ */
+export function compareOwn(rows: Incoming[], known: Known): Verdict[] {
+  const plain = (id: string) => id.slice(id.indexOf('|') + 1);
+  const byId = <T extends Stored | Tombstone>(items: T[]) =>
+    new Map([
+      ...items.flatMap((item) => item.externalIds.map((id): [string, T] => [plain(id), item])),
+      ...items.map((item): [string, T] => [item.id, item]),
+    ]);
+  const [stored, tombstones] = [byId(known.stored), byId(known.tombstones)];
+  // Rows that somebody copied in the file have the same id and are not the same.
+  const times = Map.groupBy(rows, ({ externalId }) => externalId);
+  const verdicts = new Map<Incoming, Verdict>();
+  const settled = new Set<Stored | Tombstone>();
+  for (const row of rows) {
+    if (row.externalId === null || times.get(row.externalId)?.length !== 1) continue;
+    const existing = stored.get(row.externalId);
+    const tombstone = tombstones.get(row.externalId);
+    if (existing) {
+      settled.add(existing);
+      const proposal = existing.deleted ? 'deleted' : 'duplicate';
+      verdicts.set(row, { proposal, existing, notes: [] });
+    } else if (tombstone) {
+      settled.add(tombstone);
+      verdicts.set(row, { proposal: 'deleted', existing: null, notes: [], tombstone });
+    }
+  }
+  const open = rows.filter((row) => !verdicts.has(row));
+  const others = compareRows(open, {
+    ...known,
+    stored: known.stored.filter((item) => !settled.has(item)),
+    tombstones: known.tombstones.filter((item) => !settled.has(item)),
+  });
+  for (const [index, row] of open.entries()) verdicts.set(row, others[index] as Verdict);
+  return rows.map((row) => verdicts.get(row) as Verdict);
+}
+
 /** The days of the source by account: those it says, and those of all its rows. */
 function coverage(rows: Incoming[], known: Known): Known['periods'] {
   const periods = new Map(known.periods);

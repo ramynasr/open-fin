@@ -3,9 +3,12 @@ import { isoDate } from './dates.ts';
 import { idSchema } from './ids.ts';
 import { type Currency, currencies } from './money.ts';
 
-/** Files larger than this are refused. */
+/** Files of a bank that are larger than this are refused. */
 export const maxFileBytes = 10 * 1024 * 1024;
 export const maxFileRows = 50_000;
+/** The app's own export has the lines of many years, and more in each. */
+export const maxOwnFileBytes = 25 * 1024 * 1024;
+export const maxOwnFileRows = 100_000;
 
 export const dateOrders = ['YMD', 'DMY', 'MDY'] as const;
 export type DateOrder = (typeof dateOrders)[number];
@@ -93,8 +96,13 @@ export const csvMapping = z.strictObject({
 export type CsvMapping = z.infer<typeof csvMapping>;
 
 export const ofxMapping = z.strictObject({ format: z.literal('ofx'), ...quirks });
-export const importMapping = z.discriminatedUnion('format', [csvMapping, ofxMapping]);
+export type OfxMapping = z.infer<typeof ofxMapping>;
+/** The app's own export of transactions. All of it is known, so there is nothing to choose. */
+export const ownMapping = z.strictObject({ format: z.literal('open-fin') });
+export const importMapping = z.discriminatedUnion('format', [csvMapping, ofxMapping, ownMapping]);
 export type ImportMapping = z.infer<typeof importMapping>;
+/** How the file of a bank is read. */
+export type BankMapping = CsvMapping | OfxMapping;
 
 /** An account as the file names it. */
 export interface FileAccount {
@@ -190,6 +198,8 @@ export interface ImportRow {
   newCategory: string | null;
   tags: string[];
   notes: string | null;
+  /** How many parts it is split into, which only the app's own export says. */
+  parts: number;
   pending: boolean;
   proposal: Proposal;
   action: ImportAction;
@@ -392,7 +402,7 @@ export const importSetup = z.strictObject({
 });
 export type ImportSetup = z.infer<typeof importSetup>;
 
-const lines = z.array(z.int().min(1)).max(maxFileRows);
+const lines = z.array(z.int().min(1)).max(maxOwnFileRows);
 /** Rows by line, or all with a proposal but some. */
 export const importDecision = z.strictObject({
   expect,

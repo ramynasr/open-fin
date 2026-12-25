@@ -66,7 +66,14 @@ const blocker = (
 const row = (line: number, payeeName: string, rest: Partial<ImportRow> = {}): ImportRow => ({
   ...{ line, payeeName, accountId: testId(1), date: '2026-03-05', amount: -475 },
   ...{ description: payeeName.toUpperCase(), categoryId: null, newCategory: null, tags: [] },
-  ...{ notes: null, pending: false, proposal: 'new', action: 'add', actions: ['add', 'skip'] },
+  ...{
+    notes: null,
+    parts: 0,
+    pending: false,
+    proposal: 'new',
+    action: 'add',
+    actions: ['add', 'skip'],
+  },
   ...{ problem: null, rowNotes: [], existing: null, ...rest },
 });
 const existing = {
@@ -231,6 +238,22 @@ describe('a waiting import', () => {
         categories: [{}, { path: 'Kites', categoryId: testId(14), create: false }, {}],
       }),
     );
+  });
+
+  it('of an export of this app has nothing to set up, and says which rows are split', async () => {
+    const accountId = testId(1);
+    const routes = [{ key: testId(70), name: 'Everyday', currency: 'CAD', rows: 1, accountId }];
+    open({ ...preview, mapping: { format: 'open-fin' }, columns: [], routes }, (request) =>
+      isRows(request)
+        ? { items: [row(2, 'Big Shop', { parts: 3 })], nextCursor: null, plan: 'plan 0' }
+        : undefined,
+    );
+    expect(await screen.findByText('Split into 3.')).toBeTruthy();
+    expect(screen.getByText(/^This is an export of Open Fin/)).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: /^Account for Everyday/ })).toBeTruthy();
+    expect(document.body.textContent).not.toContain(testId(70));
+    expect(screen.queryByRole('button', { name: 'Change this' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /Give this way to read a file/ })).toBeNull();
   });
 
   it('is saved as it is on screen, and once, however often the button is pressed', async () => {
@@ -1100,7 +1123,7 @@ describe('the list of imports', () => {
   it('refuses a file that is too large without sending it', async () => {
     const changes = openList({ items: [], nextCursor: null });
     const file = new File(['x'], 'big.csv');
-    Object.defineProperty(file, 'size', { value: 11 * 1024 * 1024 });
+    Object.defineProperty(file, 'size', { value: 26 * 1024 * 1024 });
     fireEvent.change(await screen.findByLabelText('Statement file'), { target: { files: [file] } });
     expect((await screen.findByRole('alert')).textContent).toContain('too large');
     expect(changes).toEqual([]);

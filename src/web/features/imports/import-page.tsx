@@ -290,7 +290,7 @@ function Commit({
         );
       })}
       <form className="space-y-3" noValidate onSubmit={submit}>
-        {mapping && mappingFrom !== 'profile' && (
+        {mapping && mapping.format !== 'open-fin' && mappingFrom !== 'profile' && (
           <div className="space-y-2">
             <span className="flex min-h-8 items-center gap-2">
               <Checkbox id={checkId} checked={isKept} onCheckedChange={setIsKept} />

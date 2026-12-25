@@ -1,3 +1,5 @@
+import type { transactionFlags } from '../../../shared/lists.ts';
+
 /** What every kind of source is turned into. Files do it in csv.ts and ofx.ts, a sync does it itself. */
 export interface ParsedRow {
   /** Names the row within its source, counted from 1. */
@@ -27,6 +29,21 @@ export interface ParsedRow {
    * the date of the balance that came along.
    */
   clearedAt?: string;
+  /** What only the app itself knows, in a row of its own export. */
+  own?: OwnDetails;
+}
+
+/** Whether something counts there. It is `false` too when its whole account does not. */
+export interface Counted {
+  inPlan: boolean;
+  inReports: boolean;
+}
+
+export interface OwnDetails extends Counted {
+  reviewed: boolean;
+  flag: (typeof transactionFlags)[number] | null;
+  /** Of a split, whose categories and tags are in them. Otherwise empty. */
+  parts: (Counted & Pick<ParsedRow, 'category' | 'tags' | 'notes'> & { amount: number })[];
 }
 
 /** What an account held at the end of a day, without what was pending. */

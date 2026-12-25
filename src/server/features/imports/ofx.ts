@@ -1,4 +1,4 @@
-import { type ImportMapping, type ImportQuestion, maxFileRows } from '../../../shared/imports.ts';
+import { type ImportQuestion, maxFileRows, type OfxMapping } from '../../../shared/imports.ts';
 import { refuseFile } from './decode.ts';
 import { keyShower } from './keys.ts';
 import type { ParsedRow, ParsedSource } from './parsed.ts';
@@ -73,7 +73,7 @@ const readDay = (value: string | undefined) => parseDate(value?.slice(0, 8) ?? '
  */
 export function parseOfx(
   text: string,
-  { negate = false, memoAsPayee = false }: Partial<Omit<ImportMapping, 'format'>> = {},
+  { negate = false, memoAsPayee = false }: Partial<Omit<OfxMapping, 'format'>> = {},
 ): ParsedSource & { questions: ImportQuestion[] } {
   const found: { fields: Map<string, string>; statement: Statement }[] = [];
   const statements: Statement[] = [];

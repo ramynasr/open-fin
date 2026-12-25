@@ -233,8 +233,11 @@ const ProposalBadge = ({ proposal }: { proposal: Proposal }) => (
 
 /** Why a row is not simply new. */
 function Explanation({ row, currency }: AmountProps) {
-  const { proposal, existing, problem, rowNotes, description, payeeName, amount } = row;
-  const notes = rowNotes.flatMap((note) => (note === 'amount_changed' ? [] : noteLabels[note]));
+  const { proposal, existing, problem, rowNotes, description, payeeName, amount, parts } = row;
+  const notes = [
+    ...(parts > 0 ? [`Split into ${parts}.`] : []),
+    ...rowNotes.flatMap((note) => (note === 'amount_changed' ? [] : noteLabels[note])),
+  ];
   const isPlain = proposal !== 'match' && !problem && notes.length === 0;
   return (
     <span className="block text-xs whitespace-normal text-muted-foreground">
