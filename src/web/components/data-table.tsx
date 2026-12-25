@@ -930,7 +930,10 @@ function SelectionBar({
   const allLoaded = total === undefined ? !hasMore : total <= loadedIds.length;
   const noneLeft = allLoaded && !loadedIds.some((id) => isSelected(value, id));
   return (
-    <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t bg-secondary px-3 py-2 text-secondary-foreground">
+    <div
+      data-bottom-bar
+      className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t bg-secondary px-3 py-2 text-secondary-foreground"
+    >
       <span role="status" className="font-medium">
         {describeSelection(value, loadedIds, total)}
       </span>

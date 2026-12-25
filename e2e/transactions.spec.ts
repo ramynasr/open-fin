@@ -214,6 +214,42 @@ const selectRow = (page: Page, index: number) =>
 const clickIn = (page: Page, button: string) =>
   page.getByRole('dialog').getByRole('button', { name: button, exact: true }).click();
 
+const isPhone = () => test.info().project.name === 'phone';
+
+/**
+ * The message on screen, once it has stopped moving, covers none of these buttons. This compares
+ * places, because a click would scroll the page until the button is free.
+ */
+async function expectClearOfMessage(page: Page, buttons: (string | RegExp)[]) {
+  const message = page.locator('[data-sonner-toast]').first();
+  await message.evaluate((toast) => Promise.all(toast.getAnimations().map((a) => a.finished)));
+  const box = await message.boundingBox();
+  for (const name of buttons) {
+    const other = await page.getByRole('button', { name, exact: true }).first().boundingBox();
+    if (!box || !other) throw new Error(`The message or ${name} is not on screen`);
+    const isClear =
+      box.y >= other.y + other.height ||
+      other.y >= box.y + box.height ||
+      box.x >= other.x + other.width ||
+      other.x >= box.x + box.width;
+    expect(isClear, `${name} is not covered`).toBe(true);
+  }
+}
+
+test('a message in the dialog leaves its title and buttons free', async ({ page }) => {
+  await page.goto('/transactions');
+  await page.getByRole('button', { name: 'Add transaction' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add a transaction' });
+  await dialog.getByLabel('Amount').fill('4.20');
+  await choose(page, 'Account', 'everyday');
+  await dialog.getByRole('button', { name: 'Save and add another' }).click();
+  await expect(page.getByText('The transaction is added')).toBeVisible();
+  await expectClearOfMessage(page, ['Close', 'Cancel', 'Save and add another']);
+  const title = await dialog.getByRole('heading').first().boundingBox();
+  const message = await page.locator('[data-sonner-toast]').boundingBox();
+  expect(message?.y).toBeGreaterThan((title?.y ?? 0) + (title?.height ?? 0));
+});
+
 test('three rows get another category and a tag in bulk', async ({ page, app }) => {
   // More rows than fit, so that the selection bar is at the bottom of the screen.
   const account = addRows(app.databasePath, `Pebble Stop ${test.info().project.name}`, 40);
@@ -225,18 +261,10 @@ test('three rows get another category and a tag in bulk', async ({ page, app }) 
   await choose(page, 'Category', 'groceries');
   await clickIn(page, 'Change category');
   await expect(page.getByText('3 transactions changed')).toBeVisible();
-  // The message leaves the bar free for the next action, also when it has stopped moving.
-  const message = page.locator('[data-sonner-toast]');
-  await message.evaluate((toast) => Promise.all(toast.getAnimations().map((a) => a.finished)));
-  // A click would scroll the page until the button is free, so this looks at what is on top.
-  for (const name of ['Category', 'Tags', 'Mark reviewed', 'More']) {
-    const button = page.getByRole('button', { name, exact: true });
-    const isFree = await button.evaluate((element) => {
-      const { x, y, width, height } = element.getBoundingClientRect();
-      return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
-    });
-    expect(isFree, name).toBe(true);
-  }
+  await expectClearOfMessage(page, [
+    ...['Category', 'Tags', 'Mark reviewed', 'More', 'Clear selection'],
+    ...(isPhone() ? ['Open menu', /^Use .* theme$/] : []),
+  ]);
   await expect(rows(page).filter({ hasText: 'Groceries' })).toHaveCount(3);
 
   await page.getByRole('button', { name: 'Tags', exact: true }).click();

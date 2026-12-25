@@ -85,7 +85,7 @@ function ConfirmForm({
           />
         </div>
       )}
-      <DialogFooter>
+      <DialogFooter data-bottom-bar>
         <Button variant="outline" disabled={pending} onClick={onCancel}>
           {cancelLabel}
         </Button>

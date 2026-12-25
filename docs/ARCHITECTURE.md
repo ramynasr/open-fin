@@ -394,6 +394,9 @@ invented data in all its states.
   its top when it changes.
 - Category and tag icons are stored under their lucide name. `src/web/lib/category-icons.ts` lists
   the ones the app can draw, which must include every icon of the default category tree.
+- Say what was done with `toast` of sonner. `Messages` in `app.tsx` shows it at the bottom of the
+  window. A bar with buttons that can be at the bottom too gets the attribute `data-bottom-bar`, as
+  the foot of a dialog and the selection bar have, and messages stay above it.
 - A development-only route returns `notFound()` unless `import.meta.env.DEV`, and loads its page with
   a dynamic import behind the same check, which keeps the page out of the build.
 
