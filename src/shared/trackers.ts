@@ -282,8 +282,11 @@ const sectionOf = <Section extends { currency: Currency }>(
   currency: Currency,
 ) => currencies.find((section) => section.currency === currency);
 
-/** What the lines of exactly these days come to in a currency. Without any that is nothing. */
-function totalOf(
+/**
+ * What a tracker's own lines of exactly these days come to in its currency. Without any that is
+ * nothing. What was spent this month is this for `currentSpan`, wherever it is shown or told.
+ */
+export function trackerTotal(
   own: readonly LedgerLine[],
   { kind, currency }: Pick<TrackerSettings, 'kind' | 'currency'>,
   dates: DateRange,
@@ -303,13 +306,13 @@ export function trackerFigures(
   const query = trackerQuery(settings, on);
   const spending = buildSpending(own, query, noRecords, { on, since });
   const { current, history, comparison, range } = spending;
-  const { amount: spent, count } = totalOf(own, settings, range);
+  const { amount: spent, count } = trackerTotal(own, settings, range);
 
   const before = comparison.spans.map((span) => {
     const month = periodRange(span.period);
     return {
-      whole: totalOf(own, settings, month).amount,
-      soFar: totalOf(own, settings, span).amount,
+      whole: trackerTotal(own, settings, month).amount,
+      soFar: trackerTotal(own, settings, span).amount,
       days: daysInRange(month) - daysInRange(span),
     };
   });
@@ -375,7 +378,7 @@ export function trackerItems(
   return itemIds
     .map((id): TrackerItem => {
       const lines = linesOf(own, kind, [id]);
-      const within = (dates: DateRange) => totalOf(lines, { kind, currency }, dates);
+      const within = (dates: DateRange) => trackerTotal(lines, { kind, currency }, dates);
       const { amount: spent, count } = within(range);
       return {
         id,

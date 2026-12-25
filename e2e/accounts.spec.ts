@@ -1,11 +1,11 @@
 import type { Page } from '@playwright/test';
-import { closeDatabase, openDatabase } from '../src/db/client';
 import { accountBalance } from '../src/server/lib/ledger';
 import { createTransaction } from '../src/server/lib/transactions';
 import type { AccountList } from '../src/shared/accounts';
 import { today } from '../src/shared/dates';
 import { formatMoney } from '../src/shared/money';
 import type { Reference } from '../src/shared/reference';
+import { changeDatabase, withDatabase } from './register';
 import { expect, test } from './test';
 
 const row = (page: Page, name: string) =>
@@ -32,16 +32,6 @@ async function addAccount(page: Page, url: string, name: string, opening: string
   await expect(row(page, name)).toBeVisible();
 }
 
-/** Changes the database next to the running server, for what has no page yet. */
-async function inDatabase<T>(path: string, work: (db: ReturnType<typeof openDatabase>) => T) {
-  const db = openDatabase(path);
-  try {
-    return work(db);
-  } finally {
-    closeDatabase(db);
-  }
-}
-
 test('a new account opens with its balance, and counts what was spent the same day', async ({
   page,
   freshApp,
@@ -52,7 +42,7 @@ test('a new account opens with its balance, and counts what was spent the same d
   const response = await page.request.get(`${freshApp.url}/api/reference`);
   const { accounts } = (await response.json()) as Reference;
   const accountId = accounts.find(({ name }) => name === 'Cottage Fund')?.id ?? '';
-  await inDatabase(freshApp.databasePath, (db) =>
+  changeDatabase(freshApp.databasePath, (db) =>
     createTransaction(db, { accountId, amount: -5_050, date: today() }, 'manual'),
   );
   await page.reload();
@@ -302,7 +292,7 @@ test('an account is deleted by typing its exact name, with its transactions', as
   expect(refused.status()).toBe(422);
 
   const countTransactions = () =>
-    inDatabase(freshApp.databasePath, (db) =>
+    withDatabase(freshApp.databasePath, (db) =>
       ['=', '<>'].map((compare) =>
         db.$client
           .prepare(`select count(*) from transactions where account_id ${compare} ?`)
@@ -310,7 +300,7 @@ test('an account is deleted by typing its exact name, with its transactions', as
           .get(accountId),
       ),
     );
-  const [own, others] = await countTransactions();
+  const [own, others] = countTransactions();
   expect(own).toBeGreaterThan(100);
   await act(page, 'Travel Card', 'Delete…');
   const question = page.getByRole('alertdialog', { name: 'Delete Travel Card?' });
@@ -325,7 +315,7 @@ test('an account is deleted by typing its exact name, with its transactions', as
   await expect(page.locator('main')).toBeFocused();
 
   // The payments to the card came from other accounts, which keep their side.
-  expect(await countTransactions()).toEqual([0, others]);
+  expect(countTransactions()).toEqual([0, others]);
 });
 
 test('the page of an account shows its balance over time, corrections and transactions', async ({
@@ -360,8 +350,8 @@ test('the page of an account shows its balance over time, corrections and transa
   const added = register.locator('tr[data-row]').filter({ hasText: 'Lantern Books' });
   await expect(register.getByRole('group', { name: 'Totals' })).toContainText(/[1-9] transactions/);
   const balanceNow = () =>
-    inDatabase(freshApp.databasePath, (db) => accountBalance(db, accountId, today()));
-  const before = (await balanceNow()) ?? 0;
+    withDatabase(freshApp.databasePath, (db) => accountBalance(db, accountId, today()));
+  const before = balanceNow() ?? 0;
   await register.getByRole('button', { name: 'Add transaction' }).click();
   const add = page.getByRole('dialog', { name: 'Add a transaction' });
   await expect(add.getByRole('combobox', { name: /^Account: / })).toContainText('Bills Chequing');
@@ -370,7 +360,7 @@ test('the page of an account shows its balance over time, corrections and transa
   await add.getByRole('button', { name: 'Add transaction' }).click();
   await expect(add).toHaveCount(0);
   await expect(added).toContainText('-$12.34');
-  expect(await balanceNow()).toBe(before - 1234);
+  expect(balanceNow()).toBe(before - 1234);
   await expect(balance).toContainText(`Balance today${formatMoney(before - 1234, 'CAD')}`);
   expect(await overflowOf(page)).toBe(0);
 });

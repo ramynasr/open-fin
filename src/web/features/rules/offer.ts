@@ -3,7 +3,7 @@ import { useRouter } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import type { Reference } from '@/shared/reference';
 import type { RuleOffer } from '@/shared/rule-offer';
-import type { RuleConditions } from '@/shared/rules';
+import type { RuleConditions, RuleItem } from '@/shared/rules';
 import type { Transaction } from '@/shared/transactions';
 import { api, send } from '@/web/lib/api';
 import { referenceQueryOptions } from '@/web/lib/reference';
@@ -51,16 +51,34 @@ function describe(offer: Tried, { lookup }: Names): string {
     return `This changes your rule “${ruleTitle(offer.rule, lookup)}”, which gives this payee its name.`;
   }
   const what = sayText(offer.rule.conditions) ?? 'this payee';
-  if (offer.kind === 'change') return `This changes your rule for ${what}.`;
-  const [first, ...more] = offer.over;
-  const others = more.length > 0 ? ` and ${more.length} more` : '';
+  const imports = 'It also files imports that come with this name.';
+  if (offer.kind === 'change') {
+    return `This changes your rule for ${what}.${offer.filesImports ? ` ${imports}` : ''}`;
+  }
+  const { rule, over } = offer;
+  const wins = sayRules(
+    over.filter(({ isUnsure }) => !isUnsure),
+    lookup,
+  );
+  const unsure = over.filter(({ isUnsure }) => isUnsure);
+  const mayWin = sayRules(unsure, lookup);
+  const look = unsure.length > 1 ? 'look' : 'looks';
   return [
     `This makes a rule for ${what}, at the top of your rules.`,
-    ...(offer.rule.applyToManual ? ['It also files imports that come with this name.'] : []),
-    ...(first
-      ? [`It wins over “${ruleTitle(first, lookup)}”${others}, whatever the amount or account.`]
+    ...(rule.applyToManual ? [imports] : []),
+    ...(wins ? [`It wins over ${wins}, whatever the amount or account.`] : []),
+    ...(mayWin
+      ? [
+          `It may ${wins ? 'also ' : ''}win over ${mayWin}, which ${look} for a pattern in the payee.`,
+        ]
       : []),
   ].join(' ');
+}
+
+/** For example "“Catering” and 2 more", or null when there are none. */
+function sayRules([first, ...more]: Pick<RuleItem, 'name' | 'actions'>[], lookup: Lookup) {
+  if (!first) return null;
+  return `“${ruleTitle(first, lookup)}”${more.length > 0 ? ` and ${more.length} more` : ''}`;
 }
 
 /** What is so from now on, and no more than was tried. */
@@ -96,7 +114,9 @@ async function save(offer: Tried): Promise<string> {
 /** Whether the owner would still agree to the same. */
 const isSameOffer = (one: Tried, other: RuleOffer) => {
   const parts = (offer: RuleOffer) =>
-    offer.kind === 'change' ? [offer.rule.id, offer.rule.version, offer.actions] : offer;
+    offer.kind === 'change'
+      ? [offer.rule.id, offer.rule.version, offer.actions, offer.filesImports]
+      : offer;
   return JSON.stringify(parts(one)) === JSON.stringify(parts(other));
 };
 
