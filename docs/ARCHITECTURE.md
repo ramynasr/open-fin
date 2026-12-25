@@ -200,7 +200,10 @@ from the bank or the owner for that day unless `replace` is set.
 
 **Writing names.** Payees, tags and categories have a unique `name_key` next to their `name`. Write
 both with `named(name)` from `src/shared/names.ts`, for changes as well: `set(named(name))`. Look a
-name up by `nameKey(name)`. Category names are unique within their parent.
+name up by `nameKey(name)`. Category names are unique within their parent. The key tells accents
+apart, because bank files can hold both "Été" and "Ete". A name the owner types goes through
+`refuseTakenName` from `src/server/lib/names.ts` first, which does not: it answers 409 `name_taken`
+with the record that has the name in the details.
 
 **Periods.** "Prior period" always comes from `priorRange`, which compares finished periods whole
 and the one in progress with the same days of its counterpart. Move a date with `addMonths` and a
@@ -218,7 +221,11 @@ call `reassignCategory`, `reassignPayee` or `reassignTag` from `src/server/lib/r
 replacement or null. They change every record that refers to it, soft-deleted transactions
 included, and also the ids kept in JSON (rules, trackers, saved filters and reports, settings,
 import batches), which the database does not check. A new JSON column that keeps ids goes in the
-list there. Ids inside longer text, such as a `dedupe_key`, are not replaced.
+list there, and in `readUsage` of `src/server/lib/usage.ts`, which counts what refers to a record so
+that the owner can be asked first. Merge a category only into one of the same kind, because the
+exclusions of a transfer differ. Rules hold a payee's name, not its id: call `renamePayeeInRules` when
+it changes. Tell others with `emitChanged(db, ids)`. Ids inside longer text, such as a `dedupe_key`,
+are not replaced.
 
 **Seed modules.** Add `src/db/seed/<feature>.ts` exporting `(context: SeedContext) => void` and list it
 in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.random`, never the clock
@@ -440,7 +447,8 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
   with worked examples.
 - API routes are tested in-process with `app.request()` against an in-memory database that runs
   the real migrations: `const { app, db } = testApp()` from `src/server/lib/testing.ts`, which also
-  has `createTestDb()` and helpers that add accounts, categories, payees, tags and transactions.
+  has `createTestDb()` and helpers that add accounts, categories, payees, tags and transactions, and
+  `requester(app, '/api/tags')` for sending JSON.
 - Each feature adds one Playwright spec covering its acceptance checks with seeded data.
 - Specs import `test` and `expect` from `e2e/test.ts`, never from `@playwright/test`. It gives each
   Playwright worker its own server on a free port and its own copy of the seeded database, so

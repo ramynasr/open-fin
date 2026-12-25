@@ -1,0 +1,71 @@
+import { z } from 'zod';
+import { idSchema } from './ids.ts';
+import { categoryKinds } from './lists.ts';
+import { recordColour, recordName } from './records.ts';
+import type { CategoryRef } from './reference.ts';
+
+/** A category, one under it, and one under that. */
+export const maxDepth = 3;
+
+const look = { name: recordName, colour: recordColour, icon: z.string().max(60).nullable() };
+
+export const categoryCreate = z
+  .strictObject({
+    ...look,
+    colour: look.colour.optional(),
+    icon: look.icon.optional(),
+    parentId: idSchema.nullable(),
+    /** Only at the top level. The others have the kind of the one they are under. */
+    kind: z.enum(categoryKinds).optional(),
+  })
+  .refine(({ parentId, kind }) => (parentId === null) === (kind !== undefined), {
+    message: 'Choose a kind for a category at the top level, and only there',
+    path: ['kind'],
+  });
+export type CategoryCreate = z.infer<typeof categoryCreate>;
+
+/** Send only what changes. */
+export const categoryUpdate = z.strictObject({ ...look, hidden: z.boolean() }).partial();
+export type CategoryUpdate = z.infer<typeof categoryUpdate>;
+
+/** A new place in the tree: under `parentId`, in front of `beforeId` or else at the end. */
+export const categoryPlace = z.strictObject({
+  parentId: idSchema.nullable(),
+  beforeId: idSchema.nullable(),
+});
+export type CategoryPlace = z.infer<typeof categoryPlace>;
+
+/** What takes the place of a deleted category: another one, or null for none. */
+export const categoryDelete = z.strictObject({ replacementId: idSchema.nullable().optional() });
+export const categoryMerge = z.strictObject({ toId: idSchema });
+
+/** As in the reference data, which gives the colour and `hidden` that count. */
+export interface CategoryItem extends CategoryRef {
+  /** Null takes the colour of the one above. */
+  ownColour: CategoryRef['colour'];
+  /** Hidden by itself, and not only through one above it. */
+  ownHidden: boolean;
+  /** Transactions in it or in anything under it, as the register finds them. */
+  transactionCount: number;
+}
+
+type Place = Pick<CategoryRef, 'id' | 'parentId'>;
+
+/** The tree as the rules below need it. The server and the pages ask the same questions. */
+export function treeOf<T extends Place>(categories: readonly T[]) {
+  const byId = new Map(categories.map((category) => [category.id, category]));
+  const childrenOf = Map.groupBy(categories, ({ parentId }) => parentId);
+  const children = (id: string | null) => childrenOf.get(id) ?? [];
+  /** The top level is 1. Null, the place above it, is 0. */
+  const depth = (id: string | null): number =>
+    id === null ? 0 : 1 + depth(byId.get(id)?.parentId ?? null);
+  /** Levels from this one down, itself included. */
+  const height = (id: string): number =>
+    1 + Math.max(0, ...children(id).map((child) => height(child.id)));
+  /** Whether it is `aboveId` or somewhere under it. */
+  const isWithin = (id: string | null, aboveId: string): boolean =>
+    id !== null && (id === aboveId || isWithin(byId.get(id)?.parentId ?? null, aboveId));
+  /** Whether a category, with all under it, would stay within `maxDepth` there. */
+  const fits = (id: string, parentId: string | null) => depth(parentId) + height(id) <= maxDepth;
+  return { byId, children, depth, height, isWithin, fits };
+}
