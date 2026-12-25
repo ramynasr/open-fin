@@ -318,7 +318,7 @@ export interface Run {
   compared: number;
   /** The rows whose amount is all that a balance moved by, by their place in the list. */
   followed: number[];
-  /** Those of which it also proves the direction, in every way that it fits. */
+  /** Those of which it also proves the direction. */
   checked: number[];
   /** The rows where it does not go with them, when it never does all along. */
   failed: number[];
@@ -348,16 +348,12 @@ export function followBalance(rows: Step[]): Run {
   );
   const compared = Math.max(...walks.map((walk) => walk.compared));
   const fits = walks.filter(({ failed }) => compared > 0 && failed.length === 0);
-  const [first, ...others] = fits;
-  const elsewhere = others.map(({ checked }) => new Set(checked));
+  const [first] = fits;
   const [nearest] = walks.toSorted((a, b) => a.failed.length - b.failed.length);
   return {
     ...{ fits: fits.map(({ sign, newest }) => ({ sign, newest })), compared },
     followed: first?.followed ?? [],
-    checked:
-      rises === falls
-        ? []
-        : (first?.checked.filter((place) => elsewhere.every((other) => other.has(place))) ?? []),
+    checked: rises === falls ? [] : (first?.checked ?? []),
     failed: fits.length > 0 ? [] : (nearest?.failed ?? []),
   };
 }

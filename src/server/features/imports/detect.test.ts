@@ -54,14 +54,16 @@ describe('a sign is proven by the balance of an account that holds money', () =>
   it('for every row it can follow, past gaps and rows that cannot be read', () => {
     const text = file(
       ...['Date,Description,Amount,Balance', '2026-01-02,A,-1.00,99.00', '2026-01-02,B,-2.00,'],
-      ...['2026-01-02,CAFE,-3.00,94.00', '2026-01-03,DELI,tbd,90.00', '2026-01-04,E,-5.00,85.00'],
-      '2026-01-05,F,-6.00,79.00',
+      ...['2026-01-03,CAFE,-3.00,94.00', '2026-01-03,DELI,tbd,90.00', '2026-01-04,E,-5.00,85.00'],
     );
+    const longer = `${text}2026-01-05,F,-6.00,79.00\n`;
     // It does not say which of two rows under one balance went where.
-    expect(read(text, 'cash')).toMatchObject({
+    expect(read(longer, 'cash')).toMatchObject({
       asked: ['rows unread: 5 of 1', 'sign unproven: 2 of 3'],
       balances: [{ balance: 7900 }],
     });
+    // One row after a gap could as well come before its balance.
+    expect(signOf(read(text, 'cash'))).toEqual(['sign unproven: 2 of 4']);
   });
 
   it('with the dates to tell which end is the oldest when equal amounts fit both ways', () => {
@@ -190,9 +192,26 @@ describe('a row that the balance did not check', () => {
     // Nor by one that only the text of the bank has.
     const paid = file(
       ...['Date,Description,Amount,Balance', '2026-01-01,DEPOSIT,90.00,90.00'],
-      ...['2026-01-02,DEPOSIT,-20.00,70.00', '2026-01-03,DEBIT,5.00,75.00'],
+      ...['2026-01-02,DEBIT,-20.00,70.00', '2026-01-03,DEPOSIT,5.00,75.00'],
     );
-    expect(signOf(read(paid, 'cash'))).toHaveLength(1);
+    expect(read(paid, 'cash').asked).toEqual(['sign unproven: 2 of 1']);
+    // Nor by one of which nobody knows what it says.
+    const kinds = file(
+      ...['Date,Description,Kind,Amount,Balance', '2026-01-01,A,Return,90.00,90.00'],
+      ...['2026-01-02,B,Levy,-20.00,70.00', '2026-01-03,CAFE,Gift,5.00,75.00'],
+      '2026-01-04,DELI,Gift,6.00,',
+    );
+    expect(read(kinds, 'cash').asked).toEqual(['sign unproven: 2 of 2']);
+  });
+
+  it('does not move the balance while it is pending', () => {
+    const rows = [
+      ...['2026-01-02,A,Posted,20.00,,70.00', '2026-01-03,B,Posted,,5.00,75.00'],
+      '2026-01-04,HOLD,Pending,45.00,,75.00',
+    ];
+    expect(read(file(...columns, ...rows), 'cash')).toMatchObject({
+      ...{ asked: [], balances: [{ date: '2026-01-03', balance: 7500 }] },
+    });
   });
 
   it('is proven by a mark that says the direction', () => {
@@ -218,6 +237,9 @@ describe('a row that the balance did not check', () => {
     expect(read(text, kinds).asked).toEqual([
       ...['sign unproven: 2, 3 of 3 in 00-1', 'sign unproven: 5, 6 of 2 in 00-2'],
     ]);
+    const others = ({ accountKey }: { accountKey: string }) =>
+      accountKey === '00-1' ? 'cash' : 'credit';
+    expect(read(text, others).asked).toEqual(['sign unproven: 5, 6 of 2 in 00-2']);
     // A balance that fails in one account is not to be trusted in the other.
     const failing = text
       .replace('CAFE,20.00,,', 'CAFE,20.00,,1.00')
@@ -468,6 +490,25 @@ describe('the column with the money is a question', () => {
     expect(read(mixed, 'cash').asked).toContain('amount several: 2 of 2');
   });
 
+  it('for a row of another width, or one with nothing in the column', () => {
+    const rows = ['2026-01-02,A,-20.00,80.00,', '2026-01-03,B,-30.00,50.00,'];
+    const text = (last: string) => file('Date,Description,Amount,Balance,Fee', ...rows, last);
+    // The name is missing, and what follows moved to the left.
+    expect(read(text('2026-01-04,40,10'), 'cash').asked).toContain('amount several: 4 of 1');
+    expect(read(text('2026-01-04,CAFE,0.00,,1.50'), 'cash').asked).toContain(
+      'amount several: 4 of 1',
+    );
+    expect(read(text('2026-01-04,CAFE,-1.00,49.00,1.50'), 'cash').asked).toHaveLength(1);
+  });
+
+  it('but not for days without dashes, or for a payee that is a number', () => {
+    const text = file(
+      ...['Transaction Date,Posted Date,Description,Amount', '20260101,20260102,407,-5.00'],
+      ...['20260103,20260103,PUFFIN,-6.00', '20260104,20260104,OTTER,-7.00'],
+    );
+    expect(read(text, 'cash').asked).toEqual(['sign unproven: 2 of 3']);
+  });
+
   it('when the balance is the one that is called an amount', () => {
     const rows = ['2026-01-02,A,-20.00,80.00', '2026-01-03,B,-30.00,50.00'];
     const text = file('Date,Description,Balance change,Amount', ...rows);
@@ -510,6 +551,14 @@ describe('the column with the money is a question', () => {
       ...{ mapping: { amount: { columns: { CAD: 3, USD: 4 } } }, amounts: [2000] },
       asked: ['amount several: 2 of 1', 'sign unproven: 2 of 1'],
     });
+  });
+
+  it('when the balance was chosen for both', () => {
+    const text = file('Date,Name,Balance', '2026-01-02,A,0.00', '2026-01-03,B,5.00');
+    const mapping = detectCsv(text, today).mapping;
+    const both = { ...mapping, amount: { kind: 'signed', column: 2 }, balance: 2 } as const;
+    const { questions } = examine(readTable(text, ','), both, today, 'cash');
+    expect(questions).toMatchObject([{ about: 'sign', reason: 'unproven', rows: 1 }]);
   });
 
   it('when a column was chosen that holds days or numbers of cheques', () => {

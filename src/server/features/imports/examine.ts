@@ -169,16 +169,13 @@ function findRivals({ body, mapping, columns }: File) {
     const isSame = isNamed ? isAmount : readsAsNumber;
     const isOther = isDate || isCode || (texts.has(index) && !hasNumbers);
     const holdsMoney = isOther ? isMoneyText : isSame;
-    // Such a column counts for each row that has something in it, also if that is no number.
-    return body.some((cells) => holdsMoney(cells[index] ?? ''))
-      ? [{ index, isSome: isOther ? isMoneyText : isFilled }]
-      : [];
+    return body.some((cells) => holdsMoney(cells[index] ?? '')) ? [{ index, holdsMoney }] : [];
   });
 }
 type Rivals = ReturnType<typeof findRivals>;
 
 const isRival = (rivals: Rivals, cells: string[]) =>
-  rivals.some(({ index, isSome }) => isSome(cells[index] ?? ''));
+  rivals.some(({ index, holdsMoney }) => holdsMoney(cells[index] ?? ''));
 
 const isFilled = (text: string) => textOf([text], 0) !== null;
 
@@ -189,7 +186,7 @@ const totalWords =
 function examineRows({ table, mapping, reading, columns }: File, rivals: Rivals): Doubt[] {
   const { amount, date, delimiter } = mapping;
   if (!amount || date === null) return [];
-  const { source, traces, leftOut } = reading;
+  const { source, leftOut } = reading;
   const own = amountColumns(amount);
   const width = columns.length;
   const holdsMoney = (cells: string[]) =>
@@ -213,13 +210,12 @@ function examineRows({ table, mapping, reading, columns }: File, rivals: Rivals)
       const cells = table[line - 1] ?? [];
       return (line <= above || holdsMoney(cells)) && !isTotal(cells);
     }),
-    ...source.rows.flatMap((row, place) => {
+    ...source.rows.flatMap((row) => {
       const cells = table[row.line - 1] ?? [];
       if (row.amount !== null && row.date !== null) return [];
       // A word that the mapping does not know is a question of its own.
       if (row.date !== null && isNewWord(cells, mapping)) return [];
-      const isMoney = row.amount !== null || traces[place]?.shape === 'wide' || holdsMoney(cells);
-      return isMoney ? row.line : [];
+      return row.amount !== null || holdsMoney(cells) ? row.line : [];
     }),
   ].toSorted((a, b) => a - b);
   return lines.length > 0 ? [{ about: 'rows', reason: 'unread', lines }] : [];
@@ -316,7 +312,7 @@ function canTrust(mapping: CsvMapping, columns: Column[], { accounts }: CsvReadi
   }
   if (!balanceNames.test(columns[mapping.balance]?.header ?? '')) return false;
   const compared = accounts.flatMap(({ run }) => (run && run.compared > 0 ? run : []));
-  return compared.length > 0 && compared.every(({ fits }) => fits.length > 0);
+  return compared.every(({ fits }) => fits.length > 0);
 }
 
 /** A row with money in it, and how the file says which way that went. */
@@ -431,7 +427,7 @@ function examineSigns(file: File, kinds: Kinds, isDated: boolean): Doubt[] {
 function findProven({ mapping, columns }: File, moved: Moved[], places: Set<number>): Set<Moved> {
   const checked = moved.filter(({ place }) => places.has(place));
   const notationOf = ({ column, words, marks }: Moved) => JSON.stringify([column, words, marks]);
-  const witnesses = Map.groupBy(checked, notationOf);
+  const witnesses = new Set(checked.map(notationOf));
   const isPair =
     mapping.amount?.kind === 'debitCredit' &&
     amountColumns(mapping.amount).every((index) => nameWay(columns[index]?.header ?? '') !== null);
@@ -444,15 +440,9 @@ function findProven({ mapping, columns }: File, moved: Moved[], places: Set<numb
         (other.column !== row.column ||
           (other.words !== row.words && (row.placed ?? row.said) !== null)),
     );
-  const isWitnessed = (row: Moved) => {
-    const alike = witnesses.get(notationOf(row)) ?? [];
-    return (
-      alike.length > 0 &&
-      alike.every(({ way }) => way === row.way) &&
-      (row.said ?? row.way) === row.way &&
-      isTelling(row)
-    );
-  };
+  // A mapping reads a notation one way in the whole file, so a row that was checked settles it.
+  const isWitnessed = (row: Moved) =>
+    witnesses.has(notationOf(row)) && (row.said ?? row.way) === row.way && isTelling(row);
   return new Set(moved.filter((row) => places.has(row.place) || isWitnessed(row)));
 }
 

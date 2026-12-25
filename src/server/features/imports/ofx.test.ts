@@ -84,6 +84,8 @@ it('knows only one mark in an amount, before the cents', () => {
   expect(odd.questions).toEqual([
     { about: 'rows', reason: 'unread', lines: [1, 2, 4, 5], rows: 4 },
   ]);
+  const undated = wrap('<STMTTRN><DTPOSTED>soon<TRNAMT>-5.00<FITID>A</STMTTRN>');
+  expect(parseOfx(undated).questions).toMatchObject([{ about: 'rows', lines: [1], rows: 1 }]);
 });
 
 it('reads the balance of a list whose last transaction is not closed', () => {

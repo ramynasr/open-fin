@@ -229,6 +229,13 @@ describe('reading the rows', () => {
     const text =
       'Date,Name,Debit,Credit\n2026-01-02,A,5.00 DR,\n2026-01-03,B,7.00 CR,\n2026-01-04,C,,9.00 CR\n2026-01-05,D,4.00,\n';
     const pair = { kind: 'debitCredit', debit: 2, credit: 3 } as const;
+    const amountsOf = (...debits: string[]) =>
+      parseText(
+        `Date,Name,Debit,Credit\n${debits.map((debit) => `2026-01-02,A,${debit},\n`).join('')}`,
+        simpleMapping({ amount: pair }),
+      ).rows.map(({ amount }) => amount);
+    // What a mark says about one amount goes for no other.
+    expect(amountsOf('5.00 DR', '6.00 DR', '4.00')).toEqual([-500, -600, -400]);
     const signed = { kind: 'signed', column: 2 } as const;
     const typed = { kind: 'typed', column: 2, type: 1, out: ['A', 'B'], in: ['D'] } as const;
     const amounts = (mapping: Partial<CsvMapping>) =>
@@ -321,6 +328,9 @@ describe('reading the rows', () => {
     for (const day of ['Jan 2026 1', '2 Jan 202', 'Pending ']) {
       expect(() => readTable(rows('"5 PIPE', 'CAFE 3"', day), ','), day).toThrow('quote in line 2');
     }
+    // And without an amount to go by.
+    const tbd = rows('"5 PIPE', 'CAFE 3"').replaceAll('-5.00', 'tbd');
+    expect(() => readTable(tbd, ',')).toThrow('quote in line 2');
     // Text over two lines is fine, and so is a quote that harms nothing.
     expect(readTable(rows('"PIPE\nWORKS, LOWER"', 'B'), ',')).toHaveLength(5);
     expect(readTable(rows('5" PIPE', 'B'), ',')).toHaveLength(5);
@@ -329,7 +339,7 @@ describe('reading the rows', () => {
   it('refuses files with too many columns or lines before it reads them', () => {
     const start = performance.now();
     expect(() => detect(`Date,Name,Amount\n${','.repeat(10_000_000)}\n`)).toThrow('columns');
-    expect(() => detect(`Date,Name,Amount\n${'\n'.repeat(10_000_000)}`)).toThrow('lines');
+    expect(() => detect(`Date,Name,Amount\n${'\n'.repeat(10_000_000)}`)).toThrow('too many lines');
     expect(performance.now() - start).toBeLessThan(2000);
     expect(readTable(`2026-01-02,"${'a,'.repeat(4000)}",-5.00\n`, ',')[0]).toHaveLength(3);
   });
@@ -365,6 +375,18 @@ describe('every line with money is read or named', () => {
     const rows = ['2026-01-02,A,,-5.00', '2026-01-03,SHOP, INC,1002,-20.00', '2026-01-04,C,,-6.00'];
     const text = file('Date,Description,Cheque,Amount', ...rows);
     expect(unread(text)).toMatchObject({ amounts: [-500, null, -600], lines: [3], count: 1 });
+    // Nor is the balance in such a row one.
+    const held = ['2026-01-02,A,-5.00,95.00', '2026-01-03,SHOP, INC,-20.00,75.00'];
+    const balanced = file('Date,Name,Amount,Balance', ...held, '2026-01-04,C,-6.00,69.00');
+    expect(unread(balanced)).toMatchObject({ lines: [3], amounts: [-500, null, -600] });
+    expect(detect(balanced).questions.map(({ reason }) => reason)).toEqual(['unread', 'unproven']);
+    // They say nothing about the columns either, however many there are.
+    const most = held
+      .slice(1)
+      .concat('2026-01-05,SHOP, LTD,-1.00,68.00', '2026-01-06,D,-2.00,66.00');
+    expect(detect(file('Date,Name,Paid,Balance', ...most)).mapping).toMatchObject({
+      ...{ payee: [1], balance: 3, amount: { kind: 'signed', column: 2 } },
+    });
     // A decimal comma does so in every row.
     const commas = file('Date,Name,Amount', '2026-01-02,A,-12,50', '2026-01-03,B,-7,25');
     expect(unread(commas)).toMatchObject({ amounts: [null, null], lines: [2, 3], count: 2 });
@@ -381,6 +403,20 @@ describe('every line with money is read or named', () => {
   it('when a quote joins cells', () => {
     const rows = ['2026-01-02,"A,-5.00,"95.00"', '2026-01-03,B,-7.00,88.00'];
     expect(unread(file('Date,Name,Amount,Balance', ...rows))).toMatchObject({ lines: [2] });
+    const wider = rows.map((row, i) => (i === 0 ? `${row},,` : row));
+    expect(unread(file('Date,Name,Amount,Balance', ...wider))).toMatchObject({ lines: [2] });
+    // Or when one is missing.
+    const short = file('Date,Name,Amount,Balance', '2026-01-02,20', ...rows.slice(1));
+    expect(unread(short)).toMatchObject({ lines: [2] });
+    // Such a row, taken for the names, has as many cells as the next one like it.
+    const joined = ['2026-01-02,"A,"-5.00",95.00', '2026-01-03,"B,"-7.00",88.00'];
+    const torn = file('Date,Name,Paid,Balance', ...joined, '2026-01-04,CAFE,-8.00,80.00');
+    const mapping = { ...detect(torn).mapping, skipRows: 1 };
+    expect(examine(readTable(torn, ','), mapping, today, 'cash').questions).toMatchObject([
+      { about: 'rows', lines: [2, 4] },
+      { about: 'amount', reason: 'several', lines: [3] },
+      { about: 'sign' },
+    ]);
   });
 
   it('when another column holds it', () => {
@@ -415,6 +451,8 @@ describe('every line with money is read or named', () => {
     const text = file('Date,Name,Amount', '2026-01-02,A,-5.00', '2026-01-03,B,-6.00');
     expect(unread(text, { skipRows: 1 })).toMatchObject({ lines: [2], linesLeftOut: 1 });
     expect(unread(text, { skipRows: 2 })).toMatchObject({ lines: [2, 3], linesLeftOut: 2 });
+    const only = file('Date,Name,Amount,Fee', '2026-01-02,A,,5.00');
+    expect(unread(only, { skipRows: 1 })).toMatchObject({ lines: [2], amounts: [] });
     // Titles are not rows, and neither is a period.
     const titled = file(
       'Period,2026-01-01,2026-01-31',
