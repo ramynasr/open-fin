@@ -1,0 +1,127 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ComponentProps } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Held } from '@/web/lib/testing';
+import { Money, PrivacyProvider } from './money';
+import { MoneyInput } from './money-input';
+
+afterEach(cleanup);
+
+describe('Money', () => {
+  it('shows minor units in the currency of the account', () => {
+    render(<Money amount={-123_456} currency="CAD" />);
+    expect(screen.getByText('-$1,234.56')).toBeTruthy();
+    render(<Money amount={5000} currency="USD" cents={false} sign="always" />);
+    expect(screen.getByText('+US$50')).toBeTruthy();
+  });
+
+  it('marks only money in when toned by direction', () => {
+    render(<Money amount={100} currency="CAD" tone="direction" />);
+    render(<Money amount={-200} currency="CAD" tone="direction" />);
+    expect(screen.getByText('$1.00').className).toContain('text-money-in');
+    expect(screen.getByText('-$2.00').className).not.toContain('text-money-in');
+  });
+
+  it('shows no digit, sign or colour in privacy mode', () => {
+    const { container } = render(
+      <PrivacyProvider hidden>
+        <Money amount={123_456} currency="CAD" tone="direction" sign="always" />
+      </PrivacyProvider>,
+    );
+    expect(container.textContent).not.toMatch(/[\d+-]/);
+    expect(container.innerHTML).not.toContain('money-in');
+    expect(screen.getByText('Amount hidden')).toBeTruthy();
+  });
+});
+
+describe('MoneyInput', () => {
+  function setUp(props: Partial<ComponentProps<typeof MoneyInput>> = {}) {
+    const onChange = vi.fn();
+    render(
+      <Held initial={props.value ?? null} onChange={onChange}>
+        {(value, change) => (
+          <MoneyInput
+            aria-label="Amount"
+            currency="CAD"
+            {...props}
+            value={value}
+            onChange={change}
+          />
+        )}
+      </Held>,
+    );
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Amount' });
+    return {
+      input,
+      onChange,
+      type: (text: string) => fireEvent.change(input, { target: { value: text } }),
+      toggle: () => fireEvent.click(screen.getByRole('button')),
+    };
+  }
+
+  it.each([
+    ['12.5', -1250],
+    ['1 234,56', -123_456],
+    ['+20', 2000],
+    ['-20', -2000],
+    ['(20)', -2000],
+    ['0', 0],
+  ])('reads %s as money out unless a sign says otherwise', (text, amount) => {
+    const { type, onChange } = setUp();
+    type(text);
+    expect(onChange).toHaveBeenLastCalledWith(amount);
+  });
+
+  it('keeps the text while typing and tidies it on leaving', () => {
+    const { input, type } = setUp();
+    type('1234.5');
+    expect(input.value).toBe('1234.5');
+    fireEvent.blur(input);
+    expect(input.value).toBe('1,234.50');
+  });
+
+  it('has no value for text it cannot read, says so, and stops the form', () => {
+    const { input, type, onChange } = setUp({ value: -500 });
+    expect(input.value).toBe('5.00');
+    type('12..3');
+    expect(onChange).toHaveBeenLastCalledWith(null);
+    expect(input.validationMessage).toMatch(/such as/);
+    expect(input.getAttribute('aria-invalid')).toBe('false');
+    fireEvent.blur(input);
+    expect(input.value).toBe('12..3');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    type('');
+    expect(input.validationMessage).toBe('');
+    expect(input.getAttribute('aria-invalid')).toBe('false');
+  });
+
+  it('flips the direction, before and after an amount is typed', () => {
+    const { input, type, toggle, onChange } = setUp();
+    expect(screen.getByRole('button', { name: /^Money out/ })).toBeTruthy();
+    toggle();
+    expect(onChange).not.toHaveBeenCalled();
+    type('8');
+    expect(onChange).toHaveBeenLastCalledWith(800);
+    toggle();
+    expect(onChange).toHaveBeenLastCalledWith(-800);
+    expect(input.value).toBe('8.00');
+    // The sign that was typed goes along with the button.
+    type('-9');
+    toggle();
+    expect(onChange).toHaveBeenLastCalledWith(900);
+    expect(input.value).toBe('9.00');
+    // The direction outlives the amount.
+    type('');
+    type('7');
+    expect(onChange).toHaveBeenLastCalledWith(700);
+  });
+
+  it('takes only sizes when it has no direction', () => {
+    const { type, onChange } = setUp({ signed: false });
+    expect(screen.queryByRole('button')).toBeNull();
+    type('30');
+    expect(onChange).toHaveBeenLastCalledWith(3000);
+    type('-30');
+    expect(onChange).toHaveBeenLastCalledWith(null);
+  });
+});
