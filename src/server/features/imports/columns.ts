@@ -1,7 +1,7 @@
 import { type CsvMapping, maxWords } from '../../../shared/imports.ts';
 import { foldText } from '../../../shared/names.ts';
 import { findShapes, isBlank, textOf, usualWidth } from './csv.ts';
-import { detectDateOrder, parseAmount } from './values.ts';
+import { detectDateOrder, isAmount, readsAsNumber } from './values.ts';
 
 /* What the columns are called. Such names shape the proposal and never prove a direction. */
 export const postedNames = /post|inscription|comptab/;
@@ -78,29 +78,38 @@ export function layOut(table: string[][], { skipRows, hasHeader }: Layout, today
     ([null, 'uneven'] as const)
       .map((shape) => filled.filter((cells) => shapeOf(cells) === shape))
       .find((rows) => rows.length > 0) ?? filled;
-  return { header, body, columns: readColumns(header, body, today) };
+  return { header, body, columns: readColumns(header, body, filled, today) };
 }
 
-function readColumns(header: string[], body: string[][], today: string): Column[] {
+function readColumns(
+  header: string[],
+  body: string[][],
+  rows: string[][],
+  today: string,
+): Column[] {
   // What stands beyond the names belongs to a row that cannot be read.
   const width = Math.min(200, header.length || usualWidth(body).width);
   return Array.from({ length: width }, (_, index) => {
-    const filled: string[] = [];
-    for (const cells of body) {
-      const text = textOf(cells, index);
-      if (text !== null && filled.push(text) === sampleSize) break;
-    }
+    const filled = firstTexts(body, index);
     const share = (test: (text: string) => boolean) =>
       filled.filter(test).length / Math.max(1, filled.length);
     // A line with a total has a word here.
-    const days = filled.filter((text) => /\d/.test(text));
+    const withNumbers = (texts: string[]) => texts.filter((text) => /\d/.test(text));
+    const days = withNumbers(filled);
+    // One day is enough to ask about a column, so a row of another width counts too.
+    const anyDays = body === rows ? days : withNumbers(firstTexts(rows, index));
     const isDate = days.length * 2 >= filled.length && detectDateOrder(days, today) !== null;
     const numbers = isDate ? 0 : share(readsAsNumber);
     const hasNumbers = numbers >= 0.5;
     const cents = numbers && share((text) => /\d[.,]\d{1,2}\D*$/.test(text) && readsAsNumber(text));
     return {
       ...{ index, filled, isDate, hasNumbers, header: clean(header[index] ?? '') },
-      hasDates: isDate || (!hasNumbers && days.some((text) => readsAsDate(text, today))),
+      // Eight digits are a number too, and stay days when most of them do not exist.
+      hasDates:
+        isDate ||
+        ((!hasNumbers ||
+          anyDays.filter((text) => /^(?:19|20)\d{6}$/.test(text)).length * 2 > anyDays.length) &&
+          anyDays.some((text) => readsAsDate(text, today))),
       hasAmounts: numbers > 0 && body.some((cells) => isAmount(cells[index] ?? '')),
       isCode:
         codeNames.test(clean(header[index] ?? '')) &&
@@ -110,18 +119,21 @@ function readColumns(header: string[], body: string[][], today: string): Column[
   });
 }
 
+/** The first cells of a column that are not empty. */
+function firstTexts(rows: string[][], index: number): string[] {
+  const texts: string[] = [];
+  for (const cells of rows) {
+    const text = textOf(cells, index);
+    if (text !== null && texts.push(text) === sampleSize) break;
+  }
+  return texts;
+}
+
 export const clean = (header: string) =>
   foldText(header)
     .replaceAll(/[^a-z\d]+/g, ' ')
     .trim();
 
-export const readsAsNumber = (text: string) =>
-  parseAmount(text, '.') !== null || parseAmount(text, ',') !== null;
-/** Whether it is a number other than zero. */
-export const isAmount = (text: string) => /[1-9]/.test(text) && readsAsNumber(text);
-/** The same with cents or a sign, which numbers of other things do not have. */
-export const isMoneyText = (text: string) =>
-  /[.,]\d{2}\D*$|^\W*[-(]|-$/.test(text) && isAmount(text);
 export const readsAsDate = (text: string, today: string) => detectDateOrder([text], today) !== null;
 
 /** The different texts of a column and how often it has each, or none when there are too many. */

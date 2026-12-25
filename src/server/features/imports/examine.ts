@@ -17,24 +17,32 @@ import {
   currencyNames,
   debitNames,
   findDirections,
-  isAmount,
   isBalanceName,
-  isMoneyText,
   layOut,
   nameWay,
   plainAmountNames,
   postedNames,
-  readsAsNumber,
   type Way,
   wordWay,
 } from './columns.ts';
-import { type AccountReading, type CsvReading, markOf, readCsv, textOf } from './csv.ts';
+import {
+  type AccountReading,
+  type CsvReading,
+  isDay,
+  markOf,
+  readCsv,
+  textOf,
+  usualWidth,
+} from './csv.ts';
 import {
   detectDateOrder,
   detectDecimal,
   isAmbiguousDate,
+  isAmount,
+  isMoneyText,
   parseAmount,
   parseDate,
+  readsAsNumber,
 } from './values.ts';
 
 /** What kind each account in a file is. One value says that it is the same for all of them. */
@@ -47,6 +55,11 @@ export interface Sign {
   isProven: boolean;
   /** A balance goes the other way, for all of them or for single ones. */
   isOpposed: boolean;
+  /**
+   * Money in that no balance has yet: a pending row, or one after the last balance. Some banks write
+   * the purchases among those without a minus.
+   */
+  hasPendingIn: boolean;
 }
 
 export interface Examined {
@@ -220,7 +233,12 @@ function findRivals({ table, body, mapping, columns }: File) {
     // Among numbers, anything else stands for one that is not known yet. The name can say that it is
     // one too, and so can the rows whose cells are out of their places.
     const isMoneyName = isAmountName(header) && index !== typeOf(amount);
-    const isExpected = hasNumbers || isMoneyName || (!isOther && isMostlyNumbers(lines, index));
+    const hasMoney = () => body.some((cells) => isMoneyText(cells[index] ?? ''));
+    const isExpected =
+      hasNumbers ||
+      isMoneyName ||
+      (!isDate && !isCode && hasMoney()) ||
+      (!isOther && isMostlyNumbers(lines, index));
     const isUnclear = (text: string) =>
       isExpected && isFilled(text) && !readsAsNumber(text) && (hasNumbers || !wordWay(text));
     const isRival = (text: string) => holdsMoney(text) || isUnclear(text);
@@ -230,6 +248,19 @@ function findRivals({ table, body, mapping, columns }: File) {
   });
 }
 type Rivals = ReturnType<typeof findRivals>;
+
+/** The columns with words that the mapping has no use for. */
+function findUnknown({ mapping, columns }: File): number[] {
+  const { amount, date, balance, payee, memo, accountKey, category, tags, notes } = mapping;
+  const { status, currency, checkNumber, externalId } = mapping;
+  const used = new Set([
+    ...[...amountColumns(amount), typeOf(amount), date, balance, ...payee, ...memo, ...accountKey],
+    ...[category, tags, notes, status, currency, checkNumber, externalId],
+  ]);
+  return columns.flatMap(({ index, header, filled, hasDates }) =>
+    used.has(index) || hasDates || filled.length === 0 || isBalanceName(header) ? [] : index,
+  );
+}
 
 function isMostlyNumbers(lines: string[][], index: number) {
   const filled = lines.flatMap((cells) => textOf(cells, index) ?? []);
@@ -255,7 +286,7 @@ const isJoined = (text: string, delimiter: string) =>
     .some((part) => /^\s*"\W*\d/.test(part) || isMoneyText(part.replaceAll('"', '')));
 
 const totalWords =
-  /^(?:(?:sub ?|grand )?totals?(?: (?:debits?|credits?|withdrawals|deposits|amount|general))?|(?:(?:opening|closing|starting|ending|previous|current|new|final) )?balance|solde(?: (?:initial|final|precedent|d ouverture|de cloture))?)$/;
+  /^(?:(?:sub ?|grand )?totals?(?: (?:debits?|credits?|withdrawals|deposits|amount|general))?|(?:(?:opening|closing|starting|ending|previous|current|new|final) )?balance(?: (?:(?:brought |carried )?forward))?|solde(?: (?:initial|final|precedent|d ouverture|de cloture|reporte))?)$/;
 
 /** Every row is read, or it is named here. Lines without money are only counted. */
 function examineRows({ table, mapping, reading, columns }: File, rivals: Rivals): Doubt[] {
@@ -279,21 +310,29 @@ function examineRows({ table, mapping, reading, columns }: File, rivals: Rivals)
     );
   const isTotal = (cells: string[]) => {
     const texts = cells.map(clean);
+    // Next to a day, any of the texts can say so.
+    if (/\d/.test(cells[date] ?? '')) return texts.some((text) => totalWords.test(text));
     return totalWords.test(texts[date] || (texts.find(Boolean) ?? ''));
   };
   // What was taken for a title or for the names of the columns, and looks like a row, is one.
   const above = mapping.skipRows + (mapping.hasHeader ? 1 : 0);
+  // With the wrong column for the days, any of the others can say that it is a row.
+  const isUndated = source.rows.every((row) => row.date === null);
+  const hasDay = (cells: string[]) =>
+    isDay(cells[date] ?? '') || (isUndated && cells.some((text) => isDay(text)));
   const lines = [
     ...leftOut.filter((line) => {
       const cells = table[line - 1] ?? [];
-      return (line <= above || holdsMoney(cells)) && !isTotal(cells);
+      return (line <= above || hasDay(cells) || holdsMoney(cells)) && !isTotal(cells);
     }),
     ...source.rows.flatMap((row) => {
       const cells = table[row.line - 1] ?? [];
       if (row.amount !== null && row.date !== null) return [];
       // A word that the mapping does not know is a question of its own.
       if (row.date !== null && isNewWord(cells, mapping)) return [];
-      return row.amount !== null || holdsMoney(cells) ? row.line : [];
+      // With a day it is a row, also when what is missing is in a column that nobody looked at.
+      const isRow = hasDay(cells) && !isTotal(cells);
+      return row.amount !== null || isRow || holdsMoney(cells) ? row.line : [];
     }),
   ].toSorted((a, b) => a - b);
   return lines.length > 0 ? [{ about: 'rows', reason: 'unread', lines }] : [];
@@ -308,7 +347,8 @@ function isNewWord(cells: string[], { amount, decimal }: CsvMapping) {
 }
 
 /** Whether the columns hold the money, and what their commas and points mean. */
-function examineAmounts({ table, mapping, reading, columns }: File, rivals: Rivals): Found {
+function examineAmounts(file: File, rivals: Rivals): Found {
+  const { table, mapping, reading, columns } = file;
   const { amount, decimal } = mapping;
   const { rows } = reading.source;
   if (!amount) {
@@ -320,24 +360,44 @@ function examineAmounts({ table, mapping, reading, columns }: File, rivals: Riva
   // Only the column that holds the money moves a balance by what it says, and it does so for every
   // row of that account.
   const isTrusted = canTrust(mapping, columns, reading);
+  // Where no name tells, a column that holds the money of one row can hold it in all of them.
+  const isUnnamed = !own.every((index) => isAmountName(columns[index]?.header));
+  // A column that is all words can be the one with the money too, when each amount is damaged.
+  const unknown = isUnnamed ? findUnknown(file) : [];
   const isPair =
     amount.kind === 'debitCredit' &&
     own.some((index) => nameWay(columns[index]?.header ?? '') === null);
+  const inRows = rows.map(({ line }) => table[line - 1] ?? []);
+  const named = mapping.hasHeader ? (table[mapping.skipRows]?.length ?? 0) : 0;
+  // Every row can have one more mark at its end than the names have.
+  const width = inRows.some((cells) => cells.length === named) ? named : usualWidth(inRows).width;
+  const isEither = memoizePairs((one, other) =>
+    rows.every(({ line }) => {
+      const cells = table[line - 1] ?? [];
+      return ![one, other].every((index) => isAmount(cells[index] ?? ''));
+    }),
+  );
   const unsure = reading.accounts.flatMap(({ places, run }) => {
     const followed = new Set(isTrusted ? run?.followed : []);
+    const isDisputed = findDisputes(file, isEither, [...followed]);
     const seen = new Set([...followed].map((place) => reading.traces[place]?.column));
     return places.flatMap((place) => {
       const [row, trace] = [rows[place], reading.traces[place]];
-      if (!row || !trace || row.amount === null || followed.has(place)) return [];
+      if (!row || !trace || row.amount === null) return [];
       const cells = table[row.line - 1] ?? [];
+      // One column on, an amount and its balance change places, and still go with the one before.
+      const isLonger = cells.length > width;
+      if (followed.has(place) && !isLonger) return [];
       const isMoved =
         trace.shape !== null ||
         cells.some((text) => isTorn(text) || isJoined(text, mapping.delimiter));
-      const isRivalled = isRival(rivals, cells);
-      const isSeen = trace.shape === null && seen.has(trace.column);
+      const isUnknown = unknown.some((index) => isFilled(cells[index] ?? ''));
+      const isRivalled = isUnnamed ? rivals.length > 0 || isUnknown : isRival(rivals, cells);
+      const isSeen =
+        !isLonger && trace.shape === null && seen.has(trace.column) && !isDisputed(place);
       if (isSeen && (row.amount !== 0 || !(isMoved || isRivalled))) return [];
       // Two columns without names are only a pair if the balance goes with both.
-      return { line: row.line, isMoved, isDoubtful: isPair || isRivalled };
+      return { line: row.line, isMoved, isDoubtful: isPair || isRivalled || isDisputed(place) };
     });
   });
   const inOrder = (some: typeof unsure) => linesOf(some).toSorted((a, b) => a - b);
@@ -349,6 +409,10 @@ function examineAmounts({ table, mapping, reading, columns }: File, rivals: Riva
   } else if (moved.length > 0) {
     // Single rows, whichever column is the right one, so this is not the question below.
     found.push({ about: 'amount', reason: 'contradicted', lines: inOrder(moved) });
+  }
+  if (own.some((index) => isBalanceName(columns[index]?.header ?? ''))) {
+    // It says what is there, whatever another column does.
+    found.push({ about: 'amount', reason: 'several', lines: linesOf(rows) });
   }
   if (doubtful.length > 0 && found.every(({ lines }) => lines.length < rows.length)) {
     // If another column can hold the money of one row, it can hold that of all.
@@ -376,6 +440,86 @@ function examineAmounts({ table, mapping, reading, columns }: File, rivals: Riva
     texts.some((text) => parseAmount(text, decimal) !== null && parseAmount(text, other) === null),
   );
   return { doubts: found, isProven: isOnly && marks.sure && marks.decimal === decimal };
+}
+
+/** Asks once for each two columns. A file can have an account for every other row. */
+function memoizePairs(ask: (one: number, other: number) => boolean) {
+  const answers = new Map<string, boolean>();
+  return (one: number, other: number) => {
+    const key = `${one} ${other}`;
+    const answer = answers.get(key) ?? ask(one, other);
+    answers.set(key, answer);
+    return answer;
+  };
+}
+
+/** Any more columns that partly say the same are too many to look at each two of them. */
+const maxPartly = 12;
+
+/**
+ * A balance only tells which column holds the money where the columns differ. This finds the other
+ * readings that say the same as the mapping in every row that the balance followed: single columns,
+ * and pairs of which a row fills one. Says whether one of them reads something else in a row.
+ */
+function findDisputes(
+  file: File,
+  isEither: (one: number, other: number) => boolean,
+  followed: number[],
+): (place: number) => boolean {
+  const { table, mapping, reading, columns } = file;
+  const { rows } = reading.source;
+  // One half of a pair can have no amount that is not damaged. Then it looks like a text.
+  const unknown = findUnknown(file);
+  const isEmpty = (size: number | null) => size === 0;
+  /** Zero when there is nothing, and null when it cannot be read. */
+  const sizeAt = (place: number, index: number) => {
+    const [row, trace] = [rows[place], reading.traces[place]];
+    const cells = table[(row?.line ?? 0) - 1] ?? [];
+    const text = cells[index] ?? '';
+    if (text === cells[trace?.column ?? -1]) return Math.abs(row?.amount ?? 0);
+    if (textOf(cells, index) === null) return 0;
+    const size = parseAmount(text, mapping.decimal);
+    return size === null ? null : Math.abs(size);
+  };
+  const sizeOf = (place: number) => Math.abs(rows[place]?.amount ?? 0);
+  const alike = columns.flatMap(({ index, header, hasAmounts }) => {
+    const isMoney = hasAmounts || isAmountName(header);
+    if (index === mapping.balance || isBalanceName(header)) return [];
+    if (!isMoney && !unknown.includes(index)) return [];
+    let [isSame, isWhole] = [false, true];
+    for (const place of followed) {
+      const [size, wanted] = [sizeAt(place, index), sizeOf(place)];
+      if (size === wanted) isSame ||= wanted !== 0;
+      else if (isEmpty(size)) isWhole = false;
+      // What cannot be read could have been the same.
+      else if (size === null) isSame = true;
+      else return [];
+    }
+    return isSame ? [{ index, isWhole, isMoney }] : [];
+  });
+  // One column of a pair that the mapping uses is part of the same reading.
+  const own = amountColumns(mapping.amount);
+  const single = alike.flatMap(({ index, isWhole, isMoney }) =>
+    isWhole && isMoney && !own.includes(index) ? [[index]] : [],
+  );
+  const partly = alike.filter(({ isWhole }) => !isWhole);
+  if (partly.length > maxPartly) return () => true;
+  const pairs = partly.flatMap((first, i) =>
+    partly.slice(i + 1).flatMap((another) => {
+      if (!first.isMoney && !another.isMoney) return [];
+      const [one, other] = [first.index, another.index];
+      const isWhole = followed.every(
+        (place) =>
+          sizeOf(place) === 0 || !isEmpty(sizeAt(place, one)) || !isEmpty(sizeAt(place, other)),
+      );
+      return isWhole && isEither(one, other) ? [[one, other]] : [];
+    }),
+  );
+  return (place) =>
+    [...single, ...pairs].some((reading) => {
+      const sizes = reading.map((index) => sizeAt(place, index)).filter((size) => !isEmpty(size));
+      return (sizes.length === 0 ? 0 : sizes[0]) !== sizeOf(place);
+    });
 }
 
 const isAmountName = (name = '') =>
@@ -483,10 +627,14 @@ function examineSigns(
     const about = { about: 'sign', account: { accountKey, currency } } as const;
     const failed = new Set(run?.failed);
     const hasFailed = own.some(({ place }) => failed.has(place));
+    const after = new Set(run?.after);
+    const isPendingIn = ({ place, way }: Moved) =>
+      way === 'in' && (!!rows[place]?.pending || after.has(place));
     signs.push({
       account: { accountKey, currency },
       isProven: proven.size > 0 && open.length === 0,
       isOpposed: isOpposed || hasFailed,
+      hasPendingIn: open.some(isPendingIn),
     });
     const against = hasFailed
       ? rest.filter(({ place }) => failed.has(place))
@@ -497,9 +645,9 @@ function examineSigns(
       const shown = linesOf(against);
       found.push({ ...about, reason: 'contradicted', lines: linesOf(rest), shown });
     } else if (rest.length > 0) {
-      // One of each way, if there are both.
-      const other = rest.find(({ way }) => way !== rest[0]?.way);
-      const shown = linesOf(rest.slice(0, 1).concat(other ?? []));
+      // One of each way, if there are both. No earlier answer covers one that is pending.
+      const other = rest.find(isPendingIn) ?? rest.find(({ way }) => way !== rest[0]?.way);
+      const shown = linesOf([...new Set([...rest.slice(0, 1), ...(other ? [other] : [])])]);
       found.push({ ...about, reason: 'unproven', lines: linesOf(rest), shown });
     }
     const reversals = open.filter((row) => reversed.has(row));

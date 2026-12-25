@@ -506,7 +506,9 @@ one account says nothing about another. It is proven in three cases and no other
 - A column that is called a balance goes up with money in, in an account that holds money. A card or a
   loan can show what is owed or what is left, so no balance proves it there. Neither does a column
   with another name: a total of what was spent moves with the amounts too, the other way. A balance
-  checks the rows whose steps it follows, once the dates and the order of the rows are certain.
+  checks the rows whose steps it follows, once the dates and the order of the rows are certain. It
+  proves nothing while it could as well be the balance *before* each row, or that of the start or the
+  end of the day, with other signs than the file seems to have.
 - A profile states it: a built-in one, or the owner's answer for this account.
 - The file is OFX, where the specification defines the sign. A type such as `DEBIT` on a positive
   amount is a question, and so is every amount when the mapping turns the signs around.
@@ -523,12 +525,18 @@ Names of columns, words such as "Debit", the share of minus signs and the kind o
 proposal. They never prove a sign and never take a question away. What else can be wrong:
 
 - `amount`: another column holds money too, whatever it is called, and no balance moves by the chosen
-  one. Rows with more or fewer cells than the others are a question of their own.
+  one. Rows with more or fewer cells than the others are a question of their own. A balance settles
+  the rows it checked. It settles the others only if no other column, or pair of columns, says the
+  same as the chosen one in every row it checked: an amount in another currency can be the same for
+  years, and differ in the one row that no balance reaches. A column that is called a balance is
+  never taken for the amount without this question.
 - `date`: another column has other dates, and the chosen one is not the only one called posted.
 - `dateOrder`, `decimal`: another way reads the column just as well.
 - `words`: a type column has a word that nobody placed. Its rows cannot be read until then.
-- `rows`: rows that hold money and cannot be read, such as one that is shifted by a cell. **Every row of
-  a file is read, or is named by a question, or has no money in it and is counted.**
+- `rows`: rows that hold money and cannot be read, such as one that is shifted by a cell, and every
+  row with a day and no amount, unless it says that it is a balance or a total. An amount that cannot
+  be read is never taken from another column. **Every row of a file is read, or is named by a question,
+  or has no money in it and is counted.**
 
 The reasons are `missing` and `several` for columns, `unproven` when nothing in the file can check it,
 `contradicted` when the file also says otherwise, `reversal` for single rows that go against their
@@ -602,6 +610,11 @@ turn comes, so two quick ones never undo each other. It names the plan that was 
 made, moved on only by the owner's own changes in between. A choice for a row goes by the plan of the
 rows, and a change to how the file is read ends that: the rows are others then.
 
+Two calls take no `expect`, because neither can change the ledger, whatever the owner overlooked.
+Throwing away a preview is refused once the import is saved; it loses the choices made in it, and
+uploading the file again gives a new preview. Deleting a profile only means that the next file of
+that kind is asked about again.
+
 **An answer counts for one question, one reason and one reading** (`answers.ts`), and one about the sign
 for one account in the file and the account it goes to. Another payee column leaves an answer alone,
 and another amount column opens the question again. No answer is taken while a question that it
@@ -618,7 +631,20 @@ the preview until someone chooses another one.
   transaction that was seen with another content too has that key in `transaction_external_ids`,
   under the source `content`.
 - The name of a payee that was merged stays as an alias, so the next file finds the one that is left.
-- A balance from a file never replaces one the owner gave for the same day.
+- A balance from a file never replaces one the owner gave for the same day. It is the one after all
+  rows, so it gets the latest day among them, whichever row is last.
+- A balance after the rows of a CSV file that can be something else than what the account holds is not
+  kept, and `balancesLeftOut` says why. `left`: a card or a loan with one above zero, as what is left
+  to spend is. A card that was overpaid looks the same. `available`: the only balance is called that,
+  so it can leave out what is on hold or add a credit limit.
+- Some banks use an id again. A row that is skipped for its id, although its day, text or amount is
+  not that of the transaction it is taken for, has the note `id_reused`, and `reusedIds` counts them.
+  When the owner adds one of them, it comes in as a row of its own.
+- Whether the id of a deleted transaction came back for the same purchase goes by what the bank sent,
+  which the content key says, and not by what the owner made of it. The same content restores the
+  transaction with all that the owner changed. Other content only does so when it differs by a few days
+  or some words and nobody changed the day or the amount since; without a content key it has to be the
+  same in all. Any other row that the owner adds is a new one, and the deleted one stays deleted.
 - A match also gets what the rules decided and the category and tags of the file, by `fillFromDrafts`,
   as under "A draft that matches a transaction" above. For a single row, the owner only chooses
   whether it is saved, so no draft has `manualFields`.

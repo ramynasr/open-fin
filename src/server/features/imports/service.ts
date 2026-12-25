@@ -9,9 +9,10 @@ import {
   tags,
   transactions,
 } from '../../../db/schema/index.ts';
-import { type AccountKind, kindOf } from '../../../shared/accounts.ts';
+import { type AccountKind, type AccountType, kindOf } from '../../../shared/accounts.ts';
 import { today } from '../../../shared/dates.ts';
 import {
+  type BalanceLeftOut,
   type FileAccount,
   type ImportBatch,
   type ImportBlocker,
@@ -186,7 +187,7 @@ function readFile(
     const { questions, ...source } = parseOfx(content, mapping);
     // There is no balance after each row, so nothing in the file proves a sign or goes against it.
     const signs = questions.flatMap(({ account }) =>
-      account ? [{ account, isProven: false, isOpposed: false }] : [],
+      account ? [{ account, isProven: false, isOpposed: false, hasPendingIn: false }] : [],
     );
     return { source, look: () => ({ questions, columns: [], proven: [], signs }) };
   }
@@ -221,7 +222,32 @@ async function fill(
   const { known } = state;
   const answers = addAnswers(state.answers, answered, { asked, known, reading });
   const open = openQuestions(asked, [...known, ...answers], reading);
-  return { ...next, columns, proven, signs, accounts, answers, questions: open };
+  const reasonAgainst = ({
+    accountId,
+    balance,
+    isAvailable,
+  }: (typeof next.balances)[number]): BalanceLeftOut['reason'] | null => {
+    if (mapping.format === 'ofx') return null;
+    if (isAvailable) return 'available';
+    // A card says what is left to spend in the same column where others say what is owed.
+    return accounts[accountId] === 'cash' || balance <= 0 ? null : 'left';
+  };
+  const balances = next.balances.filter((balance) => !reasonAgainst(balance));
+  const balancesLeftOut = next.balances.flatMap((balance) => {
+    const reason = reasonAgainst(balance);
+    return reason ? [{ accountId: balance.accountId, reason }] : [];
+  });
+  return {
+    ...next,
+    balances,
+    balancesLeftOut,
+    columns,
+    proven,
+    signs,
+    accounts,
+    answers,
+    questions: open,
+  };
 }
 
 /** How the file is read, as answers go by it. */
@@ -372,6 +398,7 @@ function readState(db: Db, batch: Batch): PreviewState {
   return {
     ...{ ...state, routes, rows, questions: [...state.questions, ...again] },
     balances: state.balances.filter(isHere),
+    balancesLeftOut: state.balancesLeftOut?.filter(isHere),
     periods: state.periods.filter(isHere),
   };
 }
@@ -426,6 +453,7 @@ export async function setUp(
       code: 'no_file',
     });
   }
+  const kinds = readAccounts(db, state);
   let next: PreviewState = { ...state };
   if (mapping) {
     if (mapping.format !== state.mapping?.format) {
@@ -453,6 +481,12 @@ export async function setUp(
   if (categories) next.choices = categories;
   next = await fill(db, next, answers);
   if (routes) next = await followAccounts(db, next);
+  // An answer about the signs is for an account of the kind that the owner saw.
+  const isOther = ({ id, type }: { id: string; type: AccountType }) =>
+    id in kinds && kindOf(type) !== kinds[id];
+  if (db.select().from(accounts).all().some(isOther)) {
+    checkSeen(db, id, planOf(db, state, review(db, state)), expect);
+  }
   savePreview(db, batch, next);
 }
 
