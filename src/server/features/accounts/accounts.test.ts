@@ -1,9 +1,14 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   accountBalanceAnchors as anchors,
+  importTombstones,
+  recurringOccurrences,
   recurringSeries,
+  tags,
+  transactionExternalIds,
   transactions,
+  transactionTags,
   transfers,
 } from '../../../db/schema/index.ts';
 import type {
@@ -20,7 +25,7 @@ import type { Reference } from '../../../shared/reference.ts';
 import { saveAnchor } from '../../lib/anchors.ts';
 import { registerListener } from '../../lib/hooks.ts';
 import { accountBalance } from '../../lib/ledger.ts';
-import { addAccount, addCategory, addTransaction, testApp } from '../../lib/testing.ts';
+import { addAccount, addCategory, addTag, addTransaction, testApp } from '../../lib/testing.ts';
 
 let { app, db } = testApp();
 beforeEach(() => {
@@ -115,6 +120,7 @@ describe('creating', () => {
     ['an opening balance without its day', { openingBalance: 100 }],
     ['an opening day without its balance', { openingDate: '2026-03-01' }],
     ['a day that does not exist', { openingBalance: 100, openingDate: '2026-02-30' }],
+    ['a day before 1900', { openingBalance: 100, openingDate: '1899-12-31' }],
     ['a negative limit', { type: 'credit_card', creditLimit: -1 }],
     ['a field it does not know', { balance: 5 }],
   ])('refuses %s', async (_, values) => {
@@ -230,6 +236,21 @@ describe('one account', () => {
     expect(series.every(({ balance }) => balance === 1_000)).toBe(true);
   });
 
+  it('keeps every sampled day exact while the balance changes', async () => {
+    const accountId = await create({ openingBalance: 0, openingDate: '2024-01-01' });
+    for (let month = 1; month <= 12; month++) {
+      const date = `2024-${String(month).padStart(2, '0')}-15`;
+      addTransaction(db, { accountId, amount: month * 100, date });
+    }
+    const { series } = await detail(accountId, '?from=2024-01-01&to=2024-12-31');
+    expect(series).toHaveLength(122);
+    expect(series.map(({ date }) => date).slice(-2)).toEqual(['2024-12-28', '2024-12-31']);
+    for (const { date, balance } of series) {
+      const past = Number(date.slice(5, 7)) - Number(date.slice(8) < '15');
+      expect(balance, date).toBe((past * (past + 1) * 100) / 2);
+    }
+  });
+
   it('starts today when the account has no records', async () => {
     const id = await create();
     expect((await detail(id)).series).toEqual([{ date: today(), balance: 0 }]);
@@ -332,6 +353,11 @@ describe('changing', () => {
     const id = await create(opening);
     saveAnchor(db, { accountId: id, date: '2026-02-01', balance: 700, source: 'import' });
     expect((await call('PATCH', `/${id}`, { name: 'Bills', ...opening })).status).toBe(200);
+    // A new amount for the same day as well. Only another day would need permission.
+    expect((await call('PATCH', `/${id}`, { ...opening, openingBalance: 900 })).status).toBe(200);
+    expect((await detail(id)).account).toMatchObject({ openingBalance: 900, balance: 900 });
+    const later = { openingBalance: 900, openingDate: '2026-03-06' };
+    expect((await call('PATCH', `/${id}`, later)).status).toBe(422);
   });
 });
 
@@ -409,6 +435,20 @@ describe('correcting the balance', () => {
     expect((await correct(id, '2026-03-02', 5)).status, 'the opening day itself').toBe(201);
   });
 
+  it('can fall between an older bank balance and the opening day', async () => {
+    const id = await create({ openingBalance: 1_000, openingDate: '2026-03-02' });
+    saveAnchor(db, { accountId: id, date: '2026-02-10', balance: 700, source: 'import' });
+    expect((await correct(id, '2026-02-09', 5)).body.error.code).toBe('before_opening');
+    expect((await correct(id, '2026-02-10', 5)).body.error.code).toBe('balance_known');
+    expect((await correct(id, '2026-02-20', 650)).status).toBe(201);
+    expect((await correct(id, '2026-03-01', 5)).body.error.code).toBe('before_opening');
+    expect((await detail(id)).account).toMatchObject({ openingBalance: 1_000, balance: 1_000 });
+  });
+
+  it('is not from before 1900', async () => {
+    expect((await correct(await create(), '1899-12-31', 5)).status).toBe(400);
+  });
+
   it('removes only the corrections of the owner on that account', async () => {
     const id = await create({ openingBalance: 1_000, openingDate: '2026-03-02' });
     const opening = db.select().from(anchors).get();
@@ -419,6 +459,19 @@ describe('correcting the balance', () => {
     expect(db.select().from(anchors).all()).toHaveLength(2);
   });
 });
+
+/** The transactions other features hear of while something is done. */
+async function changedBy(work: () => Promise<unknown>): Promise<string[]> {
+  const changed: string[] = [];
+  const stop = registerListener(
+    'transactions.changed',
+    ({ transactionIds }) => void changed.push(...transactionIds),
+    { name: 'test.accounts', phase: 'notify' },
+  );
+  await work();
+  stop();
+  return changed;
+}
 
 describe('deleting', () => {
   it('needs the exact name', async () => {
@@ -467,16 +520,7 @@ describe('deleting', () => {
       ])
       .run();
 
-    let changed: string[] = [];
-    const stop = registerListener(
-      'transactions.changed',
-      ({ transactionIds }) => {
-        changed = transactionIds;
-      },
-      { name: 'test.accounts', phase: 'notify' },
-    );
-    await call('DELETE', `/${accountId}`, { name: 'Everyday' });
-    stop();
+    const changed = await changedBy(() => call('DELETE', `/${accountId}`, { name: 'Everyday' }));
 
     expect(db.select().from(transfers).all()).toEqual([]);
     expect(accountBalance(db, other, today())).toBe(-590);
@@ -486,13 +530,58 @@ describe('deleting', () => {
     expect(changed.toSorted()).toEqual([out.id, into.id, split.id, intoToo.id].toSorted());
   });
 
-  it('takes along what repeats on the account', async () => {
+  it('takes along what repeats from or into the account, and tells whose payments that frees', async () => {
     const accountId = await create();
-    const schedule = { every: 'once' } as const;
-    db.insert(recurringSeries)
-      .values({ name: 'Rent', kind: 'bill', amount: -5, accountId, schedule, startDate: today() })
-      .run();
-    expect((await call('DELETE', `/${accountId}`, { name: 'Everyday' })).status).toBe(204);
+    const other = await create({ name: 'Other' });
+    const common = { amount: -5, schedule: { every: 'once' }, startDate: today() } as const;
+    const addSeries = (values: Pick<typeof recurringSeries.$inferInsert, 'name' | 'accountId'>) =>
+      db
+        .insert(recurringSeries)
+        .values({ kind: 'transfer', ...common, ...values, toAccountId: accountId })
+        .returning()
+        .get();
+    addSeries({ name: 'Rent', accountId });
+    const { id: seriesId } = addSeries({ name: 'Weekly saving', accountId: other });
+    const occurrence = db
+      .insert(recurringOccurrences)
+      .values({ seriesId, scheduledDate: today(), dueDate: today() })
+      .returning()
+      .get();
+    const paid = addTransaction(db, {
+      accountId: other,
+      amount: -5,
+      recurringOccurrenceId: occurrence.id,
+    });
+    expect((await detail(accountId)).account.recurring).toEqual(['Rent', 'Weekly saving']);
+    expect((await detail(other)).account.recurring).toEqual(['Weekly saving']);
+
+    const changed = await changedBy(() => call('DELETE', `/${accountId}`, { name: 'Everyday' }));
     expect(db.select().from(recurringSeries).all()).toEqual([]);
+    expect(changed).toEqual([paid.id]);
+  });
+
+  it('leaves nothing behind that points at the account', async () => {
+    const accountId = await create();
+    const tag = addTag(db, 'Trip');
+    addTransaction(db, {
+      accountId,
+      amount: -300,
+      tagIds: [tag.id],
+      externalIds: [{ source: 'file', externalId: 'A1' }],
+      parts: [{ amount: -100, tagIds: [tag.id] }, { amount: -200 }],
+    });
+    db.insert(importTombstones).values({ accountId, source: 'file', externalId: 'A2' }).run();
+    await call('DELETE', `/${accountId}`, { name: 'Everyday' });
+    for (const table of [
+      transactions,
+      transactionTags,
+      transactionExternalIds,
+      importTombstones,
+      anchors,
+    ]) {
+      expect(db.select().from(table).all()).toEqual([]);
+    }
+    expect(db.select().from(tags).all()).toHaveLength(1);
+    expect(db.all(sql`pragma foreign_key_check`)).toEqual([]);
   });
 });

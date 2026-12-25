@@ -18,6 +18,9 @@ export const kindOf = (type: AccountType): AccountKind =>
   accountKinds.find((kind) => (typesByKind[kind] as readonly AccountType[]).includes(type)) ??
   'cash';
 
+/** A mistyped year such as 0202 would otherwise make every series start there. */
+const balanceDay = isoDate.refine((day) => day >= '1900-01-01', 'Choose a day after 1899');
+
 const details = z
   .strictObject({
     name: z.string().trim().min(1, 'Enter a name').max(80, 'Use at most 80 characters'),
@@ -35,7 +38,7 @@ const details = z
     interestRateBps: z.int().min(0).max(10_000, 'Use at most 100%').nullable(),
     /** What the account held when `openingDate` began. Null counts its transactions from zero. */
     openingBalance: moneySchema.nullable(),
-    openingDate: isoDate.nullable(),
+    openingDate: balanceDay.nullable(),
   })
   .partial();
 
@@ -91,7 +94,7 @@ export const accountOrder = z.strictObject({
 export type AccountOrder = z.infer<typeof accountOrder>;
 
 /** What the account held at the end of `date`. */
-export const correctionCreate = z.strictObject({ date: isoDate, balance: moneySchema });
+export const correctionCreate = z.strictObject({ date: balanceDay, balance: moneySchema });
 export type CorrectionCreate = z.infer<typeof correctionCreate>;
 
 /** The name guards against deleting the wrong account. */
@@ -115,6 +118,8 @@ export interface Account {
   hidden: boolean;
   /** A split counts once. */
   transactionCount: number;
+  /** Names of what repeats from or into this account, and is deleted with it. */
+  recurring: string[];
   /** At the end of today. */
   balance: number;
 }

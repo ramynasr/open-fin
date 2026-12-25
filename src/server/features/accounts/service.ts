@@ -3,6 +3,8 @@ import type { Db } from '../../../db/client.ts';
 import {
   accounts,
   accountBalanceAnchors as anchors,
+  recurringOccurrences,
+  recurringSeries,
   transactions,
   transfers,
 } from '../../../db/schema/index.ts';
@@ -60,6 +62,9 @@ const readOpening = (db: Db, accountId: string) =>
     .where(and(eq(anchors.accountId, accountId), eq(anchors.source, 'opening')))
     .get();
 
+const repeatsOn = (accountId: string) =>
+  or(eq(recurringSeries.accountId, accountId), eq(recurringSeries.toAccountId, accountId));
+
 function toAccount(db: Db, row: Row, balance: number | null): Account {
   const { id, name, type, kind, institution, currency, creditLimit, interestRateBps } = row;
   const { excludeFromPlan, excludeFromReports, excludeFromNetWorth, closedAt, hidden } = row;
@@ -69,6 +74,12 @@ function toAccount(db: Db, row: Row, balance: number | null): Account {
     isNull(transactions.parentId),
     isNull(transactions.deletedAt),
   );
+  const recurring = db
+    .select({ name: recurringSeries.name })
+    .from(recurringSeries)
+    .where(repeatsOn(id))
+    .orderBy(recurringSeries.name)
+    .all();
   const counted = db.select({ value: count() }).from(transactions).where(isCounted).get();
   return {
     ...{ id, name, type, kind, institution, currency, creditLimit, interestRateBps },
@@ -78,6 +89,7 @@ function toAccount(db: Db, row: Row, balance: number | null): Account {
     // The anchor holds the end of the day before; see `setOpeningBalance`.
     openingDate: opening ? addDays(opening.date, 1) : null,
     transactionCount: counted?.value ?? 0,
+    recurring: recurring.map((series) => series.name),
     // Null is an account whose first record is still to come.
     balance: balance ?? 0,
   };
@@ -206,6 +218,17 @@ function checkNotFuture(date: string) {
   if (date > today()) fail(422, 'Choose today or an earlier day', { code: 'future_date' });
 }
 
+/** The first balance of the bank or the owner, up to and including `day`. */
+const firstKnown = (db: Db, accountId: string, day: string) =>
+  db
+    .select()
+    .from(anchors)
+    .where(
+      and(eq(anchors.accountId, accountId), ne(anchors.source, 'opening'), lte(anchors.date, day)),
+    )
+    .orderBy(anchors.date)
+    .get();
+
 /** Undefined leaves the opening balance as it is, null takes it away. */
 function changeOpening(
   db: Db,
@@ -220,21 +243,14 @@ function changeOpening(
     return;
   }
   const day = addDays(date, -1);
-  // A form sends every field, and what is already stored needs no permission.
-  if (current?.date === day && current.balance === balance) return;
-  checkNotFuture(date);
-  const known = db
-    .select()
-    .from(anchors)
-    .where(
-      and(eq(anchors.accountId, accountId), ne(anchors.source, 'opening'), lte(anchors.date, day)),
-    )
-    .orderBy(anchors.date)
-    .get();
-  if (known) {
-    fail(422, `The balance on ${known.date} is already known. Choose that day or an earlier one.`, {
-      code: 'balance_known',
-    });
+  // The day that is already stored needs no permission, only another one does.
+  if (current?.date !== day) {
+    checkNotFuture(date);
+    const known = firstKnown(db, accountId, day);
+    if (known) {
+      const message = `The balance on ${known.date} is already known. Choose that day or an earlier one.`;
+      fail(422, message, { code: 'balance_known' });
+    }
   }
   setOpeningBalance(db, accountId, date, balance);
 }
@@ -263,7 +279,8 @@ export function addCorrection(
     findRow(tx, accountId);
     checkNotFuture(date);
     const opening = readOpening(tx, accountId);
-    if (opening && date <= opening.date) {
+    const isBefore = opening && date < opening.date && !firstKnown(tx, accountId, date);
+    if (opening && (isBefore || date === opening.date)) {
       const message = `This account opens on ${addDays(opening.date, 1)}. For an earlier day, change its opening balance.`;
       fail(422, message, { code: 'before_opening' });
     }
@@ -290,11 +307,11 @@ export function removeCorrection(db: Db, accountId: string, id: string) {
 
 /**
  * Deletes an account with everything the database hangs on it: transactions, split parts, balances
- * and recurring series. The other side of a transfer stays, because the money did leave or reach that
- * account. It keeps its transfer category, so it does not turn into spending or income.
+ * and what repeats from or into it. The other side of a transfer stays, because the money did leave
+ * or reach that account. It keeps its transfer category, so it does not turn into spending or income.
  *
  * Returns the ids for `emit('transactions.changed')`: the removed transactions, and those that lost
- * the link to one.
+ * the link to one or to what repeated.
  */
 export function deleteAccount(db: Db, id: string, name: string): string[] {
   return db.transaction((tx) => {
@@ -320,7 +337,17 @@ export function deleteAccount(db: Db, id: string, name: string): string[] {
       .from(transactions)
       .where(inIds(transactions.id, sides))
       .all();
+    const paid = tx
+      .select({ id: transactions.id, parentId: transactions.parentId })
+      .from(transactions)
+      .innerJoin(
+        recurringOccurrences,
+        eq(recurringOccurrences.id, transactions.recurringOccurrenceId),
+      )
+      .innerJoin(recurringSeries, eq(recurringSeries.id, recurringOccurrences.seriesId))
+      .where(repeatsOn(id))
+      .all();
     tx.delete(accounts).where(eq(accounts.id, id)).run();
-    return [...new Set([...rows, ...linked].map((row) => row.parentId ?? row.id))];
+    return [...new Set([...rows, ...linked, ...paid].map((row) => row.parentId ?? row.id))];
   });
 }
