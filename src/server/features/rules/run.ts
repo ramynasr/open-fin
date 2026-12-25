@@ -33,19 +33,11 @@ import { inIds } from '../../lib/in-ids.ts';
 import { payeeIdFor } from '../../lib/payees.ts';
 import { type OwnChanges, updateEach } from '../../lib/transactions.ts';
 import { readTransfers } from '../transactions/links.ts';
+import { mostForAll, mostForRule, slice } from './limits.ts';
 import { readKnown, readStored } from './service.ts';
 
 const mostSamples = 25;
 
-/*
- * Looking through every transaction can take long, and there is only one thread. So the work is done
- * in slices, with other requests in between, and stops when it is too much. These limits are in
- * steps, not in time, so that a rule that works today does not fail tomorrow on a busy machine: a
- * slice takes some 20 ms, one rule at most a second or two, and all together some ten.
- */
-const slice = 10_000_000;
-const mostForRule = 500_000_000;
-const mostForAll = 2_000_000_000;
 const rowsInSlice = 5000;
 
 interface Run {
@@ -376,8 +368,9 @@ export async function runOnDrafts(
   db: Db,
   drafts: DraftTransaction[],
   slowRuleIds: string[] = [],
+  /** Other rules than those there are, to see what they would do. */
+  book = readBook(db),
 ): Promise<void> {
-  const book = readBook(db);
   const tree = readCategoryTree(db);
   const rows = drafts.map((draft): RuleRow => {
     const { categoryId = null, notes = null, reviewed = false, tagIds, manualFields = [] } = draft;
