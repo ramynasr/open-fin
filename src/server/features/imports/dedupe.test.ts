@@ -125,6 +125,22 @@ describe('ids of the bank', () => {
     ]);
   });
 
+  it('never give one transaction to two rows with ids of their own', () => {
+    const later = { date: '2026-04-10', description: 'MOSSY PINE HYDRO' };
+    const rows = [id('1', later), id('2', later), id('3')];
+    const second = known('y', '2', later);
+    for (const [how, is] of [
+      [{ pending: true }, 'match'],
+      [{ deleted: true }, 'deleted'],
+      [{}, 'duplicate'],
+    ] as const) {
+      const existing = [known('x', '1', how), second];
+      expect(compare(rows, existing), is).toEqual(['new', 'duplicate y', `${is} x`]);
+    }
+    const tombstones = [gone({ externalIds: ['a|1'], fingerprints: [`${contentKey(base)}:0`] })];
+    expect(compare(rows, [second], { tombstones })).toEqual(['new', 'duplicate y', 'deleted']);
+  });
+
   it('do not decide anything when they are said to be unstable', () => {
     const hand = byHand('x', { externalIds: ['a|1'] });
     expect(compare([id('1')], [hand], { idsUnstable: true })).toEqual(['match x']);
