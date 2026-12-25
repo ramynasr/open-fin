@@ -54,6 +54,25 @@ it('hands every handler the database', async () => {
   expect(await (await app.request('/api/names')).json()).toMatchObject([{ name: 'Wallet' }]);
 });
 
+it('refuses a body that does not say it is JSON, where every field can be left out', async () => {
+  const { app } = testApp();
+  const optional = z.object({ name: z.string().optional() });
+  app.patch('/api/note', validate('json', optional), (c) => c.json(c.req.valid('json')));
+  const send = (init: RequestInit) => app.request('/api/note', { method: 'PATCH', ...init });
+  const body = JSON.stringify({ name: 'Wallet' });
+  const typed = (type: string) => ({ headers: { 'content-type': type } });
+  for (const init of [{ body }, { body, ...typed('text/plain') }, {}]) {
+    const res = await send(init);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: { code: 'bad_request', message: 'Send the values as JSON, as application/json' },
+    });
+  }
+  for (const type of ['application/json', 'application/json; charset=utf-8']) {
+    expect(await (await send({ body, ...typed(type) })).json()).toEqual({ name: 'Wallet' });
+  }
+});
+
 describe('errors raised by a feature', () => {
   const { app } = testApp();
   app.get('/api/conflict', () => {

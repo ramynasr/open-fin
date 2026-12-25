@@ -117,6 +117,7 @@ Requests for any other host name are refused, and so are changes sent by another
 
 - Routes live under `/api/<feature>`; JSON in, JSON out; zod-validated with
   `@hono/zod-validator`; schemas come from `src/shared/<feature>.ts`.
+- A body is sent as `application/json`; `validate('json', …)` answers 400 to any other.
 - Validate with `validate(target, schema)` from `src/server/lib/validate.ts`, a `zValidator` whose
   failures use the error shape below. A thrown `HTTPException` is converted to it as well.
 - Errors: `{ error: { code, message, details? } }` with 400 (validation), 404, 409 (conflict),
