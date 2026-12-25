@@ -26,9 +26,9 @@ import { findPage, focusPage } from '@/web/features/accounts/use-kept-focus';
 import { LinesPanel, LinesTable, RegisterLink } from '@/web/features/reports/lines-panel';
 import { reportLinesOptions } from '@/web/features/reports/queries';
 import { periodLabel } from '@/web/features/reports/report-search';
+import { useChange } from '@/web/features/reports/use-change';
 import { RunningChart } from '@/web/features/spending/running-chart';
 import { spanLabel, withDates } from '@/web/features/spending/spending-search';
-import { useChange } from '@/web/features/spending/spending-table';
 import { ApiError } from '@/web/lib/api';
 import { formatDate, formatMonth } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
@@ -144,7 +144,7 @@ function Details({ detail, settings, figures, reference }: DetailsProps) {
   const { currency, monthlyTarget: target } = settings;
   const { spent, average, averageSoFar, projection, months, comparison } = figures;
   const text = useMoneyText(currency);
-  const change = useChange(currency, false)(spent, averageSoFar);
+  const change = useChange(currency, false, { marksNew: true })(spent, averageSoFar);
   const navigate = useNavigate();
   const open = readOpen(useSearch({ from: '/trackers/$trackerId' }), detail, settings, reference);
   const show = (search: TrackerSearch) =>
@@ -303,7 +303,7 @@ function ItemsTable({
   onOpen: (id: string) => void;
 }) {
   const { kind, currency } = settings;
-  const change = useChange(currency, false);
+  const change = useChange(currency, false, { marksNew: true });
   const nameOf = (id: string) => itemNames({ kind, itemIds: [id] }, reference)[0] ?? 'Unknown';
   const money = (amount: number) => <Money amount={amount} currency={currency} />;
   const within = (item: TrackerItem) =>

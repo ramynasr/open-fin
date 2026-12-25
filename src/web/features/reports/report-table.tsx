@@ -13,8 +13,12 @@ export const shareText = (share: number | null) =>
 export const shareOrder = ({ amount, share }: Pick<ReportGroup, 'amount' | 'share'>) =>
   share === null ? null : amount;
 
+/** How a figure changed, with its sign: "+12.5%". */
+export const changeText = (share: number | null) =>
+  share === null ? '–' : `${share > 0 ? '+' : ''}${percent.format(share / 10_000)}`;
+
 /** A figure in a row that opens lines of its own, other than those of the row. */
-function DrillCell({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+export function DrillCell({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
     <button
       type="button"

@@ -13,13 +13,13 @@ import { type ChartGroup, type FoldedGroup, foldGroups } from '@/web/lib/chart-g
 import { canBeDonut, groupingLabels, periodLabel, typeLabels } from './report-search';
 
 /** As many as have a colour of their own beside "Everything else". */
-const shownGroups = 7;
+export const shownGroups = 7;
 
 export interface FigureProps {
   report: Report;
   section: CurrencyReport;
-  /** Opens the lines behind a figure. */
-  onDrill: (drill: Drill) => void;
+  /** Opens the lines behind a figure, or behind the same one in the dates compared with. */
+  onDrill: (drill: Drill, isOther?: boolean) => void;
 }
 
 /**

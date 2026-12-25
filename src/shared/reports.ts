@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ComparedRanges, PeriodComparison, RangeComparison } from './comparison.ts';
 import {
   addDays,
   countPeriods,
@@ -170,6 +171,8 @@ export interface ReportGroup extends Figure {
   periods: (Figure | null)[];
   /** The sub-categories, largest first. */
   children: ReportGroup[];
+  /** The group in the dates compared with. Only there when a report has any. */
+  other?: Figure;
 }
 
 export interface CurrencyReport {
@@ -178,8 +181,10 @@ export interface CurrencyReport {
   total: Figure;
   /** The total of each of the report's periods. */
   periods: Figure[];
-  /** Largest first, equal ones by name. */
+  /** Largest first, equal ones by name. Those that only the dates compared with have come last. */
   groups: ReportGroup[];
+  /** The total of the dates compared with. Only there when a report has any. */
+  other?: Figure;
 }
 
 /** The dates of a report as `resolveRange` gives them; null or missing where it has no limit. */
@@ -194,6 +199,25 @@ export interface Report<Bucket extends ReportBucket = (typeof reportBuckets)[num
   periods: string[];
   /** Only currencies with lines of this type, the default one first. Never added together. */
   currencies: CurrencyReport[];
+  /** Only there when a report is asked to compare. */
+  comparison?: ReportComparison;
+}
+
+/** What a report is compared with, and what the owner has to know about it. */
+export interface ReportComparison
+  extends Pick<ComparedRanges, 'cutFrom' | 'other' | 'missing' | 'inProgress'>,
+    Pick<PeriodComparison, 'partlySince'> {
+  compare: RangeComparison;
+}
+
+/** A report with the same figures of other dates beside its own, as `compareReports` makes it. */
+export interface ComparedReport extends Report {
+  comparison: ReportComparison;
+  currencies: (CurrencyReport & { groups: ComparedGroup[]; other: Figure })[];
+}
+export interface ComparedGroup extends ReportGroup {
+  children: ComparedGroup[];
+  other: Figure;
 }
 
 /** Some of the lines behind a figure, newest first. All but `items` is about all of them. */
@@ -419,7 +443,7 @@ export function periodsShown(
   { on, since }: { on: string; since: string | null },
 ): string[] {
   if (from && to && !isLong({ from, to }, bucket)) return bucketsIn({ from, to }, bucket);
-  // A line can be of a day to come, or of an account whose lines the records do not begin with.
+  // A line can be of a day to come. One from before the records begin would only lack a column.
   const [first] = [since, lines[0]?.date].filter((day) => day != null).sort();
   if (!first) return [];
   const last = [on, lines.at(-1)?.date ?? on].sort().at(-1) ?? on;

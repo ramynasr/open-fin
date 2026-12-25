@@ -3,10 +3,10 @@ import { Wallet } from 'lucide-react';
 import { useId } from 'react';
 import { defaultSpan, type Projection, spans } from '@/shared/calendar';
 import type { Currency } from '@/shared/money';
+import { LabelledSelect } from '@/web/components/labelled-select';
 import { EmptyState } from '@/web/components/states';
 import { buttonVariants } from '@/web/components/ui/button';
 import { Switch } from '@/web/components/ui/switch';
-import { LabelledSelect } from '@/web/features/spending/labelled-select';
 import { useReference } from '@/web/lib/reference';
 import { Answer, ChosenAccounts, HorizonNote, useAccounts } from './calendar-parts';
 import {
