@@ -1,4 +1,3 @@
-import type { LinkProps } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import type { ExpectedEvent } from '@/shared/calendar';
 import type { ProjectedEvent } from '@/shared/projection';
@@ -6,11 +5,17 @@ import { Badge } from '@/web/components/ui/badge';
 import { formatDate } from '@/web/lib/date-text';
 
 export type ShownEvent = ProjectedEvent<ExpectedEvent>;
+type Due = Extract<ExpectedEvent, { source: 'occurrence' }>;
 /** The name of an account by its id. */
 export type NameOf = (accountId: string) => string;
 
-/** Where a recurring item leads to. Null until there is a page for a series. */
-export const seriesLink = (_seriesId: string): LinkProps | null => null;
+/** Where a recurring item leads to. */
+export const seriesLink = (seriesId: string) =>
+  ({
+    ...{ to: '/recurring/$seriesId', params: { seriesId } },
+    className:
+      'rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring',
+  }) as const;
 
 export function eventName(event: ExpectedEvent): string {
   switch (event.source) {
@@ -26,16 +31,21 @@ export function eventName(event: ExpectedEvent): string {
 /** What kind of thing it is, in a few words. */
 export function describeEvent(event: ExpectedEvent, nameOf: NameOf): string {
   switch (event.source) {
-    case 'occurrence': {
-      const { kind, otherAccountId, amount } = event;
-      if (!otherAccountId) return kindNames[kind];
-      return `Transfer ${amount < 0 ? 'to' : 'from'} ${nameOf(otherAccountId)}`;
-    }
+    case 'occurrence':
+      return describeKind(event, nameOf);
     case 'transaction':
       return 'Entered ahead';
     case 'balance':
       return 'Balance reported for this day';
   }
+}
+/** "Bill", or "Transfer to Savings" */
+export function describeKind(
+  { kind, otherAccountId, amount }: Pick<Due, 'kind' | 'otherAccountId' | 'amount'>,
+  nameOf: NameOf,
+): string {
+  if (!otherAccountId) return kindNames[kind];
+  return `Transfer ${amount < 0 ? 'to' : 'from'} ${nameOf(otherAccountId)}`;
 }
 const kindNames = {
   income: 'Income',
