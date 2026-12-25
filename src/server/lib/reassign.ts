@@ -238,6 +238,11 @@ interface StoredIds {
   table: SQLiteTable;
   column: SQLiteColumn;
   isFilter?: boolean;
+  /**
+   * In a list, an id that goes without a replacement stays there and matches nothing, so that the
+   * feature can tell the owner that something is missing.
+   */
+  keepsGone?: boolean;
   /** What `readUsage` counts a row as. A row with the id in two columns counts once. */
   countedAs: StoredUse | 'not counted';
 }
@@ -260,7 +265,13 @@ export const storedIds: StoredIds[] = [
     isFilter: true,
     countedAs: 'notifications',
   },
-  { table: trackers, column: trackers.itemIds, isFilter: true, countedAs: 'trackers' },
+  {
+    table: trackers,
+    column: trackers.itemIds,
+    isFilter: true,
+    keepsGone: true,
+    countedAs: 'trackers',
+  },
   { table: savedFilters, column: savedFilters.filter, isFilter: true, countedAs: 'savedFilters' },
   { table: savedReports, column: savedReports.config, isFilter: true, countedAs: 'savedReports' },
 ];
@@ -270,8 +281,9 @@ export const holdsId = (column: SQLiteColumn, id: string) => sql`instr(${column}
 
 /** The database does not check ids inside JSON, so nothing else keeps these up to date. */
 function replaceStoredId(db: Db, from: string, to: string | null, released: string[] = []) {
-  for (const { table, column, isFilter = false } of storedIds) {
-    const inList = [...(to ? [to] : []), ...(isFilter ? released : [])];
+  for (const { table, column, isFilter = false, keepsGone = false } of storedIds) {
+    const instead = to ?? (keepsGone ? from : null);
+    const inList = [...(instead ? [instead] : []), ...(isFilter ? released : [])];
     const rows = db
       .select({ rowid: sql<number>`rowid`, value: sql<string>`${column}` })
       .from(table)

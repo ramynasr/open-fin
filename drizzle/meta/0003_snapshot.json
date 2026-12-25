@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "978a5c89-5918-4cc0-992a-659a77dbdc7f",
+  "id": "29f9c391-8a65-472d-8373-af9b9323d3e6",
   "prevId": "46009d7e-d4cc-47e4-8ce2-9d9b1793ee5d",
   "tables": {
     "account_balance_anchors": {
@@ -859,13 +859,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "account_ids": {
-          "name": "account_ids",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "profile": {
           "name": "profile",
           "type": "text",
@@ -1039,13 +1032,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "answers": {
-          "name": "answers",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "confirmed": {
           "name": "confirmed",
           "type": "integer",
@@ -1119,13 +1105,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "row_id": {
-          "name": "row_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         },
         "source": {
@@ -3126,6 +3105,14 @@
           "notNull": true,
           "autoincrement": false,
           "default": 80
+        },
+        "average_months": {
+          "name": "average_months",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 6
         },
         "colour": {
           "name": "colour",

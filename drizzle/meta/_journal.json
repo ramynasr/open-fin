@@ -26,8 +26,15 @@
     {
       "idx": 3,
       "version": "6",
-      "when": 1798200288237,
-      "tag": "0003_import-answers",
+      "when": 1798202876825,
+      "tag": "0003_tracker-average",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798205725188,
+      "tag": "0004_import-answers",
       "breakpoints": true
     }
   ]
