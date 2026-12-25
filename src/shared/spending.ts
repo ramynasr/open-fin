@@ -117,7 +117,7 @@ export function spendingRange(
 }
 
 /** Puts beside each group what it is compared with: the average over the same group in `before`. */
-const compareGroups = (now: ReportGroup[], before: ReportGroup[][]): SpendingGroup[] =>
+export const compareGroups = (now: ReportGroup[], before: ReportGroup[][]): SpendingGroup[] =>
   alignGroups(now, before, 1).map(withAverage);
 
 const withAverage = ({ others, ...group }: AlignedGroup): SpendingGroup => ({

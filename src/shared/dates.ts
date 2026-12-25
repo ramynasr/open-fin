@@ -7,6 +7,13 @@ import { z } from 'zod';
 export const isoDate = z.iso.date();
 export const monthKey = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Expected a month as YYYY-MM');
 
+/**
+ * Whether a date or period is in the years 1900 to 2199. Another year is a typing mistake, and what
+ * draws every day or month up to it would never end. For the years before 100 `Date` even takes
+ * another one.
+ */
+export const isUsualYear = (key: string): boolean => key >= '1900' && key < '2200';
+
 export type PeriodUnit = 'month' | 'quarter' | 'year';
 export interface DateRange {
   from: string;

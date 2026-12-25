@@ -1,6 +1,4 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { PlaceholderPage } from '@/web/components/placeholder-page';
+import { ConnectionsPage } from '@/web/features/sync/connections-page';
 
-export const Route = createFileRoute('/settings/connections')({
-  component: () => <PlaceholderPage section="/settings/connections" />,
-});
+export const Route = createFileRoute('/settings/connections')({ component: ConnectionsPage });

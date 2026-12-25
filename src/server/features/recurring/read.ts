@@ -8,6 +8,7 @@ import {
   recurringSeries as series,
   transactions,
 } from '../../../db/schema/index.ts';
+import { addDays } from '../../../shared/dates.ts';
 import { currencies } from '../../../shared/money.ts';
 import { nextOccurrences } from '../../../shared/recurrence.ts';
 import {
@@ -19,6 +20,8 @@ import {
   type Series,
   seriesKinds,
   totalRanges,
+  type Upcoming,
+  upcomingDays,
 } from '../../../shared/recurring.ts';
 import { fail } from '../../lib/errors.ts';
 import { readClosings } from './closed-accounts.ts';
@@ -121,6 +124,18 @@ export function listOccurrences(
     if (!row) fail(404, 'No such recurring series');
   }
   return { horizon: readHorizon(db, on), occurrences: found };
+}
+
+/** For the overview: what is open and due by then, as the page has it. */
+export function readUpcoming(db: Db, on: string, most = 6): Upcoming {
+  const range = { status: 'open', to: addDays(on, upcomingDays) } as const;
+  const { occurrences: open } = listOccurrences(db, range, on);
+  const first = open
+    .slice(0, most)
+    .map(({ id, seriesId, name, dueDate, currency, amount, overdue, isEstimate }) => {
+      return { id, seriesId, name, dueDate, currency, amount, overdue, isEstimate };
+    });
+  return { today: on, count: open.length, first };
 }
 
 export const readOccurrence = (db: Db, id: string, on: string): Occurrence =>

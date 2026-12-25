@@ -25,7 +25,7 @@ import type { SwatchKey } from '@/web/lib/chart-colors';
 import { ownSearch, searchParams } from '@/web/lib/search-params';
 
 /** The pages a detail is opened from, with their search params. Nothing outside the app. */
-const origin = /^(\/spending|\/reports)\/?(\?[^#]*)?$/;
+const origin = /^(\/spending|\/reports(?:\/summary)?)\/?(\?[^#]*)?$/;
 
 const ownParams = ownSearch({
   /** Counts only where the category does not say which it is. */
@@ -142,13 +142,20 @@ export function useGoBack() {
 }
 type LinkBack = NonNullable<ReturnType<typeof backLink>>;
 
+const backLabels = {
+  '/spending': 'Back to Spending',
+  '/reports': 'Back to the report',
+  '/reports/summary': 'Back to the summary',
+} as const;
+type Origin = keyof typeof backLabels;
+
 /** Where a detail was opened from, for a `Link`. */
 export function backLink(back: string | undefined) {
   const [, path, search = ''] = origin.exec(back ?? '') ?? [];
   if (!path) return null;
   return {
-    label: path === '/spending' ? 'Back to Spending' : 'Back to the report',
-    to: path as '/spending' | '/reports',
+    label: backLabels[path as Origin],
+    to: path as Origin,
     // Each page reads its own.
     search: searchParams.parseSearch(search) as never,
   };

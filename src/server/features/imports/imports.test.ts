@@ -149,7 +149,7 @@ describe('statements with ids', () => {
   it('go to the account that had the number before', async () => {
     const card = addAccount(db, { name: 'Card', type: 'credit_card' }).id;
     const { id, routes } = await upload('card-xml.qfx', null);
-    expect(routes).toEqual([{ key: '0000000000004242', currency: 'CAD', rows: 2 }]);
+    expect(routes).toEqual([{ key: '4242#NCL', name: null, currency: 'CAD', rows: 2 }]);
     expect((await refused('POST', `/${id}/commit`, { expect: await planOf(id) })).code).toBe(
       'no_account',
     );
@@ -167,8 +167,9 @@ describe('statements with ids', () => {
   it('match the same period from another kind of file', async () => {
     const { id, routes } = await upload('two-accounts.csv', null);
     const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
-    const to = (key: string) => (key.endsWith('1') ? accountId : dollars);
-    const chosen = routes.map(({ key, currency }) => ({ key, currency, accountId: to(key) }));
+    const chosen = routes.map(({ key, currency }) => ({
+      ...{ key, currency, accountId: currency === 'CAD' ? accountId : dollars },
+    }));
     await confirm(id, { routes: chosen });
     await commit(id);
     expect(all()).toHaveLength(5);
@@ -197,13 +198,13 @@ describe('several accounts in one file', () => {
     const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
     const { id, routes, counts } = await upload('two-accounts.csv', null);
     expect(routes).toEqual([
-      { key: '00000-1110001', currency: 'CAD', rows: 3 },
-      { key: '00000-2220002', currency: 'USD', rows: 2 },
+      { key: '0001#OBO', name: 'Chequing', currency: 'CAD', rows: 3 },
+      { key: '0002#OOD', name: 'Savings', currency: 'USD', rows: 2 },
     ]);
     expect(counts, 'no account is chosen yet').toEqual(nothing);
     const choose = (first: string | null, second: string | null) => [
-      { key: '00000-1110001', currency: 'CAD', accountId: first },
-      { key: '00000-2220002', currency: 'USD', accountId: second },
+      { key: '0001#OBO', currency: 'CAD', accountId: first },
+      { key: '0002#OOD', currency: 'USD', accountId: second },
     ];
     const wrong = await refused('PUT', `/${id}/setup`, { routes: choose(accountId, accountId) });
     expect(wrong.code).toBe('other_currency');
@@ -455,6 +456,45 @@ describe('the mapping', () => {
     expect(await upload(file, card)).toMatchObject({ mappingFrom: 'profile', blockers: [] });
     const other = await upload(file);
     expect([other.mappingFrom, openIn(other)]).toEqual(['detected', ['sign unproven']]);
+  });
+
+  it('is only saved for an account that the owner was asked about', async () => {
+    const card = addAccount(db, { name: 'Card', type: 'credit_card' }).id;
+    const profiles = async () =>
+      (await call<{ items: ImportProfile[] }>('GET', '/profiles')).items.map(({ name }) => name);
+    // The balance proves it in an account that holds money, and not on a card.
+    const file = [
+      ...['Date,Name,Debit,Credit,Balance', '2026-01-02,A,5.00,,95.00'],
+      ...['2026-01-03,B,,7.00,102.00', '2026-01-04,C,1.00,,101.00', ''],
+    ].join('\n');
+    await importFile(file, card);
+    expect(await profiles()).toEqual(['Card']);
+    const { id, blockers } = await upload(file);
+    expect(blockers).toEqual([]);
+    await commit(id);
+    expect(await profiles()).toEqual(['Card']);
+  });
+
+  it('for several accounts stays apart from the one of a single account', async () => {
+    const other = addAccount(db, { name: 'Other' }).id;
+    const file = (...keys: string[]) =>
+      ['Account Number,Date,What,Kind,Amount', ...keys.map((key) => `${key},2026-01-13,A,B,-1.00`)]
+        .join('\n')
+        .concat('\n');
+    const first = await upload(file('00-1', '00-2'), null);
+    const routes = first.routes.map(({ key, currency }, index) => ({
+      ...{ key, currency, accountId: index === 0 ? accountId : other },
+    }));
+    const mapping = { ...first.mapping, payee: [3] };
+    await confirm(first.id, { routes, mapping });
+    await commit(first.id);
+    for (const key of ['00-1', '00-2']) {
+      const { id, mapping } = await upload(file(key), null);
+      await confirm(id, { mapping: { ...mapping, payee: [2] } });
+      await commit(id);
+    }
+    expect(await upload(file('00-1', '00-2'), null)).toMatchObject({ mapping, blockers: [] });
+    expect(await upload(file('00-2'), null)).toMatchObject({ mapping: { payee: [2] } });
   });
 
   it('shows rows that cannot be read and leaves them out', async () => {

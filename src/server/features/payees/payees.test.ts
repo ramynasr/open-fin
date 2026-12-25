@@ -93,7 +93,10 @@ it('merges several into one, which takes a default category if it has none', asy
   db.insert(savedReports)
     .values({ name: 'S', config: { filter: { payeeIds: [b], exclude: ['payees'] } } })
     .run();
-  expect((await call('POST', '/merge', { fromIds: [a, b], toId: c })).status).toBe(204);
+  expect(await call('POST', '/merge', { fromIds: [a, b], toId: c }), 'now without C').toEqual({
+    status: 200,
+    body: { adjusted: [{ use: 'savedReports', name: 'S', findsLess: true }] },
+  });
   expect(await list()).toMatchObject([{ id: c, usageCount: 3, defaultCategoryId }]);
   expect(db.select().from(transactions).all()).toSatisfy((rows: { manualFields: string[] }[]) =>
     rows.every(({ manualFields }) => manualFields.includes('payee')),

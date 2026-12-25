@@ -21,6 +21,8 @@ export const isBalanceName = (header: string) =>
 /** Names of columns with numbers that are not amounts, as long as they look like it. */
 const codeNames =
   /\b(?:id|no|number|numero|ref|reference|code|card|carte|account|acct|compte|cheque|check|branch|transit|sequence|fitid)\b/;
+/** Of these, the ones that can hold the number of an account or a card. */
+export const accountNames = /\b(?:card|carte|account|acct|compte)\b/;
 export const amountNames = /amount|montant|^amt$|^value$|^sum$/;
 /** Other names with such a word can be of a fee, or of the amount in another currency. */
 export const plainAmountNames =
@@ -174,11 +176,12 @@ export function findDirections(columns: Column[], body: string[][], amount: numb
 /** Every column that a mapping uses. */
 export const columnsOf = (mapping: CsvMapping): number[] => {
   const { amount, payee, memo, accountKey, date, category, tags, notes } = mapping;
-  const { externalId, checkNumber, status, balance, currency } = mapping;
+  const { externalId, checkNumber, status, balance, currency, accountName } = mapping;
   return [
     ...[...amountColumns(amount), ...payee, ...memo, ...accountKey],
     ...(amount?.kind === 'typed' ? [amount.type] : []),
     ...[date, category, tags, notes, externalId, checkNumber, status, balance, currency],
+    accountName,
   ].filter((column) => column !== null);
 };
 

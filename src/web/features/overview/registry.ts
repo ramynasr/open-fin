@@ -1,6 +1,8 @@
 import type { ComponentType } from 'react';
 import type { CardProps } from '@/web/components/overview-card';
 import { AccountsCard } from '@/web/features/accounts/accounts-card';
+import { GoalsCard } from '@/web/features/goals/goals-card';
+import { UpcomingCard } from '@/web/features/recurring/upcoming-card';
 import {
   CashFlowCard,
   IncomeByMonthCard,
@@ -43,8 +45,10 @@ export const overviewCards: readonly OverviewCardEntry[] = [
   },
   { id: 'income-by-month', title: 'Income by month', detail: '/reports', Card: IncomeByMonthCard },
   { id: 'cash-flow', title: 'Cash flow', detail: '/reports', Card: CashFlowCard },
+  { id: 'upcoming', title: 'Upcoming', detail: '/recurring', Card: UpcomingCard },
   { id: 'recent', title: 'Recent transactions', detail: '/transactions', Card: RecentCard },
   { id: 'to-review', title: 'To review', detail: '/transactions', Card: ReviewCard },
   { id: 'accounts', title: 'Account balances', detail: '/accounts', Card: AccountsCard },
   { id: 'trackers', title: 'Trackers', detail: '/trackers', Card: TrackersCard },
+  { id: 'goals', title: 'Goals', detail: '/goals', Card: GoalsCard },
 ];
