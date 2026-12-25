@@ -1,0 +1,205 @@
+import { z } from 'zod';
+import { type DateRangeSpec, dateRangeSpec, resolveRange } from './dates.ts';
+import { idSchema } from './ids.ts';
+import type { LedgerFilter } from './ledger.ts';
+import { categoryKinds, transactionStatuses } from './lists.ts';
+
+const ids = z.array(idSchema).optional();
+const size = z.int().min(0).optional();
+const excludable = ['accounts', 'categories', 'tags', 'payees'] as const;
+
+/**
+ * What the owner chose to look at, for the register, reports and trackers. The names and meanings
+ * are those of `LedgerFilter`: AND between the parts, OR inside one. The dates are a rule, so a
+ * stored filter or a link moves with today's date. This is also how to store a filter.
+ */
+export const filterSchema = z
+  .strictObject({
+    text: z.string().optional(),
+    accountIds: ids,
+    categoryIds: ids,
+    uncategorised: z.boolean().optional(),
+    tagIds: ids,
+    untagged: z.boolean().optional(),
+    payeeIds: ids,
+    exclude: z.array(z.enum(excludable)).optional(),
+    dates: dateRangeSpec.optional(),
+    minAmount: size,
+    maxAmount: size,
+    status: z.enum(transactionStatuses).optional(),
+    reviewed: z.boolean().optional(),
+    flagged: z.boolean().optional(),
+    kinds: z.array(z.enum(categoryKinds)).optional(),
+  })
+  .refine(({ minAmount = 0, maxAmount = Number.MAX_SAFE_INTEGER }) => minAmount <= maxAmount, {
+    message: 'The largest amount is below the smallest',
+    path: ['maxAmount'],
+  });
+export type Filter = z.infer<typeof filterSchema>;
+
+/** Stands for "without a category" or "without a tag" among ids, in URLs and in pickers. */
+export const none = 'none';
+
+/**
+ * How one part is written in the URL. Values are joined with dots, because commas and most other
+ * signs would be escaped. `read` gives null for text it cannot read.
+ */
+interface Param {
+  write: (filter: Filter) => string | undefined;
+  read: (text: string) => Filter | null;
+}
+
+function picked(
+  name: (typeof excludable)[number],
+  key: 'accountIds' | 'categoryIds' | 'tagIds' | 'payeeIds',
+  noneKey?: 'uncategorised' | 'untagged',
+): Param {
+  return {
+    write(filter) {
+      const values = [...new Set(filter[key])].sort();
+      if (noneKey && filter[noneKey]) values.push(none);
+      if (values.length === 0) return undefined;
+      return [...(filter.exclude?.includes(name) ? ['not'] : []), ...values].join('.');
+    },
+    read(text) {
+      const values = text.split('.');
+      const isExcluded = values[0] === 'not';
+      if (isExcluded) values.shift();
+      const hasNone = noneKey !== undefined && values.at(-1) === none;
+      if (hasNone) values.pop();
+      if (values.length === 0 && !hasNone) return null;
+      return {
+        ...(values.length > 0 && { [key]: values }),
+        ...(hasNone && { [noneKey]: true }),
+        ...(isExcluded && { exclude: [name] }),
+      };
+    },
+  };
+}
+
+const oneOf = (key: 'reviewed' | 'flagged'): Param => ({
+  write: ({ [key]: value }) => (value === undefined ? undefined : value ? 'yes' : 'no'),
+  read: (text) => (text === 'yes' || text === 'no' ? { [key]: text === 'yes' } : null),
+});
+
+function writeDates(spec: DateRangeSpec): string {
+  switch (spec.kind) {
+    case 'all':
+      return 'all';
+    case 'fixed':
+      return `${spec.from}..${spec.to}`;
+    case 'since':
+      return `${spec.from}..`;
+    case 'last-full':
+      return `last-${spec.count}-${spec.unit}`;
+    case 'recent':
+      return `recent-${spec.count}-${spec.unit}`;
+  }
+}
+
+function readDates(text: string): Filter | null {
+  const [, name, count, unit] = /^(last|recent)-(\d+)-(\w+)$/.exec(text) ?? [];
+  const [from, to, ...rest] = text.split('..');
+  const spec = name
+    ? { kind: name === 'last' ? 'last-full' : name, count: Number(count), unit }
+    : text === 'all'
+      ? { kind: 'all' }
+      : rest.length === 0 &&
+        (to ? { kind: 'fixed', from, to } : to === '' && { kind: 'since', from });
+  const { data } = dateRangeSpec.safeParse(spec);
+  return data ? { dates: data } : null;
+}
+
+const params: Record<string, Param> = {
+  q: {
+    write: ({ text }) => text?.trim() || undefined,
+    read: (text) => (text.trim() ? { text: text.trim() } : null),
+  },
+  account: picked('accounts', 'accountIds'),
+  category: picked('categories', 'categoryIds', 'uncategorised'),
+  tag: picked('tags', 'tagIds', 'untagged'),
+  payee: picked('payees', 'payeeIds'),
+  date: { write: ({ dates }) => dates && writeDates(dates), read: readDates },
+  amount: {
+    write: ({ minAmount, maxAmount }) =>
+      minAmount === undefined && maxAmount === undefined
+        ? undefined
+        : `${minAmount ?? ''}..${maxAmount ?? ''}`,
+    read(text) {
+      const [, min, max] = /^(\d*)\.\.(\d*)$/.exec(text) ?? [];
+      if (!min && !max) return null;
+      return { ...(min && { minAmount: Number(min) }), ...(max && { maxAmount: Number(max) }) };
+    },
+  },
+  status: {
+    write: ({ status }) => status,
+    read: (text) => ({ status: text as Filter['status'] }),
+  },
+  reviewed: oneOf('reviewed'),
+  flagged: oneOf('flagged'),
+  kind: {
+    write: ({ kinds }) =>
+      categoryKinds.filter((kind) => kinds?.includes(kind)).join('.') || undefined,
+    read: (text) => ({ kinds: text.split('.') as Filter['kinds'] }),
+  },
+};
+
+/** The search params a filter uses. A page must not use these names for anything else. */
+export const filterParamNames: readonly string[] = Object.keys(params);
+
+/** The filter as search params, without the empty parts. The same filter gives the same text. */
+export function filterToParams(filter: Filter): Record<string, string> {
+  const entries = Object.entries(params).map(([name, { write }]) => [name, write(filter)]);
+  return Object.fromEntries(entries.filter(([, text]) => text !== undefined));
+}
+
+function readParams(values: Record<string, unknown>): { filter: Filter; unreadable: string[] } {
+  const filter: Filter = {};
+  const unreadable: string[] = [];
+  for (const [name, { read }] of Object.entries(params)) {
+    const value = values[name];
+    if (value === undefined) continue;
+    // The router turns text such as "2026" and "true" into a number and a boolean.
+    const part = typeof value === 'object' ? null : read(String(value));
+    const { data } = filterSchema.safeParse(part);
+    if (!data) unreadable.push(name);
+    else {
+      const exclude = [...(filter.exclude ?? []), ...(data.exclude ?? [])];
+      Object.assign(filter, data, exclude.length > 0 && { exclude });
+    }
+  }
+  return { filter, unreadable };
+}
+
+/** The filter in a page's search params. Parts that cannot be read are left out. */
+export const filterFromParams = (values: Record<string, unknown>): Filter =>
+  readParams(values).filter;
+
+/** The same filter without empty parts, for example a list of accounts with nothing in it. */
+export const tidyFilter = (filter: Filter): Filter => filterFromParams(filterToParams(filter));
+
+/** For a route's `validateSearch`: the filter's own search params, without unreadable ones. */
+export const filterSearch = (values: Record<string, unknown>): Record<string, string> =>
+  filterToParams(filterFromParams(values));
+
+/**
+ * The same search params as the query of an API request, for `validate('query', …)`. Here a part
+ * that cannot be read is an error, because leaving it out would find more records than were asked
+ * for. Other names in the query are ignored, so it can be combined: `ownQuery.and(filterQuery)`.
+ */
+export const filterQuery = z.record(z.string(), z.string()).transform((values, context) => {
+  const { filter, unreadable } = readParams(values);
+  for (const name of unreadable) {
+    context.addIssue({ code: 'custom', path: [name], message: 'Not a filter this can be read as' });
+  }
+  return filter;
+});
+
+/** The filter for `ledgerLines`, with the date rule worked out for the day `on`. */
+export function toLedgerFilter(
+  { dates, ...rest }: Filter,
+  scope: LedgerFilter['scope'],
+  on: string,
+): LedgerFilter {
+  return { ...rest, scope, ...(dates && resolveRange(dates, on)) };
+}
