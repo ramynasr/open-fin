@@ -357,28 +357,55 @@ describe('averages when the records begin', () => {
     expect([periods[0], periods.at(-1), periods.length]).toEqual([month(9), month(0), 10]);
   });
 
-  it('leave out the older months of an account that only counts when it is shown', async () => {
+  it('go back to the first day of an account that is left out, once its lines are shown', async () => {
     const { app, db } = testApp();
     const everyday = addAccount(db).id;
     const apart = addAccount(db, { name: 'Apart', excludeFromReports: true }).id;
     addTransaction(db, { accountId: apart, date: `${month(5)}-10`, amount: -90_000 });
     addTransaction(db, { accountId: apart, date: `${month(2)}-10`, amount: -600 });
     addTransaction(db, { accountId: everyday, date: `${month(3)}-01`, amount: -300 });
-    const params = 'date=all&excluded=show';
-    const report = await get<Report>(app, `?${params}`);
-    // They have a column, and are in the total.
+    async function read(params: string) {
+      const report = await get<Report>(app, `?${params}`);
+      const { rows } = await readCsv(app, `${params}&layout=nested`);
+      const total = rows.find((row) => row.Row === 'Total');
+      const span = fullPeriods(report, today(), report.since ?? null);
+      return [
+        ...[report.since, report.periods, span],
+        ...[total?.Total, total?.['Average per full month']],
+      ];
+    }
+    // The three months since the other account began: 3.00 / 3.
+    expect(await read('date=all')).toEqual([
+      ...[`${month(3)}-01`, [3, 2, 1, 0].map(month)],
+      ...[{ key: `${month(3)}..${month(1)}`, count: 3 }, '3.00', '1.00'],
+    ]);
+    // The first month did not have all its days, so 9.00 over the four after it.
+    const shown = [
+      ...[`${month(5)}-10`, [5, 4, 3, 2, 1, 0].map(month)],
+      ...[{ key: `${month(4)}..${month(1)}`, count: 4 }, '909.00', '2.25'],
+    ];
+    expect(await read('date=all&excluded=show')).toEqual(shown);
+    // Dates that are compared with others keep the same months.
+    const dates = `${month(5)}-01..${today()}`;
+    const compared = await get<Report>(app, `?date=${dates}&excluded=show&compare=prior`);
+    expect([compared.since, compared.periods]).toEqual(shown.slice(0, 2));
+    expect(fullPeriods(compared, today(), compared.since ?? null)).toEqual(shown[2]);
+  });
+
+  it('are there when every account is left out, and their lines are shown', async () => {
+    const { app, db } = testApp();
+    const apart = addAccount(db, { name: 'Apart', excludeFromReports: true }).id;
+    for (const back of [3, 1]) {
+      addTransaction(db, { accountId: apart, date: `${month(back)}-01`, amount: -600 });
+    }
+    const report = await get<Report>(app, '?date=all&excluded=show');
     expect(report.since).toBe(`${month(3)}-01`);
-    expect(report.periods).toEqual([5, 4, 3, 2, 1, 0].map(month));
-    expect(report.currencies[0]?.periods[0]?.amount).toBe(90_000);
-    expect(report.currencies[0]?.total.amount).toBe(90_900);
-    // Of the three months since then: (3.00 + 6.00 + 0) / 3.
-    expect(fullPeriods(report, today(), report.since ?? null)).toEqual({
-      key: `${month(3)}..${month(1)}`,
-      count: 3,
-    });
-    const { rows } = await readCsv(app, `${params}&layout=nested`);
+    const { rows } = await readCsv(app, 'date=all&excluded=show&layout=nested');
     const total = rows.find((row) => row.Row === 'Total');
-    expect([total?.Total, total?.['Average per full month']]).toEqual(['909.00', '3.00']);
+    expect([total?.Total, total?.['Average per full month']]).toEqual(['12.00', '4.00']);
+    // Without them there is nothing to begin with.
+    const hidden = await get<Report>(app, '?date=all');
+    expect([hidden.since, hidden.periods]).toEqual([null, []]);
   });
 
   it('are none before there is a full month', async () => {
@@ -554,6 +581,16 @@ describe('saved reports', () => {
     ]);
   });
 
+  it('keeps what it is compared with, as a rule or as two dates', async () => {
+    for (const compare of ['prior', 'last-year', '2025-01-01..2025-03-31'] as const) {
+      await save(compare, { config: { ...configWith(), compare } });
+      expect((await list()).find(({ name }) => name === compare)?.config).toEqual({
+        ...configWith(),
+        compare,
+      });
+    }
+  });
+
   it('lists the pinned ones first, then by name', async () => {
     await save('Item 10');
     await save('Item 9');
@@ -592,6 +629,8 @@ describe('saved reports', () => {
     { name: 'A', config: { ...configWith(), type: 'profit' } },
     { name: 'A', config: { ...configWith(), colour: 'red' } },
     { name: 'A', config: configWith({ categoryIds: ['food'] }) },
+    { name: 'A', config: { ...configWith(), compare: 'none' } },
+    { name: 'A', config: { ...configWith(), compare: '2025-03-31..2025-01-01' } },
     // The page would fill in dates of its own.
     { name: 'A', config: { ...configWith(), filter: { text: 'tea' } } },
     // Dropped without a word, it would be a report of more than was asked for.
