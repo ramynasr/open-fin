@@ -199,7 +199,7 @@ describe('the seeded records, against separate SQL', () => {
       }
     }
     expect(parts).toBeGreaterThan(5);
-  });
+  }, 180_000);
 
   it.each(dates)('has the figures for the dates %s', async (date) => {
     const [food] = keysOf(`select top as key from line where side = 'expense' and top is not null

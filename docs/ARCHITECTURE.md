@@ -419,6 +419,7 @@ What is told, and when:
 | `bill_due` | The series and the due date | Open occurrences of the next 3 days (a setting), and those of the last 7 days (a setting) that were never told, because the server was off. Not what was due before the series was entered, nor from the day one of its accounts was closed |
 | `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
 | `goal_reached` | Each time what is saved comes to the target | Active goals, also right after a change to a goal or its entries. One that is completed or archived, or has money set aside in a closed account, is remembered without a word, so reopening it is no news |
+| `plan_low` | Low, and over: each once for a currency and month | What is left in the plan of this month (`readPlan`), against its income. Low is at 10 % (a setting) of the income or less, and over is below zero. A bill that passes both is told as over. Without income in the plan nothing is told. It also looks right after a change to the plan. A change to a goal, a series or an account waits for the next transaction or the daily look |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
@@ -644,8 +645,9 @@ are not replaced.
 
 *Two transactions that become one*, as when an import finds that a row is there twice: what points to the one that
 goes has to move to the one that stays before it is deleted. That includes the link of a goal's entry
-(`goal_entries.transaction_id`), which the database would otherwise only empty. **This is not done yet:**
-nothing merges transactions so far. The import is to do it where it merges them, with a test.
+(`goal_entries.transaction_id`), which the database would otherwise only empty. Nothing merges transactions so
+far: an import fills in the one that is there, so a link to it stays. Whatever merges two first has to do this,
+with a test.
 
 **Seed modules.** Add `src/db/seed/<feature>.ts` exporting `(context: SeedContext) => void` and list it
 in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.random`, never the clock
@@ -963,7 +965,8 @@ what it added, and deleting that without asking would lose work that no file can
 import may have posted a pending row that this one added, so the earlier values are only right once
 that one is undone. The answers are 409 `edited_since` and 409 `later_import`, with details. Whoever
 says what happens to the edited ones names them as they were shown (`editedPlan`), so nobody removes
-work that was done after the question. Rows that this import had brought back count too. What the
+work that was done after the question. Rows that this import had brought back count too, and so do rows that
+an entry of a goal names: `goalEntries` in the plan says how many entries that are. What the
 owner changed since on a matched row stays, and so does a payee, category or tag they have worked on.
 
 Everything else that an import leaves follows from the imports that are still in place: the profile
@@ -1406,6 +1409,29 @@ In place of an id there can be any other key of a group: `none`, or `own_<id>`. 
 - The shares of sub-categories, payees and categories inside it are of the item, not of everything.
 - `isDetailKey` checks a key. An account has no page: pressing one opens its lines.
 
+### The summary of a month or a year
+
+`/reports/summary` shows how one month or one year went. Without `period` in its URL it is the last month
+that is over, or with `per=year` the year so far, and a link moves with today. A period that was chosen is
+always in the URL and stays, also when it is the usual one. `/spending` does the same.
+
+- `GET /api/reports/summary` takes a `period` (`2026-05` or `2026`) and no filter. Without one the server
+  chooses (`summaryPeriod`): the page sends none, and shows the `period` and `today` of the answer, not
+  those of its own clock. `buildSummary` in
+  `src/shared/summary.ts` makes the answer from one read of the ledger (`summaryRange`): the net income,
+  the spending and the income of the period, as the reports of `summaryConfigs`. A section has these for
+  one currency. `reportIn(summary, 'spending')` puts one of them together again, for the components
+  that draw a report.
+- The period before is that of `comparePeriod`, set beside the figures by `compareReports`. So a year is
+  compared as on `/spending`: on its day N with the first N days.
+- `changes` has the three top categories that rose and the three that fell most, by the size of the
+  difference in money: against the period before, and for a month also against the average of the twelve
+  before it. Null means that there is nothing to compare with, and empty that nothing is different.
+- `savingsRate` is what was left of the income, as a share. There is none without income. Its difference
+  is in percentage points, and is not shown when the records cover only a part of either period.
+- The flow from income to spending is that of `/spending`. It is not drawn when a group is below zero.
+- A category, payee or source of income opens its page. A month, a total and "Everything else" open lines.
+
 ## Recurring
 
 A series is a schedule with an amount, a payee and an account. An occurrence is one due date of it.
@@ -1501,11 +1527,14 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   due, also after `to`, and dismissed ones by the day they were due.
 - `POST /api/recurring/occurrences/:id/unlink?transactionId` refuses with `other_payment` when another
   transaction pays it by now. Send it from an Undo, which can come late.
+- The card "Upcoming" on the overview has `GET /api/recurring/upcoming`: what is open and due in the next
+  `upcomingDays`, overdue ones first, with the first few and how many there are. The server says which day
+  it is.
 - `amount` is what to count, and `overdue` is worked out from the day it is read. `excludeFromPlan` and
   `excludeFromReports` are what the occurrence and its series say. Whoever counts them, such as the plan,
   also applies the exclusions of the account and of the transaction that paid it.
-- **Deleting an account** deletes the series from and into it for good, with their dates. There is no way to
-  restore an account. The transactions on other accounts stay and lose their link. Closing
+- **Deleting an account** deletes the series from and into it for good, with their dates, and what was
+  dismissed about its payments. There is no way to restore an account. The transactions on other accounts stay and lose their link. Closing
   one deletes nothing: see "Nothing is due on a closed account".
 - In the web app, `describeSeries` says in words when a series falls due, also when its schedule cannot
   be read, and `useRecurringDialogs` draws every dialog about a series or a date. Everything that changes a link invalidates `recurring` and `transactions`.
@@ -1891,9 +1920,13 @@ transaction (`transactionId`), only to remember it by: a change to the transacti
 - A link starts in the goal's currency. When the transaction later moves to an account in another one, its
   `currency` says so: mark it as in another currency, and do not use its amount.
 - A whole transaction can be linked, not a single part of a split.
+- When the transaction goes for good, as with an import that is undone, the entry stays with its amount and date
+  and only loses the link, so no figure of the goal changes. Undo asks first (see "Importing"). If the
+  same purchase is imported again, it is not linked by itself: until the owner does that, the plan counts it as
+  other spending. A row that the owner had deleted before goes without a question.
 
-`GoalsCard` in `src/web/features/goals/goals-card.tsx` is the content of a card with the active goals, for the overview. It
-takes no props and loads its own data with one query; the frame, title and link are the overview's.
+The card `goals` on the overview (`GoalsCard`) shows the first four active goals, each in its own currency and never
+added up, with the figures of the goals page. It uses the query of that page.
 
 ## Plan
 
@@ -2017,6 +2050,11 @@ pnpm build        # vite build
 pnpm e2e          # playwright, against the built app and seeded scratch databases
 ```
 
+- **A new worktree has no `node_modules`**, and neither has one that was made again. Run
+  `pnpm install --frozen-lockfile` before anything else.
+- **Call every tool with `pnpm <script>` or `pnpm exec <tool>`, never with `npx` or `pnpm dlx`.** `pnpm exec`
+  stops when a tool is not installed. The other two download and run whatever package has that name: `biome` on
+  npm is not our linter, which is `@biomejs/biome`.
 - **Before a push**: typecheck, lint, `db:check` if the schema is touched, and only the unit tests and e2e specs of
   what the change touches, once: `pnpm test goals --maxWorkers=2`, `pnpm e2e goals.spec --workers=2`. A spec runs
   against `dist/`, so build first if you run one. No full suite and no fresh clone.

@@ -7,6 +7,7 @@ import { idSchema } from '../../../shared/ids.ts';
 import { exportLayouts } from '../../../shared/report-table.ts';
 import { drillQuery, pageQuery, type ReportConfig, reportQuery } from '../../../shared/reports.ts';
 import { savedReportCreate, savedReportUpdate } from '../../../shared/saved-reports.ts';
+import { summaryQuery } from '../../../shared/summary.ts';
 import { validate } from '../../lib/validate.ts';
 import {
   createSavedReport,
@@ -14,7 +15,7 @@ import {
   listSavedReports,
   updateSavedReport,
 } from './saved.ts';
-import { exportReport, readDetail, readReport, readReportLines } from './service.ts';
+import { exportReport, readDetail, readReport, readReportLines, readSummary } from './service.ts';
 
 /** Takes what the report is about out of a query, and leaves the rest. */
 function split<Query extends ReportConfig>(query: Query) {
@@ -54,6 +55,9 @@ export const reportsRoutes = new Hono()
     const { by, key, type, excluded, ...filter } = c.req.valid('query');
     return c.json(readDetail(c.var.db, { by, key, type, excluded }, filter));
   })
+  .get('/summary', validate('query', summaryQuery), (c) =>
+    c.json(readSummary(c.var.db, c.req.valid('query'))),
+  )
   .get('/export', validate('query', exportRequest), (c) => {
     const { config, rest } = split(c.req.valid('query'));
     const { layout, compare, ...filter } = rest;
