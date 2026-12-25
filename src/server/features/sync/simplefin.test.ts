@@ -151,6 +151,20 @@ it('covers its first sync with one request, late in the evening too', async () =
   expect(bridge.requests).toHaveLength(1);
 });
 
+it('asks from the first moment of a day here, where that comes before the one in UTC', async () => {
+  const zone = process.env.TZ;
+  try {
+    process.env.TZ = 'Pacific/Auckland';
+    await fetchSince('2026-03-01');
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+  expect(bridge.requests.at(-1)?.url.searchParams.get('start-date')).toBe(
+    String(seconds('2026-02-28T11:00:00Z')),
+  );
+});
+
 describe('an answer', () => {
   it.each([
     ['auth', 403],

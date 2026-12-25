@@ -339,7 +339,9 @@ export const simplefin: SyncProvider = {
     const pieces: FetchedAccount[][] = [];
     const problems: Problem[] = [];
     const now = Math.floor(Date.now() / 1000);
-    let start = Date.parse(`${since}T00:00:00Z`) / 1000;
+    // The day begins earlier in UTC than here, or later. `dayOf` can go by either.
+    let start =
+      Math.min(Date.parse(`${since}T00:00:00Z`), new Date(`${since}T00:00:00`).getTime()) / 1000;
     for (let isLast = false; !isLast; start += maxSpan) {
       isLast = start + maxSpan > now;
       const set = await readAccounts(opened, access, [

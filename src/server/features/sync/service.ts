@@ -1,4 +1,4 @@
-import { and, desc, eq, ne } from 'drizzle-orm';
+import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
@@ -7,6 +7,7 @@ import {
   syncRuns,
   transactionExternalIds,
 } from '../../../db/schema/index.ts';
+import { addDays } from '../../../shared/dates.ts';
 import { currencySchema } from '../../../shared/money.ts';
 import type {
   LinkMapping,
@@ -16,6 +17,7 @@ import type {
   SyncOverview,
   SyncProblem,
   SyncProviderId,
+  SyncRow,
   SyncRun,
   WaitingRows,
 } from '../../../shared/sync.ts';
@@ -30,6 +32,8 @@ import {
   type Connection,
   changeState,
   findConnection,
+  inOneStep,
+  isCurrentSecret,
   isCutShort,
   readConnections,
   readSecret,
@@ -128,11 +132,15 @@ function viewLink(db: Db, link: Link, connection: Connection): SyncLink {
     : undefined;
   const hasOtherCurrency = account !== undefined && account.currency !== currency;
   const hasMoved = account !== undefined && stateOf(connection).moved.includes(id);
+  const waiting = waitingFor(connection, link);
+  const countOf = (results: WaitingAccount[]) =>
+    results.reduce((sum, { rows }) => sum + rows.length, 0);
   return {
     ...{ id, name: remoteName, institution, currency, lastSyncedAt },
     account: account ? { id: account.id, name: account.name } : null,
     problem: hasOtherCurrency ? 'currency' : hasMoved ? 'provider' : null,
-    waiting: waitingFor(connection, link).reduce((sum, { rows }) => sum + rows.length, 0),
+    waiting: countOf(waiting),
+    waitingFromBefore: countOf(waiting.filter(({ host }) => host !== connection.name)),
     needsCheck: !hasOtherCurrency && needsCheck(connection, link),
   };
 }
@@ -188,12 +196,17 @@ const claim = (credential: string, provider: SyncProviderId) =>
 /** Reads which accounts there are at the bank. A failure is noted on the connection. */
 export async function listAccounts(db: Db, connectionId: string) {
   const provider = providerOf(findConnection(db, connectionId));
+  let used: string | undefined;
+  /** An answer to the old secret says nothing any more once the connection was linked again. */
+  const isOutdated = (tx: Db) => used !== undefined && !isCurrentSecret(tx, connectionId, used);
   try {
-    const { accounts: found, problems } = await guarded(() =>
-      provider.listAccounts(readSecret(db, connectionId), accessFor(db, connectionId, 'manual')),
-    );
-    db.transaction((tx) => {
+    const { accounts: found, problems } = await guarded(() => {
+      used = readSecret(db, connectionId);
+      return provider.listAccounts(used, accessFor(db, connectionId, 'manual'));
+    });
+    inOneStep(db, (tx) => {
       findConnection(tx, connectionId);
+      if (isOutdated(tx)) return;
       const known = new Map(linksOf(tx, connectionId).map((link) => [link.remoteId, link]));
       for (const { remoteId, name, institution, currency } of found) {
         const names = { remoteName: name, institution, currency };
@@ -218,7 +231,9 @@ export async function listAccounts(db: Db, connectionId: string) {
     });
   } catch (error) {
     if (!(error instanceof ProviderError)) throw error;
-    noteFailure(db, connectionId, error);
+    inOneStep(db, (tx) => {
+      if (!isOutdated(tx)) noteFailure(tx, connectionId, error);
+    });
   }
 }
 
@@ -235,7 +250,7 @@ const findLink = (db: Db, id: string): Link =>
 
 /** Says where the rows of an account at the bank go. */
 export function mapLink(db: Db, linkId: string, mapping: LinkMapping): SyncConnection {
-  return db.transaction((tx) => {
+  return inOneStep(db, (tx) => {
     const link = findLink(tx, linkId);
     const accountId = accountFor(tx, link, mapping);
     if (accountId !== link.accountId) {
@@ -288,25 +303,43 @@ function accountFor(db: Db, link: Link, mapping: LinkMapping): string | null {
 
 /**
  * What went to the import must come again for another account. What waits goes to that one too, but
- * not what came while the bank gave another currency.
+ * not what came while the bank gave another currency, and not what an earlier provider sent: that was
+ * another account at the bank, whatever its id.
  */
-const forgetRows = (db: Db, link: Link, isWaitingToo: boolean) =>
+const forgetRows = (db: Db, link: Link, isWaitingToo: boolean) => {
+  const { name } = findConnection(db, link.connectionId);
   changeState(db, link.connectionId, ({ waiting, handedOver }) => ({
     handedOver: { ...handedOver, [link.id]: [] },
     waiting: waiting.map(({ runId, accounts }) => ({
       runId,
       accounts: accounts.filter(
-        ({ linkId, currency }) =>
-          linkId !== link.id || (!isWaitingToo && currency === link.currency),
+        ({ linkId, currency, host }) =>
+          linkId !== link.id || (!isWaitingToo && currency === link.currency && host === name),
       ),
     })),
   }));
+};
 
-/** The bank's ids of transactions go along to the account that will report them from now on. */
+/**
+ * The provider's id of a row is unique within one account at the bank only. The account here can get
+ * the rows of several, one after the other.
+ */
+export const fullId = (host: string, remoteId: string, id: string) =>
+  `${host}/${encodeURIComponent(remoteId)}/${id}`;
+
+/**
+ * The bank's ids of transactions go along to the account that will report them from now on: those of
+ * this account at the bank, and not what an earlier provider or another one sent.
+ */
 function moveIds(db: Db, link: Link, accountId: string) {
-  const { id: source } = providerOf(findConnection(db, link.connectionId));
+  const connection = findConnection(db, link.connectionId);
+  const { id: source } = providerOf(connection);
   const ids = transactionExternalIds;
-  const isOld = and(eq(ids.accountId, link.accountId as string), eq(ids.source, source));
+  const prefix = fullId(connection.name, link.remoteId, '');
+  const isOld = and(
+    ...[eq(ids.accountId, link.accountId as string), eq(ids.source, source)],
+    sql`substr(${ids.externalId}, 1, length(${prefix})) = ${prefix}`,
+  );
   const old = db.select().from(ids).where(isOld).all();
   db.delete(ids).where(isOld).run();
   for (const row of old) {
@@ -322,7 +355,7 @@ export function updateLink(
   linkId: string,
   { invertBalance, checkedFor }: LinkUpdate,
 ): SyncConnection {
-  return db.transaction((tx) => {
+  return inOneStep(db, (tx) => {
     const link = findLink(tx, linkId);
     if (invertBalance !== undefined && invertBalance !== link.invertBalance) {
       tx.update(syncAccountLinks)
@@ -343,9 +376,52 @@ export function updateLink(
         checked: { ...checked, [linkId]: checkedFor },
         moved: moved.filter((id) => id !== linkId),
       }));
+      dropReplaced(tx, linkId);
     }
     return readConnection(tx, link.connectionId);
   });
+}
+
+/**
+ * The day from which the present provider has sent all there is, so that what an earlier one sent for
+ * those days would come twice. Null before the first complete answer, and when that had no rows: a
+ * provider can go back a month only, and what is older must not get lost.
+ */
+function replacesFrom(connection: Connection, link: Link): string | null {
+  if (link.lastSyncedAt === null) return null;
+  const { handedOver } = stateOf(connection);
+  const isOwn = ({ externalId }: SyncRow) =>
+    externalId.startsWith(fullId(connection.name, link.remoteId, ''));
+  const dates = [
+    ...waitingFor(connection, link).flatMap(({ rows }) => rows),
+    ...(handedOver[link.id] ?? []),
+  ]
+    .filter(isOwn)
+    .map(({ date }) => date);
+  return dates.sort()[0] ?? null;
+}
+
+/**
+ * Drops what an earlier provider sent for the days that the present one has too. Only once the owner
+ * has agreed with what that one sends, because until then it can be the account of someone else.
+ */
+export function dropReplaced(db: Db, linkId: string) {
+  const link = findLink(db, linkId);
+  const connection = findConnection(db, link.connectionId);
+  if (!isChecked(connection, link)) return;
+  const from = replacesFrom(connection, link);
+  if (from === null) return;
+  changeState(db, connection.id, ({ waiting }) => ({
+    waiting: waiting.map(({ runId, accounts }) => ({
+      runId,
+      accounts: accounts.flatMap((account) => {
+        if (account.linkId !== linkId || account.host === connection.name) return [account];
+        const rows = account.rows.filter(({ date }) => date < from);
+        const until = account.until < from ? account.until : addDays(from, -1);
+        return rows.length > 0 ? [{ ...account, until, balance: null, rows }] : [];
+      }),
+    })),
+  }));
 }
 
 /** What waits for one account, with the balance of the bank beside the one here. */
@@ -358,12 +434,16 @@ export function readWaiting(db: Db, linkId: string): WaitingRows {
       : db.select().from(accounts).where(eq(accounts.id, link.accountId)).get();
   if (!account) fail(422, 'Choose an account for these rows first');
   const waiting = waitingFor(connection, link);
-  const balance = waiting.findLast((result) => result.balance)?.balance;
+  const own = waiting.filter(({ host }) => host === connection.name);
+  const balance = (own.length > 0 ? own : waiting).findLast((result) => result.balance)?.balance;
+  const from = replacesFrom(connection, link);
   return {
     // What waits was in this currency when it came, whatever the bank says now.
     currency: account.currency,
     rows: waiting
-      .flatMap(({ rows }) => rows)
+      .flatMap(({ rows, host }) =>
+        rows.map((row) => ({ ...row, from: host === connection.name ? null : host })),
+      )
       .reverse()
       .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
     balance: balance
@@ -375,6 +455,7 @@ export function readWaiting(db: Db, linkId: string): WaitingRows {
       : null,
     invertBalance: link.invertBalance,
     needsCheck: viewLink(db, link, connection).needsCheck,
+    replacesFrom: waiting.length > own.length ? from : null,
     reading: readingOf(connection, link),
   };
 }

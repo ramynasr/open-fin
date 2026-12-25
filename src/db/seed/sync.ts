@@ -1,7 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { mockAccounts } from '../../server/features/sync/mock.ts';
-import { fullId } from '../../server/features/sync/run.ts';
-import { readingOf } from '../../server/features/sync/service.ts';
+import { fullId, readingOf } from '../../server/features/sync/service.ts';
 import { addDays } from '../../shared/dates.ts';
 import { accounts, syncAccountLinks, syncConnections, syncRuns } from '../schema/index.ts';
 import type { SeedContext } from './index.ts';

@@ -1,11 +1,19 @@
 import { and, eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { syncAccountLinks, syncConnections, syncRuns } from '../../../db/schema/index.ts';
-import { today, toIsoDate } from '../../../shared/dates.ts';
+import { addDays, today, toIsoDate } from '../../../shared/dates.ts';
 import type { SyncProblem, SyncRow } from '../../../shared/sync.ts';
 import { fail } from '../../lib/errors.ts';
 import { type Answer, type FetchedAccount, guarded, ProviderError } from './provider.ts';
-import { type Link, mappedLinks, noteCurrency, noteFailure, refuse } from './service.ts';
+import {
+  dropReplaced,
+  fullId,
+  type Link,
+  mappedLinks,
+  noteCurrency,
+  noteFailure,
+  refuse,
+} from './service.ts';
 import { isUsable, providerOf } from './setup.ts';
 import {
   accessFor,
@@ -13,6 +21,7 @@ import {
   changeState,
   findConnection,
   hasBudget,
+  inOneStep,
   isCutShort,
   nextSince,
   readConnections,
@@ -45,14 +54,17 @@ export async function runSync(db: Db, connectionId: string, trigger: Trigger): P
   if (!hasBudget(connection, trigger)) refuse(new ProviderError('budget'));
 
   const { id: runId, startedAt } = startRun(db, connectionId, trigger);
-  const asked = links.map((link) => ({ link, since: nextSince(connection, link) }));
+  const asked = links.map((link) => {
+    const since = nextSince(connection, link);
+    return { link, since, reach: reachOf(connection, link, since) };
+  });
   try {
     await guarded(async () => {
       const answer = await provider.fetchSince(
         readSecret(db, connectionId),
         {
           // One request for all of them. What an account does not need again is dropped below.
-          since: asked.map(({ since }) => since).sort()[0] as string,
+          since: asked.map(({ reach }) => reach).sort()[0] as string,
           remoteIds: links.map(({ remoteId }) => remoteId),
         },
         accessFor(db, connectionId, trigger, runId),
@@ -67,30 +79,39 @@ export async function runSync(db: Db, connectionId: string, trigger: Trigger): P
   return db.select().from(syncRuns).where(eq(syncRuns.id, runId)).get() ?? null;
 }
 
+/**
+ * How far back the bank is asked: also for the pending rows that wait, as they can stay pending for
+ * longer than the days that are asked for again. Otherwise nothing would show that one is gone.
+ */
+function reachOf(connection: Connection, link: Link, since: string): string {
+  const earliest = addDays(today(), -providerOf(connection).firstSyncDays);
+  const pending = stateOf(connection)
+    .waiting.flatMap(({ accounts }) => accounts)
+    .filter(({ linkId, host }) => linkId === link.id && host === connection.name)
+    .flatMap(({ rows }) => rows)
+    .filter((row) => row.pending && row.date >= earliest)
+    .map(({ date }) => date);
+  return [since, ...pending].sort()[0] as string;
+}
+
 /** One sync at a time for a connection, also when two copies of the app use the same database. */
 function startRun(db: Db, connectionId: string, trigger: Trigger): Run {
-  return db.transaction(
-    (tx) => {
-      const isRunning = and(
-        eq(syncRuns.connectionId, connectionId),
-        eq(syncRuns.status, 'running'),
-      );
-      for (const run of tx.select().from(syncRuns).where(isRunning).all()) {
-        if (!isCutShort(run)) {
-          fail(409, 'This connection is syncing already', { code: 'sync_running' });
-        }
-        const { code, message } = new ProviderError('interrupted');
-        finishRun(tx, run.id, { status: 'failed', errors: [{ code, message }] });
+  return inOneStep(db, (tx) => {
+    const isRunning = and(eq(syncRuns.connectionId, connectionId), eq(syncRuns.status, 'running'));
+    for (const run of tx.select().from(syncRuns).where(isRunning).all()) {
+      if (!isCutShort(run)) {
+        fail(409, 'This connection is syncing already', { code: 'sync_running' });
       }
-      const values = { connectionId, trigger, startedAt: new Date().toISOString() };
-      return tx
-        .insert(syncRuns)
-        .values({ ...values, status: 'running' })
-        .returning()
-        .get();
-    },
-    { behavior: 'immediate' },
-  );
+      const { code, message } = new ProviderError('interrupted');
+      finishRun(tx, run.id, { status: 'failed', errors: [{ code, message }] });
+    }
+    const values = { connectionId, trigger, startedAt: new Date().toISOString() };
+    return tx
+      .insert(syncRuns)
+      .values({ ...values, status: 'running' })
+      .returning()
+      .get();
+  });
 }
 
 /** False when the run is over already, because the connection was deleted or linked again. */
@@ -114,10 +135,10 @@ const isStillRunning = (db: Db, id: string) =>
 function saveResult(
   db: Db,
   { runId, startedAt, connectionId }: { runId: string; startedAt: string; connectionId: string },
-  asked: { link: Link; since: string }[],
+  asked: { link: Link; since: string; reach: string }[],
   { accounts, problems }: Answer<FetchedAccount>,
 ) {
-  db.transaction((tx) => {
+  inOneStep(db, (tx) => {
     if (!isStillRunning(tx, runId)) return;
     const errors: SyncProblem[] = problems.map(({ code, message, affects }) => {
       const about = affects.length === 1 && affects !== 'all' ? affects[0] : undefined;
@@ -126,13 +147,13 @@ function saveResult(
     const connection = findConnection(tx, connectionId);
     const { name: host } = connection;
     const now = mappedLinks(tx, connectionId);
-    const known = knownRows(connection);
+    const { handedOver, waiting: before } = stateOf(connection);
+    let earlier = before;
     const waiting: WaitingAccount[] = [];
-    /** For each link that is complete, the first day for which this answer is all there is. */
-    const complete = new Map<string, string>();
+    const firstComplete: string[] = [];
     let isComplete = true;
     let came = 0;
-    for (const { link, since } of asked) {
+    for (const { link, since, reach } of asked) {
       const { id: linkId, remoteId, remoteName } = link;
       const fetched = accounts.find((account) => account.remoteId === remoteId);
       const isAffected = problems.some(
@@ -157,17 +178,18 @@ function saveResult(
       }
       came += 1;
       if (!current) continue;
-      const rows = changedRows(
-        fetched.rows
-          .filter(({ date }) => date >= since)
-          .map((row) => ({ ...row, externalId: fullId(host, remoteId, row.externalId) })),
-        known.get(linkId),
-      );
+      const knownBefore = knownRows(linkId, handedOver, earlier);
+      const sent = fetched.rows
+        .map((row) => ({ ...row, externalId: fullId(host, remoteId, row.externalId) }))
+        // The bank can also have moved a row to a day before those that were asked for.
+        .filter(({ date, externalId }) => date >= since || knownBefore.has(externalId));
+      if (!isAffected) earlier = withoutOutdated(earlier, { linkId, host, since, reach, sent });
+      const rows = changedRows(sent, knownRows(linkId, handedOver, earlier));
       const { balance } = fetched;
       waiting.push({ linkId, host, currency, since, until: today(), balance, rows });
       // After a problem some rows may be missing, so the next sync starts from the same day.
       if (isAffected) continue;
-      complete.set(linkId, since);
+      if (link.lastSyncedAt === null) firstComplete.push(linkId);
       tx.update(syncAccountLinks)
         .set({ lastSyncedAt: startedAt })
         .where(eq(syncAccountLinks.id, linkId))
@@ -176,10 +198,12 @@ function saveResult(
     const status = isComplete ? 'succeeded' : came > 0 ? 'partial' : 'failed';
     finishRun(tx, runId, { status, errors });
     if (waiting.length > 0) {
-      changeState(tx, connectionId, (state) => ({
-        waiting: [...withoutOldHost(state.waiting, host, complete), { runId, accounts: waiting }],
+      changeState(tx, connectionId, () => ({
+        waiting: [...earlier, { runId, accounts: waiting }],
       }));
     }
+    // For an account that the owner agreed with while a part of it was still missing.
+    for (const linkId of firstComplete) dropReplaced(tx, linkId);
     const failure = errors.find(({ code }) => code !== 'notice');
     tx.update(syncConnections)
       .set({
@@ -191,13 +215,6 @@ function saveResult(
       .run();
   });
 }
-
-/**
- * The provider's id of a row is unique within one account at the bank only. The account here can get
- * the rows of several, one after the other.
- */
-export const fullId = (host: string, remoteId: string, id: string) =>
-  `${host}/${encodeURIComponent(remoteId)}/${id}`;
 
 const keyOf = (row: SyncRow) =>
   JSON.stringify([row.date, row.amount, row.description, row.payee, row.pending]);
@@ -211,22 +228,20 @@ const versions = (rows: SyncRow[]) =>
     ]),
   );
 
-/** What each id last was, for each link. A row that changed since, such as when it posted, is new. */
-function knownRows(connection: Connection): Map<string, Map<string, string>> {
-  const { waiting, handedOver } = stateOf(connection);
-  const known = new Map(
-    Object.entries(handedOver).map(([linkId, rows]) => [linkId, versions(rows)]),
-  );
-  for (const { linkId, rows } of waiting.flatMap(({ accounts }) => accounts)) {
-    const latest = known.get(linkId) ?? new Map<string, string>();
-    for (const [id, version] of versions(rows)) latest.set(id, version);
-    known.set(linkId, latest);
+type Waiting = { runId: string; accounts: WaitingAccount[] }[];
+
+/** What each id of a link last was. A row that changed since, such as when it posted, is new. */
+function knownRows(linkId: string, handedOver: Record<string, SyncRow[]>, waiting: Waiting) {
+  const known = versions(handedOver[linkId] ?? []);
+  for (const account of waiting.flatMap(({ accounts }) => accounts)) {
+    if (account.linkId !== linkId) continue;
+    for (const [id, version] of versions(account.rows)) known.set(id, version);
   }
   return known;
 }
 
 /** The rows of ids that are new or no longer what they last were, each once. */
-function changedRows(rows: SyncRow[], known = new Map<string, string>()): SyncRow[] {
+function changedRows(rows: SyncRow[], known: Map<string, string>): SyncRow[] {
   const isNew = new Set(
     [...versions(rows)].filter(([id, version]) => known.get(id) !== version).map(([id]) => id),
   );
@@ -234,21 +249,55 @@ function changedRows(rows: SyncRow[], known = new Map<string, string>()): SyncRo
   return [...new Map(changed.map((row) => [row.externalId + keyOf(row), row])).values()];
 }
 
-/** What an earlier provider sent for the same days would come twice, because its ids are others. */
-const withoutOldHost = (
-  waiting: { runId: string; accounts: WaitingAccount[] }[],
-  host: string,
-  complete: Map<string, string>,
-) =>
-  waiting.map(({ runId, accounts }) => ({
+/** A bank may keep no more than about a month, so its silence about what is older proves nothing. */
+const KEPT_DAYS = 30;
+
+/**
+ * What waits without the rows that a complete answer shows to be out of date: those the bank has in
+ * another form by now, and those it no longer has. A pending row usually comes back under another id
+ * once it posts.
+ */
+function withoutOutdated(
+  waiting: Waiting,
+  {
+    linkId,
+    host,
+    since,
+    reach,
+    sent,
+  }: Pick<WaitingAccount, 'linkId' | 'host' | 'since'> & {
+    reach: string;
+    sent: SyncRow[];
+  },
+): Waiting {
+  const latest = versions(sent);
+  const firstSent = sent.map(({ date }) => date).sort()[0];
+  const recently = addDays(today(), -KEPT_DAYS);
+  const isCovered = ({ date, pending }: SyncRow) =>
+    pending
+      ? date >= reach
+      : date >= since && (date >= recently || (firstSent !== undefined && date >= firstSent));
+  const found = new Set<string>();
+  /** From the newest result to the oldest, so that a row which came twice stays where it came last. */
+  const checked = waiting.toReversed().map(({ runId, accounts }) => ({
     runId,
-    accounts: accounts.flatMap((account) => {
-      const since = complete.get(account.linkId);
-      if (account.host === host || since === undefined) return [account];
-      const rows = account.rows.filter(({ date }) => date < since);
-      return rows.length > 0 ? [{ ...account, rows, balance: null }] : [];
+    accounts: accounts.map((account) => {
+      if (account.linkId !== linkId || account.host !== host) return account;
+      const here = versions(account.rows);
+      const isLatest = new Set(
+        [...here]
+          .filter(([id, form]) => !found.has(id) && latest.get(id) === form)
+          .map(([id]) => id),
+      );
+      for (const id of isLatest) found.add(id);
+      const rows = account.rows.filter((row) =>
+        latest.has(row.externalId) ? isLatest.has(row.externalId) : !isCovered(row),
+      );
+      return { ...account, rows };
     }),
   }));
+  return checked.reverse();
+}
 
 /** The daily listener. It fails, and so is called again within the hour, when a sync may be repeated. */
 export async function syncDaily({ db, date }: { db: Db; date: string }) {

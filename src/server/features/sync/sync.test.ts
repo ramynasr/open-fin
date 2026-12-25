@@ -169,19 +169,21 @@ describe('mapping', () => {
     const { connection, chequing } = await connected();
     const { id: accountId } = addAccount(db, { name: 'Other' });
     const { id: transactionId } = addTransaction(db, { accountId: chequing.id, amount: -1 });
-    const row = { transactionId, externalId: 'T1' };
+    const row = { transactionId, source: 'simplefin', accountId: chequing.id };
+    const others = [idOf('T1', 'C1/A1', 'other.example'), idOf('T1', 'C2/A1')];
     db.insert(transactionExternalIds)
       .values([
-        { ...row, source: 'simplefin', accountId: chequing.id },
-        { ...row, source: 'file', accountId: chequing.id },
+        { ...row, externalId: idOf('T1') },
+        { ...row, externalId: idOf('T1'), source: 'file' },
+        ...others.map((externalId) => ({ ...row, externalId })),
       ])
       .run();
     await map(connection, 'Chequing', { to: 'account', accountId });
     const ids = db.select().from(transactionExternalIds).all();
-    expect(ids.map((id) => [id.source, id.accountId]).sort()).toEqual([
-      ['file', chequing.id],
-      ['simplefin', accountId],
+    expect(ids.filter((id) => id.accountId === accountId)).toMatchObject([
+      { source: 'simplefin', externalId: idOf('T1') },
     ]);
+    expect(ids, 'those of a file, another provider and another account stay').toHaveLength(4);
   });
 });
 
@@ -640,30 +642,134 @@ describe('a connection that is linked again', () => {
     expect((await agree(moved, 'Chequing')).status, 'only the old rows are there').toBe(409);
 
     const after = await sync(connection);
-    expect(linkOf(after, 'Chequing')).toMatchObject({ waiting: 2, needsCheck: true });
-    const { rows } = await waitingFor(after, 'Chequing');
-    expect(rows.map(({ externalId }) => externalId).sort(), 'each of them once').toEqual([
-      idOf('T1', 'C1/A1', 'other.example'),
-      idOf('T2', 'C1/A1', 'other.example'),
-    ]);
+    expect(linkOf(after, 'Chequing')).toMatchObject({
+      ...{ waiting: 4, waitingFromBefore: 2, needsCheck: true },
+    });
+    const before = await waitingFor(after, 'Chequing');
+    expect(before.replacesFrom).toBe('2026-03-08');
+    expect(before.rows.map(({ from }) => from)).toEqual([null, OLD, null, OLD]);
+    expect(nextHandover(db, connection.id), 'nobody agreed yet').toBeNull();
+
     await agree(after, 'Chequing');
     expect(linkOf(await now(), 'Chequing')).toMatchObject({ problem: null, needsCheck: false });
+    expect(await idsWaiting(connection), 'each of them once').toEqual([ofNew('T2'), ofNew('T1')]);
   });
 
-  it('keeps rows that the new provider does not go back to', async () => {
+  const OLD = 'bridge.example';
+  const ofNew = (id: string) => idOf(id, 'C1/A1', 'other.example');
+  const idsWaiting = async (connection: SyncConnection) =>
+    (await waitingFor(connection, 'Chequing')).rows.map(({ externalId }) => externalId);
+  const bought = (id: string, daysAgo: number) => ({
+    ...{ id, posted: Math.floor(Date.now() / 1000) - daysAgo * 86_400, amount: '-1.00' },
+    description: `ROW ${id}`,
+  });
+  const chequingHas = (...rows: object[]) =>
+    Object.assign(bridge.set.accounts[0] ?? {}, { transactions: rows });
+
+  it('loses no row that a provider with a shorter memory does not send', async () => {
+    const { connection } = await connected();
+    const all = [5, 20, 40, 60, 80].map((daysAgo) => bought(`D${daysAgo}`, daysAgo));
+    chequingHas(...all);
+    await sync(connection);
+    await relink(connection, elsewhere);
+    chequingHas(...all.slice(0, 2));
+    const { runs } = await sync(connection);
+    expect(runs[0]).toMatchObject({ status: 'succeeded' });
+    const old = ['D5', 'D20', 'D40', 'D60', 'D80'].map((id) => idOf(id));
+    expect(await idsWaiting(connection), 'it can be the account of someone else').toEqual(
+      expect.arrayContaining([...old, ofNew('D5'), ofNew('D20')]),
+    );
+    await agree(connection, 'Chequing');
+    const { rows } = await waitingFor(connection, 'Chequing');
+    expect(rows.map(({ externalId, from }) => [externalId, from])).toEqual([
+      [ofNew('D5'), null],
+      [ofNew('D20'), null],
+      ...old.slice(2).map((id) => [id, OLD]),
+    ]);
+    const first = handOver(connection);
+    expect(first.parsed.rows.map(({ externalId }) => externalId).sort()).toEqual(
+      old.slice(2).sort(),
+    );
+    const { periods, balances } = first.parsed;
+    expect([periods[0]?.to, balances], 'only what is left of it').toEqual(['2026-02-17', []]);
+    expect(handOver(connection).parsed.rows).toHaveLength(2);
+  });
+
+  it('replaces nothing before an answer is complete, and hands over nothing twice', async () => {
+    const { connection } = await connected();
+    chequingHas(bought('D5', 5), bought('D50', 50));
+    await sync(connection);
+    await relink(connection, elsewhere);
+    bridge.set.errlist = [{ code: 'act.failed', msg: 'Failed', conn_id: 'C1', account_id: 'A1' }];
+    const partly = await sync(connection);
+    expect(linkOf(partly, 'Chequing')).toMatchObject({ waiting: 4, needsCheck: true });
+    expect((await waitingFor(partly, 'Chequing')).replacesFrom).toBeNull();
+    await agree(connection, 'Chequing');
+    expect(linkOf(await now(), 'Chequing').waiting).toBe(4);
+    const handed = handOver(connection).parsed.rows.map(({ externalId }) => externalId);
+    expect(handed.sort()).toEqual([ofNew('D5'), ofNew('D50')]);
+    expect(nextHandover(db, connection.id), 'the old ones wait').toBeNull();
+    bridge.set.errlist = [];
+    chequingHas(bought('D5', 5));
+    // The first complete answer. What was imported since counts as sent.
+    expect(linkOf(await sync(connection), 'Chequing').waiting).toBe(0);
+  });
+
+  it('keeps all of it when the new provider has no rows at all', async () => {
     const { connection } = await connected();
     await sync(connection);
-    later(24 * 86.5);
-    const moved = await relink(connection, elsewhere);
+    await relink(connection, elsewhere);
+    chequingHas();
+    await sync(connection);
+    await agree(connection, 'Chequing');
+    expect(await idsWaiting(connection)).toEqual([idOf('T2'), idOf('T1')]);
+    expect(handOver(connection).parsed.rows).toHaveLength(2);
+  });
+
+  it('gives another account here nothing of the old provider', async () => {
+    const { connection } = await connected();
+    await sync(connection);
+    await relink(connection, elsewhere);
     bridge.set.errlist = [{ code: 'act.failed', msg: 'Failed', conn_id: 'C1', account_id: 'A1' }];
-    const partly = await sync(moved);
-    expect(linkOf(partly, 'Chequing').waiting, 'an incomplete answer replaces nothing').toBe(3);
-    bridge.set.errlist = [];
-    const { rows } = await waitingFor(await sync(moved), 'Chequing');
-    expect(rows.map(({ externalId }) => externalId)).toEqual([
-      idOf('T2', 'C1/A1', 'other.example'),
-      idOf('T1'),
-    ]);
+    chequingHas(bought('OTHER', 1));
+    await sync(connection);
+    const { id: accountId } = addAccount(db, { name: 'Savings' });
+    await map(connection, 'Chequing', { to: 'account', accountId });
+    expect(linkOf(await now(), 'Chequing')).toMatchObject({ waiting: 1, waitingFromBefore: 0 });
+    await agree(connection, 'Chequing');
+    const { parsed, routes } = handOver(connection);
+    expect(routes).toMatchObject([{ accountId }]);
+    expect(parsed.rows.map(({ externalId }) => externalId)).toEqual([ofNew('OTHER')]);
+    expect(nextHandover(db, connection.id)).toBeNull();
+  });
+
+  it('keeps its new state and names when a look-up with the old access ends late', async () => {
+    for (const late of [
+      { status: 403, body: '' },
+      { status: 200, body: JSON.stringify(bridge.set).replaceAll('Chequing 0021', 'Old name') },
+    ]) {
+      const connection = await connect();
+      const [sent, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      configureSync({
+        http: async () => {
+          sent.resolve();
+          await held.promise;
+          return late;
+        },
+      });
+      const looking = call('POST', `/connections/${connection.id}/accounts`);
+      await sent.promise;
+      configureSync({ http: bridge.http });
+      await relink(connection, accessUrl.replace('pass-', 'next-'));
+      held.resolve();
+      const { status, body } = await looking;
+      expect(status).toBe(200);
+      expect(body).toMatchObject({ status: 'active', lastError: null });
+      expect(linkOf(body, 'Chequing').name).toBe('Chequing 0021');
+      await call('DELETE', `/connections/${connection.id}`);
+      bridge = fakeBridge();
+      configureSync({ http: bridge.http });
+    }
   });
 
   it('asks again too when it returns to the first provider', async () => {
@@ -749,6 +855,116 @@ describe('rows of a sync', () => {
     expect((await sync(connection)).runs[0]?.rows, 'known after the import too').toBe(0);
     Object.assign(row ?? {}, { amount: '-12.00' });
     expect((await sync(connection)).runs[0]?.rows).toBe(1);
+  });
+
+  describe('that the bank changed or no longer has', () => {
+    const at = (day: string) => seconds(`2026-03-${day}T00:00:00Z`);
+    const pending = (id: string, day: string) => ({
+      ...{ id, posted: 0, transacted_at: at(day), pending: true, amount: '-9.00' },
+      description: `PENDING ${id}`,
+    });
+    const posted = (id: string, day: string) => ({
+      ...{ id, posted: at(day), amount: '-9.00', description: `POSTED ${id}` },
+    });
+    const chequingHas = (...rows: object[]) =>
+      Object.assign(bridge.set.accounts[0] ?? {}, { transactions: rows });
+    const waits = async (connection: SyncConnection) =>
+      (await waitingFor(connection, 'Chequing')).rows.map(({ description }) => description).sort();
+
+    it('go once a complete answer shows it', async () => {
+      const { connection } = await connected();
+      chequingHas(pending('P1', '09'), pending('P2', '09'), posted('T5', '08'));
+      await sync(connection);
+      later(24);
+      // One comes back under another id, one under the same, and the bank took the third away.
+      chequingHas(posted('N1', '10'), posted('P2', '10'));
+      const after = await sync(connection);
+      expect(linkOf(after, 'Chequing').waiting).toBe(2);
+      expect(await waits(connection)).toEqual(['POSTED N1', 'POSTED P2']);
+      expect(
+        after.runs.map(({ rows }) => rows),
+        'and the other account’s own',
+      ).toEqual([2, 1]);
+    });
+
+    it('stay after an answer that may lack some', async () => {
+      const { connection } = await connected();
+      chequingHas(pending('P1', '09'), posted('T5', '08'));
+      await sync(connection);
+      bridge.set.errlist = [{ ...failed, account_id: 'A1' }];
+      chequingHas(posted('P1', '10'));
+      await sync(connection);
+      expect(await waits(connection)).toEqual(['PENDING P1', 'POSTED P1', 'POSTED T5']);
+      bridge.set.errlist = [];
+      await sync(connection);
+      expect(await waits(connection)).toEqual(['POSTED P1']);
+    });
+
+    it('go also when they were pending for weeks', async () => {
+      const { connection } = await connected();
+      chequingHas(pending('HOTEL', '09'), posted('T5', '08'));
+      await sync(connection);
+      later(24 * 15);
+      await sync(connection);
+      later(24 * 15);
+      chequingHas(posted('N1', '10'));
+      await sync(connection);
+      expect(bridge.requests.at(-1)?.url.searchParams.get('start-date')).toBe(String(at('09')));
+      // What is older than the overlap and was not asked for by itself is not news.
+      expect(await waits(connection)).toEqual(['POSTED T5']);
+    });
+
+    it('stay when they are older than what was asked for', async () => {
+      const { connection } = await connected();
+      chequingHas(posted('OLD', '01'), posted('T5', '03'));
+      await sync(connection);
+      chequingHas();
+      await sync(connection);
+      expect(await waits(connection)).toEqual(['POSTED OLD']);
+    });
+
+    it('stay when the bank only no longer goes back so far', async () => {
+      const { connection } = await connected();
+      const { id: accountId } = addAccount(db, { name: 'Other' });
+      const daysAgo = (id: string, days: number) => ({
+        ...posted(id, '10'),
+        posted: at('10') - days * 86_400,
+      });
+      const all = [daysAgo('D80', 80), daysAgo('D40', 40), daysAgo('D35', 35), daysAgo('D5', 5)];
+      chequingHas(...all, { ...pending('P60', '10'), transacted_at: at('10') - 60 * 86_400 });
+      await sync(connection);
+      // Another account here gets all that the bank still has.
+      await map(connection, 'Chequing', { to: 'account', accountId });
+      chequingHas(daysAgo('D40', 40), daysAgo('N1', 2));
+      await sync(connection);
+      expect(await waits(connection)).toEqual(['POSTED D40', 'POSTED D80', 'POSTED N1']);
+    });
+
+    it('come once when the bank moves one to an earlier day', async () => {
+      const { connection } = await connected();
+      chequingHas(posted('T5', '05'));
+      await sync(connection);
+      const { id: accountId } = addAccount(db, { name: 'Card' });
+      await map(connection, 'Card', { to: 'account', accountId });
+      // The new account makes the request reach further back than this one needs.
+      chequingHas({ ...posted('T5', '01'), description: 'MOVED' });
+      await sync(connection);
+      expect(await waits(connection)).toEqual(['MOVED']);
+    });
+
+    it('come again when the import has them in another form', async () => {
+      const { connection } = await connected();
+      chequingHas(pending('P1', '09'));
+      await sync(connection);
+      await agree(connection, 'Chequing');
+      handOver(connection);
+      chequingHas(posted('P1', '10'));
+      await sync(connection);
+      expect(await waits(connection)).toEqual(['POSTED P1']);
+      chequingHas(pending('P1', '09'));
+      await sync(connection);
+      expect(await waits(connection), 'it is again what the import has').toEqual([]);
+    });
   });
 
   it('come once, also when two of them have one id', async () => {

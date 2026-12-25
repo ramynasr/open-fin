@@ -1,6 +1,6 @@
 import { eq, getTableColumns, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
-import { syncAccountLinks, syncConnections, syncRuns } from '../../../db/schema/index.ts';
+import { settings, syncAccountLinks, syncConnections, syncRuns } from '../../../db/schema/index.ts';
 import { addDays, today, toIsoDate } from '../../../shared/dates.ts';
 import type { SyncBudget, SyncProviderId, SyncRow } from '../../../shared/sync.ts';
 import { fail } from '../../lib/errors.ts';
@@ -69,16 +69,23 @@ const peek = (db: Db, id: string): Connection | undefined =>
 export const findConnection = (db: Db, id: string): Connection =>
   peek(db, id) ?? fail(404, 'No such connection');
 
-/** The only place that reads the secret. Hand it to the provider and to nothing else. */
-export function readSecret(db: Db, id: string): string {
-  const found = db
+const peekSecret = (db: Db, id: string) =>
+  db
     .select({ secret: syncConnections.secret })
     .from(syncConnections)
     .where(eq(syncConnections.id, id))
-    .get();
-  if (!found?.secret) throw new ProviderError('auth');
-  return found.secret;
+    .get()?.secret;
+
+/** The only place that gives the secret away. Hand it to the provider and to nothing else. */
+export function readSecret(db: Db, id: string): string {
+  const secret = peekSecret(db, id);
+  if (!secret) throw new ProviderError('auth');
+  return secret;
 }
+
+/** Whether a connection still has this secret, and was not linked again or deleted since. */
+export const isCurrentSecret = (db: Db, id: string, secret: string) =>
+  peekSecret(db, id) === secret;
 
 /** The only place that writes the secret: for a new connection, or over the one it had. */
 export const saveSecret = (
@@ -91,7 +98,7 @@ export const saveSecret = (
       const values = { provider: to.provider, name: host, secret };
       return db.insert(syncConnections).values(values).returning(columns).get().id;
     }
-    db.transaction((tx) => {
+    inOneStep(db, (tx) => {
       // Ids mean something at one provider only. The same id elsewhere can be anyone's account.
       if (findConnection(tx, to.connectionId).name !== host) {
         const links = tx
@@ -120,23 +127,55 @@ export const saveSecret = (
           sql`${syncRuns.connectionId} = ${to.connectionId} and ${syncRuns.status} = 'running'`,
         )
         .run();
+      noteLeftovers(tx);
     });
-    clearLog(db);
+    clearLeftovers(db);
     return to.connectionId;
   });
 
 /** Deletes the connection with its secret, links, history and what waits. */
 export function removeConnection(db: Db, id: string) {
-  findConnection(db, id);
-  db.delete(syncConnections).where(eq(syncConnections.id, id)).run();
-  clearLog(db);
+  inOneStep(db, (tx) => {
+    findConnection(tx, id);
+    tx.delete(syncConnections).where(eq(syncConnections.id, id)).run();
+    noteLeftovers(tx);
+  });
+  clearLeftovers(db);
+}
+
+const leftoversKey = 'sync.leftovers';
+/** Saved along with the change itself, so that a kill right after it does not leave the job undone. */
+const noteLeftovers = (db: Db) =>
+  db.insert(settings).values({ key: leftoversKey, value: true }).onConflictDoNothing().run();
+
+/**
+ * Takes the last copies of an old secret out of the files. SQLite overwrites a row that is deleted or
+ * replaced (`secure_delete`), but not the copy that stays in a page when a row that grew was moved to
+ * another one, so the file is written anew. The write-ahead log has copies of its own. It is called
+ * again when the server starts, for when this was cut short or another copy of the app was in the way.
+ */
+export function clearLeftovers(db: Db) {
+  const isDue = db.select().from(settings).where(eq(settings.key, leftoversKey)).get();
+  if (!isDue) return;
+  try {
+    db.run(sql`vacuum`);
+    const { busy } = db.get<{ busy: number }>(sql`pragma wal_checkpoint(truncate)`);
+    if (busy) throw new Error('The write-ahead log is in use');
+    db.delete(settings).where(eq(settings.key, leftoversKey)).run();
+  } catch {
+    // The change itself is saved, so it must not look as if it had failed.
+    console.warn(
+      'The access of an earlier bank connection may still be in the database file. Open Fin tries again when it starts.',
+    );
+  }
 }
 
 /**
- * SQLite overwrites what is deleted in the file itself (`openDatabase`), but the write-ahead log has
- * copies of its own. A reader can keep it busy; then closing the database clears it.
+ * Runs a change that reads before it writes. Nobody else may write in between, not another process
+ * either: SQLite would refuse such a change at its first write, instead of waiting.
  */
-const clearLog = (db: Db) => db.get(sql`pragma wal_checkpoint(truncate)`);
+export const inOneStep = <T>(db: Db, change: (tx: Db) => T): T =>
+  db.transaction(change, { behavior: 'immediate' });
 
 export function stateOf({ state }: Pick<Connection, 'state'>): ConnectionState {
   const empty = { requests: [], checked: {}, moved: [], waiting: [], handedOver: {} };
@@ -149,15 +188,11 @@ export function changeState(
   id: string,
   change: (state: ConnectionState) => Partial<ConnectionState>,
 ) {
-  db.transaction(
-    (tx) => {
-      const old = stateOf(findConnection(tx, id));
-      const state = { ...old, ...change(old) };
-      tx.update(syncConnections).set({ state }).where(eq(syncConnections.id, id)).run();
-    },
-    // Nobody else may write between the reading and the writing, not another process either.
-    { behavior: 'immediate' },
-  );
+  inOneStep(db, (tx) => {
+    const old = stateOf(findConnection(tx, id));
+    const state = { ...old, ...change(old) };
+    tx.update(syncConnections).set({ state }).where(eq(syncConnections.id, id)).run();
+  });
 }
 
 const dayMs = 86_400_000;
@@ -165,21 +200,22 @@ const dayMs = 86_400_000;
 const keptForDaily = 4;
 
 /** Those of the last 24 hours. One in the future, because the clock was put back, is as of now. */
-function recentRequests(connection: Connection): string[] {
+function recentOf(requests: string[]): string[] {
   const now = Date.now();
-  return stateOf(connection)
-    .requests.map((time) => Math.min(Date.parse(time), now))
+  return requests
+    .map((time) => Math.min(Date.parse(time), now))
     .filter((time) => now - time < dayMs)
     .sort((a, b) => a - b)
     .map((time) => new Date(time).toISOString());
 }
 
+const recentRequests = (connection: Connection) => recentOf(stateOf(connection).requests);
+
 /** Requests in the future only grow old once they are stored as of now. */
 export function settleRequests(db: Db, id: string) {
-  const connection = findConnection(db, id);
   const now = new Date().toISOString();
-  if (stateOf(connection).requests.every((time) => time <= now)) return;
-  changeState(db, id, () => ({ requests: recentRequests(connection) }));
+  if (stateOf(findConnection(db, id)).requests.every((time) => time <= now)) return;
+  changeState(db, id, ({ requests }) => ({ requests: recentOf(requests) }));
 }
 
 /**
@@ -209,22 +245,19 @@ export function accessFor(
   runId?: string,
 ): Access {
   const count = () =>
-    db.transaction(
-      (tx) => {
-        const connection = peek(tx, connectionId);
-        // Deleted in the meantime.
-        if (!connection) throw new ProviderError('interrupted');
-        if (!hasBudget(connection, trigger)) throw new ProviderError('budget');
-        const requests = [...recentRequests(connection), new Date().toISOString()];
-        changeState(tx, connectionId, () => ({ requests }));
-        if (!runId) return;
-        tx.update(syncRuns)
-          .set({ requests: sql`${syncRuns.requests} + 1` })
-          .where(eq(syncRuns.id, runId))
-          .run();
-      },
-      { behavior: 'immediate' },
-    );
+    inOneStep(db, (tx) => {
+      const connection = peek(tx, connectionId);
+      // Deleted in the meantime.
+      if (!connection) throw new ProviderError('interrupted');
+      if (!hasBudget(connection, trigger)) throw new ProviderError('budget');
+      const requests = [...recentRequests(connection), new Date().toISOString()];
+      changeState(tx, connectionId, () => ({ requests }));
+      if (!runId) return;
+      tx.update(syncRuns)
+        .set({ requests: sql`${syncRuns.requests} + 1` })
+        .where(eq(syncRuns.id, runId))
+        .run();
+    });
   return {
     count,
     http: async (request) => {

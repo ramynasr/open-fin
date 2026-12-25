@@ -103,7 +103,7 @@ export interface SyncRun {
   startedAt: string;
   finishedAt: string | null;
   requests: number;
-  /** New or changed rows it brought. Null once they no longer wait. */
+  /** How many of the rows it brought still wait. Null once they were imported. */
   rows: number | null;
   errors: SyncProblem[];
 }
@@ -123,6 +123,8 @@ export interface SyncLink {
   problem: 'currency' | 'provider' | null;
   /** Rows that wait to be imported. */
   waiting: number;
+  /** Those of them that an earlier provider sent. Another account here does not get them. */
+  waitingFromBefore: number;
   /** The owner has not yet agreed with what came for this account. */
   needsCheck: boolean;
   lastSyncedAt: string | null;
@@ -160,8 +162,13 @@ export interface SyncOverview {
 /** What waits for one account, to look through before it is imported. */
 export interface WaitingRows {
   currency: Currency;
-  /** The latest day first. */
-  rows: SyncRow[];
+  /** The latest day first. `from` is the host of an earlier provider, or null for the present one. */
+  rows: (SyncRow & { from: string | null })[];
+  /**
+   * The first day that the present provider sent too. Once the owner agrees, what an earlier one sent
+   * from then on goes. Null while there is nothing to replace.
+   */
+  replacesFrom: string | null;
   /** The latest one the bank gave, next to what Open Fin has for that day. */
   balance: { date: string; bank: number; local: number | null } | null;
   invertBalance: boolean;

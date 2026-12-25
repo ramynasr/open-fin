@@ -4,7 +4,14 @@ import { syncRuns } from '../../../db/schema/index.ts';
 import type { SyncProviderId } from '../../../shared/sync.ts';
 import { fail } from '../../lib/errors.ts';
 import { isChecked, type MappedLink, mappedLinks, readingOf, signed } from './service.ts';
-import { type Connection, changeState, findConnection, nextSince, stateOf } from './store.ts';
+import {
+  type Connection,
+  changeState,
+  findConnection,
+  inOneStep,
+  nextSince,
+  stateOf,
+} from './store.ts';
 
 /** One row for the import. Its `accountKey` is the id of the link, which `routes` leads on. */
 interface HandoverRow {
@@ -54,7 +61,8 @@ const readyLinks = (db: Db, connection: Connection): Map<string, MappedLink> =>
 
 /**
  * The oldest result that may be imported, or null. It leaves out accounts whose first rows the owner
- * has not agreed with yet: those go on waiting and do not hold up the others.
+ * has not agreed with yet: those go on waiting and do not hold up the others. So does what an earlier
+ * provider sent, until the present one has sent all of its days: part of it is replaced then.
  */
 export function nextHandover(db: Db, connectionId: string): Handover | null {
   const connection = findConnection(db, connectionId);
@@ -62,7 +70,8 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
   for (const { runId, accounts } of stateOf(connection).waiting) {
     const ready = accounts.flatMap((account) => {
       const link = links.get(account.linkId);
-      return link && account.currency === link.currency
+      const isSettled = account.host === connection.name || link?.lastSyncedAt;
+      return link && isSettled && account.currency === link.currency
         ? [{ ...account, link, of: { accountKey: link.id, currency: link.currency } }]
         : [];
     });
@@ -109,7 +118,7 @@ export function finishHandover(
   importBatchId: string,
 ) {
   const taken = new Set(routes.map(({ key }) => key));
-  db.transaction((tx) => {
+  inOneStep(db, (tx) => {
     const connection = findConnection(tx, connectionId);
     const links = readyLinks(tx, connection);
     const result = stateOf(connection).waiting.find((one) => one.runId === runId);
