@@ -21,8 +21,22 @@ import { listExpected } from '../refunds/read.ts';
 type AccountRow = typeof accounts.$inferSelect;
 
 /** What accounts will hold on each day from `on`, from what is known to come. */
-export function readProjection(db: Db, query: ProjectionQuery, on: string): Projection {
-  const range = spanRange(query.span, on);
+export const readProjection = (db: Db, { span, ...query }: ProjectionQuery, on: string) =>
+  projectAccounts(db, { ...query, range: spanRange(span, on) }, on);
+
+interface AccountsToProject extends Omit<ProjectionQuery, 'span'> {
+  /** From today on. */
+  range: DateRange;
+  /** What an account should not go under, by its id, in place of zero or its credit limit. */
+  floors?: ReadonlyMap<string, number>;
+}
+
+/** The same for any days from `on`. */
+export function projectAccounts(
+  db: Db,
+  { range, floors, ...query }: AccountsToProject,
+  on: string,
+): Projection {
   const all = db.select().from(accounts).orderBy(asc(accounts.sortOrder), asc(accounts.name)).all();
   const chosen = chooseAccounts(all, query.account);
   const ids = chosen.map(({ id }) => id);
@@ -40,7 +54,9 @@ export function readProjection(db: Db, query: ProjectionQuery, on: string): Proj
     ...{ id, currency },
     // Before its first record an account holds nothing, as everywhere else in the app.
     balance: balances.get(id)?.[0]?.balance ?? 0,
-    floor: kind === 'cash' ? 0 : kind === 'credit' && creditLimit !== null ? -creditLimit : null,
+    floor:
+      floors?.get(id) ??
+      (kind === 'cash' ? 0 : kind === 'credit' && creditLimit !== null ? -creditLimit : null),
   }));
   const order = byCurrency(readPreferences(db).currency);
   return {
