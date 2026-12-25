@@ -98,7 +98,7 @@ All six gates last passed on `main` at `stable-2026-12-25-7` (`26d3c6d`), before
 | F21 | calendar-projection | 5 | F20 | done | #40, #43 | `3d8d28c`, `7b9c380` |
 | F22 | goals | 5 | F04 | done | #38, #39, #64, #73 | `fecf2f8`, `799c0dc`, `54ae4a9`, `21aaa5c` |
 | F23 | plan | 5 | F20, F22 | done | #60, #76, #72, #80, #86, #91, #98 | `a0c0c77`, `c45d48d`, `637da01`, `1df475d`, `decc2c8`, `1b2cfe6`, `f9e24ab` |
-| F24 | notifications | 5 | F15 | partly: nothing tells of a failed import or a low projected balance | #47, #59, #64, #103 | `5e00ea2`, `5ba272c`, `54ae4a9`, `965b755` |
+| F24 | notifications | 5 | F15 | done | #47, #59, #64, #103, #119 | `5e00ea2`, `5ba272c`, `54ae4a9`, `965b755` |
 | F25 | data-preferences | 5 | F08 | done, with attached files and the password for use from other devices | #55, #93, #110, #104, #112 | `b97f791`, `702a1e5`, `4c0b5b2`, `098e602`, `c6a5a01` |
 | F26 | refunds | 5 | F10 | done | #81, #89, #105 | `a4204d1`, `13c2f70`, `0be1111` |
 | F27 | net-worth | 5 | F04 | done | #42, #84 | `e88f281`, `5b2da21` |
@@ -123,7 +123,6 @@ run, demo data and docs.
 - **Not tried with real data**: no import profile was checked with a real file of its bank, and no bank connection
   with a real bank.
 - **A second provider (F19)**, for which the `SyncProvider` interface is there.
-- **Notices (F24)** for a failed import and for a low projected balance.
 
 ---
 

@@ -35,7 +35,8 @@ On `main` today:
   tried with a real bank yet. A bank that writes some purchases above zero and others below it cannot be read, and
   pending purchases can come twice, or rarely get lost, when you move to another provider.
   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) lists what is not done yet.
-- **Overview and notices**: cards you can arrange, and news such as a large expense or a low balance.
+- **Overview and notices**: cards you can arrange, and news such as a large expense, a low balance now or
+  ahead, or a statement that waits for you.
 - **Backups** that can be restored from inside the app, an export of everything, and a switch that hides amounts.
 
 Not in v1: investments, valued assets such as property and vehicles, and tax reports.

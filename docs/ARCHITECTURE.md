@@ -392,6 +392,8 @@ registerNoticeKind(billDue);
   that is not there or holds no money, and names chosen ones that were deleted since in
   `missingAccounts`. Read old settings with
   a new field, or damaged ones, without any care: `look` gets the default for what is missing.
+- A kind that goes by the settings of another reads them with `settingsOf(db, kind)` and names it in `goesBy`,
+  so that it looks again when those change. See `projected-low-balance.ts`.
 - `link` goes to the page that shows the cause. Something can be deleted by the time it is pressed, so
   that page has to say so. `/transactions?open=<id>` opens a transaction. A link has to lead to one of
   the `linkedPages` in `src/shared/notifications.ts`: a kind that gives another one fails, and the API
@@ -417,12 +419,14 @@ What is told, and when:
 | --- | --- | --- |
 | `large_expense`, `large_deposit` | The transaction, however often it changes | Lines that count in reports, without transfers, dated in the last 7 days (a setting) up to today and added since the kind was switched on. One dated ahead is told once its day has come |
 | `low_balance` | Each time the account goes below the amount | Today's balance of open accounts of the kind `cash` |
+| `projected_low_balance` | Each time an account that is not low today is expected to go below the amount of `low_balance` | What the calendar projects (`projectAccounts`) for the next 14 days (a setting), for the accounts that `low_balance` watches and with its amounts, also when that kind is off. It says the lowest balance and the first day below. A change to a series or a refund waits for the next transaction or the daily look |
 | `uncategorised` | Each time there come to be more than 25 (a setting), and once a day at most | Transactions without a category that are not reviewed, as many as the register shows |
 | `bill_due` | The series and the due date | Open occurrences of the next 3 days (a setting), and those of the last 7 days (a setting) that were never told, because the server was off. Not what was due before the series was entered, nor from the day one of its accounts was closed |
 | `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
 | `goal_reached` | Each time what is saved comes to the target | Active goals, also right after a change to a goal or its entries. One that is completed or archived, or has money set aside in a closed account, is remembered without a word, so reopening it is no news |
 | `plan_low` | Low, and over: each once for a currency and month | What is left in the plan of this month (`readPlan`), against its income. Low is at 10 % (a setting) of the income or less, and over is below zero. A bill that passes both is told as over. Without income in the plan nothing is told. It also looks right after a change to the plan. A change to a goal, a series or an account waits for the next transaction or the daily look |
 | `sync_failure` | The connection and when its failures began | The syncs since the last one that worked. At once when only the owner can help: sign in again, link again or choose an account. Else after three daily tries, as a provider can be away for a day. Failures of syncs by hand are not counted, because the owner sees those. Also when what came cannot be imported |
+| `import_folder` | A folder that cannot be read: each time that begins. A file that cannot be read: its name and size. A file that waits for the owner: its content, so not again when it is read anew after a restore | What the watched folder keeps about its files (`readFolderNeeds`), after each look that found something new. What may pass by itself, a folder that is away or a file that cannot be opened, is told once it has lasted ten minutes. Not what was saved by itself, nor what the owner uploaded |
 | `refund_overdue` | The refund and its expected day, so a later day is news again | Refunds still expected 1 day (a setting) or more after their day, in open accounts. Not one whose day was over when it was entered, or when it was moved to that day (`markAsTold`) |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
@@ -1043,7 +1047,8 @@ one to `createFromFile`. It looks rather than wait to be told, because a network
 - Files stay where they are. When the owner wants that, an imported one is moved to `Imported` in the
   folder, under a name that is free. Links are followed neither to files nor to that folder.
 - The folder that holds the database is refused. One inside it is fine, as a container may share no other.
-- A folder or a file that cannot be opened is an error on the import page, and is tried again.
+- A folder or a file that cannot be opened is an error on the import page, and is tried again. The notice
+  `import_folder` tells of what lasts, and of each file that waits.
 - Each look takes the database anew, and not before the folder has answered: a drive that hangs would
   keep a restore waiting. A restore brings back what was known about the folder at the time, so files
   that came since and are still in it come in again.
