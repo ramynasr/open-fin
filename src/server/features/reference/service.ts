@@ -1,8 +1,8 @@
-import { and, count, eq, isNull } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
-import { accounts, categories, payees, tags, transactions } from '../../../db/schema/index.ts';
+import { accounts, categories, payees, tags } from '../../../db/schema/index.ts';
 import { accountKinds } from '../../../shared/lists.ts';
 import type { CategoryRef, Reference } from '../../../shared/reference.ts';
+import { countByPayee } from '../../lib/usage.ts';
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 const byName = (a: { name: string }, b: { name: string }) => compare(a.name, b.name);
@@ -62,18 +62,11 @@ export function readCategories(db: Db): CategoryRef[] {
 
 function readPayees(db: Db): Reference['payees'] {
   const { id, name, defaultCategoryId } = payees;
+  const uses = countByPayee(db);
   return db
-    .select({ id, name, defaultCategoryId, usageCount: count(transactions.id) })
+    .select({ id, name, defaultCategoryId })
     .from(payees)
-    .leftJoin(
-      transactions,
-      and(
-        eq(transactions.payeeId, id),
-        isNull(transactions.parentId),
-        isNull(transactions.deletedAt),
-      ),
-    )
-    .groupBy(id)
     .all()
+    .map((payee) => ({ ...payee, usageCount: uses.get(payee.id)?.count ?? 0 }))
     .sort((a, b) => b.usageCount - a.usageCount || byName(a, b));
 }

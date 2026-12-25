@@ -1,6 +1,13 @@
 import { beforeEach, expect, it } from 'vitest';
 import { rules, savedFilters, trackers } from '../../../db/schema/index.ts';
-import { addAccount, addTag, addTransaction, requester, testApp } from '../../lib/testing.ts';
+import {
+  addAccount,
+  addTag,
+  addTransaction,
+  heardDuring,
+  requester,
+  testApp,
+} from '../../lib/testing.ts';
 import { updateTransactions } from '../../lib/transactions.ts';
 
 let { app, db } = testApp();
@@ -65,9 +72,7 @@ it('renames and colours', async () => {
 
 it('merges several, combining their counts and what refers to them', async () => {
   const [a, b, c] = [addTag(db, 'A').id, addTag(db, 'B').id, addTag(db, 'C').id];
-  spend(a);
-  spend(b);
-  spend(a, b, c);
+  const changed = [spend(a), spend(b), spend(a, b, c)].map(({ id }) => id).toSorted();
   db.insert(rules)
     .values({ name: 'R', conditions: {}, actions: { addTagIds: [a, b] } })
     .run();
@@ -77,7 +82,8 @@ it('merges several, combining their counts and what refers to them', async () =>
   db.insert(trackers)
     .values({ name: 'T', kind: 'tag', itemIds: [a, c] })
     .run();
-  expect((await call('POST', '/merge', { fromIds: [a, b], toId: c })).status).toBe(204);
+  const merge = () => call('POST', '/merge', { fromIds: [a, b], toId: c });
+  expect(await heardDuring(merge)).toEqual([changed]);
   expect(await counts()).toEqual([['C', 3]]);
   expect(db.select().from(rules).get()?.actions).toEqual({ addTagIds: [c] });
   expect(db.select().from(savedFilters).get()?.filter).toEqual({ tagIds: [c] });
@@ -97,7 +103,7 @@ it('deletes a tag and leaves its transactions', async () => {
   db.insert(rules)
     .values({ name: 'R', conditions: {}, actions: { addTagIds: [id], reviewed: true } })
     .run();
-  expect((await call('DELETE', `/${id}`)).status).toBe(204);
+  expect(await heardDuring(() => call('DELETE', `/${id}`))).toEqual([[transaction.id]]);
   expect((await call('DELETE', `/${id}`)).status).toBe(404);
   expect(await counts()).toEqual([]);
   expect(db.query.transactions.findFirst().sync()).toMatchObject({ id: transaction.id });

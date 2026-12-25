@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   payeeAliases,
   payees,
@@ -14,6 +14,7 @@ import {
   addCategory,
   addPayee,
   addTransaction,
+  heardDuring,
   requester,
   testApp,
 } from '../../lib/testing.ts';
@@ -102,6 +103,78 @@ it('merges several into one, which takes a default category if it has none', asy
   expect(db.select().from(savedReports).get()?.config).toEqual({
     filter: { payeeIds: [c], exclude: ['payees'] },
   });
+});
+
+describe('the default category after a merge', () => {
+  let [food, fuel] = ['', ''];
+  beforeEach(() => {
+    [food, fuel] = [addCategory(db, 'Food').id, addCategory(db, 'Fuel').id];
+  });
+  /** A payee with so many transactions. */
+  function payee(name: string, defaultCategoryId: string | null, uses = 0) {
+    const { id } = addPayee(db, name);
+    db.update(payees).set({ defaultCategoryId }).where(eq(payees.id, id)).run();
+    for (let use = 0; use < uses; use++) spend(id);
+    return id;
+  }
+  const mergedDefault = async (fromIds: string[], toId: string) => {
+    expect((await call('POST', '/merge', { fromIds, toId })).status).toBe(204);
+    return (await list()).find(({ id }) => id === toId)?.defaultCategoryId;
+  };
+
+  it('is the one the kept payee has, however little that is used', async () => {
+    const kept = payee('Kept', fuel);
+    expect(await mergedDefault([payee('Often', food, 3)], kept)).toBe(fuel);
+  });
+
+  it('is otherwise that of the most used one that has any', async () => {
+    const fromIds = [payee('Once', food, 1), payee('Twice', fuel, 2), payee('Often', null, 3)];
+    expect(await mergedDefault(fromIds, payee('Kept', null))).toBe(fuel);
+  });
+
+  it('is that of the first one named when two are used as much', async () => {
+    const [a, b] = [payee('A', food, 1), payee('B', fuel, 1)];
+    expect(await mergedDefault([b, a], payee('Kept', null))).toBe(fuel);
+  });
+});
+
+it('changes nothing when one of several cannot be merged', async () => {
+  const [a, kept] = [addPayee(db, 'A').id, addPayee(db, 'Kept').id];
+  const defaultCategoryId = addCategory(db, 'Food').id;
+  db.update(payees).set({ defaultCategoryId }).where(eq(payees.id, a)).run();
+  spend(a);
+  db.insert(payeeAliases).values({ payeeId: a, match: 'exact', pattern: 'A 042' }).run();
+  db.insert(rules)
+    .values({ name: 'R', conditions: {}, actions: { payeeName: 'A' } })
+    .run();
+  db.insert(trackers)
+    .values({ name: 'T', kind: 'payee', itemIds: [a] })
+    .run();
+  const snapshot = () =>
+    [payees, transactions, payeeAliases, rules, trackers].map((table) =>
+      db.select().from(table).all(),
+    );
+  // The kept one has a default category of its own, so the missing one is only found on its turn.
+  db.update(payees).set({ defaultCategoryId }).where(eq(payees.id, kept)).run();
+  const before = snapshot();
+  const heard = await heardDuring(async () => {
+    const { status } = await call('POST', '/merge', { fromIds: [a, accountId], toId: kept });
+    expect(status).toBe(404);
+  });
+  expect(snapshot()).toEqual(before);
+  expect(heard).toEqual([]);
+});
+
+it('tells the other features which transactions a merge and a deletion change', async () => {
+  const [a, b, kept] = [addPayee(db, 'A').id, addPayee(db, 'B').id, addPayee(db, 'Kept').id];
+  const ids = [spend(a).id, spend(b).id].toSorted();
+  spend(kept);
+  expect(await heardDuring(() => call('POST', '/merge', { fromIds: [a, b], toId: kept }))).toEqual([
+    ids,
+  ]);
+  const c = addPayee(db, 'C').id;
+  const { id } = spend(c);
+  expect(await heardDuring(() => call('DELETE', `/${c}`))).toEqual([[id]]);
 });
 
 it('deletes a payee and leaves its transactions with the text of the bank', async () => {

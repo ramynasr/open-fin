@@ -14,9 +14,15 @@ import type { CategoryItem } from '../../../shared/categories.ts';
 import { totalsOf } from '../../../shared/ledger.ts';
 import type { CategoryKind } from '../../../shared/lists.ts';
 import type { Usage } from '../../../shared/records.ts';
-import { registerListener } from '../../lib/hooks.ts';
 import { ledgerLines } from '../../lib/ledger.ts';
-import { addAccount, addCategory, addTransaction, requester, testApp } from '../../lib/testing.ts';
+import {
+  addAccount,
+  addCategory,
+  addTransaction,
+  heardDuring,
+  requester,
+  testApp,
+} from '../../lib/testing.ts';
 import { updateTransactions } from '../../lib/transactions.ts';
 
 let { app, db } = testApp();
@@ -40,19 +46,6 @@ async function outline() {
   const depth = (id: string | null): number =>
     id === null ? 0 : 1 + depth(all.find((other) => other.id === id)?.parentId ?? null);
   return all.map(({ name, parentId }) => '-'.repeat(depth(parentId)) + name);
-}
-
-/** The ids in each `transactions.changed` that a request causes. */
-async function heardDuring(request: () => Promise<unknown>) {
-  const heard: string[][] = [];
-  const stopListening = registerListener(
-    'transactions.changed',
-    ({ transactionIds }) => void heard.push(transactionIds),
-    { name: 'categories-test', phase: 'notify' },
-  );
-  await request();
-  stopListening();
-  return heard;
 }
 
 const reportTotals = () => totalsOf(ledgerLines(db, { scope: 'reports' }));
