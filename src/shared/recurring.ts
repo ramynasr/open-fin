@@ -120,6 +120,19 @@ export type OccurrencePayment = z.infer<typeof occurrencePayment>;
 /** `POST /api/recurring/occurrences/:id/link` */
 export const occurrenceLink = z.strictObject({ transactionId: idSchema });
 
+/** `GET /api/recurring/occurrences/:id/payments`: what could be linked to it, or only what has a text. */
+export const paymentQuery = z.object({ text: z.string().max(200).optional() });
+
+/** A transaction that an occurrence can be linked to. */
+export interface PaymentCandidate {
+  id: string;
+  date: string;
+  amount: number;
+  accountId: string;
+  /** Its payee, or else the bank's own text. */
+  name: string | null;
+}
+
 export const occurrenceStatuses = ['open', 'paid', 'dismissed'] as const;
 export type OccurrenceStatus = (typeof occurrenceStatuses)[number];
 

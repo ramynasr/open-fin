@@ -8,11 +8,13 @@ import {
   occurrencePayment,
   occurrenceQuery,
   occurrenceUpdate,
+  paymentQuery,
   seriesCreate,
   seriesUpdate,
 } from '../../../shared/recurring.ts';
 import { emit, emitChanged, registerListener } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
+import { findPayments } from './candidates.ts';
 import {
   dismissOccurrence,
   linkTransaction,
@@ -71,6 +73,9 @@ export const recurringRoutes = new Hono()
     await announce(c.var.db, updateOccurrence(c.var.db, id, c.req.valid('json')));
     return c.json(readOccurrence(c.var.db, id, today()));
   })
+  .get('/occurrences/:id/payments', param, validate('query', paymentQuery), (c) =>
+    c.json(findPayments(c.var.db, c.req.valid('param').id, c.req.valid('query').text)),
+  )
   .post('/occurrences/:id/pay', param, validate('json', occurrencePayment), async (c) => {
     const { id } = c.req.valid('param');
     const { transactionId } = payOccurrence(c.var.db, id, c.req.valid('json'));

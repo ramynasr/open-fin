@@ -7,6 +7,7 @@ import type { Schedule } from '../../../shared/recurrence.ts';
 import type {
   Occurrence,
   OccurrenceQuery,
+  PaymentCandidate,
   RecurringList,
   Series,
   SeriesCreate,
@@ -567,6 +568,49 @@ describe('one occurrence', () => {
     expect((await link(split))[0]).toBe(200);
     expect(await link(split, next.id)).toEqual([409, 'already_linked']);
     expect(await link(add({}))).toEqual([409, 'is_paid']);
+  });
+
+  it('offers what can be linked to it, the nearest first, with a lead for its payee', async () => {
+    await create({ matchMode: 'exact' });
+    const { id } = await at('2026-03-15');
+    const other = addPayee(db, 'Épicerie du Coin').id;
+    const add = (name: string, values: object) =>
+      [name, addTransaction(db, { accountId, amount: -5, ...values }).id] as const;
+    const usd = addAccount(db, { name: 'US', currency: 'USD' }).id;
+    const savings = addAccount(db, { name: 'Savings' }).id;
+    const names = new Map(
+      [
+        add('far, same payee', { date: '2024-01-01', payeeId }),
+        add('same payee', { date: '2026-04-04', payeeId }),
+        add('nearest', { date: '2026-03-14', payeeId: other }),
+        add('near, bank text', { date: '2026-03-18', originalDescription: 'PARSNIP 12' }),
+        add('other account', { date: '2026-03-20', accountId: savings }),
+        add('split', { date: '2026-02-01', parts: [{ amount: -2 }, { amount: -3 }] }),
+        add('dollars', { accountId: usd }),
+        add('money in', { amount: 5 }),
+        add('deleted', { deletedAt: '2026-01-01T00:00:00Z' }),
+      ].map(([name, transaction]) => [transaction, name]),
+    );
+    const offered = async (query = '') => {
+      const { body } = await call('GET', `/occurrences/${id}/payments${query}`);
+      return (body as PaymentCandidate[]).map((each) => names.get(each.id));
+    };
+    const everything = [
+      ...['same payee', 'nearest', 'near, bank text', 'other account', 'split'],
+      'far, same payee',
+    ];
+    expect(await offered()).toEqual(everything);
+    expect(await offered('?text=EPICERIE')).toEqual(['nearest']);
+    expect(await offered('?text=parsnip')).toEqual([
+      'same payee',
+      'near, bank text',
+      'far, same payee',
+    ]);
+    const [first] = (await call('GET', `/occurrences/${id}/payments`)).body;
+    expect(first).toMatchObject({ name: 'Brick Parsnip Rentals', amount: -5, accountId });
+
+    await call('POST', `/occurrences/${id}/link`, { transactionId: first.id });
+    expect(await offered()).toEqual(everything.slice(1));
   });
 });
 
