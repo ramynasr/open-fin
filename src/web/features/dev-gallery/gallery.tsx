@@ -129,7 +129,7 @@ function FigureDemo() {
 }
 
 function DialogDemo() {
-  const [open, setOpen] = useState<'dialog' | 'sheet' | 'confirm' | 'type' | null>(null);
+  const [open, setOpen] = useState<'dialog' | 'sheet' | 'remove' | 'confirm' | 'type' | null>(null);
   const [saved, setSaved] = useState({ name: 'Coffee', color: 'amber', icon: 'coffee' });
   const [draft, setDraft] = useState(saved);
   const [problems, setProblems] = useState<string[]>([]);
@@ -195,6 +195,9 @@ function DialogDemo() {
       <Button variant="outline" onClick={() => edit('sheet')}>
         Edit in a side panel
       </Button>
+      <Button variant="outline" onClick={() => setOpen('remove')}>
+        Delete category
+      </Button>
       <Button variant="outline" onClick={() => setOpen('confirm')}>
         Merge tags
       </Button>
@@ -203,6 +206,16 @@ function DialogDemo() {
       </Button>
       <FormDialog {...form} open={open === 'dialog'} />
       <FormDialog {...form} open={open === 'sheet'} variant="sheet" size="lg" />
+      <FormDialog
+        open={open === 'remove'}
+        onOpenChange={close}
+        title={`Delete ${saved.name}?`}
+        submitLabel="Delete category"
+        destructive
+        onSubmit={close}
+      >
+        <p>Used by 12 transactions and 1 rule.</p>
+      </FormDialog>
       <ConfirmDialog
         open={open === 'confirm'}
         onOpenChange={close}
