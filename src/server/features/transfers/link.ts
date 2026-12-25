@@ -86,20 +86,28 @@ function addOtherSide(db: Db, lineId: string, accountId: string, amount?: number
   return linkLines(db, [lineId, other.id], 'manual');
 }
 
-/** What `undoLink` needs to know from before two lines are linked. */
-export function readUndo(db: Db, lineIds: Pair): TransferUndo {
-  const lineBefore = (id: string) => {
-    const row = db.select().from(transactions).where(eq(transactions.id, id)).get();
-    if (!row) refuseMissing();
-    const { categoryId, categorySource, manualFields } = row;
-    return {
+/** Links two lines for the owner. `undo` is what `undoLink` takes to make it as if that never happened. */
+export function linkWithUndo(db: Db, lineIds: Pair): { changedIds: string[]; undo: TransferUndo } {
+  return db.transaction((tx) => {
+    const read = (id: string) => {
+      const row = tx.select().from(transactions).where(eq(transactions.id, id)).get();
+      return row ?? refuseMissing();
+    };
+    const before = [read(lineIds[0]), read(lineIds[1])] as const;
+    const wasRejected = isRejected(tx, lineIds);
+    const changedIds = linkLines(tx, lineIds, 'manual');
+    const lineOf = ({ id, categoryId, categorySource, manualFields }: (typeof before)[0]) => ({
       id,
       categoryId,
-      chosenBy: manualFields.includes('category') ? 'manual' : categorySource,
+      chosenBy: manualFields.includes('category') ? ('manual' as const) : categorySource,
+      givenId: read(id).categoryId,
+    });
+    const undo: TransferUndo = {
+      lines: [lineOf(before[0]), lineOf(before[1])],
+      isRejected: wasRejected,
     };
-  };
-  const [a, b] = lineIds;
-  return { lines: [lineBefore(a), lineBefore(b)], isRejected: isRejected(db, lineIds) } as const;
+    return { changedIds, undo };
+  });
 }
 
 /**
@@ -118,18 +126,11 @@ export function undoLink(db: Db, { lines, isRejected }: TransferUndo): string[] 
     if (isRejected)
       rejectPair(tx, { outLineId: gone.outTransactionId, inLineId: gone.inTransactionId });
     const tree = readCategoryTree(tx);
-    const into = tx
-      .select({ kind: accounts.kind })
-      .from(transactions)
-      .innerJoin(accounts, eq(accounts.id, transactions.accountId))
-      .where(eq(transactions.id, gone.inTransactionId))
-      .get();
-    const given = categoryFor(tx, into?.kind ?? null);
-    return lines.flatMap(({ id, categoryId, chosenBy }) => {
+    return lines.flatMap(({ id, categoryId, chosenBy, givenId }) => {
       const row = tx.select().from(transactions).where(eq(transactions.id, id)).get();
       if (!row) return [];
       const isStillThere = categoryId === null || tree.has(categoryId);
-      if (isStillThere && !isTransfer(tree, categoryId) && row.categoryId === given) {
+      if (isStillThere && givenId !== categoryId && row.categoryId === givenId) {
         const by = chosenBy ?? 'rule';
         updateTransactions(tx, [id], { categoryId }, by, { overwriteManual: true });
       }

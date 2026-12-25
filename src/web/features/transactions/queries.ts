@@ -97,8 +97,11 @@ function updateRows(client: QueryClient, update: (rows: TransactionRow[]) => Tra
   );
 }
 
-/** Adds a transaction, or changes the one with this id. */
-export function useSaveTransaction(id: string | undefined) {
+/**
+ * Adds a transaction, or changes the one with this id. `onError` also runs when the form has gone
+ * meanwhile.
+ */
+export function useSaveTransaction(id: string | undefined, onError: (error: Error) => void) {
   const client = useQueryClient();
   const offerRule = useOfferRule();
   return useMutation({
@@ -113,6 +116,7 @@ export function useSaveTransaction(id: string | undefined) {
       if (id && json.categoryId !== undefined) offerRule(saved);
       void refresh(client);
     },
+    onError,
   });
 }
 

@@ -32,7 +32,8 @@ import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
 import { ApiError } from '@/web/lib/api';
 import { useReference } from '@/web/lib/reference';
-import { useCreateTag } from '../tags/api';
+import { useIsHere } from '@/web/lib/use-is-here';
+import { useCreateTag, useIsCreatingTag } from '../tags/api';
 import { DeleteTransferDialog } from '../transfers/delete-dialog';
 import { LinkedNote } from '../transfers/linked-note';
 import { TransferFields, transferError } from '../transfers/transfer-fields';
@@ -44,7 +45,7 @@ import {
   shownLines,
   type TransferValues,
 } from '../transfers/transfer-values';
-import { useDeleteTransaction, useSaveTransaction } from './queries';
+import { nameOf, undoTime, useDeleteTransaction, useSaveTransaction } from './queries';
 import { SplitEditor, type SplitForm } from './split-editor';
 import {
   changedParts,
@@ -131,6 +132,8 @@ const exclusionLabels = {
   excludeFromReports: 'Leave out of reports',
 } as const;
 
+const saveFirst = 'Save or cancel your changes first';
+
 export interface TransactionDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -138,8 +141,12 @@ export interface TransactionDialogProps {
   row?: Transaction;
   /** The account a new transaction starts with. */
   accountId?: string;
-  /** Opens a transaction as it is stored by now, in place of what is here. */
-  onOpen?: (id: string) => void;
+  /**
+   * Opens a transaction as it is stored by now, in place of what is here. That takes a moment, so
+   * `mayReplace` tells then whether this may still go: not while it is saved, nor when it was changed
+   * since.
+   */
+  onOpen?: (id: string, mayReplace: () => boolean) => void;
 }
 
 /**
@@ -156,7 +163,14 @@ export function TransactionDialog({
   const client = useQueryClient();
   const reference = useReference().data;
   const createTag = useCreateTag();
-  const save = useSaveTransaction(row?.id);
+  const isHere = useIsHere();
+  /** Says so in a message to an owner who has left the form, which would say it otherwise. */
+  function tellIfGone(reason: string) {
+    if (isHere()) return;
+    const name = getValues('payeeName')?.trim() || (row ? nameOf(row) : 'The transaction');
+    toast.error(`${name} is not saved. ${reason}`, { duration: undoTime });
+  }
+  const save = useSaveTransaction(row?.id, ({ message }) => tellIfGone(message));
   const remove = useDeleteTransaction();
   const isTransfer = (categoryId: string | null) =>
     reference?.categories.find(({ id }) => id === categoryId)?.kind === 'transfer';
@@ -235,6 +249,21 @@ export function TransactionDialog({
   const isBusy = formState.isSubmitting || save.isPending || remove.isPending;
   /** It was changed elsewhere since this was opened, so saving the split would undo that. */
   const isOutdated = save.error instanceof ApiError && save.error.code === 'split_changed';
+  // The question about deleting is about what is here, so that has to stay as well.
+  const isFixed = useRef(false);
+  useEffect(() => {
+    isFixed.current = isBusy || isDeleting;
+  }, [isBusy, isDeleting]);
+  function openInstead(id: string) {
+    const pressed = JSON.stringify(getValues());
+    onOpen?.(id, () => {
+      if (isFixed.current) return false;
+      const isUnchanged = JSON.stringify(getValues()) === pressed;
+      if (!isUnchanged) toast(saveFirst);
+      return isUnchanged;
+    });
+  }
+  const isCreatingTag = useIsCreatingTag();
   const reloadRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (isOutdated) reloadRef.current?.focus();
@@ -282,13 +311,22 @@ export function TransactionDialog({
         for (const [index, other] of others.entries()) {
           const isPart = parts.length > 0;
           if (typeof other === 'string') {
+            const side = isPart ? parts[index]?.transfer : values.transfer;
+            const account = accounts.find(({ id }) => id === side?.accountId)?.name;
+            tellIfGone(
+              other === 'check_line'
+                ? `Its other side may be in ${account} already. Make the transfer again to check that.`
+                : `The transfer needs the amount in ${account}.`,
+            );
             return setError(isPart ? `parts.${index}.transfer` : 'transfer', transferError(other));
           }
           const target = isPart ? json.parts?.[index] : json;
           if (other && target) target.transfer = other;
         }
       } catch (error) {
-        toast.error((error as Error).message);
+        const { message } = error as Error;
+        if (isHere()) toast.error(message);
+        else tellIfGone(message);
         return;
       }
       if (Object.keys(json).length === 0) return onOpenChange(false);
@@ -321,8 +359,8 @@ export function TransactionDialog({
   }
 
   function openOther(transactionId: string) {
-    if (formState.isDirty) toast('Save or cancel your changes first');
-    else onOpen?.(transactionId);
+    if (formState.isDirty) toast(saveFirst);
+    else openInstead(transactionId);
   }
 
   function submitAndStay(event: MouseEvent<HTMLButtonElement>) {
@@ -408,6 +446,7 @@ export function TransactionDialog({
       onSubmit={submit}
       submitLabel={row ? 'Save' : 'Add transaction'}
       pending={isBusy}
+      submitDisabled={isCreatingTag}
       dirty={formState.isDirty}
       errors={[isOutdated ? null : save.error, remove.error].flatMap(
         (error) => error?.message ?? [],
@@ -424,7 +463,7 @@ export function TransactionDialog({
         ) : (
           <Button
             variant="ghost"
-            disabled={isBusy}
+            disabled={isBusy || isCreatingTag}
             focusableWhenDisabled={isBusy}
             className="data-disabled:opacity-50"
             onClick={submitAndStay}
@@ -449,7 +488,7 @@ export function TransactionDialog({
               variant="outline"
               size="sm"
               disabled={isBusy}
-              onClick={() => onOpen(row.id)}
+              onClick={() => openInstead(row.id)}
             >
               <RotateCw aria-hidden /> Load it again
             </Button>

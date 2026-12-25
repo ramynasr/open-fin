@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, Ellipsis, FlagOff, Shapes, Tags, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import { none } from '@/shared/filters';
 import { transactionFlags } from '@/shared/lists';
@@ -22,7 +22,8 @@ import {
   DropdownMenuTrigger,
 } from '@/web/components/ui/dropdown-menu';
 import { Textarea } from '@/web/components/ui/textarea';
-import { useCreateTag } from '../tags/api';
+import { useIsHere } from '@/web/lib/use-is-here';
+import { useCreateTag, useIsCreatingTag } from '../tags/api';
 import { useLinkLines } from '../transfers/api';
 import { FlagMark, flagColours } from './cells';
 import {
@@ -261,13 +262,7 @@ function BulkForm({
   onSubmit,
   onClose,
 }: BulkFormProps) {
-  const isHere = useRef(false);
-  useEffect(() => {
-    isHere.current = true;
-    return () => {
-      isHere.current = false;
-    };
-  }, []);
+  const isHere = useIsHere();
   const [draft, setDraft] = useState<BulkChanges>({});
   const [isMissing, setMissing] = useState(false);
   const createTag = useCreateTag();
@@ -289,10 +284,11 @@ function BulkForm({
       submitLabel={submit}
       size="sm"
       pending={pending}
+      submitDisabled={useIsCreatingTag()}
       errors={[isMissing ? missing : error].flatMap((message) => message ?? [])}
       onSubmit={() => {
         const changes = readyChanges(name, draft);
-        if (changes) onSubmit(changes, () => isHere.current);
+        if (changes) onSubmit(changes, isHere);
         else setMissing(true);
       }}
     >
