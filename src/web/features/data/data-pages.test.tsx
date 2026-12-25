@@ -56,6 +56,26 @@ it('restores only after the backup is checked and the word is typed', async () =
   expect(changes).toHaveLength(4);
 });
 
+it('says what attached files take, and deletes those of deleted transactions after a question', async () => {
+  let ofDeleted = { files: 2, bytes: 3 * 1024 ** 2 };
+  const changes = openPage('/settings/data', ({ method, path }) => {
+    if (path === '/api/data/preferences') return preferences;
+    if (path === '/api/attachments/usage')
+      return { files: 5, bytes: 9 * 1024 ** 2, ofDeleted, maxBytes: 2 * 1024 ** 3 };
+    if (method === 'DELETE') ofDeleted = { files: 0, bytes: 0 };
+    return method === 'GET' ? [] : null;
+  });
+  const text = await screen.findByText(/^5 files with 9.0 MB, of the 2 GB there is room for/);
+  expect(text.textContent).toContain('2 of them belong to transactions you deleted, with 3.0 MB.');
+  press('Delete the files of deleted transactions…');
+  expect(changes).toEqual([]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete them' }));
+  await waitFor(() => expect(screen.queryByText(/transactions you deleted/)).toBeNull());
+  expect(changes.map(({ method, path }) => `${method} ${path}`)).toEqual([
+    'DELETE /api/attachments/of-deleted',
+  ]);
+});
+
 it('says why a file is refused, and that nothing happened', async () => {
   openPage('/settings/data', ({ method, path }) => {
     if (path === '/api/data/preferences') return preferences;

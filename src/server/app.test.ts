@@ -185,6 +185,19 @@ describe('requests from other sites', () => {
     expect(await send({ 'sec-fetch-site': 'same-origin' })).toBe(200);
   });
 
+  it('refuses a change from another site, whatever it carries', async () => {
+    const send = (extra: Record<string, string>, method = 'POST') =>
+      statusFor({ host: 'fin.home.example', ...extra }, method, '/api/things');
+    const json = { 'content-type': 'application/json' };
+    expect(await send({ ...json, origin: 'https://evil.example' })).toBe(403);
+    expect(await send({ origin: 'null' })).toBe(403);
+    expect(await send({ origin: 'https://evil.example' }, 'DELETE')).toBe(403);
+    expect(await send({ origin: 'http://fin.home.example:3000' })).toBe(403);
+    expect(await send({ ...json, 'sec-fetch-site': 'cross-site' })).toBe(403);
+    // Behind a proxy the browser uses HTTPS, and this server does not.
+    expect(await send({ ...json, origin: 'https://fin.home.example' })).toBe(200);
+  });
+
   it('accepts a change from a script, which sends no browser headers', async () => {
     expect(await statusFor({}, 'POST', '/api/things')).toBe(200);
   });

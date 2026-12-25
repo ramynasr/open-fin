@@ -12,6 +12,25 @@ export const replacedQuery = featureQuery({
   queryFn: () => send(api.data.replaced.$get()),
 });
 
+export const attachmentUsageQuery = featureQuery({
+  queryKey: ['attachments', 'usage'],
+  dependsOn: ['transactions', 'imports'],
+  queryFn: () => send(api.attachments.usage.$get()),
+});
+
+export function useDeleteFilesOfDeleted(onDeleted: () => void) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => send(api.attachments['of-deleted'].$delete()),
+    onSuccess: () => {
+      toast.success('The files of deleted transactions are deleted');
+      onDeleted();
+    },
+    onError: (error) => toast.error(error.message),
+    onSettled: () => invalidate(client, 'attachments'),
+  });
+}
+
 /** Where the records to check come from: a file, or the ones an earlier restore replaced. */
 export type Source = { file: File } | { replacedId: string };
 

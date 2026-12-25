@@ -1,13 +1,20 @@
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
-import { syncAccountLinks, syncConnections, syncRuns } from '../../../db/schema/index.ts';
+import {
+  syncAccountLinks,
+  syncConnections,
+  syncRuns,
+  transactionExternalIds,
+} from '../../../db/schema/index.ts';
 import { addDays, today, toIsoDate } from '../../../shared/dates.ts';
 import type { SyncProblem, SyncRow } from '../../../shared/sync.ts';
 import { fail } from '../../lib/errors.ts';
+import { inIds } from '../../lib/in-ids.ts';
 import { type Answer, type FetchedAccount, guarded, ProviderError } from './provider.ts';
 import {
   dropReplaced,
   fullId,
+  idSourceOf,
   type Link,
   mappedLinks,
   noteCurrency,
@@ -199,7 +206,10 @@ function saveResult(
       // No rows at all proves nothing: a bank can lose sight of an account for a while.
       if (!isAffected && fetched.rows.length > 0)
         earlier = withoutOutdated(earlier, { linkId, host, since, reach, sent });
-      const rows = changedRows(sent, knownRows(linkId, handedOver, earlier));
+      const known = knownRows(linkId, handedOver, earlier);
+      const of = { accountId: current.accountId, source: idSourceOf(connection, host) };
+      for (const id of tellApart(tx, of, sent)) known.delete(id);
+      const rows = changedRows(sent, known);
       const { balance } = fetched;
       const isDayComplete = !isAffected && balance !== null && balance.date >= since;
       const postedThatDay = fetched.rows
@@ -208,7 +218,7 @@ function saveResult(
       waiting.push({
         ...{ linkId, host, currency, since, until: today(), balance, rows },
         ...(isDayComplete && { postedThatDay }),
-        stillPending: stillPending({
+        stillThere: stillThere({
           sent: all,
           rows,
           before: latestRows(linkId, handedOver, earlier),
@@ -254,10 +264,36 @@ function saveResult(
 }
 
 /**
- * The pending rows that are not in `rows`, as nothing about them changed. When an answer may lack some,
- * those it does not have count too, unless a row that posted has the amount: that one can be it.
+ * One transaction can have got the ids of two rows: when an answer lacked a pending row, one that posted
+ * with the same amount was taken for it. An answer that has both shows that they are two purchases. Then
+ * the transaction keeps the id that came last. This gives back the others, whose rows count as new again.
  */
-function stillPending({
+function tellApart(
+  db: Db,
+  { accountId, source }: { accountId: string; source: string },
+  sent: SyncRow[],
+): string[] {
+  const known = transactionExternalIds;
+  const isOne = and(eq(known.accountId, accountId), eq(known.source, source));
+  const idsOf = (ids: string[]) => and(isOne, inIds(known.externalId, ids));
+  const found = db
+    .select()
+    .from(known)
+    .where(idsOf(sent.map(({ externalId }) => externalId)))
+    .orderBy(asc(known.createdAt))
+    .all();
+  const others = [...Map.groupBy(found, ({ transactionId }) => transactionId).values()].flatMap(
+    (same) => same.slice(0, -1).map(({ externalId }) => externalId),
+  );
+  if (others.length > 0) db.delete(known).where(idsOf(others)).run();
+  return others;
+}
+
+/**
+ * What is not in `rows`, as nothing about it changed. When an answer may lack some, those it does not
+ * have count too, but not a pending one with the amount of a row that posted: that one can be it.
+ */
+function stillThere({
   sent,
   rows,
   before,
@@ -270,13 +306,18 @@ function stillPending({
   host: string;
   isAffected: boolean;
 }): SyncRow[] {
-  const still = sent.filter((row) => row.pending && !rows.includes(row));
+  const changed = new Set(rows.map(({ externalId }) => externalId));
+  const isOfUse = ({ pending }: SyncRow) => pending || rows.length > 0;
+  const still = sent.filter((row) => isOfUse(row) && !changed.has(row.externalId));
   if (!isAffected) return still;
   const seen = new Set(sent.map(({ externalId }) => externalId));
   const posted = new Set(rows.filter(({ pending }) => !pending).map(({ amount }) => amount));
   const lacking = before.filter(
-    ({ pending, externalId, amount }) =>
-      pending && externalId.startsWith(`${host}/`) && !seen.has(externalId) && !posted.has(amount),
+    (row) =>
+      isOfUse(row) &&
+      row.externalId.startsWith(`${host}/`) &&
+      !seen.has(row.externalId) &&
+      !(row.pending && posted.has(row.amount)),
   );
   return [...still, ...lacking];
 }

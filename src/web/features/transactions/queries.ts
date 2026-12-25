@@ -32,7 +32,7 @@ export interface RegisterSort {
 }
 
 const pageSize = '200';
-const dependsOn = ['accounts', 'categories', 'tags', 'payees', 'transfers'] as const;
+const dependsOn = ['accounts', 'categories', 'tags', 'payees', 'transfers', 'attachments'] as const;
 
 const allLists = ['transactions', 'list'];
 

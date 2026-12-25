@@ -265,6 +265,7 @@ describe('FilterBar', () => {
     await pick(/^Payee/, /Northside Fuel/);
     fireEvent.click(dialog.getByRole('radio', { name: 'Not yet' }));
     fireEvent.click(dialog.getByRole('radio', { name: 'Flagged' }));
+    fireEvent.click(dialog.getByRole('radio', { name: 'With files' }));
     press('Apply');
     expect(onChange).toHaveBeenCalledWith({
       accountIds: [testId(1), testId(2)],
@@ -273,6 +274,7 @@ describe('FilterBar', () => {
       payeeIds: [testId(41)],
       reviewed: false,
       flagged: true,
+      hasFiles: true,
     });
   });
 });

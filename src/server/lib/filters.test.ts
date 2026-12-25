@@ -3,6 +3,7 @@ import { hc } from 'hono/client';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { Db } from '../../db/client.ts';
+import { attachments } from '../../db/schema/index.ts';
 import { filterQuery, filterToParams, toLedgerFilter } from '../../shared/filters.ts';
 import { handleError } from './errors.ts';
 import { ledgerLines } from './ledger.ts';
@@ -65,7 +66,12 @@ beforeAll(() => {
   add('fuel', { date: '2026-04-30', categoryId: car, accountId: card, amount: -6000, flag: 'red' });
   add('refund', { date: '2026-05-17', amount: 1000, status: 'pending' });
   add('payment', { date: '2026-05-18', categoryId: transfer, accountId: card, amount: -700 });
-  add('parcel', { date: '2026-05-20', categoryId: food, amount: -1500, reviewed: true });
+  const parcel = { date: '2026-05-20', categoryId: food, amount: -1500, reviewed: true };
+  const { id: transactionId } = add('parcel', parcel);
+  const file = { transactionId, fileName: 'receipt.pdf', mimeType: 'application/pdf', size: 1 };
+  db.insert(attachments)
+    .values({ ...file, storageKey: 'a' })
+    .run();
 });
 
 describe('the lines found for a URL', () => {
@@ -126,6 +132,8 @@ describe('the lines found for a URL', () => {
     ['reviewed=no', but('parcel')],
     ['flagged=yes', ['fuel']],
     ['flagged=no', but('fuel')],
+    ['files=yes', ['parcel']],
+    ['files=no', but('parcel')],
     ['kind=income', ['refund']],
     ['kind=transfer', ['payment']],
     ['kind=income.transfer', ['refund', 'payment']],

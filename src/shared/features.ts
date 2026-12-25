@@ -3,6 +3,7 @@
  * queries use the same names to say whose records they show.
  */
 export const features = [
+  'access',
   'reference',
   'accounts',
   'categories',

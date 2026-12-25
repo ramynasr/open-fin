@@ -61,6 +61,8 @@ it.each([
   ['date:last-m|', [['last-month', 'date:last-month |']]],
   ['kind:sp|', [['spending', 'kind:spending |']]],
   ['not:pend|', [['pending', 'not:pending |']]],
+  ['ha|', [['has:', 'has:|']]],
+  ['-has:|', [['file', '-has:file |']]],
   // Complete already, although another name goes on from it.
   ['category:food|', []],
   ['is:in|', []],
@@ -78,7 +80,17 @@ it('finds names without accents, and offers only a few', () => {
 });
 
 it('only offers what the parser takes', () => {
-  const starts = ['is:', 'not:', 'kind:', 'date:', 'category:', 'payee:', 'tag:', 'category:='];
+  const starts = [
+    'is:',
+    'not:',
+    'has:',
+    'kind:',
+    'date:',
+    'category:',
+    'payee:',
+    'tag:',
+    'category:=',
+  ];
   for (const start of starts) {
     const suggestions = suggest(start, start.length, { names, today });
     expect(suggestions.length).toBeGreaterThan(0);

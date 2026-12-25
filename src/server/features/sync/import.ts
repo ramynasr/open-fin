@@ -16,8 +16,8 @@ import { type TransactionChanges, updateEach } from '../../lib/transactions.ts';
 import { commitBatch } from '../imports/commit.ts';
 import { contentKey, keyOf, occurrenceOf } from '../imports/dedupe.ts';
 import { contentSource, hasContent } from '../imports/known.ts';
-import { ownerBalance } from '../imports/pipeline.ts';
-import { createFromSource, discard } from '../imports/service.ts';
+import { ownerBalance, review } from '../imports/pipeline.ts';
+import { createFromSource, discard, findPreview } from '../imports/service.ts';
 import { readLinked } from '../transactions/links.ts';
 import { finishHandover, type Handover, nextHandover } from './handover.ts';
 import { syncFailure } from './notices.ts';
@@ -66,9 +66,9 @@ export async function importWaiting(db: Db, connectionId: string): Promise<void>
 }
 
 async function importOne(db: Db, connectionId: string, handover: Handover) {
-  const { runId, idSource, routes, parsed, stillPending } = handover;
+  const { runId, idSource, routes, parsed, known } = handover;
   // An import without any rows would only fill the list of imports, once a day.
-  if (parsed.rows.length === stillPending) {
+  if (parsed.rows.length === known.rows) {
     inOneStep(db, (tx) => {
       saveBalances(tx, handover);
       finishHandover(tx, connectionId, handover, null);
@@ -86,8 +86,9 @@ async function importOne(db: Db, connectionId: string, handover: Handover) {
     const counts = await commitBatch(db, batchId, {
       // This runs in the transaction that saves the import, so both are saved or neither is.
       check: () => {
+        const posted = postBlocked(db, batchId, idSource);
         const result = correctRows(db, connectionId, handover);
-        corrected = result.changed;
+        corrected = [...posted, ...result.changed];
         leftOut = result.leftOut;
         finishHandover(db, connectionId, handover, batchId);
       },
@@ -96,7 +97,7 @@ async function importOne(db: Db, connectionId: string, handover: Handover) {
     noteLeftOut(db, runId, leftOut + counts.skipped);
     countImported(db, connectionId, runId, {
       ...{ added: counts.added, removed: 0 },
-      matched: counts.matched + counts.duplicate - stillPending,
+      matched: counts.matched + counts.duplicate - known.live,
     });
   } catch (error) {
     dropPreview(db, batchId);
@@ -241,6 +242,33 @@ function printOf(
   ];
   const next = Math.max(-1, ...same.map(({ print }) => occurrenceOf(print ?? ''))) + 1;
   return { fingerprint: `${key}:${next}` };
+}
+
+/**
+ * The import leaves one alone that posts with another amount when it is split or linked. It keeps its
+ * amount, but it is no longer pending: otherwise the next purchase at the same shop would be taken for
+ * it, and never be added.
+ */
+function postBlocked(db: Db, batchId: string, source: string): string[] {
+  const blocked = review(db, findPreview(db, batchId).state).flatMap(
+    ({ row, verdict, proposal, action }) => {
+      const existing = verdict?.existing;
+      const isPosting = proposal === 'match' && action === 'skip' && !row.pending;
+      return isPosting && existing?.pending ? [{ row, id: existing.id }] : [];
+    },
+  );
+  for (const { row, id: transactionId } of blocked) {
+    const { accountId, externalId } = row;
+    if (!externalId) continue;
+    db.insert(transactionExternalIds)
+      .values({ accountId, source, externalId, transactionId })
+      .onConflictDoNothing()
+      .run();
+  }
+  const changes = blocked.map(({ row, id }) => ({
+    ...{ id, changes: { status: 'cleared' as const, clearedAt: row.clearedAt } },
+  }));
+  return updateEach(db, changes, 'import');
 }
 
 const only = <T>(list: T[]) => (list.length === 1 ? list[0] : undefined);
