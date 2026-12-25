@@ -584,9 +584,16 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
 - **A change of a series** applies to what is open and due from today on. An open occurrence is made
   again from the schedule unless it has values of its own. What is paid, dismissed, overdue or changed by
   hand stays, and the nearest new date gives way to it. What was due before today keeps its old amount.
+  An amount set by hand is never changed by a new amount of the series. `edited` stops counting it once
+  its date has passed, because every amount of then is stored the same way.
   Ending a series removes every open occurrence that is due after the end; the due date counts, and not
   the scheduled one. A payment for a date after the end can still be unlinked or deleted: that date is
   then dismissed instead of open.
+- **A date moved by hand past the end** of its series stays until the schedule, the start or the end of the
+  series changes, or the series is ended.
+- **A payment the owner unlinked** is refused by the whole series, and that is noted with an occurrence.
+  When a change removes every occurrence, one of those that were refused stays as dismissed to keep the
+  note. It stays dismissed when the series goes on again.
 - **A stored schedule is checked whenever it is read.** One that cannot be read is null, gets no more
   dates and has the `problem` `schedule_unreadable`. Every other series goes on, and it can still be ended,
   deleted or given another schedule.
