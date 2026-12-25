@@ -1,7 +1,7 @@
 import { Combobox } from '@base-ui/react/combobox';
 import { cn } from 'cn';
 import { Check, Search } from 'lucide-react';
-import { type ReactNode, type Ref, useState } from 'react';
+import { type FocusEvent, type ReactNode, type Ref, useState } from 'react';
 import { foldText } from '@/shared/names';
 import { InputGroupInput } from '@/web/components/ui/input-group';
 import { PickerButton } from './picker-button';
@@ -25,14 +25,25 @@ export type Selection =
   | { multiple?: false; value: string | null; onChange: (value: string) => void }
   | { multiple: true; value: string[]; onChange: (value: string[]) => void };
 
+/** What a `Controller` of react-hook-form hands out besides the value, and its error state. */
+export interface ControlProps {
+  /** The button, which gets the focus when the form refuses the value. */
+  ref?: Ref<HTMLButtonElement>;
+  /** Called when the picker is left, not when its list opens. */
+  onBlur?: () => void;
+  name?: string;
+  'aria-invalid'?: boolean;
+}
+
 /** What every picker of records takes. */
-export type PickerProps = Selection & {
-  /** What is chosen here, for example "Category". Shown to screen readers only. */
-  label: string;
-  /** Shown while nothing is chosen. */
-  placeholder?: string;
-  disabled?: boolean;
-};
+export type PickerProps = ControlProps &
+  Selection & {
+    /** What is chosen here, for example "Category". Shown to screen readers only. */
+    label: string;
+    /** Shown while nothing is chosen. */
+    placeholder?: string;
+    disabled?: boolean;
+  };
 
 type OptionPickerProps = PickerProps & {
   options: Option[];
@@ -42,7 +53,6 @@ type OptionPickerProps = PickerProps & {
   onCreate?: (name: string) => void;
   /** Replaces the chosen names on the button, for a picker that shows them elsewhere. */
   buttonText?: string;
-  buttonRef?: Ref<HTMLButtonElement>;
 };
 
 export const chosenIn = ({ value }: Pick<Selection, 'value'>): string[] =>
@@ -75,13 +85,18 @@ export function OptionPicker(props: OptionPickerProps) {
     items,
   }));
 
+  const button = {
+    ref: props.ref,
+    'aria-invalid': props['aria-invalid'],
+    onBlur(event: FocusEvent<HTMLButtonElement>) {
+      // The focus also leaves the button for the list it opens, and comes back from there.
+      if (event.currentTarget.getAttribute('aria-expanded') !== 'true') props.onBlur?.();
+    },
+  };
+
   if (source.isPending || source.isError) {
     return (
-      <PickerButton
-        ref={props.buttonRef}
-        disabled={source.isPending}
-        onClick={() => source.refetch()}
-      >
+      <PickerButton {...button} disabled={source.isPending} onClick={() => source.refetch()}>
         {source.isPending ? 'Loading…' : `${label} could not load. Try again`}
       </PickerButton>
     );
@@ -100,12 +115,16 @@ export function OptionPicker(props: OptionPickerProps) {
     disabled,
     filter: matches,
     onInputValueChange: setQuery,
+    onOpenChange(isOpen: boolean, { reason }: { reason: string }) {
+      // Closed from elsewhere on the page: the focus does not come back to the button.
+      if (!isOpen && (reason === 'outside-press' || reason === 'focus-out')) props.onBlur?.();
+    },
     isItemEqualToValue: (a: Option, b: Option) => a.value === b.value,
     autoHighlight: true,
     children: (
       <>
         <Combobox.Trigger
-          ref={props.buttonRef}
+          {...button}
           render={<PickerButton />}
           aria-label={`${label}: ${text || placeholder}`}
         >

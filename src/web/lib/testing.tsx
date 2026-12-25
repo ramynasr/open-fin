@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render } from '@testing-library/react';
 import { type ReactNode, useState } from 'react';
 import type { AccountRef, CategoryRef, Reference } from '@/shared/reference';
+import { referenceQueryOptions } from './reference';
 
 interface HeldProps<T> {
   initial: T;
@@ -80,7 +81,7 @@ export const testReference: Reference = {
 
 /** Renders with the reference data already there, so that nothing is requested. */
 export function renderWithReference(children: ReactNode, client = new QueryClient()) {
-  client.setQueryData(['reference'], testReference);
+  client.setQueryData(referenceQueryOptions.queryKey, testReference);
   return render(children, {
     wrapper: (props) => <QueryClientProvider client={client} {...props} />,
   });

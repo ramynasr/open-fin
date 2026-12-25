@@ -3,9 +3,9 @@ import { none } from '@/shared/filters';
 import { seriesColor } from '@/web/lib/chart-colors';
 import { useReference } from '@/web/lib/reference';
 import { ChipRow } from './chip-row';
-import { type Option, OptionPicker } from './option-picker';
+import { type ControlProps, type Option, OptionPicker } from './option-picker';
 
-interface TagPickerProps {
+interface TagPickerProps extends ControlProps {
   label: string;
   value: string[];
   onChange: (value: string[]) => void;

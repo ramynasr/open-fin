@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { Controller, useForm } from 'react-hook-form';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { none } from '@/shared/filters';
+import { referenceQueryOptions } from '@/web/lib/reference';
 import { Held, renderWithReference, testId, testReference, typeInto } from '@/web/lib/testing';
 import { AccountPicker } from './account-picker';
 import { CategoryPicker } from './category-picker';
@@ -207,10 +209,112 @@ describe('payees', () => {
   });
 });
 
+interface Values {
+  account: string | null;
+  category: string | null;
+  tags: string[];
+  payee: string;
+}
+function RecordForm() {
+  const { control, handleSubmit, formState } = useForm<Values>({
+    defaultValues: { account: null, category: null, tags: [], payee: '' },
+  });
+  const rules = { validate: (value: string | string[] | null) => !!value?.length || 'Needed' };
+  return (
+    <form onSubmit={handleSubmit(() => {})}>
+      <Controller
+        control={control}
+        name="account"
+        rules={rules}
+        render={({ field, fieldState }) => (
+          <AccountPicker label="Account" {...field} aria-invalid={fieldState.invalid} />
+        )}
+      />
+      <Controller
+        control={control}
+        name="category"
+        rules={rules}
+        render={({ field, fieldState }) => (
+          <CategoryPicker label="Category" {...field} aria-invalid={fieldState.invalid} />
+        )}
+      />
+      <Controller
+        control={control}
+        name="tags"
+        rules={rules}
+        render={({ field, fieldState }) => (
+          <TagPicker label="Tags" {...field} aria-invalid={fieldState.invalid} />
+        )}
+      />
+      <Controller
+        control={control}
+        name="payee"
+        rules={rules}
+        render={({ field, fieldState }) => (
+          <PayeeInput aria-label="Payee" {...field} aria-invalid={fieldState.invalid} />
+        )}
+      />
+      <output aria-label="Visited">{Object.keys(formState.touchedFields).join()}</output>
+      <button type="submit">Save</button>
+    </form>
+  );
+}
+
+describe('in a react-hook-form Controller', () => {
+  const picker = (name: RegExp) => screen.getByRole('combobox', { name });
+  const visited = () => screen.getByLabelText('Visited');
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+  it('marks what the form refuses and puts the focus on the first of them', async () => {
+    renderWithReference(<RecordForm />);
+    save();
+    await waitFor(() => expect(document.activeElement).toBe(picker(/^Account/)));
+    for (const name of [/^Account/, /^Category/, /^Tags/, /^Payee/]) {
+      expect(picker(name).getAttribute('aria-invalid'), String(name)).toBe('true');
+    }
+    fireEvent.click(picker(/^Account/));
+    fireEvent.click(await screen.findByRole('option', { name: 'Everyday' }));
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    expect(picker(/^Account/).getAttribute('aria-invalid')).toBe('false');
+    save();
+    await waitFor(() => expect(document.activeElement).toBe(picker(/^Category/)));
+  });
+
+  it('counts a picker as visited once it is left, not while its list is open', async () => {
+    renderWithReference(<RecordForm />);
+    const button = picker(/^Account/);
+    act(() => button.focus());
+    fireEvent.click(button);
+    await screen.findByRole('listbox');
+    await waitFor(() => expect(document.activeElement).toBe(searchField()));
+    expect(visited().textContent).toBe('');
+    press('Escape');
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    act(() => picker(/^Payee/).focus());
+    expect(visited().textContent).toBe('account');
+    act(() => picker(/^Tags/).focus());
+    expect(visited().textContent).toBe('account,payee');
+  });
+
+  it('counts a picker as visited when its list is closed by a click elsewhere', async () => {
+    renderWithReference(<RecordForm />);
+    fireEvent.click(picker(/^Category/));
+    await screen.findByRole('listbox');
+    // A touch or click is only taken for one outside once the list has settled.
+    await waitFor(() => {
+      fireEvent.pointerDown(document.body);
+      fireEvent.mouseDown(document.body);
+      fireEvent.click(document.body);
+      expect(screen.queryByRole('listbox')).toBeNull();
+    });
+    expect(visited().textContent).toBe('category');
+  });
+});
+
 it('says so when there is nothing to choose from', async () => {
   const client = new QueryClient();
   renderWithReference(<PayeePicker label="Payee" value={null} onChange={() => {}} />, client);
-  act(() => client.setQueryData(['reference'], { ...testReference, payees: [] }));
+  act(() => client.setQueryData(referenceQueryOptions.queryKey, { ...testReference, payees: [] }));
   fireEvent.click(screen.getByRole('combobox'));
   expect(await screen.findByText('Nothing to choose from yet')).toBeTruthy();
 });
