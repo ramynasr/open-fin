@@ -226,7 +226,7 @@ describe('parts of a split picked by hand', () => {
     expect(await change(rows(a), { reviewed: true, payeeName: 'Tern Cafe' })).toEqual(result(1));
     expect(await read(split)).toMatchObject({ reviewed: true, payeeName: 'Tern Cafe' });
     const deletion = await call<BulkDeletion>('POST', '/bulk/delete', { target: rows(a) });
-    expect(deletion).toEqual({ ids: [split], missing: 0 });
+    expect(deletion).toEqual({ ids: [split], missing: 0, transferSides: 0 });
   });
 
   it('are gone with their split', async () => {
@@ -575,6 +575,31 @@ describe('deleting', () => {
       expect(restored).toEqual({ changed: 1, unlinked: 0 });
     }
     expect((await read(out)).transfer).toMatchObject({ transactionId: into });
+  });
+
+  it('counts what is linked to something that stays, before and after', async () => {
+    const savings = addAccount(db, { name: 'Savings' }).id;
+    const move = (out: string, amount: number) => {
+      const into = add({ amount, accountId: savings });
+      db.insert(transfers).values({ outTransactionId: out, inTransactionId: into }).run();
+      return into;
+    };
+    const parts = [{ amount: -100 }, { amount: -200 }];
+    const split = add({ amount: -300, parts });
+    // Two of its parts are, which is one transaction all the same.
+    for (const part of (await read(split)).parts) move(part.id, -part.amount);
+    const [one, both, gone] = [add({ amount: -5 }), add({ amount: -6 }), add({ amount: -7 })];
+    move(one, 5);
+    const also = move(both, 6);
+    await call('POST', '/bulk/delete', { target: rows(move(gone, 7)) });
+
+    const target = rows(split, one, both, also, gone, add());
+    expect(await call('POST', '/bulk/delete/check', { target })).toEqual({ transferSides: 2 });
+    const all = matching({ accountIds: [everyday] }, { except: [one] });
+    expect(await call('POST', '/bulk/delete/check', { target: all })).toEqual({ transferSides: 2 });
+    const deletion = await call<BulkDeletion>('POST', '/bulk/delete', { target });
+    expect(deletion).toMatchObject({ transferSides: 2 });
+    expect(await call('POST', '/bulk/delete/check', { target })).toEqual({ transferSides: 0 });
   });
 
   it('counts the rows that were gone already', async () => {
