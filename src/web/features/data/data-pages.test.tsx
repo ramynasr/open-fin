@@ -23,6 +23,8 @@ const checked: CheckedBackup = {
   from: '2025-01-02',
   to: '2026-02-28',
   isUpgraded: true,
+  files: 3,
+  missingFiles: 1,
 };
 
 it('restores only after the backup is checked and the word is typed', async () => {
@@ -38,6 +40,9 @@ it('restores only after the backup is checked and the word is typed', async () =
   const dialog = await screen.findByRole('alertdialog');
   expect(dialog.textContent).toContain(
     '1 account and 1,204 transactions, from Jan 2, 2025 to Feb 28',
+  );
+  expect(dialog.textContent).toContain(
+    'Feb 28, 2026, with 3 attached files. 1 attached file is missing',
   );
   expect(dialog.textContent).toContain('older version');
   press('Replace my records');

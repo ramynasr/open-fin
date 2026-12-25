@@ -187,7 +187,7 @@ function Example({
     );
   }
   const { date, amount, payeeName, description, problem, accountId } = row;
-  const currency = accounts?.find(({ id }) => id === accountId)?.currency ?? 'CAD';
+  const currency = accounts?.find(({ id }) => id === accountId)?.currency;
   return (
     <span className="flex flex-wrap items-baseline gap-x-3">
       <span className="text-muted-foreground">Line {line}</span>
