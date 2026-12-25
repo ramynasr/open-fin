@@ -89,8 +89,8 @@ profile keeps it. So a file with several accounts only asks about those that had
 ## Built-in profiles
 
 `src/server/features/imports/bank-profiles.ts` holds what is known about the files of some banks in
-Canada, and `banks.ts` finds the one for a file. None is verified yet: no
-bank says how its files are written, and nobody compared these with a file from the bank itself.
+Canada, and `banks.ts` finds the one for a file. None is verified yet: nothing here comes from the
+banks, and nobody compared it with a file that one of them made.
 
 | Id | For | Known by | Verified |
 |---|---|---|---|
