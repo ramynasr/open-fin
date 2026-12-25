@@ -122,7 +122,8 @@ const hasChange = ({ outcome }: Match) => Object.keys(outcome.changes).length > 
 
 /**
  * Which rules match each row, down to one that stops. A rule that takes too long matches nothing at
- * all, not just the rows it did not get to, and `onSlow` says what else that means.
+ * all, not just the rows it did not get to, and `onSlow` says what else that means. The one in
+ * `only` gets its share of the time whatever the others took, so it is never refused because of them.
  */
 async function findRules(
   book: RuleBook,
@@ -138,7 +139,8 @@ async function findRules(
   let pause = slice;
   for (const rule of book.rules) {
     // What is left for all of them, and always enough for a rule that asks nothing special.
-    const most = work.done + Math.max(slice, Math.min(mostForRule, mostForAll - work.done));
+    const left = rule.id === only ? mostForRule : Math.min(mostForRule, mostForAll - work.done);
+    const most = work.done + Math.max(slice, left);
     const own: number[] = [];
     let isSlow = false;
     for (let index = 0; index < rows.length && !isSlow; index++) {
@@ -172,19 +174,29 @@ interface Found {
   changing: Match[];
   /** The same for the same changes to the same transactions, and for nothing else. */
   token: string;
+  /** What was left out. */
+  slowRuleIds: string[];
 }
 
-/** What the rules would do with these rows. */
+/**
+ * What the rules would do with these rows. A rule that takes too long is left out, so that it does
+ * not stand in the way of the others, unless it is the one that was asked for.
+ */
 async function findMatches(
+  db: Db,
   book: RuleBook,
   rows: StoredRow[],
   { ruleId, overwriteManual }: Run,
-  onSlow: (ruleId: string) => void,
   signal?: AbortSignal,
 ): Promise<Found> {
+  const slowRuleIds: string[] = [];
+  const onSlow = (slowId: string) => {
+    if (slowId === ruleId) refuseSlow(db, slowId);
+    slowRuleIds.push(slowId);
+  };
   const matching = await findRules(book, rows, onSlow, { only: ruleId, signal });
   const matches: Match[] = [];
-  const hash = createHash('sha256').update(String(overwriteManual));
+  const hash = createHash('sha256').update(JSON.stringify([overwriteManual, slowRuleIds]));
   for (const [index, row] of rows.entries()) {
     if (index % rowsInSlice === rowsInSlice - 1) await breathe();
     const outcome = decide(book, row, matching[index] ?? [], { overwriteManual, only: ruleId });
@@ -194,18 +206,19 @@ async function findMatches(
     // The row too: what is replaced is as much a part of the change as what comes instead.
     if (hasChange(match)) hash.update(JSON.stringify([row, outcome.set, outcome.changes]));
   }
-  return { matches, changing: matches.filter(hasChange), token: hash.digest('base64url') };
+  const changing = matches.filter(hasChange);
+  return { matches, changing, token: hash.digest('base64url'), slowRuleIds };
 }
 
-/** Refuses a run that the owner is waiting for, and says which rule is to blame. */
-const refuseSlow = (db: Db) => (ruleId: string) => {
+/** Refuses a run of a rule that takes too long by itself. */
+function refuseSlow(db: Db, ruleId: string): never {
   const name = db.select().from(rules).where(eq(rules.id, ruleId)).get()?.name;
-  fail(
+  return fail(
     422,
     `${name ? `“${name}”` : 'This rule'} takes too long to look through your transactions. Use fewer or shorter patterns, or plain words.`,
     { code: 'rule_too_slow', details: { ruleId } },
   );
-};
+}
 
 /**
  * Works something out while other requests are answered, and then writes it if nothing at all was
@@ -253,17 +266,12 @@ export async function previewRules(
   const ruleId = run.ruleId ?? (draft && draftId);
   const book = readBook(db, { ruleId: run.ruleId, draft });
   const rows = readRows(db);
-  const { matches, changing, token } = await findMatches(
-    book,
-    rows,
-    { ...run, ruleId },
-    refuseSlow(db),
-    signal,
-  );
+  const found = await findMatches(db, book, rows, { ...run, ruleId }, signal);
+  const { matches, changing, token, slowRuleIds } = found;
   const others = matches.filter((match) => !hasChange(match));
   return {
     ...countsOf(matches, changing),
-    token,
+    ...{ token, slowRuleIds },
     samples: [...changing.slice(0, mostSamples), ...others.slice(0, mostSamples)]
       .slice(0, mostSamples)
       .map(({ row, outcome: { set: _, ...outcome } }) => ({
@@ -286,7 +294,7 @@ export function applyRules(
   return writeUnchanged(
     db,
     async () => {
-      const found = await findMatches(readBook(db, run), readRows(db), run, refuseSlow(db));
+      const found = await findMatches(db, readBook(db, run), readRows(db), run);
       if (found.token !== token) refuseOutdated();
       return found;
     },
@@ -302,8 +310,11 @@ export async function runOnNew(db: Db, ids: string[]) {
   const run = { overwriteManual: false };
   await writeUnchanged(
     db,
-    () => findMatches(readBook(db), readRows(db, ids), run, logSlow),
-    (tx, { changing }) => write(tx, changing, run),
+    () => findMatches(db, readBook(db), readRows(db, ids), run),
+    (tx, { changing, slowRuleIds }) => {
+      slowRuleIds.forEach(logSlow);
+      write(tx, changing, run);
+    },
   );
 }
 

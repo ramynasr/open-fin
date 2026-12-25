@@ -415,19 +415,51 @@ describe('rules that take long', () => {
   };
 
   // The limits are generous, for a busy machine. By itself, it takes about a tenth of them.
-  it('are refused in a run, and let others through until then', async () => {
+  it('are refused when one of them is asked for, and let others through until then', async () => {
     const start = performance.now();
     const waited = await longestWait(async () => {
       const { app } = testApp({ db });
       const call = requester(app, '/api/rules');
-      const { status, body } = await call('POST', '/preview', {});
-      expect([status, body.error.code]).toEqual([422, 'rule_too_slow']);
-      expect(body.error.details).toEqual({ ruleId: ids[0] });
-      const applied = await call('POST', '/apply', { token: 'x' });
-      expect(applied.body.error.code).toBe('rule_too_slow');
+      // The last one, after others have used up the time for them all.
+      const ruleId = ids.at(-1);
+      for (const [path, json] of [
+        ['/preview', { ruleId }],
+        ['/apply', { ruleId, token: 'x' }],
+      ] as const) {
+        const { status, body } = await call('POST', path, json);
+        expect([status, body.error.code]).toEqual([422, 'rule_too_slow']);
+        expect(body.error.details).toEqual({ ruleId });
+      }
     });
     expect(waited).toBeLessThan(3000);
-    expect(performance.now() - start).toBeLessThan(20_000);
+    expect(performance.now() - start).toBeLessThan(40_000);
+  });
+
+  it('do not stand in the way of others, and are named', async () => {
+    const { app } = testApp({ db });
+    const call = requester(app, '/api/rules');
+    const isQuick = texts.filter((text) => text.startsWith('A')).length;
+    const all = await call('POST', '/preview', {});
+    expect(all.body).toMatchObject({ changed: isQuick, slowRuleIds: ids });
+    // A new rule below them all, larger than what they leave of the time for all.
+    const wide = {
+      conditions: {
+        payee: {
+          ...{ field: 'original', match: 'contains' },
+          groups: Array.from({ length: 50 }, (_, index) => [`z${index}`]).with(-1, ['a']),
+        },
+      },
+      actions: { reviewed: true },
+    };
+    const { status, body } = await call('POST', '/preview', { draft: wide });
+    expect([status, body.changed]).toEqual([200, texts.filter((t) => t.includes('A')).length]);
+    expect(body.slowRuleIds).toEqual(ids);
+
+    const { token } = all.body;
+    expect((await call('POST', '/apply', { token })).body).toMatchObject({ changed: isQuick });
+    const changed = db.select().from(transactions).all();
+    expect(changed.filter(({ notes }) => notes === 'Quick')).toHaveLength(isQuick);
+    expect(changed.some(({ reviewed }) => reviewed)).toBe(false);
   });
 
   it('are left out as a whole when they have matched some rows already', async () => {
