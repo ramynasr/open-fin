@@ -234,6 +234,18 @@ it.each(['form', 'question'] as const)(
   },
 );
 
+it('dims the form behind the question that it asks', () => {
+  const dimmed = () => document.querySelectorAll('[data-slot="dialog-overlay"]').length;
+  render(
+    <FormDialog open dirty title="Edit tag" onOpenChange={vi.fn()} onSubmit={vi.fn()}>
+      <input aria-label="Name" />
+    </FormDialog>,
+  );
+  expect(dimmed()).toBe(1);
+  press('Cancel');
+  expect(dimmed()).toBe(2);
+});
+
 it('locks a typed confirmation until the exact name is entered', () => {
   const onConfirm = vi.fn();
   render(
