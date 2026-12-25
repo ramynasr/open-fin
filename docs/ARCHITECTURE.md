@@ -107,10 +107,11 @@ Requests for any other host name are refused, and so are changes sent by another
   spending. Income is `sum(amount)` over income-kind lines.
 - **Transfers**: two lines on two accounts linked through `transfers`, one with money out and one
   with money in. A side is a whole transaction or a part of a split, never a split itself, and has
-  at most one link. In one currency the amounts are each other's opposite, and changing one changes
-  both. In two currencies each side keeps its own amount. A new date goes to both in either case,
-  and to everything else that a split on the other side is linked to. Status, payee, notes and
-  the like are each side's own. See "Transfers" under "Working with the data".
+  at most one link. A new amount goes to the other side only when both accounts have one currency
+  and the two amounts were exact opposites before (`mirrorsAmount` in the API). Otherwise each side
+  keeps its own: between two currencies, and also after an account got another currency, which never
+  changes a link or an amount. A new date goes to both in every case, and to everything else that a
+  split on the other side is linked to. Status, payee, notes and the like are each side's own. See "Transfers" under "Working with the data".
 - **Deleting a side** keeps the row in `transfers`, but a link only counts while neither side, nor
   the split a side is part of, is deleted. Restoring brings the link back, unless an amount or a
   currency has changed since the first side was deleted or both sides are in one account by now;
@@ -227,10 +228,11 @@ say who makes the change: `manual`, `rule` or `import`. They keep these rules:
 - The parts of a split add up to it, and share its account and date. A trigger copies those two, so
   a migration that rebuilds `transactions` must create the triggers again.
 
-**Transfers.** Link with `linkLines` or `transferLine` from `src/server/features/transfers/link.ts`,
-which check the two sides, drop what is left of older links and give both a transfer category:
-"Card payment" when the money goes into a credit account, else "Transfers", unless they have one.
-Never insert into `transfers` directly.
+**Transfers.** Link with `linkLines(db, [oneId, otherId], by)` from
+`src/server/features/transfers/link.ts`, which checks the two sides, drops what is left of older
+links and gives both a transfer category: "Card payment" when the money goes into a credit account,
+else "Transfers", unless they have one. `transferLine` is for what the owner enters in a form, and
+can add the other side too. Never insert into `transfers` directly.
 
 - `updateTransactions` and `setParts` know nothing of links. A feature that lets the owner change the
   amount, date or parts of a transaction calls `changeTransaction` from
@@ -238,11 +240,27 @@ Never insert into `transfers` directly.
   transaction, or refuses with the code `linked_transfer` and changes nothing.
 - The other side follows also when it is cleared or in a closed account. It cannot follow when it is
   a part of a split, which would no longer add up: the amount is then changed from there.
-- `transfer_rejections` holds the pairs that the owner turned down or unlinked. Skip those before
-  linking or suggesting anything without the owner.
+- A new date can move the other side across a balance that was entered or came from the bank. As a
+  balance holds what happened up to the end of its day, that changes what the other account holds
+  from then on, like moving the transaction there by hand does.
+- `transfer_rejections` holds the pairs that the owner turned down or unlinked, in the order they
+  had then. `undoLink` takes a link back without that, and is only for Undo.
 - `suggestTransfers` offers opposite amounts in one currency, on two accounts and at most five days
   apart, that are not linked and have no other category set by hand. Each line is in one suggestion
-  at most.
+  at most: that of the closest date, whichever side came first, and then of the older line, which is
+  the one with the lower id.
+
+**Linking from an import.** An import or a rule that finds both sides of a transfer calls `linkLines`
+with `import` or `rule`, inside its own database transaction if it likes, and passes the ids it
+returns to `emit`. It then keeps what the owner decided:
+
+- A category set by hand stays, also when it is not one for transfers; the line then keeps counting
+  as that category. Any other is replaced by the transfer category.
+- A pair in `transfer_rejections` is never linked, in either order: 422 `rejected_pair`.
+- Two lines that are linked to each other already are done. It returns no ids and changes nothing.
+- A line that is linked to another one is refused: 422 `already_linked`. So are two lines that cannot
+  be a transfer: `same_account`, `same_direction`, `other_amount` and `split_side`. A refusal changes
+  nothing, so catch it and go on with the next pair.
 
 A bank's own ids go in `transaction_external_ids`, one row per source, because a transaction can
 have one from a file, one from a sync and a new one once it posts. Look rows up there by account,
