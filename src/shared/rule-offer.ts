@@ -52,11 +52,17 @@ export type RuleOffer =
       actions: RuleActions;
       /** It also gives the payee its name, and may look for something else than the text. */
       givesPayee: boolean;
+      /** It is for a payee entered by hand, and an import with that name gets the category too. */
+      filesImports: boolean;
     }
   | {
       kind: 'add';
       rule: Pick<RuleCreate, 'conditions' | 'actions' | 'applyToManual' | 'place'>;
-      /** Rules for some amounts or accounts that no longer decide on the category of these. */
-      over: Pick<RuleItem, 'name' | 'actions'>[];
+      /**
+       * Rules for some amounts or accounts that no longer decide on the category of these: they gave
+       * another one, or kept the rules below from giving any. Of an unsure one it is only known that
+       * it looks for a pattern in the payee, which can fit a name that nobody knows yet.
+       */
+      over: (Pick<RuleItem, 'name' | 'actions'> & { isUnsure: boolean })[];
     }
   | { kind: 'form' };

@@ -269,17 +269,23 @@ can add the other side too. Never insert into `transfers` directly.
   the one with the lower id.
 
 **Linking from an import.** An import or a rule that finds both sides of a transfer calls `linkLines`
-with `import` or `rule`, inside its own database transaction if it likes, and passes the ids it
-returns to `emit`. It then keeps what the owner decided:
+with `import` or `rule`, inside its own database transaction if it likes. The ids it returns go into the
+one `transactions.changed` that goes out for the whole batch, each once. It keeps what the owner decided:
 
 - A category set by hand stays, also when it is not one for transfers; the line then keeps counting
   as that category. Any other is replaced by the transfer category.
 - Two lines that are linked to each other already are done. It returns no ids and changes nothing.
 
-Rules come first: they decide on the drafts, then the rows are saved and linked, and then
-`transactions.changed` goes out, on which no rules run. The transfer category replaces that of a rule,
-and later runs leave it. One thing waits for the next run: a rule that names an exclusion as off. The
-link sets both exclusions, as nothing says that a rule had left one off, and that run takes it off again.
+Rules come first. They decide on the drafts, and then, in this order:
+
+1. The rows are saved, and `linkLines` links them. The transfer category replaces that of a rule, and
+   later runs leave it.
+2. The link sets both exclusions, also one that a rule names as off. So for each linked side that has a
+   draft: `updateEach(db, [{ id, changes: {}, exclusions: draft.ruleExclusions }], 'rule')`. What is set
+   by hand stays, and a later run has nothing left to change on that side. One thing does wait for it:
+   a side that was there already has no draft, and when a rule names an exclusion of it as off, the run
+   takes it off again.
+3. `transactions.changed` goes out once, on which no rules run.
 
 It refuses any other pair that it does not link, always with a 422 and one of the codes below. A refusal
 changes nothing, also inside a larger database transaction, so catch it and go on with the next pair.
@@ -395,13 +401,15 @@ form, and no message says "always".
   stop the others and does nothing else than give a category, or a name to the payee, which the message
   then says. Otherwise there is a new rule above all others. "Always" never turns a rule on or moves one.
 - The new rule also wins over an older one for some amounts or accounts. The message says that it goes to
-  the top, and names those rules (`over`).
+  the top, and names those rules (`over`), also one that gave no category but stopped the others. Where a
+  rule looks for a pattern in the payee that fits no name known by now, the message says "may".
 - A rule with a pattern is never changed, because a large import may leave it out. One that looks for a
   pattern in the payee is taken to fit, because the import can give a name that no one knows yet.
 - With a bank text the rule looks for that. One for the payee is only made where there is no text.
 - After an entry by hand the offer is about entries by hand, and says so. It changes no rule that names
   payees for imports; the next import that files such a row otherwise has an offer of its own.
-  The rule also looks at imports that come with that name, and the message says that too.
+  The rule also files imports that come with that name, and the message says that too. A rule that is
+  changed stays where it is, so there the message only says it once it was tried (`filesImports`).
 - An imported row without any text gets the form: the next one like it has no payee to go by.
 - It is worked out again when the owner says yes. If another rule is needed by then, it asks once more.
 
@@ -423,6 +431,8 @@ form, and no message says "always".
   slices, so it is made of few statements, however many rules and rows there are. It is the longest
   that others wait: under a second for 30,000 rows, and one to three when each of them gets 10 tags.
   Tags of several rules add up, and so does that time.
+- A pattern on long texts in a script other than Latin takes more time for each step than others. A rule
+  with such patterns is refused too, only later.
 
 **Rules on an import or a sync.** *Before saving*, emit `import.normalise` with `{ db, drafts, slowRuleIds: [] }`. That runs the rules,
 in the phase `rules`, over the drafts as earlier phases left them.
@@ -441,7 +451,7 @@ in the phase `rules`, over the drafts as earlier phases left them.
   names: in the preview, in the result of the import once it is saved, and for a sync, which has no
   preview, with its result.
 - `ruleExclusions` has the exclusions that rules name themselves, apart from what a category brings. It
-  is for `fillFromDraft` below. Leave it as it is.
+  is for `fillFromDraft` below and for a side of a transfer that the import links. Leave it as it is.
 - A listener that fails makes the emit fail. Let it: the preview is not made, nothing is saved, and
   the owner sees the error and can try again. Never go on without the rules, because rows without
   their categories look just like rows that no rule is for. A sync does the same and leaves its cursor
@@ -449,11 +459,12 @@ in the phase `rules`, over the drafts as earlier phases left them.
 
 *What the owner chose in the preview* is set by hand. Put the value on the draft and its field in
 `manualFields`, for example `{ categoryId: null, manualFields: ['category'] }` for "no category". Rules
-leave such a field alone when the preview is made again, and `createTransaction` saves it as set by
-hand (`manual_fields`, and `category_source` `manual`) although the import adds the row. So a run of the
-rules keeps it later on. A choice for a whole category of the file, such as "their Groceries is our
-Food", is a mapping and no such choice. To tell whether the owner has worked on a row since, compare
-its `manual_fields` with those of the draft.
+leave such a field alone when the preview is made again, and `createTransaction` saves it as set by hand
+(`manual_fields`, and `category_source` `manual`) although the import adds the row. So a run of the rules
+keeps it later on. Tags are the exception, because they add up: a draft with `tagIds: []` as the owner's
+choice is saved without any, but a later run adds the tag of a rule. A choice for a whole category of the
+file, such as "their Groceries is our Food", is a mapping and no such choice. To tell whether the owner
+has worked on a row since, compare its `manual_fields` with those of the draft.
 
 *From a draft to a new row*, call `createTransaction(db, values, 'import')`, also for a sync, with the
 draft as `values` except:
@@ -499,12 +510,12 @@ So rules do run again when a pending row clears, on the text the bank posts, but
 chose the first time stays.
 
 *After saving*, outside the database transaction, emit `transactions.changed` once for the batch, with
-`source: 'import'` or `'sync'`, never with `isNew`, and with `ruleIds`: those on the draft of every new
-row and those that `fillFromDraft` returned for every match, one after another with repeats, which is
-how they are counted. Rules do not run on this event,
-except for what the owner has just entered (`isNew`), and then only those with `applyToManual`. That
-includes the other side of a transfer when it is made along with the entry, but not one that was there
-already. An edit never runs them: it would bring back a tag that the owner has just taken off.
+`source: 'import'` or `'sync'`, never with `newIds`, and with `ruleIds`: those on the draft of every new
+row and those that `fillFromDraft` returned for every match, one after another with repeats, which is how
+they are counted. Rules do not run on this event, except on what the owner has just entered (`newIds`),
+and then only those with `applyToManual`. That includes the other side of a transfer when it is made
+along with the entry, but not one that was there already, which is only in `transactionIds`. An edit
+never runs them: it would bring back a tag that the owner has just taken off.
 
 *Undoing an import* does not lower `match_count`. It says how often a rule was of use, not how many
 transactions it stands for now. Emit `transactions.changed` without `ruleIds`.
