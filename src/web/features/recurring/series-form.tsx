@@ -98,9 +98,11 @@ function valuesOf(series: Series | undefined): Values {
 /** What was found in the payments, for the owner to check. */
 function valuesOfFound(found: DetectedSeries): Values {
   const { kind, payeeName, amount, accountId, categoryId, schedule, startDate, matchMode } = found;
+  const { excludeFromPlan, excludeFromReports } = found;
   return {
     ...valuesOf(undefined),
     ...{ kind, payeeName, accountId, categoryId, startDate, matchMode },
+    ...{ excludeFromPlan, excludeFromReports },
     amount: Math.abs(amount),
     schedule: toDraft(schedule, startDate),
   };
@@ -487,6 +489,11 @@ export function SeriesForm({ series, found, ...dialog }: SeriesFormProps) {
               {exclusionLabels[name]}
             </label>
           ))}
+          {(found?.excludeFromPlan || found?.excludeFromReports) && (
+            <p className="text-xs text-muted-foreground">
+              Its latest payment or that account is left out, so this starts left out too.
+            </p>
+          )}
         </div>
       </FormFields>
     </FormDialog>

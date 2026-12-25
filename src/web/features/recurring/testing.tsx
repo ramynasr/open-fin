@@ -70,6 +70,8 @@ export const testDetected = (rest: Partial<DetectedSeries> = {}): DetectedSeries
   schedule: { every: 'month', interval: 1, days: [11] },
   startDate: '2025-07-11',
   matchMode: 'auto',
+  excludeFromPlan: false,
+  excludeFromReports: false,
   count: 8,
   lastDate: '2026-02-11',
   nextDate: '2026-03-11',

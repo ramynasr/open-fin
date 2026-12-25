@@ -6,6 +6,7 @@ import { toLedgerFilter } from '../../../shared/filters.ts';
 import { byCurrency } from '../../../shared/money.ts';
 import {
   onlyAccount,
+  type RecentTransactions,
   type RegisterFilter,
   type Transaction,
   type TransactionListQuery,
@@ -17,6 +18,7 @@ import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { type LedgerFilter, matchedTransactions } from '../../lib/ledger.ts';
 import { readPreferences } from '../../lib/preferences.ts';
+import { readAccounts, readCategories } from '../reference/service.ts';
 import { balancesAfter } from './balances.ts';
 import { readTransfers } from './links.ts';
 
@@ -132,6 +134,25 @@ export function listTransactions(
   };
 }
 
+const recentRows = 5;
+
+/** The rows the register begins with when it is opened. */
+export function recentTransactions(db: Db): RecentTransactions {
+  const { items } = listTransactions(db, {}, { sort: 'date', order: 'desc', limit: recentRows });
+  const named = new Set(
+    items.flatMap(({ accountId, transfer, categoryId, parts }) => [
+      ...[accountId, transfer?.accountId, categoryId],
+      ...parts.map((part) => part.categoryId),
+    ]),
+  );
+  const isNamed = ({ id }: { id: string }) => named.has(id);
+  return {
+    items,
+    accounts: readAccounts(db).filter(isNamed),
+    categories: readCategories(db).filter(isNamed),
+  };
+}
+
 /** How many transactions `listTransactions` finds, and the plain sums of the lines behind them. */
 export function totalTransactions(db: Db, filter: RegisterFilter): TransactionTotals {
   const matched = matchedTransactions(db, ledgerFilterOf(filter));
@@ -162,8 +183,9 @@ export function totalTransactions(db: Db, filter: RegisterFilter): TransactionTo
 function readTransactions(db: Db, ids: string[]): Transaction[] {
   const isLive = isNull(transactions.deletedAt);
   const rows = db
-    .select({ row: transactions, payeeName: payees.name })
+    .select({ row: transactions, payeeName: payees.name, currency: accounts.currency })
     .from(transactions)
+    .innerJoin(accounts, eq(accounts.id, transactions.accountId))
     .leftJoin(payees, eq(payees.id, transactions.payeeId))
     .where(and(inIds(transactions.id, ids), isNull(transactions.parentId), isLive))
     .all();
@@ -192,9 +214,10 @@ function readTransactions(db: Db, ids: string[]): Transaction[] {
     derivedExclusions: row.derivedExclusions,
     transfer: links.get(row.id) ?? null,
   });
-  return rows.map(({ row, payeeName }) => ({
+  return rows.map(({ row, payeeName, currency }) => ({
     ...ownOf(row),
     accountId: row.accountId,
+    currency,
     date: row.date,
     payeeId: row.payeeId,
     payeeName,

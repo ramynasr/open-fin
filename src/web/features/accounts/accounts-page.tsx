@@ -11,6 +11,7 @@ import {
 import { Sparkline } from '@/web/components/charts/sparkline';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { Money } from '@/web/components/money';
+import { MoveHandle } from '@/web/components/move-handle';
 import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState } from '@/web/components/states';
 import { Badge } from '@/web/components/ui/badge';
@@ -21,7 +22,6 @@ import { useAccountDialogs } from './account-dialogs';
 import { AccountFormDialog } from './account-form';
 import { AccountMenu } from './account-menu';
 import { describeAccount, kindLabels } from './labels';
-import { MoveHandle } from './move-handle';
 import { accountsQuery, useReorder } from './queries';
 import { useKeptFocus } from './use-kept-focus';
 

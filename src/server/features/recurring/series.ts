@@ -229,7 +229,7 @@ function payeeNameOf(db: Db, { payeeId, name }: SeriesRow) {
 function keepPastAmounts(db: Db, { id, amount }: SeriesRow, on: string) {
   const isPast = and(lt(occurrences.dueDate, on), isNull(occurrences.amount));
   db.update(occurrences)
-    .set({ amount })
+    .set({ amount, amountIsKept: true })
     .where(and(eq(occurrences.seriesId, id), isPast))
     .run();
 }

@@ -26,7 +26,7 @@ import {
 import { idSchema } from './ids.ts';
 import { countsIn, type LedgerLine } from './ledger.ts';
 import type { CategoryKind, colourNames } from './lists.ts';
-import { byCurrency, type Currency, currencies, currencySchema } from './money.ts';
+import { type Currency, currencySchema, leadingFirst } from './money.ts';
 import { shareOf } from './rounding.ts';
 
 export const reportTypes = ['spending', 'income', 'net'] as const;
@@ -199,8 +199,14 @@ export interface Report<Bucket extends ReportBucket = (typeof reportBuckets)[num
   since?: string | null;
   /** The keys of the buckets, in order and without gaps. */
   periods: string[];
-  /** Only currencies with lines of this type, the default one first. Never added together. */
+  /** Only currencies with lines of this type, never added together. `leads.amount` comes first. */
   currencies: CurrencyReport[];
+  /**
+   * The currency to begin with when only one is drawn large, for each of these figures: the default
+   * one if any period has something of it, otherwise the first by code that has. Null when none has.
+   * With a comparison, something in either of the two periods will do.
+   */
+  leads: Record<'income' | 'spending' | 'amount', Currency | null>;
   /** Only there when a report is asked to compare. */
   comparison?: ReportComparison;
 }
@@ -391,11 +397,32 @@ export function buildReport<Bucket extends ReportBucket>(
 
   const periods = shownPeriods ?? periodsOf(dates.sort(), { from, to }, config.bucket);
   const label = labeller(lines, config, records);
+  const shows = {
+    income: ({ income }: Figure) => income !== 0,
+    // Refunds are in it already unless they are shown apart.
+    spending: ({ spending, refunds }: Figure) =>
+      spending !== 0 || (config.refunds === 'separate' && refunds !== 0),
+  };
+  const own = config.type === 'net' ? [shows.income, shows.spending] : [shows[config.type]];
+  const leadOf = (...sides: ((figure: Figure) => boolean)[]) => {
+    const has = (currency: Currency) =>
+      [...(tallies.get(currency)?.periods.values() ?? [])].some((figure) =>
+        sides.some((isShown) => isShown(figure)),
+      );
+    const order = leadingFirst(has, records.defaultCurrency);
+    return { order, lead: order.find(has) ?? null };
+  };
+  const { order, lead } = leadOf(...own);
   return {
     ...config,
     range: { from, to },
     periods,
-    currencies: currencies.toSorted(byCurrency(records.defaultCurrency)).flatMap((currency) => {
+    leads: {
+      income: leadOf(shows.income).lead,
+      spending: leadOf(shows.spending).lead,
+      amount: lead,
+    },
+    currencies: order.flatMap((currency) => {
       const tally = tallies.get(currency);
       if (!tally) return [];
       const total = tally.figure;

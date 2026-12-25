@@ -10,10 +10,11 @@ import {
 } from './comparison.ts';
 import { addPeriods, type DateRange, daysInRange, periodRange, periodUnit } from './dates.ts';
 import type { LedgerLine } from './ledger.ts';
-import { byCurrency, type Currency, currencies } from './money.ts';
+import { type Currency, leadingFirst } from './money.ts';
 import {
   buildReport,
   type CurrencyReport,
+  type Figure,
   type Report,
   type ReportConfig,
   type ReportGroup,
@@ -64,7 +65,10 @@ export interface Spending {
   comparison: PeriodComparison;
   /** The day the records begin. Null without any. */
   since: string | null;
-  /** The spending report of the period, with a section for each currency in any of the reports. */
+  /**
+   * The spending report of the period, with a section for each currency in any of the reports. Those
+   * with something in the period come first.
+   */
   current: Omit<Report, 'currencies'> & { currencies: SpendingSection[] };
   /** The income report of the period. See `incomeConfig`. */
   income: Report;
@@ -153,11 +157,15 @@ export function buildSpending(
   const sectionOf = (report: Pick<Report, 'currencies'>, currency: Currency) =>
     report.currencies.find((section) => section.currency === currency);
   // The months before count as a whole: a line in the rest of the oldest one is in no other report.
-  const present = currencies
-    .filter((currency) =>
-      [history, income, ...before, ...daysBefore].some((report) => sectionOf(report, currency)),
-    )
-    .sort(byCurrency(records.defaultCurrency));
+  const isIn = (currency: Currency) =>
+    [history, income, ...before, ...daysBefore].some((report) => sectionOf(report, currency));
+  const hasFigure = (figures: Figure[] = []) => figures.some(({ amount }) => amount !== 0);
+  // The page draws the days and the groups of the period, so either is something to begin with.
+  const isShown = (currency: Currency) =>
+    hasFigure(sectionOf(daysNow, currency)?.periods) ||
+    hasFigure(sectionOf(current, currency)?.groups);
+  const present = leadingFirst(isShown, records.defaultCurrency).filter(isIn);
+  const lead = present.find(isShown) ?? null;
 
   return {
     range,
@@ -168,6 +176,7 @@ export function buildSpending(
     history,
     current: {
       ...current,
+      leads: { income: null, spending: lead, amount: lead },
       currencies: present.map((currency): SpendingSection => {
         const section = sectionOf(current, currency);
         const others = before.map((report) => sectionOf(report, currency));

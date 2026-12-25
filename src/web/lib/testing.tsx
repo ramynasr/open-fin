@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render } from '@testing-library/react';
 import { type ReactNode, useState } from 'react';
+import type { LedgerLine } from '@/shared/ledger';
 import type { AccountRef, CategoryRef, Reference } from '@/shared/reference';
 import { referenceQueryOptions } from './reference';
 
@@ -80,6 +81,35 @@ export const testReference: Reference = {
     { id: testId(41), name: 'Northside Fuel', usageCount: 1, defaultCategoryId: null },
   ],
 };
+
+let lines = 0;
+/** A line of the ledger from account 1 in the category that `path` ends in. Positive is money in. */
+export function testLine(
+  date: string,
+  amount: number,
+  path: string[],
+  rest: Partial<LedgerLine> = {},
+): LedgerLine {
+  lines += 1;
+  const id = testId(1000 + lines);
+  const side = amount < 0 ? 'expense' : 'income';
+  return {
+    ...{
+      id,
+      transactionId: id,
+      parentId: null,
+      accountId: testId(1),
+      currency: 'CAD',
+      date,
+      amount,
+    },
+    ...{ payeeId: testId(40), payeeName: 'Harbour Bakery', originalDescription: null, notes: null },
+    ...{ categoryId: path.at(-1) ?? null, rootCategoryId: path[0] ?? null, categoryPath: path },
+    ...{ kind: side, countsAs: side, tagIds: [], status: 'cleared', reviewed: true, flag: null },
+    ...{ recurringOccurrenceId: null, planSection: null, inPlan: true, inReports: true },
+    ...rest,
+  };
+}
 
 /** Renders with the reference data already there, so that nothing is requested. */
 export function renderWithReference(children: ReactNode, client = new QueryClient()) {

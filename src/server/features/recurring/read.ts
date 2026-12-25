@@ -68,7 +68,9 @@ function readAll(db: Db, where: SQL | undefined, on: string): ListedOccurrence[]
         ...{ status, scheduledDate, dueDate, expected, notes },
         amount: payment?.amount ?? expected,
         isEstimate:
-          !payment && own.amount === null && (of.matchMode === 'any' || of.matchMode === 'range'),
+          !payment &&
+          (own.amount === null || own.amountIsKept) &&
+          (of.matchMode === 'any' || of.matchMode === 'range'),
         overdue: status === 'open' && dueDate < on,
         edited:
           // A new amount of the series leaves the old one with what was due before; see `keepPastAmounts`.

@@ -608,7 +608,9 @@ it('has a card for the overview that needs nothing around it', async () => {
     { ...stored(52, {}, 'no_items'), name: 'Empty' },
     stored(53, { name: 'Fourth' }),
   ]);
-  const rootRoute = createRootRoute({ component: () => <TrackersCard most={3} /> });
+  const rootRoute = createRootRoute({
+    component: () => <TrackersCard title="Trackers" most={3} />,
+  });
   const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory() });
   render(
     <QueryClientProvider client={new QueryClient()}>

@@ -24,7 +24,7 @@ export function readReference(db: Db, includeHidden: boolean): Reference {
   };
 }
 
-function readAccounts(db: Db): Reference['accounts'] {
+export function readAccounts(db: Db): Reference['accounts'] {
   const { id, name, kind, type, currency, closedAt, hidden, sortOrder } = accounts;
   return db
     .select({ id, name, kind, type, currency, closedAt, hidden, sortOrder })

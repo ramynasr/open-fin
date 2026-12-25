@@ -5,7 +5,7 @@ import type { TransactionRow } from '@/shared/transactions';
 import { Money, useAmountsHidden } from '@/web/components/money';
 import { categoryIcon } from '@/web/lib/category-icons';
 import { seriesColor } from '@/web/lib/chart-colors';
-import { currencyOf, type Lookup } from './lookup';
+import type { Lookup } from './lookup';
 import type { RegisterRow } from './part-rows';
 
 export interface CellProps {
@@ -76,9 +76,9 @@ export function TagsCell({ tagIds, lookup }: { tagIds: string[]; lookup: Lookup 
   );
 }
 
-export function AmountCell({ row, lookup }: CellProps) {
+export function AmountCell({ row }: Pick<CellProps, 'row'>) {
   const isHidden = useAmountsHidden();
-  const currency = currencyOf(row, lookup);
+  const { currency } = row;
   const amount = <Money amount={row.matchedAmount} currency={currency} tone="direction" />;
   if (!row.matchedPartIds) return amount;
   const whole = isHidden ? 'more' : formatMoney(row.amount, currency);

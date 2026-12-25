@@ -13,6 +13,19 @@ export const byCurrency =
   (a: Currency, b: Currency): number =>
     Number(b === first) - Number(a === first) || a.localeCompare(b);
 
+/**
+ * The currencies in the order to show them: first those with something to show, and among equals the
+ * owner's default, `first`, then by code. What is behind the first can be drawn large, and is never all
+ * zeros while another has figures.
+ */
+export const leadingFirst = (
+  has: (currency: Currency) => boolean,
+  first: Currency = defaultCurrency,
+): Currency[] => {
+  const rank = (currency: Currency) => 2 * Number(has(currency)) + Number(currency === first);
+  return currencies.toSorted((a, b) => rank(b) - rank(a) || a.localeCompare(b));
+};
+
 export const moneySchema = z.int();
 
 /** Digits, or groups of three with the same mark between all of them: "1,234,567". */

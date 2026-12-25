@@ -110,6 +110,7 @@ test('no page shows an amount while amounts are hidden', async ({ page, freshApp
 
   // First that amounts are found where there are some. Else a page that is empty would pass.
   const withAmounts = [
+    '/',
     '/transactions',
     '/transactions/transfers',
     '/accounts',

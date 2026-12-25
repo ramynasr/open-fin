@@ -1,0 +1,1 @@
+ALTER TABLE `recurring_occurrences` ADD `amount_is_kept` integer DEFAULT false NOT NULL;
