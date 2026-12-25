@@ -21,7 +21,7 @@ export function PeriodSwitcher({ value, onChange, since, max }: PeriodSwitcherPr
   // A link can lead to before the records.
   const min = first < value ? first : value;
   if (unit === 'month') {
-    return <MonthSwitcher value={value} onChange={onChange} min={min} max={max} />;
+    return <MonthSwitcher {...{ value, onChange, min, max }} thisMonth={max} />;
   }
   const options: string[] = [];
   for (let key = max; key >= min; key = addPeriods(key, -1)) options.push(key);
