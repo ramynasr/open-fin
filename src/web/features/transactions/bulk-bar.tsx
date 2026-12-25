@@ -101,7 +101,7 @@ export function BulkBar({ selected, onDone }: BulkBarProps) {
         <DropdownMenuTrigger render={<Button variant="outline" size="sm" disabled={isBusy} />}>
           <Ellipsis aria-hidden /> More
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuContent align="end" className="w-56" data-bottom-bar>
           <DropdownMenuItem onClick={() => openForm('payee')}>Change payee</DropdownMenuItem>
           <DropdownMenuItem onClick={() => openForm('notes')}>Change notes</DropdownMenuItem>
           <DropdownMenuItem onClick={() => apply({ reviewed: false })}>
