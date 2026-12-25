@@ -871,6 +871,7 @@ describe('settings', () => {
     const { kinds } = body as NoticeSettings;
     expect(kinds.map(({ name }) => name)).toEqual([
       'Bill due soon',
+      'Goal reached',
       'Large deposit',
       'Large expense',
       'Low balance',

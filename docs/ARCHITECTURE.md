@@ -369,9 +369,9 @@ registerNoticeKind(billDue);
 
 - `look` only reads, and returns everything that is so now, the most important first. It does not have to
   know what was told before: `notification_marks` keeps that, also after a notice is cleared away.
-- `tells: 'each'` tells every subject once and for good: a transaction, a due date, a goal that is reached.
+- `tells: 'each'` tells every subject once and for good: a transaction, a due date.
   `tells: 'change'` tells that something became so, and again only after it was not so in between: a low
-  balance, a tracker over its target. It must return the subjects where it is not so as well, with
+  balance, a tracker over its target, a goal that is reached. It must return the subjects where it is not so as well, with
   `holds: false`, and a subject that it sees for the first time is only remembered.
 - `period` is for what starts afresh, such as `period: '2026-12'` for a tracker with a monthly target. A
   subject that was seen in an earlier period is told from the first day of the next one.
@@ -413,6 +413,7 @@ What is told, and when:
 | `uncategorised` | Each time there come to be more than 25 (a setting), and once a day at most | Transactions without a category that are not reviewed, as many as the register shows |
 | `bill_due` | The series and the due date | Open occurrences of the next 3 days (a setting), and those of the last 7 days (a setting) that were never told, because the server was off. Not what was due before the series was entered, nor from the day one of its accounts was closed |
 | `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
+| `goal_reached` | Each time what is saved comes to the target | Active goals, also right after a change to a goal or its entries. One that is completed or archived, or has money set aside in a closed account, is remembered without a word, so reopening it is no news |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
