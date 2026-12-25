@@ -1,0 +1,399 @@
+import { useQuery } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { ArrowLeft, ArrowRight, SearchX } from 'lucide-react';
+import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react';
+import { filterToParams } from '@/shared/filters';
+import { type ImportBatch, type ImportPreview, importCommit } from '@/shared/imports';
+import { ConfirmDialog } from '@/web/components/confirm-dialog';
+import { Field } from '@/web/components/field';
+import { Money } from '@/web/components/money';
+import { PageShell } from '@/web/components/page-shell';
+import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { Button, buttonVariants } from '@/web/components/ui/button';
+import { Checkbox } from '@/web/components/ui/checkbox';
+import { Input } from '@/web/components/ui/input';
+import { focusPage } from '@/web/features/accounts/use-kept-focus';
+import { ApiError } from '@/web/lib/api';
+import { formatDate } from '@/web/lib/date-text';
+import { plural } from '@/web/lib/plural';
+import { useReference } from '@/web/lib/reference';
+import { describeCounts, describeDays, formatMoment, nameOf, roleLabels, taskText } from './labels';
+import { batchQuery, isPreview, useCommit, useDiscard, useRefresh, useRows } from './queries';
+import { blockerId } from './question';
+import { Rows, type Shown } from './rows';
+import { Categories, halfId, Panel, Reading, Routes } from './setup';
+import { useUndo } from './undo';
+import { type Changes, useChanges } from './use-changes';
+
+/** Give it the import as its `key`. */
+export function ImportPage({ importId }: { importId: string }) {
+  const { data, error, refetch } = useQuery(batchQuery(importId));
+  const status = error instanceof ApiError ? error.status : null;
+  if (data && isPreview(data)) return <Preview preview={data} error={error} />;
+  if (data) return <Finished batch={data} />;
+  return (
+    <PageShell title="Import">
+      {status === 404 || status === 400 ? (
+        <EmptyState
+          icon={SearchX}
+          title="No such import"
+          description="It may have been thrown away."
+          action={
+            <Link to="/settings/import" className={buttonVariants()}>
+              See your imports
+            </Link>
+          }
+        />
+      ) : error ? (
+        <ErrorState description={error.message} onRetry={() => void refetch()} />
+      ) : (
+        <LoadingState label="Loading the import" />
+      )}
+    </PageShell>
+  );
+}
+
+const AllImports = () => (
+  <Link to="/settings/import" className={buttonVariants({ variant: 'ghost' })}>
+    <ArrowLeft />
+    All imports
+  </Link>
+);
+
+/** `error` says why the preview could not be asked for again. */
+function Preview({ preview, error }: { preview: ImportPreview; error: Error | null }) {
+  const { id, routes, categories, firstDate, lastDate, proposed } = preview;
+  const navigate = useNavigate();
+  const changes = useChanges(preview);
+  const [chosen, setChosen] = useState<Shown>('all');
+  // Another account or mapping can leave no row of the kind that was chosen.
+  const shownRows = chosen !== 'all' && proposed[chosen] === 0 ? 'all' : chosen;
+  const rowsShown = useRows(preview, shownRows === 'all' ? null : shownRows);
+  const [isAsking, setIsAsking] = useState(false);
+  const discard = useDiscard(async () => {
+    await navigate({ to: '/settings/import' });
+    focusPage();
+  });
+  const rows = routes.reduce((sum, route) => sum + route.rows, 0);
+  return (
+    <PageShell
+      title={nameOf(preview)}
+      description={[plural(rows, 'row'), describeDays(firstDate, lastDate)]
+        .filter(Boolean)
+        .join(', ')}
+      actions={
+        <>
+          <AllImports />
+          <Button variant="outline" onClick={() => setIsAsking(true)}>
+            Throw away…
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Remarks preview={preview} />
+        <Routes changes={changes} />
+        <Reading changes={changes} />
+        {categories.length > 0 && <Categories changes={changes} />}
+        <Rows changes={changes} query={rowsShown} chosen={shownRows} onChoose={setChosen} />
+        <Commit preview={preview} changes={changes} rows={rowsShown} error={error} />
+      </div>
+      <ConfirmDialog
+        open={isAsking}
+        onOpenChange={setIsAsking}
+        title={`Throw away ${nameOf(preview)}?`}
+        description="Nothing from it was saved. You can choose the file again later."
+        confirmLabel="Throw away"
+        destructive
+        pending={discard.isPending}
+        onConfirm={() => discard.mutate(id)}
+      />
+    </PageShell>
+  );
+}
+
+/** What the owner should know about the file as a whole. */
+function Remarks({ preview }: { preview: ImportPreview }) {
+  const { importedBefore, linesLeftOut, hasInvestments, balanceDisagrees, newTags } = preview;
+  const { duplicate, deleted, match } = preview.proposed;
+  const known = duplicate + deleted + match;
+  const isCompared = preview.counts !== null && known + preview.proposed.new > 0;
+  const before = `${plural(known, 'row')} of it ${known === 1 ? 'was' : 'were'} recognised.`;
+  const remarks = [
+    importedBefore &&
+      [
+        `You imported this same file on ${formatMoment(importedBefore)}.`,
+        isCompared &&
+          (known > 0 ? before : 'None of its rows were recognised, so they would come in again.'),
+      ]
+        .filter(Boolean)
+        .join(' '),
+    hasInvestments && 'The file also has investments. Open Fin does not import those.',
+    linesLeftOut > 0 &&
+      `${plural(linesLeftOut, 'line')} without a date ${linesLeftOut === 1 ? 'was' : 'were'} left out, such as a total.`,
+    balanceDisagrees &&
+      'The balances in the file do not agree with its amounts, so they are not used.',
+    newTags.length > 0 && `These tags will be added: ${newTags.join(', ')}.`,
+  ].filter((remark) => typeof remark === 'string');
+  if (remarks.length === 0) return null;
+  return (
+    <ul className="space-y-1 rounded-xl border bg-card px-4 py-3 sm:px-5">
+      {remarks.map((remark) => (
+        <li key={remark}>{remark}</li>
+      ))}
+    </ul>
+  );
+}
+
+const profileNameSchema = importCommit.shape.profileName.unwrap();
+
+/** The totals, what is still open, and the button that saves the import. */
+function Commit({
+  preview,
+  changes: { half, isPending: isChanging },
+  rows,
+  error,
+}: {
+  preview: ImportPreview;
+  changes: Changes;
+  rows: ReturnType<typeof useRows>;
+  error: Error | null;
+}) {
+  const { id, plan, counts, sums, balances, blockers, routes, mapping, mappingFrom } = preview;
+  const accounts = useReference().data?.accounts;
+  const [isKept, setIsKept] = useState(false);
+  const [name, setName] = useState('');
+  const [nameError, setNameError] = useState<string>();
+  const nameInput = useRef<HTMLInputElement>(null);
+  const checkId = useId();
+  const refresh = useRefresh(id);
+  const { commit, isPending: isSaving } = useCommit(id, focusPage);
+
+  const { added = 0, restored = 0, matched = 0, invalid = 0, ...others } = counts ?? {};
+  const inOtherAccounts = routes
+    .filter(({ accountId }) => accountId === null)
+    .reduce((sum, route) => sum + route.rows, 0);
+  const leftOut = Object.values(others).reduce((sum, count) => sum + count, inOtherAccounts);
+  const total = added + restored + matched;
+
+  // The server says whether the reading is complete. All that the page adds is whether it shows that
+  // very reading, which can only hold the import back.
+  const isLoading = isChanging || (!rows.isCurrent && rows.isFetching);
+  const isStale = !isLoading && (!rows.isCurrent || error !== null);
+  const open = [
+    ...blockers.map((blocker) => ({ id: blockerId(blocker), text: taskText(blocker) })),
+    ...(half ? [{ id: halfId, text: `Choose the column for “${roleLabels[half]}”` }] : []),
+  ];
+  const isHeld = open.length > 0 || isLoading || isStale;
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (isHeld) return;
+    if (!isKept) return commit({ expect: plan });
+    const { data: profileName, error } = profileNameSchema.safeParse(name);
+    setNameError(error?.issues[0]?.message);
+    if (error) nameInput.current?.focus();
+    else commit({ expect: plan, profileName });
+  }
+  return (
+    <Panel title="What will happen">
+      <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Total label="Added" count={added + restored}>
+          {sums.map(({ currency, moneyIn, moneyOut }) => (
+            <span key={currency} className="block">
+              <Money amount={moneyIn} currency={currency} /> in,{' '}
+              <Money amount={-moneyOut} currency={currency} /> out
+            </span>
+          ))}
+          {restored > 0 && `${plural(restored, 'deleted one')} brought back`}
+        </Total>
+        <Total label="Matched" count={matched}>
+          Get the details of the bank
+        </Total>
+        <Total label="Left out" count={leftOut}>
+          Nothing changes for these
+          {inOtherAccounts > 0 && `. ${plural(inOtherAccounts, 'row')} of an account you leave out`}
+        </Total>
+        {invalid > 0 && (
+          <Total label="Cannot be read" count={invalid}>
+            These will be missing. Look at them in the rows above.
+          </Total>
+        )}
+      </dl>
+      {balances.map(({ accountId, date, balance, kept }) => {
+        const account = accounts?.find((item) => item.id === accountId);
+        if (!account) return null;
+        return (
+          <p key={`${accountId} ${date}`}>
+            {account.name} held <Money amount={balance} currency={account.currency} /> on{' '}
+            {formatDate(date)}, says the file.{' '}
+            {kept ? 'Your own balance for that day stays.' : 'Its balance will follow that.'}
+          </p>
+        );
+      })}
+      <form className="space-y-3" noValidate onSubmit={submit}>
+        {mapping && mappingFrom !== 'profile' && (
+          <div className="space-y-2">
+            <span className="flex min-h-8 items-center gap-2">
+              <Checkbox id={checkId} checked={isKept} onCheckedChange={setIsKept} />
+              <label htmlFor={checkId}>Give this way to read a file a name</label>
+            </span>
+            {isKept && (
+              <div className="max-w-sm">
+                <Field
+                  label="Name"
+                  hint="Files like this one are read the same way next time."
+                  error={nameError}
+                >
+                  {(control) => (
+                    <Input
+                      {...control}
+                      ref={nameInput}
+                      placeholder="Such as “Chequing download”"
+                      className="max-md:h-10"
+                      maxLength={80}
+                      value={name}
+                      onChange={(event) => {
+                        setName(event.target.value);
+                        setNameError(undefined);
+                      }}
+                    />
+                  )}
+                </Field>
+              </div>
+            )}
+          </div>
+        )}
+        {open.length > 0 && (
+          <div>
+            <p className="font-medium">Before you can import:</p>
+            <ul aria-label="Still open" className="list-disc pl-5">
+              {open.map(({ id, text }) => (
+                <li key={id}>
+                  <button
+                    type="button"
+                    className="rounded-sm py-0.5 text-left underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:py-2"
+                    onClick={() => document.getElementById(id)?.focus()}
+                  >
+                    {text}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {isStale && (
+          <div role="alert" className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <p className="text-destructive">
+              The rows on this page may be out of date
+              {(error ?? rows.error) && `: ${(error ?? rows.error)?.message}`}
+            </p>
+            <Button variant="outline" className="max-md:h-10" onClick={() => void refresh()}>
+              Load them again
+            </Button>
+          </div>
+        )}
+        <div data-bottom-bar className="flex flex-wrap items-center gap-3">
+          <Button
+            type="submit"
+            size="lg"
+            // The shared button only dims when it cannot take focus.
+            className="max-md:h-11 data-disabled:opacity-50"
+            disabled={isHeld || isSaving}
+            focusableWhenDisabled
+          >
+            {isSaving
+              ? 'Importing…'
+              : total > 0
+                ? `Import ${plural(total, 'transaction')}`
+                : open.length > 0
+                  ? 'Import'
+                  : 'Finish without changes'}
+          </Button>
+          {isLoading && (
+            <span role="status" className="text-muted-foreground">
+              Reading the rows…
+            </span>
+          )}
+        </div>
+      </form>
+    </Panel>
+  );
+}
+
+const Total = ({
+  label,
+  count,
+  children,
+}: {
+  label: string;
+  count: number;
+  children: ReactNode;
+}) => (
+  <div>
+    <dt className="text-muted-foreground">{label}</dt>
+    <dd>
+      <span className="block text-2xl font-semibold tabular-nums">
+        {count.toLocaleString('en-CA')}
+      </span>
+      {count > 0 && <span className="text-xs text-muted-foreground">{children}</span>}
+    </dd>
+  </div>
+);
+
+/** An import that is saved, or was undone. */
+function Finished({ batch }: { batch: ImportBatch }) {
+  const { status, counts, accountIds, firstDate, lastDate, committedAt, undoneAt } = batch;
+  const accounts = useReference().data?.accounts;
+  const { ask, isAsking, dialog } = useUndo();
+  const isIn = status === 'committed';
+  const dates =
+    firstDate && lastDate ? { kind: 'fixed' as const, from: firstDate, to: lastDate } : null;
+  const on = (time: string | null) => (time ? ` on ${formatMoment(time)}` : '');
+  return (
+    <PageShell
+      title={nameOf(batch)}
+      description={describeDays(firstDate, lastDate) ?? undefined}
+      actions={<AllImports />}
+    >
+      <Panel title={isIn ? `Imported${on(committedAt)}` : `Undone${on(undoneAt)}`}>
+        <p>
+          {isIn
+            ? counts && `${describeCounts(counts)}.`
+            : 'What it added is gone, apart from transactions you had changed and chose to keep. You can import the file again.'}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {isIn &&
+            accounts
+              ?.filter(({ id }) => accountIds.includes(id))
+              .map(({ id, name }) => (
+                <Link
+                  key={id}
+                  to="/transactions"
+                  // The register knows these params; see src/shared/filters.ts.
+                  search={filterToParams({ accountIds: [id], ...(dates && { dates }) }) as never}
+                  className={buttonVariants({ variant: 'outline', className: 'max-w-full' })}
+                >
+                  <span className="truncate">See them in {name}</span>
+                  <ArrowRight />
+                </Link>
+              ))}
+          <Link to="/settings/import" className={buttonVariants({ variant: 'outline' })}>
+            Import another file
+          </Link>
+          {isIn && (
+            <Button
+              variant="outline"
+              disabled={isAsking}
+              focusableWhenDisabled
+              onClick={() => ask(batch)}
+            >
+              Undo…
+            </Button>
+          )}
+        </div>
+      </Panel>
+      {dialog}
+    </PageShell>
+  );
+}
