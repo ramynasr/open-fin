@@ -1,6 +1,7 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { Toaster, toast } from 'sonner';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TransactionRow } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
 import { renderWithReference, testId } from '@/web/lib/testing';
@@ -10,6 +11,7 @@ import { partlyFound, refusal, stubServer, testPart, testRow } from './testing';
 import { useTransactionEditor } from './use-transaction-editor';
 
 afterEach(() => {
+  toast.dismiss();
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -142,6 +144,69 @@ it('drops what was loaded again when that dialog is gone by then', async () => {
   fireEvent.click(screen.getByText('Northside Fuel'));
   await settle();
   expect(field('Payee').value).toBe('Northside Fuel');
+});
+
+describe('opening the other side of a transfer', () => {
+  const link = { id: testId(200), transactionId: testId(110), partId: null, accountId: testId(2) };
+  /** Asks for the other side, which comes when `arrive` is called. A save waits for `save`. */
+  async function ask() {
+    const other = Promise.withResolvers<void>();
+    const saving = Promise.withResolvers<void>();
+    const changes = await show(
+      [testRow(100, { transfer: { ...link, mirrorsAmount: true } })],
+      async (_, method) => {
+        await (method === 'GET' ? other : saving).promise;
+        return method === 'GET'
+          ? testRow(110, { payeeName: 'Northside Fuel', amount: 1250 })
+          : testRow(100, { notes: 'Typed' });
+      },
+    );
+    render(<Toaster />);
+    fireEvent.click(screen.getByText('Harbour Bakery'));
+    press('Open the other side');
+    return {
+      changes,
+      arrive: () => act(async () => other.resolve()),
+      save: () => act(async () => saving.resolve()),
+    };
+  }
+
+  it('takes the place of a form that nothing was changed in', async () => {
+    const { arrive } = await ask();
+    await arrive();
+    await waitFor(() => expect(field('Payee').value).toBe('Northside Fuel'));
+  });
+
+  it('does not take the place of a form that was changed meanwhile, and says so', async () => {
+    const { arrive, changes } = await ask();
+    type('Notes', 'Typed');
+    await arrive();
+    expect(await screen.findByText(/Save or cancel your changes first/)).toBeTruthy();
+    expect(field('Payee').value).toBe('Harbour Bakery');
+    expect(field('Notes').value).toBe('Typed');
+    expect(changes()).toEqual([]);
+  });
+
+  it('does not take the place of a form that is being saved', async () => {
+    const { arrive, save, changes } = await ask();
+    type('Notes', 'Typed');
+    press('Save');
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    await arrive();
+    expect(field('Payee').value).toBe('Harbour Bakery');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' }).disabled).toBe(true);
+    await save();
+    await isClosed();
+  });
+
+  it('does not take the place of the question about deleting both sides', async () => {
+    const { arrive } = await ask();
+    press('Delete');
+    await screen.findByRole('alertdialog');
+    await arrive();
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    press('Delete only this');
+  });
 });
 
 it('makes an open report ask again after a split is saved', async () => {

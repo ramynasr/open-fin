@@ -30,7 +30,7 @@ const pair = (number: number, date: string): TransferSuggestion => {
 };
 
 const undoOf = (ids: string[]) => ({
-  lines: ids.map((id) => ({ id, categoryId: null, chosenBy: null })),
+  lines: ids.map((id) => ({ id, categoryId: null, chosenBy: null, givenId: null })),
   isRejected: false,
 });
 
