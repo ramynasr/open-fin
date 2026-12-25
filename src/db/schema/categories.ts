@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { type AnySQLiteColumn, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
-import { categoryKinds } from '../../shared/lists.ts';
+import { categoryKinds, systemCategories } from '../../shared/lists.ts';
 import { colour, flag, id, nameColumns, position, timestamps } from './columns.ts';
 
 /** Uncategorised is not a row here: it is a transaction whose `categoryId` is null. */
@@ -18,7 +18,7 @@ export const categories = sqliteTable(
     icon: text(),
     hidden: flag(false),
     /** Set on categories the app itself relies on, which cannot be deleted. */
-    systemKey: text({ enum: ['transfer', 'card_payment', 'balance_adjustment'] }).unique(),
+    systemKey: text({ enum: systemCategories }).unique(),
     sortOrder: position(),
     ...timestamps(),
   },

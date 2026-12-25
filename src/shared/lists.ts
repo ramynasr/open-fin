@@ -10,8 +10,14 @@ export const accountTypes = [
   'loan',
 ] as const;
 
+/** What a type belongs to, in the order the app lists them. */
+export const accountKinds = ['cash', 'credit', 'loan'] as const;
+
 export const categoryKinds = ['income', 'expense', 'transfer'] as const;
 export type CategoryKind = (typeof categoryKinds)[number];
+
+/** Categories the app itself relies on. */
+export const systemCategories = ['transfer', 'card_payment', 'balance_adjustment'] as const;
 
 export const transactionStatuses = ['pending', 'cleared'] as const;
 export const transactionFlags = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'] as const;
