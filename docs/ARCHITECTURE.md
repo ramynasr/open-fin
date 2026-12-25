@@ -290,6 +290,7 @@ invented data in all its states.
 |---|---|
 | `DataTable` | Every list of records: sorting, selection, sections, sub-rows, loading on scroll, cards below 640 px |
 | `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list |
+| `Field` | A control in a form with its label, a hint, and what is wrong with it |
 | `ConfirmDialog` | Asking before an action; `typeToConfirm` when it cannot be undone |
 | `StatCard`, `DeltaBadge` | One headline figure; how a figure compares, and whether that is good |
 | `ProgressBar` | A figure against a target: a `limit` such as a tracker, or a `goal` |

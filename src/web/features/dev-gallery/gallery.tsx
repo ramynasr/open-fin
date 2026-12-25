@@ -11,6 +11,7 @@ import { Heatgrid, type HeatgridColumn } from '@/web/components/charts/heatgrid'
 import { Sparkline } from '@/web/components/charts/sparkline';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { DeltaBadge } from '@/web/components/delta-badge';
+import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
 import { PageShell } from '@/web/components/page-shell';
 import { ProgressBar } from '@/web/components/progress-bar';
@@ -50,6 +51,9 @@ export default function Gallery() {
         </Section>
         <Section title="Dates">
           <DateDemo />
+        </Section>
+        <Section title="Fields">
+          <FieldDemo />
         </Section>
         <Section title="Form">
           <FormDemo />
@@ -217,6 +221,24 @@ function DialogDemo() {
         typeToConfirm="Everyday"
         onConfirm={close}
       />
+    </div>
+  );
+}
+
+function FieldDemo() {
+  const [icon, setIcon] = useState<string | null>('coffee');
+  return (
+    <div className="grid gap-4 rounded-xl border bg-card p-4 sm:grid-cols-2 lg:grid-cols-4">
+      <Field label="Nickname">{(control) => <Input {...control} />}</Field>
+      <Field label="Institution" hint="As it is on your statements.">
+        {(control) => <Input {...control} />}
+      </Field>
+      <Field label="Last four digits" hint="Tells two cards apart." error="Enter four digits">
+        {(control) => <Input defaultValue="12" {...control} />}
+      </Field>
+      <Field label="Symbol" hint="A picker names itself.">
+        <IconPicker label="Symbol" value={icon} onChange={setIcon} />
+      </Field>
     </div>
   );
 }

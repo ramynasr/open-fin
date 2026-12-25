@@ -8,6 +8,7 @@ import { categoryKinds } from '@/shared/lists';
 import { recordColour, recordName } from '@/shared/records';
 import { ColorSwatchPicker, IconPicker } from '@/web/components/appearance-pickers';
 import { CategoryPicker } from '@/web/components/category-picker';
+import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
 import { SegmentedControl } from '@/web/components/segmented-control';
 import { Button } from '@/web/components/ui/button';
@@ -15,7 +16,6 @@ import { api, send } from '@/web/lib/api';
 import { kindLabels } from '@/web/lib/kind-labels';
 import { clashIn, type DialogProps, useRecordChange } from '../records/changes';
 import { formErrors, NameField } from '../records/dialogs';
-import { Field } from '../records/parts';
 import { mergeCategory } from './api';
 
 export type CategoryTree = ReturnType<typeof treeOf<CategoryItem>>;

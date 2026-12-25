@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { Ellipsis } from 'lucide-react';
-import { type ReactNode, useEffect, useEffectEvent, useId, useRef } from 'react';
+import { type ReactNode, useEffect, useEffectEvent, useRef } from 'react';
 import { type Filter, filterToParams } from '@/shared/filters';
 import type { Usage } from '@/shared/records';
 import { Button } from '@/web/components/ui/button';
@@ -10,47 +10,6 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from '@/web/components/ui/dropdown-menu';
-
-type ControlProps = { id: string; 'aria-describedby': string; 'aria-invalid': boolean };
-
-interface FieldProps {
-  label: string;
-  hint?: ReactNode;
-  error?: ReactNode;
-  /** A control that names itself, such as a picker, or a function that ties one to its label. */
-  children: ReactNode | ((control: ControlProps) => ReactNode);
-}
-
-/** A control in a form with its label, a hint, and what is wrong with it. */
-export function Field({ label, hint, error, children }: FieldProps) {
-  const id = useId();
-  const noteId = `${id}note`;
-  const isTied = typeof children === 'function';
-  return (
-    <div className="min-w-0 space-y-1.5">
-      {isTied ? (
-        <label htmlFor={id} className="block font-medium">
-          {label}
-        </label>
-      ) : (
-        <div aria-hidden className="font-medium">
-          {label}
-        </div>
-      )}
-      {isTied
-        ? children({ id, 'aria-describedby': noteId, 'aria-invalid': Boolean(error) })
-        : children}
-      <div id={noteId} className="space-y-1 text-xs text-muted-foreground empty:hidden">
-        {error && (
-          <div role="alert" className="text-destructive">
-            {error}
-          </div>
-        )}
-        {hint && <div>{hint}</div>}
-      </div>
-    </div>
-  );
-}
 
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count.toLocaleString('en-CA')} ${count === 1 ? one : many}`;

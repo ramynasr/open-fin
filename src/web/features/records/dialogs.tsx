@@ -4,13 +4,14 @@ import { toast } from 'sonner';
 import { none } from '@/shared/filters';
 import { isUsed, type Usage } from '@/shared/records';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
+import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
 import { ErrorState, LoadingState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
 import { featureQuery } from '@/web/lib/invalidation';
 import { clashIn, type DialogProps, holders, type RecordFeature, useRecordChange } from './changes';
-import { describeUsage, Field } from './parts';
+import { describeUsage } from './parts';
 
 /** The words for one record of a feature. */
 export const nouns: Record<RecordFeature, string> = {
