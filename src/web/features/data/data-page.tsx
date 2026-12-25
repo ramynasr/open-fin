@@ -26,10 +26,13 @@ export function DataPage() {
   const check = useCheckBackup();
   const restore = useRestore();
   const chooser = useRef<HTMLInputElement>(null);
+  const chooserButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [isAsking, setIsAsking] = useState(false);
   const { data: replaced = [] } = useQuery(replacedQuery);
   const [toDelete, setToDelete] = useState<ReplacedDatabase | null>(null);
+  /** The one that the question was about last. */
+  const asked = useRef<string | null>(null);
   const remove = useDeleteReplaced(() => setToDelete(null));
 
   const ask = { onSuccess: () => setIsAsking(true) };
@@ -67,8 +70,12 @@ export function DataPage() {
             }}
           />
           <Button
+            ref={chooserButton}
             variant="outline"
+            className="data-disabled:opacity-50"
             disabled={check.isPending}
+            // It has the focus, and gets it back when the question after the check is closed.
+            focusableWhenDisabled
             onClick={() => chooser.current?.click()}
           >
             <Upload aria-hidden />
@@ -101,7 +108,9 @@ export function DataPage() {
                     </span>
                     <Button
                       variant="outline"
+                      className="data-disabled:opacity-50"
                       disabled={check.isPending}
+                      focusableWhenDisabled
                       aria-label={`Go back to the records replaced ${when}`}
                       onClick={() => check.mutate({ replacedId: kept.id }, ask)}
                     >
@@ -110,7 +119,10 @@ export function DataPage() {
                     <Button
                       variant="ghost"
                       aria-label={`Delete the records replaced ${when}`}
-                      onClick={() => setToDelete(kept)}
+                      onClick={() => {
+                        asked.current = kept.id;
+                        setToDelete(kept);
+                      }}
                     >
                       Delete…
                     </Button>
@@ -143,7 +155,13 @@ export function DataPage() {
       <ConfirmDialog
         open={toDelete !== null}
         onOpenChange={(open) => !open && setToDelete(null)}
-        finalFocus={() => heading.current}
+        finalFocus={() => {
+          const deleted = remove.data?.id;
+          if (!deleted || deleted !== asked.current) return null;
+          // Its button goes, and with the last one the whole list, now or in a moment.
+          const isLast = replaced.every(({ id }) => id === deleted);
+          return isLast ? chooserButton.current : heading.current;
+        }}
         title="Delete these replaced records?"
         description="You can no longer go back to them after this."
         confirmLabel="Delete them"
@@ -160,7 +178,7 @@ function Summary({ found }: { found: CheckedBackup }) {
   const dates = from && to && `, from ${formatDate(from)} to ${formatDate(to)}`;
   return (
     <>
-      {createdAt ? `This backup was made ${time.format(new Date(createdAt))}. It` : 'This file'} has{' '}
+      {createdAt ? `This backup from ${time.format(new Date(createdAt))}` : 'This file'} has{' '}
       {amountOf(accounts, 'account')} and {amountOf(transactions, 'transaction')}
       {dates}.{isUpgraded && ' It is from an older version of Open Fin and was brought up to date.'}{' '}
       Everything you have now is replaced, on every device, and kept under “Replaced records”.

@@ -46,7 +46,10 @@ export const giveUpRestore = () => void send(api.data.restore.$delete()).catch((
 export function useDeleteReplaced(onDeleted: () => void) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => send(api.data.replaced[':id'].$delete({ param: { id } })),
+    async mutationFn(id: string) {
+      await send(api.data.replaced[':id'].$delete({ param: { id } }));
+      return { id };
+    },
     onSuccess: () => {
       toast.success('The replaced records are deleted');
       onDeleted();

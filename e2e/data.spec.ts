@@ -42,12 +42,19 @@ test('a backup brings the old records back on every open page, and one can go ba
   await other.goto(`${freshApp.url}/settings/tags`);
   await expect(other.getByText('Added later')).toBeVisible();
 
-  const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Choose a backup…' }).press('Enter');
-  await (await chooser).setFiles(file);
-  await expect(page.getByRole('alertdialog')).toContainText(
-    /accounts and [\d,]+ transactions, from/,
-  );
+  const button = page.getByRole('button', { name: 'Choose a backup…' });
+  const choose = async () => {
+    const chooser = page.waitForEvent('filechooser');
+    await button.press('Enter');
+    await (await chooser).setFiles(file);
+    await expect(page.getByRole('alertdialog')).toContainText(
+      /accounts and [\d,]+ transactions, from/,
+    );
+  };
+  await choose();
+  await page.keyboard.press('Escape');
+  await expect(button).toBeFocused();
+  await choose();
   await confirm(page);
   await expect(page.locator('main')).toBeFocused();
 
@@ -57,6 +64,21 @@ test('a backup brings the old records back on every open page, and one can go ba
 
   await page.getByRole('button', { name: /^Go back to the records/ }).press('Enter');
   await confirm(page);
+
+  const kept = page.getByRole('button', { name: /^Delete the records replaced/ });
+  for (const left of [1, 0]) {
+    await kept.first().press('Enter');
+    await expect(page.getByRole('alertdialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(kept.first()).toBeFocused();
+    await kept.first().press('Enter');
+    await page.getByRole('button', { name: 'Delete them' }).press('Enter');
+    await expect(kept).toHaveCount(left);
+    const next = left
+      ? page.getByRole('heading', { name: 'Replaced records', exact: true })
+      : button;
+    await expect(next).toBeFocused();
+  }
   await page.goto(`${freshApp.url}/settings/tags`);
   await expect(page.getByText('Added later')).toBeVisible();
 });
