@@ -5,7 +5,8 @@ export type CsvCell = string | number | { amount: number } | null;
 
 /**
  * A spreadsheet runs a cell that starts like this as a formula, and a payee's name can come from
- * anywhere. An apostrophe in front keeps it text.
+ * anywhere. An apostrophe in front keeps it text. The cost: a spreadsheet or program that reads the file
+ * keeps the apostrophe, so a payee called "-Fees" comes back as "'-Fees".
  */
 const startsLikeFormula = /^[=+\-@\t\r\n]/;
 
