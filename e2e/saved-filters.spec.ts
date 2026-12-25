@@ -4,6 +4,7 @@ import Papa from 'papaparse';
 import { closeDatabase, openDatabase } from '../src/db/client';
 import { savedFilters } from '../src/db/schema/index';
 import { today } from '../src/shared/dates';
+import { addGroceries } from './groceries';
 import { expect, test } from './test';
 
 const box = (page: Page) => page.getByRole('combobox', { name: 'Search transactions' });
@@ -23,6 +24,7 @@ test('a search is saved with the keyboard, applied again after a reload, and exp
   page,
   freshApp,
 }) => {
+  addGroceries(freshApp.databasePath);
   await page.goto(`${freshApp.url}/transactions`);
   // The message of a mistake is below the box, and moves nothing that is beside it.
   await box(page).fill('category:groceris');
@@ -54,6 +56,8 @@ test('a search is saved with the keyboard, applied again after a reload, and exp
   await page.keyboard.press('Enter');
   await expect(dialog).toHaveCount(0);
   await expect(pin(page, 'Big shops')).toHaveAttribute('aria-current', 'true');
+  // The pins and chips above the list do not push its totals out of the window.
+  if (isWide) await expect(totals(page)).toBeInViewport({ ratio: 1 });
   await expectNoSidewaysScroll(page);
 
   await page.goto(`${freshApp.url}/transactions`);
@@ -154,6 +158,22 @@ test('selected rows are exported, and all that match but one', async ({ page, fr
   };
   const picked = await save();
   expect(picked).toHaveLength(1);
+  // The message about it stays clear of the menu it came from.
+  await page.getByRole('button', { name: 'More' }).click();
+  const menu = page.getByRole('menu');
+  await expect(async () => {
+    const [message, list] = [
+      await page.locator('[data-sonner-toast]').first().boundingBox(),
+      await menu.boundingBox(),
+    ];
+    if (!message || !list) throw new Error('The message or the menu is not on screen');
+    expect(message.y).toBeGreaterThanOrEqual(0);
+    // Under the menu there can be room as well.
+    const isAbove = message.y + message.height <= list.y;
+    expect(isAbove || message.y >= list.y + list.height).toBe(true);
+  }).toPass({ timeout: 3000 });
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
 
   await page.getByRole('checkbox', { name: 'Select all loaded rows' }).click();
   await page.getByRole('button', { name: /^Select all [\d,]+ matching rows$/ }).click();
