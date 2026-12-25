@@ -291,8 +291,39 @@ nothing to the database:
 - `detectCsv` suggests which column holds what, and lists as `questions` what is only a guess.
 - `parseCsv` and `parseOfx` both give a `ParsedSource`, so nothing after them depends on the format.
 - `compareRows` says of each row whether it is new, seen before, deleted by the owner, or the same
-  as a transaction that is still pending or was entered by hand. The bank's id decides first, then
-  the content (account, date, amount and text, counting repeats), then the same amount within 7 days.
+  as a transaction that is already here in another form.
+
+**Detection asks when the file does not prove which amounts are money out.** A wrong sign turns
+spending into income, so a guess is always a question:
+
+- Column names such as "Debit" and "Credit", or a column with such words for each row, say it. The
+  words are read over the whole file, and one that is not known is a question.
+- A balance that follows the amounts proves it for an account that holds money, because it goes up
+  with money in. If it says the opposite of the names, that is a question. So is a balance that
+  does not follow the amounts, or that fits both ways, which equal amounts on one day do.
+- For a card or a loan no balance proves it, as it may show what is owed or what is left. A single
+  column of amounts is always a question there, and also while the kind of account is unknown.
+- Without a balance, a minus is taken as money out in an account that holds money, but only when at
+  least half of the rows have one. This is the one convention that is not checked against anything.
+- A column of sizes with an odd sign in it holds a reversal, and is a question unless a balance
+  proves it.
+
+`detect.test.ts` writes files in every layout with amounts it knows, and fails when one is read
+wrongly without a question. A new layout belongs in there.
+
+**What makes two rows the same,** in the order in which it is tried. Each transaction is claimed by
+one row at most, and the order of the rows in the file does not matter:
+
+1. The bank's id. It is not trusted when a file has it twice, when both the amount and the text
+   differ, when the amount differs and the days are more than 7 apart, or when the mapping says that
+   the ids are not stable.
+2. The content: account, date, amount and text, counting repeats. This also recognises rows that
+   were deleted for good.
+3. The same amount in the same account, the same payee first and then the nearest day: within 7 days
+   for a transaction entered by hand or still pending, and within 3 days for one that came from
+   another kind of file, if this file covers its day and their ids do not say otherwise.
+4. A pending transaction of the same payee within 7 days whose amount changed when it posted, such
+   as by a tip.
 
 **A row whose content is recorded never claims a transaction entered by hand.** Content is therefore
 compared before amounts, although such a match would otherwise come first. If not, importing a file
@@ -302,7 +333,14 @@ already there, and the purchase would disappear into it.
 **OFX is read by our own code** (`ofx.ts`), not a library. Banks write files that break the standard,
 and the library we tried, `ofx-js`, rejects the whole file over one empty element. It also makes the
 names of elements into the keys of objects, which is not safe with files from elsewhere. Ours reads
-the few elements we need, in one pass, and skips the rest.
+the few elements we need, in one pass, and skips the rest. A file that stops before its statement
+ends is refused, because the last amount could be cut short.
+
+**A transaction in OFX can be in another currency than its statement.** Section 5.2 of the OFX
+specification (2.3) has two elements for that: `CURRENCY` means that the amount was not converted,
+so the row is in the currency it names, and `ORIGCURRENCY` that it was, so the row stays in the
+currency of the statement. A row in another currency is never added to an account as if it were in
+its own: it needs an account of its currency, or is left out.
 
 ## Web conventions
 
