@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { rangeComparison } from './comparison.ts';
 import { dateRangeSpec } from './dates.ts';
-import { filterSchema } from './filters.ts';
+import { filterSchema, refuseTooMuch } from './filters.ts';
 import { recordName } from './records.ts';
 import { refundPolicies, reportBuckets, reportGroupings, reportTypes } from './reports.ts';
 
@@ -37,7 +37,8 @@ export type SavedReportConfig = z.infer<typeof savedReportConfig>;
 export const savedReportCreate = z.strictObject({
   name: recordName,
   pinned: z.boolean().optional(),
-  config: savedReportConfig,
+  // With more in its filter it could be saved, but its figures never asked for.
+  config: savedReportConfig.superRefine(({ filter }, context) => refuseTooMuch(filter, context)),
 });
 export type SavedReportCreate = z.infer<typeof savedReportCreate>;
 
