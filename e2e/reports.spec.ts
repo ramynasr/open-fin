@@ -1,36 +1,11 @@
 import type { Page } from '@playwright/test';
-import { closeDatabase, openDatabase } from '../src/db/client';
-import { ledgerLines } from '../src/server/lib/ledger';
 import { addPeriods, periodOf, periodRange, today } from '../src/shared/dates';
-import type { LedgerLine } from '../src/shared/ledger';
 import { type Currency, formatMoney } from '../src/shared/money';
+import { earned, inCurrency, readLines, spent, spentBy } from './ledger';
 import { expect, test } from './test';
 
 const thisMonth = periodOf(today(), 'month');
 const lastMonth = addPeriods(thisMonth, -1);
-
-/** The lines that count in reports, straight from the database and not through the reports API. */
-function readLines(databasePath: string, range: { from: string; to: string }): LedgerLine[] {
-  const db = openDatabase(databasePath);
-  try {
-    return ledgerLines(db, { scope: 'reports', ...range });
-  } finally {
-    closeDatabase(db);
-  }
-}
-const spent = (lines: LedgerLine[]) =>
-  lines.reduce((sum, { amount, countsAs }) => (countsAs === 'expense' ? sum - amount : sum), 0);
-const earned = (lines: LedgerLine[]) =>
-  lines.reduce((sum, { amount, countsAs }) => (countsAs === 'income' ? sum + amount : sum), 0);
-const inCurrency = (lines: LedgerLine[], currency: Currency) =>
-  lines.filter((line) => line.currency === currency);
-/** What was spent for each key a line has, largest first. */
-function spentBy(lines: LedgerLine[], keysOf: (line: LedgerLine) => string[]) {
-  const keys = [...new Set(lines.flatMap(keysOf))];
-  return keys
-    .map((key) => ({ key, amount: spent(lines.filter((line) => keysOf(line).includes(key))) }))
-    .sort((a, b) => b.amount - a.amount);
-}
 
 const names = { CAD: 'Canadian dollars', USD: 'US dollars' };
 const section = (page: Page, currency: Currency) =>
