@@ -8,7 +8,7 @@ import {
   transactions,
 } from '../../../db/schema/index.ts';
 import { toIsoDate } from '../../../shared/dates.ts';
-import type { SyncProblem, SyncRow } from '../../../shared/sync.ts';
+import type { SyncRow } from '../../../shared/sync.ts';
 import { saveAnchor } from '../../lib/anchors.ts';
 import { emit } from '../../lib/hooks.ts';
 import { checkNotices } from '../../lib/notices.ts';
@@ -24,7 +24,15 @@ import { syncFailure } from './notices.ts';
 import { hasParts, holdPosted, nextPrint, settleRestored } from './posted.ts';
 import { syncDaily } from './run.ts';
 import { asHere, noteOtherwise, noteTurned, signed } from './signs.ts';
-import { changeState, findConnection, inOneStep, readConnections, stateOf } from './store.ts';
+import {
+  addProblem,
+  changeState,
+  findConnection,
+  inOneStep,
+  noteLeftOut,
+  readConnections,
+  stateOf,
+} from './store.ts';
 import { namesOf, noteVanished } from './vanished.ts';
 
 /*
@@ -227,7 +235,7 @@ function correctRows(
       )
       .get()?.row;
     if (!found) continue;
-    const { id, amount, date } = found;
+    const { id, accountId, amount, date } = found;
     // From before the owner changed how amounts are read, and it stays as it was read then. One that
     // posted since, or that the owner turned round, is as the others.
     const isOtherwise =
@@ -237,7 +245,10 @@ function correctRows(
     if (before === undefined || after === undefined) continue;
     if (amount === after || before === after) continue;
     const isWhole = amount === before && !readLinked(db, [id]).has(id) && !hasParts(db, id);
-    if (!isWhole) leftOut += 1;
+    if (!isWhole) {
+      leftOut += 1;
+      if (row.pending && amount !== before) noteContent(db, id, { ...row, accountId });
+    }
     // With another text too, the bank may have used the id again for something else.
     else if (row.description !== was.description) renamed += 1;
     else {
@@ -265,7 +276,7 @@ function correctRows(
 
 /**
  * The import gives a pending transaction the amount of the row that posts for it. When the owner had
- * given it another one, the bank only has a say if it changed its own. The sync says so either way.
+ * given it another one, the bank only has a say if it changed its own since. The sync says so either way.
  */
 function settleAmounts(
   db: Db,
@@ -290,9 +301,14 @@ function settleAmounts(
     const last = handedOver[linkId]?.findLast(
       ({ externalId, pending }) => pending && ids.has(externalId),
     );
-    const sent = last && asHere(connection, linkId, last).amount;
+    const was = last && asHere(connection, linkId, last);
+    const sent = was?.amount;
     // After some days only the content that the import stored tells what the bank sent.
     const contents = new Set(existing.fingerprints.map(keyOf));
+    // `correctRows` noted the content of an amount that came after that of the owner.
+    const posted = { ...found, amount, description: found.originalDescription };
+    const asPosted = contentKey(was ? { ...was, accountId, amount } : posted);
+    const isLater = contents.has(asPosted) && keyOf(found.fingerprint ?? '') !== asPosted;
     const wasSent = (amount: number) =>
       sent === undefined
         ? contents.has(contentKey({ ...found, amount, description: found.originalDescription }))
@@ -305,7 +321,7 @@ function settleAmounts(
       continue;
     }
     if (wasSent(existing.amount)) continue;
-    if (wasSent(amount)) {
+    if (wasSent(amount) && !isLater) {
       // One that is no longer pending keeps its amount in the import.
       kept.push({ id: existing.id, changes: { status: 'cleared', clearedAt } });
       notes.push(
@@ -344,6 +360,20 @@ function printOf(
   return { fingerprint: nextPrint(db, keyFor({ ...was, ...changes })) };
 }
 
+/** Has a transaction known by the content of a row, too. */
+function noteContent(
+  db: Db,
+  transactionId: string,
+  row: Pick<SyncRow, 'date' | 'amount' | 'description'> & { accountId: string },
+) {
+  const { accountId } = row;
+  const externalId = nextPrint(db, contentKey(row));
+  db.insert(transactionExternalIds)
+    .values({ accountId, source: contentSource, externalId, transactionId })
+    .onConflictDoNothing()
+    .run();
+}
+
 /**
  * The import leaves one alone that it knows by its content, and does not note its id. After a move to
  * another host that is so for all that both sent. Without the id of the new one, the next purchase with
@@ -353,7 +383,9 @@ function noteIds(db: Db, reviewed: ReviewedRow[], source: string) {
   for (const { row, verdict, proposal } of reviewed) {
     const { accountId, externalId } = row;
     const existing = verdict?.existing;
-    if (proposal !== 'duplicate' || !existing || !accountId || !externalId) continue;
+    // The same for one that the owner deleted: the next equal purchase would be left out as deleted.
+    const isIt = proposal === 'duplicate' || (proposal === 'deleted' && !verdict?.isOther);
+    if (!isIt || !existing || !accountId || !externalId) continue;
     if (existing.externalIds.length > 0) continue;
     db.insert(transactionExternalIds)
       .values({ accountId, source, externalId, transactionId: existing.id })
@@ -365,13 +397,16 @@ function noteIds(db: Db, reviewed: ReviewedRow[], source: string) {
 /**
  * The import leaves one alone that posts with another amount when it is split or linked. It keeps its
  * amount, but it is no longer pending: otherwise the next purchase at the same shop would be taken for
- * it, and never be added.
+ * it, and never be added. One that the owner deleted stays deleted when it posts under its own id, and
+ * is over then, too: they are not asked about a later purchase.
  */
 function postBlocked(db: Db, reviewed: ReviewedRow[], source: string): string[] {
   const blocked = reviewed.flatMap(({ row, verdict, proposal, action }) => {
     const existing = verdict?.existing;
-    const isPosting = proposal === 'match' && action === 'skip' && !row.pending;
-    return isPosting && existing?.pending ? [{ row, id: existing.id }] : [];
+    if (!existing?.pending || row.pending) return [];
+    const isBlocked = proposal === 'match' && action === 'skip';
+    const isOwn = existing.externalIds.includes(`${row.accountId}|${row.externalId}`);
+    return isBlocked || (existing.deleted && isOwn) ? [{ row, id: existing.id }] : [];
   });
   for (const { row, id: transactionId } of blocked) {
     const { accountId, externalId } = row;
@@ -390,22 +425,6 @@ function postBlocked(db: Db, reviewed: ReviewedRow[], source: string): string[] 
 const only = <T>(list: T[]) => (list.length === 1 ? list[0] : undefined);
 const isSameId = (one: SyncRow, { externalId }: { externalId: string }) =>
   one.externalId === externalId;
-
-function noteLeftOut(db: Db, runId: string, leftOut: number) {
-  if (leftOut === 0) return;
-  const message = `Your bank changed the amount of ${leftOut === 1 ? 'a transaction' : `${leftOut} transactions`} that you have changed, split or linked since. ${leftOut === 1 ? 'It stays' : 'They stay'} as you left ${leftOut === 1 ? 'it' : 'them'}.`;
-  addProblem(db, runId, { code: 'changed', message });
-}
-
-function addProblem(db: Db, runId: string, problem: SyncProblem) {
-  const run = db.select().from(syncRuns).where(eq(syncRuns.id, runId)).get();
-  if (!run) return;
-  const others = run.errors.filter(({ message }) => message !== problem.message);
-  db.update(syncRuns)
-    .set({ errors: [...others, problem] })
-    .where(eq(syncRuns.id, runId))
-    .run();
-}
 
 /** The next sync takes this back, and tries to import again. */
 function noteFailure(db: Db, connectionId: string) {

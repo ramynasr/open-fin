@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   attachments,
@@ -42,12 +42,14 @@ interface Pending {
 /**
  * The pending transactions that have an id of this account at the bank, or only ids of earlier hosts.
  * One of another account of the same host is left out: this account says nothing about it.
+ * With `deleted`, those that the owner deleted instead of those that are here.
  */
 export function pendingOf(
   db: Db,
   connection: Pick<Connection, 'provider' | 'name'>,
   link: Pick<Link, 'accountId' | 'remoteId'>,
   from: string,
+  { deleted = false } = {},
 ): Pending[] {
   if (link.accountId === null) return [];
   const ids = transactionExternalIds;
@@ -64,7 +66,7 @@ export function pendingOf(
         sql`substr(${ids.source}, 1, length(${start})) = ${start}`,
         eq(transactions.status, 'pending'),
         isNull(transactions.parentId),
-        isNull(transactions.deletedAt),
+        (deleted ? isNotNull : isNull)(transactions.deletedAt),
         gte(transactions.date, from),
       ),
     )

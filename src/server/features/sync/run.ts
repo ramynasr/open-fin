@@ -22,13 +22,14 @@ import {
   refuse,
 } from './service.ts';
 import { isUsable, providerOf } from './setup.ts';
-import { readUndoneAgain } from './signs.ts';
+import { asHere, otherwiseOf, readUndoneAgain, signed } from './signs.ts';
 import {
   accessFor,
   type Connection,
   changeState,
   clearLeftovers,
   findConnection,
+  HOLD_DAYS,
   hasBudget,
   inOneStep,
   isCutShort,
@@ -95,6 +96,7 @@ export async function runSync(db: Db, connectionId: string, trigger: Trigger): P
 /**
  * How far back the bank is asked: also for the pending rows that wait or were imported, as they can stay
  * pending for longer than the days that are asked for again. Otherwise nothing would show that one is gone.
+ * And for those that the owner deleted, as a purchase is not one of them while the bank still has it pending.
  */
 function reachOf(db: Db, connection: Connection, link: Link, since: string): string {
   const earliest = addDays(today(), -providerOf(connection).firstSyncDays);
@@ -109,7 +111,11 @@ function reachOf(db: Db, connection: Connection, link: Link, since: string): str
     .flatMap(({ rows }) => rows)
     .filter((row) => row.pending && row.date >= earliest)
     .map(({ date }) => date);
-  return [since, ...pending, ...imported].sort()[0] as string;
+  const holds = addDays(today(), -HOLD_DAYS);
+  const deleted = pendingOf(db, connection, link, holds, { deleted: true }).map(
+    ({ row }) => row.date,
+  );
+  return [since, ...pending, ...imported, ...deleted].sort()[0] as string;
 }
 
 /** One sync at a time for a connection, also when two copies of the app use the same database. */
@@ -202,9 +208,13 @@ function saveResult(
         ...row,
         externalId: fullId(host, remoteId, row.externalId),
       }));
+      const late = isAffected ? new Set() : postedLate(tx, connection, current, { reach, all });
       const sent = all
         // The bank can also have moved a row to a day before those that were asked for.
-        .filter(({ date, externalId }) => date >= since || knownBefore.has(externalId));
+        .filter(
+          ({ date, externalId }) =>
+            date >= since || knownBefore.has(externalId) || late.has(externalId),
+        );
       // No rows at all proves nothing: a bank can lose sight of an account for a while.
       if (!isAffected && fetched.rows.length > 0)
         earlier = withoutOutdated(earlier, { linkId, host, since, reach, sent });
@@ -322,6 +332,59 @@ function stillThere({
       !(row.pending && posted.has(row.amount)),
   );
   return [...still, ...lacking];
+}
+
+/**
+ * What can have posted for a transaction that is pending here and no longer at the bank, whatever its day.
+ * After more days than a sync asks for again, a bank can still date it by the day the card was used. Without
+ * this, the transaction would be removed as gone, or stay pending with the amount of the hold.
+ */
+function postedLate(
+  db: Db,
+  connection: Connection,
+  link: Link,
+  { reach, all }: { reach: string; all: SyncRow[] },
+): Set<string> {
+  const formOf = new Map(all.map((row) => [row.externalId, row]));
+  const gone = pendingOf(db, connection, link, reach).filter(({ ids }) =>
+    ids.every((id) => !formOf.get(id)?.pending),
+  );
+  if (gone.length === 0) return new Set();
+  const own = new Set(gone.flatMap(({ ids }) => ids));
+  // Not older ones: they can be of an import that the owner undid. A day less, as banks count days apart.
+  const goneIds = gone.map(({ row }) => row.id);
+  const isOtherwise = otherwiseOf(db, connection, [link.id], goneIds);
+  const isAlike = (sent: SyncRow) => {
+    const { date, amount, description } = asHere(connection, link.id, sent);
+    return gone.some(
+      ({ row }) =>
+        date >= addDays(row.date, -1) &&
+        (row.amount === signed(amount, isOtherwise.has(row.id)) ||
+          row.amount === amount ||
+          row.originalDescription === description),
+    );
+  };
+  const posted = all.filter((row) => !row.pending && (own.has(row.externalId) || isAlike(row)));
+  const known = transactionExternalIds;
+  const isKnown = and(
+    eq(known.accountId, link.accountId ?? ''),
+    eq(known.source, idSourceOf(connection, connection.name)),
+    inIds(
+      known.externalId,
+      posted.map(({ externalId }) => externalId),
+    ),
+  );
+  const here = new Set(
+    db
+      .select({ id: known.externalId })
+      .from(known)
+      .where(isKnown)
+      .all()
+      .map(({ id }) => id),
+  );
+  return new Set(
+    posted.map(({ externalId }) => externalId).filter((id) => own.has(id) || !here.has(id)),
+  );
 }
 
 /** The ids that the bank has as pending, and those it has as posted while they are pending here. */

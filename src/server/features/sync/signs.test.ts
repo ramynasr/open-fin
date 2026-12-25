@@ -274,6 +274,33 @@ describe('a bank that writes money out above zero', () => {
     expect(live()).toMatchObject([{ amount: -500, status: 'cleared' }]);
   });
 
+  it('gives way to an amount that the bank changed after the owner did', async () => {
+    const { connection } = await started(true, pending('P1', '2026-03-10', '4.50'));
+    updateTransactions(db, [live()[0]?.id ?? ''], { amount: -500 }, 'manual');
+    for (const row of [pending('P1', '2026-03-10', '4.80'), posted('P1', '2026-03-11', '4.80')]) {
+      days(1);
+      sends(row);
+      await sync(connection);
+    }
+    expect(live()).toMatchObject([{ amount: -480, status: 'cleared' }]);
+  });
+
+  it('is asked about once when another host sends the same purchase', async () => {
+    const other = posted('T0', '2026-03-09', '1.00', 'KIOSK');
+    const { connection } = await started(true, other, pending('P1', '2026-03-10', '4.50'));
+    const id = live().find(({ amount }) => amount === -450)?.id ?? '';
+    removeTransaction(db, id);
+    days(1);
+    sends(other, posted('N1', '2026-03-11', '4.50'));
+    await sync(connection);
+    await moveTo(connection, 'other.example');
+    sends(posted('X0', '2026-03-09', '-1.00', 'KIOSK'), posted('X1', '2026-03-11', '-4.50'));
+    await sync(connection);
+    await answer(connection, false, 'other.example');
+    expect(linkOf(await agree(connection)).posted).toMatchObject([{ id, amount: -450 }]);
+    expect(amounts()).toEqual([-100]);
+  });
+
   it('adds an equal purchase of the same day that comes in a later sync', async () => {
     const first = posted('T1', '2026-03-10', '4.50');
     const { connection } = await started(true, first);
@@ -559,6 +586,29 @@ describe('a row from before a change that comes in another form', () => {
       expect(linkOf(after).posted).toMatchObject([{ id, amount: now }]);
       await ok('POST', `${pathOf(connection)}/posted`, { transactionId: id, action: 'add' });
       expect(lines()).toEqual([[now, 'cleared']]);
+    },
+  );
+
+  it.each(['4.50', '4.75'])('is a question when it posts as %s after ten days', async (amount) => {
+    const hold = pending('P1', '2026-03-10', '4.50');
+    const { connection, id } = await changed(hold, true);
+    for (let day = 0; day < 10; day += 1) await next(connection, hold);
+    const after = await next(connection, posted('N1', '2026-03-20', amount));
+    expect(linkOf(after).posted).toMatchObject([{ id, amount: Math.round(Number(amount) * -100) }]);
+    expect(lines()).toEqual([]);
+  });
+
+  it.each([true, false])(
+    'is not lost when it posts late, with a day before those asked for again (from before: %s)',
+    async (isBefore) => {
+      const hold = pending('P1', '2026-03-10', '4.50', 'AUTH HOLD');
+      const { connection } = isBefore ? await changed(hold) : await started(true, other, hold);
+      const daily = () =>
+        posted(`D${Date.now()}`, new Date().toISOString().slice(0, 10), '2.00', 'KIOSK');
+      for (let day = 0; day < 10; day += 1) await next(connection, daily(), hold);
+      const row = posted('N1', '2026-03-11', '4.50', 'BLUE HERON');
+      for (let day = 0; day < 3; day += 1) await next(connection, daily(), row);
+      expect(lines()).toEqual([[-450, 'cleared']]);
     },
   );
 

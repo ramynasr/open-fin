@@ -116,6 +116,47 @@ describe('a pending row that the bank no longer has', () => {
     expect(after.accounts).not.toBe(before.accounts);
   });
 
+  it.each([
+    ['another id', 'N1', '-90.00'],
+    ['another id and amount', 'N1', '-97.00'],
+    ['its own id', 'H', '-90.00'],
+    ['its own id and another amount', 'H', '-97.00'],
+  ])(
+    'is not lost when it posts late, with a day before those asked for again, under %s',
+    async (_, id, amount) => {
+      const connection = await started(hotel);
+      const daily = (day: number) =>
+        posted(`D${day}`, new Date().toISOString().slice(0, 10), `-2.${10 + day}`, 'DAILY');
+      for (let day = 0; day < 10; day += 1) {
+        days(1);
+        sends(daily(day), hotel);
+        await sync(connection);
+      }
+      for (let day = 10; day < 13; day += 1) {
+        days(1);
+        sends(daily(day), posted(id, '2026-03-11', amount, 'HOTEL'));
+        await sync(connection);
+      }
+      const hotels = live().filter(({ originalDescription }) => originalDescription === 'HOTEL');
+      expect(hotels).toMatchObject([{ amount: Number(amount) * 100, status: 'cleared' }]);
+    },
+  );
+
+  it('does not bring back older rows of an import that the owner undid', async () => {
+    const shop = posted('S1', '2026-03-05', '-30.00', 'HOTEL');
+    const connection = await started(shop);
+    const batchId = live()[0]?.importBatchId;
+    await ok('POST', `/imports/${batchId}/undo`, {});
+    const daily = (day: number) =>
+      posted(`D${day}`, new Date().toISOString().slice(0, 10), `-2.${10 + day}`, 'DAILY');
+    for (let day = 0; day < 13; day += 1) {
+      days(1);
+      sends(daily(day), shop, ...(day < 10 ? [pending('H', '2026-03-11', '-90.00', 'HOTEL')] : []));
+      await sync(connection);
+    }
+    expect(amounts().filter((amount) => amount <= -3000)).toEqual([]);
+  });
+
   it('is found also when it is older than what a sync asks for again', async () => {
     const connection = await started(hotel);
     for (let day = 0; day < 12; day += 1) {

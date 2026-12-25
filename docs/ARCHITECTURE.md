@@ -777,7 +777,8 @@ app never asks for a bank password and never signs in to a bank by itself.
   says that. The correction belongs to no import: undoing the one of that sync leaves the new amount, and the run says
   so. Undoing the import that added the transaction removes it, without asking about the amount.
 - **An amount that the owner gave a pending transaction** stays when it posts with the amount that the bank had before
-  (`settleAmounts`). When the bank posts a new amount, that one counts. The run says so in both cases.
+  (`settleAmounts`). When the bank posts a new amount, that one counts, also when it had changed it while the
+  transaction was pending: `correctRows` notes the content of such an amount. The run says so in both cases.
 - **Rows that the bank still has** go along at the end of the hand-over (`knownBeside`), although nothing about
   them changed: what is pending, and what a new row looks the same as. The import gives one transaction to
   one row, so another purchase at the same shop, or a second equal one of the same day, is not taken for one of
@@ -795,6 +796,8 @@ app never asks for a bank password and never signs in to a bank by itself.
   as far back as they are. When it is missing on a second day, it is deleted, and the run says so. The transaction
   gives up its bank ids and its content key then, so that a purchase which posts later is a new one, and not one that
   the owner had deleted. Undoing the import works as before.
+- **One that posts late**, with a day before those that are asked for again, is let through (`postedLate`) when it has the
+  id of a transaction that is pending here and no longer at the bank, or an unknown id with the same amount or text.
 - **Never by itself** goes one that the owner changed, flagged, reviewed, split, linked, gave a file or entered by hand,
   nor one that only an earlier host knows. The owner is asked on the Connections page (`SyncLink.vanished`), and
   `POST /api/sync/links/:id/vanished` removes or keeps it.
@@ -803,12 +806,16 @@ app never asks for a bank password and never signs in to a bank by itself.
   held back in `posted` (`posted.ts`): it is in no account and in no figure, and the owner is asked beside the ones above
   (`SyncLink.posted`). `POST /api/sync/links/:id/posted` brings the transaction back as it posted, or leaves it deleted
   and has it known by the new id and content. Nobody is asked while the bank still has the deleted one, because then
-  the row is another purchase.
+  the row is another purchase. The import looks a week around a row, but for a deleted one `findLate` looks up to 31 days
+  (`HOLD_DAYS`) after its day, because holds of hotels and car rentals last that long. Each is asked about once: after the
+  answer, or once it posts under its own id, it is no longer pending.
 - **Not done yet**: a bank that writes some purchases above zero and others below it cannot be read. When purchases of nearly the same amount at one shop are
-  pending just while the owner moves to another host, one can be taken for the other, and then one can be there twice. A transaction that the owner
+  pending just while the owner moves to another host, one can be taken for the other, and then one can be there twice. With
+  three amounts at one shop, one can also be lost: in 2 of 200 made-up histories. A transaction that the owner
   deleted comes again when another host sends it with another text. A bank that moves a row to another day under the
-  same id does not move the transaction. Once no rows of an earlier host wait, the answer about how that one writes
-  money out cannot be changed.
+  same id does not move the transaction. When the owner moves a pending transaction to a later day than the bank has, the
+  bank is not asked as far back as it needs to be, and the owner can be asked about one that the bank still has. Once no rows of
+  an earlier host wait, the answer about how that one writes money out cannot be changed.
 
 ## Adding a kind of notice
 
