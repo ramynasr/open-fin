@@ -1,7 +1,7 @@
 import { and, eq, ne, type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.ts';
 import type { categories, payees, tags } from '../../db/schema/index.ts';
-import { foldText, nameKey } from '../../shared/names.ts';
+import { foldName, nameKey } from '../../shared/names.ts';
 import { fail } from './errors.ts';
 
 type NamedTable = typeof categories | typeof payees | typeof tags;
@@ -27,11 +27,11 @@ export function refuseTakenName(
 ) {
   // All three have these columns, but Drizzle cannot select from a union of tables.
   const table = namedTable as typeof tags;
-  const wanted = foldText(name.trim());
+  const wanted = foldName(name);
   const isSame =
-    self && foldText(self.name) === wanted
+    self && foldName(self.name) === wanted
       ? eq(table.nameKey, nameKey(name))
-      : sql`fold(${table.name}) = ${wanted}`;
+      : sql`fold_name(${table.name}) = ${wanted}`;
   const other = db
     .select({ id: table.id, name: table.name })
     .from(table)
