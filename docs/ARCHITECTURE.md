@@ -251,7 +251,9 @@ can add the other side too. Never insert into `transfers` directly.
   from then on, like moving the transaction there by hand does.
 - `transfer_rejections` holds the pairs that the owner turned down or unlinked, in the order they
   had then. `undoLink` takes a link back without that, and is only for Undo. It brings the categories
-  back too, unless one was changed since.
+  back too, unless one was changed since. `linkWithUndo` links and returns what `undoLink` needs: the
+  category each line had, and the one that linking gave it, which cannot be worked out later because
+  the amounts may have turned round.
 - `suggestTransfers` offers opposite amounts in one currency, on two accounts and at most five days
   apart, that are not linked and have no other category set by hand. Each line is in one suggestion
   at most: that of the closest date, whichever side came first, and then of the older line, which is
@@ -577,7 +579,7 @@ invented data in all its states.
 
 | Component | Use it for |
 |---|---|
-| `DataTable` | Every list of records: sorting, selection, sections, sub-rows, loading on scroll, cards below 640 px |
+| `DataTable` | Every list of records: sorting, selection, sections, sub-rows, loading on scroll, cards below 640 px. When the selected rows go and none are left, the focus goes to the first link or button of its empty state |
 | `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list. `pending` from the press on Save until the answer: after "Discard changes" nothing may be written, so a form that waits for something before it sends the record adds `formState.isSubmitting` |
 | `Field` | A control in a form with its label, a hint, and what is wrong with it |
 | `ConfirmDialog` | Asking before an action; `typeToConfirm` when it cannot be undone |
@@ -592,7 +594,7 @@ invented data in all its states.
 | `MonthSwitcher` | The month a page is about, within `min` and `max` |
 | `DateRangePicker` | The dates a report or filter covers: presets, two dates, or a range that moves |
 | `AccountPicker`, `CategoryPicker`, `PayeePicker` | Choosing one record, or several with `multiple` |
-| `TagPicker`, `SingleTagPicker` | Choosing tags, shown as chips; `onCreate` lets the owner add one, with `useCreateTag()` from `features/tags/api.ts`. Choosing one tag |
+| `TagPicker`, `SingleTagPicker` | Choosing tags, shown as chips; `onCreate` lets the owner add one, with `useCreateTag()` from `features/tags/api.ts`; the form then blocks its Save with `useIsCreatingTag()`, as the tag is not in it until it is made. Choosing one tag |
 | `PayeeInput` | The payee of a transaction: completes known names, accepts new ones |
 | `FilterBar` | The filters of a page, with a chip for each active one. See "Filters" below |
 | `ChipRow` | Chosen things, each with a button to take it off |
@@ -815,8 +817,29 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - `/reports` keeps all of this in its URL under the same names, with `chart` for the drawing,
   `view=matrix` for a table with a column per period and `saved` for the saved report it came from.
   `src/web/features/reports/` has `useReport` and `reportLinesOptions` in `queries.ts`, `LinesPanel` in
-  `lines-panel.tsx`, and `ReportChart`, `GroupTable`, `ReportMatrix` and `NetTable`, which draw one
-  currency of a report.
+  `lines-panel.tsx` with the `RegisterLink` from a figure to the register, and `ReportChart`,
+  `GroupTable`, `ReportMatrix` and `NetTable`, which draw one currency of a report.
+
+### One category, payee or tag
+
+`/reports/category/<id>`, `/reports/payee/<id>` and `/reports/tag/<id>` show everything about one group.
+In place of an id there can be any other key of a group: `none`, or `own_<id>`. To open the page use
+`useOpenDetail` from `src/web/features/reports/detail-search.ts`, which remembers where it came from in
+`back`, or `detailLink` for a link on the page itself.
+
+- `GET /api/reports/detail` takes `by`, `key`, `type`, `excluded` and the shared filter. `buildDetail` in
+  `src/shared/detail.ts` makes the answer from one read of the ledger, with `buildReport` for every
+  figure. The item itself is no part of the filter: the share needs everything beside it.
+- The figures are for the chosen dates. The bars are whole months: those of the dates, but at least
+  twelve that are over, and the month in progress when the dates reach it. Dates without a first day, or
+  of more than 240 months, have the months from the day the records begin. The answer has them as
+  `months` and, as dates, `bars`: do not work them out again in the browser. The average is over the full
+  months among them from the day the records begin, those without lines included; `span` says which.
+- A category has its sub-categories in it, and each of them has a page as well. Its kind says whether it
+  is about spending or income. For a payee, a tag or no category, `type` does, and is spending without.
+- Refunds always come off here, also when the report it was opened from has them apart.
+- The shares of sub-categories, payees and categories inside it are of the item, not of everything.
+- `isDetailKey` checks a key. An account has no page: pressing one opens its lines.
 
 ## Recurring
 
@@ -931,7 +954,43 @@ in the comparison. Each also has what it is compared with, the running total per
 uncategorised or not reviewed.
 
 `/spending` keeps its settings in its URL. Without `period` a link moves with today. Pressing a group
-goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in.
+goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in,
+and opens [its page](#one-category-payee-or-tag) with the dates of the period, or of all twelve from the
+grid. Everything else, and figures of a single one of the twelve, open their lines.
+
+## Trackers
+
+A tracker follows the spending on a few categories, payees or tags, month by month, with or without a
+target. `src/shared/trackers.ts` has the rules and `/api/trackers` the answers. Its figures come from
+`buildReport` and `buildSpending`, as those of `/spending` do, and a test compares the two for the same
+items, month and accounts. The ledger is read once, for `trackersRange`, and not at all without a
+tracker. `trackerLines` picks the lines of each tracker from it.
+
+- What counts is what counts as spending in reports: lines, so parts of a split on their own, with
+  refunds taken off, and without what is left out of reports. A category includes everything under
+  it. A line that several items match, such as one with two of the tags, counts once in the total
+  and once in each item. Income categories are refused, and uncategorised lines cannot be tracked.
+- One currency per tracker, and nothing is converted. `figures.others` says what was left out.
+- `average` is of the last 3, 6 or 12 finished months, and `averageSoFar` of the same days of those
+  months. Both only use months that the records cover from their first day (`comparison.spans`).
+- `projectMonth` says where the month is heading: what is spent, plus the days that are left at the
+  daily average of the same days in the months before. Without such months it is the pace so far. On
+  the last day it is what was spent. `basis` says which.
+- Days before the records begin are not days without spending. The pace is that of the days from the
+  first of the month or the day the records begin, whichever is later.
+- `trackerState` is the one place that decides between `under`, `near` and `over`. Near is from
+  80 % of the target on, or once the month is heading over it. Exactly the target is not over.
+
+What is stored is checked with `storedTrackerSettings` each time it is read. A row that no longer
+passes has the problem `unreadable`, and the others still load. The limit of 100 items is only for what
+is sent, because the parts of a deleted category take its place and can be more. The id of a deleted item stays in the list
+(`keepsGone` in `reassign.ts`), as that of a deleted account does, so that the page can say what is
+missing: a tracker with none of its items or accounts left has a problem instead of figures, and
+never turns into one that counts everything. The form asks which accounts to use when none are left, and
+when the row is unreadable.
+
+`TrackersCard` in `src/web/features/trackers/trackers-card.tsx` is for the overview. It loads its own
+data.
 
 ## Testing and gates
 

@@ -12,6 +12,8 @@ export const trackers = sqliteTable('trackers', {
   currency: currency(),
   monthlyTarget: money(),
   nearTargetPercent: integer().notNull().default(80),
+  /** How many finished months the average is of: 3, 6 or 12. */
+  averageMonths: integer().notNull().default(6),
   colour: colour(),
   icon: text(),
   position: position(),
