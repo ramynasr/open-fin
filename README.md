@@ -14,7 +14,8 @@ On `main` today:
 - **Transactions**: one register across all accounts with filters, search by field, bulk edits, splits,
   transfers, saved filters, CSV export, and attached receipts (PDF and images).
 - **Categories, tags and payees**: your own tree, with merge, hide and clean-up tools.
-- **Automatic rules**: rename payees and assign categories and tags as transactions arrive.
+- **Automatic rules**: rename payees and assign categories and tags as transactions arrive. There are ready-made
+  ones for texts that many Canadian banks write.
 - **Spending and reports**: spending, income and net income by category, payee, tag or account; over
   time; compared with other periods; saved reports; drill-down to the transactions.
 - **Trackers**: watch chosen categories, payees or tags against a monthly target.
@@ -24,13 +25,13 @@ On `main` today:
   left to spend this month and per day. What came in and went out opens the transactions behind it.
 - **Expected refunds**: what you wait for, in the calendar until you link the transaction it came with.
 - **Net worth** of cash and debt accounts.
-- **Import** of CSV, OFX and QFX files, with a preview, a check for duplicates and undo.
+- **Import** of CSV, OFX and QFX files, with a preview, a check for duplicates and undo. The files of 15 banks in
+  Canada are recognised. None of that was checked with a real file yet, so the first import for each account asks
+  whether the rows are right. New files can also be read from a folder you choose.
 - **Bank connections** through a provider you sign up for, which works with the SimpleFIN protocol. You check the
   first rows of each account, and from then on a daily sync adds what is new.
 - **Overview and notices**: cards you can arrange, and news such as a large expense or a low balance.
 - **Backups** that can be restored from inside the app, an export of everything, and a switch that hides amounts.
-
-Still to come in v1: profiles for more Canadian banks.
 
 Not in v1: investments, valued assets such as property and vehicles, and tax reports.
 
