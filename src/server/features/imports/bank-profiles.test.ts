@@ -242,6 +242,53 @@ describe('a file that several banks could have written', () => {
     expect(blockers[0]).toMatchObject({ about: 'account', reason: 'missing' });
   });
 
+  it.each([null, 'Puffin Credit Union'])(
+    'does not go to an account of a bank that is not known either: %s',
+    async (institution) => {
+      const { id: account } = addAccount(db, { name: 'Mine', institution });
+      // The same bytes in the layouts of a card, of CIBC and of TD.
+      for (const [ours, theirs] of [
+        ['SHOP,-4.75|PAID,250.00', 'SHOP,4.75|PAID,-250.00'],
+        ['SHOP,4.75,|PAID,,250.00', 'SHOP,,4.75|PAID,250.00,'],
+        ['SHOP,4.75,,95.25|PAID,,250.00,345.25', 'SHOP,,4.75,95.25|PAID,250.00,,345.25'],
+      ] as const) {
+        const file = (rows: string) =>
+          rows
+            .split('|')
+            .map((row, i) => `2026-05-1${3 + i},${row}\n`)
+            .join('');
+        const { id } = await upload(file(ours), account);
+        await confirm(id);
+        await commit(id);
+        const { routes, blockers, mappingFrom } = await upload(file(theirs), null);
+        expect(routes[0], theirs).not.toHaveProperty('accountId');
+        expect(blockers[0]).toMatchObject({ about: 'account', reason: 'missing' });
+        expect(mappingFrom).toBe('detected');
+        // Its own files are still read the way it was agreed on, once it is chosen.
+        expect(await upload(file(ours), account)).toMatchObject({
+          ...{ mappingFrom: 'profile', blockers: [] },
+        });
+      }
+    },
+  );
+
+  it('goes by the number of an account when the owner said where that is', async () => {
+    const { id: account } = addAccount(db, { name: 'Mine' });
+    const file = (key: string, name: string) =>
+      `${key},2026-05-13,${name},-4.75\n${key},2026-05-14,PAID,250.00\n`;
+    const { id, mapping } = await upload(file('00000-1110001', 'SHOP'), account);
+    await setUp(id, {
+      mapping: { ...mapping, accountKey: [0], checkNumber: null } as CsvMapping,
+    });
+    await confirm(id);
+    await commit(id);
+    const own = await upload(file('00000-1110001', 'CAFE'), null);
+    expect([own.routes[0]?.accountId, own.blockers]).toEqual([account, []]);
+    const other = await upload(file('00000-2220002', 'CAFE'), null);
+    expect(other.routes[0]).not.toHaveProperty('accountId');
+    expect(other.blockers[0]).toMatchObject({ about: 'account', reason: 'missing' });
+  });
+
   it('needs the account to be chosen when two could have had it', async () => {
     for (const account of [add('TD'), add('TD', 'savings')]) {
       const { id } = await upload('ca/td.csv', account);
