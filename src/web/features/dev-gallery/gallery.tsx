@@ -7,6 +7,7 @@ import {
   LineSeries,
   StackedBars,
 } from '@/web/components/charts/charts';
+import { Flow } from '@/web/components/charts/flow';
 import { Heatgrid, type HeatgridColumn } from '@/web/components/charts/heatgrid';
 import { Sparkline } from '@/web/components/charts/sparkline';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
@@ -412,6 +413,20 @@ function ChartDemo() {
             periods={periods.slice(0, 6)}
             groups={groups.slice(1, 3)}
             onSelect={openCell}
+          />
+        </div>
+        <div>
+          <h3 className="mb-3">Income and spending in January</h3>
+          <Flow
+            {...shared}
+            label="Income and spending in January"
+            headings={{ from: 'Came from', to: 'Went to' }}
+            from={empty ? [] : [{ key: 'pay', label: 'Pay', value: (demoTotals[0] ?? 0) + 60_000 }]}
+            to={[
+              ...groups.map(({ values, ...group }) => ({ ...group, value: values[0] ?? 0 })),
+              ...(empty ? [] : [{ key: 'rest', label: 'Left over', value: 60_000, isRest: true }]),
+            ]}
+            onSelect={({ label }) => setOpened(label)}
           />
         </div>
       </div>
