@@ -1,5 +1,12 @@
 import { cn } from 'cn';
-import { type FormEvent, type ReactNode, useState } from 'react';
+import {
+  type ComponentProps,
+  type FormEvent,
+  type MouseEvent,
+  type ReactNode,
+  useRef,
+  useState,
+} from 'react';
 import { Button } from '@/web/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/web/components/ui/dialog';
 import { SheetContent } from '@/web/components/ui/sheet';
@@ -86,7 +93,7 @@ export function FormDialog({
   }
 
   const form = (
-    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+    <PressedForm onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
       <div className="space-y-1.5 border-b px-5 py-4 pr-12">
         <DialogTitle>{title}</DialogTitle>
         {description && <DialogDescription>{description}</DialogDescription>}
@@ -117,7 +124,7 @@ export function FormDialog({
           {pending ? 'Saving…' : submitLabel}
         </Button>
       </div>
-    </form>
+    </PressedForm>
   );
 
   // Both are the same Base UI dialog underneath, so one root and one title serve either look.
@@ -126,7 +133,16 @@ export function FormDialog({
       ? [SheetContent, 'data-[side=right]:w-full']
       : [DialogContent, 'flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden'];
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : requestClose())}>
+    <Dialog
+      open={open}
+      onOpenChange={(next, { reason, event }) => {
+        // The second click of a double click lands outside the dialog that the first one opened.
+        if (reason === 'outside-press' && event instanceof window.MouseEvent && event.detail > 1)
+          return;
+        if (next) onOpenChange(true);
+        else requestClose();
+      }}
+    >
       <Content finalFocus={finalFocus} className={cn('gap-0 p-0', look, widths[variant][size])}>
         {form}
       </Content>
@@ -145,4 +161,19 @@ export function FormDialog({
       />
     </Dialog>
   );
+}
+
+/**
+ * Leaves out the second click of a double click that opened the dialog, when the dialog is under it
+ * by then. It would press whatever happens to be there, which may be a button that deletes.
+ */
+function PressedForm(props: ComponentProps<'form'>) {
+  const wasPressed = useRef(false);
+  function guard(event: MouseEvent) {
+    if (event.detail <= 1) wasPressed.current = true;
+    if (wasPressed.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  return <form onMouseDownCapture={guard} onClickCapture={guard} {...props} />;
 }

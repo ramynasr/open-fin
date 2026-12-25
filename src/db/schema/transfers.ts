@@ -1,4 +1,4 @@
-import { primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { createdAt, id, timestamps } from './columns.ts';
 import { transactions } from './transactions.ts';
 
@@ -12,6 +12,9 @@ export const transfers = sqliteTable('transfers', {
   id: id(),
   outTransactionId: side().unique(),
   inTransactionId: side().unique(),
+  /** The amounts of both sides when the first of them was deleted; null while neither is. */
+  outAmount: integer(),
+  inAmount: integer(),
   ...timestamps(),
 });
 

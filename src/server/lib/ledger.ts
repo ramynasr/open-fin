@@ -5,6 +5,7 @@ import {
   gte,
   isNotNull,
   isNull,
+  lt,
   lte,
   or,
   type SQL,
@@ -21,6 +22,7 @@ import {
   transactionTags,
 } from '../../db/schema/index.ts';
 import { countsIn, type LedgerFilter, type LedgerLine } from '../../shared/ledger.ts';
+import type { CategoryKind } from '../../shared/lists.ts';
 import { foldText } from '../../shared/names.ts';
 import { type CategoryTree, readCategoryTree } from './category-tree.ts';
 import { inIds } from './in-ids.ts';
@@ -121,11 +123,8 @@ export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
       countsAs: countsIn({ ...row, kind }, filter.scope === 'plan' ? 'plan' : 'reports'),
     };
   });
-  const { kinds, countsAs } = filter;
-  return lines.filter(
-    (line) =>
-      (!kinds?.length || kinds.includes(line.kind)) && (!countsAs || line.countsAs === countsAs),
-  );
+  const { countsAs } = filter;
+  return countsAs ? lines.filter((line) => line.countsAs === countsAs) : lines;
 }
 
 /**
@@ -142,6 +141,28 @@ export const matchingLineIds = (db: Db, filter: LedgerFilter): string[] =>
 export const matchingTransactionIds = (db: Db, filter: LedgerFilter): string[] => [
   ...new Set(ledgerLines(db, filter).map((line) => line.transactionId)),
 ];
+
+/**
+ * The transactions behind the matching lines as a subquery, to sort and page through in SQL without
+ * reading every line. `matchedAmount` adds up the lines that match, so of a split it holds only the
+ * parts that were asked for; `matchedIn` and `matchedOut` do so for the lines of money in and out. Not
+ * for totals of spending or income: exclusions and kinds only count as far as the filter says so.
+ */
+export const matchedTransactions = (db: Db, filter: Omit<LedgerFilter, 'countsAs'>) =>
+  db
+    .select({
+      id: sql<string>`coalesce(${parent.id}, ${transactions.id})`.as('matched_id'),
+      matchedAmount: sql<number>`sum(${transactions.amount})`.as('matched_amount'),
+      matchedIn: sql<number>`sum(max(${transactions.amount}, 0))`.as('matched_in'),
+      matchedOut: sql<number>`sum(min(${transactions.amount}, 0))`.as('matched_out'),
+    })
+    .from(transactions)
+    .leftJoin(parent, eq(parent.id, transactions.parentId))
+    .innerJoin(accounts, eq(accounts.id, accountId))
+    .leftJoin(payees, eq(payees.id, payeeId))
+    .where(and(isLine, ...conditions(filter, readCategoryTree(db))))
+    .groupBy(sql`matched_id`)
+    .as('matched');
 
 function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)[] {
   const { scope, from, to, minAmount, maxAmount, text, transactionIds } = filter;
@@ -184,10 +205,20 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
     to ? lte(date, to) : undefined,
     minAmount === undefined ? undefined : gte(size, minAmount),
     maxAmount === undefined ? undefined : lte(size, maxAmount),
+    filter.kinds?.length ? or(...filter.kinds.map((kind) => isOfKind(kind, tree))) : undefined,
     filter.status && eq(status, filter.status),
     filter.reviewed === undefined ? undefined : eq(reviewed, Number(filter.reviewed)),
     filter.flagged === undefined ? undefined : (filter.flagged ? isNotNull : isNull)(flag),
   ];
+}
+
+/** Without a category, the sign says which kind a line is. */
+function isOfKind(kind: CategoryKind, tree: CategoryTree): SQL | undefined {
+  const ids = [...tree].filter(([, category]) => category.kind === kind).map(([id]) => id);
+  const { categoryId, amount } = transactions;
+  if (kind === 'transfer') return inIds(categoryId, ids);
+  const hasSign = kind === 'expense' ? lt(amount, 0) : gte(amount, 0);
+  return or(inIds(categoryId, ids), and(isNull(categoryId), hasSign));
 }
 
 const anyOf = (value: SQLWrapper, ids: string[] | undefined) =>

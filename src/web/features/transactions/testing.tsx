@@ -1,0 +1,64 @@
+import { vi } from 'vitest';
+import type { TransactionRow } from '@/shared/transactions';
+import { testId, testReference } from '@/web/lib/testing';
+
+/** A row of the register. Its number is its id, from 100 to stay clear of the reference data. */
+export const testRow = (number: number, rest: Partial<TransactionRow> = {}): TransactionRow => {
+  const amount = rest.amount ?? -1250;
+  return {
+    id: testId(number),
+    accountId: testId(1),
+    date: '2026-03-09',
+    amount,
+    matchedAmount: amount,
+    payeeId: testId(40),
+    payeeName: 'Harbour Bakery',
+    originalDescription: null,
+    categoryId: testId(11),
+    notes: null,
+    tagIds: [],
+    status: 'cleared',
+    reviewed: true,
+    flag: null,
+    excludeFromPlan: false,
+    excludeFromReports: false,
+    derivedExclusions: [],
+    recurringOccurrenceId: null,
+    transfer: null,
+    parts: [],
+    ...rest,
+  };
+};
+
+export interface SentRequest {
+  method: string;
+  path: string;
+  query: Record<string, string>;
+  body: unknown;
+}
+
+/**
+ * Stands in for the server and keeps what it was sent, apart from requests for the reference data.
+ * An answer of null is a 204, and a promise that never settles is a slow network.
+ */
+export function stubServer(answer: (request: SentRequest) => object | null) {
+  const sent: SentRequest[] = [];
+  vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
+    const { pathname, searchParams } = new URL(input, 'http://localhost');
+    if (pathname === '/api/reference') return Response.json(testReference);
+    const request = {
+      method: init.method ?? 'GET',
+      path: pathname.replace('/api/', ''),
+      query: Object.fromEntries(searchParams),
+      body: init.body ? JSON.parse(String(init.body)) : undefined,
+    };
+    sent.push(request);
+    const result = await answer(request);
+    if (result instanceof Response) return result;
+    return result === null ? new Response(null, { status: 204 }) : Response.json(result);
+  });
+  return sent;
+}
+
+export const refusal = (status: number, code: string, message: string) =>
+  Response.json({ error: { code, message } }, { status });

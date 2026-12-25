@@ -143,7 +143,7 @@ export function FilterBar({ value, onChange, types = filterTypes, extra = [] }: 
   );
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
       {isWide ? (
         // Without the trap, Tab after Apply would leave the panel, close it and drop the edits.
         <Popover open={open} onOpenChange={changeOpen} modal="trap-focus">

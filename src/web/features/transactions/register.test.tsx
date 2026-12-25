@@ -1,0 +1,225 @@
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { Filter } from '@/shared/filters';
+import type { TransactionPage, TransactionRow, TransactionTotals } from '@/shared/transactions';
+import { createQueryClient } from '@/web/lib/api';
+import { renderWithReference, testId } from '@/web/lib/testing';
+import type { RegisterSort } from './queries';
+import { Register } from './register';
+import { refusal, type SentRequest, stubServer, testRow } from './testing';
+
+const setWidth = (width: number) =>
+  (window as unknown as { happyDOM: { setViewport: (size: object) => void } }).happyDOM.setViewport(
+    { width },
+  );
+
+const noTotals: TransactionTotals = { count: 0, currencies: [] };
+/** Answers both requests of the register. */
+const serve = (page: Partial<TransactionPage>, totals = noTotals) =>
+  stubServer(({ path }) =>
+    path === 'transactions' ? { items: [], nextCursor: null, ...page } : totals,
+  );
+const listed = (sent: SentRequest[]) =>
+  sent.filter(({ path }) => path === 'transactions').map(({ query }) => query);
+
+beforeEach(() => {
+  localStorage.clear();
+  setWidth(1280);
+  // happy-dom does no layout, and the virtualizer draws nothing in a box without height.
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function Harness({ initial, onOpen }: { initial: Filter; onOpen: (row: TransactionRow) => void }) {
+  const [filter, setFilter] = useState(initial);
+  const [sort, setSort] = useState<RegisterSort>({ id: 'date', desc: true });
+  return (
+    <Register
+      filter={filter}
+      onFilterChange={(change) =>
+        setFilter((old) => (typeof change === 'function' ? change(old) : change))
+      }
+      sort={sort}
+      onSortChange={setSort}
+      onOpen={onOpen}
+      onAdd={() => {}}
+    />
+  );
+}
+
+function show(initial: Filter = {}) {
+  const onOpen = vi.fn();
+  renderWithReference(<Harness initial={initial} onOpen={onOpen} />, createQueryClient());
+  return onOpen;
+}
+
+const rowOf = async (name: string) => {
+  const cell = await screen.findByText(name);
+  return cell.closest('tr') as HTMLElement;
+};
+
+it('names what each row refers to, and opens it', async () => {
+  const row = testRow(100, { tagIds: [testId(30)] });
+  serve({ items: [row] });
+  const onOpen = show();
+  const line = await rowOf('Harbour Bakery');
+  for (const text of ['Groceries', 'Everyday', 'Cottage', '-$12.50']) {
+    expect(within(line).getByText(text)).toBeTruthy();
+  }
+  expect(within(line).getByText('Reviewed')).toBeTruthy();
+  fireEvent.click(line);
+  expect(onOpen).toHaveBeenCalledWith(row);
+});
+
+it('groups pending rows and months by date, and drops the groups in another order', async () => {
+  const sent = serve({
+    items: [
+      testRow(100, { payeeName: 'Later', status: 'pending', date: '2026-01-02' }),
+      testRow(101, { payeeName: 'March' }),
+      testRow(102, { payeeName: 'February', date: '2026-02-01' }),
+    ],
+  });
+  show();
+  await rowOf('Later');
+  const headings = () =>
+    ['Pending', 'March 2026', 'February 2026'].filter((text) => screen.queryByText(text));
+  expect(headings()).toHaveLength(3);
+  fireEvent.click(screen.getByRole('button', { name: 'Amount' }));
+  await waitFor(() => expect(headings()).toHaveLength(0));
+  // Without the group, the row says it.
+  expect(screen.getByLabelText('Pending')).toBeTruthy();
+  expect(listed(sent)).toEqual([
+    { sort: 'date', order: 'desc', limit: '200' },
+    { sort: 'amount', order: 'desc', limit: '200' },
+  ]);
+});
+
+it('says when only a part of a split is counted', async () => {
+  const part = { notes: null, tagIds: [], excludeFromPlan: false, excludeFromReports: false };
+  const parts = [
+    { ...part, id: testId(101), amount: -600, categoryId: testId(11), transfer: null },
+    { ...part, id: testId(102), amount: -300, categoryId: testId(14), transfer: null },
+  ];
+  const split = { amount: -900, categoryId: null, parts };
+  serve({
+    items: [
+      testRow(100, { ...split, matchedAmount: -600 }),
+      testRow(103, { ...split, payeeName: 'Whole', matchedAmount: -900 }),
+    ],
+  });
+  show();
+  const line = await rowOf('Harbour Bakery');
+  expect(within(line).getByText('Split: Groceries, Fuel')).toBeTruthy();
+  expect(within(line).getByText('-$6.00')).toBeTruthy();
+  expect(within(line).getByTitle(/The whole split is -\$9\.00/)).toBeTruthy();
+  const whole = await rowOf('Whole');
+  expect(within(whole).getByText('-$9.00')).toBeTruthy();
+  expect(within(whole).queryByTitle(/whole split/)).toBeNull();
+});
+
+it('adds up what the filter finds, one line per currency', async () => {
+  serve(
+    { items: [testRow(100)] },
+    {
+      count: 1234,
+      currencies: [
+        { currency: 'CAD', count: 1200, in: 5000, out: -12_000, net: -7000 },
+        { currency: 'USD', count: 34, in: 100, out: 0, net: 100 },
+      ],
+    },
+  );
+  show();
+  const totals = await screen.findByRole('group', { name: 'Totals' });
+  await waitFor(() => expect(totals.textContent).toContain('1,234 transactions'));
+  const lines = within(totals)
+    .getAllByRole('listitem')
+    .map((item) => item.textContent);
+  expect(lines[0]).toMatch(/In.*\$50\.00.*Out.*-\$120\.00.*Net.*-\$70\.00/);
+  expect(lines[1]).toMatch(/USD.*In.*US\$1\.00/);
+});
+
+it('asks for the next page after the last row, once', async () => {
+  const sent = stubServer(({ path, query }) => {
+    if (path !== 'transactions') return noTotals;
+    return query.cursor
+      ? { items: [testRow(101, { payeeName: 'Second page' })], nextCursor: null }
+      : { items: [testRow(100)], nextCursor: 'next' };
+  });
+  show();
+  await rowOf('Second page');
+  expect(listed(sent).map(({ cursor }) => cursor)).toEqual([undefined, 'next']);
+});
+
+it('stops saying that the next page failed while it asks for it again', async () => {
+  let isBroken = true;
+  stubServer(({ path, query }) => {
+    if (path !== 'transactions') return noTotals;
+    if (!query.cursor) return { items: [testRow(100)], nextCursor: 'next' };
+    return isBroken ? refusal(400, 'validation', 'Not valid') : new Promise(() => {});
+  });
+  show();
+  const retry = await screen.findByRole('button', { name: 'Try again' });
+  isBroken = false;
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull());
+  await rowOf('Harbour Bakery');
+});
+
+it('does not call the register empty while the next answer is on its way', async () => {
+  stubServer(({ path, query }) => {
+    if (path !== 'transactions') return noTotals;
+    return query.q ? { items: [], nextCursor: null } : new Promise(() => {});
+  });
+  show({ text: 'rope' });
+  await screen.findByText('Nothing matches');
+  fireEvent.click(screen.getByRole('button', { name: 'Clear the search and filters' }));
+  await waitFor(() => expect(screen.queryByText('Nothing matches')).toBeNull());
+  expect(screen.queryByText('No transactions yet')).toBeNull();
+});
+
+it('tells an empty register from a filter that finds nothing', async () => {
+  serve({});
+  show();
+  expect(await screen.findByText('No transactions yet')).toBeTruthy();
+  cleanup();
+  const sent = serve({});
+  show({ text: 'rope' });
+  expect(await screen.findByText('Nothing matches')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear the search and filters' }));
+  await waitFor(() => expect(listed(sent)).toHaveLength(2));
+  expect(listed(sent)[1]).not.toHaveProperty('q');
+});
+
+it('says when the list could not load, and tries again', async () => {
+  let isBroken = true;
+  stubServer(({ path }) => {
+    if (path !== 'transactions') return noTotals;
+    return isBroken
+      ? refusal(400, 'validation', 'Some of the values sent are not valid')
+      : { items: [testRow(100)], nextCursor: null };
+  });
+  show();
+  expect(await screen.findByText('Some of the values sent are not valid')).toBeTruthy();
+  isBroken = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await rowOf('Harbour Bakery');
+});
+
+it('shows cards on a phone, with a choice of order', async () => {
+  setWidth(390);
+  const sent = serve({ items: [testRow(100, { status: 'pending', flag: 'red' })] });
+  show();
+  const card = await rowOf('Harbour Bakery');
+  for (const text of ['-$12.50', 'Everyday']) expect(card.textContent).toContain(text);
+  expect(screen.queryByRole('button', { name: 'Columns' })).toBeNull();
+  fireEvent.click(screen.getByRole('combobox', { name: 'Sort by' }));
+  const option = await screen.findByRole('option', { name: 'Payee, A to Z' });
+  act(() => option.focus());
+  fireEvent.click(option);
+  await waitFor(() => expect(listed(sent).at(-1)).toMatchObject({ sort: 'payee', order: 'asc' }));
+});

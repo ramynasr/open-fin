@@ -105,7 +105,12 @@ Requests for any other host name are refused, and so are changes sent by another
 - **Netting**: spending for a group is `-sum(amount)` over expense-kind lines, so refunds reduce
   spending. Income is `sum(amount)` over income-kind lines.
 - **Transfers**: two transactions linked through `transfers`; edits to amount and date mirror;
-  an explicit unlink exists.
+  an explicit unlink exists. Deleting one side keeps the row in `transfers`, but a link only counts
+  while neither side, nor the split a side is part of, is deleted. Restoring brings the link back,
+  in one currency and between two, unless an amount has changed since the first side was deleted or
+  both sides are in one account by now; then the row goes. Other changes keep it. The row remembers
+  the amounts (`rememberLinks`), so delete through `src/server/features/transactions`. Whoever links
+  a side that has such a dormant row removes that row first.
 - **Balances**: derived. `balance(account, D)` = latest anchor on or before D plus the
   transactions after the anchor up to D. An anchor is the balance at the end of its day.
   Before the first anchor the balance is worked out backwards from it. Pending transactions
@@ -117,6 +122,7 @@ Requests for any other host name are refused, and so are changes sent by another
 
 - Routes live under `/api/<feature>`; JSON in, JSON out; zod-validated with
   `@hono/zod-validator`; schemas come from `src/shared/<feature>.ts`.
+- A body is sent as `application/json`; `validate('json', …)` answers 400 to any other.
 - Validate with `validate(target, schema)` from `src/server/lib/validate.ts`, a `zValidator` whose
   failures use the error shape below. A thrown `HTTPException` is converted to it as well.
 - Errors: `{ error: { code, message, details? } }` with 400 (validation), 404, 409 (conflict),
@@ -165,9 +171,14 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   same with the SQL function `fold(column)` and `foldText(text)`.
 - Compare a column with a list of ids through `inIds`, not `inArray`, which fails on long lists.
 - Balances come from `accountBalance` and `balanceSeries`, which ignore exclusions.
-- The register lists transactions, not lines: `parent_id is null and deleted_at is null`. The in,
-  out and net amounts at its foot are plain sums of the amounts shown, transfers and excluded rows
-  included; they are not the `countsAs` totals.
+- The register lists transactions, not lines: `parent_id is null and deleted_at is null`. A filter
+  finds lines, so it may find only some parts of a split: the row then shows what those parts add up
+  to (`matchedAmount`). `matchedTransactions(db, filter)` is that list as a subquery, to sort and page
+  through in SQL.
+- The foot of the register counts transactions and adds up the lines that match, per currency: in is
+  every line above zero and out every line below, so a split with both kinds of parts adds to both.
+  These are plain sums and not the `countsAs` totals. Transfers and excluded lines are in them, so
+  the net at the foot is the net of a report with the same filter only when no excluded line matches.
 
 **Writing transactions.** Never insert or update `transactions` directly. Use
 `createTransaction`, `updateTransactions` and `setParts` from `src/server/lib/transactions.ts`, and
@@ -210,7 +221,8 @@ name up by `nameKey(name)`. Category names are unique within their parent. The k
 apart, because bank files can hold both "Été" and "Ete". Adding or renaming one of these records
 goes through `refuseTakenName` from `src/server/lib/names.ts` first, which does not: it answers 409
 `name_taken` with the record that has the name in the details. A payee typed on a transaction is
-never refused: use the payee with its key, or add one.
+never refused: `payeeIdFor(db, name)` in `src/server/lib/payees.ts` finds the one with its key, or adds
+one.
 
 **Periods.** "Prior period" always comes from `priorRange`, which compares finished periods whole
 and the one in progress with the same days of its counterpart. Move a date with `addMonths` and a
@@ -351,7 +363,8 @@ invented data in all its states.
 - `DataTable` selection is a `RowSelection`: either row ids, or `matching`, which means every row of
   the current query except some. Send the query and the exceptions to the server for the second kind.
   Reset the selection when the query changes, and call `pruneSelection` when a complete list
-  refreshes without some of its rows.
+  refreshes without some of its rows. Give the query as `queryKey` too, so that the table goes back to
+  its top when it changes.
 - Category and tag icons are stored under their lucide name. `src/web/lib/category-icons.ts` lists
   the ones the app can draw, which must include every icon of the default category tree.
 - A development-only route returns `notFound()` unless `import.meta.env.DEV`, and loads its page with

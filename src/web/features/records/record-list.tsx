@@ -72,12 +72,18 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
   const { data, dataUpdatedAt, isPending, isError, refetch } = useQuery(props.query);
   const [search, setSearch] = useState('');
   const [selection, setSelection] = useState<RowSelection>(noRows);
-  const { shown, key, open, props: dialogProps } = useDialogs<Shown<T>>();
+  const { shown, key, open: openDialog, props: dialogProps } = useDialogs<Shown<T>>();
   const list = useRef<HTMLDivElement>(null);
   const table = useRef<DataTableHandle>(null);
   const landing = useRef<Landing | null>(null);
   const noun = nouns[feature];
   const label = feature === 'tags' ? 'Tags' : 'Payees';
+
+  function open(dialog: Shown<T>) {
+    // A list that is still on its way must not take the focus out of this dialog.
+    landing.current = null;
+    openDialog(dialog);
+  }
 
   const wanted = foldText(search.trim());
   const rows = useMemo(
