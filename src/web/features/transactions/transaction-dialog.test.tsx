@@ -246,3 +246,33 @@ it('says when a transfer comes back without its link', async () => {
     ),
   ).toBeTruthy();
 });
+
+it.each([
+  ['the whole', 'Tags', { tagIds: [testId(99)] }],
+  ['a part', 'Tags of part 1', { parts: [{ tagIds: [testId(99)] }, { tagIds: [] }] }],
+])('waits with saving for a tag of %s that is still being made', async (_, label, body) => {
+  const made = Promise.withResolvers<object>();
+  sent = stubServer(({ path }) => (path === 'tags' ? made.promise : testRow(100)));
+  open(undefined, testId(1));
+  type('Amount', '9');
+  if (label !== 'Tags') {
+    press('Split into parts');
+    type('Amount of part 1', '5');
+    type('Amount of part 2', '4');
+    press('Tags, notes and exclusions of part 1');
+  }
+  fireEvent.click(picker(label));
+  type(`Search: ${label}`, 'Brand new');
+  fireEvent.click(await screen.findByRole('option', { name: /Brand new/ }));
+  const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Add transaction' });
+  await waitFor(() => expect(save.disabled).toBe(true));
+  fireEvent.submit(save.closest('form') as HTMLFormElement);
+  await act(async () => {});
+  const saved = () => sent.filter(({ path }) => path === 'transactions');
+  expect(saved()).toEqual([]);
+  await act(async () => made.resolve({ id: testId(99), name: 'Brand new' }));
+  await waitFor(() => expect(save.disabled).toBe(false));
+  press('Add transaction');
+  await waitFor(() => expect(saved()).toHaveLength(1));
+  expect(saved()[0]?.body).toMatchObject(body);
+});
