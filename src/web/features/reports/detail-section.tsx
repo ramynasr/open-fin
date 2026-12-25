@@ -153,9 +153,10 @@ export function DetailSection(props: SectionProps) {
 }
 
 /** With several currencies, each has a heading above those of its blocks. */
-const Level = createContext<'h2' | 'h3'>('h2');
+export const Level = createContext<'h2' | 'h3'>('h2');
 
-function Block({ title, children }: { title: string; children: ReactNode }) {
+/** A part of a section, under a heading of its own. */
+export function Block({ title, children }: { title: string; children: ReactNode }) {
   const Heading = useContext(Level);
   return (
     <div className="min-w-0 space-y-3">
@@ -239,7 +240,7 @@ interface LargestLinesProps {
   reference: Reference;
 }
 
-function LargestLines({ lines, currency, reference }: LargestLinesProps) {
+export function LargestLines({ lines, currency, reference }: LargestLinesProps) {
   const names = new Map(reference.categories.map(({ id, name }) => [id, name]));
   return (
     <ol

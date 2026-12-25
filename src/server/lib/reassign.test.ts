@@ -421,6 +421,21 @@ describe('an account', () => {
       { accountIds: [other], exclude: ['accounts'] },
     ]);
   });
+
+  it('takes along what was dismissed about its payments, and nothing else', () => {
+    const [payee, other] = [addPayee(db, 'Mossy Kettle').id, addAccount(db).id];
+    const signatures = [accountId, other].flatMap((id) => [
+      `${payee}:${id}:out:-1199`,
+      `${payee}:${id}:in:any`,
+    ]);
+    db.delete(recurringDismissals).run();
+    db.insert(recurringDismissals)
+      .values(signatures.map((signature) => ({ signature })))
+      .run();
+    forgetAccount(db, accountId);
+    const left = db.select().from(recurringDismissals).all();
+    expect(left.map(({ signature }) => signature)).toEqual(signatures.slice(2));
+  });
 });
 
 describe('a merge of what a filter leaves out into what it wants', () => {

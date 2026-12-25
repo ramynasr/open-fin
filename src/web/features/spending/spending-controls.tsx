@@ -11,6 +11,7 @@ import type { FilterChange, OwnParams } from '@/web/lib/url-filter';
 import { PeriodSwitcher } from './period-switcher';
 import {
   compareLabel,
+  currentParams,
   periodParams,
   type readSearch,
   samePlace,
@@ -39,9 +40,9 @@ interface SpendingControlsProps {
 
 /** Everything that decides what the page shows. */
 export function SpendingControls({ state, on, since, onChange }: SpendingControlsProps) {
-  const { query, unit, filter, view } = state;
+  const { query, unit, filter, view, isChosen } = state;
   const set = (own: OwnParams) => onChange((previous) => previous, own);
-  const goTo = (period: string) => set(periodParams(period, on));
+  const goTo = (period: string) => set(periodParams(period));
   return (
     <section aria-label="Spending settings" className="mb-6 space-y-4">
       <div className="flex flex-wrap items-end gap-x-6 gap-y-3 *:min-w-0">
@@ -50,7 +51,9 @@ export function SpendingControls({ state, on, since, onChange }: SpendingControl
             label="Length"
             options={units.map((value) => ({ value, label: unitLabels[value] }))}
             value={unit}
-            onChange={(next) => goTo(samePlace(query.period, next, on))}
+            onChange={(next) =>
+              isChosen ? goTo(samePlace(query.period, next, on)) : set(currentParams(next))
+            }
           />
         </Setting>
         <Setting label="Period">

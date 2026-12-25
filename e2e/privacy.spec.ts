@@ -123,6 +123,7 @@ test('no page shows an amount while amounts are hidden', async ({ page, freshApp
     '/goals',
     '/spending',
     '/reports',
+    '/reports/summary',
     ...views,
   ];
   for (const path of withAmounts) {

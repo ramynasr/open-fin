@@ -384,6 +384,30 @@ it('links a row to a series, and shows what a linked one pays', async () => {
   ]);
 });
 
+it('opens the link dialog without the focus on "Cancel", and goes to the first series once it is there', async () => {
+  const due = testOccurrence(210, '2026-03-12', { name: 'Bread box', amount: -1200 });
+  const answers: ((links: object) => void)[] = [];
+  stubServer(({ path }) => {
+    if (path === 'transactions') return { items: [testRow(100)], nextCursor: null };
+    if (path.startsWith('recurring/')) return new Promise((resolve) => answers.push(resolve));
+    return noTotals;
+  });
+  show();
+  const grid = await screen.findByRole('treegrid');
+  await rowOf('Harbour Bakery');
+  act(() => grid.focus());
+  fireEvent.keyDown(grid, { key: 'm' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Link to a recurring series…' }));
+  const dialog = await screen.findByRole('dialog');
+  const focused = () => document.activeElement as HTMLElement;
+  await waitFor(() => expect(dialog.contains(focused())).toBe(true));
+  expect(focused().textContent).toBe(within(dialog).getByRole('status').textContent);
+  await waitFor(() => expect(answers).toHaveLength(1));
+  answers[0]?.({ paid: null, open: [due] });
+  const first = await screen.findByRole('radio', { name: 'Bread box, due Mar 12, 2026' });
+  await waitFor(() => expect(focused()).toBe(first));
+});
+
 it('never leaves the account of its page, whatever the filter or the search says', async () => {
   const filters: Filter[] = [
     { exclude: ['accounts'] },
