@@ -340,19 +340,22 @@ export function DataTable<T extends object>({
 
   // The caller can clear the selection too, for example after an action on it.
   const nothingSelected = selection?.value.kind === 'rows' && selection.value.ids.size === 0;
+  const isEmpty = rows.length === 0 && !loading && !error;
+  const emptyRef = useRef<HTMLDivElement>(null);
   const hadBar = useRef(false);
   useEffect(() => {
-    if (!nothingSelected) {
+    if (!nothingSelected && !isEmpty) {
       hadBar.current = true;
       return;
     }
     rangeStart.current = null;
     // The bar took the button that was pressed along, and the focus with it.
     if (hadBar.current && document.activeElement === document.body) {
-      gridRef.current?.focus({ preventScroll: true });
+      const instead = emptyRef.current?.querySelector<HTMLElement>('a[href], button');
+      (gridRef.current ?? instead ?? emptyRef.current)?.focus({ preventScroll: true });
     }
     hadBar.current = false;
-  }, [nothingSelected]);
+  }, [nothingSelected, isEmpty]);
 
   /** For the header box and the bar, which leave no single row to start a range from. */
   function replaceSelection(value: RowSelection) {
@@ -489,14 +492,17 @@ export function DataTable<T extends object>({
   const replacement =
     error ||
     (loading && <LoadingState label={`Loading ${label.toLowerCase()}`} />) ||
-    (rows.length === 0 &&
-      (empty ?? (
-        <EmptyState
-          icon={Inbox}
-          title="Nothing to show"
-          description="No records match this view."
-        />
-      )));
+    (isEmpty && (
+      <div ref={emptyRef} tabIndex={-1} className="outline-none">
+        {empty ?? (
+          <EmptyState
+            icon={Inbox}
+            title="Nothing to show"
+            description="No records match this view."
+          />
+        )}
+      </div>
+    ));
   if (replacement) {
     return (
       <div className="space-y-3">
