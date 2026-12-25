@@ -792,7 +792,8 @@ the preview until someone chooses another one.
   so it can leave out what is on hold or add a credit limit.
 - Some banks use an id again. A row that is skipped for its id, although its day, text or amount is
   not that of the transaction it is taken for, has the note `id_reused`, and `reusedIds` counts them.
-  When the owner adds one of them, it comes in as a row of its own.
+  When the owner adds one of them, it comes in as a row of its own, and later files find it by its
+  content before its id.
 - Whether the id of a deleted transaction came back for the same purchase goes by what the bank sent,
   which the content key says, and not by what the owner made of it. The same content restores the
   transaction with all that the owner changed. Other content only does so when it differs by a few days

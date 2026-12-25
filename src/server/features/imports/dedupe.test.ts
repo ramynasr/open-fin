@@ -107,6 +107,24 @@ describe('ids of the bank', () => {
     expect(compare([id('1', { ...hydro, description: '' })], [cafe])).toEqual(skipped);
   });
 
+  it('give way to the content of another row that was added under the same one', () => {
+    const later = { date: '2026-04-10', description: 'MOSSY PINE HYDRO' };
+    for (const deleted of [false, true]) {
+      const existing = [known('x', '1', { deleted }), stored('y', later)];
+      expect(compare([id('1', later)], existing)).toEqual(['duplicate y']);
+      // That one is taken by its own id, so this row is asked about as before.
+      const taken = [known('x', '1', { deleted }), known('y', '2', later)];
+      expect(compare([id('1', later), id('2', later)], taken)).toEqual([
+        `${deleted ? 'deleted' : 'duplicate'} x id_reused`,
+        'duplicate y',
+      ]);
+    }
+    const tombstones = [gone({ externalIds: ['a|1'], fingerprints: [`${contentKey(base)}:0`] })];
+    expect(compare([id('1', later)], [stored('y', later)], { tombstones })).toEqual([
+      'duplicate y',
+    ]);
+  });
+
   it('do not decide anything when they are said to be unstable', () => {
     const hand = byHand('x', { externalIds: ['a|1'] });
     expect(compare([id('1')], [hand], { idsUnstable: true })).toEqual(['match x']);
