@@ -15,7 +15,7 @@ import { Textarea } from '@/web/components/ui/textarea';
 import { useReference } from '@/web/lib/reference';
 import { FormFields } from '../accounts/form-field';
 import type { DialogState } from './dialogs';
-import { refundName, useSaveRefund } from './queries';
+import { refundName, useSaveRefund, whyRefused } from './queries';
 
 interface Values {
   payeeName: string;
@@ -84,7 +84,7 @@ export function RefundForm({ refund, ...dialog }: DialogState & { refund?: Refun
       submitLabel={refund ? 'Save' : 'Add'}
       pending={formState.isSubmitting || save.isPending}
       dirty={isDirty}
-      errors={save.error ? [save.error.message] : []}
+      errors={save.error ? [whyRefused(save.error)] : []}
     >
       <FormFields locked={save.isPending}>
         <Controller

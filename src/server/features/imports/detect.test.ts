@@ -1214,6 +1214,65 @@ describe('a row that looks whole although its cells moved', () => {
     expect(linesAbout(waiting, 'amount')).toEqual([]);
   });
 
+  it('nor one of which the amount stands where its text belongs', () => {
+    // Both are from the generator, with the seed "round7-zero". The balance is read as the amount.
+    const accounts = file(
+      ...['Account Number|Transaction Date|Details|Money out|Money in|Solde'],
+      ...['"00000-111"|29/10/2024|HOLLOW OAK||20|2,078.09', '00000-222|HOLLOW OAK|857||129.13|'],
+      '00000-111|29/10/2024|PUFFIN 12|89||2,098.09',
+      '00000-222|31/10/2024|MOSSY PINE, LOWER||-727.87|',
+      '"00000-111"|31/10/2024|MOSSY PINE, LOWER||257|',
+      '00000-222|31/10/2024|MOSSY PINE, LOWER||20|-858.87',
+      ...['00000-111|02/11/2024|20||2,266.09|', '00000-222|02/11/2024|HOLLOW OAK||442|'],
+      '00000-111|02/11/2024|PUFFIN 12|18|2246.09|',
+      '00000-222|"04/11/2024"|PUFFIN 12|499||-396.87',
+      ...['00000-111|06/11/2024|HOLLOW OAK|20||2,228.09'],
+      '00000-222|07/11/2024|TINY KETTLE|20||-895.87',
+    );
+    expect(linesAbout(accounts, 'amount')).toEqual(['amount contradicted: 8 of 1']);
+    // Here it is the zero for money in, and no balance could tell.
+    const zeros = file(
+      'Account Number,Date de l’opération,Libellé,Money out,Money in',
+      ...['00000-222,20240127,PUFFIN 12,20,0', '00000-111,20240125,29,0,'],
+      ...['00000-222,20240124,TINY KETTLE,0,673', '00000-111,20240123,PUFFIN 12,,0,20'],
+    );
+    expect(linesAbout(zeros, 'amount', 'credit')).toEqual(['amount contradicted: 3 of 1']);
+    // A row can also end before the cell that it lost.
+    const short = [
+      ...[
+        '2026-02-02,CAFE,5.00,,100.00',
+        '2026-02-03,PAY,,20.00,120.00',
+        '2026-02-04,5.00,,115.00',
+      ],
+    ];
+    const names = 'Date,Details,Paid out,Paid in,Balance';
+    expect(linesAbout(file(names, ...short), 'amount contradicted')).toEqual([
+      'amount contradicted: 4 of 1',
+    ]);
+  });
+
+  it('but a number can be the name of a shop', () => {
+    const amountOf = (names: string, ...rows: string[]) =>
+      linesAbout(file(names, ...rows), 'amount contradicted');
+    // Nothing is missing at the end of these, so nothing has moved.
+    const rows = ['2026-02-02,CAFE,-5.00', '2026-02-03,PAY,50.00', '2026-02-04,407,-20.00'];
+    expect(amountOf('Date,Details,Amount', ...rows)).toEqual([]);
+    const balances = ['100.00', '150.00', '130.00'];
+    const withBalance = rows.map((row, i) => `${row},${balances[i]}`);
+    expect(amountOf('Date,Details,Amount,Balance', ...withBalance)).toEqual([]);
+    // Here the balance proves the amount.
+    expect(
+      amountOf('Date,Details,Amount,Balance,Notes', ...withBalance.map((row) => `${row},`)),
+    ).toEqual([]);
+    // The owner can choose a column in which most rows have the number of a cheque.
+    const cheques = ['2026-02-03,PAY,,50.00', '2026-02-04,101,20.00,', '2026-02-05,102,5.00,'];
+    const mapping = simpleMapping({ amount: { kind: 'debitCredit', debit: 2, credit: 3 } });
+    const table = readTable(file('Date,Details,Paid out,Paid in', ...cheques), ',');
+    expect(
+      examine(table, mapping, today, 'cash').questions.map(({ about, reason }) => [about, reason]),
+    ).not.toContainEqual(['amount', 'contradicted']);
+  });
+
   it('nor one whose cents went into the next cell', () => {
     const text = file(
       ...['Date,Details,Amount,Balance', '2026-02-23,SHOP,-188,81'],

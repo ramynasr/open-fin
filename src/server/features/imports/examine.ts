@@ -514,6 +514,13 @@ function examineAmounts(file: File, rivals: Rivals): Found {
     !row.pending &&
     !readsAsNumber(balanceOf(cells) ?? '') &&
     (isOddFile || mapping.payee.some((index) => isOddText(cells[index] ?? '')));
+  /**
+   * Whether the amount stands where the text belongs, as the cell before it was lost. Then one is
+   * missing at the end too, or the number is the name of a shop.
+   */
+  const isTextGone = (cells: string[]) =>
+    !isFilled(cells[width - 1] ?? '') &&
+    mapping.payee.some((index) => !columns[index]?.hasNumbers && readsAsNumber(cells[index] ?? ''));
   /** Whether the cents went into the next cell: "-188,81" between commas. */
   const isSplit = (cells: string[], column: number) =>
     isOddFile &&
@@ -554,6 +561,7 @@ function examineAmounts(file: File, rivals: Rivals): Found {
       const isMoved =
         trace.shape !== null ||
         isBalanceGone(row, cells) ||
+        isTextGone(cells) ||
         isSplit(cells, trace.column ?? -1) ||
         cells.some((text) => isTorn(text) || isJoined(text, mapping.delimiter));
       const isUnknown = unknown.some((index) => isFilled(cells[index] ?? ''));
@@ -563,6 +571,7 @@ function examineAmounts(file: File, rivals: Rivals): Found {
         !isLonger &&
         !isPassedOver &&
         !isBalanceGone(row, cells) &&
+        !isTextGone(cells) &&
         !isSplit(cells, trace.column ?? -1) &&
         trace.shape === null &&
         seen.has(trace.column) &&

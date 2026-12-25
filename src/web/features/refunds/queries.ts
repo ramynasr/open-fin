@@ -12,7 +12,7 @@ import type {
   RefundUnlink,
   RefundUpdate,
 } from '@/shared/refunds';
-import { api, send } from '@/web/lib/api';
+import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 
 const dependsOn = ['transactions', 'accounts', 'payees', 'categories'] as const;
@@ -41,6 +41,12 @@ export const refundName = ({ payeeName }: Pick<Refund, 'payeeName'>) => payeeNam
 const one = api.refunds[':id'];
 const link = (id: string, json: RefundLink) => send(one.link.$post({ param: { id }, json }));
 const unlink = (id: string, json: RefundUnlink) => send(one.unlink.$post({ param: { id }, json }));
+
+/** Says in a dialog why a change was refused, and what to do when it shows the refund as it was. */
+export const whyRefused = (error: Error): string =>
+  error instanceof ApiError && error.code === 'refund_changed'
+    ? `${error.message}. Close this and open it again to see how it is now.`
+    : error.message;
 
 /** A link can file the credit, so what shows transactions is out of date as well. */
 const refresh = (client: QueryClient) => invalidate(client, 'refunds', 'transactions', 'payees');

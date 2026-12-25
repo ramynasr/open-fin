@@ -29,6 +29,7 @@ const refund = (number: number, rest: Partial<Refund> = {}): Refund => ({
   ...{ id: testId(number), payeeName: 'Left Radish Shoes', accountId: testId(1), currency: 'CAD' },
   ...{ categoryId: testId(11), amount: 8000, expectedDate: '2026-03-06', notes: null },
   ...{ status: rest.credit ? 'received' : 'expected', overdue: false, credit: null },
+  isLeftOut: false,
   ...{ version: `version ${number}`, ...rest },
 });
 const everyRefund = () => [
@@ -64,6 +65,17 @@ it('has what is expected with its sum in each currency, and then what came', asy
     expect.stringMatching(/^Mar 20, 2026in 11 daysTin MittenTravel cardUS\$20\.00/),
     'Received',
     expect.stringMatching(/came Feb 20, 2026Quiet OtterEveryday\$75\.00expected \$80\.00/),
+  ]);
+});
+
+it('says when spending leaves out what came', async () => {
+  const came = { credit: credit(600), payeeName: 'Quiet Otter' };
+  open([refund(503, came), refund(504, { ...came, isLeftOut: true })]);
+  const hint = /filed as a transfer, so spending leaves it out/;
+  expect(await rows()).toEqual([
+    'Received',
+    expect.not.stringMatching(hint),
+    expect.stringMatching(hint),
   ]);
 });
 
@@ -147,14 +159,33 @@ describe('changing one', () => {
     });
   });
 
-  it('stays open with the reason when it was changed elsewhere', async () => {
-    open(everyRefund(), () => refusal(409, 'refund_changed', 'This refund was changed'));
+  it('says what to do when it was changed elsewhere, and then goes on', async () => {
+    let list = everyRefund();
+    const sent = openPage('/calendar/refunds', ({ method, path }) => {
+      if (method === 'GET')
+        return path === '/api/refunds' ? { today: '2026-03-09', refunds: list } : null;
+      if (list[0]?.version !== 'version 500') return refund(500);
+      list = [refund(500, { overdue: true, notes: 'Too tight', version: 'version after' })];
+      return refusal(409, 'refund_changed', 'This refund was changed');
+    });
     await rows();
     await act('Left Radish Shoes, Mar 6, 2026', 'Edit…');
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Too big' } });
     press('Save');
-    expect((await within(dialog).findByRole('alert')).textContent).toBe('This refund was changed');
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'This refund was changed. Close this and open it again to see how it is now.',
+    );
+    press('Cancel');
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await act('Left Radish Shoes, Mar 6, 2026', 'Edit…');
+    const notes = await screen.findByLabelText<HTMLTextAreaElement>('Notes');
+    expect(notes.value).toBe('Too tight');
+    fireEvent.change(notes, { target: { value: 'Too big' } });
+    press('Save');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(sent.at(-1)?.body).toEqual({ notes: 'Too big', version: 'version after' });
   });
 
   it('deletes the one that was shown', async () => {
@@ -246,6 +277,21 @@ describe('linking its transaction', () => {
     fireEvent.click(within(dialog).getAllByRole('radio')[0] as HTMLElement);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }));
     expect((await within(dialog).findByRole('alert')).textContent).toMatch(/another refund/);
+  });
+
+  it('offers nothing any more once the refund is gone', async () => {
+    let isGone = false;
+    const { dialog } = await start((request) =>
+      isGone && request.path.endsWith('/suggestions')
+        ? refusal(404, 'not_found', 'No such refund')
+        : answer(request),
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    isGone = true;
+    press(linkOf);
+    await screen.findByText('No such refund');
+    expect(screen.queryAllByRole('radio')).toEqual([]);
   });
 
   it('unlinks one that came, which can be undone', async () => {
