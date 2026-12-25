@@ -42,11 +42,14 @@ test('an expense is added with the keyboard and changes the balance', async ({ p
     withDatabase(app.databasePath, (db) => accountBalance(db, account.id, today()));
   expect(balance()).toBe(50_000);
 
-  await page.goto('/transactions');
+  // The new row can be far down the whole register, below everything that is pending.
+  const payee = `Lantern Books ${test.info().project.name}`;
+  await page.goto(`/transactions?q=${encodeURIComponent(payee)}`);
+  await expect(page.getByText('Nothing matches')).toBeVisible();
   await page.getByRole('button', { name: 'Add transaction' }).press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Add a transaction' });
   await expect(dialog.getByLabel('Payee')).toBeFocused();
-  await page.keyboard.type('Lantern Books');
+  await page.keyboard.type(payee);
   await dialog.getByLabel('Amount', { exact: true }).fill('24.95');
   await choose(page, 'Account', 'lantern');
   await choose(page, 'Category', 'groc');
@@ -55,13 +58,13 @@ test('an expense is added with the keyboard and changes the balance', async ({ p
   await dialog.getByRole('button', { name: 'Add transaction' }).press('Enter');
   await expect(dialog).toHaveCount(0);
 
-  await expect(row(page, 'Lantern Books').first()).toContainText('-$24.95');
+  await expect(row(page, payee)).toContainText('-$24.95');
   expect(balance()).toBe(47_505);
 
   // The register of this account alone, reached with a link.
   await page.goto(`/transactions?account=${account.id}`);
   await expect(totals(page)).toContainText('1 transaction');
-  await row(page, 'Lantern Books').getByText('Lantern Books').click();
+  await row(page, payee).getByText(payee).click();
   const editor = page.getByRole('dialog', { name: 'Edit transaction' });
   await expect(editor.getByLabel('Amount', { exact: true })).toHaveValue('24.95');
   await editor.getByRole('button', { name: 'Money out, change to in' }).click();
@@ -131,13 +134,16 @@ test('a deleted transaction comes back with Undo', async ({ page, app }) => {
   await expect(row(page, payee)).toContainText('-$123.00');
 });
 
-test('every seeded row can be scrolled to, and few are drawn at once', async ({ page }) => {
+test('every row can be scrolled to, and few are drawn at once', async ({ page, app }) => {
   await page.goto('/transactions?order=asc');
   await expect(rows(page).first()).toBeVisible();
-  await expect(totals(page)).toContainText(/\d transactions/);
-  const text = (await totals(page).innerText()).replaceAll(',', '');
-  const count = Number(/^\d+/.exec(text)?.[0]);
-  expect(count).toBeGreaterThan(5000);
+  const count = withDatabase(app.databasePath, (db) =>
+    db.$client
+      .prepare('select count(*) from transactions where deleted_at is null and parent_id is null')
+      .pluck()
+      .get(),
+  ) as number;
+  await expect(totals(page)).toContainText(`${count.toLocaleString('en-CA')} transactions`);
   const grid = page.getByRole('treegrid', { name: 'Transactions' });
   await expect(async () => {
     await grid.evaluate((table) => {
