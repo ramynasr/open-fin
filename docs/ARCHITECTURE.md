@@ -42,7 +42,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   exclusions.ts        what a new category does to the exclusions of a line
   recurrence.ts        the dates on which something that repeats falls due; see "Recurring"
   notifications.ts     what a notice holds, and the settings of its kinds; see "Notices"
-  projection.ts        what accounts will hold, day by day; see "Projected balances"
+  projection.ts        what accounts will hold, day by day; see "Calendar"
   <feature>.ts         request/response schemas and types for one feature
 src/db/
   schema/<feature>.ts  Drizzle tables (complete schema lands in the foundation PR)
@@ -85,6 +85,7 @@ outside that is a shared hotspot: change it only when the roadmap entry says so.
 | `OPENFIN_DB` | `./data/openfin.db` | Database file |
 | `OPENFIN_HOST` | `127.0.0.1` | Address to listen on |
 | `OPENFIN_ALLOWED_HOSTS` | none | Extra host names to answer to, separated by commas |
+| `OPENFIN_DEMO_BANKS` | none | `1` offers made-up banks in place of real ones. Outside production this is always so |
 
 Requests for any other host name are refused, and so are changes sent by another site's page.
 
@@ -651,6 +652,71 @@ or `Math.random()`, and look up earlier records by name. A module may link the b
 its own records through `updateTransactions`, for example to a recurring occurrence, but may not
 change their amounts, dates or categories, because the other modules rely on them.
 
+## Bank connections
+
+`src/server/features/sync` fetches from a bank through a provider that the owner signed up for. The
+app never asks for a bank password and never signs in to a bank by itself.
+
+- **Providers** implement `SyncProvider` (`provider.ts`): `connect`, `listAccounts` and `fetchSince`.
+  A new one goes in `setup.ts` and in `syncProviderIds`. It sends every request through the
+  `access.http` it is given, which counts it, and throws a `ProviderError`, whose messages are
+  fixed. Amounts leave it as minor units with the bank-native sign.
+- **The network** is reachable only in production. Everywhere else `configureSync({ http: null })`
+  leaves just the `mock` provider, so no test and no development server can contact a bank. Its
+  tokens are in `mock.ts`. `http.ts` calls public `https` hosts only, and follows no redirect.
+- **The secret** is in `sync_connections.secret`, **as plain text**. Anyone who can read the database
+  file, or a backup of it, can read the bank data that the provider gives. `openDatabase` therefore
+  lets only the owner of the file read it (mode 600, with its `-wal` and `-shm`), and has SQLite
+  overwrite what is deleted. Whatever writes a copy of the database must give it mode 600 too.
+- **An old secret** is erased when its connection is deleted or linked again. Overwriting is not enough
+  for that: the row grows with what waits, and when SQLite moves a row that grew to another page, a copy
+  stays behind in the old one. So `clearLeftovers` writes the file anew (`vacuum`) and empties the
+  write-ahead log. A mark in `settings`, saved along with the change, makes the next start do it when
+  this was cut short, before the server answers anyone. **When the app is killed in between, the old
+  secret can still be in the file until that next start.** It also stays, with a warning in the log,
+  while another process keeps reading the database for more than five seconds just then. The daily work
+  tries again. The file has mode 600 all along. `openDatabase` does not empty the log, because that
+  would break a change that another process has under way.
+- **Two copies of the app** can use one database, so whatever reads before it writes goes through
+  `inOneStep`, which takes the write lock first. Otherwise SQLite refuses the write, and a token that
+  works only once would be used up with nothing saved.
+- Only `readSecret`, `isCurrentSecret` and `saveSecret` (`store.ts`) touch the secret. Whatever handles it runs in
+  `guarded`, because errors of the database, of `URL` and of `JSON.parse` quote what they were given.
+  An answer that repeats it anywhere, an id included, is refused. `sync.test.ts` looks for it in every
+  log line, every answer and every file of the database.
+- **Requests** of the last 24 hours are counted per connection, before they are sent. A few are kept
+  for the daily sync, so syncs by hand cannot use them all.
+- **A sync** saves all of an answer or nothing. It asks again for the last days before the previous
+  sync, because banks post late, and leaves out the rows it had already, unless they changed. What it
+  brings waits in `sync_connections.state`; it is not in the ledger. An account of which anything may
+  be missing asks for the same days again the next time.
+- **A complete answer also clears up what waits** (`withoutOutdated`): rows that have another form by now,
+  and rows that the bank no longer has, such as a pending one that posted under another id. An answer that
+  may lack something never does, nor does one without any rows. A row that posted more than 27 days ago
+  goes only when the bank sent something as old, because a bank can stop going back that far. For
+  pending rows that wait, the bank is asked as far back as they are.
+- **After "Link again" to another host** the ids say nothing: the same one can be someone else's account.
+  What waits from the old host stays, marked with its host, and is not handed over until the owner has
+  agreed with what the new one sends and that has been complete once. Then the new host's rows take the place of the old ones
+  from the first day on that its complete answers had (`sentFrom`), and before it those of the same day and
+  amount as one of its own (`dropReplaced`). Each of its rows replaces one, once (`replacedBy`), because two
+  that look the same can both be real. A pending row of the old host goes too when it is no older than 27
+  days. Older ones stay. When the owner sends the account at the bank to another account here, rows and ids
+  of the old host do not go along.
+- **Answers without rows** prove nothing. Until a complete answer had rows, each sync asks for all the days
+  again, and later on for those since a week before the last one that had some (`rowsAt`), but for no more
+  than a first sync does.
+- **The owner's check** is for one reading (`readingOf`): host, account at the bank, account here,
+  currency and switches. Whatever changes any of them calls `dropCheck`, and the owner is asked again.
+  An account whose currency at the bank differs from the one here gets nothing until it is mapped
+  again.
+- **Ids** of transactions are stored as `host/account at the bank/id`, because a provider's id is
+  unique within one account only.
+- **The hand-over**: `nextHandover(db, connectionId)` gives the oldest waiting result as parsed rows
+  with their routes, for the accounts whose first rows the owner has agreed with. After the import
+  took them, call `finishHandover` with the id of its batch, in the same database transaction. It
+  throws when an account or its check has changed since; then the import must not be kept either.
+
 ## Adding a kind of notice
 
 For a feature that has something to tell the owner. "Notices" above says how it all works and has a whole
@@ -848,10 +914,11 @@ uploading the file again gives a new preview. Deleting a profile only means that
 that kind is asked about again.
 
 **An answer counts for one question, one reason and one reading** (`answers.ts`), and one about the sign
-for one account in the file and the account it goes to. Another payee column leaves an answer alone,
-and another amount column opens the question again. No answer is taken while a question that it
-depends on is open, which the blocker says in `waitsFor`. The next file finds the answers in the
-profile. Insisting against proof is never kept, or it would silence the proof in every file to come.
+or the bank for one account in the file and the account it goes to. Another payee column leaves an
+answer about the sign alone, and another amount column opens the question again. No answer is taken
+while a question that it depends on is open, which the blocker says in `waitsFor`. The next file finds
+the answers in the profile. Insisting against proof is never kept, or it would silence the proof in
+every file to come.
 [`import-profiles.md`](import-profiles.md) says what a profile keeps.
 
 An account that was deleted, or that has another currency by now, is no longer chosen. Its rows leave
@@ -985,7 +1052,7 @@ invented data in all its states.
 | `Money` | Every amount on a page. `tone="direction"` colours money in |
 | `MoneyInput` | Typing an amount, with a button for in or out. `onDirectionChange` tells which, also before there is an amount. `signed={false}` for sizes such as a limit |
 | `DatePicker` | One date, typed or taken from a calendar |
-| `MonthSwitcher` | The month a page is about, within `min` and `max` |
+| `MonthSwitcher` | The month a page is about, within `min` and `max`. Give it `thisMonth` from the server's answer |
 | `DateRangePicker` | The dates a report or filter covers: presets, two dates, or a range that moves |
 | `AccountPicker`, `CategoryPicker`, `PayeePicker` | Choosing one record, or several with `multiple` |
 | `TagPicker`, `SingleTagPicker` | Choosing tags, shown as chips; `onCreate` lets the owner add one, with `useCreateTag()` from `features/tags/api.ts`; the form then blocks its Save with `useIsCreatingTag()`, as the tag is not in it until it is made. Choosing one tag |
@@ -1435,7 +1502,7 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
 - In the web app, `describeSeries` says in words when a series falls due, also when its schedule cannot
   be read, and `useRecurringDialogs` draws every dialog about a series or a date. Everything that changes a link invalidates `recurring` and `transactions`.
 
-## Projected balances
+## Calendar
 
 `GET /api/calendar/projection` takes a `span` (`2w`, `1m` to `12m`), `account` (ids with a dot between
 them) and `overdue=out`. It answers what those accounts will hold on each day from today, from what is
@@ -1477,6 +1544,37 @@ and the web app never works one out.
 - A request reads the balances once with `balancesOf(db, accountIds, dates)`, the occurrences once with
   `listOccurrences`, and the later transactions once. Use the same two functions for any other view of
   what is to come.
+
+`GET /api/calendar/month` takes a `month`, this one when it is left out, and `account`, all of them when it is
+left out. It gives full weeks from Sunday (there is no setting for the first day), with what is due and
+what happened on each day. It has the years of `isUsualYear` (`dates.ts`), 1900 to 2199, and answers
+another one with 422 (`unusual_year`): a mistyped year would ask for thousands of years of days.
+
+- **Each thing is there once.** An open or dismissed occurrence stands on its due date, also when it is
+  overdue. A paid one stands on the day it was paid, as its transaction, with the name of its series.
+- **Transactions** are those of the register for the same day and accounts, so the link to it shows exactly
+  them: a split once, nothing deleted, hidden and closed accounts included.
+- **Totals** are of transactions and open occurrences, per currency (`counted`). Those of transactions are
+  the register's: a split counts line by line, so 50.00 in and 3.00 out, not 47.00 in. Two things differ.
+  Dismissed occurrences do not count, nor does what moves between two of the chosen accounts and cancels
+  out there. Between currencies nothing cancels out, so there both sides count. Days outside the month have
+  totals of their own and are not in those of the month.
+- **A repeating transfer that is marked as paid** counts on the side that was recorded until the other is
+  entered. The page says so.
+- **A closed account** has nothing due from the day it was closed (`accountClosed`), on either side of a
+  transfer. What fell due before stays on its day and counts until it is linked or dismissed, unlike in a
+  projection.
+- **Known balances** are not in the month. They are no money in or out, only a level that a projection
+  starts from again.
+- **Without a choice of accounts** the month has all of them, because it stands beside the register, which
+  has them too. A projection has the cash accounts, because it asks how long the money lasts. So the picker
+  says "All accounts" in one tab and "Cash accounts" in the other.
+- **The URL** has no month while it is this one, so that the page turns with it. An open day comes with its
+  month, or it would close when the month turns. A day outside the weeks of the month in a link shows its
+  own month (`monthToShow`).
+- As above, nothing falls due when an account of the series is closed, only the side of the amount counts
+  when the accounts have different currencies, and the page says when `horizon` is before the end of the
+  month.
 
 ## Comparing periods
 
@@ -1576,8 +1674,9 @@ missing: a tracker with none of its items or accounts left has a problem instead
 never turns into one that counts everything. The form asks which accounts to use when none are left, and
 when the row is unreadable.
 
-`TrackersCard` in `src/web/features/trackers/trackers-card.tsx` is for the overview. It loads its own
-data.
+`TrackersCard` in `src/web/features/trackers/trackers-card.tsx` is for the overview: the first four, with
+what is spent in other currencies and what was deleted, so that no figure is lower than expected without
+a word. Each leads to its own page, which has the lines of this month and the way to the register.
 
 ## Overview
 

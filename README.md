@@ -60,6 +60,16 @@ on http://localhost:8788. Both ways use the same database file unless you set `O
 | `OPENFIN_HOST` | `127.0.0.1` | Address to listen on. There is no login yet, so keep the default |
 | `OPENFIN_ALLOWED_HOSTS` | | Extra host names to answer to, separated by commas |
 | `OPENFIN_DB` | `./data/openfin.db` | Database file |
+| `OPENFIN_DEMO_BANKS` | | `1` offers made-up banks in place of real ones. Development always does |
+
+### Keep the database file private
+
+Everything is in the database file, unencrypted. If you connect a bank, that includes the access
+secret from your provider as plain text: anyone who can read the file, or a backup of it, can read the
+bank data that the provider gives. Open Fin lets only your own user account read the file. Give your
+backups the same care. Deleting a connection removes its secret from the file, but not from backups
+made before. If Open Fin is killed at that moment, the secret can stay in the file until the next start.
+To end the access for good, remove it at your provider too.
 
 ## Develop
 

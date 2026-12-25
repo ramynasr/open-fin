@@ -1,9 +1,10 @@
 import type { AccountKind } from '../../../shared/accounts.ts';
-import type {
-  FileAccount,
-  ImportColumn,
-  ImportMapping,
-  ImportQuestion,
+import {
+  type FileAccount,
+  type ImportColumn,
+  type ImportMapping,
+  type ImportQuestion,
+  importMapping,
 } from '../../../shared/imports.ts';
 import { foldText } from '../../../shared/names.ts';
 import { amountColumns } from './columns.ts';
@@ -27,7 +28,7 @@ export type GivenAnswer = Pick<ImportQuestion, 'about' | 'reason' | 'account'>;
 export interface Answer extends Pick<ImportQuestion, 'about' | 'reason'> {
   /** The part of the mapping that the question is about. */
   reading: string;
-  /** Only for the sign. Another account, or one of another kind, can write it the other way round. */
+  /** Only for what can differ from account to account. Then it counts for this one and its kind. */
   account?: RoutedAccount;
 }
 
@@ -36,6 +37,8 @@ export interface Reading {
   mapping: ImportMapping;
   columns: ImportColumn[];
   signs: Sign[];
+  /** All that the file has. */
+  accounts: FileAccount[];
   /** Null while nobody has chosen one. */
   routed: (account: FileAccount) => RoutedAccount | null;
 }
@@ -45,7 +48,12 @@ export type Asked = Pick<ImportQuestion, 'about' | 'reason' | 'account'>;
 /** What the owner has to settle first, as the answer is about that too. */
 const comesAfter: Partial<Record<ImportQuestion['about'], ImportQuestion['about'][]>> = {
   sign: ['date', 'dateOrder', 'amount', 'decimal', 'words'],
+  bank: ['date', 'dateOrder', 'amount', 'decimal', 'words'],
 };
+
+/** Every account can differ in these, so they are settled for one account at a time. */
+export const isPerAccount = ({ about }: Pick<ImportQuestion, 'about'>) =>
+  about === 'sign' || about === 'bank';
 
 /** The open questions that another one has to wait for. */
 export const waitsFor = ({ about }: Asked, open: Asked[]) => [
@@ -58,6 +66,8 @@ const isSame = (a: FileAccount | undefined, b: FileAccount | undefined) =>
   a?.accountKey === b?.accountKey && a?.currency === b?.currency;
 
 function readingOf({ about, account }: Asked, { mapping, columns, signs }: Reading): string {
+  // Always with the same fields in the same order.
+  if (about === 'bank') return JSON.stringify(importMapping.parse(mapping));
   if (mapping.format === 'ofx') return JSON.stringify([mapping.negate]);
   const { delimiter, skipRows, hasHeader, date, dateOrder, amount, decimal, negate } = mapping;
   const parts = {
@@ -157,12 +167,16 @@ export function answersToKeep(
 ): Answer[] {
   const isKept = ({ about, reason, account, ...answer }: Answer) => {
     if (about === 'rows') return false;
-    if (about !== 'sign') {
+    if (!isPerAccount({ about })) {
       return reason !== 'contradicted' && answer.reading === readingOf({ about, reason }, reading);
     }
-    return reading.signs.some(({ account: own, isOpposed }) => {
-      const now = answerTo({ about, reason, account: own }, reading);
-      return !isOpposed && now !== null && isAlike({ about, reason, account, ...answer }, now);
+    const own =
+      about === 'sign'
+        ? reading.signs.flatMap((sign) => (sign.isOpposed ? [] : sign.account))
+        : reading.accounts;
+    return own.some((one) => {
+      const now = answerTo({ about, reason, account: one }, reading);
+      return now !== null && isAlike({ about, reason, account, ...answer }, now);
     });
   };
   const signs = reading.signs.map((sign) => ({ ...sign, hasPendingIn: false }));
