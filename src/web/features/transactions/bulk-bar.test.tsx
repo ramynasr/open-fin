@@ -299,7 +299,9 @@ describe('the bulk bar', () => {
     select('Kiosk');
     press('Mark reviewed');
     await waitFor(() => expect(waiting).toHaveLength(1));
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'rope' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search transactions' }), {
+      target: { value: 'rope' },
+    });
     await waitFor(() => expect(bar()).toBeNull());
     await settle(() => waiting[0]?.(refusal(422, 'business_rule', 'Not now')));
     await screen.findByText('Not now');
@@ -309,7 +311,9 @@ describe('the bulk bar', () => {
     await show();
     select('Kiosk');
     expect(bar()).toBeTruthy();
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'rope' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search transactions' }), {
+      target: { value: 'rope' },
+    });
     await waitFor(() => expect(bar()).toBeNull());
   });
 
@@ -614,10 +618,16 @@ describe('the register of one account', () => {
     const { sent } = await show();
     expect(screen.queryByRole('columnheader', { name: 'Account' })).toBeNull();
     expect(screen.queryByText('Everyday')).toBeNull();
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'rope' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search transactions' }), {
+      target: { value: 'rope' },
+    });
     await waitFor(() =>
       expect(sent.at(-1)?.query).toMatchObject({ account: testId(1), q: 'rope' }),
     );
+    const search = screen.getByRole('combobox', { name: 'Search transactions' });
+    fireEvent.change(search, { target: { value: 'account:everyday' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(screen.getByText(/This page has one account/)).toBeTruthy();
     press('Filters');
     const panel = await screen.findByRole('dialog', { name: 'Filters' });
     expect(within(panel).queryByRole('combobox', { name: /^Account/ })).toBeNull();

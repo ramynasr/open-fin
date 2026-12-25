@@ -2,10 +2,10 @@ import {
   and,
   asc,
   eq,
+  gt,
   gte,
   isNotNull,
   isNull,
-  lt,
   lte,
   or,
   type SQL,
@@ -21,7 +21,12 @@ import {
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
-import { countsIn, type LedgerFilter, type LedgerLine } from '../../shared/ledger.ts';
+import {
+  countsIn,
+  type LedgerFilter,
+  type LedgerLine,
+  type RecordFilter,
+} from '../../shared/ledger.ts';
 import type { CategoryKind } from '../../shared/lists.ts';
 import { foldText } from '../../shared/names.ts';
 import { type CategoryTree, readCategoryTree } from './category-tree.ts';
@@ -56,7 +61,7 @@ const flag = shared('flag');
 const originalDescription = shared('originalDescription');
 
 const included = (key: 'excludeFromPlan' | 'excludeFromReports') =>
-  sql`not (${transactions[key]} or coalesce(${parent[key]}, 0) or ${accounts[key]})`.mapWith(
+  sql`(not (${transactions[key]} or coalesce(${parent[key]}, 0) or ${accounts[key]}))`.mapWith(
     Boolean,
   );
 const inPlan = included('excludeFromPlan');
@@ -111,9 +116,9 @@ export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
     .orderBy(asc(date), asc(transactions.id))
     .all();
 
-  const lines = rows.map((row): LedgerLine => {
+  return rows.map((row): LedgerLine => {
     const category = row.categoryId ? tree.get(row.categoryId) : undefined;
-    const kind = category?.kind ?? (row.amount < 0 ? 'expense' : 'income');
+    const kind = category?.kind ?? (row.amount <= 0 ? 'expense' : 'income');
     return {
       ...row,
       transactionId: row.parentId ?? row.id,
@@ -123,8 +128,6 @@ export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
       countsAs: countsIn({ ...row, kind }, filter.scope === 'plan' ? 'plan' : 'reports'),
     };
   });
-  const { countsAs } = filter;
-  return countsAs ? lines.filter((line) => line.countsAs === countsAs) : lines;
 }
 
 /**
@@ -132,9 +135,9 @@ export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
  * reading every line. `matchedAmount` adds up the lines that match, so of a split it holds only the
  * parts that were asked for, which `matchedPartIds` names; it is empty for a transaction that is not
  * split. `matchedIn` and `matchedOut` add up the lines of money in and out. Not for totals of spending
- * or income: exclusions and kinds only count as far as the filter says so.
+ * or income, unless the filter has `countsAs`.
  */
-export const matchedTransactions = (db: Db, filter: Omit<LedgerFilter, 'countsAs'>) =>
+export const matchedTransactions = (db: Db, filter: LedgerFilter) =>
   db
     .select({
       id: sql<string>`coalesce(${parent.id}, ${transactions.id})`.as('matched_id'),
@@ -157,14 +160,32 @@ export const matchedTransactions = (db: Db, filter: Omit<LedgerFilter, 'countsAs
 function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)[] {
   const { scope, from, to, minAmount, maxAmount, text, transactionIds } = filter;
   const size = sql`abs(${transactions.amount})`;
-  const pick = (
-    name: NonNullable<LedgerFilter['exclude']>[number],
-    ...matches: (SQL | false | undefined)[]
-  ) => {
-    const match = or(...matches.filter((item) => item !== false));
-    if (!match || !filter.exclude?.includes(name)) return match;
-    // A comparison with a missing value is null, which NOT would leave null.
-    return sql`not coalesce(${match}, 0)`;
+  const isIn = (name: RecordList, records: RecordFilter): SQL | undefined => {
+    const matches: Record<RecordList, (SQL | false | undefined)[]> = {
+      accounts: [anyOf(accounts.id, records.accountIds)],
+      categories: [
+        anyOf(transactions.categoryId, withDescendants(tree, records.categoryIds)),
+        anyOf(transactions.categoryId, records.ownCategoryIds),
+        records.uncategorised && isNull(transactions.categoryId),
+      ],
+      tags: [
+        records.tagIds?.length
+          ? sql`exists (select 1 ${ownTags} and ${inIds(transactionTags.tagId, records.tagIds)})`
+          : undefined,
+        records.untagged && sql`not exists (select 1 ${ownTags})`,
+      ],
+      payees: [anyOf(payeeId, records.payeeIds), records.noPayee && isNull(payeeId)],
+    };
+    return or(...matches[name].filter((item) => item !== false));
+  };
+  // A comparison with a missing value is null, which NOT would leave null.
+  const not = (match: SQL | undefined) => match && sql`not coalesce(${match}, 0)`;
+  const pick = (name: RecordList) => {
+    const match = isIn(name, filter);
+    return and(
+      filter.exclude?.includes(name) ? not(match) : match,
+      filter.except && not(isIn(name, filter.except)),
+    );
   };
 
   return [
@@ -177,25 +198,18 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
           ),
         )
       : undefined,
-    pick('accounts', anyOf(accounts.id, filter.accountIds)),
-    pick(
-      'categories',
-      anyOf(transactions.categoryId, withDescendants(tree, filter.categoryIds)),
-      filter.uncategorised && isNull(transactions.categoryId),
-    ),
-    pick(
-      'tags',
-      filter.tagIds?.length
-        ? sql`exists (select 1 ${ownTags} and ${inIds(transactionTags.tagId, filter.tagIds)})`
-        : undefined,
-      filter.untagged && sql`not exists (select 1 ${ownTags})`,
-    ),
-    pick('payees', anyOf(payeeId, filter.payeeIds)),
+    pick('accounts'),
+    pick('categories'),
+    pick('tags'),
+    pick('payees'),
     from ? gte(date, from) : undefined,
     to ? lte(date, to) : undefined,
     minAmount === undefined ? undefined : gte(size, minAmount),
     maxAmount === undefined ? undefined : lte(size, maxAmount),
+    filter.direction && (filter.direction === 'in' ? gt : lte)(transactions.amount, 0),
     filter.kinds?.length ? or(...filter.kinds.map((kind) => isOfKind(kind, tree))) : undefined,
+    filter.countsAs && isCountedAs(filter.countsAs, scope, tree),
+    filter.inReports === undefined ? undefined : eq(inReports, Number(filter.inReports)),
     filter.status && eq(status, filter.status),
     filter.reviewed === undefined ? undefined : eq(reviewed, Number(filter.reviewed)),
     filter.flagged === undefined ? undefined : (filter.flagged ? isNotNull : isNull)(flag),
@@ -203,13 +217,29 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
   ];
 }
 
-/** Without a category, the sign says which kind a line is. */
+type RecordList = NonNullable<LedgerFilter['exclude']>[number];
+
+/** Without a category, the sign says which kind a line is. An amount of zero is spending. */
 function isOfKind(kind: CategoryKind, tree: CategoryTree): SQL | undefined {
   const ids = [...tree].filter(([, category]) => category.kind === kind).map(([id]) => id);
   const { categoryId, amount } = transactions;
   if (kind === 'transfer') return inIds(categoryId, ids);
-  const hasSign = kind === 'expense' ? lt(amount, 0) : gte(amount, 0);
+  const hasSign = kind === 'expense' ? lte(amount, 0) : gt(amount, 0);
   return or(inIds(categoryId, ids), and(isNull(categoryId), hasSign));
+}
+
+/** The same as `countsIn`: an included transfer counts by its direction, one of zero as spending. */
+function isCountedAs(
+  side: NonNullable<LedgerFilter['countsAs']>,
+  scope: LedgerFilter['scope'],
+  tree: CategoryTree,
+): SQL | undefined {
+  const { amount } = transactions;
+  const hasSign = side === 'expense' ? lte(amount, 0) : gt(amount, 0);
+  return and(
+    scope === 'plan' ? inPlan : inReports,
+    or(isOfKind(side, tree), and(isOfKind('transfer', tree), hasSign)),
+  );
 }
 
 const anyOf = (value: SQLWrapper, ids: string[] | undefined) =>

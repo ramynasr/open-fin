@@ -124,7 +124,7 @@ test('the lines of this month open in the register', async ({ page, freshApp }) 
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Transactions');
   const active = page.getByRole('group', { name: 'Active filters' });
   await expect(active).toContainText('Category: Dining or Coffee and treats');
-  await expect(active).toContainText('Kind: Spending');
+  await expect(active).toContainText('Counts as spending');
   await expect(page.locator('tr[aria-level="1"]').first()).toBeVisible();
   expect(await overflow(page)).toBe(0);
 });
