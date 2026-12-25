@@ -34,11 +34,9 @@ Everything is in one SQLite file, `./data/openfin.db` unless `OPENFIN_DB` says o
 there are two side files next to it, `-wal` and `-shm`, which belong to it.
 
 - **Nothing is encrypted.** Whoever can read the file can read all your records.
-- **Permissions.** The file has the usual permissions of your user account, which on many systems let other
-  accounts of the same computer read it. To prevent that, run `chmod 700 data`. With bank connections (#37)
-  the app does this itself: only you can read and write the file (mode 600).
-- **Bank connections** (#37, not on `main` yet) keep the access secret of your provider in this file as plain
-  text. It is then in every copy and backup of the file too, so give those the same care.
+- **Permissions.** Only your own user account can read and write the file (mode 600).
+- **Bank connections** keep the access secret of your provider in this file as plain text. It is then in every
+  copy and backup of the file too, so give those the same care.
 - **Backup.** Settings → Data downloads one while the app runs, and restores it. A copy of the file alone is
   only good when the app is stopped. [`docs/data-export.md`](docs/data-export.md) has the details.
 - **No login.** The app answers only on this machine by default. Keep it that way.
@@ -62,6 +60,16 @@ on http://localhost:8788. Both ways use the same database file unless you set `O
 | `OPENFIN_HOST` | `127.0.0.1` | Address to listen on. There is no login yet, so keep the default |
 | `OPENFIN_ALLOWED_HOSTS` | | Extra host names to answer to, separated by commas |
 | `OPENFIN_DB` | `./data/openfin.db` | Database file |
+| `OPENFIN_DEMO_BANKS` | | `1` offers made-up banks in place of real ones. Development always does |
+
+### Keep the database file private
+
+Everything is in the database file, unencrypted. If you connect a bank, that includes the access
+secret from your provider as plain text: anyone who can read the file, or a backup of it, can read the
+bank data that the provider gives. Open Fin lets only your own user account read the file. Give your
+backups the same care. Deleting a connection removes its secret from the file, but not from backups
+made before, nor from the records that a restore replaced, which are kept in `<database>.replaced`. If Open Fin is killed at that moment, the secret can stay in the file until the next start.
+To end the access for good, remove it at your provider too.
 
 ## Develop
 

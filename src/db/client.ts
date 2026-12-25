@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import SqliteDatabase, { type RunResult } from 'better-sqlite3';
@@ -14,13 +14,39 @@ export type Database = Db & { $client: SqliteDatabase.Database };
 
 const ownMigrations = fileURLToPath(new URL('../../drizzle', import.meta.url));
 
+const ownerOnly = 0o600;
+
+/**
+ * Lets nobody but the owner of the file read it, also when it was made with wider access. It holds
+ * everything, and the access to banks as plain text.
+ */
+function keepPrivate(path: string) {
+  for (const file of [path, `${path}-wal`, `${path}-shm`]) {
+    if (!existsSync(file) || (statSync(file).mode & 0o777) === ownerOnly) continue;
+    try {
+      chmodSync(file, ownerOnly);
+    } catch {
+      // Such as a file of another user, or a disk that knows no access rights.
+      console.warn(`Other users of this machine may be able to read ${file}`);
+    }
+  }
+}
+
 /** Opens a database file, or `:memory:`, and brings its tables up to date. */
 export function openDatabase(path: string, migrationsFolder = ownMigrations): Database {
-  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  const isFile = path !== ':memory:';
+  if (isFile) {
+    mkdirSync(dirname(path), { recursive: true });
+    if (!existsSync(path)) closeSync(openSync(path, 'a', ownerOnly));
+  }
   const client = new SqliteDatabase(path);
   try {
     client.pragma('busy_timeout = 5000');
     client.pragma('journal_mode = WAL');
+    if (isFile) keepPrivate(path);
+    // Overwrites what is deleted or replaced, which would otherwise stay readable in the file. It
+    // lasts for one connection only, so it cannot be left to the code that deletes something.
+    client.pragma('secure_delete = ON');
     client.pragma('synchronous = NORMAL');
     // A migration that rebuilds a table drops the old one. With foreign keys on, that would also
     // delete every row that refers to it, and SQLite ignores the switch inside a migration.

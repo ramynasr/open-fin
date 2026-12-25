@@ -121,7 +121,6 @@ describe('a backup', () => {
 it('lets nobody else on the machine read a copy of the records', async () => {
   const { app, path, call, upload, backup, leftovers } = fileApp();
   const modeOf = (file: string) => (statSync(file).mode & 0o777).toString(8);
-  // As the owner had it before.
   chmodSync(path, 0o640);
   const { body } = await app.request('/api/data/backup');
   const [job = ''] = leftovers();
@@ -135,7 +134,7 @@ it('lets nobody else on the machine read a copy of the records', async () => {
   const [kept = ''] = readdirSync(`${path}.replaced`);
   expect(modeOf(`${path}.replaced`)).toBe('700');
   expect(modeOf(join(`${path}.replaced`, kept))).toBe('600');
-  expect(modeOf(path)).toBe('640');
+  expect(modeOf(path)).toBe('600');
 });
 
 it('does not list the records in use as replaced, after a server was cut off before the swap', async () => {

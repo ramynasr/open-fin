@@ -11,7 +11,6 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -22,6 +21,7 @@ import { fail } from './errors.ts';
 const versionKey = 'data.version';
 /** How long a replacement waits for work that is under way. */
 const patience = 10_000;
+const ownerOnly = 0o600;
 
 /** Marks a database as another set of records, so that open pages notice that it took over. */
 export function markAsNew(db: Db) {
@@ -132,24 +132,21 @@ export class LiveDatabase {
     closeDatabase(this.#db);
     let isKept = false;
     let isReplaced = false;
-    const mode = statSync(this.path).mode & 0o777;
     try {
-      // Whoever could read the records before still can. What is kept is for this user alone.
-      chmodSync(next, mode);
+      chmodSync(next, ownerOnly);
       mkdirSync(dirname(keepAs), { recursive: true, mode: 0o700 });
       keep(this.path, keepAs);
       isKept = true;
       flush(next);
       renameSync(next, this.path);
       isReplaced = true;
-      chmodSync(keepAs, 0o600);
+      chmodSync(keepAs, ownerOnly);
       flush(dirname(this.path));
       this.#db = openDatabase(this.path);
     } catch (error) {
       if (isReplaced) {
         for (const suffix of ['-wal', '-shm']) rmSync(this.path + suffix, { force: true });
         renameSync(keepAs, this.path);
-        chmodSync(this.path, mode);
       } else if (isKept) rmSync(keepAs);
       this.#db = openDatabase(this.path);
       throw error;

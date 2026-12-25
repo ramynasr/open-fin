@@ -213,6 +213,17 @@ test('panels and forms keep hidden amounts to themselves', async ({ page, freshA
   await expect(page.getByRole('list', { name: 'Some of the matches' })).toBeVisible();
   await opened('editing a rule, with its matches');
 
+  // What a bank sent, with its balance.
+  await page.goto(`${freshApp.url}/settings/connections`);
+  await settle(page);
+  await page
+    .getByRole('button', { name: /^(Check|See) \d+ rows? of/ })
+    .first()
+    .click();
+  const sent = page.getByRole('dialog').getByRole('region', { name: 'Balance' });
+  await expect(sent).toContainText('••••');
+  await opened('what a bank sent');
+
   await page.goto(`${freshApp.url}/accounts/${accountId}`);
   await settle(page);
   await page

@@ -3,6 +3,7 @@ import type { CsvMapping, FileAccount } from '../../../shared/imports.ts';
 import { parseCsv, readTable } from './csv.ts';
 import { detectCsv } from './detect.ts';
 import { findDoubts } from './examine.ts';
+import { shownKey } from './keys.ts';
 
 /*
  * For tests only. Writes bank files of which the truth is known, in all the ways banks do, and
@@ -560,7 +561,8 @@ export function writeFile(random: Random): WrittenFile {
   return {
     ...{
       text: lines.join(ending) + (chance(0.8) ? '\n' : ''),
-      kinds: ({ accountKey }: FileAccount) => (accountKey === accounts[1] ? otherKind : kind),
+      kinds: ({ accountKey }: FileAccount) =>
+        accountKey === shownKey(accounts[1] ?? '') ? otherKind : kind,
       layout,
       twists: twisted,
       names: names === usualNames ? 'usual' : names ? 'strange' : 'none',
@@ -662,8 +664,9 @@ export function judge(file: WrittenFile, change: Partial<CsvMapping> = {}): Judg
     }
   }
   if (doubts.length === 0) {
+    const closing = new Map([...file.closing].map(([key, balance]) => [shownKey(key), balance]));
     for (const { accountKey, balance } of parsed.balances) {
-      const isRight = balance === file.closing.get(isOne ? '' : accountKey);
+      const isRight = balance === closing.get(isOne ? '' : accountKey);
       if (!isRight) found.silent.push(`balance ${balance}`);
     }
   }
