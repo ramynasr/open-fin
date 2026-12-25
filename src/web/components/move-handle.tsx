@@ -15,6 +15,11 @@ interface MoveHandleProps {
   /** Shows it in the place of the row under the pointer: the element with this `data-row`. */
   onPlaceAt: (rowId: string) => void;
   onSave: () => void;
+  /**
+   * Takes hold of the active row, for a table whose `keyHelp` says so. The handle is then no Tab stop,
+   * and Escape gives the focus back to the table.
+   */
+  shortcut?: string;
   /** Called when a drag begins. Returns what puts it back. */
   onGrab: () => () => void;
 }
@@ -33,6 +38,7 @@ export function MoveHandle(props: MoveHandleProps) {
   }
 
   function move(event: KeyboardEvent) {
+    if (event.key === 'Escape' && props.shortcut) button.current?.closest('table')?.focus();
     const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
     if (!step) return;
     event.preventDefault();
@@ -79,8 +85,14 @@ export function MoveHandle(props: MoveHandleProps) {
       size="icon"
       className="cursor-grab touch-none text-muted-foreground active:cursor-grabbing max-md:size-11"
       aria-label={`Move ${props.name}`}
-      aria-keyshortcuts="ArrowUp ArrowDown"
-      title="Drag, or press the up and down arrow keys"
+      aria-keyshortcuts={props.shortcut ?? 'ArrowUp ArrowDown'}
+      title={
+        props.shortcut
+          ? `Drag, or press ${props.shortcut} and then the up and down arrow keys`
+          : 'Drag, or press the up and down arrow keys'
+      }
+      tabIndex={props.shortcut ? -1 : undefined}
+      onClick={() => props.shortcut && button.current?.focus()}
       onKeyDown={move}
       onPointerDown={drag}
     >

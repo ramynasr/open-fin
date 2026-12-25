@@ -18,9 +18,10 @@ const longestForPattern = 200;
 /** A run looks at every transaction once for each rule, so there cannot be any number of them. */
 export const mostRules = 300;
 export const mostGroups = 50;
+const mostWords = 10;
 const mostAccounts = 200;
 /** Adding tags is one write that nothing can come between, and takes longer with each of them. */
-const mostTags = 10;
+export const mostTags = 10;
 
 export const textFields = ['original', 'payee'] as const;
 export const textMatches = ['contains', 'exact', 'starts_with', 'regex'] as const;
@@ -41,7 +42,15 @@ const textCondition = z
      * Any one group may match. For `contains`, the words of a group must all be there, in that order.
      * The other matches take one text in each group.
      */
-    groups: z.array(z.array(words).min(1).max(10)).min(1, 'Enter some text').max(mostGroups),
+    groups: z
+      .array(
+        z
+          .array(words)
+          .min(1, 'Enter some text')
+          .max(mostWords, `Use at most ${mostWords} words here, or put quotes around some of them`),
+      )
+      .min(1, 'Enter some text')
+      .max(mostGroups, `Give at most ${mostGroups} texts`),
   })
   .superRefine(({ match, groups }, context) => {
     groups.forEach((group, index) => {
@@ -166,15 +175,19 @@ export const ruleCreate = z
   .refine(({ actions, stopProcessing }) => stopProcessing || doesSomething(actions), hasWork);
 export type RuleCreate = z.infer<typeof ruleCreate>;
 
+/** Of the rule as it was shown. When it is another by now, the answer is a 409 `rule_changed`. */
+const version = z.string();
+
 /** `PATCH /api/rules/:id`: only what changes. */
-export const ruleUpdate = z.strictObject(ruleFields).partial();
+export const ruleUpdate = z.strictObject(ruleFields).partial().extend({ version });
 export type RuleUpdate = z.infer<typeof ruleUpdate>;
 
 /**
  * `POST /api/rules/:id/move`: puts it right below another, or first with null. One rule moves and
  * the others keep their order, so two windows can move rules without undoing each other's work.
  */
-export const ruleMove = z.strictObject({ after: idSchema.nullable() });
+export const ruleMove = z.strictObject({ after: idSchema.nullable(), version });
+export type RuleMove = z.infer<typeof ruleMove>;
 
 /** What keeps a rule from doing all it says. */
 export type RuleProblem =
@@ -193,6 +206,11 @@ export interface RuleItem {
   matchCount: number;
   lastMatchedAt: string | null;
   problems: RuleProblem[];
+  /**
+   * Stands for all that the form of a rule holds. It is another one after a change of that, but not
+   * after the rule is moved, used or turned on or off.
+   */
+  version: string;
 }
 
 const runFields = {
@@ -230,6 +248,11 @@ export interface RulePreview extends RuleRunCounts {
   token: string;
   /** Some of the matches, those that change first and then the newest. */
   samples: RuleSample[];
+  /**
+   * The rules that are left out, as on an import, because they take too long. When it is the one in
+   * `ruleId` or `draft`, the preview is refused with 422 `rule_too_slow` instead.
+   */
+  slowRuleIds: string[];
 }
 
 export interface RuleSample {
