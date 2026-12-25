@@ -5,7 +5,7 @@ import { Toaster } from '@/web/components/ui/sonner';
 const EDGE = 16;
 /** Between a message and the bar under it. */
 const GAP = 8;
-/** What sonner leaves between messages, which peek out this far when they are stacked. */
+/** What sonner leaves between messages. */
 const STEP = 14;
 
 /**
@@ -26,17 +26,22 @@ export function bottomClearOf(
   return offset;
 }
 
+/**
+ * How high the messages are when they are spread, which they are under the mouse. It also counts when
+ * they are stacked: else pointing at them would move them away from the mouse.
+ */
+export function spreadHeight(messages: Iterable<HTMLElement>): number {
+  // In a stack, sonner gives each the height of the one in front and keeps its own here.
+  const heightOf = (message: HTMLElement) =>
+    Number.parseFloat(message.style.getPropertyValue('--initial-height')) || message.offsetHeight;
+  return [...messages].reduce((sum, message) => sum + heightOf(message) + STEP, 0);
+}
+
 function measure(): number {
-  const messages = [...document.querySelectorAll<HTMLElement>('[data-sonner-toast]')];
-  const heights = messages.map(({ offsetHeight }) => offsetHeight);
-  const isSpread = messages.some(({ dataset }) => dataset.expanded === 'true');
-  const height = isSpread
-    ? heights.reduce((sum, one) => sum + one + STEP, 0)
-    : Math.max(0, ...heights) + STEP * Math.max(0, messages.length - 1);
   const bars = [...document.querySelectorAll('[data-bottom-bar]')];
   return bottomClearOf(
     bars.map((bar) => bar.getBoundingClientRect()).filter((bar) => bar.height > 0),
-    height,
+    spreadHeight(document.querySelectorAll('[data-sonner-toast][data-visible=true]')),
     window.innerHeight,
   );
 }
