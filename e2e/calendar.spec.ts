@@ -316,17 +316,21 @@ test('no amount is cut in the narrowest grid, a long name is', async ({ page, fr
     await page.request.get(`${freshApp.url}/api/reference`)
   ).json()) as Reference;
   const everyday = accounts.find(({ name }) => name === 'Everyday Chequing');
-  const month = addPeriods(periodOf(today(), 'month'), 3);
-  for (const [day, amount] of [
-    [10, -345_678],
-    [10, 1_234_567],
-    [11, -12_345_678],
-    [12, -8_697],
+  const [month, ordinary] = [3, 4].map((count) =>
+    addPeriods(periodOf(today(), 'month'), count),
+  ) as [string, string];
+  for (const [date, amount] of [
+    [`${month}-10`, -345_678],
+    [`${month}-10`, 1_234_567],
+    [`${month}-11`, -12_345_678],
+    [`${month}-12`, -8_697],
+    // Money in on each day of a week, in the thousands: the sign makes it wider than money out.
+    ...[17, 18, 19, 20, 21, 22, 23].map((day) => [`${ordinary}-${day}`, 888_888] as const),
   ] as const) {
     const added = await page.request.post(`${freshApp.url}/api/transactions`, {
       headers: { origin: freshApp.url },
       data: {
-        ...{ accountId: everyday?.id, date: `${month}-${day}`, amount },
+        ...{ accountId: everyday?.id, date, amount },
         payeeName: 'The Extraordinarily Long Company of Cardboard Moose Repairs',
       },
     });
@@ -351,10 +355,10 @@ test('no amount is cut in the narrowest grid, a long name is', async ({ page, fr
     expect(await overflow(page)).toBe(0);
   }
 
-  // With the amounts of the demo data nothing has to scroll, also where the menu takes some room.
+  // With ordinary amounts nothing has to scroll, also where the menu takes some room.
   await page.setViewportSize({ width: 768, height: 900 });
-  for (const months of [-2, -1, 1]) {
-    const shown = addPeriods(periodOf(today(), 'month'), months);
+  const around = [-2, -1, 1].map((count) => addPeriods(periodOf(today(), 'month'), count));
+  for (const shown of [ordinary, ...around]) {
     await page.goto(`${freshApp.url}/calendar?view=month&month=${shown}`);
     const grid = page.getByRole('grid', { name: formatMonth(shown) });
     await expect(grid).toBeVisible();
@@ -362,6 +366,7 @@ test('no amount is cut in the narrowest grid, a long name is', async ({ page, fr
       await grid.evaluate(({ parentElement: box }) =>
         box ? box.scrollWidth - box.clientWidth : -1,
       ),
+      shown,
     ).toBe(0);
   }
 });

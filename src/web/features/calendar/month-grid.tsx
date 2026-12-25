@@ -188,7 +188,8 @@ function Cell({ day: { date, entries, totals }, isToday }: { day: CalendarDay; i
         <EntryLine key={entry.id} entry={entry} />
       ))}
       {more > 0 && <span className="text-muted-foreground">{more} more</span>}
-      <span className="mt-auto pt-1 text-right">
+      {/* Seven amounts in the thousands have to fit beside the menu, also on a small tablet. */}
+      <span className="mt-auto pt-1 text-right max-lg:tracking-tight">
         <Totals totals={totals} />
       </span>
     </div>
