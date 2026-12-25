@@ -33,8 +33,8 @@ export const categoriesRoutes = new Hono()
     return c.body(null, 204);
   })
   .put('/:id/place', param, validate('json', categoryPlace), (c) => {
-    placeCategory(c.var.db, c.req.valid('param').id, c.req.valid('json'));
-    return c.body(null, 204);
+    const emptied = placeCategory(c.var.db, c.req.valid('param').id, c.req.valid('json'));
+    return emptied.length > 0 ? c.json({ emptied }) : c.body(null, 204);
   })
   .get('/:id/usage', param, (c) => c.json(readCategoryUsage(c.var.db, c.req.valid('param').id)))
   .delete('/:id', param, validate('json', categoryDelete), async (c) => {

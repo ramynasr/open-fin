@@ -56,21 +56,19 @@ const accountId = shared('accountId');
 const date = shared('date');
 const payeeId = shared('payeeId');
 const status = shared('status');
-const reviewed = shared('reviewed').mapWith(transactions.reviewed);
+const reviewed = shared('reviewed');
 const flag = shared('flag');
 const originalDescription = shared('originalDescription');
 
 const included = (key: 'excludeFromPlan' | 'excludeFromReports') =>
-  sql`(not (${transactions[key]} or coalesce(${parent[key]}, 0) or ${accounts[key]}))`.mapWith(
-    Boolean,
-  );
+  sql<boolean>`(not (${transactions[key]} or coalesce(${parent[key]}, 0) or ${accounts[key]}))`;
 const inPlan = included('excludeFromPlan');
 const inReports = included('excludeFromReports');
 
 const ownTags = sql`from ${transactionTags} where ${transactionTags.transactionId} in (${transactions.id}, ${parent.id})`;
-const tagIds = sql`(select json_group_array(distinct ${transactionTags.tagId}) ${ownTags})`.mapWith(
-  (ids: string): string[] => JSON.parse(ids),
-);
+const tagIds = sql<
+  string[]
+>`(select json_group_array(distinct ${transactionTags.tagId}) ${ownTags})`;
 
 const isLine = and(
   isNull(transactions.deletedAt),
@@ -78,45 +76,60 @@ const isLine = and(
   sql`not exists (select 1 from ${transactions} as part where part.parent_id = ${transactions.id} and part.deleted_at is null)`,
 );
 
+const planSection = sql<
+  LedgerLine['planSection']
+>`coalesce(${transactions.planSection}, ${parent.planSection})`;
+
+const lineColumns = {
+  id: transactions.id,
+  parentId: transactions.parentId,
+  accountId: accounts.id,
+  currency: accounts.currency,
+  date,
+  amount: transactions.amount,
+  payeeId,
+  payeeName: payees.name,
+  categoryId: transactions.categoryId,
+  tagIds,
+  notes: transactions.notes,
+  originalDescription,
+  status,
+  reviewed,
+  flag,
+  recurringOccurrenceId: shared('recurringOccurrenceId'),
+  planSection,
+  inPlan,
+  inReports,
+};
+const lineFields = Object.keys(lineColumns);
+
 /**
  * The lines that match a filter, oldest first. Every total in the app is built from these, so that
  * splits, exclusions, deleted rows and category kinds mean the same thing everywhere.
  */
 export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
   const tree = readCategoryTree(db);
-  const rows = db
-    .select({
-      id: transactions.id,
-      parentId: transactions.parentId,
-      accountId: accounts.id,
-      currency: accounts.currency,
-      date,
-      amount: transactions.amount,
-      payeeId,
-      payeeName: payees.name,
-      categoryId: transactions.categoryId,
-      tagIds,
-      notes: transactions.notes,
-      originalDescription,
-      status,
-      reviewed,
-      flag,
-      recurringOccurrenceId: shared('recurringOccurrenceId'),
-      planSection: sql<
-        LedgerLine['planSection']
-      >`coalesce(${transactions.planSection}, ${parent.planSection})`,
-      inPlan,
-      inReports,
-    })
+  const query = db
+    .select(lineColumns)
     .from(transactions)
     .leftJoin(parent, eq(parent.id, transactions.parentId))
     .innerJoin(accounts, eq(accounts.id, accountId))
     .leftJoin(payees, eq(payees.id, payeeId))
     .where(and(isLine, ...conditions(filter, tree)))
-    .orderBy(asc(date), asc(transactions.id))
-    .all();
+    .orderBy(asc(date), asc(transactions.id));
 
-  return rows.map((row): LedgerLine => {
+  // `all()` works out again for each value how to read it, and takes far longer than SQLite does.
+  return query.values().map((values): LedgerLine => {
+    const raw: Record<string, unknown> = {};
+    for (const [index, field] of lineFields.entries()) raw[field] = values[index];
+    const row = {
+      ...(raw as ReturnType<typeof query.all>[number]),
+      // SQLite has no lists and no booleans.
+      tagIds: JSON.parse(raw.tagIds as string),
+      reviewed: Boolean(raw.reviewed),
+      inPlan: Boolean(raw.inPlan),
+      inReports: Boolean(raw.inReports),
+    };
     const category = row.categoryId ? tree.get(row.categoryId) : undefined;
     const kind = category?.kind ?? (row.amount <= 0 ? 'expense' : 'income');
     return {

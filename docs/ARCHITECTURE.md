@@ -340,7 +340,8 @@ runs again within the hour, so it must be safe to repeat.
 
 **Notices.** `src/server/lib/notices.ts` tells the owner what is new, in the app only. A feature that has
 something to tell adds a *kind* in a file of its own and registers it in its `routes.ts`. The list, the
-count, the settings page and the housekeeping then work without another line:
+count, the settings page and the housekeeping then work without another line. The steps are in "Adding a
+kind of notice":
 
 ```ts
 // src/server/features/recurring/notices.ts, without what it leaves out
@@ -488,9 +489,13 @@ form, and no message says "always".
 - A rule there is only gets another category, and only when it is on, looks for a text alone, does not
   stop the others and does nothing else than give a category, or a name to the payee, which the message
   then says. Otherwise there is a new rule above all others. "Always" never turns a rule on or moves one.
-- The new rule also wins over an older one for some amounts or accounts. The message says that it goes to
-  the top, and names those rules (`over`), also one that gave no category but stopped the others. Where a
-  rule looks for a pattern in the payee that fits no name known by now, the message says "may".
+- The new rule also wins over older ones. The message says that it goes to the top, and names those
+  rules (`over`). `findOverruled` tries the amounts and accounts where the limits of a rule begin and end,
+  so it only names one that decides on some of these now: it gives another category, or keeps the rules
+  below from giving any. The rule that gave the transaction its category is not named, as changing that is
+  the point. After an entry by hand, one that is only for imports is named too.
+- Where a rule looks for a pattern in the payee that fits no name known by now, the message says "may". It
+  is only named when the pattern has to do with the bank text: it fits some of the words, or shares one.
 - A rule with a pattern is never changed, because a large import may leave it out. One that looks for a
   pattern in the payee is taken to fit, because the import can give a name that no one knows yet.
 - With a bank text the rule looks for that. One for the payee is only made where there is no text.
@@ -635,6 +640,69 @@ in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.ran
 or `Math.random()`, and look up earlier records by name. A module may link the base transactions to
 its own records through `updateTransactions`, for example to a recurring occurrence, but may not
 change their amounts, dates or categories, because the other modules rely on them.
+
+## Adding a kind of notice
+
+For a feature that has something to tell the owner. "Notices" above says how it all works and has a whole
+kind as an example. The steps:
+
+1. **Write the kind** with `defineKind` in `src/server/features/<feature>/notices.ts`. `look` reads what is so
+   today and returns it; it never writes, and does not ask whether it was told before. Take the figures from
+   the function that the feature's own page uses, so that the two agree.
+2. **Choose what makes it the same news**, by `tells`, `subject` and `period`:
+
+   | It is | `tells` | `subject` | `period` |
+   | --- | --- | --- | --- |
+   | news once and for good: a goal is reached | `each` | the goal's id | none |
+   | news for each date: a bill is due | `each` | the series' id | the due date |
+   | news for each time it begins, and what went before is stored: a sync fails | `each` | the connection's id | when these failures began |
+   | news when it becomes so within a month: the plan runs low | `change` | what runs low, with `:near` or `:over` for two levels | the month |
+
+   With `change`, also return what is not so, with `holds: false`, and add `oncePer` when it can go back and
+   forth. A subject seen for the first time is only remembered then, so a connection that fails from its
+   first sync on would never be told: use `each` for that.
+3. **Say it**: the title without amounts, amounts and dates in `text` as `{ amount, currency }` and `{ date }`,
+   and a `link` to a page in `linkedPages` that shows the cause.
+4. **Register it** once in the feature's `routes.ts` with `registerNoticeKind`. The settings page, with the form
+   for its `fields`, needs nothing more.
+5. **Make it look** when its cause is saved. A change to transactions and the daily work do that by themselves.
+   After anything else, call `checkNotices(db, { only: ['goal_reached'] })` in the route or the job, outside
+   the database transaction. It never throws.
+6. **Add it to the table** "What is told, and when" above, and test it as below.
+
+What goes wrong most easily:
+
+- **The first look of a kind says nothing.** It only learns how things are, so that an update of the app does
+  not tell what is old. A test therefore calls `checkNotices(db)` before it makes the news.
+- **A day can be missed**, because the server was off. Look at the last days, not at today alone. The marks see
+  to it that nothing is told twice.
+- **New transactions** come from `newLines(look, { scope: 'reports', from })`, never from `ledgerLines`, which
+  does not know what is new.
+- **A closed account** gives no news from the day it was closed on, `toIsoDate(new Date(closedAt))`. Leave it out
+  in `look`; `listOccurrences` does so already. A subject that is left out keeps what was remembered.
+- **At most 20 notices** come out of one look, the first ones that `look` returns, and one more says how many
+  are left. Return the most important first. Give `sumUp` when that last one should have a link or say more.
+
+The test is `src/server/features/<feature>/notices.test.ts`, and goes through the API:
+
+```ts
+const { db, app } = testApp();
+const call = requester(app, '/api');
+const told = async () => {
+  const { items } = (await call('GET', '/notifications')).body as NoticeList;
+  return items.filter(({ kind }) => kind === 'goal_reached');
+};
+
+checkNotices(db); // the first look says nothing
+// … reach the goal through the API
+expect(await told()).toHaveLength(1);
+checkNotices(db, { isDaily: true });
+expect(await told()).toHaveLength(1); // told once
+```
+
+Test also what must not be told: what was so before the first look, the day an account was closed, and the
+same news after a day without a look, with `checkNotices(db, { now })`. The tests of all kinds together
+only name those they know, so a new one changes nothing there. The demo data need not show it.
 
 ## Reading bank files
 
@@ -1100,6 +1168,9 @@ account goes from them with `forgetAccount`. A merge can make a filter ask for w
 takes one of the two out, also where a category above or below is the cause. It is what the filter leaves
 out, unless the filter asks for all around that as well: then it would find more than it should. The answer
 to the merge names these filters and reports in `adjusted`, and the app tells the owner to look at them.
+What was under a part that goes stays left out by its own name: "Food but not Chips". Only lines that are now
+directly in the target can come back. Moving a category changes no filter, because the owner can move it
+back; the answer names in `emptied` those that find nothing any more, and the app says so.
 The page of one account does not offer them, because they are for all
 accounts. `NameDialog` in `src/web/components/` asks for the name of a filter or a report.
 
@@ -1302,7 +1373,11 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   deleted or given another schedule. A start or end date that cannot be read has the same effect. A new
   schedule alone does not repair it; send the date as well.
 - **A transfer** that repeats needs two accounts in the same currency (422 `other_currency`). Marking one as
-  paid creates only the side it leaves.
+  paid also links the side that arrives (`other-side.ts`): one that is there already, at most five days
+  away, or else a new one. It is linked with `rule`, which counts for none of the owner's rules, and a
+  refusal leaves the payment alone. What it adds is announced in `newIds`, like any entry by hand. In a
+  closed account nothing is added. The answer says in `undo` what to take back besides the payment.
+  Matching links no other side, which is left to the suggestions.
 - **Matching** is `settle(db)`, in the phase `match` of `transactions.changed` and `daily`. It looks at
   all open occurrences, so it needs no list of what changed and may run at any time. Rules are in
   `matching.ts` and in `amountFits` of `src/shared/recurring.ts`: same payee, same account, 10 days, the
@@ -1315,6 +1390,13 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   it lets go of a transaction that was moved to an account in another currency. On a deleted transaction
   the link stays only if it was made by hand, so that restoring it brings the link back.
 - A linked transaction changes in nothing else: its category and exclusions stay what they were.
+- **Detection** is `detectSeries(db, today)`, worked out anew for each `GET /api/recurring/detected` and
+  stored nowhere. It looks at the last 37 months of transactions without a link, by payee, account and
+  direction. The rules are in `patterns.ts`, which is pure; they prefer missing something over nonsense.
+  Nothing is proposed that a series is about, ended ones too, or that was dismissed: one payment as near to
+  that amount as `auto` matching allows is enough, so a new price brings nothing back. The side of a
+  linked transfer that arrives is left out, whatever its category. `recurring_dismissals` keeps `payeeId:accountId:in|out:amount`, or `any` for
+  an amount that varies. `reassignPayee` moves those along.
 - Totals per month and year count occurrences by due date, with the real amount once paid.
   `totalRanges` says which: this month, and the 12 full months after it.
 - Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&settledFrom&status&seriesId`.

@@ -1,4 +1,4 @@
-import { and, eq, isNull, or, type SQL, sql } from 'drizzle-orm';
+import { and, eq, isNull, like, or, type SQL, sql } from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../db/client.ts';
 import {
@@ -8,6 +8,7 @@ import {
   payeeAliases,
   payees,
   plannedItems,
+  recurringDismissals,
   recurringOccurrences,
   recurringSeries,
   rules,
@@ -24,7 +25,7 @@ import type { AdjustedFilter, Usage } from '../../shared/records.ts';
 import { matchText, mostGroups, type RuleConditions, ruleConditions } from '../../shared/rules.ts';
 import { type CategoryTree, readCategoryTree } from './category-tree.ts';
 import { fail } from './errors.ts';
-import { ownCategories, withoutConflicts } from './filter-conflicts.ts';
+import { findsNothing, ownCategories, withoutConflicts } from './filter-conflicts.ts';
 import { inIds } from './in-ids.ts';
 import { updateTransactions } from './transactions.ts';
 
@@ -132,6 +133,7 @@ export function reassignPayee(
           ),
         )
       : [];
+    moveDismissals(tx, from, to);
     replaceStoredId(tx, from, to, { adjusted });
     const nameOf = (id: string) =>
       tx.select({ name: payees.name }).from(payees).where(eq(payees.id, id)).get()?.name ?? null;
@@ -145,6 +147,19 @@ export function reassignPayee(
       .all();
     return [...new Set([...rows.map((row) => row.parentId ?? row.id), ...payable])];
   });
+}
+
+/** What was dismissed about the payments of a payee begins with its id. */
+function moveDismissals(db: Db, from: string, to: string | null) {
+  const { signature } = recurringDismissals;
+  const isOfPayee = like(signature, `${from}:%`);
+  if (to) {
+    // The other payee can have the same one already, and then its own is enough.
+    db.run(
+      sql`update or ignore ${recurringDismissals} set signature = ${to} || substr(signature, ${from.length + 1}) where ${isOfPayee}`,
+    );
+  }
+  db.delete(recurringDismissals).where(isOfPayee).run();
 }
 
 /**
@@ -311,6 +326,27 @@ export const storedIds: StoredIds[] = [
     name: savedReports.name,
   },
 ];
+
+/** The saved filters and reports that find nothing any more since categories moved in the tree. */
+export function emptiedFilters(db: Db, before: CategoryTree): AdjustedFilter[] {
+  const after = readCategoryTree(db);
+  return ([savedFilters, savedReports] as const).flatMap((table) => {
+    const [use, value] =
+      table === savedFilters
+        ? (['savedFilters', savedFilters.filter] as const)
+        : (['savedReports', savedReports.config] as const);
+    return db
+      .select({ name: table.name, text: sql<string>`${value}` })
+      .from(table)
+      .where(sql`json_valid(${value})`)
+      .all()
+      .filter(({ text }) => {
+        const stored: unknown = JSON.parse(text);
+        return findsNothing(stored, after) && !findsNothing(stored, before);
+      })
+      .map(({ name }) => ({ use, name }));
+  });
+}
 
 /** Whether the JSON in a column has the id anywhere. */
 export const holdsId = (column: SQLiteColumn, id: string) => sql`instr(${column}, ${id}) > 0`;

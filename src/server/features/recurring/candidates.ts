@@ -7,9 +7,16 @@ import {
   recurringSeries as series,
   transactions,
 } from '../../../db/schema/index.ts';
+import { daysInRange } from '../../../shared/dates.ts';
 import { foldText } from '../../../shared/names.ts';
-import { directionOf, type PaymentCandidate } from '../../../shared/recurring.ts';
+import {
+  directionOf,
+  type Occurrence,
+  type PaymentCandidate,
+  type TransactionLinks,
+} from '../../../shared/recurring.ts';
 import { fail } from '../../lib/errors.ts';
+import { readOccurrences } from './read.ts';
 
 /* What the owner can choose from when linking by hand. `linkTransaction` accepts all of it. */
 
@@ -63,4 +70,57 @@ export function findPayments(db: Db, occurrenceId: string, text = ''): PaymentCa
     )
     .limit(shownAtOnce)
     .all();
+}
+
+const distance = (a: string, b: string) =>
+  daysInRange(a < b ? { from: a, to: b } : { from: b, to: a });
+
+/** What a transaction pays, or else the open occurrence of each series nearest to it. */
+export function findOccurrences(db: Db, transactionId: string, on: string): TransactionLinks {
+  const { row, currency } =
+    db
+      .select({ row: transactions, currency: accounts.currency })
+      .from(transactions)
+      .innerJoin(accounts, eq(accounts.id, transactions.accountId))
+      .where(
+        and(
+          eq(transactions.id, transactionId),
+          isNull(transactions.deletedAt),
+          isNull(transactions.parentId),
+        ),
+      )
+      .get() ?? fail(404, 'No such transaction');
+  if (row.recurringOccurrenceId) {
+    const isPaid = eq(occurrences.id, row.recurringOccurrenceId);
+    return { paid: readOccurrences(db, isPaid, on)[0] ?? null, open: [] };
+  }
+
+  const isIncome = eq(series.kind, 'income');
+  const open = readOccurrences(
+    db,
+    and(
+      eq(occurrences.status, 'open'),
+      eq(accounts.currency, currency),
+      row.amount > 0 ? isIncome : sql`not (${isIncome})`,
+    ),
+    on,
+  );
+  const nearest = new Map<string, Occurrence>();
+  for (const each of open) {
+    const best = nearest.get(each.seriesId);
+    if (!best || distance(each.dueDate, row.date) < distance(best.dueDate, row.date)) {
+      nearest.set(each.seriesId, each);
+    }
+  }
+  const samePayee = new Set(
+    db
+      .select({ id: series.id })
+      .from(series)
+      .where(row.payeeId ? eq(series.payeeId, row.payeeId) : sql`false`)
+      .all()
+      .map(({ id }) => id),
+  );
+  const rank = ({ seriesId, dueDate }: Occurrence) =>
+    (samePayee.has(seriesId) ? 0 : 1_000_000) + distance(dueDate, row.date);
+  return { paid: null, open: [...nearest.values()].sort((a, b) => rank(a) - rank(b)) };
 }

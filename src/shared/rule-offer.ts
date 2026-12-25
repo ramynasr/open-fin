@@ -59,10 +59,11 @@ export type RuleOffer =
       kind: 'add';
       rule: Pick<RuleCreate, 'conditions' | 'actions' | 'applyToManual' | 'place'>;
       /**
-       * Rules for some amounts or accounts that no longer decide on the category of these: they gave
-       * another one, or kept the rules below from giving any. Of an unsure one it is only known that
-       * it looks for a pattern in the payee, which can fit a name that nobody knows yet.
+       * Rules that decide on some of these now and no longer will: they give another category, or keep
+       * the rules below from giving any. Limited ones are for some amounts or accounts. Of an unsure
+       * one it is only known that it looks for a pattern in the payee, which can fit a name that nobody
+       * knows yet.
        */
-      over: (Pick<RuleItem, 'name' | 'actions'> & { isUnsure: boolean })[];
+      over: (Pick<RuleItem, 'name' | 'actions'> & { isLimited: boolean; isUnsure: boolean })[];
     }
   | { kind: 'form' };
