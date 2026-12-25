@@ -289,6 +289,7 @@ describe('a sync', () => {
       .values({ ...run, startedAt })
       .run();
     later(0.1);
+    expect((await now()).runs).toMatchObject([{ status: 'failed' }]);
     expect((await sync(connection)).runs).toMatchObject([
       { status: 'succeeded' },
       { status: 'failed', errors: [{ code: 'interrupted' }] },

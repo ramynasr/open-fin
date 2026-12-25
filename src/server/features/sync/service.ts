@@ -30,6 +30,7 @@ import {
   type Connection,
   changeState,
   findConnection,
+  isCutShort,
   readConnections,
   readSecret,
   saveSecret,
@@ -107,13 +108,17 @@ function viewLink(db: Db, link: Link, connection: Connection): SyncLink {
 }
 
 function viewRun(run: typeof syncRuns.$inferSelect, connection: Connection): SyncRun {
-  const { id, trigger, status, startedAt, finishedAt, requests, importBatchId } = run;
+  const { id, trigger, startedAt, finishedAt, requests, importBatchId } = run;
+  const { code, message } = new ProviderError('interrupted');
+  const [status, errors] = isCutShort(run)
+    ? ['failed' as const, [{ code, message }]]
+    : [run.status, run.errors as SyncProblem[]];
   const result = stateOf(connection).waiting.find(({ runId }) => runId === id);
   const count = result?.accounts.reduce((sum, { rows }) => sum + rows.length, 0) ?? 0;
   return {
     ...{ id, trigger, status, startedAt, finishedAt, requests },
     rows: importBatchId && !result ? null : count,
-    errors: run.errors as SyncProblem[],
+    errors,
   };
 }
 

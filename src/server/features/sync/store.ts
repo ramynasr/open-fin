@@ -9,6 +9,11 @@ import { providerOf, sendRequest } from './setup.ts';
 /** Banks change and add rows some days after the fact, so each sync looks this far back again. */
 export const OVERLAP_DAYS = 7;
 
+const LONGEST_RUN_MS = 5 * 60_000;
+/** Whether a run stopped without saying so, for example because the server was stopped. */
+export const isCutShort = ({ status, startedAt }: typeof syncRuns.$inferSelect): boolean =>
+  status === 'running' && Math.abs(Date.now() - Date.parse(startedAt)) >= LONGEST_RUN_MS;
+
 /** What a sync brought for one account and nobody has imported yet. */
 export interface WaitingAccount {
   linkId: string;

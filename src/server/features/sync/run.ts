@@ -13,6 +13,7 @@ import {
   changeState,
   findConnection,
   hasBudget,
+  isCutShort,
   OVERLAP_DAYS,
   readConnections,
   readSecret,
@@ -20,8 +21,6 @@ import {
   type WaitingAccount,
 } from './store.ts';
 
-/** A run that takes longer was cut short, for example by a restart. */
-const LONGEST_RUN_MS = 5 * 60_000;
 /** The daily work runs again every hour after a failure. That would soon use up the requests. */
 const DAILY_TRIES = 3;
 
@@ -79,7 +78,7 @@ function startRun(db: Db, connectionId: string, trigger: Trigger): Run {
         eq(syncRuns.status, 'running'),
       );
       for (const run of tx.select().from(syncRuns).where(isRunning).all()) {
-        if (Math.abs(Date.now() - Date.parse(run.startedAt)) < LONGEST_RUN_MS) {
+        if (!isCutShort(run)) {
           fail(409, 'This connection is syncing already', { code: 'sync_running' });
         }
         const { code, message } = new ProviderError('interrupted');
