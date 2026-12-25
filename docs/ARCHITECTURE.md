@@ -217,8 +217,10 @@ say who makes the change: `manual`, `rule` or `import`. They keep these rules:
   links and attachments. Parts it is not given are deleted for good.
 - The amount of a split only changes together with its parts: give `setParts` the new `amount`.
   Work out what is left for the parts with `src/shared/splits.ts`, which is exact to the cent.
-- A change made from parts that someone saw a while ago gives them as `expected`, and gets a 409
-  `split_changed` when others are stored by now. In the API that is `partsBefore`, next to `parts`.
+- A change made from what someone saw a while ago says so, and gets a 409 `split_changed` when the
+  amount or the parts are others by now: `expected` for `setParts`, and in the API `amountBefore` and
+  `partsBefore`, which `parts` cannot do without. The tags of an existing part go as `addTagIds` and
+  `removeTagIds`, because they may have changed as well.
 - The parts of a split add up to it, and share its account and date. A trigger copies those two, so
   a migration that rebuilds `transactions` must create the triggers again.
 
@@ -342,7 +344,7 @@ invented data in all its states.
 | `InlineEdit` | Editing one piece of text in place, for example in a table cell |
 | `ColorSwatchPicker`, `IconPicker` | The colour and icon of a category or tag. Store the keys they return |
 | `Money` | Every amount on a page. `tone="direction"` colours money in |
-| `MoneyInput` | Typing an amount, with a button for in or out. `signed={false}` for sizes such as a limit |
+| `MoneyInput` | Typing an amount, with a button for in or out. `onDirectionChange` tells which, also before there is an amount. `signed={false}` for sizes such as a limit |
 | `DatePicker` | One date, typed or taken from a calendar |
 | `MonthSwitcher` | The month a page is about, within `min` and `max` |
 | `DateRangePicker` | The dates a report or filter covers: presets, two dates, or a range that moves |
