@@ -71,7 +71,12 @@ export function useSaveFolder() {
   const client = useQueryClient();
   return useMutation({
     scope: { id: 'imports.folder' },
-    mutationFn: (json: ImportFolder) => send(api.imports.folder.$put({ json })),
+    /** Only what the owner changed. The rest is as the change before it left it. */
+    mutationFn: async (change: Partial<ImportFolder>) => {
+      const latest = await client.ensureQueryData(folderQuery);
+      const { path, autoSave, moveDone } = { ...latest, ...change };
+      return send(api.imports.folder.$put({ json: { path, autoSave, moveDone } }));
+    },
     onSuccess: async (folder) => {
       // An answer that is still on its way is older than this one.
       await client.cancelQueries({ queryKey: folderQuery.queryKey });

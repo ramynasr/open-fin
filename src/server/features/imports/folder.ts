@@ -62,6 +62,8 @@ interface Known {
   path: string;
   error: string | null;
   files: Seen[];
+  /** Files that were read and are not there now. A drive can be empty for a moment. */
+  gone?: Seen[];
   changedAt: string | null;
 }
 /** A file as it is on the disk. */
@@ -211,13 +213,23 @@ export async function scanFolder(db: Db, now = Date.now()) {
   }
   known.error = null;
   const before = new Map(known.files.map((file) => [file.id, file]));
-  known.files = found.map((file) => follow(file, before.get(file.id), now));
+  const gone = new Map(known.gone?.map((file) => [file.id, file]));
+  known.files = found.map((file) => {
+    const own = gone.get(file.id);
+    // One that comes back as it was is no new file. Any other one only has the same name.
+    const isBack = own?.size === file.size && own.modified === file.modified;
+    return follow(file, before.get(file.id) ?? (isBack ? own : undefined), now);
+  });
+  const isThere = new Set(found.map(({ id }) => id));
+  known.gone = [...gone.values(), ...before.values()]
+    .filter(({ id, since }) => !isThere.has(id) && since === null)
+    .slice(-maxFolderFiles);
   if (!keep()) return;
 
   for (const [index, { fileName }] of found.entries()) {
     const file = known.files[index];
     if (!file || file.since === null || now - file.since < settledAfter) continue;
-    if (await take(db, join(path, fileName), file, now)) known.changedAt = new Date().toISOString();
+    if (await take(db, path, fileName, file, now)) known.changedAt = new Date().toISOString();
     if (!keep()) return;
   }
   if (!readFolder(db).moveDone) return;
@@ -252,7 +264,13 @@ function follow({ fileName, ...file }: Found, before: Seen | undefined, now: num
 }
 
 /** Reads a file that is whole, and says whether there is another import because of it. */
-async function take(db: Db, path: string, file: Seen, now: number): Promise<boolean> {
+async function take(
+  db: Db,
+  folder: string,
+  fileName: string,
+  file: Seen,
+  now: number,
+): Promise<boolean> {
   // An empty one is only there for what will be written.
   if (file.size === 0) return false;
   if (file.size > maxFileBytes) {
@@ -261,7 +279,7 @@ async function take(db: Db, path: string, file: Seen, now: number): Promise<bool
   }
   let bytes: Uint8Array | null;
   try {
-    bytes = await readWhole(path, file);
+    bytes = await readWhole(join(folder, fileName), file);
   } catch (error) {
     // What is in the way now may be gone later, so this is tried again.
     if (codeOf(error) !== 'ENOENT')
@@ -272,8 +290,12 @@ async function take(db: Db, path: string, file: Seen, now: number): Promise<bool
     file.since = now;
     return false;
   }
+  // The owner can have turned it off while the file was read.
+  if (readFolder(db).path !== folder) return false;
   const earlier = file.batchId ? { ...file } : null;
-  const twin = findTwin(db, createHash('sha256').update(bytes).digest('hex'));
+  const fileHash = createHash('sha256').update(bytes).digest('hex');
+  const twin = findTwin(db, fileHash);
+  const canSave = !wasRefused(db, fileHash);
   if (twin) {
     Object.assign(file, { since: null, problem: null });
     if (twin.id === earlier?.batchId) return false;
@@ -282,10 +304,11 @@ async function take(db: Db, path: string, file: Seen, now: number): Promise<bool
     return false;
   }
   try {
-    const name = parse(path).base;
+    const name = maskNumbers(fileName);
     const id = await createFromFile(db, { bytes, name, accountId: null }, 'folder');
     discardUntouched(db, earlier);
-    if (readFolder(db).autoSave) await saveIfClear(db, id);
+    const { path, autoSave } = readFolder(db);
+    if (autoSave && path === folder && canSave) await saveIfClear(db, id, endsLine(bytes));
     const batchAt = findBatch(db, id).updatedAt;
     Object.assign(file, { since: null, problem: null, isCopy: false, batchId: id, batchAt });
     return true;
@@ -331,6 +354,23 @@ const findTwin = (db: Db, fileHash: string) =>
     .orderBy(desc(importBatches.id))
     .get();
 
+/** Whether the owner undid or threw away a file with the same bytes. It is theirs to save then. */
+const wasRefused = (db: Db, fileHash: string) =>
+  db
+    .select({ id: importBatches.id })
+    .from(importBatches)
+    .where(
+      and(
+        eq(importBatches.fileHash, fileHash),
+        inArray(importBatches.status, ['undone', 'discarded']),
+      ),
+    )
+    .get() !== undefined;
+
+/** Whether the last line is whole. A copy that stopped for a while can end within an amount. */
+const endsLine = (bytes: Uint8Array) =>
+  /[\r\n]\0?$/.test(Buffer.from(bytes.subarray(-2)).toString('latin1'));
+
 /** Throws away the preview of what the file was before, if the owner has not looked at it yet. */
 function discardUntouched(db: Db, earlier: Seen | null) {
   if (!earlier?.batchId || !earlier.batchAt) return;
@@ -341,9 +381,12 @@ function discardUntouched(db: Db, earlier: Seen | null) {
 }
 
 /** Saves an import that the owner would only have to agree to. Any other one waits for them. */
-async function saveIfClear(db: Db, id: string) {
+async function saveIfClear(db: Db, id: string, isWhole: boolean) {
   try {
-    if (isClear(db, viewPreview(db, findBatch(db, id)))) await commitBatch(db, id);
+    const preview = viewPreview(db, findBatch(db, id));
+    // An OFX file that is cut off is refused before.
+    if (!isWhole && preview.mapping?.format !== 'ofx') return;
+    if (isClear(db, preview)) await commitBatch(db, id);
   } catch (error) {
     if (!(error instanceof HTTPException)) console.error('An import could not be saved:', error);
   }
@@ -366,12 +409,15 @@ export function isClear(db: Db, preview: ImportPreview): boolean {
       .all()
       .map(({ id, importKeys }) => [id, importKeys.map(routeKey)]),
   );
+  // Two banks can both call an account "Chequing", so a name does not say which one it is.
+  const isNumber = (key: string) => key.replaceAll(/\D/g, '').length >= 4;
   const isKnown = ({ key, accountId }: ImportRoute) =>
-    key !== '' && keys.get(accountId ?? '')?.includes(routeKey(key));
+    isNumber(key) && keys.get(accountId ?? '')?.includes(routeKey(key));
   const remarks = [
     ...[preview.blockers.length, proposed.invalid, proposed.match, preview.linesLeftOut],
     ...[preview.reusedIds, preview.balancesLeftOut.length, preview.slowRuleIds.length],
     categories.filter(({ categoryId }) => !categoryId).length,
+    preview.newTags.length,
   ];
   return (
     !!isConfirmed &&

@@ -1206,6 +1206,21 @@ describe('the watched folder', () => {
     expect(isOn(/^Import by itself/)).toBe(true);
   });
 
+  it('takes no choice back when the folder is changed at the same time', async () => {
+    const { server, changes } = openFolder({ path: '/statements', autoSave: true });
+    const { opened, release } = gate();
+    server.opened = opened;
+    fireEvent.click(await screen.findByRole('switch', { name: /^Import by itself/ }));
+    await waitFor(() => expect(changes).toHaveLength(1));
+    press('Stop watching');
+    fireEvent.click(screen.getByRole('switch', { name: /^Move imported files/ }));
+    release();
+    await waitFor(() => expect(changes).toHaveLength(3));
+    await waitFor(() =>
+      expect(server.folder).toMatchObject({ path: null, autoSave: false, moveDone: true }),
+    );
+  });
+
   it('says what is wrong with the folder and with single files', async () => {
     openFolder({
       path: '/statements',

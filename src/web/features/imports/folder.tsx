@@ -42,7 +42,7 @@ export function WatchedFolder() {
   );
 }
 
-function PathForm({ folder: { path, autoSave, moveDone } }: { folder: ImportFolderStatus }) {
+function PathForm({ folder: { path } }: { folder: ImportFolderStatus }) {
   const [text, setText] = useState(path ?? '');
   const [missing, setMissing] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -51,7 +51,7 @@ function PathForm({ folder: { path, autoSave, moveDone } }: { folder: ImportFold
 
   function watch(path: string | null) {
     save.mutate(
-      { path, autoSave, moveDone },
+      { path },
       {
         // The server makes a whole path of one with "~".
         onSuccess: (saved) => setText(saved.path ?? ''),
@@ -125,9 +125,8 @@ function Watching({ folder }: { folder: ImportFolderStatus }) {
   const { error, files } = folder;
   const save = useSaveFolder();
   // A choice shows at once, and the next one builds on it.
-  const { path, autoSave, moveDone } = save.isPending ? save.variables : folder;
-  const change = (values: Partial<ImportFolder>) =>
-    save.mutate({ path, autoSave, moveDone, ...values });
+  const { autoSave, moveDone } = { ...folder, ...(save.isPending && save.variables) };
+  const change = (values: Partial<ImportFolder>) => save.mutate({ autoSave, moveDone, ...values });
   return (
     <>
       <div className="space-y-3">

@@ -180,6 +180,30 @@ describe('a file in the folder', () => {
     expect(await imports()).toHaveLength(1);
   });
 
+  it('is not read again after the drive was empty for a moment', async () => {
+    await watch();
+    dropFixture('rbc.csv');
+    await settle();
+    await call('DELETE', `/${(await imports())[0]?.id}`, undefined, 204);
+    const away = `${path}-away`;
+    renameSync(path, away);
+    mkdirSync(path);
+    await settle();
+    rmSync(path, { recursive: true });
+    renameSync(away, path);
+    await settle();
+    expect(await imports()).toEqual([]);
+    // Another file with that name is new, and the next one leaves its preview alone.
+    drop('rbc.csv', month([['a', '2026-03-02', '-4.75', 'TINY KETTLE']]));
+    await settle();
+    expect(await imports()).toHaveLength(1);
+    rmSync(join(path, 'rbc.csv'));
+    await look();
+    drop('rbc.csv', month([['b', '2026-03-03', '-9.00', 'COPPER KITE']]));
+    await settle();
+    expect(await imports()).toHaveLength(2);
+  });
+
   it('is one preview when it is there twice, or was uploaded too', async () => {
     await watch();
     dropFixture('rbc.csv', 'a.csv');
@@ -346,13 +370,18 @@ describe('a file in the folder', () => {
     await watch();
     drop('1234567-0001.ofx', month([['a', '2026-03-02', '-4.75', 'TINY KETTLE']]));
     drop('4111222233334242.csv', new Uint8Array(maxFileBytes + 1));
+    // These do not say whose they are.
+    const signed = Buffer.from(fixture('signed.csv')).toString();
+    drop("'9000222233334242'.csv", signed);
+    drop('4111_2222_3333_4242.csv', `${signed}\n`);
+    drop('4111.2222.3333.4242.csv', `${signed}\n\n`);
     await settle();
     const kept = JSON.stringify([
       db.select().from(settings).all(),
       db.select({ name: importBatches.fileName }).from(importBatches).all(),
       await status(),
     ]);
-    expect(kept).not.toMatch(/1234567|41112222/);
+    expect(kept).not.toMatch(/1234567|41112222|90002222|2222.3333/);
     expect((await status()).files).toMatchObject([{ name: '4242.csv' }]);
   });
 });
@@ -450,7 +479,13 @@ describe('saving by itself', () => {
       ...{ about: 'sign', reason: 'unproven', lines: [], rows: 1, waitsFor: [] },
     };
     const remarks: Partial<ImportPreview>[] = [
-      ...[{ blockers: [open] }, { linesLeftOut: 1 }, { reusedIds: 1 }, { slowRuleIds: ['a'] }],
+      ...[
+        { blockers: [open] },
+        { linesLeftOut: 1 },
+        { newTags: ['a'] },
+        { reusedIds: 1 },
+        { slowRuleIds: ['a'] },
+      ],
       ...[{ hasInvestments: true }, { balanceDisagrees: true }, { categories: [category] }],
       { balancesLeftOut: [{ accountId: own['0001'] ?? '', reason: 'left' }] },
       ...[{ proposed: { ...proposed, invalid: 1 } }, { proposed: { ...proposed, match: 1 } }],
@@ -507,6 +542,56 @@ describe('saving by itself', () => {
     drop('next.ofx', file);
     await settle();
     expect(await imports()).toMatchObject([{ status: 'preview' }, { status: 'committed' }]);
+  });
+
+  it('never does so again with what the owner undid', async () => {
+    await teach();
+    await watch({ autoSave: true });
+    drop('next.ofx', next);
+    await settle();
+    await undo((await imports())[0]?.id ?? '');
+    utimesSync(join(path, 'next.ofx'), 1_000_000, 1_000_000);
+    await settle();
+    expect(await imports()).toMatchObject([
+      ...[{ status: 'preview' }, { status: 'undone' }, { status: 'committed' }],
+    ]);
+  });
+
+  it('does not happen once the owner stops watching, also while the file is read', async () => {
+    await teach();
+    await watch({ autoSave: true });
+    drop('next.ofx', next);
+    const stop = registerListener(
+      'import.normalise',
+      async () => void (await watch({ path: null, autoSave: true })),
+      { name: 'test', phase: 'normalise' },
+    );
+    await settle();
+    stop();
+    expect(await imports()).toMatchObject([{ status: 'preview' }, { status: 'committed' }]);
+  });
+
+  /** A file of an account with this number or name, of which the owner has agreed to one before. */
+  async function lookAt(account: string, change: (text: string) => string) {
+    const file = (day: number) =>
+      `Account,Date,Description,Tags,Amount\n${account},2026-03-0${day},SHOP,Old,-10.00\n${account},2026-03-1${day},CAFE,Old,-840.17\n`;
+    const { id, routes } = await upload(file(1), null);
+    const [{ key, currency } = { key: '', currency: null }] = routes;
+    await confirm(id, { routes: [{ key, currency, accountId: own['0001'] }] });
+    await commit(id, { profileName: 'My bank' });
+    await watch({ autoSave: true });
+    drop('next.csv', change(file(5)));
+    await settle();
+    return (await imports())[0]?.status;
+  }
+  it.each([
+    ['is as before', '1234567-0001', (text: string) => text, 'committed'],
+    ['only names its account', 'Chequing', (text: string) => text, 'preview'],
+    ['has a new tag', '1234567-0001', (text: string) => text.replace('Old', 'New'), 'preview'],
+    // It would be saved with -840.00, and once more when all of it is there.
+    ['stops in an amount', '1234567-0001', (text: string) => text.slice(0, -4), 'preview'],
+  ])('looks at a CSV file that %s', async (_, account, change, status) => {
+    expect(await lookAt(account, change)).toBe(status);
   });
 });
 
