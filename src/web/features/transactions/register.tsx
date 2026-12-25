@@ -24,6 +24,7 @@ import { BulkBar } from './bulk-bar';
 import { payeeText } from './cells';
 import { registerColumns, TransactionCard } from './columns';
 import { useLookup } from './lookup';
+import { partRows, type RegisterRow } from './part-rows';
 import {
   queryName,
   type RegisterSort,
@@ -128,7 +129,7 @@ export function Register({
 
   return (
     <div aria-busy={isPlaceholderData} className={cn(isPlaceholderData && '**:[tbody]:opacity-60')}>
-      <DataTable
+      <DataTable<RegisterRow>
         label="Transactions"
         rows={rows}
         queryKey={queryKey}
@@ -140,8 +141,9 @@ export function Register({
         sort={sort}
         onSortChange={({ id, desc }) => onSortChange({ id: id as RegisterSort['id'], desc })}
         manualSort
-        onRowActivate={onOpen}
-        keyHelp="C changes the category, T the tags, and R whether it is reviewed."
+        getSubRows={partRows}
+        onRowActivate={(row) => onOpen(row.part?.whole ?? row)}
+        keyHelp="C changes the category, T the tags, and R whether it is reviewed. The right arrow shows the parts of a split, and the left arrow hides them."
         selection={{
           value: selection.value,
           onChange: selection.set,
