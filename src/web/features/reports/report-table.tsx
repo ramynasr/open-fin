@@ -6,7 +6,8 @@ import type { FigureProps } from './report-chart';
 import { groupingLabels, partLabels, periodLabel, typeLabels } from './report-search';
 
 const percent = new Intl.NumberFormat('en-CA', { style: 'percent', minimumFractionDigits: 1 });
-const shareText = (share: number | null) => (share === null ? '–' : percent.format(share / 10_000));
+export const shareText = (share: number | null) =>
+  share === null ? '–' : percent.format(share / 10_000);
 
 /** A figure in a row that opens lines of its own, other than those of the row. */
 function DrillCell({ onClick, children }: { onClick: () => void; children: ReactNode }) {

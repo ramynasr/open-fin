@@ -1,0 +1,355 @@
+import { createMemoryHistory } from '@tanstack/react-router';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { filterQuery } from '@/shared/filters';
+import type { LedgerLine } from '@/shared/ledger';
+import {
+  drillQuery,
+  type ReportLinesPage,
+  reportLines,
+  reportQuery,
+  sumLines,
+} from '@/shared/reports';
+import { buildSpending, spendingQuery } from '@/shared/spending';
+import { App } from '@/web/app';
+import { testId, testReference } from '@/web/lib/testing';
+import { createAppRouter } from '@/web/router';
+
+const on = '2026-05-17';
+const food = testId(10);
+const groceries = testId(11);
+const car = testId(13);
+
+let made = 100;
+const spent = (date: string, amount: number, path: string[], rest: Partial<LedgerLine> = {}) => {
+  made += 1;
+  const line: LedgerLine = {
+    id: testId(made),
+    transactionId: testId(made),
+    parentId: null,
+    accountId: testId(1),
+    currency: 'CAD',
+    date,
+    amount: -amount,
+    payeeId: testId(40),
+    payeeName: 'Harbour Bakery',
+    categoryId: path.at(-1) ?? null,
+    rootCategoryId: path[0] ?? null,
+    categoryPath: path,
+    kind: 'expense',
+    countsAs: 'expense',
+    tagIds: [],
+    notes: null,
+    originalDescription: null,
+    status: 'cleared',
+    reviewed: true,
+    flag: null,
+    recurringOccurrenceId: null,
+    planSection: null,
+    inPlan: true,
+    inReports: true,
+    ...rest,
+  };
+  return line;
+};
+const base = [
+  spent('2025-05-03', 20000, [car]),
+  spent('2026-04-10', 10000, [food, groceries], { tagIds: [testId(30)] }),
+  spent('2026-04-17', 4000, [car]),
+  spent('2026-04-30', 6000, [car]),
+  spent('2026-05-02', 8000, [food, groceries], { tagIds: [testId(30), testId(31)] }),
+  spent('2026-05-02', 1000, [food], { payeeId: null, payeeName: null }),
+  spent('2026-05-16', 3000, [], { reviewed: false }),
+];
+
+/** Answers as the server does, from these lines. Only the dates of the filter are applied. */
+function serve(lines: LedgerLine[], since: string | null = '2025-01-01') {
+  const asked: string[] = [];
+  vi.stubGlobal('fetch', async (input: string) => {
+    const url = new URL(input, 'http://localhost');
+    asked.push(url.pathname + url.search);
+    if (url.pathname === '/api/reference') return Response.json(testReference);
+    const params = Object.fromEntries(url.searchParams);
+    if (url.pathname === '/api/spending') {
+      const query = spendingQuery.parse(params);
+      return Response.json(buildSpending(lines, query, testReference, { on, since }));
+    }
+    const config = reportQuery.parse(params);
+    const drill = drillQuery.parse(params);
+    const { dates } = filterQuery.parse(params);
+    if (dates?.kind !== 'fixed') throw new Error('Expected fixed dates');
+    const items = reportLines(lines, config, testReference, drill, dates).reverse();
+    const page: ReportLinesPage = {
+      items,
+      nextCursor: null,
+      total: { amount: sumLines(items, config, drill.part), count: items.length },
+      kinds: ['expense'],
+      range: { from: dates.from, to: dates.to },
+    };
+    return Response.json(page);
+  });
+  return asked;
+}
+
+function open(search = '') {
+  const history = createMemoryHistory({ initialEntries: [`/spending${search}`] });
+  const router = createAppRouter(history);
+  render(<App router={router} />);
+  return {
+    search: () => router.state.location.search as Record<string, string | undefined>,
+    back: () => router.history.back(),
+  };
+}
+
+/** The card with a headline figure. The names of comparisons are in the choice and the table too. */
+const card = (label: RegExp, timeout = 1000) =>
+  waitFor(
+    () => {
+      const cards = screen.queryAllByText(label).map(({ parentElement }) => parentElement);
+      const found = cards.find((parent) => parent?.classList.contains('bg-card'));
+      if (!found) throw new Error(`No card is called ${label}`);
+      return found;
+    },
+    { timeout },
+  );
+const table = (name: string) => screen.findByLabelText(name, { selector: 'table' });
+const texts = (grid: HTMLElement) =>
+  [...grid.querySelectorAll('tbody tr[data-row], tfoot tr')].map((row) =>
+    [...row.querySelectorAll('td')]
+      .map((cell) => cell.textContent)
+      .filter(Boolean)
+      .join(' | '),
+  );
+const choose = (name: string) => fireEvent.click(screen.getByRole('radio', { name }));
+const pick = async (control: string, option: string) => {
+  fireEvent.click(screen.getByRole('combobox', { name: control }));
+  const item = await screen.findByRole('option', { name: option });
+  // The list ignores a click that did not begin on it.
+  fireEvent.pointerDown(item);
+  fireEvent.click(item);
+  await waitFor(() => expect(screen.queryByRole('option')).toBeNull());
+};
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 4, 17, 12) });
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it('starts with this month so far, against the same days of the month before', async () => {
+  const asked = serve(base);
+  const { search } = open();
+  // The first test here loads the whole app, which takes long on a busy machine.
+  const total = await card(/^Total spent/, 15_000);
+  expect(total.textContent).toMatch(/Total spent, May 1 – 17, 2026.*\$120\.00/);
+  expect(total.textContent).toMatch(/Down \$20\.00 \(14\.3%\)/);
+  expect((await card(/^Prior month/)).textContent).toMatch(/Apr 1 – 17, 2026.*\$140\.00/);
+  expect(asked.filter((url) => url.startsWith('/api/spending'))).toEqual([
+    '/api/spending?period=2026-05&by=category&compare=prior',
+  ]);
+  expect(Object.values(search()).filter(Boolean)).toEqual([]);
+  expect(texts(await table('Spending by category, CAD'))).toEqual([
+    'Food | $90.00 | 75.0% | $100.00 | Down $10.00 (10.0%)',
+    'Uncategorised | $30.00 | 25.0% | $0.00 | Up $30.00 (new)',
+    'Car | $0.00 | 0.0% | $40.00 | Down $40.00 (100.0%)',
+    'Total | $120.00 | $140.00 | Down $20.00 (14.3%)',
+  ]);
+}, 20_000);
+
+it('compares with what is chosen, or with nothing', async () => {
+  serve(base);
+  const { search } = open();
+  await card(/^Prior month/);
+  await pick('Compare with', 'Same month last year');
+  expect((await card(/^Same month last year/)).textContent).toMatch(/May 1 – 17, 2025.*\$200\.00/);
+  expect((await card(/^Total spent/)).textContent).toMatch(/Down \$80\.00 \(40\.0%\)/);
+  expect(search().compare).toBe('last-year');
+  await pick('Compare with', 'Average of 3 months');
+  // Two of the three had nothing by the 17th: 140 / 3.
+  expect((await card(/^Average of 3 months/)).textContent).toMatch(/days 1 to 17.*\$46\.67/);
+  await pick('Compare with', 'Nothing');
+  await waitFor(() => expect(search().compare).toBe('none'));
+  await expect(card(/^Average of 3 months/, 200)).rejects.toThrow('No card');
+  expect((await card(/^Total spent/)).textContent).not.toMatch(/Down|Up|No comparison/);
+  expect(texts(await table('Spending by category, CAD'))[0]).toBe('Food | $90.00 | 75.0%');
+});
+
+it('says when there are no records to compare with', async () => {
+  serve(base.slice(4), '2026-05-02');
+  open();
+  expect((await card(/^Prior month/)).textContent).toMatch(/There are no records from then/);
+  expect((await card(/^Total spent/)).textContent).toMatch(/No comparison/);
+});
+
+it('goes from period to period, and keeps the place when the length changes', async () => {
+  serve(base);
+  const { search, back } = open();
+  await card(/^Prior month/);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next month' }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Previous month' }));
+  await waitFor(() => expect(search().period).toBe('2026-04'));
+  // A finished month is compared whole.
+  expect((await card(/^Total spent, Apr 2026/)).textContent).toMatch(/\$200\.00/);
+  choose('Quarter');
+  await waitFor(() => expect(search()).toMatchObject({ per: 'quarter' }));
+  expect((await card(/^Total spent, Apr 1 – May 17, 2026/)).textContent).toMatch(/\$320\.00/);
+  expect(search().period).toBeUndefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Previous quarter' }));
+  await card(/^Total spent, Q1 2026/);
+  choose('Year');
+  await card(/^Total spent, Jan 1 – May 17, 2026/);
+  // Last year is the prior year, so it is not offered under another name.
+  fireEvent.click(screen.getByRole('combobox', { name: 'Compare with' }));
+  expect((await screen.findAllByRole('option')).map(({ textContent }) => textContent)).toEqual([
+    'Prior year',
+    'Average of 3 years',
+    'Average of 6 years',
+    'Average of 12 years',
+    'Nothing',
+  ]);
+  back();
+  await card(/^Total spent, Q1 2026/);
+});
+
+it.each([
+  ['category', 'Category', 'Food', '$90.00'],
+  ['payee', 'Payee', 'Harbour Bakery', '$110.00'],
+  ['tag', 'Tag', 'Cottage', '$80.00'],
+])('shows each view by %s, with figures that open their lines', async (by, name, group, amount) => {
+  serve(base);
+  const { search } = open(`?by=${by}`);
+  const over = await screen.findByRole('figure', { name: `Spending by ${by} over time` });
+  expect(within(over).getAllByRole('row')).toHaveLength(13);
+  const last = within(over).getAllByRole('row').at(-1) as HTMLElement;
+  fireEvent.click(within(last).getAllByRole('button', { name: amount })[0] as HTMLElement);
+  let panel = await screen.findByRole('dialog', { name: `Spending: ${group}` });
+  expect(await within(panel).findByText(amount, { selector: 'p *' })).toBeTruthy();
+  expect(search()).toMatchObject({ currency: 'CAD', bar: '2026-05' });
+  fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  choose('Shares');
+  const shares = await screen.findByRole('figure', { name: `Spending by ${by}` });
+  const heads = within(shares)
+    .getAllByRole('columnheader')
+    .map(({ textContent }) => textContent);
+  // Tags overlap, so theirs are bars.
+  expect(heads).toEqual(by === 'tag' ? [name, 'Value'] : ['Name', 'Value', 'Share']);
+  expect(screen.queryByText(/^Drawn as bars/) !== null).toBe(by === 'tag');
+  const row = within(shares).getByRole('row', { name: new RegExp(`^${group}`) });
+  fireEvent.click(within(row).getByRole('button', { name: amount }));
+  panel = await screen.findByRole('dialog', { name: `Spending: ${group}` });
+  expect(await within(panel).findByText(amount, { selector: 'p *' })).toBeTruthy();
+  expect(search().view).toBe('shares');
+  fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  choose('List');
+  const list = await table('Spending in May 2026, CAD');
+  await waitFor(() => expect(texts(list)).toHaveLength(3));
+  expect(texts(list)[0]).toBe('May 16, 2026 | Harbour Bakery | Uncategorised | -$30.00');
+});
+
+it('draws bars for a group below zero, and says why', async () => {
+  serve([...base, spent('2026-05-04', -9000, [car])]);
+  open('?view=shares');
+  const shares = await screen.findByRole('figure', { name: 'Spending by category' });
+  expect(within(shares).queryByRole('columnheader', { name: 'Share' })).toBeNull();
+  expect(
+    screen.getByText('Drawn as bars: a group below zero has no share of the whole.'),
+  ).toBeTruthy();
+});
+
+it('opens the lines behind a row of the table, and none behind an empty one', async () => {
+  serve(base);
+  const { search } = open('?view=shares');
+  const grid = await table('Spending by category, CAD');
+  fireEvent.click(within(grid).getByText('Car'));
+  expect(search().group).toBeUndefined();
+  fireEvent.click(within(grid).getByRole('button', { name: 'Show parts of Food' }));
+  fireEvent.click(within(grid).getByText('Groceries'));
+  const panel = await screen.findByRole('dialog', { name: 'Spending: Groceries' });
+  expect(await within(panel).findByText('1 line')).toBeTruthy();
+  expect(search()).toMatchObject({ currency: 'CAD', group: groceries });
+  expect(search().bar).toBeUndefined();
+});
+
+it('draws how the total grew, and opens what was spent up to a day', async () => {
+  serve(base);
+  const { search } = open();
+  const chart = await screen.findByRole('figure', { name: 'Spending so far, day by day' });
+  const rows = within(chart).getAllByRole('row');
+  expect(rows[0]?.textContent).toBe('PeriodMay 2026Prior month');
+  expect(rows).toHaveLength(32);
+  expect(rows[1]?.textContent).toBe('May 1$0.00$0.00');
+  expect(rows[17]?.textContent).toBe('May 17$120.00$140.00');
+  expect(rows[18]?.textContent).toBe('May 18No data$140.00');
+  expect(rows[31]?.textContent).toBe('May 31No data$200.00');
+  // Nothing was spent by the 1st, and the other line is of another period.
+  expect(within(rows[1] as HTMLElement).queryByRole('button')).toBeNull();
+  fireEvent.click(within(rows[2] as HTMLElement).getByRole('button', { name: '$90.00' }));
+  const panel = await screen.findByRole('dialog', { name: 'Spending' });
+  expect(await within(panel).findByText('2 lines')).toBeTruthy();
+  expect(within(panel).getByText('May 1, 2026 to May 2, 2026')).toBeTruthy();
+  expect(search().until).toBe('2026-05-02');
+});
+
+it('links what needs sorting or a look to the register', async () => {
+  serve(base);
+  open('?q=tea');
+  const paramsOf = async (name: string) => {
+    const link = await screen.findByRole('link', { name });
+    const { pathname, searchParams } = new URL(link.getAttribute('href') ?? '', 'http://localhost');
+    expect(pathname).toBe('/transactions');
+    return Object.fromEntries(searchParams);
+  };
+  const shared = {
+    q: 'tea',
+    account: `${testId(1)}.${testId(2)}`,
+    date: '2026-05-01..2026-05-17',
+    kind: 'expense',
+  };
+  expect(await paramsOf('1 uncategorised line')).toEqual({ ...shared, category: 'none' });
+  expect(await paramsOf('1 line to review')).toEqual({ ...shared, reviewed: 'no' });
+});
+
+it('keeps currencies apart', async () => {
+  serve([...base, spent('2026-05-05', 700, [car], { currency: 'USD', accountId: testId(3) })]);
+  open('?view=shares');
+  const cad = await screen.findByRole('region', { name: 'Canadian dollars' });
+  const usd = screen.getByRole('region', { name: 'US dollars' });
+  expect(cad.textContent).toContain('$120.00');
+  expect(cad.textContent).not.toContain('US$');
+  expect(usd.textContent).toContain('US$7.00');
+  expect(usd.textContent).not.toMatch(/(?<!US)\$\d/);
+});
+
+it('ignores search params it cannot read, and a period that has not begun', async () => {
+  const asked = serve(base);
+  open('?period=2026-13&by=account&view=pie&compare=best');
+  await card(/^Total spent, May 1 – 17, 2026/);
+  cleanup();
+  open('?period=2027-01&date=2001-01-01..2001-01-02');
+  await card(/^Total spent, May 1 – 17, 2026/);
+  expect(new Set(asked.filter((url) => url.startsWith('/api/spending')))).toEqual(
+    new Set(['/api/spending?period=2026-05&by=category&compare=prior']),
+  );
+  expect(screen.queryByText(/^Date:/)).toBeNull();
+});
+
+it('says when there is nothing to show, and when it could not be read', async () => {
+  serve([], null);
+  open();
+  expect(await screen.findByRole('heading', { name: 'Nothing spent' })).toBeTruthy();
+  cleanup();
+  const refusal = { error: { code: 'invalid', message: 'No' } };
+  vi.stubGlobal('fetch', async () => Response.json(refusal, { status: 400 }));
+  open();
+  expect(await screen.findByRole('heading', { name: 'Spending could not load' })).toBeTruthy();
+});
