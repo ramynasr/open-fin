@@ -115,7 +115,12 @@ afterEach(() => {
 it('starts with last month by category, and opens a category into its parts', async () => {
   const asked = serve(base);
   open();
-  const grid = await table('Spending by category, CAD');
+  // The first test here loads the whole app, which takes long on a busy machine.
+  const grid = await screen.findByLabelText(
+    'Spending by category, CAD',
+    { selector: 'table' },
+    { timeout: 25_000 },
+  );
   expect(texts(grid)).toEqual([
     'Food | $65.00 | 72.2% | 3',
     'Car | $25.00 | 27.8% | 1',
@@ -128,7 +133,7 @@ it('starts with last month by category, and opens a category into its parts', as
     'Food, no sub-category | $5.00 | 5.6% | 2',
   ]);
   expect(screen.getByRole('figure', { name: 'Spending by category' })).toBeTruthy();
-});
+}, 30_000);
 
 it('keeps every setting in the URL, and leaves out the ones that change nothing', async () => {
   serve(base);

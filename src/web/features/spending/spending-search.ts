@@ -1,0 +1,192 @@
+import {
+  type Comparison,
+  comparisons,
+  comparisonsFor,
+  currentSpan,
+  type PeriodComparison,
+} from '@/shared/comparison';
+import {
+  type DateRange,
+  daysInRange,
+  type PeriodUnit,
+  periodOf,
+  periodRange,
+  periodUnit,
+} from '@/shared/dates';
+import { type Filter, filterFromParams, filterSearch } from '@/shared/filters';
+import { type Currency, currencies } from '@/shared/money';
+import { type Drill, drillQuery, drillToParams } from '@/shared/reports';
+import { historyRange, type Spending, spendingGroupings, spendingQuery } from '@/shared/spending';
+import { periodLabel } from '@/web/features/reports/report-search';
+import { ownSearch } from '@/web/lib/search-params';
+import type { OwnParams } from '@/web/lib/url-filter';
+
+export const units = ['month', 'quarter', 'year'] as const satisfies PeriodUnit[];
+export const views = ['bars', 'shares', 'list'] as const;
+export type View = (typeof views)[number];
+
+const { period } = spendingQuery.shape;
+const { group } = drillQuery.shape;
+const isPeriod = (text: string) => period.safeParse(text).success;
+const ownParams = ownSearch({
+  /** The length of the current period, which a link without `period` keeps moving with today. */
+  per: units,
+  /** Any other period. Its key says how long it is. */
+  period: isPeriod,
+  by: spendingGroupings,
+  compare: comparisons,
+  view: views,
+  // The figure whose lines are open beside the page.
+  currency: currencies,
+  /** One of the twelve periods in the chart. Without it, the period of the page. */
+  bar: isPeriod,
+  group: (text) => group.safeParse(text).success,
+  /** Everything up to and including this day of the period. */
+  until: (text) => /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(Date.parse(text)),
+});
+
+export const spendingSearch = (search: Record<string, unknown>) => ({
+  ...filterSearch(search),
+  // The period stands for the dates.
+  date: undefined,
+  ...ownParams(search),
+});
+export type SpendingSearch = ReturnType<typeof spendingSearch>;
+
+/** Takes the open figure out of the URL. */
+export const nothingOpen: OwnParams = {
+  currency: undefined,
+  bar: undefined,
+  group: undefined,
+  until: undefined,
+};
+
+/** The search params for a period. Those of the current one do not name it, and move with today. */
+export const periodParams = (key: string, on: string): OwnParams => {
+  const unit = periodUnit(key);
+  const isCurrent = key === periodOf(on, unit);
+  return {
+    per: isCurrent && unit !== 'month' ? unit : undefined,
+    period: isCurrent ? undefined : key,
+  };
+};
+
+/** The period of another length to show in the place of this one: the last that it reaches. */
+export const samePlace = (key: string, unit: PeriodUnit, on: string): string =>
+  periodOf(currentSpan(key, on).to, unit);
+
+/** What the search params ask for on the day `on`, with the defaults filled in. */
+export function readSearch(search: SpendingSearch, on: string) {
+  const unit = search.period ? periodUnit(search.period) : (search.per ?? 'month');
+  const current = periodOf(on, unit);
+  const period = search.period && search.period < current ? search.period : current;
+  const compare = search.compare ?? 'prior';
+  const query = {
+    period,
+    by: search.by ?? 'category',
+    // Another length of period may not have it.
+    compare: comparisonsFor(unit).includes(compare) ? compare : ('prior' as const),
+  };
+  const filter = filterFromParams(search);
+  return { query, unit, filter, view: search.view ?? 'bars', open: readOpen(search, query, on) };
+}
+
+/** The figure whose lines are open, and the filter with the dates that go with it. */
+function readOpen(search: SpendingSearch, { period }: { period: string }, on: string) {
+  const { currency, bar, group: text, until } = search;
+  if (!currency) return null;
+  const { from, to } = currentSpan(period, on);
+  // An old link can name a day outside the period.
+  const day = until && until >= from && until <= to ? until : null;
+  const drill: Drill = drillQuery.parse({
+    currency,
+    period: day ? undefined : (bar ?? period),
+    group: text,
+  });
+  return { drill, dates: day ? { from, to: day } : historyRange(period, on) };
+}
+export type OpenFigure = NonNullable<ReturnType<typeof readOpen>>;
+
+/** Search params that open the lines behind a figure. */
+export const openFigure = ({ period, ...drill }: Drill, until?: string): OwnParams => ({
+  ...nothingOpen,
+  ...drillToParams(drill),
+  bar: period,
+  until,
+});
+
+/**
+ * What pressing a group opens: the lines behind it, in the panel. F13 changes this function, and only
+ * this, to lead to the page of that category, payee or tag.
+ */
+export const groupTarget = (currency: Currency, key: string): OwnParams =>
+  openFigure({ currency, group: { keys: [key] } });
+
+export const withDates = (filter: Filter, { from, to }: DateRange): Filter => ({
+  ...filter,
+  dates: { kind: 'fixed', from, to },
+});
+
+const days = new Intl.DateTimeFormat('en-CA', { dateStyle: 'medium', timeZone: 'UTC' });
+
+/** "May 2026" for a whole period, and "May 1 – 17, 2026" for a part of one. */
+export function spanLabel(period: string, { from, to }: DateRange): string {
+  if (to === periodRange(period).to) return periodLabel(period);
+  return from === to
+    ? days.format(new Date(from))
+    : days.formatRange(new Date(from), new Date(to)).replaceAll(/\s*–\s*/g, ' – ');
+}
+
+const averageCount = (compare: Comparison) => Number(/^average-(\d+)$/.exec(compare)?.[1] ?? 0);
+
+/** The name of a comparison in the choice, the chart and the table. */
+export function compareLabel(compare: Comparison, unit: PeriodUnit): string {
+  switch (compare) {
+    case 'prior':
+      return `Prior ${unit}`;
+    case 'last-year':
+      return `Same ${unit} last year`;
+    case 'year-average':
+      return 'Year-to-date average';
+    case 'none':
+      return 'Nothing';
+    default:
+      return `Average of ${averageCount(compare)} ${unit}s`;
+  }
+}
+
+/**
+ * Which dates a comparison stands for, for example "Apr 1 – 17, 2026", or "3 months, Feb 2026 to
+ * Apr 2026, days 1 to 17". An average can have fewer periods than its name says.
+ */
+export function comparedDates(
+  compare: Comparison,
+  unit: PeriodUnit,
+  { range, isInProgress, comparison }: Pick<Spending, 'range' | 'isInProgress' | 'comparison'>,
+): string {
+  const { spans } = comparison;
+  const [latest, earliest] = [spans[0], spans.at(-1)];
+  if (!latest || !earliest) return '';
+  if (compare === 'prior' || compare === 'last-year') return spanLabel(latest.period, latest);
+  const names = [...new Set([earliest, latest].map(({ period }) => periodLabel(period)))];
+  return [
+    ...(spans.length === averageCount(compare)
+      ? []
+      : [`${spans.length} ${unit}${spans.length === 1 ? '' : 's'}`]),
+    names.join(' to '),
+    ...(isInProgress ? [`days 1 to ${daysInRange(range)}`] : []),
+  ].join(', ');
+}
+
+/** Why a comparison has no amount. */
+export function missingText(
+  { missing }: PeriodComparison,
+  compare: Comparison,
+  unit: PeriodUnit,
+): string {
+  if (missing === 'first-of-year') return `This is the first ${unit} of its year`;
+  if (missing === 'not-begun') return `This ${unit} has not begun`;
+  return compare === 'prior' || compare === 'last-year'
+    ? 'There are no records from those days'
+    : `The records cover none of these ${unit}s in full`;
+}

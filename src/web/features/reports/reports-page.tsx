@@ -2,7 +2,7 @@ import { useSearch } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { ChartColumn } from 'lucide-react';
 import type { Currency } from '@/shared/money';
-import { type CurrencyReport, type Drill, drillToParams, type Report } from '@/shared/reports';
+import { type Drill, drillToParams } from '@/shared/reports';
 import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { StatCard } from '@/web/components/stat-card';
@@ -15,9 +15,8 @@ import { ReportControls } from './report-controls';
 import {
   type ChartKind,
   canBeDonut,
-  findGroup,
+  drillTitle,
   noDrill,
-  partLabels,
   readSearch,
   typeLabels,
 } from './report-search';
@@ -114,17 +113,4 @@ function CurrencySection({ chart, ...props }: FigureProps & { chart: ChartKind }
       <Table {...props} />
     </section>
   );
-}
-
-/** What the open figure is of. Until the report is there, only the type is known. */
-function drillTitle({ currency, group, part }: Drill, report: Report | undefined, type: string) {
-  const what = part ? partLabels[part] : type;
-  if (!group) return what;
-  if (group.except) return `${what}: everything else`;
-  const section: CurrencyReport | undefined = report?.currencies.find(
-    (other) => other.currency === currency,
-  );
-  const names = group.keys.map((key) => findGroup(section?.groups ?? [], key)?.name);
-  const known = names.filter((name) => name !== undefined);
-  return known.length > 0 ? `${what}: ${known.join(', ')}` : what;
 }

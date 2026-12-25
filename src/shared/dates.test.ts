@@ -13,6 +13,7 @@ import {
   periodOf,
   periodRange,
   periodsIn,
+  periodUnit,
   priorRange,
   resolveRange,
   toIsoDate,
@@ -62,6 +63,10 @@ describe('periods', () => {
     expect(periodRange('2028-02')).toEqual({ from: '2028-02-01', to: '2028-02-29' });
     expect(periodRange('2026-Q4')).toEqual({ from: '2026-10-01', to: '2026-12-31' });
     expect(periodRange('2026')).toEqual({ from: '2026-01-01', to: '2026-12-31' });
+  });
+
+  it('tells what a key is of', () => {
+    expect(['2026-05', '2026-Q2', '2026'].map(periodUnit)).toEqual(['month', 'quarter', 'year']);
   });
 
   it('refuses a key it does not know', () => {

@@ -31,6 +31,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   filters.ts           the filter of a page: its schema, URL format and `toLedgerFilter`
   reference.ts         the lists of accounts, categories, tags and payees behind the pickers
   reports.ts           report data from ledger lines; see "Reports"
+  comparison.ts        what a period is compared with; see "Comparing periods"
   names.ts             the keys that keep names unique, and accent-free text for searching
   recurrence.ts        the dates on which something that repeats falls due; see "Recurring"
   <feature>.ts         request/response schemas and types for one feature
@@ -215,7 +216,13 @@ say who makes the change: `manual`, `rule` or `import`. They keep these rules:
   came from the category, so that the owner's and the rules' own stay when it changes.
 - A split has no category: `setParts` clears it, the owner gets a 422 for setting one, and rules and
   imports skip it. Give `setParts` the ids of the parts that stay, so they keep their transfer
-  links and attachments.
+  links and attachments. Parts it is not given are deleted for good.
+- The amount of a split only changes together with its parts: give `setParts` the new `amount`.
+  Work out what is left for the parts with `src/shared/splits.ts`, which is exact to the cent.
+- A change made from what someone saw a while ago says so, and gets a 409 `split_changed` when the
+  amount or the parts are others by now: `expected` for `setParts`, and in the API `amountBefore` and
+  `partsBefore`, which `parts` cannot do without. The tags of an existing part go as `addTagIds` and
+  `removeTagIds`, because they may have changed as well.
 - The parts of a split add up to it, and share its account and date. A trigger copies those two, so
   a migration that rebuilds `transactions` must create the triggers again.
 
@@ -244,9 +251,10 @@ goes through `refuseTakenName` from `src/server/lib/names.ts` first, which does 
 never refused: `payeeIdFor(db, name)` in `src/server/lib/payees.ts` finds the one with its key, or adds
 one.
 
-**Periods.** "Prior period" always comes from `priorRange`, which compares finished periods whole
-and the one in progress with the same days of its counterpart. Move a date with `addMonths` and a
-period key with `addPeriods`. Stored date ranges are a `DateRangeSpec`, resolved when read.
+**Periods.** "Prior period" always comes from `priorRange` or `comparePeriod`, which compare finished
+periods whole and the one in progress with the same days of its counterpart; see "Comparing periods".
+Move a date with `addMonths` and a period key with `addPeriods`. Stored date ranges are a
+`DateRangeSpec`, resolved when read.
 
 **Hooks.** `src/server/lib/hooks.ts` lets a feature react to another without importing it. Call
 `registerListener` once in the feature's `routes.ts`, with a name and a phase; phases run in the
@@ -339,7 +347,7 @@ invented data in all its states.
 | `InlineEdit` | Editing one piece of text in place, for example in a table cell |
 | `ColorSwatchPicker`, `IconPicker` | The colour and icon of a category or tag. Store the keys they return |
 | `Money` | Every amount on a page. `tone="direction"` colours money in |
-| `MoneyInput` | Typing an amount, with a button for in or out. `signed={false}` for sizes such as a limit |
+| `MoneyInput` | Typing an amount, with a button for in or out. `onDirectionChange` tells which, also before there is an amount. `signed={false}` for sizes such as a limit |
 | `DatePicker` | One date, typed or taken from a calendar |
 | `MonthSwitcher` | The month a page is about, within `min` and `max` |
 | `DateRangePicker` | The dates a report or filter covers: presets, two dates, or a range that moves |
@@ -503,7 +511,9 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   refunds included, either way. Money paid back out of an income always nets against that income.
 - Lines outside the range are left out, so several reports can come from one read of a longer range.
   Give `reportLines` the same range then, as its last argument.
-- A range of more than 240 periods is shown from its first line to its last.
+- A range of more than 240 periods is shown from its first line to its last. By day, that is more than
+  366.
+- Code can also ask for the bucket `day`, for a running total. The API and `/reports` do not offer it.
 - A `Report` has a section per currency, the default one first and none for a currency without lines.
   Each has a `total`, one figure per period, and `groups` with a figure per period and their
   sub-categories as `children`. `groups × periods` is a matrix; a null in it is a period without lines.
@@ -552,6 +562,48 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   `totalRanges` says which: this month, and the 12 full months after it.
 - Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&status&seriesId`.
   `amount` is what to count, and `overdue` is worked out from the day it is read.
+
+## Comparing periods
+
+One rule holds everywhere in the app: a finished period is compared with whole periods, and one in
+progress on its day N with the first N days of the others. `src/shared/comparison.ts` has it for a month,
+quarter or year, and `priorRange` in `dates.ts` for the ranges of a filter. Both take the dates from
+`sameDays`. Neither reads the clock: the caller gives today.
+
+```ts
+const since = recordsBegin(db); // the day the records begin, or null
+currentSpan('2026-05', '2026-05-17'); // { from: '2026-05-01', to: '2026-05-17' }
+const { spans, partlySince, missing } = comparePeriod('2026-05', 'prior', today(), since);
+const before = averageOf(spans.map(amountIn)); // null without spans
+changeFrom(amount, before, { isPartly: partlySince !== null }); // { amount, share }, or null
+```
+
+- A `Comparison` is `prior`, `last-year`, `year-average` (the earlier periods of the same year),
+  `average-3`, `-6` or `-12`, or `none`. `comparisonsFor(unit)` lists those that a length of period has.
+- Averages follow the rule too: day N of a month is compared with the average of the first N days.
+- **Records that begin inside a period.** An average takes only the periods that the records cover from
+  their first day. Name the periods it did take. A single other period (`prior`, `last-year`) that is
+  covered only partly is still compared: show both amounts and the difference in money, but no
+  percentage, and say from which day there are records. `partlySince` is that day, and null otherwise.
+  A period counts as covered from its first day when there is a transaction on or before that day, so
+  a first transaction on 2 January leaves January out of averages and without a percentage. Nothing is
+  marked "new" against a partly covered period: callers of `changeFrom` see to that themselves, as
+  `useChange` of the spending page does.
+- A covered period without lines counts as zero.
+- Without spans there is nothing to compare with, which is not the same as zero. `missing` says why:
+  `no-records`, `first-of-year` for a `year-average` in January or the first quarter, or `not-begun` for
+  a period that is still to come. Say it on the page.
+
+## Spending
+
+`GET /api/spending` takes a `period` (`2026-05`, `2026-Q2`, `2026`), `by`, `compare` and the shared
+filter. The period takes the place of the filter's dates. `buildSpending` in `src/shared/spending.ts`
+makes the whole answer from one read of the ledger: `current` is the spending report of the period,
+`history` that of the twelve periods up to it, and each section of `current` also has what it is
+compared with, the running total per day, and what is uncategorised or not reviewed.
+
+`/spending` keeps its settings in its URL. Without `period` a link moves with today. Pressing a group
+goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in.
 
 ## Testing and gates
 

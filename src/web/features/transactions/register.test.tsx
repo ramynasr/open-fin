@@ -118,6 +118,52 @@ it('says when only a part of a split is counted', async () => {
   expect(within(whole).queryByTitle(/whole split/)).toBeNull();
 });
 
+it('opens a split into its parts, and says which of them do not count', async () => {
+  const split = partlyFound(100);
+  const [groceries, fuel] = split.parts ?? [];
+  if (!groceries || !fuel) throw new Error('It is not split');
+  const row = testRow(100, {
+    ...split,
+    parts: [groceries, { ...fuel, notes: 'For the drive', tagIds: [testId(30)] }],
+  });
+  const sent = serve({ items: [row, testRow(103, { payeeName: 'Not split' })] });
+  const onOpen = show();
+  const line = await rowOf('Harbour Bakery');
+  expect(within(await rowOf('Not split')).queryByRole('button', { name: /parts of/ })).toBeNull();
+  fireEvent.click(within(line).getByRole('button', { name: /^Show parts of Harbour Bakery/ }));
+
+  const first = await rowOf('Part 1 of 2');
+  expect(first.getAttribute('aria-level')).toBe('2');
+  expect(within(first).getByText('Groceries')).toBeTruthy();
+  expect(within(first).getByText('-$6.00')).toBeTruthy();
+  expect(within(first).queryByText('Everyday')).toBeNull();
+  const second = await rowOf('For the drive');
+  for (const text of ['Fuel', '-$3.00', 'Cottage', 'does not count here']) {
+    expect(within(second).getByText(text)).toBeTruthy();
+  }
+  // The parts are edited in the transaction they belong to.
+  expect(within(second).queryAllByRole('button')).toEqual([]);
+  expect(within(second).queryByRole('checkbox')).toBeNull();
+  fireEvent.click(second);
+  expect(onOpen).toHaveBeenCalledWith(row);
+  expect(sent.filter(({ method }) => method !== 'GET')).toEqual([]);
+
+  fireEvent.click(within(line).getByRole('button', { name: /^Hide parts of/ }));
+  expect(screen.queryByText('For the drive')).toBeNull();
+});
+
+it('shows the parts of a split as cards on a phone', async () => {
+  setWidth(390);
+  serve({ items: [testRow(100, partlyFound(100))] });
+  show();
+  const line = await rowOf('Harbour Bakery');
+  fireEvent.click(within(line).getByRole('button', { name: /^Show parts of/ }));
+  const second = await rowOf('Fuel');
+  expect(within(second).getByText('-$3.00')).toBeTruthy();
+  expect(within(second).getByText('does not count here')).toBeTruthy();
+  expect(within(second).queryByText('Harbour Bakery')).toBeNull();
+});
+
 it('adds up what the filter finds, one line per currency', async () => {
   serve(
     { items: [testRow(100)] },

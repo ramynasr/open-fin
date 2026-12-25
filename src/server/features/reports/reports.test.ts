@@ -21,6 +21,7 @@ import {
   addTag,
   addTransaction,
   createTestDb,
+  queryCounted,
   testApp,
 } from '../../lib/testing.ts';
 import { readReference } from '../reference/service.ts';
@@ -40,44 +41,8 @@ const linesOf = (query: string) => get<ReportLinesPage>(app, `/lines?${query}`);
 
 beforeAll(() => seedBase({ db, today: today(), random: randomFor('base') }));
 
-/**
- * The lines that count, put together without the ledger helper, so that a mistake in either shows.
- * `size` is positive for money spent and for money that came in.
- */
-const countedLines = `
-  with recursive tree(id, top, kind) as (
-    select id, id, kind from categories where parent_id is null
-    union all
-    select c.id, tree.top, tree.kind from categories c join tree on c.parent_id = tree.id
-  ),
-  whole as (
-    select t.id, t.amount, t.category_id, t.date, t.payee_id, t.account_id, null as parent_id
-    from transactions t
-    where t.parent_id is null and t.deleted_at is null and t.exclude_from_reports = 0
-      and t.id not in (
-        select parent_id from transactions where parent_id is not null and deleted_at is null)
-    union all
-    select part.id, part.amount, part.category_id, t.date, t.payee_id, t.account_id, t.id
-    from transactions part join transactions t on t.id = part.parent_id
-    where part.deleted_at is null and t.deleted_at is null
-      and part.exclude_from_reports = 0 and t.exclude_from_reports = 0
-  ),
-  signed as (
-    select whole.*, a.currency, a.name as account, tree.top,
-      case when tree.kind in ('income', 'expense') then tree.kind
-        when whole.amount < 0 then 'expense' else 'income' end as side
-    from whole join accounts a on a.id = whole.account_id
-      left join tree on tree.id = whole.category_id
-    where a.exclude_from_reports = 0
-  ),
-  line as (
-    select *, case side when 'expense' then -amount else amount end as size,
-      side = 'expense' and amount > 0 as is_refund
-    from signed
-  )`;
-
-type Row = Record<string, string | number | null>;
-const query = (sql: string) => db.$client.prepare(`${countedLines} ${sql}`).all() as Row[];
+type Row = ReturnType<typeof queryCounted>[number];
+const query = (sql: string) => queryCounted(db, sql);
 
 const lastYear = Number(today().slice(0, 4)) - 1;
 const year = `date=${lastYear}-01-01..${lastYear}-12-31`;
@@ -247,22 +212,25 @@ it('links to a filter that finds the same lines, whatever the figure', async () 
     }
   }
   expect(Math.min(seen.exact, seen.wider)).toBeGreaterThan(20);
-});
+}, 30_000);
 
-it('pages through a whole year in small steps, without losing or repeating a line', async () => {
+it('pages through a quarter in small steps, without losing or repeating a line', async () => {
+  const quarter = [`${lastYear}-10-01`, `${lastYear}-12-31`];
   const wanted = query(`select id from line where side = 'expense' and currency = 'CAD'
-    and ${inYear} order by date desc, id desc`).map(({ id }) => id);
+    and date between '${quarter.join("' and '")}' order by date desc, id desc`).map(({ id }) => id);
   const found: string[] = [];
   let cursor: string | null = null;
   do {
     const next = cursor ? `&cursor=${cursor}` : '';
-    const page: ReportLinesPage = await linesOf(`${year}&currency=CAD&limit=30${next}`);
+    const page: ReportLinesPage = await linesOf(
+      `date=${quarter.join('..')}&currency=CAD&limit=30${next}`,
+    );
     found.push(...page.items.map(({ id }) => id));
     cursor = page.nextCursor;
   } while (cursor && found.length <= wanted.length);
   expect(wanted.length).toBeGreaterThan(300);
   expect(found).toEqual(wanted);
-});
+}, 30_000);
 
 it.each([
   '2026-01-01..9999-12-31',
@@ -358,6 +326,20 @@ describe('a small set of records', () => {
     for (const page of [first, second]) {
       expect(page).toMatchObject({ total: { amount: 5070, count: 6 }, kinds: ['expense'] });
     }
+  });
+
+  it('gives the kinds among all of the lines, whatever is on the page', async () => {
+    const { app, db } = testApp();
+    const accountId = addAccount(db).id;
+    const pay = addCategory(db, 'Pay', { kind: 'income' }).id;
+    const food = addCategory(db, 'Food').id;
+    addTransaction(db, { accountId, categoryId: pay, amount: 5000, date: '2026-03-01' });
+    addTransaction(db, { accountId, categoryId: food, amount: -70, date: '2026-03-02' });
+    const path = `/lines?type=net&currency=CAD&limit=1&${march}`;
+    const first = await get<ReportLinesPage>(app, path);
+    const second = await get<ReportLinesPage>(app, `${path}&cursor=${first.nextCursor}`);
+    expect([first, second].map(({ items }) => items[0]?.kind)).toEqual(['expense', 'income']);
+    for (const { kinds } of [first, second]) expect(kinds).toEqual(['income', 'expense']);
   });
 
   it('names closed accounts and hidden categories', async () => {

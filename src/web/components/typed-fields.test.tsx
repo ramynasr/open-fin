@@ -364,3 +364,32 @@ function Debounced() {
     </>
   );
 }
+
+function Directed({ onDirectionChange }: { onDirectionChange: (direction: string) => void }) {
+  const [value, setValue] = useState<number | null>(null);
+  return (
+    <>
+      <MoneyInput
+        aria-label="Amount"
+        value={value}
+        onChange={setValue}
+        onDirectionChange={onDirectionChange}
+      />
+      <Button onClick={() => setValue(500)}>Load</Button>
+    </>
+  );
+}
+
+it('tells the direction of an amount, also before there is one', () => {
+  const told: string[] = [];
+  render(<Directed onDirectionChange={(direction) => told.push(direction)} />);
+  expect(told).toEqual(['out']);
+  press(/^Money out/);
+  expect(told).toEqual(['out', 'in']);
+  type('Amount', '12');
+  type('Amount', '');
+  expect(told).toEqual(['out', 'in']);
+  type('Amount', '-3');
+  press('Load');
+  expect(told).toEqual(['out', 'in', 'out', 'in']);
+});
