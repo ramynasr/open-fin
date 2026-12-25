@@ -24,6 +24,7 @@ import type {
 import { fail } from '../../lib/errors.ts';
 import { accountBalance } from '../../lib/ledger.ts';
 import { createAccount } from '../accounts/service.ts';
+import { readPosted } from './posted.ts';
 import { guarded, ProviderError } from './provider.ts';
 import { offeredProviders, providerOf, sendRequest } from './setup.ts';
 import {
@@ -145,6 +146,7 @@ function viewLink(db: Db, link: Link, connection: Connection): SyncLink {
     waitingFromBefore: countOf(waiting.filter(({ host }) => host !== connection.name)),
     needsCheck: !hasOtherCurrency && needsCheck(connection, link),
     vanished: readVanished(db, connection, id),
+    posted: readPosted(db, connection, id),
   };
 }
 
@@ -314,12 +316,22 @@ const forgetRows = (db: Db, link: Link, isWaitingToo: boolean) => {
   changeState(
     db,
     link.connectionId,
-    ({ waiting, handedOver, replacedBy, missing, sentFrom: { [link.id]: _, ...sentFrom } }) => ({
+    ({
+      waiting,
+      handedOver,
+      replacedBy,
+      missing,
+      posted,
+      sentFrom: { [link.id]: _, ...sentFrom },
+    }) => ({
       sentFrom,
       replacedBy: { ...replacedBy, [link.id]: {} },
       handedOver: { ...handedOver, [link.id]: [] },
       missing: Object.fromEntries(
         Object.entries(missing).filter(([, { linkId }]) => linkId !== link.id),
+      ),
+      posted: Object.fromEntries(
+        Object.entries(posted).filter(([, { linkId }]) => linkId !== link.id),
       ),
       waiting: waiting.map(({ runId, accounts }) => ({
         runId,
@@ -344,7 +356,7 @@ export const fullId = (host: string, remoteId: string, id: string) =>
  */
 export const idSourceOf = ({ provider }: Pick<Connection, 'provider'>, host: string) =>
   `${provider}:${host}`;
-const hostOf = (externalId: string) => externalId.slice(0, externalId.indexOf('/'));
+export const hostOf = (externalId: string) => externalId.slice(0, externalId.indexOf('/'));
 
 /**
  * The bank's ids of transactions go along to the account that will report them from now on: those of

@@ -756,6 +756,11 @@ app never asks for a bank password and never signs in to a bank by itself.
 - **A row that comes again under its id** is skipped by the import, even with another amount. `correctRows`
   changes the transaction first, but only when it still has the amount that the bank sent before and is
   not split or linked, and gives it the content key of the new amount. Otherwise it stays as the owner left it, and the run says so (`changed`).
+  With another text too it changes nothing, because the bank can have used the id for another purchase, and the run
+  says that. The correction belongs to no import: undoing the one of that sync leaves the new amount, and the run says
+  so. Undoing the import that added the transaction removes it, without asking about the amount.
+- **An amount that the owner gave a pending transaction** stays when it posts with the amount that the bank had before
+  (`settleAmounts`). When the bank posts a new amount, that one counts. The run says so in both cases.
 - **Rows that the bank still has** go along at the end of the hand-over (`knownBeside`), although nothing about
   them changed: what is pending, and what a new row looks the same as. The import gives one transaction to
   one row, so another purchase at the same shop, or a second equal one of the same day, is not taken for one of
@@ -776,12 +781,17 @@ app never asks for a bank password and never signs in to a bank by itself.
 - **Never by itself** goes one that the owner changed, flagged, reviewed, split, linked, gave a file or entered by hand,
   nor one that only an earlier host knows. The owner is asked on the Connections page (`SyncLink.vanished`), and
   `POST /api/sync/links/:id/vanished` removes or keeps it.
+- **A pending transaction that the owner deleted** stays deleted when it posts under its own id. Under another id, nothing
+  says for sure that it is the same purchase. So a row that the import would take for it, if it were not deleted, is
+  held back in `posted` (`posted.ts`): it is in no account and in no figure, and the owner is asked beside the ones above
+  (`SyncLink.posted`). `POST /api/sync/links/:id/posted` brings the transaction back as it posted, or leaves it deleted
+  and has it known by the new id and content. Nobody is asked while the bank still has the deleted one, because then
+  the row is another purchase.
 - **Not done yet**: a bank that
   gives amounts with the opposite sign cannot be used. When purchases of nearly the same amount at one shop are
-  pending just while the owner moves to another host, one can be taken for the other. A transaction that the owner
-  deleted comes again when another host sends it with another text, and a pending one also when it posts under
-  another id: the bank did charge it, and nothing says for sure that it is the same. A bank that moves a row to
-  another day under the same id does not move the transaction.
+  pending just while the owner moves to another host, one can be taken for the other, and then one can be there twice. A transaction that the owner
+  deleted comes again when another host sends it with another text. A bank that moves a row to another day under the
+  same id does not move the transaction.
 
 ## Adding a kind of notice
 

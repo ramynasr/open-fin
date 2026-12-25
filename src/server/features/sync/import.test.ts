@@ -215,7 +215,7 @@ describe('what is in the accounts already', () => {
     ]);
     // They keep the day they were made on, and count in a balance of the bank from the day they posted.
     expect(ledger().map(({ clearedAt }) => clearedAt)).toEqual([null, '2026-03-11', '2026-03-11']);
-    expect(latest(after)?.errors).toEqual([]);
+    expect(latest(after)?.errors).toMatchObject([{ code: 'notice' }]);
   });
 
   it.each([

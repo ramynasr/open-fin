@@ -199,6 +199,25 @@ function dayBefore({ balance, postedThatDay }: WaitingAccount, link: MappedLink)
   };
 }
 
+export function refuseOutdated(
+  db: Db,
+  connectionId: string,
+  { runId, routes, readings }: Pick<Handover, 'runId' | 'routes' | 'readings'>,
+) {
+  const connection = findConnection(db, connectionId);
+  const links = readyLinks(db, connection);
+  const result = stateOf(connection).waiting.find((one) => one.runId === runId);
+  const isCurrent = routes.every(({ key, rows }) => {
+    const link = links.get(key);
+    const account = result?.accounts.find(({ linkId }) => linkId === key);
+    return link && readings[key] === readingOf(connection, link) && account?.rows.length === rows;
+  });
+  if (isCurrent) return;
+  fail(409, 'The accounts of this bank have changed since. Look at what waits again.', {
+    code: 'handover_outdated',
+  });
+}
+
 /**
  * Notes which import has the rows by now, or null when there were none to import. They no longer wait, and do not come again. Refuses when
  * the accounts were changed after `nextHandover`: the rows would be in the wrong place, and the right
@@ -212,19 +231,9 @@ export function finishHandover(
 ) {
   const taken = new Set(routes.map(({ key }) => key));
   inOneStep(db, (tx) => {
+    refuseOutdated(tx, connectionId, { runId, routes, readings });
     const connection = findConnection(tx, connectionId);
     const links = readyLinks(tx, connection);
-    const result = stateOf(connection).waiting.find((one) => one.runId === runId);
-    const isCurrent = routes.every(({ key, rows }) => {
-      const link = links.get(key);
-      const account = result?.accounts.find(({ linkId }) => linkId === key);
-      return link && readings[key] === readingOf(connection, link) && account?.rows.length === rows;
-    });
-    if (!isCurrent) {
-      fail(409, 'The accounts of this bank have changed since. Look at what waits again.', {
-        code: 'handover_outdated',
-      });
-    }
     changeState(tx, connectionId, ({ waiting, handedOver }) => {
       const rowsOf = { ...handedOver };
       const rest = waiting.flatMap((result) => {

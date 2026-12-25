@@ -4,6 +4,7 @@ import { settings, syncAccountLinks, syncConnections, syncRuns } from '../../../
 import { addDays, today, toIsoDate } from '../../../shared/dates.ts';
 import type { SyncBudget, SyncProviderId, SyncRow } from '../../../shared/sync.ts';
 import { fail } from '../../lib/errors.ts';
+import type { Posted } from './posted.ts';
 import { type Access, guarded, ProviderError } from './provider.ts';
 import { providerOf, sendRequest } from './setup.ts';
 
@@ -102,6 +103,8 @@ type ConnectionState = {
    * owner is asked about it or said to keep it.
    */
   missing: Record<string, { linkId: string; since: string; is: 'missing' | 'asked' | 'kept' }>;
+  /** What posted for pending transactions that the owner had deleted, until they decide. */
+  posted: Posted;
 };
 
 // Rows of a connection are read without the secret, so that it cannot get anywhere by accident.
@@ -232,7 +235,15 @@ export const inOneStep = <T>(db: Db, change: (tx: Db) => T): T =>
 export function stateOf({ state }: Pick<Connection, 'state'>): ConnectionState {
   const empty = {
     ...{ requests: [], checked: {}, moved: [], waiting: [] },
-    ...{ sentFrom: {}, rowsAt: {}, replacedBy: {}, handedOver: {}, imported: {}, missing: {} },
+    ...{
+      sentFrom: {},
+      rowsAt: {},
+      replacedBy: {},
+      handedOver: {},
+      imported: {},
+      missing: {},
+      posted: {},
+    },
   };
   return { ...empty, ...(state as Partial<ConnectionState> | null) };
 }
