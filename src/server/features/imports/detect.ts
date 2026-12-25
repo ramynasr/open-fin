@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { AccountKind } from '../../../shared/accounts.ts';
 import { type CsvMapping, type Delimiter, delimiters } from '../../../shared/imports.ts';
+import { type BankReading, type CsvProfile, readAsBank } from './banks.ts';
 import {
   amountColumns,
   amountNames,
@@ -39,26 +40,50 @@ export interface Detection extends Examined {
   mapping: CsvMapping;
   /** The same for files with the same layout, to find the mapping that was saved for it. */
   signature: string;
+  /** The bank whose files look like this one. */
+  bank: BankReading | null;
 }
 
-export function detectCsv(text: string, today: string, kind?: AccountKind): Detection {
+export function detectCsv(
+  text: string,
+  today: string,
+  kind?: AccountKind,
+  profiles?: readonly CsvProfile[],
+): Detection {
   const delimiter = detectDelimiter(text, today);
   const table = readTable(text, delimiter);
   const layout = findStart(table, today);
   const { body, columns } = layOut(table, layout, today);
-  const roles = findRoles(columns, body, today);
-  const days = cellsIn(body, roles.date).filter((cell) => /\d/.test(cell));
-  const guess: CsvMapping = {
-    ...{ format: 'csv', delimiter, ...layout, ...roles },
-    dateOrder: detectDateOrder(days, today)?.order ?? 'YMD',
-    decimal: detectDecimal(
-      [...amountColumns(roles.amount), roles.balance].flatMap((index) => cellsIn(body, index)),
-    ).decimal,
-    ...{ negate: false, idsUnstable: false, memoAsPayee: false },
+  const readDates = (date: number | null) =>
+    detectDateOrder(
+      cellsIn(body, date).filter((cell) => /\d/.test(cell)),
+      today,
+    );
+  const readDecimal = ({ amount, balance }: Pick<CsvMapping, 'amount' | 'balance'>) =>
+    detectDecimal([...amountColumns(amount), balance].flatMap((index) => cellsIn(body, index)))
+      .decimal;
+  const bank = readAsBank({ delimiter, ...layout }, columns, body, profiles);
+  if (bank) {
+    // What the file proves goes before what the profile says.
+    const dates = readDates(bank.mapping.date);
+    if (dates?.sure) bank.mapping.dateOrder = dates.order;
+    bank.mapping.decimal = readDecimal(bank.mapping);
+  }
+  const findGuess = (): CsvMapping => {
+    const roles = findRoles(columns, body, today);
+    return {
+      ...{ format: 'csv', delimiter, ...layout, ...roles },
+      dateOrder: readDates(roles.date)?.order ?? 'YMD',
+      decimal: readDecimal(roles),
+      ...{ negate: false, idsUnstable: false, memoAsPayee: false },
+    };
   };
+  const guess = bank?.mapping ?? findGuess();
 
   // The balance is the best guide to the direction, except where it can be what is owed.
-  const [first = guess, ...others] = guessDirections(guess, columns, body, kind);
+  const [first = guess, ...others] = bank
+    ? [guess, turnRound(guess)]
+    : guessDirections(guess, columns, body, kind);
   const canFollow = guess.balance !== null && kind !== 'credit' && kind !== 'loan';
   const read = (mapping: CsvMapping) => ({ mapping, reading: readCsv(table, mapping) });
   let best = read(first);
@@ -71,7 +96,8 @@ export function detectCsv(text: string, today: string, kind?: AccountKind): Dete
   return {
     mapping,
     ...examine(table, mapping, today, kind, reading),
-    signature: signatureOf(delimiter, columns, layout.hasHeader),
+    signature: signatureOf(delimiter, columns, layout.hasHeader, bank),
+    bank,
   };
 }
 
@@ -255,6 +281,7 @@ function findRoles(columns: Column[], body: string[][], today: string): Roles {
     ...{ date: anyDate, ...guess, memo, ...roles },
     payee: payee === null ? [] : [payee],
     accountKey: accountKey === null ? [] : [accountKey],
+    accountName: null,
   };
 }
 
@@ -353,10 +380,19 @@ function turnRound(mapping: CsvMapping): CsvMapping {
   return { ...mapping, amount: { ...amount, debit: amount.credit, credit: amount.debit } };
 }
 
-function signatureOf(delimiter: Delimiter, columns: Column[], hasHeader: boolean): string {
-  const shape = columns.map(({ header, isDate, isMoney }) =>
-    hasHeader ? header : isDate ? 'date' : isMoney ? 'money' : 'text',
-  );
+function signatureOf(
+  delimiter: Delimiter,
+  columns: Column[],
+  hasHeader: boolean,
+  bank: BankReading | null,
+): string {
+  // Without names, a column that happens to be empty would make it another file.
+  const isShape = bank && !hasHeader;
+  const shape = isShape
+    ? [bank.id]
+    : columns.map(({ header, isDate, isMoney }) =>
+        hasHeader ? header : isDate ? 'date' : isMoney ? 'money' : 'text',
+      );
   const layout = JSON.stringify([delimiter, hasHeader, ...shape]);
   return createHash('sha256').update(layout).digest('hex');
 }

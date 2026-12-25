@@ -20,7 +20,14 @@ import { plural } from '@/web/lib/plural';
 import { useReference } from '@/web/lib/reference';
 import { Choice } from './choice';
 import { columnRoles, directionWords, roleOf, withRole } from './column-roles';
-import { dateOrderLabels, decimalLabels, delimiterLabels, roleLabels } from './labels';
+import {
+  dateOrderLabels,
+  decimalLabels,
+  delimiterLabels,
+  roleLabels,
+  routeName,
+  sourceText,
+} from './labels';
 import { blockerId, Question, Words } from './question';
 import { type Changes, editCsv } from './use-changes';
 
@@ -76,7 +83,7 @@ export function Routes({ changes: { shown, setUp } }: { changes: Changes }) {
       <ul className="space-y-3">
         {routes.map((route) => {
           const { key, currency, rows, accountId } = route;
-          const name = key ? `Account ${key}` : 'This file';
+          const name = routeName(route);
           return (
             <li key={`${key} ${currency}`} className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <span className="min-w-48 flex-1">
@@ -123,11 +130,6 @@ export function Routes({ changes: { shown, setUp } }: { changes: Changes }) {
   );
 }
 
-const sourceText = {
-  detected: 'The columns were recognised by what is in them.',
-  owner: 'The columns are read the way you chose.',
-};
-
 /** Names the element that says which column a half made change still needs. */
 export const halfId = 'import-half';
 
@@ -160,9 +162,7 @@ export function Reading({ changes }: { changes: Changes }) {
           <p className="min-w-48 flex-1 text-muted-foreground">
             {mappingFrom === 'profile'
               ? `Read with “${profileName}”, which you saved before${profileAccount ? ` for ${profileAccount}` : ''}.`
-              : mapping.format === 'ofx'
-                ? 'This kind of file says itself what everything is.'
-                : sourceText[mappingFrom]}
+              : sourceText(shown)}
           </p>
           <Button
             variant="outline"

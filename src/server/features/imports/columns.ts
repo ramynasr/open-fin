@@ -141,11 +141,12 @@ export function findDirections(columns: Column[], body: string[][], amount: numb
 /** Every column that a mapping uses. */
 export const columnsOf = (mapping: CsvMapping): number[] => {
   const { amount, payee, memo, accountKey, date, category, tags, notes } = mapping;
-  const { externalId, checkNumber, status, balance, currency } = mapping;
+  const { externalId, checkNumber, status, balance, currency, accountName } = mapping;
   return [
     ...[...amountColumns(amount), ...payee, ...memo, ...accountKey],
     ...(amount?.kind === 'typed' ? [amount.type] : []),
     ...[date, category, tags, notes, externalId, checkNumber, status, balance, currency],
+    accountName,
   ].filter((column) => column !== null);
 };
 

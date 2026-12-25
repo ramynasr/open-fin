@@ -40,6 +40,7 @@ Columns are counted from 0. A field with a default can be left out.
 | `payee` | Columns that can name the payee. The first that is not empty does | none |
 | `memo` | Columns with more of the bank's text | none |
 | `accountKey` | Columns that say which account a row belongs to, joined with a space | none |
+| `accountName` | What the file calls that account, such as `Chequing`. Only shown | none |
 | `currency` | A code such as `CAD` | none |
 | `category`, `tags`, `notes` | A category can be a path, `Food > Groceries`. Tags are split at `,` and `;` | none |
 | `externalId` | The bank's id for the row | none |
@@ -72,13 +73,45 @@ off by default.
 `header_hash` holds the signature of a file. Files with the same signature are read the same way.
 
 - **CSV:** the delimiter and the names of the columns, without capitals, accents and marks. Without a
-  header it is what each column holds: a date, money or text.
-- **OFX:** the bank and the account number.
+  header it is what each column holds: a date, money or text. A file without a header that a built-in
+  profile knows has the id of that profile instead.
+- **OFX:** the bank and what is kept of the account number, or the id of the built-in profile.
 
-The profile of the chosen account comes first, then one without an account. When the owner chose no
-account and exactly one profile fits, it is used and brings its account along. Without a profile the
-columns are detected, and the owner is asked about what the file does not prove. Saving a profile
-for the same account and signature again replaces it.
+The profile of the chosen account comes first, then one without an account, which an import for
+several accounts saves. When the owner chose no account and only one profile fits, it is used and
+brings its account along. Without a saved profile a built-in one is used, and without that the
+columns are detected. The owner is asked about what the file does not prove. Saving a profile for the
+same account and signature again replaces it.
+
+## Built-in profiles
+
+`src/server/features/imports/banks.ts` holds what is known about the files of some banks:
+
+| Id | For | Verified |
+|---|---|---|
+| `ca.rbc.csv` | The CSV file with all accounts, a column for each currency and English or French names | no |
+| `ca.rbc.ofx` | OFX and QFX files: ids that may change, and the payee in the memo | no |
+
+A CSV file is recognised by the names and the places of its columns. Without names it is recognised
+by what its first 20 rows look like. An OFX file is recognised by the name of the bank in it, or by
+the institution of the account it goes to.
+
+**A built-in profile proposes, and only a verified one proves.** `isVerified` may only be set after a
+check with a file that the bank itself made. The settings of another program, documentation and
+memory are no such check: a wrong sign turns someone's money round, and with a verified profile
+nobody would be asked. This is how each behaves:
+
+- **Not verified:** the first import for each account asks the owner. When nothing in the file proves
+  the signs, that is the question about the signs, with a row of each account. Otherwise it is
+  `bank unproven`. The answer is saved like any other, so it comes once for each account.
+- **Verified, and recognised by the names of the columns:** it answers what the file leaves open about
+  the signs, the order of dates and the decimal mark, for the kinds of account it lists. When the file
+  contradicts it, the owner is still asked.
+- **Recognised by what the rows look like:** it never proves anything, also when it is verified. Files
+  of two banks can look the same.
+
+As soon as the owner changes how such a file is read, it is their mapping and no longer that of the
+profile.
 
 ## What a profile settles
 
@@ -90,7 +123,7 @@ asked about once. Each has:
 |---|---|
 | `about`, `reason` | The question, as in `ImportQuestion` |
 | `reading` | The part of the mapping it is about. With another one, the question is open again |
-| `accounts` | The accounts and their kinds. An answer about the sign counts for these only |
+| `accounts` | The accounts and their kinds. An answer about the sign or the bank counts for these only |
 
 The order of dates, the decimal mark and the sign are settled by every profile, also when no question
 came up because the file proved them. These are asked about again:
@@ -103,5 +136,17 @@ came up because the file proved them. These are asked about again:
 ## Accounts
 
 A row's account is found by its key: the `accountKey` columns, or the `ACCTID` of an OFX statement.
-Spaces and dashes do not count. A key is remembered in `accounts.import_keys` when an import is
-saved, so the next file goes to the same accounts. An account only takes rows in its own currency.
+Spaces and dashes do not count, so a CSV and an OFX file of one account go to the same place. A key
+is remembered in `accounts.import_keys` when an import is saved. An account only takes rows in its own
+currency, and one number can stand for an account in each currency.
+
+**The number itself is not kept.** Of a key with more than four digits, only the last four and twelve
+bits of a hash are, such as `4242#NCL` (`keys.ts`). That tells the accounts of one owner apart, and is
+too little to work the number out from. The text of a file has the whole number, and is kept only
+while the import waits.
+
+The owner chooses when there is no account with that key, or more than one. Nothing of a file is
+imported before each of its accounts is chosen or left out, also not the rows of those that are known.
+
+A spreadsheet can turn a long number into `4.5E+15`. Two cards can look the same then, so such a file
+is refused.

@@ -331,7 +331,7 @@ describe('rows from a sync', () => {
       balances: [{ accountKey: 'K', currency: 'CAD', date: '2026-03-11', balance: 5000 }],
       ...{ periods: [], linesLeftOut: 0, hasInvestments: false, balanceDisagrees: false },
     };
-    const routes = [{ key: 'K', currency: 'CAD', rows: 0, accountId }];
+    const routes = [{ key: 'K', name: null, currency: 'CAD', rows: 0, accountId }];
     const id = await createFromSource(db, parsed, { source: 'sync', idSource: 'demo', routes });
     await commitBatch(db, id);
     expect(all().map(({ clearedAt }) => clearedAt)).toEqual(['2026-03-12', null]);

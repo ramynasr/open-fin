@@ -20,6 +20,7 @@ import {
   wordWay,
 } from './columns.ts';
 import { type CsvReading, readCsv, textOf } from './csv.ts';
+import type { ParsedRow } from './parsed.ts';
 import {
   detectDateOrder,
   detectDecimal,
@@ -250,15 +251,35 @@ function examineSigns(
     const { lines } = question('sign', 'contradicted', shown.length > 0 ? shown : [...inDoubt]);
     found.push({ about: 'sign', reason: 'contradicted', lines, rows: rest.length });
   } else if (rest.length > 0) {
-    // One of each way, if there are both.
-    const [first] = rest;
-    const other = rest.find(({ way }) => way !== first?.way);
-    const lines = linesOf([first, other].filter((row) => row !== undefined));
+    const lines = exampleLines(rest.flatMap(({ place }) => rows[place] ?? []));
     found.push({ about: 'sign', reason: 'unproven', lines, rows: rest.length });
   }
   const reversals = open.filter((row) => reversed.has(row));
   if (reversals.length > 0) found.push(question('sign', 'reversal', linesOf(reversals)));
   return found;
+}
+
+/** So many accounts have a row of their own in an example. */
+const maxExamples = 10;
+
+/**
+ * Rows to tell by whether a file is read the right way: a row of each way, if there are both. Every
+ * account can differ, so with several it is a row of each, and money out if there is any.
+ */
+export function exampleLines(rows: ParsedRow[]): number[] {
+  const moved = rows.filter(({ amount }) => amount);
+  const accounts = Map.groupBy(moved, (row) => `${row.accountKey}|${row.currency}`);
+  if (accounts.size > 1) {
+    const each = [...accounts.values()].flatMap(
+      (own) => own.find(({ amount }) => (amount ?? 0) < 0) ?? own[0] ?? [],
+    );
+    return linesOf(each).slice(0, maxExamples);
+  }
+  const [first] = moved;
+  const other = moved.find(
+    ({ amount }) => Math.sign(amount ?? 0) !== Math.sign(first?.amount ?? 0),
+  );
+  return linesOf([first, other].flatMap((row) => row ?? []));
 }
 
 /**

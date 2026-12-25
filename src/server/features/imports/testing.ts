@@ -37,6 +37,7 @@ export const simpleMapping = (values: Partial<CsvMapping> = {}): CsvMapping => (
   balance: null,
   currency: null,
   accountKey: [],
+  accountName: null,
   negate: false,
   idsUnstable: false,
   memoAsPayee: false,

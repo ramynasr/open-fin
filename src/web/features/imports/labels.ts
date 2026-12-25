@@ -6,6 +6,8 @@ import type {
   ImportBatch,
   ImportBlocker,
   ImportCounts,
+  ImportPreview,
+  ImportRoute,
   ImportRow,
   Proposal,
   RowNote,
@@ -67,6 +69,8 @@ const questions: Partial<Record<string, string>> = {
   'sign reversal':
     'These rows go against the others of their kind, like a refund does. Did the money go the way they say?',
   'words unproven': 'Which way did the money go in rows with these words?',
+  'bank unproven':
+    'Open Fin has never seen a real file from this bank. Are the day, the payee and the direction of these rows right?',
 };
 
 /** Null for one that this page does not know. It cannot be settled here then. */
@@ -82,6 +86,7 @@ const tasks: Partial<Record<string, string>> = {
   decimal: 'Check the cents',
   sign: 'Check which way the money went',
   words: 'Say which words mean money in and money out',
+  bank: 'Check that the bank’s file is read the right way',
 };
 
 /** What is left to do before the import can be saved. */
@@ -89,6 +94,30 @@ export const taskText = ({ about, reason }: ImportBlocker) =>
   (questionText({ about, reason, lines: [], rows: 0 }) || reason === 'missing'
     ? tasks[about]
     : null) ?? `Something this page does not know is open (${about}, ${reason})`;
+
+/** What the file says about an account: "Chequing ending in 4567", or the name it has there. */
+export function routeName({ key, name }: Pick<ImportRoute, 'key' | 'name'>) {
+  const [, ending] = /^(\d{4})#/.exec(key) ?? [];
+  if (ending) return `${name ?? 'Account'} ending in ${ending}`;
+  if (name) return key ? `${name} ${key}` : name;
+  return key ? `Account ${key}` : 'This file';
+}
+
+/** How the file is read, unless the owner saved that before. */
+export function sourceText({
+  mapping,
+  mappingFrom,
+  bank,
+}: Pick<ImportPreview, 'mapping' | 'mappingFrom' | 'bank'>) {
+  if (bank) {
+    const checked = bank.isVerified ? '' : ' That was not checked with a real file yet.';
+    return `It looks like a file from ${bank.name}, so it is read the way that bank writes them.${checked}`;
+  }
+  if (mappingFrom === 'owner') return 'The file is read the way you chose.';
+  return mapping?.format === 'ofx'
+    ? 'This kind of file says itself what everything is.'
+    : 'The columns were recognised by what is in them.';
+}
 
 export const roleLabels: Record<ColumnRole, string> = {
   none: 'Not used',
@@ -106,7 +135,8 @@ export const roleLabels: Record<ColumnRole, string> = {
   tags: 'Tags',
   notes: 'Notes',
   status: 'Pending or posted',
-  accountKey: 'Account',
+  accountKey: 'Account number or name',
+  accountName: 'Kind of account',
   currency: 'Currency',
   checkNumber: 'Cheque number',
   externalId: 'Bank id',

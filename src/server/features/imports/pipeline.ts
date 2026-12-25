@@ -26,7 +26,9 @@ import { currencies } from '../../../shared/money.ts';
 import { nameKey } from '../../../shared/names.ts';
 import { type DraftTransaction, emit } from '../../lib/hooks.ts';
 import type { AccountKinds, Answer } from './answers.ts';
+import type { BankReading } from './banks.ts';
 import { compareRows, contentKey, type Incoming, type Verdict } from './dedupe.ts';
+import { routeKey, shownKey } from './keys.ts';
 import { loadKnown } from './known.ts';
 import { categoryFinder, cleanPayee, payeeFinder, splitPath } from './names.ts';
 import type { ParsedSource } from './parsed.ts';
@@ -83,6 +85,8 @@ export interface PreviewState {
   profileName: string | null;
   profileAccountId: string | null;
   signature: string | null;
+  /** The bank whose files look like this one, also when the owner reads it in another way. */
+  bank: BankReading | null;
   /** Those that are open. */
   questions: ImportQuestion[];
   /** Those that the owner answered, for this file or for an earlier one. */
@@ -107,9 +111,6 @@ export interface PreviewState {
 
 const maxDepth = 3;
 
-/** Numbers of accounts are written with and without dashes and spaces. */
-export const routeKey = (key: string) => key.replaceAll(/[\s-]/g, '').toUpperCase();
-
 type Prepared = Pick<PreviewState, 'routes' | 'rows' | 'categories' | 'balances' | 'periods'>;
 
 /**
@@ -126,14 +127,25 @@ export async function prepare(
   }: Pick<PreviewState, 'routes' | 'choices' | 'startAccountId'>,
 ): Promise<Prepared> {
   const currencyOf = mainCurrencies(source);
+  const keys = new Map<string, string>();
+  const keyOf = (accountKey: string) => {
+    const key = keys.get(accountKey) ?? shownKey(accountKey);
+    keys.set(accountKey, key);
+    return key;
+  };
   const nameOf = (row: { accountKey: string; currency: string | null }) =>
-    JSON.stringify([row.accountKey, row.currency ?? currencyOf.get(row.accountKey) ?? null]);
-  const names = new Map<string, number>();
-  for (const row of source.rows) names.set(nameOf(row), (names.get(nameOf(row)) ?? 0) + 1);
-  for (const balance of source.balances)
-    names.set(nameOf(balance), names.get(nameOf(balance)) ?? 0);
+    JSON.stringify([keyOf(row.accountKey), row.currency ?? currencyOf.get(row.accountKey) ?? null]);
+  const found = new Map<string, Pick<ImportRoute, 'name' | 'rows'>>();
+  for (const row of source.rows) {
+    const { name = null, rows = 0 } = found.get(nameOf(row)) ?? {};
+    const own = name ?? row.accountName?.slice(0, 80).toWellFormed() ?? null;
+    found.set(nameOf(row), { name: own, rows: rows + 1 });
+  }
+  for (const balance of source.balances) {
+    if (!found.has(nameOf(balance))) found.set(nameOf(balance), { name: null, rows: 0 });
+  }
   const routes = new Map(
-    findRoutes(db, names, chosen, startAccountId).map((route) => [
+    findRoutes(db, found, chosen, startAccountId).map((route) => [
       JSON.stringify([route.key, route.currency]),
       route,
     ]),
@@ -237,26 +249,35 @@ function mainCurrencies({ rows }: ParsedSource): Map<string, string> {
   );
 }
 
+/**
+ * The account of each number: the one that the owner chose, or else the one that had it before. When
+ * two had it, only the owner can say which one it is.
+ */
 function findRoutes(
   db: Db,
-  names: Map<string, number>,
+  found: Map<string, Pick<ImportRoute, 'name' | 'rows'>>,
   chosen: ImportRoute[],
   startAccountId: string | null,
 ): ImportRoute[] {
   const known = db.select().from(accounts).all();
-  const isOne = names.size === 1;
-  return [...names].map(([name, rows]) => {
-    const [key, currency] = JSON.parse(name) as [string, string | null];
-    const route = { key, currency, rows };
+  const isOne = found.size === 1;
+  return [...found].map(([id, { name, rows }]) => {
+    const [key, currency] = JSON.parse(id) as [string, string | null];
+    const route = { key, name, currency, rows };
     if (currency && !currencies.some((supported) => supported === currency)) {
       return { ...route, accountId: null };
     }
     const fits = (account: (typeof known)[number]) => !currency || account.currency === currency;
-    const choice = chosen.find((other) => other.key === key && other.currency === currency);
+    const choice = chosen.find(
+      (other) => shownKey(other.key) === key && other.currency === currency,
+    );
     if (choice?.accountId === null) return { ...route, accountId: null };
+    const own = known.filter(
+      (account) => fits(account) && key && account.importKeys.map(routeKey).includes(routeKey(key)),
+    );
     const account =
       known.find((account) => account.id === choice?.accountId) ??
-      known.find((account) => fits(account) && key && account.importKeys.includes(routeKey(key))) ??
+      (own.length === 1 ? own[0] : undefined) ??
       known.find((account) => fits(account) && isOne && account.id === startAccountId);
     return account ? { ...route, accountId: account.id } : route;
   });

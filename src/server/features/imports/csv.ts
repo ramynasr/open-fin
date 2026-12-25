@@ -89,9 +89,17 @@ export function readCsv(table: Cells[], mapping: CsvMapping): CsvReading {
       ? [...texts(mapping.memo), ...bankText]
       : texts(mapping.payee);
     const read = readAmount(cells, mapping, usual);
+    const keys = texts(mapping.accountKey);
+    // Several cards are the same number then, and their rows would go to one account.
+    if (keys.some((key) => /^\d(?:[.,]\d+)?E\+?\d+$/i.test(key))) {
+      refuseFile(
+        'A spreadsheet has shortened the account numbers in this file. Download it from your bank again, and do not open it before you import it.',
+      );
+    }
     rows.push({
       line: index + 1,
-      accountKey: texts(mapping.accountKey).join(' '),
+      accountKey: keys.join(' '),
+      accountName: cell(mapping.accountName),
       currency: read?.currency ?? cell(currency)?.toUpperCase() ?? null,
       date: parseDate(day, mapping.dateOrder),
       amount: read?.amount ?? null,

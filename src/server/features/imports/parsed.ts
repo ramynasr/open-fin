@@ -4,6 +4,8 @@ export interface ParsedRow {
   line: number;
   /** The account number or id the source gives. Empty when it speaks of one account only. */
   accountKey: string;
+  /** What the source calls the account, to show it. */
+  accountName?: string | null;
   /** Null when the source does not say. */
   currency: string | null;
   /** The day the bank posted it; for a pending row, the day it was made. Null if unreadable. */

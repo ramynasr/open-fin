@@ -66,7 +66,11 @@ export function Question({ blocker, changes }: { blocker: ImportBlocker; changes
           <ul aria-label="Examples" aria-busy={!isShown} className="space-y-1">
             {examples.map(({ data }, index) => (
               <li key={lines[index]}>
-                <Example line={lines[index] ?? 0} row={data?.row} />
+                <Example
+                  line={lines[index] ?? 0}
+                  row={data?.row}
+                  namesAccount={shown.routes.length > 1}
+                />
               </li>
             ))}
           </ul>
@@ -103,28 +107,42 @@ export function Question({ blocker, changes }: { blocker: ImportBlocker; changes
   );
 }
 
+/** For example "3, 11 and 14". */
+const listLines = (lines: number[]) =>
+  [lines.slice(0, -1).join(', '), lines.at(-1)].filter(Boolean).join(' and ');
+
 function aboutText(blocker: ImportBlocker, isRouted: boolean) {
   const { lines, rows } = blocker;
-  const place = `${lines.length === 1 ? 'line' : 'lines'} ${lines.join(' and ')} of the file`;
+  const place = `${lines.length === 1 ? 'line' : 'lines'} ${listLines(lines)} of the file`;
   if (questionText(blocker) === null) {
     const about = lines.length > 0 ? `It is about ${place}. ` : '';
     return `${about}The file cannot be imported before it is settled. Load the page again, or throw the import away.`;
   }
   const count = `This is about ${plural(rows, 'row')}`;
   if (lines.length === 0) return `${count}.`;
-  if (!isRouted) return `${count}, such as ${place}. Choose an account to see how it is read.`;
+  if (!isRouted)
+    return `${count}, such as ${place}. Choose where the rows go to see how they are read.`;
   return lines.length < rows ? `${count}, such as:` : `${count}:`;
 }
 
 /** `row` is undefined before it has loaded. */
-function Example({ line, row }: { line: number; row: ImportRow | null | undefined }) {
+function Example({
+  line,
+  row,
+  namesAccount,
+}: {
+  line: number;
+  row: ImportRow | null | undefined;
+  namesAccount: boolean;
+}) {
   const accounts = useReference().data?.accounts;
   if (row === undefined) return <span className="text-muted-foreground">Line {line}</span>;
   if (row === null) {
     return <span className="text-muted-foreground">Line {line}, which is left out</span>;
   }
   const { date, amount, payeeName, description, problem, accountId } = row;
-  const currency = accounts?.find(({ id }) => id === accountId)?.currency ?? 'CAD';
+  const account = accounts?.find(({ id }) => id === accountId);
+  const currency = account?.currency ?? 'CAD';
   return (
     <span className="flex flex-wrap items-baseline gap-x-3">
       <span className="text-muted-foreground">Line {line}</span>
@@ -137,6 +155,7 @@ function Example({ line, row }: { line: number; row: ImportRow | null | undefine
         </span>
       )}
       {problem && <span className="text-muted-foreground">{problemLabels[problem]}</span>}
+      {namesAccount && account && <span className="text-muted-foreground">in {account.name}</span>}
     </span>
   );
 }

@@ -1,5 +1,10 @@
 import type { AccountKind } from '../../../shared/accounts.ts';
-import type { ImportColumn, ImportMapping, ImportQuestion } from '../../../shared/imports.ts';
+import {
+  type ImportColumn,
+  type ImportMapping,
+  type ImportQuestion,
+  importMapping,
+} from '../../../shared/imports.ts';
 import { foldText } from '../../../shared/names.ts';
 import { amountColumns } from './columns.ts';
 
@@ -22,10 +27,16 @@ export interface Reading {
   isOpposed: boolean;
 }
 
+/** Every account can differ in these, so they are settled for some accounts and not for others. */
+export const isPerAccount = (about: ImportQuestion['about']) =>
+  about === 'sign' || about === 'bank';
+
 function readingOf(
   about: ImportQuestion['about'],
   { mapping, columns, isOpposed }: Omit<Reading, 'accounts'>,
 ): string {
+  // Always with the same fields in the same order.
+  if (about === 'bank') return JSON.stringify(importMapping.parse(mapping));
   if (mapping.format === 'ofx') return JSON.stringify([mapping.negate]);
   const { delimiter, date, dateOrder, amount, decimal, negate } = mapping;
   const parts = {
@@ -66,18 +77,35 @@ export function addAnswers(
   );
 }
 
-/** What is still open. A column that is missing has to be chosen, so no answer settles that. */
-export function openQuestions(asked: ImportQuestion[], answers: Answer[], reading: Reading) {
-  return asked.filter(
-    (question) =>
-      question.reason === 'missing' ||
-      !answers.some(
-        (answer) =>
-          isAlike(answer, question) &&
-          answer.reading === readingOf(question.about, reading) &&
-          (question.about !== 'sign' || isFor(answer, reading.accounts)),
+/**
+ * What is still open. A column that is missing has to be chosen, so no answer settles that. What can
+ * differ from account to account is only asked about those without an answer, with their `rows`.
+ */
+export function openQuestions(
+  asked: ImportQuestion[],
+  answers: Answer[],
+  reading: Reading,
+  rows: { line: number; accountId: string }[],
+): ImportQuestion[] {
+  return asked.flatMap((question) => {
+    const given = answers.filter(
+      (answer) =>
+        isAlike(answer, question) && answer.reading === readingOf(question.about, reading),
+    );
+    if (question.reason === 'missing') return question;
+    if (!isPerAccount(question.about)) return given.length > 0 ? [] : question;
+    const open = new Set(
+      Object.entries(reading.accounts).flatMap(([id, kind]) =>
+        given.some(({ accounts }) => accounts[id] === kind) ? [] : id,
       ),
-  );
+    );
+    if (given.length > 0 && open.size === 0) return [];
+    const own = new Set(rows.flatMap(({ line, accountId }) => (open.has(accountId) ? line : [])));
+    const lines = question.lines.filter((line) => own.has(line));
+    return lines.length > 0
+      ? { ...question, lines, rows: Math.min(question.rows, own.size) }
+      : question;
+  });
 }
 
 /**
@@ -93,8 +121,7 @@ export function answersToKeep(answers: Answer[], reading: Reading): Answer[] {
   const own = answers.filter(
     ({ about, reason, ...answer }) =>
       (reason !== 'contradicted' || about === 'sign') &&
-      answer.reading === readingOf(about, reading) &&
-      (about !== 'sign' || isFor({ about, reason, ...answer }, reading.accounts)),
+      answer.reading === readingOf(about, reading),
   );
   return joinAnswers(own, known);
 }

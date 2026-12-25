@@ -386,7 +386,8 @@ turn comes, so two quick ones never undo each other.
 part of the mapping it is about, so another payee column leaves it alone and another amount column
 opens the question again. An answer about the sign also names the accounts and their kinds, because
 a card can write money out the other way round in a file that looks the same. A saved profile keeps
-the answers for the next file. A file that proves the opposite of what was said is asked about
+the answers for the next file. A file with several accounts only asks about those that have no answer
+yet, whichever files the others came in. A file that proves the opposite of what was said is asked about
 again.
 
 - A match fills in what is empty and never replaces what the owner entered. A pending row gets the

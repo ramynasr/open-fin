@@ -29,14 +29,17 @@ import {
   type Answer,
   addAnswers,
   answersToKeep,
+  isPerAccount,
   joinAnswers,
   openQuestions,
 } from './answers.ts';
+import { askAboutBank, isReadAs, readOfxAsBank } from './banks.ts';
 import { columnsOf } from './columns.ts';
 import { readCsv, readTable } from './csv.ts';
 import { decode } from './decode.ts';
 import { detectCsv } from './detect.ts';
 import { type Examined, examine } from './examine.ts';
+import { hideNumbers, routeKey } from './keys.ts';
 import { parseOfx } from './ofx.ts';
 import type { ParsedSource } from './parsed.ts';
 import {
@@ -64,7 +67,7 @@ const plainName = (name: string) =>
     .filter((char) => char >= ' ' && char !== '\u007f')
     .join('')
     .slice(0, 200)
-    .toWellFormed() || null;
+    .toWellFormed();
 
 /** Reads a file and keeps it as a preview. Nothing else is changed. */
 export async function createFromFile(
@@ -74,13 +77,16 @@ export async function createFromFile(
 ): Promise<string> {
   const kind = accountId ? findAccount(db, accountId).kind : undefined;
   const { text, format } = decode(bytes);
-  const detected = detectMapping(db, text, format, accountId, kind);
+  const detected = detectMapping(db, text, format, accountId ? [accountId] : [], kind);
   const startAccountId = accountId ?? detected.profileAccountId;
   const state = { ...emptyState('file'), content: text, startAccountId, ...detected };
   let filled = await fill(db, state);
-  if (onlyAccount(filled) !== startAccountId) filled = await followAccount(db, filled);
+  if (format === 'ofx' || onlyAccount(filled) !== startAccountId) {
+    filled = await followAccount(db, filled);
+  }
   const fileHash = createHash('sha256').update(bytes).digest('hex');
-  return saveNew(db, source, filled, { fileName: plainName(name), fileHash });
+  const keys = filled.routes.map(({ key }) => key);
+  return saveNew(db, source, filled, { fileName: hideNumbers(plainName(name), keys), fileHash });
 }
 
 /**
@@ -100,7 +106,7 @@ export async function createFromSource(
 const emptyState = (idSource: string): PreviewState => ({
   ...{ content: null, idSource, mapping: null, mappingFrom: 'detected', profileName: null },
   ...{ profileAccountId: null, signature: null, questions: [], answers: [], isOpposed: false },
-  ...{ columns: [], accounts: {}, startAccountId: null, routes: [] },
+  ...{ bank: null, columns: [], accounts: {}, startAccountId: null, routes: [] },
   ...{ choices: [], decisions: [], rows: [], categories: [], balances: [], periods: [] },
   ...{ linesLeftOut: 0, hasInvestments: false, balanceDisagrees: false },
 });
@@ -111,43 +117,56 @@ const facts = ({ linesLeftOut, hasInvestments, balanceDisagrees }: ParsedSource)
 
 type Detected = Pick<
   PreviewState,
-  'mapping' | 'mappingFrom' | 'profileName' | 'profileAccountId' | 'signature' | 'answers'
+  'mapping' | 'mappingFrom' | 'profileName' | 'profileAccountId' | 'signature' | 'bank' | 'answers'
 >;
 
-/** The mapping saved for files like this one, or else what the columns look like. */
+/**
+ * The mapping saved for files like this one, or else the one of the bank it looks like, or else what
+ * the columns look like. What the owner said of an account in any file like this one comes along.
+ */
 function detectMapping(
   db: Db,
   text: string,
   format: 'csv' | 'ofx',
-  accountId: string | null,
+  accountIds: string[],
   kind?: AccountKind,
 ): Detected {
-  const { mapping, signature }: { mapping: ImportMapping; signature: string } =
-    format === 'csv'
-      ? detectCsv(text, today(), kind)
-      : {
-          mapping: { format, negate: false, idsUnstable: false, memoAsPayee: false },
-          signature: ofxSignature(text),
-        };
-  const profile = findProfile(db, signature, accountId);
+  const {
+    mapping,
+    signature,
+    bank,
+  }: Pick<Detected, 'bank'> & {
+    mapping: ImportMapping;
+    signature: string;
+  } = format === 'csv' ? detectCsv(text, today(), kind) : detectOfx(db, text, accountIds);
+  const profiles = readProfiles(db, eq(importProfiles.headerHash, signature));
+  const profile = pickProfile(profiles, only(accountIds));
+  const settled = profiles.flatMap(({ answers }) =>
+    answers.filter(({ about }) => isPerAccount(about)),
+  );
   if (!profile || profile.mapping.format !== format || !hasColumns(text, profile.mapping)) {
-    const none = { profileName: null, profileAccountId: null, answers: [] };
-    return { mapping, signature, mappingFrom: 'detected', ...none };
+    const none = { profileName: null, profileAccountId: null, answers: settled };
+    return { mapping, signature, bank, mappingFrom: 'detected', ...none };
   }
   return {
-    ...{ mapping: profile.mapping, signature, mappingFrom: 'profile', answers: profile.answers },
+    ...{ mapping: profile.mapping, signature, bank, mappingFrom: 'profile' },
     ...{ profileName: profile.name, profileAccountId: profile.accountId },
+    answers: joinAnswers(settled, profile.answers),
   };
 }
 
-/** Files of one bank and account share their quirks. */
-function ofxSignature(text: string) {
-  const parts = ['BANKID', 'ACCTID', 'FID'].map(
-    (tag) => new RegExp(`<${tag}>([^<\\r\\n]{0,80})`, 'i').exec(text)?.[1]?.trim() ?? '',
-  );
-  return createHash('sha256')
+/** Files of one account share their quirks, and those of a bank that Open Fin knows all do. */
+function detectOfx(db: Db, text: string, accountIds: string[]) {
+  const read = (tag: string) =>
+    new RegExp(`<${tag}>([^<\\r\\n]{0,80})`, 'i').exec(text)?.[1]?.trim() ?? '';
+  const institutions = accountIds.map((id) => findAccount(db, id).institution);
+  const bank = readOfxAsBank([read('ORG'), only(institutions)]);
+  const parts = bank ? [bank.id] : [read('BANKID'), routeKey(read('ACCTID')), read('FID')];
+  const signature = createHash('sha256')
     .update(JSON.stringify(['ofx', ...parts]))
     .digest('hex');
+  const plain = { format: 'ofx', negate: false, idsUnstable: false, memoAsPayee: false } as const;
+  return { mapping: bank?.mapping ?? plain, signature, bank };
 }
 
 /** Whether the file has all the columns that the mapping names. */
@@ -186,10 +205,11 @@ async function fill(
   const { source, look } = readFile(content, mapping);
   const next = { ...state, ...facts(source), ...(await prepare(db, source, state)) };
   const accounts = readAccounts(db, next);
-  const { questions: asked, columns, isOpposed } = look(readKind(next.routes, accounts));
+  const { questions: found, columns, isOpposed } = look(readKind(next.routes, accounts));
   const reading = { mapping, columns, isOpposed, accounts };
+  const asked = askAboutBank(found, state.bank, mapping, source.rows, accounts);
   const answers = addAnswers(state.answers, answered, asked, reading);
-  const questions = openQuestions(asked, answers, reading);
+  const questions = openQuestions(asked, answers, reading, next.rows);
   return { ...next, columns, isOpposed, accounts, answers, questions };
 }
 
@@ -211,9 +231,11 @@ const readKind = (routes: PreviewState['routes'], accounts: AccountKinds) =>
  */
 async function followAccount(db: Db, state: PreviewState): Promise<PreviewState> {
   const { content, mapping, mappingFrom, routes, accounts } = state;
-  const [accountId, kind] = [onlyAccount(state), readKind(routes, accounts)];
-  if (content === null || !mapping || mappingFrom === 'owner' || !kind) return state;
-  const detected = detectMapping(db, content, mapping.format, accountId, kind);
+  const [ids, kind] = [Object.keys(accounts), readKind(routes, accounts)];
+  if (content === null || !mapping || mappingFrom === 'owner') return state;
+  // The kind only matters for the columns, and the bank of the accounts only for an OFX file.
+  if (mapping.format === 'csv' ? !kind : ids.length === 0) return state;
+  const detected = detectMapping(db, content, mapping.format, ids, kind);
   const answers = joinAnswers(state.answers, detected.answers);
   return fill(db, { ...state, ...detected, answers });
 }
@@ -239,11 +261,18 @@ function saveNew(
   db: Db,
   source: Source,
   state: PreviewState,
-  file: { fileName?: string | null; fileHash?: string },
+  { fileName, fileHash }: { fileName?: string; fileHash?: string },
 ): string {
   return db
     .insert(importBatches)
-    .values({ source, status: 'preview', ...file, ...describe(state), preview: state })
+    .values({
+      source,
+      status: 'preview',
+      fileName: fileName || null,
+      fileHash,
+      ...describe(state),
+      preview: state,
+    })
     .returning({ id: importBatches.id })
     .get().id;
 }
@@ -343,7 +372,7 @@ export async function setUp(
         code: 'other_currency',
       });
     }
-    next.routes = routes.map((route) => ({ ...route, rows: 0 }));
+    next.routes = routes.map((route) => ({ ...route, name: null, rows: 0 }));
   }
   if (categories) next.choices = categories;
   next = await fill(db, next, answers);
@@ -449,7 +478,7 @@ export function viewBatch(db: Db, batch: Listed): ImportBatch {
 export function viewPreview(db: Db, batch: Batch): ImportPreview {
   const state = readState(db, batch);
   const { mapping, mappingFrom, profileName, profileAccountId, routes, categories } = state;
-  const { linesLeftOut, hasInvestments, balanceDisagrees } = state;
+  const { linesLeftOut, hasInvestments, balanceDisagrees, bank } = state;
   const isSameFile = and(
     eq(importBatches.fileHash, batch.fileHash ?? ''),
     eq(importBatches.status, 'committed'),
@@ -460,6 +489,7 @@ export function viewPreview(db: Db, batch: Batch): ImportPreview {
     accountIds: [...new Set(routes.flatMap(({ accountId }) => accountId ?? []))],
     ...{ mapping, mappingFrom, profileName, profileAccountId, routes, categories },
     ...{ columns: state.columns, blockers: blockersOf(state) },
+    bank: bank && isReadAs(bank, mapping) ? { name: bank.bank, isVerified: bank.isVerified } : null,
     ...{ linesLeftOut, hasInvestments, balanceDisagrees },
     ...summarise(db, state, review(db, state)),
     importedBefore: before?.committedAt ?? null,
@@ -507,15 +537,14 @@ export function listBatches(db: Db, { cursor, limit }: { cursor?: string; limit:
   return { items, nextCursor: rows.length > limit ? (items.at(-1)?.id ?? null) : null };
 }
 
-/** The account's own profile, or one for every account. Without an account, the only one there is. */
-function findProfile(db: Db, signature: string, accountId: string | null) {
-  const found = readProfiles(db, eq(importProfiles.headerHash, signature));
-  if (!accountId) return found.length === 1 ? found[0] : undefined;
-  return (
-    found.find((profile) => profile.accountId === accountId) ??
-    found.find((profile) => profile.accountId === null)
-  );
-}
+/** The account's own profile, or one for every account. Without an account also the only one there is. */
+const pickProfile = <T extends Pick<ImportProfile, 'accountId'>>(
+  found: T[],
+  accountId: string | null,
+) =>
+  found.find((profile) => accountId !== null && profile.accountId === accountId) ??
+  found.find((profile) => profile.accountId === null) ??
+  (accountId === null && found.length === 1 ? found[0] : undefined);
 
 export const listProfiles = (db: Db): ImportProfile[] =>
   readProfiles(db, isNull(importProfiles.builtInId)).map(({ answers: _, ...profile }) => profile);
@@ -548,7 +577,10 @@ export function saveProfile(
   { name, fileName }: { name: string | undefined; fileName: string | null },
 ) {
   const { mapping, mappingFrom, signature, columns, isOpposed } = state;
-  const isChecked = mappingFrom === 'owner' || state.answers.length > 0;
+  // What the owner said of accounts that this file does not have was not about this file.
+  const isChecked =
+    mappingFrom === 'owner' ||
+    state.answers.some(({ accounts }) => Object.keys(accounts).some((id) => id in state.accounts));
   if (!mapping || !signature || !(name || isChecked)) return null;
   const answers = answersToKeep(state.answers, {
     ...{ mapping, columns, isOpposed, accounts: state.accounts },
@@ -564,7 +596,9 @@ export function saveProfile(
     name:
       name ??
       known?.name ??
-      (accountId ? findAccount(db, accountId).name : (fileName ?? 'Several accounts')),
+      (accountId
+        ? findAccount(db, accountId).name
+        : (state.bank?.bank ?? fileName ?? 'Several accounts')),
   };
   if (!known) {
     const values = { ...saved, accountId, headerHash: signature, confirmed: true };

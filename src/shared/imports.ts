@@ -85,6 +85,8 @@ export const csvMapping = z.strictObject({
   currency: optionalColumn,
   /** Which account a row belongs to, in files with several. */
   accountKey: columnList,
+  /** What the file calls that account, such as "Chequing". Only shown. */
+  accountName: optionalColumn,
   ...quirks,
 });
 export type CsvMapping = z.infer<typeof csvMapping>;
@@ -93,7 +95,10 @@ export const ofxMapping = z.strictObject({ format: z.literal('ofx'), ...quirks }
 export const importMapping = z.discriminatedUnion('format', [csvMapping, ofxMapping]);
 export type ImportMapping = z.infer<typeof importMapping>;
 
-/** What can be wrong about the way a file is read. `words`: what a word in the type column means. */
+/**
+ * What can be wrong about the way a file is read. `words`: what a word in the type column means.
+ * `bank`: whether the bank's files are really written the way its built-in profile says.
+ */
 export const questionSubjects = [
   'date',
   'dateOrder',
@@ -101,6 +106,7 @@ export const questionSubjects = [
   'decimal',
   'sign',
   'words',
+  'bank',
 ] as const;
 /**
  * Why the owner has to say it. `missing`: no column looks like it. `several`: more than one does.
@@ -117,7 +123,7 @@ export const questionReasons = [
 export interface ImportQuestion {
   about: (typeof questionSubjects)[number];
   reason: (typeof questionReasons)[number];
-  /** One or two rows that show it. */
+  /** Rows that show it: one or two, or one of each account when there are several. */
   lines: number[];
   /** How many rows it is about. The file proves the others. */
   rows: number;
@@ -185,7 +191,10 @@ export interface ImportRow {
 
 /** An account the file speaks of. Files with one account that has no number give a single one. */
 export interface ImportRoute {
+  /** A name, or what is kept of a number: its last four digits, "#" and three letters. */
   key: string;
+  /** What the file calls the account. */
+  name: string | null;
   /** Null when the file does not say. Rows in one that Open Fin does not have are left out. */
   currency: string | null;
   rows: number;
@@ -259,6 +268,8 @@ export interface ImportPreview extends ImportBatch {
   profileName: string | null;
   /** The account the profile was saved for. */
   profileAccountId: string | null;
+  /** The bank whose built-in profile the file is read with, if it is. */
+  bank: { name: string; isVerified: boolean } | null;
   /** All that is still open. Empty when the import can be saved, and nothing else decides that. */
   blockers: ImportBlocker[];
   columns: ImportColumn[];

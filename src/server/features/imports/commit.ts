@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { and, eq, isNull, lt, max, or } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
@@ -26,6 +27,7 @@ import {
 } from '../../lib/transactions.ts';
 import { dropStaleLinks } from '../transactions/links.ts';
 import { keyOf, occurrenceOf, type Stored } from './dedupe.ts';
+import { routeKey } from './keys.ts';
 import { contentSource, hasContent } from './known.ts';
 import { payeeFinder, splitPath } from './names.ts';
 import {
@@ -38,7 +40,6 @@ import {
   planOf,
   type ReviewedRow,
   review,
-  routeKey,
 } from './pipeline.ts';
 import { checkReady, findPreview, type SavedProfile, saveProfile } from './service.ts';
 
@@ -464,16 +465,18 @@ function saveKeys(db: Db, { routes }: PreviewState): BatchChanges['keys'] {
  * Makes a number that of one account. The one that had it before loses it, but one number can stand
  * for an account in each currency.
  */
-export function giveKey(db: Db, key: string, accountId: string) {
+export function giveKey(db: Db, given: string, accountId: string) {
+  const key = routeKey(given);
   const all = db.select().from(accounts).all();
   const chosen = all.find(({ id }) => id === accountId);
   if (!chosen) return;
   for (const { id, currency, importKeys } of all) {
-    if (currency !== chosen.currency || importKeys.includes(key) === (id === accountId)) continue;
-    const others = importKeys.filter((known) => known !== key);
-    db.update(accounts)
-      .set({ importKeys: id === accountId ? [...others, key] : others })
-      .where(eq(accounts.id, id))
-      .run();
+    if (currency !== chosen.currency) continue;
+    // An earlier version kept whole numbers.
+    const known = [...new Set(importKeys.map(routeKey))];
+    const others = known.filter((other) => other !== key);
+    const wanted = id !== accountId ? others : known.includes(key) ? known : [...known, key];
+    if (isDeepStrictEqual(wanted, importKeys)) continue;
+    db.update(accounts).set({ importKeys: wanted }).where(eq(accounts.id, id)).run();
   }
 }
