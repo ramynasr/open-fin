@@ -35,6 +35,7 @@ import {
 import { inIds } from '../../lib/in-ids.ts';
 import { accountBalance, balanceSeries } from '../../lib/ledger.ts';
 import { forgetAccount } from '../../lib/reassign.ts';
+import { afterReopening } from '../recurring/closed-accounts.ts';
 
 type Row = typeof accounts.$inferSelect;
 
@@ -206,6 +207,7 @@ export function updateAccount(db: Db, id: string, changes: AccountUpdate): Accou
       if (kind !== 'credit') next.creditLimit = null;
     }
     tx.update(accounts).set(next).where(eq(accounts.id, id)).run();
+    if (closed === false && row.closedAt) afterReopening(tx, id, row.closedAt, today());
     changeOpening(tx, id, openingBalance, openingDate);
     return readAccount(tx, id);
   });

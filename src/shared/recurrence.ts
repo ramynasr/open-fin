@@ -17,7 +17,9 @@ import { type DateRange, isoDate } from './dates.ts';
  */
 
 const weekday = z.int().min(0).max(6);
-const interval = (longest: number) => z.int().min(1).max(longest);
+export const longestIntervals = { day: 999, week: 104, month: 120, year: 50 };
+const interval = (unit: keyof typeof longestIntervals) =>
+  z.int().min(1).max(longestIntervals[unit]);
 /** Sorted and without doubles, so that equal schedules are stored alike. */
 const several = <T extends string | number>(item: z.ZodType<T, T>) =>
   z
@@ -34,24 +36,24 @@ const monthDay = z
 /** Weekdays run from 0, Sunday, to 6. */
 export const scheduleSchema = z.union([
   z.strictObject({ every: z.literal('once') }),
-  z.strictObject({ every: z.literal('day'), interval: interval(999) }),
-  z.strictObject({ every: z.literal('year'), interval: interval(50) }),
+  z.strictObject({ every: z.literal('day'), interval: interval('day') }),
+  z.strictObject({ every: z.literal('year'), interval: interval('year') }),
   z.strictObject({
     every: z.literal('week'),
-    interval: interval(104),
+    interval: interval('week'),
     /** Left out, it is the weekday of the start date. */
     weekdays: several(weekday).optional(),
   }),
   /** Quarterly is an interval of 3; twice a month is two days. */
   z.strictObject({
     every: z.literal('month'),
-    interval: interval(120),
+    interval: interval('month'),
     days: several(z.int().min(1).max(31)),
   }),
   /** `nths` are 1 to 5, or -1 for the last one in the month. */
   z.strictObject({
     every: z.literal('month'),
-    interval: interval(120),
+    interval: interval('month'),
     weekday,
     nths: several(z.literal([1, 2, 3, 4, 5, -1])),
   }),
