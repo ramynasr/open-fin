@@ -1066,7 +1066,9 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   it is due, which can still be to come.
 - **A change of a series** applies to what is open and due from today on. An open occurrence is made
   again from the schedule unless it has values of its own. What is paid, dismissed, overdue or changed by
-  hand stays, and the nearest new date gives way to it. What was due before today keeps its old amount.
+  hand stays, and the nearest new date gives way to it. What was due before today keeps its old amount,
+  and `amountIsKept` says that nobody set that one. Amounts from before migration `recurring-kept-amount`
+  count as set by hand.
   An amount set by hand is never changed by a new amount of a series that repeats. `edited` stops counting it once
   its date has passed, because every amount of then is stored the same way. An occurrence with only a
   note is `edited` too: it keeps its date, but follows a new amount.
@@ -1144,7 +1146,7 @@ and the web app never works one out.
   month ends the day before the same date.
 - **An open occurrence** counts on its due date, with its own amount or else that of its series. It is
   marked as an estimate (`isEstimate`) when the amount is that of a series that accepts any amount or a
-  range. Paid ones count through their transaction only, and dismissed ones not at all.
+  range, also one it kept from before the series changed. Paid ones count through their transaction only, and dismissed ones not at all.
 - **An overdue one** counts as due today and comes first (`day` is today, `date` keeps the real one),
   unless `overdue=out`.
 - **A transaction dated after today** counts on its date, a split once with its total, a deleted one not.
