@@ -38,6 +38,7 @@ import { readPreferences } from '../../lib/preferences.ts';
 import { forgetAccount } from '../../lib/reassign.ts';
 import { readDismissed, readProgress } from '../imports/progress.ts';
 import { afterReopening } from '../recurring/closed-accounts.ts';
+import { countRefunds } from '../refunds/read.ts';
 
 type Row = typeof accounts.$inferSelect;
 
@@ -112,6 +113,7 @@ function toAccount(
     setAside,
     available: (balance ?? 0) - setAside,
     goals: names,
+    refunds: countRefunds(db, id, today()),
   };
 }
 

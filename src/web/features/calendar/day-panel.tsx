@@ -11,6 +11,7 @@ import {
   EventMarks,
   eventName,
   type NameOf,
+  refundLink,
   type ShownEvent,
   seriesLink,
 } from './event-text';
@@ -101,6 +102,8 @@ function DayEvent({
         <span className="min-w-0 font-medium break-words">
           {event.source === 'occurrence' ? (
             <Link {...seriesLink(event.seriesId)}>{eventName(event)}</Link>
+          ) : event.source === 'refund' ? (
+            <Link {...refundLink}>{eventName(event)}</Link>
           ) : (
             eventName(event)
           )}

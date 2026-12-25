@@ -25,6 +25,7 @@ export const testAccount = (
   transactionCount: 0,
   recurring: [],
   goals: [],
+  refunds: { expected: 0, received: 0 },
   balance: 0,
   imported: null,
   setAside: 0,

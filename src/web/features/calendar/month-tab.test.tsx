@@ -608,7 +608,7 @@ it('shows no amount in privacy mode, not even in the name of a day', async () =>
   expect(document.body.innerHTML).not.toMatch(/\$\d/);
 });
 
-it('has a refund that is expected, in words, with nothing to open', async () => {
+it('has a refund that is expected, in words, with a link to all of them', async () => {
   const refund = (id: number, date: string, status: string, name: string | null) =>
     ({
       ...{ ...base, source: 'refund', id: testId(id), date, status, name },
@@ -627,4 +627,5 @@ it('has a refund that is expected, in words, with nothing to open', async () => 
   const item = within(await panel('May 20, 2026')).getByRole('listitem');
   expect(item.textContent).toMatch(/^Refund\+\$80\.00Expected refund · .*Upcoming$/);
   expect(within(item).queryByRole('button')).toBeNull();
+  expect(within(item).getByRole('link').getAttribute('href')).toBe('/calendar/refunds');
 });

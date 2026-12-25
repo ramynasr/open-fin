@@ -22,6 +22,7 @@ On `main` today:
 - **Savings goals**: set a part of an account aside, and see what is left to spend.
 - **A monthly plan**: expected income, less bills, savings goals and what you plan per category, and what is
   left to spend this month and per day. What came in and went out opens the transactions behind it.
+- **Expected refunds**: what you wait for, in the calendar until you link the transaction it came with.
 - **Net worth** of cash and debt accounts.
 - **Import** of CSV, OFX and QFX files, with a preview, a check for duplicates and undo.
 - **Overview and notices**: cards you can arrange, and news such as a large expense or a low balance.
@@ -30,7 +31,7 @@ On `main` today:
 In part: **bank connections** through a provider you sign up for. You can connect one and sync, but what it
 brings does not reach your transactions yet.
 
-Still to come in v1: profiles for more Canadian banks and expected refunds.
+Still to come in v1: profiles for more Canadian banks.
 
 Not in v1: investments, valued assets such as property and vehicles, and tax reports.
 

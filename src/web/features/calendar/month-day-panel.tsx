@@ -7,7 +7,7 @@ import { SheetDescription } from '@/web/components/ui/sheet';
 import { formatDate } from '@/web/lib/date-text';
 import { DaySheet, DayTitle, type DayTools, RegisterLink } from './day-sheet';
 import { countItems, describeEntry, entryName, statuses, statusOf, Totals } from './entry-text';
-import { type NameOf, seriesLink } from './event-text';
+import { type NameOf, refundLink, seriesLink } from './event-text';
 
 interface MonthDayPanelProps {
   /** The panel is closed while it is null. */
@@ -89,11 +89,12 @@ function Entry({ entry, nameOf, onOpen }: EntryProps) {
   const { label, icon: Icon } = statuses[status];
   const seriesId =
     entry.source === 'occurrence' ? entry.seriesId : 'paid' in entry && entry.paid?.seriesId;
+  const link = seriesId ? seriesLink(seriesId) : entry.source === 'refund' && refundLink;
   return (
     <li className="space-y-2 py-3">
       <div className="flex items-baseline justify-between gap-4">
         <span className="min-w-0 font-medium break-words">
-          {seriesId ? <Link {...seriesLink(seriesId)}>{entryName(entry)}</Link> : entryName(entry)}
+          {link ? <Link {...link}>{entryName(entry)}</Link> : entryName(entry)}
         </span>
         <Money
           amount={entry.amount}

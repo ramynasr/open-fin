@@ -16,7 +16,7 @@ export const noticeText = z.array(notePart);
 
 /** The pages of the app that a notice can lead to, by the first part of their address. */
 export const linkedPages = [
-  ...(['accounts', 'goals', 'plan', 'recurring', 'reports'] as const),
+  ...(['accounts', 'calendar', 'goals', 'plan', 'recurring', 'reports'] as const),
   ...(['settings', 'spending', 'trackers', 'transactions'] as const),
 ];
 
