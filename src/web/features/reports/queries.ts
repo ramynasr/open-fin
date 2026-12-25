@@ -52,6 +52,19 @@ export function useDetail(own: DetailQuery, filter: Filter) {
   });
 }
 
+/** How a month or a year went. The last answer stays while another period is loading. */
+export function useSummary(period: string) {
+  return useQuery({
+    ...featureQuery({
+      // Not under 'summary', which is the name of a report's totals here.
+      queryKey: ['reports', 'review', period, today()],
+      dependsOn,
+      queryFn: () => send(api.reports.summary.$get({ query: { period } })),
+    }),
+    placeholderData: keepPreviousData,
+  });
+}
+
 /** The lines behind one figure of a report, page by page. */
 export const reportLinesOptions = (config: Partial<ReportConfig>, filter: Filter, drill: Drill) => {
   const query = { ...toParams(config, filter), ...drillToParams(drill) };

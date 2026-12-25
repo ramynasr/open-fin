@@ -78,6 +78,22 @@ export interface Summary {
 export const topShown = 5;
 const changesShown = 3;
 
+/**
+ * How a summary asks for its reports, in the same groups as the spending page. By month also in a year,
+ * which is shown month by month.
+ */
+export function summaryConfigs(
+  period: string,
+): Record<'net' | 'spending' | 'income', ReportConfig> {
+  const query = { period, by: 'category' } as const;
+  const spending: ReportConfig = { ...spendingConfig(query), bucket: 'month' };
+  return {
+    net: { ...spending, type: 'net' },
+    spending,
+    income: { ...incomeConfig(query), bucket: 'month' },
+  };
+}
+
 /** What part of the income was not spent, as `shareOf` gives it. Null without income. */
 export const savingsRate = ({ income, amount }: Pick<Figure, 'income' | 'amount'>) =>
   income > 0 ? shareOf(amount, income) : null;
@@ -134,11 +150,7 @@ export function buildSummary(
   const range = currentSpan(period, on);
   const comparison = priorOf(period, on, since);
   const average = averageOver(period, on, since);
-  // By month also in a year, which is drawn month by month.
-  const config: ReportConfig = {
-    ...spendingConfig({ period, by: 'category' }),
-    bucket: 'month',
-  };
+  const configs = summaryConfigs(period);
 
   const build = (config: ReportConfig, dates: ReportRange) =>
     buildReport(lines, config, records, dates);
@@ -148,11 +160,11 @@ export function buildSummary(
       ? compareReports(now, build(config, comparison.other), comparison)
       : { ...now, comparison };
   };
-  const net = compared({ ...config, type: 'net' });
-  const spending = compared(config);
-  const payees = compared({ ...config, by: 'payee' });
-  const income = build({ ...incomeConfig({ period, by: 'category' }), bucket: 'month' }, range);
-  const months = average?.spans.map((span) => build(config, span)) ?? [];
+  const net = compared(configs.net);
+  const spending = compared(configs.spending);
+  const payees = compared({ ...configs.spending, by: 'payee' });
+  const income = build(configs.income, range);
+  const months = average?.spans.map((span) => build(configs.spending, span)) ?? [];
 
   const sectionOf = (report: Report, currency: Currency): CurrencyReport =>
     report.currencies.find((section) => section.currency === currency) ?? {
@@ -197,7 +209,10 @@ export function buildSummary(
                 )
               : null,
         },
-        largest: largestOf(reportLines(lines, config, records, { currency }, range), config),
+        largest: largestOf(
+          reportLines(lines, configs.spending, records, { currency }, range),
+          configs.spending,
+        ),
       };
     }),
   };

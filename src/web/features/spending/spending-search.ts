@@ -137,7 +137,13 @@ export const openFigure = ({ period, ...drill }: Drill, until?: string): OwnPara
  * The `type` is that of a source of income.
  */
 export function groupTarget(
-  { query: { by, period }, unit, filter }: Pick<SpendingState, 'query' | 'unit' | 'filter'>,
+  {
+    query: { by, period },
+    unit,
+    filter,
+  }: Pick<SpendingState, 'unit' | 'filter'> & {
+    query: Pick<SpendingState['query'], 'by' | 'period'>;
+  },
   key: string,
   on: string,
   { type = 'spending', isAllPeriods }: { type?: DetailType; isAllPeriods?: boolean } = {},
