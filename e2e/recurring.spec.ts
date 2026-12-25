@@ -218,3 +218,130 @@ test('a menu keeps the keyboard when the one before it has faded out', async ({
   await page.keyboard.press('ArrowDown');
   await expect(page.getByRole('menuitem', { name: 'Edit…' })).toBeFocused();
 });
+
+test('a schedule is typed one key at a time, and that is what is saved', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(`${freshApp.url}/recurring`);
+  await page.getByRole('button', { name: 'Add recurring' }).click();
+  const form = page.getByRole('dialog');
+  await form.getByLabel('Payee').pressSequentially('Mossy Kettle Repairs');
+  await form.getByLabel('Amount', { exact: true }).pressSequentially('45.50');
+  await choose(page, 'Account', 'everyday');
+  const days = form.getByLabel('Days of the month');
+  await days.press('ControlOrMeta+a');
+  await days.pressSequentially('1, 15');
+  await expect(days).toHaveValue('1, 15');
+  const first = form.getByLabel('First date');
+  await first.press('ControlOrMeta+a');
+  await first.pressSequentially('2031-01-20');
+  await expect(form.getByRole('status')).toContainText(
+    'Next: Feb 1, 2031 · Feb 15, 2031 · Mar 1, 2031',
+  );
+  await form.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(form).toHaveCount(0);
+  const { series } = (await (
+    await page.request.get(`${freshApp.url}/api/recurring`)
+  ).json()) as RecurringList;
+  expect(series.find(({ name }) => name === 'Mossy Kettle Repairs')).toMatchObject({
+    schedule: { every: 'month', interval: 1, days: [1, 15] },
+    startDate: '2031-01-20',
+  });
+});
+
+for (const together of ['a second press', 'Escape']) {
+  test(`saving together with ${together} sends one request and closes the dialog`, async ({
+    page,
+    freshApp,
+  }) => {
+    test.slow();
+    const sent: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() !== 'GET' && request.url().includes('/api/recurring')) {
+        sent.push(request.method());
+      }
+    });
+    // Long enough to see what is asked while it is on its way.
+    await page.route('**/api/recurring**', async (route) => {
+      if (route.request().method() !== 'GET') await page.waitForTimeout(200);
+      await route.continue();
+    });
+    const dialog = page.locator('[role$=dialog]');
+    /** Both at once, so faster than the page is drawn. */
+    async function save(name: string) {
+      sent.length = 0;
+      await dialog
+        .getByRole('button', { name, exact: true })
+        .evaluate((button: HTMLElement, together) => {
+          button.focus();
+          button.click();
+          if (together === 'Escape') {
+            const leave = () =>
+              button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            leave();
+            setTimeout(leave);
+          } else button.click();
+        }, together);
+      await expect.poll(() => sent.length).toBeGreaterThan(0);
+      await page.waitForTimeout(50);
+      expect(await page.getByText('Discard your changes?').count(), name).toBe(0);
+      await expect(dialog).toHaveCount(0);
+      expect(sent, name).toHaveLength(1);
+    }
+    await page.goto(`${freshApp.url}/recurring`);
+    await page.getByRole('button', { name: 'Add recurring' }).click();
+    await dialog.getByLabel('Payee').fill('Mossy Kettle Repairs');
+    await dialog.getByLabel('Amount', { exact: true }).fill('45.50');
+    await choose(page, 'Account', 'everyday');
+    await save('Add');
+
+    await page.getByRole('link', { name: 'Mossy Kettle Repairs' }).first().click();
+    const ofSeries = /^Actions for Mossy Kettle Repairs$/;
+    const ofDate = /^Actions for Mossy Kettle Repairs, /;
+    await act(page, ofSeries, 'Edit…');
+    await dialog.getByLabel('Amount', { exact: true }).fill('46');
+    await save('Save');
+    await act(page, ofDate, 'Change this date only…');
+    await dialog.getByLabel('Amount').fill('47');
+    await save('Save');
+    await page
+      .getByRole('button', { name: /^Mark Mossy Kettle Repairs as paid/ })
+      .first()
+      .click();
+    await dialog.getByLabel('Amount').fill('48');
+    await save('Mark as paid');
+    await page.getByRole('button', { name: ofDate }).first().waitFor();
+    await act(page, ofDate, 'Link a transaction…');
+    await dialog.getByRole('radio').first().check();
+    await save('Link');
+    await act(page, ofSeries, 'End series…');
+    await save('End series');
+    await act(page, ofSeries, 'Delete…');
+    await save('Delete series');
+    await expect(page).toHaveURL(`${freshApp.url}/recurring`);
+  });
+}
+
+test('a series with a long word in its notes fits, and its Edit button gets the keyboard back', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(`${freshApp.url}/recurring?view=series`);
+  await page.getByRole('link', { name: 'Iron Radish Gym' }).click();
+  const edit = page.getByRole('button', { name: 'Edit', exact: true });
+  await edit.click();
+  const dialog = page.getByRole('dialog');
+  const notes = 'membership'.repeat(20);
+  await dialog.getByLabel('Notes').fill(notes);
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(edit).toBeFocused();
+  await expect(page.getByText(notes)).toBeVisible();
+  expect(await overflowOf(page)).toBe(0);
+  await edit.press('Enter');
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(edit).toBeFocused();
+});

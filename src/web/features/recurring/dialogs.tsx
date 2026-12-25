@@ -18,9 +18,10 @@ import { MoneyInput } from '@/web/components/money-input';
 import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
 import { formatDate } from '@/web/lib/date-text';
+import { FormFields } from '../accounts/form-field';
 import { menuId } from './labels';
 import { LinkPaymentDialog } from './link-payment';
-import { useChangeOccurrence, useDeleteSeries, useEndSeries, usePay } from './queries';
+import { useChangeOccurrence, useDeleteSeries, useEndSeries, usePay, useSendOnce } from './queries';
 import { SeriesForm } from './series-form';
 
 export type Asked =
@@ -92,15 +93,15 @@ export function useRecurringDialogs({ restingPlace, onDeleted }: Options) {
 }
 
 function EndDialog({ series, ...dialog }: DialogState & { series: Series }) {
-  const end = useEndSeries(series);
+  const end = useSendOnce(useEndSeries(series));
   return (
     <ConfirmDialog
       {...dialog}
       title={`End ${series.name}?`}
       description="Nothing falls due after today any more. What was paid or is overdue stays, and you can take the end date out again by editing the series."
       confirmLabel="End series"
-      pending={end.isPending}
-      onConfirm={() => end.mutate(undefined, { onSettled: () => dialog.onOpenChange(false) })}
+      pending={end.isSending}
+      onConfirm={() => end.send(undefined, { onSettled: () => dialog.onOpenChange(false) })}
     />
   );
 }
@@ -110,7 +111,7 @@ function DeleteDialog({
   onDeleted,
   ...dialog
 }: DialogState & { series: Series; onDeleted?: () => Promise<void> }) {
-  const remove = useDeleteSeries(series, onDeleted);
+  const remove = useSendOnce(useDeleteSeries(series, onDeleted));
   return (
     <ConfirmDialog
       {...dialog}
@@ -118,8 +119,8 @@ function DeleteDialog({
       description="This removes the series with all of its dates for good. The transactions that paid it stay. To keep the history, end the series instead."
       confirmLabel="Delete series"
       destructive
-      pending={remove.isPending}
-      onConfirm={() => remove.mutate(undefined, { onSettled: () => dialog.onOpenChange(false) })}
+      pending={remove.isSending}
+      onConfirm={() => remove.send(undefined, { onSettled: () => dialog.onOpenChange(false) })}
     />
   );
 }
@@ -134,7 +135,7 @@ interface Values {
 
 function PayDialog({ occurrence, ...dialog }: OccurrenceDialogProps) {
   const { name, kind, currency, dueDate, expected } = occurrence;
-  const pay = usePay(occurrence);
+  const pay = useSendOnce(usePay(occurrence));
   const check = zodResolver(occurrencePayment) as unknown as Resolver<Values>;
   const { control, formState, handleSubmit } = useForm<Values>({
     defaultValues: {
@@ -151,34 +152,36 @@ function PayDialog({ occurrence, ...dialog }: OccurrenceDialogProps) {
       description={`Adds the transaction for what is due on ${formatDate(dueDate)}. If your bank brings it in anyway, wait for it or link it instead.`}
       submitLabel="Mark as paid"
       onSubmit={handleSubmit((values) =>
-        pay.mutate(values as { date: string; amount: number }, {
+        pay.send(values as { date: string; amount: number }, {
           onSuccess: () => dialog.onOpenChange(false),
         }),
       )}
-      pending={pay.isPending}
+      pending={formState.isSubmitting || pay.isSending}
       dirty={formState.isDirty}
       errors={pay.error ? [pay.error.message] : []}
     >
-      <div className="grid items-start gap-4 sm:grid-cols-2">
-        <Controller
-          control={control}
-          name="amount"
-          render={({ field, fieldState }) => (
-            <Field label="Amount" error={fieldState.error && 'Enter an amount'}>
-              {(props) => <MoneyInput {...field} {...props} signed={false} currency={currency} />}
-            </Field>
-          )}
-        />
-        <Controller
-          control={control}
-          name="date"
-          render={({ field, fieldState }) => (
-            <Field label="Date" error={fieldState.error && 'Enter a date'}>
-              {(props) => <DatePicker {...field} {...props} />}
-            </Field>
-          )}
-        />
-      </div>
+      <FormFields locked={pay.isSending}>
+        <div className="grid items-start gap-4 sm:grid-cols-2">
+          <Controller
+            control={control}
+            name="amount"
+            render={({ field, fieldState }) => (
+              <Field label="Amount" error={fieldState.error && 'Enter an amount'}>
+                {(props) => <MoneyInput {...field} {...props} signed={false} currency={currency} />}
+              </Field>
+            )}
+          />
+          <Controller
+            control={control}
+            name="date"
+            render={({ field, fieldState }) => (
+              <Field label="Date" error={fieldState.error && 'Enter a date'}>
+                {(props) => <DatePicker {...field} {...props} />}
+              </Field>
+            )}
+          />
+        </div>
+      </FormFields>
     </FormDialog>
   );
 }
@@ -192,7 +195,7 @@ interface ChangeValues extends Omit<Required<OccurrenceUpdate>, 'dueDate' | 'amo
 function ChangeDialog({ occurrence, ...dialog }: OccurrenceDialogProps) {
   const { name, kind, currency, dueDate, scheduledDate, expected, excludeFromPlan, notes } =
     occurrence;
-  const save = useChangeOccurrence(occurrence);
+  const save = useSendOnce(useChangeOccurrence(occurrence));
   const check = zodResolver(occurrenceUpdate.required()) as unknown as Resolver<ChangeValues>;
   const { control, formState, handleSubmit, register } = useForm<ChangeValues>({
     defaultValues: { dueDate, amount: Math.abs(expected), excludeFromPlan, notes },
@@ -210,54 +213,60 @@ function ChangeDialog({ occurrence, ...dialog }: OccurrenceDialogProps) {
           ([key]) => dirtyFields[key as keyof ChangeValues],
         );
         if (changes.length === 0) return dialog.onOpenChange(false);
-        save.mutate(Object.fromEntries(changes), { onSuccess: () => dialog.onOpenChange(false) });
+        save.send(Object.fromEntries(changes), { onSuccess: () => dialog.onOpenChange(false) });
       })}
-      pending={save.isPending}
+      pending={formState.isSubmitting || save.isSending}
       dirty={isDirty}
       errors={save.error ? [save.error.message] : []}
     >
-      <div className="grid items-start gap-4 sm:grid-cols-2">
+      <FormFields locked={save.isSending}>
+        <div className="grid items-start gap-4 sm:grid-cols-2">
+          <Controller
+            control={control}
+            name="amount"
+            render={({ field, fieldState }) => (
+              <Field
+                label="Amount"
+                hint="Empty takes the amount of the series"
+                error={fieldState.error && 'Enter an amount'}
+              >
+                {(props) => <MoneyInput {...field} {...props} signed={false} currency={currency} />}
+              </Field>
+            )}
+          />
+          <Controller
+            control={control}
+            name="dueDate"
+            render={({ field, fieldState }) => (
+              <Field
+                label="Due"
+                hint={dueDate !== scheduledDate && `By the schedule ${formatDate(scheduledDate)}`}
+                error={fieldState.error && 'Enter a date'}
+              >
+                {(props) => <DatePicker {...field} {...props} />}
+              </Field>
+            )}
+          />
+        </div>
+        <Field label="Notes" error={formState.errors.notes?.message}>
+          {(props) => <Textarea rows={2} {...register('notes')} {...props} />}
+        </Field>
         <Controller
           control={control}
-          name="amount"
-          render={({ field, fieldState }) => (
-            <Field label="Amount" error={fieldState.error && 'Enter an amount'}>
-              {(props) => <MoneyInput {...field} {...props} signed={false} currency={currency} />}
-            </Field>
+          name="excludeFromPlan"
+          render={({ field: { value, onChange } }) => (
+            // biome-ignore lint/a11y/noLabelWithoutControl: the switch brings its own input
+            <label className="flex min-h-9 items-center gap-3">
+              <Switch
+                aria-label="Leave out of the plan"
+                checked={value ?? false}
+                onCheckedChange={onChange}
+              />
+              Leave out of the plan
+            </label>
           )}
         />
-        <Controller
-          control={control}
-          name="dueDate"
-          render={({ field, fieldState }) => (
-            <Field
-              label="Due"
-              hint={dueDate !== scheduledDate && `By the schedule ${formatDate(scheduledDate)}`}
-              error={fieldState.error && 'Enter a date'}
-            >
-              {(props) => <DatePicker {...field} {...props} />}
-            </Field>
-          )}
-        />
-      </div>
-      <Field label="Notes" error={formState.errors.notes?.message}>
-        {(props) => <Textarea rows={2} {...register('notes')} {...props} />}
-      </Field>
-      <Controller
-        control={control}
-        name="excludeFromPlan"
-        render={({ field: { value, onChange } }) => (
-          // biome-ignore lint/a11y/noLabelWithoutControl: the switch brings its own input
-          <label className="flex min-h-9 items-center gap-3">
-            <Switch
-              aria-label="Leave out of the plan"
-              checked={value ?? false}
-              onCheckedChange={onChange}
-            />
-            Leave out of the plan
-          </label>
-        )}
-      />
+      </FormFields>
     </FormDialog>
   );
 }

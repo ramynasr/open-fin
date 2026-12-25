@@ -9,6 +9,7 @@ import { formatDate } from '@/web/lib/date-text';
 import { testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { refusal, type SentRequest, stubServer } from '../accounts/testing';
+import { testRow } from '../transactions/testing';
 import { testOccurrence, testSeries } from './testing';
 
 const setNow = (date: string) =>
@@ -69,7 +70,8 @@ interface Records {
 function open(
   path = '/recurring',
   { series = everySeries(), occurrences = everyOccurrence() }: Partial<Records> = {},
-  answer: (request: SentRequest) => object | null = () => null,
+  answer: (request: SentRequest) => object | null | Promise<object | null> = () => null,
+  router = createAppRouter(createMemoryHistory({ initialEntries: [path] })),
 ) {
   const list: RecurringList = {
     today: today(),
@@ -93,8 +95,19 @@ function open(
     }
     return answer(request);
   });
-  render(<App router={createAppRouter(createMemoryHistory({ initialEntries: [path] }))} />);
-  return { sent, changes: () => sent.filter(({ method }) => method !== 'GET') };
+  render(<App router={router} />);
+  const changes = () => sent.filter(({ method }) => method !== 'GET');
+  const countOf = (start: string) => sent.filter(({ path }) => path.startsWith(start)).length;
+  /** How often the dates were asked for. */
+  return { sent, changes, reads: () => countOf('/api/recurring/occurrences?') };
+}
+/** An answer to give later. */
+function later() {
+  let answer = (_: object | null) => {};
+  const promise = new Promise<object | null>((resolve) => {
+    answer = resolve;
+  });
+  return { promise, answer: (value: object | null) => answer(value) };
 }
 
 const lines = () =>
@@ -141,7 +154,7 @@ it('reads what is open and paid in one answer, so no date is ever in two section
   await ready();
   const asked = sent.filter(({ path }) => path.startsWith('/api/recurring/occurrences'));
   expect(asked.map(({ path }) => path)).toEqual([
-    '/api/recurring/occurrences?settledFrom=2026-01-08&to=2026-04-08',
+    '/api/recurring/occurrences?settledFrom=2026-02-07&to=2026-04-08',
   ]);
 });
 
@@ -161,6 +174,19 @@ it('lists every series by kind, with what is wrong and what has ended', async ()
     'Ended',
     `Old gym${words}Ended Dec 31, 2025-$1,200.00-$14,400.00`,
   ]);
+});
+
+it.each(['', '?view=series'])('scrolls by itself only when it is long (%s)', async (search) => {
+  const many = (count: number) => ({
+    series: Array.from({ length: count }, (_, i) => testSeries(400 + i)),
+    occurrences: Array.from({ length: count }, (_, i) => testOccurrence(400 + i, today())),
+  });
+  const box = async () => (await ready()).parentElement?.className;
+  open(`/recurring${search}`, many(100));
+  expect(await box()).toContain('max-h-none');
+  cleanup();
+  open(`/recurring${search}`, many(101));
+  expect(await box()).not.toContain('max-h-none');
 });
 
 describe('one date', () => {
@@ -239,8 +265,196 @@ describe('one date', () => {
   });
 });
 
+describe('a change that the server refuses', () => {
+  const refuse = ({ method }: SentRequest) =>
+    method === 'GET' ? [payment] : refusal(409, 'is_paid', 'This one is paid');
+  const payment = {
+    ...{ id: testId(310), date: '2026-04-05', amount: -118_000, accountId: testId(1) },
+    name: 'Harbour Bakery',
+  };
+  const inDialog = async (name: string) =>
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name }));
+
+  it.each([
+    ['paying', () => press('Mark Rent as paid, Mar 6, 2026'), 'Mark as paid'],
+    [
+      'linking',
+      async () => {
+        await act(/^Actions for Rent, Apr 6/, 'Link a transaction…');
+        fireEvent.click(await screen.findByRole('radio', { name: /^Harbour Bakery/ }));
+      },
+      'Link',
+    ],
+    [
+      'changing one date',
+      async () => {
+        await act(/^Actions for Rent, Apr 6/, 'Change this date only…');
+        fireEvent.change(await screen.findByLabelText('Notes'), { target: { value: 'New' } });
+      },
+      'Save',
+    ],
+  ])('shows why in the dialog and what is true on the page: %s', async (_, fill, button) => {
+    const { changes, reads } = open('/recurring', {}, refuse);
+    await ready();
+    expect(reads()).toBe(1);
+    await fill();
+    await inDialog(button);
+    expect((await screen.findByRole('alert')).textContent).toBe('This one is paid');
+    expect(changes()).toHaveLength(1);
+    await waitFor(() => expect(reads()).toBe(2));
+  });
+
+  it('does the same for a series', async () => {
+    const { reads } = open(`/recurring/${testId(200)}`, {}, refuse);
+    await ready();
+    await press('Edit');
+    fireEvent.change(await screen.findByLabelText('Notes'), { target: { value: 'New' } });
+    await inDialog('Save');
+    await screen.findByText('This one is paid');
+    await waitFor(() => expect(reads()).toBe(2));
+  });
+
+  it.each([
+    ['End series…', 'End series'],
+    ['Delete…', 'Delete series'],
+  ])('says so when the question is gone: %s', async (item, button) => {
+    const { reads } = open(`/recurring/${testId(200)}`, {}, refuse);
+    await ready();
+    await act(/^Actions for Rent$/, item);
+    await press(button);
+    await screen.findByText('This one is paid');
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(reads()).toBe(2));
+    expect(screen.getByRole('heading', { name: 'Rent' })).toBeTruthy();
+  });
+});
+
+describe('while an answer is on its way', () => {
+  it('does nothing twice to one date', async () => {
+    const { promise, answer } = later();
+    const { changes } = open('/recurring', {}, () => promise);
+    await ready();
+    await act(/^Actions for Pay/, 'Dismiss');
+    await act(/^Actions for Pay/, 'Dismiss');
+    answer(testOccurrence(211, today(), pay));
+    await screen.findByText('Pay is dismissed for this date');
+    expect(changes()).toHaveLength(1);
+  });
+
+  it('closes the dialog once it is done, and not when the lists are here again', async () => {
+    const { promise } = later();
+    let isPaid = false;
+    open('/recurring', {}, () => {
+      isPaid = true;
+      return testOccurrence(210, '2026-03-06');
+    });
+    await ready();
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', (input: string, init: RequestInit = {}) =>
+      isPaid && (init.method ?? 'GET') === 'GET' ? promise : fetch(input, init),
+    );
+    await press('Mark Rent as paid, Mar 6, 2026');
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark as paid' }));
+    await screen.findByText('Rent is marked as paid');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('does not open a transaction over a form that was opened since', async () => {
+    const { promise, answer } = later();
+    const { sent } = open('/recurring', {}, () => promise);
+    await ready();
+    await act(/^Actions for Rent, Feb 5/, 'Open the transaction…');
+    await act(/^Actions for Rent, Apr 6/, 'Change this date only…');
+    const notes = await screen.findByLabelText<HTMLInputElement>('Notes');
+    fireEvent.change(notes, { target: { value: 'Half of it' } });
+    answer(testRow(300));
+    await waitFor(() => expect(sent.at(-1)?.path).toBe(`/api/transactions/${testId(300)}`));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole('dialog', { name: 'Edit transaction' })).toBeNull();
+    expect(notes.value).toBe('Half of it');
+  });
+
+  it('does not say that nothing is due in days it has not asked about yet', async () => {
+    const { promise } = later();
+    open('/recurring', { occurrences: [] });
+    await screen.findByText('Nothing is due in the next 30 days');
+    vi.stubGlobal('fetch', () => promise);
+    fireEvent.click(screen.getByRole('radio', { name: '60 days' }));
+    await waitFor(() => expect(screen.queryByText(/^Nothing is due/)).toBeNull());
+  });
+});
+
+it('undoes a link of the transaction that was linked, and of no other', async () => {
+  const { changes } = open('/recurring', {}, ({ method }) =>
+    method === 'GET'
+      ? [{ id: testId(310), date: '2026-04-05', amount: -1, accountId: testId(1), name: 'Loft' }]
+      : testOccurrence(213, '2026-04-06'),
+  );
+  await ready();
+  await act(/^Actions for Rent, Apr 6/, 'Link a transaction…');
+  fireEvent.click(await screen.findByRole('radio', { name: /^Loft/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+  await screen.findByText('The transaction is linked to Rent');
+  await press('Undo');
+  await waitFor(() => expect(changes()).toHaveLength(2));
+  expect(changes()[1]?.path).toBe(
+    `/api/recurring/occurrences/${testId(213)}/unlink?transactionId=${testId(310)}`,
+  );
+});
+
 describe('one series', () => {
   const path = `/recurring/${testId(200)}`;
+
+  it('leaves whoever went on while it was deleted where they are', async () => {
+    const { promise, answer } = later();
+    const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
+    open(path, {}, ({ method }) => (method === 'DELETE' ? promise : null), router);
+    await ready();
+    await act(/^Actions for Rent$/, 'Delete…');
+    await press('Delete series');
+    router.history.push('/goals');
+    await screen.findByRole('heading', { name: 'Goals' });
+    answer(null);
+    await screen.findByText('Rent is deleted');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(router.latestLocation.pathname).toBe('/goals');
+  });
+
+  it('is gone at once for whoever goes back to it', async () => {
+    const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
+    let isDeleted = false;
+    const never = new Promise<Response>(() => {});
+    open(path, {}, () => null, router);
+    await ready();
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
+      if (isDeleted) return never;
+      if (init.method === 'DELETE') isDeleted = true;
+      return fetch(input, init);
+    });
+    await act(/^Actions for Rent$/, 'Delete…');
+    await press('Delete series');
+    await screen.findByRole('heading', { name: 'Recurring' });
+    router.history.back();
+    router.history.push(path);
+    await screen.findByText('No such series');
+  });
+
+  it('is gone when the server says so, whatever the list still has', async () => {
+    let isDeleted = false;
+    open(path);
+    await ready();
+    cleanup();
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', (input: string, init: RequestInit = {}) =>
+      isDeleted && input.includes('/occurrences?')
+        ? Promise.resolve(refusal(404, 'not_found', 'No such recurring series'))
+        : fetch(input, init),
+    );
+    isDeleted = true;
+    render(<App router={createAppRouter(createMemoryHistory({ initialEntries: [path] }))} />);
+    await screen.findByText('No such series');
+  });
 
   it('shows what it is, what is wrong with it, and all of its dates', async () => {
     const own = everyOccurrence().filter(({ seriesId }) => seriesId === testId(200));

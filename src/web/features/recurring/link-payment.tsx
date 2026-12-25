@@ -10,8 +10,9 @@ import { ErrorState, LoadingState } from '@/web/components/states';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/web/components/ui/input-group';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
+import { FormFields } from '../accounts/form-field';
 import type { DialogState } from './dialogs';
-import { paymentsQuery, useLink } from './queries';
+import { paymentsQuery, useLink, useSendOnce } from './queries';
 
 function useAccountName() {
   const { data } = useReference();
@@ -89,7 +90,7 @@ export function LinkPaymentDialog({
     return () => clearTimeout(timer);
   }, [typed]);
   const payments = useQuery({ ...paymentsQuery(id, text), enabled: dialog.open });
-  const link = useLink();
+  const link = useSendOnce(useLink());
   // What was chosen may not be among what a new search finds.
   const transactionId = payments.data?.some((each) => each.id === chosen) ? chosen : null;
 
@@ -100,43 +101,45 @@ export function LinkPaymentDialog({
       description={`For what is due on ${formatDate(dueDate)}. Its own category and amount stay as they are.`}
       submitLabel="Link"
       submitDisabled={transactionId === null}
-      pending={link.isPending}
+      pending={link.isSending}
       errors={link.error ? [link.error.message] : []}
       onSubmit={() =>
         transactionId &&
-        link.mutate({ id, transactionId }, { onSuccess: () => dialog.onOpenChange(false) })
+        link.send({ id, transactionId }, { onSuccess: () => dialog.onOpenChange(false) })
       }
     >
-      <Field label="Search" hint="Every account in the same currency">
-        {(props) => (
-          <InputGroup>
-            <InputGroupAddon>
-              <Search aria-hidden />
-            </InputGroupAddon>
-            <InputGroupInput
-              type="search"
-              placeholder="Payees and notes"
-              value={typed}
-              onChange={(event) => setTyped(event.target.value)}
-              {...props}
-            />
-          </InputGroup>
-        )}
-      </Field>
-      <Choices
-        label="Transactions"
-        source={payments}
-        empty={text ? 'No transaction matches.' : 'No transaction is free to link.'}
-        value={transactionId}
-        onChange={setChosen}
-        choices={(payments.data ?? []).map((each) => ({
-          value: each.id,
-          label: `${each.name ?? 'No payee'}, ${formatDate(each.date)}`,
-          title: each.name ?? 'No payee',
-          detail: `${formatDate(each.date)} · ${accountName(each.accountId)}`,
-          amount: <Money amount={each.amount} currency={currency} tone="direction" />,
-        }))}
-      />
+      <FormFields locked={link.isSending}>
+        <Field label="Search" hint="Every account in the same currency">
+          {(props) => (
+            <InputGroup>
+              <InputGroupAddon>
+                <Search aria-hidden />
+              </InputGroupAddon>
+              <InputGroupInput
+                type="search"
+                placeholder="Payees and notes"
+                value={typed}
+                onChange={(event) => setTyped(event.target.value)}
+                {...props}
+              />
+            </InputGroup>
+          )}
+        </Field>
+        <Choices
+          label="Transactions"
+          source={payments}
+          empty={text ? 'No transaction matches.' : 'No transaction is free to link.'}
+          value={transactionId}
+          onChange={setChosen}
+          choices={(payments.data ?? []).map((each) => ({
+            value: each.id,
+            label: `${each.name ?? 'No payee'}, ${formatDate(each.date)}`,
+            title: each.name ?? 'No payee',
+            detail: `${formatDate(each.date)} · ${accountName(each.accountId)}`,
+            amount: <Money amount={each.amount} currency={currency} tone="direction" />,
+          }))}
+        />
+      </FormFields>
     </FormDialog>
   );
 }

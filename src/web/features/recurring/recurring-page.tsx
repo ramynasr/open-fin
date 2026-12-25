@@ -42,10 +42,9 @@ export function RecurringPage() {
   const today = series.data?.today ?? currentDay();
   const until = addDays(today, Number(days));
   // One answer for what is open and what is paid: with two, a date that changes from one to the
-  // other is in both for a moment, or in neither. A payment can be up to some days before or
-  // after the date it was due.
+  // other is in both for a moment, or in neither.
   const occurrences = useQuery(
-    occurrencesQuery({ settledFrom: addDays(today, -2 * paidDays), to: until }),
+    occurrencesQuery({ settledFrom: addDays(today, -paidDays), to: until }),
   );
 
   const box = useRef<HTMLElement>(null);
@@ -53,17 +52,15 @@ export function RecurringPage() {
   const { ask, dialogs } = useRecurringDialogs({ restingPlace });
 
   const sections = useMemo(() => {
-    const since = addDays(today, -paidDays);
     const byStatus = Map.groupBy(occurrences.data?.occurrences ?? [], ({ status }) => status);
-    const recent = (byStatus.get('paid') ?? [])
-      .filter(({ transaction }) => transaction && transaction.date >= since)
-      .sort((a, b) => ((a.transaction?.date ?? '') < (b.transaction?.date ?? '') ? 1 : -1));
+    const paidOn = ({ transaction }: Occurrence) => transaction?.date ?? '';
+    const recent = (byStatus.get('paid') ?? []).sort((a, b) => (paidOn(a) < paidOn(b) ? 1 : -1));
     const groups = Map.groupBy([...(byStatus.get('open') ?? []), ...recent], keyOf);
     return sectionOrder.flatMap((key) => {
       const rows = groups.get(key);
       return rows ? [{ key, rows }] : [];
     });
-  }, [occurrences.data, today]);
+  }, [occurrences.data]);
   const upcoming = useMemo(() => sections.flatMap(({ rows }) => rows), [sections]);
   const all = useMemo(() => {
     const rows = series.data?.series ?? [];
@@ -171,7 +168,12 @@ export function RecurringPage() {
             }}
             onAsk={ask}
             onOpen={({ seriesId }) => toSeries(seriesId)}
-            loading={series.isPending || occurrences.isPending}
+            loading={
+              series.isPending ||
+              occurrences.isPending ||
+              // That nothing is due sooner says nothing about the days that were asked for.
+              (occurrences.isPlaceholderData && upcoming.length === 0)
+            }
             error={error}
             empty={
               isEmpty ? (

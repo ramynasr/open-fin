@@ -44,7 +44,22 @@ interface TypedProps<T> extends TypedFieldProps {
 }
 
 function TypedInput<T>({ value, onChange, format, parse, problem, ...props }: TypedProps<T>) {
-  const field = useTypedValue({ value, onChange, format, parse, hint: problem }, props);
+  // The field goes by text. It tells its own changes from others by comparing, and the form gives a
+  // list back as a copy, which would then replace what is being typed.
+  const read = (text: string) => {
+    const next = parse(text);
+    return next === null ? null : format(next);
+  };
+  const field = useTypedValue(
+    {
+      value: value === null ? null : format(value),
+      onChange: (text) => onChange(text === null ? null : parse(text)),
+      format: (text) => text,
+      parse: read,
+      hint: problem,
+    },
+    props,
+  );
   return <Input autoComplete="off" {...field.input} />;
 }
 

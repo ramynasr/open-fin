@@ -27,7 +27,10 @@ const reference = {
   ],
 };
 
-function open(series?: Series, answer: (request: SentRequest) => object = () => testSeries(200)) {
+function open(
+  series?: Series,
+  answer: (request: SentRequest) => object | Promise<object> = () => testSeries(200),
+) {
   const sent = stubServer((request) =>
     request.path.startsWith('/api/reference') ? reference : answer(request),
   );
@@ -36,10 +39,19 @@ function open(series?: Series, answer: (request: SentRequest) => object = () => 
   const client = createQueryClient();
   renderWithReference(<SeriesForm open onOpenChange={onOpenChange} series={series} />, client);
   act(() => void client.setQueryData(referenceQueryOptions.queryKey, reference));
-  return { saved, onOpenChange };
+  return { saved, onOpenChange, client };
 }
 const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name, { exact: true });
 const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
+/** Key by key, as every text on the way is read too. It begins with an empty field. */
+function typeKeys(name: string, text: string) {
+  fireEvent.focus(field(name));
+  type(name, '');
+  // Each key adds to what the field has by then, which it may have changed itself.
+  for (const key of text) type(name, field(name).value + key);
+  expect(field(name).value).toBe(text);
+  fireEvent.blur(field(name));
+}
 const preview = () => screen.getByRole('status').textContent;
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 async function choose(picker: RegExp | string, option: string | RegExp) {
@@ -99,6 +111,110 @@ describe('the schedule', () => {
     type('Every how many months', '121');
     expect(field('Every how many months').validationMessage).toMatch(/1 to 120/);
   });
+});
+
+describe('typed key by key', () => {
+  /** What is saved after filling in the fields of one kind of schedule. */
+  async function scheduleOf(fill: () => unknown) {
+    const { saved } = open();
+    type('Payee', 'Harbour Bakery');
+    type('Amount', '12.50');
+    await choose(/^Account: /, 'Everyday');
+    await fill();
+    press('Add');
+    await waitFor(() => expect(saved()).toHaveLength(1));
+    return saved()[0]?.body as object;
+  }
+
+  it.each([
+    ['1, 15', [1, 15]],
+    ['15, 1', [1, 15]],
+    ['1 and last', [1, 31]],
+  ])('the days %s are all saved', async (text, days) => {
+    const body = await scheduleOf(() => typeKeys('Days of the month', text));
+    expect(body).toMatchObject({ schedule: { every: 'month', interval: 1, days } });
+  });
+
+  it.each([
+    ['By the day', { every: 'day', interval: 12 }, 'Every how many days', '12'],
+    ['By the week', { every: 'week', interval: 12, weekdays: [0] }, 'Every how many weeks', '12'],
+    ['By the month', { every: 'month', interval: 12, days: [31] }, 'Every how many months', '12'],
+    ['By the year', { every: 'year', interval: 12 }, 'Every how many years', '12'],
+    [
+      'On fixed days of the year',
+      { every: 'dates', dates: ['01-15', '03-01', '12-24'] },
+      ...(['Days of the year', 'mar 1, jan 15, 24 dec'] as const),
+    ],
+  ])('a schedule %s is saved as it is written', async (kind, schedule, name, text) => {
+    const body = await scheduleOf(async () => {
+      if (kind !== 'By the month') await choose('Repeats', kind);
+      typeKeys(name, text);
+    });
+    expect(body).toMatchObject({ schedule });
+  });
+
+  it('a date that happens once is saved', async () => {
+    const body = await scheduleOf(async () => {
+      await choose('Repeats', 'Once');
+      typeKeys('Date', '2027-03-15');
+    });
+    expect(body).toMatchObject({ schedule: { every: 'once' }, startDate: '2027-03-15' });
+  });
+
+  it.each([
+    ['keeps the days that were chosen', 1, 1],
+    ['moves the days that follow it', 15, 12],
+  ])('a first date %s', async (_, before, after) => {
+    const schedule = { every: 'month', interval: 1, days: [before] } as const;
+    const series = testSeries(200, {
+      startDate: '2027-01-15',
+      schedule: { ...schedule, days: [before] },
+    });
+    const { saved } = open(series);
+    typeKeys('First date', '2027-03-12');
+    expect(field('Days of the month').value).toBe(String(after));
+    press('Save');
+    await waitFor(() => expect(saved()).toHaveLength(1));
+    expect(saved()[0]?.body).toEqual({
+      startDate: '2027-03-12',
+      ...(after !== before && { schedule: { ...schedule, days: [after] } }),
+    });
+  });
+});
+
+it('takes the category of the payee that was typed, not of one on the way', async () => {
+  const [bakery] = testReference.payees;
+  if (!bakery) throw new Error('The test data has no payee');
+  const { saved, client } = open();
+  const names = [
+    { ...bakery, id: testId(48), name: 'Lantern', defaultCategoryId: testId(10) },
+    { ...bakery, id: testId(49), name: 'Lantern Loft', defaultCategoryId: testId(11) },
+  ];
+  act(
+    () => void client.setQueryData(referenceQueryOptions.queryKey, { ...reference, payees: names }),
+  );
+  type('Amount', '5');
+  await choose(/^Account: /, 'Everyday');
+  typeKeys('Payee', 'Lantern Lof');
+  expect(screen.getByRole('combobox', { name: /^Category: Uncategorised/ })).toBeTruthy();
+  typeKeys('Payee', 'Lantern Loft');
+  press('Add');
+  await waitFor(() => expect(saved()).toHaveLength(1));
+  expect(saved()[0]?.body).toMatchObject({ categoryId: testId(11) });
+});
+
+it('cannot be changed while it is saved, and can be once that failed', async () => {
+  let answer = (_: object) => {};
+  const { saved } = open(testSeries(200), () => new Promise((resolve) => (answer = resolve)));
+  type('Notes', 'New');
+  press('Save');
+  await waitFor(() => expect(saved()).toHaveLength(1));
+  const isLocked = () => field('Notes').closest('fieldset')?.disabled;
+  expect(isLocked()).toBe(true);
+  answer(refusal(422, 'x', 'Not like that'));
+  await screen.findByText('Not like that');
+  expect(isLocked()).toBe(false);
+  expect(field('Notes').value).toBe('New');
 });
 
 it('adds money going out below zero, and says what is missing first', async () => {
@@ -206,6 +322,21 @@ describe('editing', () => {
         body: { amount: -130_000 },
       },
     ]);
+  });
+
+  it('takes the end out of something that happens once, and only when asked', async () => {
+    const series = testSeries(200, { schedule: { every: 'once' }, endDate: '2026-03-01' });
+    const { saved } = open(series);
+    type('Notes', 'New');
+    press('Save');
+    await waitFor(() => expect(saved()).toHaveLength(1));
+    expect(saved()[0]?.body).toEqual({ notes: 'New' });
+    cleanup();
+    const again = open(series);
+    type('Ends', '');
+    press('Save');
+    await waitFor(() => expect(again.saved()).toHaveLength(1));
+    expect(again.saved()[0]?.body).toEqual({ endDate: null });
   });
 
   it('sends nothing without a change, and says what the server refuses', async () => {

@@ -1,12 +1,15 @@
 import {
   keepPreviousData,
   type QueryClient,
+  type UseMutationResult,
   useMutation,
   useQueryClient,
 } from '@tanstack/react-query';
+import { useCallback, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type {
   Occurrence,
+  OccurrenceList,
   OccurrencePayment,
   OccurrenceQuery,
   OccurrenceUpdate,
@@ -52,11 +55,30 @@ export const paymentsQuery = (id: string, text: string) =>
 /** Links belong to the transactions as much as to the series. What they add up to follows. */
 const refresh = (client: QueryClient) => invalidate(client, 'recurring', 'transactions');
 
+/** What the server refuses is usually not what the page shows any more. */
+const useRefresh = () => {
+  const client = useQueryClient();
+  return () => void refresh(client);
+};
+
+/** For a dialog that closes when it is sent, and so has no place for the message. */
+function useFailure() {
+  const refresh = useRefresh();
+  return (error: Error) => {
+    toast.error(error.message);
+    refresh();
+  };
+}
+
 /** How long a message with a way back stays, in milliseconds. */
 const undoTime = 10_000;
 
 function offerUndo(client: QueryClient, message: string, undo: () => Promise<unknown>) {
+  // The button can still be pressed while the message fades out.
+  let isUsed = false;
   async function run() {
+    if (isUsed) return;
+    isUsed = true;
     try {
       await undo();
     } catch (error) {
@@ -70,11 +92,47 @@ function offerUndo(client: QueryClient, message: string, undo: () => Promise<unk
   });
 }
 
+/**
+ * For a form or a question that is sent once. A mutation only says a moment later that it has begun,
+ * and until then another press would send it again, and Escape would close what is on its way.
+ */
+export function useSendOnce<Answer, Values>(
+  mutation: UseMutationResult<Answer, Error, Values, unknown>,
+) {
+  // The first holds back a press in the same moment, and the second is for what is drawn.
+  const wasSent = useRef(false);
+  const [isSent, setSent] = useState(false);
+  function send(
+    values: Values,
+    { onSuccess, onSettled }: { onSuccess?: () => void; onSettled?: () => void } = {},
+  ) {
+    if (wasSent.current) return;
+    wasSent.current = true;
+    setSent(true);
+    mutation.mutate(values, {
+      onSuccess,
+      onSettled() {
+        wasSent.current = false;
+        setSent(false);
+        onSettled?.();
+      },
+    });
+  }
+  return { isSending: isSent || mutation.isPending, error: mutation.error, send };
+}
+
 const one = api.recurring.occurrences[':id'];
 const link = (id: string, transactionId: string) =>
   send(one.link.$post({ param: { id }, json: { transactionId } }));
-const unlink = (id: string) => send(one.unlink.$post({ param: { id } }));
+/** Refused when something else pays it by now. */
+const unlink = (id: string, transactionId: string | undefined) =>
+  send(one.unlink.$post({ param: { id }, query: { transactionId } }));
 const restore = (id: string) => send(one.restore.$post({ param: { id } }));
+
+/*
+ * A dialog does not wait until the lists are up to date: it would stay locked for as long. What is
+ * done in a list does, so that nothing is done twice to a row that shows what it was.
+ */
 
 /** Adds the transaction that pays an occurrence. Undoing it deletes that transaction. */
 export function usePay({ id, name }: Occurrence) {
@@ -87,8 +145,9 @@ export function usePay({ id, name }: Occurrence) {
           await send(api.transactions[':id'].$delete({ param: { id: transaction.id } }));
         }
       });
-      return refresh(client);
+      void refresh(client);
     },
+    onError: useRefresh(),
   });
 }
 
@@ -98,10 +157,11 @@ export function useLink() {
   return useMutation({
     mutationFn: ({ id, transactionId }: { id: string; transactionId: string }) =>
       link(id, transactionId),
-    onSuccess({ id, name }) {
-      offerUndo(client, `The transaction is linked to ${name}`, () => unlink(id));
-      return refresh(client);
+    onSuccess({ id, name }, { transactionId }) {
+      offerUndo(client, `The transaction is linked to ${name}`, () => unlink(id, transactionId));
+      void refresh(client);
     },
+    onError: useRefresh(),
   });
 }
 
@@ -111,19 +171,19 @@ export function useChangeOccurrence({ id, name }: Occurrence) {
     mutationFn: (json: OccurrenceUpdate) => send(one.$patch({ param: { id }, json })),
     onSuccess() {
       toast(`${name} is changed for this date only`);
-      return refresh(client);
+      void refresh(client);
     },
+    onError: useRefresh(),
   });
 }
 
 /** What an occurrence does at once, without asking. Each can be undone. */
 export function useOccurrenceActions() {
   const client = useQueryClient();
-  const onError = (error: Error) => {
-    toast.error(error.message);
-    // It is not what the page shows any more.
-    void refresh(client);
-  };
+  const onError = useFailure();
+  /** The ones something is being done to, until the lists show it. */
+  const busy = useRef(new Set<string>());
+  const onSettled = (_: unknown, __: unknown, { id }: Occurrence) => void busy.current.delete(id);
   const dismiss = useMutation({
     mutationFn: ({ id }: Occurrence) => send(one.dismiss.$post({ param: { id } })),
     onSuccess({ id, name }) {
@@ -131,14 +191,16 @@ export function useOccurrenceActions() {
       return refresh(client);
     },
     onError,
-  });
+    onSettled,
+  }).mutate;
   const bringBack = useMutation({
     mutationFn: ({ id }: Occurrence) => restore(id),
     onSuccess: () => refresh(client),
     onError,
-  });
+    onSettled,
+  }).mutate;
   const release = useMutation({
-    mutationFn: ({ id }: Occurrence) => unlink(id),
+    mutationFn: ({ id, transaction }: Occurrence) => unlink(id, transaction?.id),
     onSuccess(_, { id, name, transaction }) {
       offerUndo(client, `The transaction is no longer linked to ${name}`, async () => {
         if (transaction) await link(id, transaction.id);
@@ -146,8 +208,18 @@ export function useOccurrenceActions() {
       return refresh(client);
     },
     onError,
-  });
-  return { dismiss: dismiss.mutate, restore: bringBack.mutate, unlink: release.mutate };
+    onSettled,
+  }).mutate;
+  const start = useCallback((mutate: (occurrence: Occurrence) => void, occurrence: Occurrence) => {
+    if (busy.current.has(occurrence.id)) return;
+    busy.current.add(occurrence.id);
+    mutate(occurrence);
+  }, []);
+  return {
+    dismiss: useCallback((each: Occurrence) => start(dismiss, each), [start, dismiss]),
+    restore: useCallback((each: Occurrence) => start(bringBack, each), [start, bringBack]),
+    unlink: useCallback((each: Occurrence) => start(release, each), [start, release]),
+  };
 }
 
 /** Adds a series, or changes the one with this id. */
@@ -161,8 +233,9 @@ export function useSaveSeries(id: string | undefined) {
     onSuccess(saved) {
       toast.success(`${saved.name} is ${id ? 'changed' : 'added'}`);
       // It may have added a payee, and linked transactions.
-      return invalidate(client, 'recurring', 'transactions', 'payees');
+      void invalidate(client, 'recurring', 'transactions', 'payees');
     },
+    onError: useRefresh(),
   });
 }
 
@@ -172,8 +245,9 @@ export function useEndSeries({ id, name }: Series) {
     mutationFn: () => send(api.recurring[':id'].end.$post({ param: { id } })),
     onSuccess() {
       toast.success(`${name} has ended`);
-      return refresh(client);
+      void refresh(client);
     },
+    onError: useFailure(),
   });
 }
 
@@ -183,9 +257,23 @@ export function useDeleteSeries({ id, name }: Series, onDeleted?: () => Promise<
     mutationFn: () => send(api.recurring[':id'].$delete({ param: { id } })),
     async onSuccess() {
       toast.success(`${name} is deleted`);
-      // First away from its page, which could not load it again.
+      // First away from its page, which would say that there is no such series.
       await onDeleted?.();
-      return refresh(client);
+      // Whoever goes back to it before the lists are here again must not find it.
+      client.setQueryData(
+        seriesQuery.queryKey,
+        (list) => list && { ...list, series: list.series.filter((each) => each.id !== id) },
+      );
+      client.setQueriesData<OccurrenceList>(
+        { queryKey: ['recurring', 'occurrences'] },
+        (list) =>
+          list && {
+            ...list,
+            occurrences: list.occurrences.filter(({ seriesId }) => seriesId !== id),
+          },
+      );
+      void refresh(client);
     },
+    onError: useFailure(),
   });
 }

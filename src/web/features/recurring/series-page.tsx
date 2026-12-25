@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { ArrowLeft, CalendarX, SearchX, TriangleAlert } from 'lucide-react';
 import { type ReactNode, useMemo, useRef } from 'react';
 import { today as currentDay } from '@/shared/dates';
@@ -9,6 +9,7 @@ import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { Badge } from '@/web/components/ui/badge';
 import { Button, buttonVariants } from '@/web/components/ui/button';
+import { ApiError } from '@/web/lib/api';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { focusPage, useKeptFocus } from '../accounts/use-kept-focus';
@@ -41,14 +42,19 @@ const problems: Record<NonNullable<Series['problem']>, string> = {
 export function SeriesPage({ seriesId }: { seriesId: string }) {
   const list = useQuery(seriesQuery);
   const occurrences = useQuery(occurrencesQuery({ seriesId }));
-  const series = list.data?.series.find(({ id }) => id === seriesId);
+  // The list can be older than its deletion elsewhere.
+  const isGone = occurrences.error instanceof ApiError && occurrences.error.status === 404;
+  const series = isGone ? undefined : list.data?.series.find(({ id }) => id === seriesId);
   const today = list.data?.today ?? currentDay();
   const navigate = useNavigate();
+  const router = useRouter();
   const box = useRef<HTMLElement>(null);
   const restingPlace = () => box.current?.querySelector<HTMLElement>('[role=grid]') ?? box.current;
   const { ask, dialogs } = useRecurringDialogs({
     restingPlace,
     async onDeleted() {
+      // Whoever went on while it was being deleted stays there.
+      if (!router.latestLocation.pathname.endsWith(seriesId)) return;
       await navigate({ to: '/recurring' });
       // The dialog that had the focus is gone with this page.
       focusPage();
@@ -57,12 +63,13 @@ export function SeriesPage({ seriesId }: { seriesId: string }) {
 
   // What comes next first, and of what was the latest first.
   const rows = useMemo(() => {
-    const groups = Map.groupBy(occurrences.data?.occurrences ?? [], keyOf);
+    const own = (occurrences.data?.occurrences ?? []).filter((each) => each.seriesId === seriesId);
+    const groups = Map.groupBy(own, keyOf);
     return sectionOrder.flatMap((key) => {
       const own = groups.get(key) ?? [];
       return key === 'paid' || key === 'dismissed' ? own.toReversed() : own;
     });
-  }, [occurrences.data]);
+  }, [occurrences.data, seriesId]);
   const keepsFocus = useKeptFocus(rows, restingPlace);
 
   if (!series) {
@@ -132,7 +139,8 @@ export function SeriesPage({ seriesId }: { seriesId: string }) {
           today={today}
           sectionOf={(row) => ({ key: keyOf(row), label: sectionLabels[keyOf(row)] })}
           onAsk={ask}
-          loading={occurrences.isPending}
+          // Until its own are here, they are those of the series that was shown before.
+          loading={occurrences.isPending || occurrences.isPlaceholderData}
           error={
             occurrences.error &&
             !occurrences.data && (
@@ -205,7 +213,9 @@ function Facts({ series }: { series: Series }) {
           </div>
         ))}
       </dl>
-      {series.notes && <p className="whitespace-pre-line text-muted-foreground">{series.notes}</p>}
+      {series.notes && (
+        <p className="break-words whitespace-pre-line text-muted-foreground">{series.notes}</p>
+      )}
     </div>
   );
 }

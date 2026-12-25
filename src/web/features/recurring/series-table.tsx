@@ -7,6 +7,7 @@ import { Badge } from '@/web/components/ui/badge';
 import { formatDate } from '@/web/lib/date-text';
 import type { Ask } from './dialogs';
 import { kindLabels } from './labels';
+import { heightFor } from './occurrence-table';
 import { SeriesMenu } from './row-menu';
 import { describeSeries, seriesDate } from './schedule-text';
 
@@ -86,7 +87,7 @@ export function SeriesTable({ onAsk, onOpen, ...rest }: SeriesTableProps) {
         ended ? { key: 'ended', label: 'Ended' } : { key: kind, label: kindLabels[kind][1] }
       }
       density="comfortable"
-      className="max-h-none overscroll-auto"
+      className={heightFor(rest.rows)}
       onRowActivate={onOpen}
       keyHelp="M opens its actions."
       renderCard={(series) => (

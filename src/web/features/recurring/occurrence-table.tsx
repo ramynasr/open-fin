@@ -1,22 +1,23 @@
 import { Link } from '@tanstack/react-router';
 import { Check } from 'lucide-react';
-import { type ReactNode, useCallback, useMemo, useState } from 'react';
-import { toast } from 'sonner';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { Occurrence } from '@/shared/recurring';
-import type { Transaction } from '@/shared/transactions';
 import { type DataColumn, DataTable, type TableSection } from '@/web/components/data-table';
 import { Money } from '@/web/components/money';
 import { Badge } from '@/web/components/ui/badge';
 import { Button } from '@/web/components/ui/button';
-import { api, send } from '@/web/lib/api';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
-import { TransactionDialog } from '../transactions/transaction-dialog';
+import { useTransactionEditor } from '../transactions/use-transaction-editor';
 import type { Ask } from './dialogs';
 import { sumByCurrency } from './labels';
 import { useOccurrenceActions } from './queries';
 import { OccurrenceMenu } from './row-menu';
 import { describeDistance } from './schedule-text';
+
+/** The page scrolls, unless drawing every row would take too long. Then the table does. */
+export const heightFor = (rows: unknown[]) =>
+  rows.length > 100 ? undefined : 'max-h-none overscroll-auto';
 
 interface OccurrenceTableProps {
   label: string;
@@ -47,16 +48,13 @@ export function OccurrenceTable({
 }: OccurrenceTableProps) {
   const accounts = useReference().data?.accounts;
   const { dismiss, restore, unlink } = useOccurrenceActions();
-  const [editing, setEditing] = useState<{ row: Transaction; isOpen: boolean; count: number }>();
-
-  const openPayment = useCallback(async (id: string) => {
-    try {
-      const row = await send(api.transactions[':id'].$get({ param: { id } }));
-      setEditing((last) => ({ row, isOpen: true, count: (last?.count ?? 0) + 1 }));
-    } catch (error) {
-      toast.error((error as Error).message);
-    }
-  }, []);
+  const editor = useTransactionEditor();
+  // The same function each time, so that the rows are not drawn anew whenever the editor is.
+  const open = useRef(editor.open);
+  useEffect(() => {
+    open.current = editor.open;
+  });
+  const openPayment = useCallback((id: string) => open.current(id), []);
 
   // The parts of a row are plain functions, so they can be used in a table and in a card.
   const parts = useMemo(() => {
@@ -136,7 +134,7 @@ export function OccurrenceTable({
             onDismiss={dismiss}
             onRestore={restore}
             onUnlink={unlink}
-            onOpenPayment={(id) => void openPayment(id)}
+            onOpenPayment={openPayment}
           />
         </span>
       ),
@@ -164,8 +162,7 @@ export function OccurrenceTable({
         getRowLabel={({ name, dueDate }) => `${name}, ${formatDate(dueDate)}`}
         getSection={sectionOf}
         density="comfortable"
-        // There are few enough for the page to scroll and not the table.
-        className="max-h-none overscroll-auto"
+        className={heightFor(rows)}
         onRowActivate={onOpen}
         keyHelp="P marks it as paid, and M opens its other actions."
         renderCard={(row) => (
@@ -187,15 +184,7 @@ export function OccurrenceTable({
         )}
         {...rest}
       />
-      {editing && (
-        <TransactionDialog
-          key={editing.count}
-          row={editing.row}
-          open={editing.isOpen}
-          onOpen={(id) => void openPayment(id)}
-          onOpenChange={(isOpen) => setEditing({ ...editing, isOpen })}
-        />
-      )}
+      {editor.dialog}
     </>
   );
 }
