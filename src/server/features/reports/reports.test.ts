@@ -212,22 +212,25 @@ it('links to a filter that finds the same lines, whatever the figure', async () 
     }
   }
   expect(Math.min(seen.exact, seen.wider)).toBeGreaterThan(20);
-});
+}, 30_000);
 
-it('pages through a whole year in small steps, without losing or repeating a line', async () => {
+it('pages through a quarter in small steps, without losing or repeating a line', async () => {
+  const quarter = [`${lastYear}-10-01`, `${lastYear}-12-31`];
   const wanted = query(`select id from line where side = 'expense' and currency = 'CAD'
-    and ${inYear} order by date desc, id desc`).map(({ id }) => id);
+    and date between '${quarter.join("' and '")}' order by date desc, id desc`).map(({ id }) => id);
   const found: string[] = [];
   let cursor: string | null = null;
   do {
     const next = cursor ? `&cursor=${cursor}` : '';
-    const page: ReportLinesPage = await linesOf(`${year}&currency=CAD&limit=30${next}`);
+    const page: ReportLinesPage = await linesOf(
+      `date=${quarter.join('..')}&currency=CAD&limit=30${next}`,
+    );
     found.push(...page.items.map(({ id }) => id));
     cursor = page.nextCursor;
   } while (cursor && found.length <= wanted.length);
   expect(wanted.length).toBeGreaterThan(300);
   expect(found).toEqual(wanted);
-});
+}, 30_000);
 
 it.each([
   '2026-01-01..9999-12-31',

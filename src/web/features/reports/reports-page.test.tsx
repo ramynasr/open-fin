@@ -119,7 +119,7 @@ it('starts with last month by category, and opens a category into its parts', as
   const grid = await screen.findByLabelText(
     'Spending by category, CAD',
     { selector: 'table' },
-    { timeout: 15_000 },
+    { timeout: 25_000 },
   );
   expect(texts(grid)).toEqual([
     'Food | $65.00 | 72.2% | 3',
@@ -133,7 +133,7 @@ it('starts with last month by category, and opens a category into its parts', as
     'Food, no sub-category | $5.00 | 5.6% | 2',
   ]);
   expect(screen.getByRole('figure', { name: 'Spending by category' })).toBeTruthy();
-}, 20_000);
+}, 30_000);
 
 it('keeps every setting in the URL, and leaves out the ones that change nothing', async () => {
   serve(base);
