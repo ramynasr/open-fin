@@ -7,6 +7,7 @@ import {
 import { useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { Feature } from '@/shared/features';
+import type { TemplateKey } from '@/shared/rule-templates';
 import type { RuleApplyRequest, RuleItem, RulePreviewRequest, RuleRunCounts } from '@/shared/rules';
 import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
@@ -19,6 +20,13 @@ export const rulesQuery = featureQuery({
   queryKey: ['rules', 'list'],
   dependsOn: [...records, 'transactions'],
   queryFn: () => send(api.rules.$get()),
+});
+
+/** Ready-made rules to pick from, with how many transactions each finds now. */
+export const templatesQuery = featureQuery({
+  queryKey: ['rules', 'templates'],
+  dependsOn: [...records, 'transactions'],
+  queryFn: ({ signal }) => send(api.rules.templates.$get(undefined, { init: { signal } })),
 });
 
 /** What a run would do. It changes nothing, and its body is too large for a URL. */
@@ -117,6 +125,22 @@ export function useSwitchRule() {
       toast.error(error.message);
     },
     onSettled: () => void refreshRules(client, 1),
+  });
+}
+
+export function useAddTemplates() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (keys: TemplateKey[]) => send(api.rules.templates.$post({ json: { keys } })),
+    onSuccess({ length }) {
+      if (length === 0) toast.info('You had these rules already');
+      else {
+        toast.success(`${plural(length, 'rule')} added`, {
+          description: `${length === 1 ? 'It files' : 'They file'} what you import from now on.`,
+        });
+      }
+    },
+    onSettled: () => void refreshAfterChange(client),
   });
 }
 

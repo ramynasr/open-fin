@@ -1,10 +1,9 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Toaster, toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { today } from '@/shared/dates';
-import { type BulkResult, exportName, type TransactionRow } from '@/shared/transactions';
+import type { BulkResult, TransactionRow } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
-import { renderWithReference, testId } from '@/web/lib/testing';
+import { browserAhead, renderWithReference, testId } from '@/web/lib/testing';
 import { AccountTransactions } from './account-transactions';
 import { partlyFound, refusal, type SentRequest, stubServer, testRow } from './testing';
 
@@ -340,6 +339,7 @@ describe('the bulk bar', () => {
   });
 
   it('exports what is selected as a file, and keeps it selected', async () => {
+    browserAhead();
     const files: Blob[] = [];
     const started: string[] = [];
     vi.spyOn(URL, 'createObjectURL').mockImplementation((file) => {
@@ -358,7 +358,7 @@ describe('the bulk bar', () => {
     select('Kiosk');
     await choose('Export as CSV');
     await screen.findByText(/^Exported to transactions-/);
-    expect(started).toEqual([exportName(today())]);
+    expect(started).toEqual(['transactions-2026-04-30.csv']);
     expect(await files[0]?.text()).toBe('Date,Payee');
     isBroken = true;
     await choose('Export as CSV');

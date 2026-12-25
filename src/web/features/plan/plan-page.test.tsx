@@ -73,6 +73,7 @@ const item = (id: number, more: Partial<PlanItem> = {}): PlanItem => ({
 });
 
 const base: PlanSource = {
+  movedToGoals: new Map(),
   lines: [
     line(101, '2026-05-02', -3_000, groceries),
     line(102, '2026-05-03', -1_250, car),
@@ -552,7 +553,13 @@ it('changes how other spending is estimated', async () => {
 
 const planLine = (one: LedgerLine | undefined, fromGoals = 0): PlanLine => {
   if (!one) throw new Error('No line');
-  return { ...one, counted: -one.amount - fromGoals, fromGoals, canBeBill: one.amount < 0 };
+  return {
+    ...one,
+    counted: -one.amount - fromGoals,
+    fromGoals,
+    toGoals: 0,
+    canBeBill: one.amount < 0,
+  };
 };
 it('opens the lines of a figure, and counts one of them as a bill', async () => {
   const changes = open(answerFor(), {

@@ -5,6 +5,7 @@ import { HTTPException } from 'hono/http-exception';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { accounts } from '../db/schema/index.ts';
+import { today, todayHeader } from '../shared/dates.ts';
 import { features } from '../shared/features.ts';
 import { fail } from './lib/errors.ts';
 import { addAccount, testApp } from './lib/testing.ts';
@@ -35,6 +36,15 @@ describe('API', () => {
       error: { code: 'not_found', message: 'No endpoint at GET /api/nope' },
     });
   });
+
+  it.each(['/api/health', '/api/nope', '/api/accounts/nope', '/api/transactions/export'])(
+    'says in every answer what day it is here: %s',
+    async (path) => {
+      const before = today();
+      const { headers } = await app.request(path);
+      expect([before, today()]).toContain(headers.get(todayHeader));
+    },
+  );
 
   it('hides the details of an unexpected failure', async () => {
     const failing = testApp().app;

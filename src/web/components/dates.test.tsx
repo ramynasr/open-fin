@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { ComponentProps, FormEvent } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DateRangeSpec } from '@/shared/dates';
-import { Held } from '@/web/lib/testing';
+import { browserAhead, Held } from '@/web/lib/testing';
 import { DatePicker } from './date-picker';
 import { DateRangePicker } from './date-range-picker';
 import { MonthSwitcher } from './month-switcher';
@@ -332,5 +332,35 @@ describe('DateRangePicker', () => {
     await screen.findByRole('dialog');
     press('Any date');
     expect(onChange).toHaveBeenCalledWith(null);
+  });
+});
+
+describe('on a day when the browser is ahead of the server', () => {
+  it('reads "today" and a date without a year by the server', () => {
+    browserAhead();
+    const onChange = vi.fn();
+    render(<DatePicker aria-label="Date" value={null} onChange={onChange} />);
+    type('Date', 'today');
+    expect(onChange).toHaveBeenLastCalledWith('2026-04-30');
+    type('Date', 'yesterday');
+    expect(onChange).toHaveBeenLastCalledWith('2026-04-29');
+  });
+
+  it('says the dates that a rule stands for on the server', () => {
+    browserAhead();
+    const value = { kind: 'recent', count: 1, unit: 'month' } as const;
+    render(<DateRangePicker label="Dates" value={value} onChange={() => {}} />);
+    expect(screen.getByRole('button', { name: /^Dates/ }).title).toBe(
+      'Apr 1, 2026 to Apr 30, 2026',
+    );
+  });
+
+  it('leads to the month of the server', async () => {
+    browserAhead();
+    const onChange = vi.fn();
+    render(<MonthSwitcher value="2026-01" onChange={onChange} />);
+    press(/choose another month/);
+    fireEvent.click(await screen.findByRole('button', { name: 'This month' }));
+    expect(onChange).toHaveBeenCalledWith('2026-04');
   });
 });

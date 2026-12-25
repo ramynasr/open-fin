@@ -240,3 +240,50 @@ test('a form that is out of date does not take back a change from another tab', 
   await expect(stale).toHaveCount(0);
   await expect(rows(page).filter({ hasText: 'Cafés' })).toContainText('From the other tab');
 });
+
+test('templates become rules, and show as added from then on', async ({ page, freshApp }) => {
+  changeDatabase(freshApp.databasePath, (db) => {
+    const accountId = addAccount(db, { name: 'Fees and pay' }).id;
+    const originalDescription = 'FX FEE TEAL ACORN';
+    addTransaction(db, { accountId, date: today(), originalDescription, amount: -125 });
+  });
+  await page.goto(`${freshApp.url}/settings/rules`);
+  await expect(rows(page)).toHaveCount(3);
+  const opener = page.getByRole('button', { name: 'Add from templates…' });
+  await opener.click();
+  const dialog = page.getByRole('dialog', { name: 'Add from templates' });
+  const templates = dialog.getByRole('list', { name: 'Templates' }).getByRole('listitem');
+  const fees = templates.filter({ hasText: 'Currency conversion fees' });
+  await expect(fees).toContainText('Payee: Currency conversion fee · Category: Account fees');
+  await expect(fees).toContainText('Finds 1 transaction so far');
+  await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Add rules' })).toBeDisabled();
+  expect(await sideways(page)).toBe(0);
+
+  await dialog.getByRole('checkbox', { name: 'Currency conversion fees' }).click();
+  await dialog.getByRole('checkbox', { name: 'e-Transfers sent' }).press('Space');
+  await dialog.getByRole('button', { name: 'Add 2 rules' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('2 rules added')).toBeVisible();
+  await expect(opener).toBeFocused();
+  await expect(rows(page)).toHaveCount(5);
+  await expect(rows(page).nth(3)).toContainText('Note: e-Transfer sent');
+  await expect(rows(page).nth(4)).toContainText('Category: Account fees');
+
+  await opener.click();
+  await expect(fees).toContainText('Your rule “Currency conversion fees” looks for this.');
+  await expect(fees.getByText('Added', { exact: true })).toBeVisible();
+  await expect(fees.getByRole('checkbox')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // It is a rule like any other, and what it finds only changes once it is run.
+  await rows(page)
+    .nth(4)
+    .getByRole('button', { name: /^Actions for / })
+    // On a phone the message is over it for now.
+    .press('Enter');
+  await page.getByRole('menuitem', { name: 'Run on transactions so far…' }).click();
+  await page.getByRole('button', { name: 'Change 1 transaction' }).click();
+  await expect(page.getByText('1 transaction changed', { exact: true })).toBeVisible();
+});

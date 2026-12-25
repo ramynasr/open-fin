@@ -123,6 +123,8 @@ export interface PlanSource {
   goals: readonly PlanGoal[];
   /** What was paid from goals, over all the dates of the lines. */
   purchases: readonly { transactionId: string; amount: number }[];
+  /** What was put into goals with a transfer, by the line that went out. See `transfersToGoals`. */
+  movedToGoals: ReadonlyMap<string, number>;
   settings: readonly PlanSettings[];
   customIncome: ReadonlyMap<Currency, number>;
   accounts: readonly { id: string; currency: Currency }[];
@@ -248,16 +250,20 @@ export interface PlacedLine extends Place {
   line: LedgerLine;
   /** The part of it that was paid from goals, which the plan took off as it was set aside. */
   fromGoals: number;
-  /** For income what came in, and for the others what went out, less `fromGoals`. */
+  /** The part of a transfer that went into goals, which count it. */
+  toGoals: number;
+  /** For income what came in, and for the others what went out, less `fromGoals` and `toGoals`. */
   counted: number;
 }
 
 /**
  * Puts every line in its place. What was paid from a goal comes off the spending of its transaction. Of
  * a split, that is the parts with money going out, in the order they are stored, each to nothing before
- * the next. Money that came back and income are left as they are.
+ * the next. Money that came back and income are left as they are. What a transfer put into a goal counts
+ * with the goal, and comes off the transfer.
  */
-function placeLines({ lines, occurrences, purchases }: PlanSource): PlacedLine[] {
+function placeLines(source: PlanSource): PlacedLine[] {
+  const { lines, occurrences, purchases, movedToGoals } = source;
   const byId = new Map(occurrences.map((occurrence) => [occurrence.id, occurrence]));
   const left = new Map<string, number>();
   for (const { transactionId, amount } of purchases) {
@@ -275,10 +281,14 @@ function placeLines({ lines, occurrences, purchases }: PlanSource): PlacedLine[]
   return lines.flatMap((line) => {
     const place = placeOf(line, byId.get(line.recurringOccurrenceId ?? ''));
     if (!place) return [];
-    const taken = fromGoals.get(line.id) ?? 0;
+    const paid = fromGoals.get(line.id) ?? 0;
+    const moved = movedToGoals.has(line.id)
+      ? Math.min(movedToGoals.get(line.id) ?? 0, 0 - line.amount - paid)
+      : 0;
+    const taken = paid + moved;
     // From zero, because the opposite of zero would be minus zero.
     const counted = place.section === 'income' ? line.amount + taken : 0 - line.amount - taken;
-    return [{ ...place, line, fromGoals: taken, counted }];
+    return [{ ...place, line, fromGoals: paid, toGoals: moved, counted }];
   });
 }
 
@@ -375,6 +385,8 @@ export interface MoneyRow {
   transactionId: string | null;
   /** The part that was paid from goals and is not in `amount`. */
   fromGoals: number;
+  /** The part that went into goals and counts there, and is not in `amount`. */
+  toGoals: number;
   leftOut: LeftOut | null;
   /** Left out as a one-off, and the owner can count it in: a mark is for a whole split, which came in. */
   canCount: boolean;
@@ -545,6 +557,7 @@ function moneySection(
         ...{ amount: sumOf(lines), state: 'done', isEstimate: false },
         ...{ seriesId: paid?.seriesId ?? null, occurrenceId: paid?.id ?? null },
         fromGoals: lines.reduce((sum, { fromGoals }) => sum + fromGoals, 0),
+        toGoals: lines.reduce((sum, { toGoals }) => sum + toGoals, 0),
         canCount: leftOut === 'one-off' && wholeOf(source, line.transactionId) > 0,
       };
     }),
@@ -552,11 +565,11 @@ function moneySection(
   const expected = open.filter(isOpenIn(section)).map((occurrence): MoneyRow => {
     const { id, seriesId, kind, name, dueDate, isEstimate } = occurrence;
     return {
-      ...{ key: id, kind, name, seriesId, occurrenceId: id, transactionId: null, fromGoals: 0 },
+      ...{ key: id, kind, name, seriesId, occurrenceId: id, transactionId: null },
       ...{ date: dueDate, amount: expectedSize(occurrence), isEstimate },
       state: dueDate < on ? 'overdue' : 'expected',
       leftOut: whyOut(occurrence),
-      canCount: false,
+      ...{ fromGoals: 0, toGoals: 0, canCount: false },
     };
   });
   const all = [...done, ...expected].sort(byDate);

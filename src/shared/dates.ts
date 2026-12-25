@@ -31,6 +31,9 @@ export function toIsoDate(moment: Date): string {
 
 export const today = (): string => toIsoDate(new Date());
 
+/** On every answer of the API: the day it is to the server, which pages go by. See `useToday`. */
+export const todayHeader = 'Open-Fin-Today';
+
 const toUtc = (date: string) => Date.parse(`${date}T00:00:00Z`);
 const fromUtc = (time: number) => new Date(time).toISOString().slice(0, 10);
 

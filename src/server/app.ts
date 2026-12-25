@@ -2,6 +2,7 @@ import { extname } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import type { Database } from '../db/client.ts';
+import { today, todayHeader } from '../shared/dates.ts';
 import { accessRoutes } from './features/access/routes.ts';
 import { Access } from './features/access/service.ts';
 import { accountsRoutes } from './features/accounts/routes.ts';
@@ -99,6 +100,10 @@ export function createApp({ db, webRoot, access, allowedHosts = [] }: AppOptions
       }),
     )
     .use('/api/*', onlyCurrentData)
+    .use('/api/*', async (c, next) => {
+      await next();
+      c.header(todayHeader, today());
+    })
     .route('/', routes);
 
   if (webRoot) {

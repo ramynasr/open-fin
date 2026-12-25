@@ -3,7 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, FileInput, SearchX, Trash2 } from 'lucide-react';
 import { type ReactNode, useMemo, useRef, useState } from 'react';
 import { type Account, type AccountDetail, availableCredit } from '@/shared/accounts';
-import { type DateRangeSpec, dateRangePresets, resolveRange, today } from '@/shared/dates';
+import { type DateRangeSpec, dateRangePresets, resolveRange } from '@/shared/dates';
 import { formatMoney } from '@/shared/money';
 import { LineSeries } from '@/web/components/charts/charts';
 import { DateRangePicker } from '@/web/components/date-range-picker';
@@ -14,6 +14,7 @@ import { Badge } from '@/web/components/ui/badge';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { ApiError } from '@/web/lib/api';
 import { formatDate } from '@/web/lib/date-text';
+import { useToday } from '@/web/lib/today';
 import { useAccountDialogs } from './account-dialogs';
 import { AccountMenu } from './account-menu';
 import { AccountRegister } from './account-register';
@@ -24,7 +25,7 @@ import { findPage, focusPage, useKeptFocus } from './use-kept-focus';
 /** Give it the account as its `key`. */
 export function AccountPage({ accountId }: { accountId: string }) {
   const [spec, setSpec] = useState<DateRangeSpec>(dateRangePresets['recent-3-months']);
-  const { from, to } = resolveRange(spec, today());
+  const { from, to } = resolveRange(spec, useToday());
   const range = { to, ...(from && { from }) };
   const { data, error, refetch } = useQuery(accountQuery(accountId, range));
   // Stays on the page while another period loads, or when it cannot.

@@ -1,45 +1,10 @@
-import { globSync, readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import SqliteDatabase from 'better-sqlite3';
 import { closeDatabase, openDatabase } from '../src/db/client';
 import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing';
+import { addressOf, appPages, settle, uploadStatement } from './pages';
 import { expect, test } from './test';
 
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 640;
-
-/** Every page of the app, from its route files, so that a new page is looked at without being listed. */
-function pages(databasePath: string): string[] {
-  const db = new SqliteDatabase(databasePath, { readonly: true });
-  const idOf: Record<string, unknown> = {
-    $accountId: db
-      .prepare(`select account_id from transactions group by 1 order by count(*) desc limit 1`)
-      .pluck()
-      .get(),
-    $trackerId: db.prepare('select id from trackers order by position limit 1').pluck().get(),
-    $seriesId: db.prepare('select id from recurring_series limit 1').pluck().get(),
-    $goalId: db.prepare('select goal_id from goal_entries limit 1').pluck().get(),
-    $importId: db.prepare('select id from import_batches limit 1').pluck().get(),
-    $by: 'category',
-    $key: db.prepare(`select id from categories where name = 'Groceries'`).pluck().get(),
-  };
-  db.close();
-  return globSync('**/*.tsx', { cwd: 'src/web/routes' })
-    .filter((file) => file !== '__root.tsx' && !file.startsWith('dev/'))
-    .map((file) =>
-      file
-        .replace(/(^|\/)index\.tsx$|\.tsx$/, '')
-        // In the name of a file a dot is a slash, and a "_" keeps the page out of the one above it.
-        .split(/_?[./]/)
-        .map((part) => {
-          if (!part.startsWith('$')) return part;
-          if (!idOf[part]) throw new Error(`Say here which record stands for ${part}`);
-          return idOf[part];
-        })
-        .join('/'),
-    )
-    .map((path) => `/${path}`)
-    .sort();
-}
 
 /** The amounts that anyone could read on the page or hear from it, wherever they are written. */
 const amountsOn = (page: Page) =>
@@ -59,13 +24,6 @@ const amountsOn = (page: Page) =>
     }
     return [...new Set(texts.flatMap((text) => text.match(money) ?? []))];
   });
-
-async function settle(page: Page) {
-  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await page.waitForLoadState('networkidle');
-  await expect(page.locator('[data-slot=skeleton]')).toHaveCount(0);
-  await expect(page.getByRole('status').filter({ hasText: /loading/i })).toHaveCount(0);
-}
 
 /** What the filter, the grouping and the view can do to pages with figures. */
 const views = [
@@ -87,26 +45,11 @@ const views = [
   '/reports/print?date=recent-6-month&view=matrix&amount=1000..500000',
 ];
 
-/** An import that waits for the owner, because the seed data has none. */
-async function uploadStatement(page: Page, url: string) {
-  const { accounts } = await (await page.request.get(`${url}/api/reference`)).json();
-  const response = await page.request.post(`${url}/api/imports`, {
-    multipart: {
-      accountId: accounts[0].id,
-      file: {
-        name: 'signed.csv',
-        mimeType: 'text/csv',
-        buffer: readFileSync('fixtures/imports/signed.csv'),
-      },
-    },
-  });
-  expect(response.status()).toBe(201);
-}
-
 test('no page shows an amount while amounts are hidden', async ({ page, freshApp }) => {
   test.setTimeout(240_000);
   await uploadStatement(page, freshApp.url);
-  const all = [...pages(freshApp.databasePath), ...views];
+  const pages = appPages().map((one) => addressOf(one, freshApp.databasePath).path);
+  const all = [...pages, ...views];
   const hide = (hideAmounts: boolean) =>
     page.request.patch(`${freshApp.url}/api/data/preferences`, { data: { hideAmounts } });
 

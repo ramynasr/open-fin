@@ -96,7 +96,8 @@ test('a report is saved, and opened again from the list', async ({ page, freshAp
 
   await page.goto(`${freshApp.url}/reports`);
   await page.getByRole('link', { name: 'Saved reports' }).press('Enter');
-  await expect(page.getByText('Spending by payee, per month')).toBeVisible();
+  const listed = page.locator('[data-row]').filter({ hasText: 'Payees by month' });
+  await expect(listed).toContainText('Spending by payee, per month');
   await page.getByRole('link', { name: 'Payees by month' }).press('Enter');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Payees by month');
   await expect(matrix(page).getByRole('columnheader').first()).toHaveText('Payee');
@@ -122,9 +123,13 @@ test('a report is saved, and opened again from the list', async ({ page, freshAp
   await expect(page.getByRole('button', { name: 'Save…' })).toBeFocused();
   await page.goto(`${freshApp.url}/reports/saved`);
   await expect(page.getByText('Spending by payee, per year')).toBeVisible();
-  await page.getByRole('button', { name: 'Actions for Payees by month' }).press('Enter');
-  await page.getByRole('menuitem', { name: 'Delete…' }).press('Enter');
-  await page.getByRole('button', { name: 'Delete report' }).press('Enter');
+  // The other one is from the demo data.
+  for (const name of ['Payees by month', 'Eating out, month by month']) {
+    await page.getByRole('button', { name: `Actions for ${name}` }).press('Enter');
+    await page.getByRole('menuitem', { name: 'Delete…' }).press('Enter');
+    await page.getByRole('button', { name: 'Delete report' }).press('Enter');
+    await expect(page.getByRole('link', { name, exact: true })).toHaveCount(0);
+  }
   await expect(page.getByRole('heading', { name: 'No saved reports yet' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Your reports' })).toBeFocused();
   expect(await overflow(page)).toBe(0);
