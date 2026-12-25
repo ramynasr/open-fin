@@ -74,6 +74,8 @@ test('tags are added, created and removed', async ({ page, app }) => {
   await leave(page);
   await choose(page, 'Tags', 'Spinnaker', 'Create “Spinnaker”');
   await leave(page);
+  // The server creates it, which can take a while. Without it there is nothing to take the focus.
+  await expect(tags.getByRole('button', { name: 'Remove Spinnaker' })).toBeVisible();
   await tags.getByRole('button', { name: 'Remove Cottage' }).press('Enter');
   await expect(tags.getByRole('button', { name: 'Remove Cottage' })).toHaveCount(0);
   await expect(tags.getByRole('button', { name: 'Remove Spinnaker' })).toBeFocused();
