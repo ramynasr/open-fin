@@ -906,8 +906,9 @@ what happened on each day.
 - **Totals** are of transactions and open occurrences, per currency. Dismissed ones do not count, nor does
   what moves between two of the chosen accounts (`counted`): of a split, only the part that is a transfer.
   Days outside the month have totals of their own and are not in those of the month.
-- As above, nothing falls due when an account of the series is closed, and the page says when `horizon` is
-  before the end of the month.
+- As above, nothing falls due when an account of the series is closed, only the side of the amount counts
+  when the accounts have different currencies, and the page says when `horizon` is before the end of the
+  month.
 
 ## Comparing periods
 

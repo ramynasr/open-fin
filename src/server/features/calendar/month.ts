@@ -26,6 +26,7 @@ import { inIds } from '../../lib/in-ids.ts';
 import { listOccurrences } from '../recurring/read.ts';
 import { readTransfers } from '../transactions/links.ts';
 
+type AccountRow = typeof accounts.$inferSelect;
 type EnteredEntry = Extract<CalendarEntry, { source: 'transaction' }>;
 
 /** What happened, is due and was dismissed on each day of a month, with the weeks around it full. */
@@ -37,9 +38,9 @@ export function readMonth(db: Db, query: CalendarMonthQuery, on: string): Calend
   const found = query.account ? all.filter(({ id }) => query.account?.includes(id)) : all;
   if (query.account && found.length < query.account.length) fail(404, 'No such account');
   const chosen = new Set(found.map(({ id }) => id));
-  const closed = new Set(all.filter(({ closedAt }) => closedAt !== null).map(({ id }) => id));
+  const byId = new Map(all.map((account) => [account.id, account]));
 
-  const { horizon, entries: due } = dueEntries(db, grid, { chosen, closed, on });
+  const { horizon, entries: due } = dueEntries(db, grid, { chosen, accounts: byId, on });
   const entered = enteredEntries(db, grid, chosen);
   const byDay = Map.groupBy(
     // What repeats comes first, and of that what is still to happen: a day may not show everything.
@@ -59,20 +60,28 @@ export function readMonth(db: Db, query: CalendarMonthQuery, on: string): Calend
 
 /**
  * Open and dismissed occurrences on the day they are due. A paid one is in the calendar through its
- * transaction. As in a projection, nothing falls due when an account of the series is closed.
+ * transaction. As in a projection, nothing falls due when an account of the series is closed, and
+ * only the side that the amount belongs to counts when the accounts have different currencies.
  */
 function dueEntries(
   db: Db,
   range: DateRange,
-  { chosen, closed, on }: { chosen: Set<string>; closed: Set<string>; on: string },
+  {
+    chosen,
+    accounts: byId,
+    on,
+  }: { chosen: Set<string>; accounts: ReadonlyMap<string, AccountRow>; on: string },
 ): { horizon: string; entries: CalendarEntry[] } {
   const { horizon, occurrences } = listOccurrences(db, range, on);
   const entries = occurrences.flatMap((occurrence): CalendarEntry[] => {
     const { id, seriesId, name, kind, currency, isEstimate, accountId, toAccountId } = occurrence;
     if (occurrence.status === 'paid') return [];
-    if (closed.has(accountId) || (toAccountId && closed.has(toAccountId))) return [];
+    const from = byId.get(accountId);
+    const target = toAccountId ? byId.get(toAccountId) : undefined;
+    if (from?.closedAt || target?.closedAt) return [];
     const leaves = chosen.has(accountId);
-    const arrives = toAccountId !== null && chosen.has(toAccountId);
+    const arrives =
+      toAccountId !== null && chosen.has(toAccountId) && target?.currency === from?.currency;
     if (!leaves && !arrives) return [];
     const isDismissed = occurrence.status === 'dismissed';
     const amount = leaves ? occurrence.amount : -occurrence.amount;

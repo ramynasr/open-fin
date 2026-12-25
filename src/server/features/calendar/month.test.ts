@@ -200,6 +200,17 @@ it('counts a transfer only when it leaves the chosen accounts', async () => {
   expect((await read({ month: last })).totals).toMatchObject([{ in: 0, out: -300 }]);
 });
 
+it('counts a transfer on the side of its amount only, once the currencies differ', async () => {
+  const savings = addAccount(db, { name: 'Savings', type: 'savings' }).id;
+  await addSeries({ kind: 'transfer', toAccountId: savings, amount: -80, startDate: on15(next) });
+  expect((await read({ month: next })).totals).toEqual([]);
+  await call('PATCH', `/accounts/${savings}`, { currency: 'USD' });
+  const month = await read({ month: next });
+  expect(dayOf(month, on15(next)).entries).toMatchObject([{ accountId: everyday, counted: -80 }]);
+  expect(month.totals).toEqual([{ currency: 'CAD', in: 0, out: -80 }]);
+  expect(dayOf(await read({ month: next, account: savings }), on15(next)).entries).toEqual([]);
+});
+
 it('counts the rest of a split of which one part is a transfer', async () => {
   const savings = addAccount(db, { name: 'Savings', type: 'savings' }).id;
   const date = on15(last);
