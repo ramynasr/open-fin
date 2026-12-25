@@ -1,19 +1,24 @@
 import { useNavigate } from '@tanstack/react-router';
 import { accountIdsText, defaultSpan, type Span, spans } from '@/shared/calendar';
-import { isoDate } from '@/shared/dates';
+import { isoDate, monthKey } from '@/shared/dates';
 import { currencies } from '@/shared/money';
 import { ownSearch } from '@/web/lib/search-params';
 
 export const calendarSearch = ownSearch({
+  /** The projected balances, unless it is the month. */
+  view: ['month'],
+  /** The month to show, when that is not the current one. */
+  month: (text) => monthKey.safeParse(text).success,
   span: spans,
-  /** The accounts it is about. Without it, the server chooses: the cash accounts. */
+  /** The accounts it is about. Without it, the server chooses: see `ProjectionQuery` and the month's. */
   account: (text) => accountIdsText.safeParse(text).success,
   overdue: ['out'],
-  /** The day whose events are open beside the page, and in which currency. */
+  /** The day that is open beside the page, and for the projection in which currency. */
   day: (text) => isoDate.safeParse(text).success,
   currency: currencies,
 });
 export type CalendarSearch = ReturnType<typeof calendarSearch>;
+export type OnChange = (changes: Partial<CalendarSearch>) => void;
 
 export const spanLabels: Record<Span, string> = {
   '2w': 'Next 2 weeks',

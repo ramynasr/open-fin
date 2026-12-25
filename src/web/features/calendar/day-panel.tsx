@@ -1,14 +1,12 @@
 import { Link } from '@tanstack/react-router';
-import { ArrowUpRight } from 'lucide-react';
-import { useRef } from 'react';
 import type { ExpectedEvent } from '@/shared/calendar';
-import { filterToParams } from '@/shared/filters';
 import type { CurrencyProjection } from '@/shared/projection';
 import { Money } from '@/web/components/money';
-import { Button, buttonVariants } from '@/web/components/ui/button';
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/web/components/ui/sheet';
+import { Button } from '@/web/components/ui/button';
+import { SheetDescription, SheetTitle } from '@/web/components/ui/sheet';
 import { useTransactionEditor } from '@/web/features/transactions/use-transaction-editor';
 import { formatDate } from '@/web/lib/date-text';
+import { DaySheet, RegisterLink } from './day-sheet';
 import {
   describeEvent,
   EventMarks,
@@ -32,15 +30,10 @@ interface DayPanelProps {
 
 /** What happens on one day of a projection, in a panel at the side. */
 export function DayPanel({ open, nameOf, onClose }: DayPanelProps) {
-  // What was open stays in the panel while it slides out.
-  const last = useRef<OpenDay | null>(null);
-  if (open) last.current = open;
   return (
-    <Sheet open={open !== null} onOpenChange={(isOpen) => !isOpen && onClose()}>
-      <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
-        {last.current && <Day {...last.current} nameOf={nameOf} />}
-      </SheetContent>
-    </Sheet>
+    <DaySheet open={open} onClose={onClose}>
+      {(shown) => <Day {...shown} nameOf={nameOf} />}
+    </DaySheet>
   );
 }
 
@@ -79,23 +72,7 @@ function Day({ date, projection, nameOf }: OpenDay & { nameOf: NameOf }) {
           </ul>
         )}
       </div>
-      {entered.length > 0 && (
-        <div className="border-t bg-muted/50 px-5 py-3">
-          <Link
-            to="/transactions"
-            // The register keeps its filter under the same names.
-            search={
-              filterToParams({
-                accountIds: accounts.map(({ id }) => id),
-                dates: { kind: 'fixed', from: date, to: date },
-              }) as never
-            }
-            className={buttonVariants({ variant: 'outline' })}
-          >
-            Open in Transactions <ArrowUpRight aria-hidden />
-          </Link>
-        </div>
-      )}
+      {entered.length > 0 && <RegisterLink date={date} accountIds={accounts.map(({ id }) => id)} />}
       {editor.dialog}
     </>
   );

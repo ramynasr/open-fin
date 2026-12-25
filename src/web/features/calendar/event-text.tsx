@@ -6,6 +6,7 @@ import { Badge } from '@/web/components/ui/badge';
 import { formatDate } from '@/web/lib/date-text';
 
 export type ShownEvent = ProjectedEvent<ExpectedEvent>;
+type Due = Extract<ExpectedEvent, { source: 'occurrence' }>;
 /** The name of an account by its id. */
 export type NameOf = (accountId: string) => string;
 
@@ -26,16 +27,21 @@ export function eventName(event: ExpectedEvent): string {
 /** What kind of thing it is, in a few words. */
 export function describeEvent(event: ExpectedEvent, nameOf: NameOf): string {
   switch (event.source) {
-    case 'occurrence': {
-      const { kind, otherAccountId, amount } = event;
-      if (!otherAccountId) return kindNames[kind];
-      return `Transfer ${amount < 0 ? 'to' : 'from'} ${nameOf(otherAccountId)}`;
-    }
+    case 'occurrence':
+      return describeKind(event, nameOf);
     case 'transaction':
       return 'Entered ahead';
     case 'balance':
       return 'You gave the balance of this day';
   }
+}
+/** "Bill", or "Transfer to Savings" */
+export function describeKind(
+  { kind, otherAccountId, amount }: Pick<Due, 'kind' | 'otherAccountId' | 'amount'>,
+  nameOf: NameOf,
+): string {
+  if (!otherAccountId) return kindNames[kind];
+  return `Transfer ${amount < 0 ? 'to' : 'from'} ${nameOf(otherAccountId)}`;
 }
 const kindNames = {
   income: 'Income',

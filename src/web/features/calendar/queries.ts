@@ -17,6 +17,18 @@ export const projectionOptions = ({
   });
 };
 
+const monthOptions = ({ month, account }: Pick<CalendarSearch, 'month' | 'account'>) => {
+  const query = { month, account };
+  return featureQuery({
+    queryKey: ['calendar', 'month', query],
+    dependsOn: ['transactions', 'accounts', 'recurring', 'payees'],
+    queryFn: () => send(api.calendar.month.$get({ query })),
+  });
+};
+
+export const useCalendarMonth = (search: CalendarSearch) =>
+  useQuery({ ...monthOptions(search), placeholderData: keepPreviousData });
+
 /** The last answer stays while the next is loading. */
 export const useProjection = (search: CalendarSearch) =>
   useQuery({ ...projectionOptions(search), placeholderData: keepPreviousData });
