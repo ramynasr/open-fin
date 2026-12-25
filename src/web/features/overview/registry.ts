@@ -6,6 +6,7 @@ import {
   SpendingByMonthCard,
 } from '@/web/features/reports/month-cards';
 import { SpendingMonthCard, TopCategoriesCard } from '@/web/features/spending/spending-cards';
+import { TrackersCard } from '@/web/features/trackers/trackers-card';
 import { RecentCard, ReviewCard } from '@/web/features/transactions/transaction-cards';
 import type { SectionPath } from '@/web/lib/nav';
 
@@ -44,4 +45,5 @@ export const overviewCards: readonly OverviewCardEntry[] = [
   { id: 'recent', title: 'Recent transactions', detail: '/transactions', Card: RecentCard },
   { id: 'to-review', title: 'To review', detail: '/transactions', Card: ReviewCard },
   { id: 'accounts', title: 'Account balances', detail: '/accounts', Card: AccountsCard },
+  { id: 'trackers', title: 'Trackers', detail: '/trackers', Card: TrackersCard },
 ];

@@ -15,6 +15,7 @@ const titles = [
   'Recent transactions',
   'To review',
   'Account balances',
+  'Trackers',
 ];
 const card = (page: Page, title: string) => page.getByRole('region', { name: title, exact: true });
 const shownCards = (page: Page) =>
@@ -32,7 +33,7 @@ const openPage = (page: Page, title: string) =>
 const canadian = (page: Page) =>
   page.getByRole('region', { name: 'Canadian dollars', exact: true });
 
-test('has eight cards with the figures of the ledger', async ({ page, app }) => {
+test('has nine cards with the figures of the ledger', async ({ page, app }) => {
   const { from } = periodRange(addPeriods(month, -11));
   const lines = inCurrency(readLines(app.databasePath, { from, to: today() }), 'CAD');
   const own = lines.filter(({ date }) => date.startsWith(month));
@@ -112,6 +113,13 @@ test('each card leads to a page with the same figure', async ({ page }) => {
   await openPage(page, 'Account balances');
   await expect(page).toHaveURL('/accounts');
   await expect(page.locator('[data-row]', { hasText: name }).first()).toContainText(balance);
+  await back();
+
+  const tracker = card(page, 'Trackers').getByRole('listitem').first();
+  const [spentThere = ''] = /\$[\d,.]+/.exec(await tracker.innerText()) ?? [];
+  await openPage(page, 'Trackers');
+  await expect(page).toHaveURL('/trackers');
+  await expect(page.getByRole('article').first()).toContainText(spentThere);
 });
 
 test('a category on its card opens the lines behind it', async ({ page }) => {
@@ -120,7 +128,10 @@ test('a category on its card opens the lines behind it', async ({ page }) => {
   const first = card(page, 'Top categories').getByRole('listitem').first();
   const amount = /\$[\d,.]+/.exec(await first.innerText())?.[0] as string;
   await first.getByRole('link').press('Enter');
-  await expect(page.getByRole('dialog')).toContainText(amount);
+  await expect(page).toHaveURL(/\/reports\/category\//);
+  await expect(page.locator('main .bg-card', { hasText: /^Spent, / }).first()).toContainText(
+    amount,
+  );
 });
 
 async function openPanel(page: Page): Promise<Locator> {
@@ -150,7 +161,7 @@ test('hiding one and moving two by keyboard alone is kept', async ({ page, fresh
   for (let place = 7; place >= 1; place -= 1) {
     stored = saved(page);
     await page.keyboard.press('ArrowUp');
-    await expect(panel.getByText(`Account balances is now ${place} of 8`)).toBeAttached();
+    await expect(panel.getByText(`Account balances is now ${place} of 9`)).toBeAttached();
     await stored;
   }
   await expect(panel.getByRole('button', { name: 'Move Account balances' })).toBeFocused();
@@ -170,6 +181,7 @@ test('hiding one and moving two by keyboard alone is kept', async ({ page, fresh
     'Income by month',
     'Recent transactions',
     'To review',
+    'Trackers',
   ];
   expect(await shownCards(page)).toEqual(expected);
   await page.reload();
@@ -216,7 +228,7 @@ test('a card can be dragged, with a finger on a phone', async ({ page, freshApp,
     await page.mouse.up();
   }
   await stored;
-  await expect(panel.getByText('To review is now 2 of 8')).toBeAttached();
+  await expect(panel.getByText('To review is now 2 of 9')).toBeAttached();
   await page.reload();
   await settled(page);
   expect((await shownCards(page)).slice(0, 3)).toEqual([
@@ -233,7 +245,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await settled(page);
     expect(await overflow(page)).toBe(0);
     const panel = await openPanel(page);
-    await expect(panel.getByRole('switch')).toHaveCount(8);
+    await expect(panel.getByRole('switch')).toHaveCount(9);
     expect(await overflow(page)).toBe(0);
   });
 }

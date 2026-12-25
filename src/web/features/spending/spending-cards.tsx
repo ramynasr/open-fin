@@ -6,6 +6,7 @@ import type { Spending } from '@/shared/spending';
 import { DeltaBadge } from '@/web/components/delta-badge';
 import { Money } from '@/web/components/money';
 import { cardLink, OtherCurrencies, OverviewCard } from '@/web/components/overview-card';
+import { detailLink } from '@/web/features/reports/detail-search';
 import { periodLabel } from '@/web/features/reports/report-search';
 import { shareText } from '@/web/features/reports/report-table';
 import { neutralColor, seriesColor } from '@/web/lib/chart-colors';
@@ -14,9 +15,11 @@ import { spendingQueryOptions } from './queries';
 import { RunningChart } from './running-chart';
 import {
   compareLabel,
+  groupTarget,
   missingText,
   openFigure,
   readSearch,
+  type SpendingState,
   spanLabel,
   spendingSearch,
   withoutIncomeAlone,
@@ -27,9 +30,10 @@ const shownCategories = 5;
 
 /** What `/spending` shows when it is opened without settings, so the two cards share one request. */
 function useThisMonth() {
-  const { query, filter } = readSearch(spendingSearch({}), today());
+  const state = readSearch(spendingSearch({}), today());
+  const { query, filter } = state;
   const options = spendingQueryOptions(query, filter);
-  return { query, spending: useQuery({ ...options, select: withoutIncomeAlone }) };
+  return { state, query, spending: useQuery({ ...options, select: withoutIncomeAlone }) };
 }
 
 /** Amounts of the other currencies in which there was any spending in the period. */
@@ -110,7 +114,7 @@ function MonthSoFar({ spending, period }: { spending: Spending; period: string }
 }
 
 export function TopCategoriesCard() {
-  const { query, spending } = useThisMonth();
+  const { state, query, spending } = useThisMonth();
   return (
     <OverviewCard
       title="Top categories"
@@ -120,12 +124,12 @@ export function TopCategoriesCard() {
       isEmpty={({ current }) => !current.currencies.some(({ total }) => total.count > 0)}
       empty="Nothing spent this month yet. The categories you spend most in show here."
     >
-      {(data) => <TopCategories spending={data} />}
+      {(data) => <TopCategories spending={data} state={state} />}
     </OverviewCard>
   );
 }
 
-function TopCategories({ spending }: { spending: Spending }) {
+function TopCategories({ spending, state }: { spending: Spending; state: SpendingState }) {
   const [section] = spending.current.currencies;
   if (!section) return null;
   const { currency, groups } = section;
@@ -137,8 +141,7 @@ function TopCategories({ spending }: { spending: Spending }) {
           <li key={key} className="space-y-1">
             <div className="flex items-baseline gap-2">
               <Link
-                to="/spending"
-                search={openFigure({ currency, group: { keys: [key] } }) as never}
+                {...detailLink(groupTarget(state, key, today()))}
                 className={`min-w-0 truncate ${cardLink}`}
               >
                 {name}

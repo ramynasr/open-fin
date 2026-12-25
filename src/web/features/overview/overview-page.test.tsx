@@ -8,6 +8,7 @@ import type { LedgerLine } from '@/shared/ledger';
 import type { PlacedCard } from '@/shared/overview';
 import { buildReport, reportQuery } from '@/shared/reports';
 import { buildSpending, spendingQuery } from '@/shared/spending';
+import { type TrackerSettings, trackerFigures, trackerLines } from '@/shared/trackers';
 import { App } from '@/web/app';
 import { PrivacyProvider } from '@/web/components/money';
 import {
@@ -70,6 +71,10 @@ const base = [
   line('2026-05-04', -4500, [car], { currency: 'USD', accountId: testId(3) }),
   line('2026-05-15', 310000, [pay]),
 ];
+const tracked: TrackerSettings = {
+  ...{ name: 'Food at home', kind: 'category', itemIds: [food], accountIds: null },
+  ...{ currency: 'CAD', monthlyTarget: 20_000, averageMonths: 3 },
+};
 const accounts = {
   groups: groupAccounts([
     testAccount(1, 'Everyday', { balance: 250000 }),
@@ -134,6 +139,16 @@ function serve({ lines = base, since = '2025-01-01', stored = [], answer }: Reco
               currencies: [{ currency: 'CAD', count: 1234, in: 700, out: -9900, net: -9200 }],
             }
           : { count: 0, partly: 0, currencies: [] };
+      case '/api/trackers': {
+        const { figures } = trackerFigures(trackerLines(lines, tracked), tracked, 80, {
+          on,
+          since,
+        });
+        const about = { id: testId(50), name: tracked.name, settings: tracked, problem: null };
+        const trackers = [{ ...about, gone: { items: 0, accounts: 0 }, figures }];
+        const range = { from: '2026-05-01', to: on };
+        return { month: '2026-05', range, since, trackers: lines.length > 0 ? trackers : [] };
+      }
       case '/api/accounts':
         return lines.length > 0 ? accounts : { groups: [], hiddenCount: 0 };
       default:
@@ -192,6 +207,10 @@ describe('the cards', () => {
     expect(spending).toMatch(/\$100\.00 by this day in Apr 2026/);
     expect(spending).toMatch(/Also US\$45\.00 in USD/);
     expect(await textOf('Top categories')).toMatch(/Food.*84\.2%.*\$80\.00.*Car.*15\.8%.*\$15\.00/);
+    const food = within(await card('Top categories')).getByRole('link', { name: 'Food' });
+    expect(food.getAttribute('href')).toBe(
+      `/reports/category/${testId(10)}?date=recent-1-month&type=spending`,
+    );
     expect(await textOf('Spending by month')).toMatch(/\$255\.00/);
     expect(await textOf('Income by month')).toMatch(/\$6,100\.00/);
     expect(await textOf('Cash flow')).toMatch(/\$5,845\.00.*In \$6,100\.00, out \$255\.00/);
@@ -200,6 +219,7 @@ describe('the cards', () => {
     const balances = await textOf('Account balances');
     expect(balances).toMatch(/Cash\$12,500\.00Everyday\$2,500\.00Savings\$10,000\.00/);
     expect(balances).toMatch(/Credit-US\$45\.00Travel card-US\$45\.00/);
+    expect(await textOf('Trackers')).toMatch(/May 2026.*Food at home.*\$80\.00 of \$200\.00/);
   });
 
   it('ask for each thing once, and two cards share what both need', async () => {
@@ -214,6 +234,7 @@ describe('the cards', () => {
       '/api/reference',
       '/api/reports',
       '/api/spending',
+      '/api/trackers',
       '/api/transactions',
       '/api/transactions/totals',
     ]);
@@ -245,7 +266,7 @@ describe('the cards', () => {
     serve({ lines: [], since: null });
     open();
     for (const title of titles) {
-      expect(await textOf(title), title).toMatch(/no |nothing/i);
+      expect(await textOf(title), title).toMatch(/no |nothing|follow what you spend/i);
       expect(within(await card(title)).queryByRole('alert')).toBeNull();
     }
   });
@@ -327,6 +348,7 @@ describe('the arrangement', () => {
     await card('Account balances');
     expect(shownCards()).toEqual([
       'Account balances',
+      'Trackers',
       // These follow the cash flow by default, which is hidden here.
       'Recent transactions',
       'To review',
@@ -361,7 +383,7 @@ describe('the arrangement', () => {
     await waitFor(() =>
       expect(shownCards().slice(0, 2)).toEqual(['Top categories', 'Spending this month']),
     );
-    expect(within(panel).getByText('Top categories is now 1 of 8')).toBeTruthy();
+    expect(within(panel).getByText('Top categories is now 1 of 9')).toBeTruthy();
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Move Top categories');
     await waitFor(() => expect(saves(sent)).toHaveLength(1));
     expect(

@@ -1,5 +1,6 @@
 import { infiniteQueryOptions, keepPreviousData, useQuery } from '@tanstack/react-query';
 import { today } from '@/shared/dates';
+import type { DetailQuery } from '@/shared/detail';
 import { type Filter, filterToParams } from '@/shared/filters';
 import type { ExportLayout } from '@/shared/report-table';
 import { type Drill, drillToParams, type ReportConfig } from '@/shared/reports';
@@ -28,6 +29,19 @@ export const reportQueryOptions = (config: Partial<ReportConfig>, filter: Filter
 /** A report for a page or card. The last one stays while the next is loading. */
 export const useReport = (config: Partial<ReportConfig>, filter: Filter) =>
   useQuery({ ...reportQueryOptions(config, filter), placeholderData: keepPreviousData });
+
+/** All about one category, payee or tag. The last answer stays while other dates are loading. */
+export function useDetail(own: DetailQuery, filter: Filter) {
+  const query = { ...own, ...filterToParams(filter) };
+  return useQuery({
+    ...featureQuery({
+      queryKey: ['reports', 'detail', query, today()],
+      dependsOn,
+      queryFn: () => send(api.reports.detail.$get({ query })),
+    }),
+    placeholderData: keepPreviousData,
+  });
+}
 
 /** The lines behind one figure of a report, page by page. */
 export const reportLinesOptions = (config: Partial<ReportConfig>, filter: Filter, drill: Drill) => {

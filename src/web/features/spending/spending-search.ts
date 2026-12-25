@@ -7,22 +7,26 @@ import {
 } from '@/shared/comparison';
 import {
   type DateRange,
+  type DateRangeSpec,
   daysInRange,
   type PeriodUnit,
   periodOf,
   periodRange,
   periodUnit,
 } from '@/shared/dates';
+import type { DetailType } from '@/shared/detail';
 import { type Filter, filterFromParams, filterSearch } from '@/shared/filters';
-import { type Currency, currencies } from '@/shared/money';
+import { currencies } from '@/shared/money';
 import { type Drill, drillQuery, drillToParams } from '@/shared/reports';
 import {
   historyRange,
   type Spending,
   type SpendingSection,
+  shownPeriods,
   spendingGroupings,
   spendingQuery,
 } from '@/shared/spending';
+import type { DetailTarget } from '@/web/features/reports/detail-search';
 import { periodLabel } from '@/web/features/reports/report-search';
 import { ownSearch } from '@/web/lib/search-params';
 import type { OwnParams } from '@/web/lib/url-filter';
@@ -34,7 +38,6 @@ export type View = (typeof views)[number];
 const { period } = spendingQuery.shape;
 const { group } = drillQuery.shape;
 const isPeriod = (text: string) => period.safeParse(text).success;
-const allPeriods = 'all';
 const ownParams = ownSearch({
   /** The length of the current period, which a link without `period` keeps moving with today. */
   per: units,
@@ -47,8 +50,8 @@ const ownParams = ownSearch({
   currency: currencies,
   /** Set when the figure is of income and not of spending. */
   part: ['income'],
-  /** One of the last twelve periods, or `all` of them. Without it, the period of the page. */
-  bar: (text) => text === allPeriods || isPeriod(text),
+  /** One of the last twelve periods. Without it, the period of the page. */
+  bar: isPeriod,
   group: (text) => group.safeParse(text).success,
   /** Everything up to and including this day of the period. */
   until: (text) => /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(Date.parse(text)),
@@ -101,6 +104,8 @@ export function readSearch(search: SpendingSearch, on: string) {
   return { query, unit, filter, view: search.view ?? 'bars', open: readOpen(search, query, on) };
 }
 
+export type SpendingState = ReturnType<typeof readSearch>;
+
 /** The figure whose lines are open, and the filter with the dates that go with it. */
 function readOpen(search: SpendingSearch, { period }: { period: string }, on: string) {
   const { currency, part, bar, group: text, until } = search;
@@ -111,7 +116,7 @@ function readOpen(search: SpendingSearch, { period }: { period: string }, on: st
   const drill: Drill = drillQuery.parse({
     currency,
     part,
-    period: day || bar === allPeriods ? undefined : (bar ?? period),
+    period: day ? undefined : (bar ?? period),
     group: text,
   });
   return { drill, dates: day ? { from, to: day } : historyRange(period, on) };
@@ -127,18 +132,22 @@ export const openFigure = ({ period, ...drill }: Drill, until?: string): OwnPara
 });
 
 /**
- * What pressing a group opens: the lines behind it, in the panel. Those of the period, or of all twelve
- * that the page shows. `part` is set for a source of income. F13 changes this function, and only
- * this, to lead to the page of that category, payee or tag.
+ * What pressing a group opens: the page of that category, payee or tag, over the same period, or over
+ * all twelve that the page shows. Dates that end today stay a rule, so that a link to them moves on.
+ * The `type` is that of a source of income.
  */
-export const groupTarget = (
-  currency: Currency,
+export function groupTarget(
+  { query: { by, period }, unit, filter }: Pick<SpendingState, 'query' | 'unit' | 'filter'>,
   key: string,
-  { part, isAllPeriods }: { part?: 'income'; isAllPeriods?: boolean } = {},
-): OwnParams => ({
-  ...openFigure({ currency, part, group: { keys: [key] } }),
-  bar: isAllPeriods ? allPeriods : undefined,
-});
+  on: string,
+  { type = 'spending', isAllPeriods }: { type?: DetailType; isAllPeriods?: boolean } = {},
+): DetailTarget {
+  const isCurrent = period === periodOf(on, unit);
+  const dates: DateRangeSpec = isCurrent
+    ? { kind: 'recent', count: isAllPeriods ? shownPeriods : 1, unit }
+    : { kind: 'fixed', ...(isAllPeriods ? historyRange(period, on) : periodRange(period)) };
+  return { by, key, type, filter: { ...filter, dates } };
+}
 
 export const withDates = (filter: Filter, { from, to }: DateRange): Filter => ({
   ...filter,
@@ -212,7 +221,10 @@ export function missingText(
 /** Leaves out currencies in which nothing was spent. They have only income, and only the flow shows it. */
 export function withoutIncomeAlone(spending: Spending): Spending {
   const { current, history } = spending;
-  const isSpentIn = ({ currency, groups }: SpendingSection) =>
-    groups.length > 0 || history.currencies.some((section) => section.currency === currency);
+  const isSpentIn = ({ currency, groups, running }: SpendingSection) =>
+    groups.length > 0 ||
+    history.currencies.some((section) => section.currency === currency) ||
+    // In the rest of a month before, which only the line of the comparison has.
+    running.compared?.some((amount) => amount !== 0);
   return { ...spending, current: { ...current, currencies: current.currencies.filter(isSpentIn) } };
 }
