@@ -4,6 +4,7 @@ import type { Feature } from '@/shared/features';
 import type { KindUpdate } from '@/shared/notifications';
 import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
+import { useOnePress } from '@/web/lib/use-one-press';
 
 /** The features whose changes can cause a notice. One that adds a kind of notice joins them. */
 const causes = [
@@ -48,10 +49,12 @@ export const noticeSettingsQuery = featureQuery({
 /**
  * Sends a change and is pending until what the pages show has caught up, so that nothing looks done
  * before it is. After a failure they are asked for again too: it may be down to what they showed.
+ * A double press sends one request.
  */
 function useChange<Variables>(change: (variables: Variables) => Promise<unknown>) {
   const client = useQueryClient();
-  return useMutation({
+  const { press } = useOnePress();
+  const mutation = useMutation({
     mutationFn: change,
     onError(error) {
       // The form says that itself, with what to do about it.
@@ -59,6 +62,8 @@ function useChange<Variables>(change: (variables: Variables) => Promise<unknown>
     },
     onSettled: () => invalidate(client, 'notifications'),
   });
+  const mutate: typeof mutation.mutate = (...change) => press(() => mutation.mutate(...change));
+  return { ...mutation, mutate };
 }
 
 export const useMarkNotice = () =>

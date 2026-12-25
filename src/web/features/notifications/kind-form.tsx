@@ -20,6 +20,8 @@ import {
   InputGroupInput,
   InputGroupText,
 } from '@/web/components/ui/input-group';
+import { ApiError } from '@/web/lib/api';
+import { referenceQueryOptions } from '@/web/lib/reference';
 import { type TypedFieldProps, useTypedValue } from '@/web/lib/use-typed-value';
 import { FormFields } from '../accounts/form-field';
 import type { DialogProps } from '../records/changes';
@@ -43,13 +45,16 @@ export function KindForm({ kind: opened, ...dialog }: DialogProps & { kind: Noti
   const [kind, setKind] = useState(opened);
   const { fields } = kind;
   const client = useQueryClient();
-  const { control, formState, getFieldState, handleSubmit, reset } = useForm<Values>({
-    defaultValues: valuesOf(kind),
-    resolver: zodResolver(settingsSchema(fields)) as Resolver<Values>,
-  });
+  const { control, formState, getFieldState, getValues, handleSubmit, reset, setValue } =
+    useForm<Values>({
+      defaultValues: valuesOf(kind),
+      resolver: zodResolver(settingsSchema(fields)) as Resolver<Values>,
+    });
   // `getFieldState` knows only of what is read here.
   const { dirtyFields: _, isDirty } = formState;
   const save = useKindUpdate();
+  /** Whether accounts were taken out of the form because they were deleted while it was open. */
+  const [isTrimmed, setIsTrimmed] = useState(false);
 
   const submit = handleSubmit((values) => {
     // Only what was changed here, because the rest may have been changed elsewhere. Asked for now:
@@ -58,11 +63,32 @@ export function KindForm({ kind: opened, ...dialog }: DialogProps & { kind: Noti
       Object.entries(values).filter(([name]) => getFieldState(name).isDirty),
     );
     if (Object.keys(settings).length === 0) return dialog.onOpenChange(false);
+    setIsTrimmed(false);
     save.mutate(
       { kind: kind.id, json: { settings, version: kind.version } },
-      { onSuccess: () => dialog.onOpenChange(false), onError: rebase },
+      { onSuccess: () => dialog.onOpenChange(false), onError: catchUp },
     );
   });
+
+  async function catchUp(error: Error) {
+    rebase(error);
+    if (error instanceof ApiError && error.status === 400) await dropDeleted();
+  }
+
+  /** The list of accounts does not offer one that was deleted, so nobody could take it out. */
+  async function dropDeleted() {
+    const now = await client
+      .fetchQuery({ ...referenceQueryOptions, staleTime: 0 })
+      .catch(() => undefined);
+    if (!now) return;
+    const known = new Set(now.accounts.map(({ id }) => id));
+    for (const [name, value] of Object.entries(getValues())) {
+      if (!Array.isArray(value) || value.every((id) => known.has(id))) continue;
+      const left = value.filter((id) => known.has(id));
+      setValue(name, left, { shouldDirty: true });
+      setIsTrimmed(true);
+    }
+  }
 
   /** After a change elsewhere: takes over what was saved there, and keeps what was changed here. */
   function rebase(error: Error) {
@@ -87,8 +113,10 @@ export function KindForm({ kind: opened, ...dialog }: DialogProps & { kind: Noti
         save.error
           ? [
               isRebased
-                ? 'These settings were changed somewhere else in the meantime. The form now has those changes, along with yours. Save once more to keep both.'
-                : save.error.message,
+                ? 'These settings were changed somewhere else in the meantime. The form now has those changes, but what you changed here stays as you set it. Look it over, then save once more.'
+                : isTrimmed
+                  ? 'A chosen account was deleted in the meantime and is left out now. Save once more.'
+                  : save.error.message,
             ]
           : []
       }

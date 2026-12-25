@@ -531,7 +531,7 @@ describe('the notification settings', () => {
     type('From this amount, CAD', '250');
     press('Save');
     expect((await within(dialog).findByRole('alert')).textContent).toMatch(
-      /^These settings were changed somewhere else.*Save once more/,
+      /^These settings were changed somewhere else.*what you changed here stays.*save once more/,
     );
     expect(screen.getAllByText(/^These settings were changed/)).toHaveLength(1);
     const typed = (label: string) => screen.getByLabelText<HTMLInputElement>(label).value;
@@ -570,13 +570,13 @@ describe('the notification settings', () => {
     server.change('large_expense', { days: 21 }, 'v2');
     type('Dated within the last', '14');
     press('Save');
-    await screen.findByText(/Save once more/);
+    await screen.findByText(/save once more/);
     press('Cancel');
     fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await change('Large expense');
     expect(screen.getByLabelText<HTMLInputElement>('Dated within the last').value).toBe('21');
-    expect(screen.queryByText(/Save once more/)).toBeNull();
+    expect(screen.queryByText(/save once more/)).toBeNull();
   });
 
   it('refuses a number out of range or an empty amount, at the field', async () => {
@@ -638,6 +638,37 @@ describe('the notification settings', () => {
     press('Save');
     expect(await screen.findByText('Choose at least one account')).toBeTruthy();
     expect(changes).toEqual([]);
+  });
+
+  it('leaves out an account that was deleted while the form was open, and can be saved', async () => {
+    const gone = testId(99);
+    const some = { ...low, settings: { accountIds: [testId(1), gone] } };
+    const server = serveSettings({ kinds: [some] });
+    const changes = openPage(path, server.answer);
+    const dialog = await change('Low balance');
+    fireEvent.click(screen.getByRole('combobox', { name: /Accounts/ }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Everyday' }));
+    server.failWith(refusal(400, 'validation', 'Choose only accounts that are there'));
+    press('Save');
+    await within(dialog).findByText(/^A chosen account was deleted in the meantime/);
+    server.failWith(null);
+    // The list is still open.
+    fireEvent.click(screen.getByRole('option', { name: 'Everyday' }));
+    press('Save');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(changes.map(({ body }) => body)).toEqual([
+      { settings: { accountIds: [gone] }, version: 'v1' },
+      { settings: { accountIds: [testId(1)] }, version: 'v1' },
+    ]);
+  });
+
+  it('sends a double press once', async () => {
+    const changes = openPage(path, serveSettings().answer);
+    const pause = await toggle('Pause all notifications');
+    fireEvent.click(pause);
+    fireEvent.click(pause);
+    await waitFor(() => expect(pause.getAttribute('aria-checked')).toBe('true'));
+    expect(changes).toHaveLength(1);
   });
 
   it('says that a kind watches nothing once all chosen accounts are deleted', async () => {

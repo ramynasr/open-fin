@@ -177,7 +177,7 @@ test('two tabs that change different currencies keep both', async ({
   await expect(form(other)).toHaveCount(0);
   await form(page).getByLabel('From this amount, CAD').fill('700');
   await form(page).getByRole('button', { name: 'Save' }).click();
-  await expect(form(page).getByRole('alert')).toContainText('Save once more to keep both.');
+  await expect(form(page).getByRole('alert')).toContainText('then save once more.');
   await expect(form(page).getByLabel('From this amount, USD')).toHaveValue('60.00');
   // The browser logs the refusal, and nothing else.
   expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 409')]);
