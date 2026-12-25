@@ -8,7 +8,14 @@ import type {
   Series,
   SeriesCreate,
 } from '../../../shared/recurring.ts';
-import { addAccount, addPayee, addTransaction, requester, testApp } from '../../lib/testing.ts';
+import {
+  addAccount,
+  addCategory,
+  addPayee,
+  addTransaction,
+  requester,
+  testApp,
+} from '../../lib/testing.ts';
 import { keepUp } from './series.ts';
 
 let app: ReturnType<typeof testApp>['app'];
@@ -25,6 +32,7 @@ beforeEach(() => {
   call = requester(app, '/api/recurring');
   everyday = addAccount(db).id;
   savings = addAccount(db, { name: 'Savings', type: 'savings' }).id;
+  addCategory(db, 'Moves', { kind: 'transfer', systemKey: 'transfer' });
 });
 afterEach(() => {
   vi.useRealTimers();

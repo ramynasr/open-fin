@@ -50,22 +50,45 @@ import {
 /** What kind each account in a file is. One value says that it is the same for all of them. */
 export type Kinds = AccountKind | undefined | ((account: FileAccount) => AccountKind | undefined);
 
+/** What a file proves about the signs of one of its accounts. */
+export interface Sign {
+  account: FileAccount;
+  /** A balance follows every amount, or a row that it does follow is written the same way. */
+  isProven: boolean;
+  /** A balance goes the other way, for all of them or for single ones. */
+  isOpposed: boolean;
+  /**
+   * Money in that no balance has yet: a pending row, or one after the last balance. Some banks write
+   * the purchases among those without a minus.
+   */
+  hasPendingIn: boolean;
+}
+
 export interface Examined {
   questions: ImportQuestion[];
   columns: ImportColumn[];
+  /** Which of these the file leaves no other way to read. */
+  proven: ('dateOrder' | 'decimal')[];
+  signs: Sign[];
 }
 
-/** What a file does not prove about a mapping, whether it was detected, saved or chosen. */
+/**
+ * What a file does not prove about a mapping, whether it was detected, saved or chosen. `isSettled`
+ * says which questions about the dates the owner has answered, because the signs depend on those.
+ */
 export function examine(
   table: string[][],
   mapping: CsvMapping,
   today: string,
   kinds?: Kinds,
   reading: CsvReading = readCsv(table, mapping),
+  isSettled?: (question: Pick<ImportQuestion, 'about' | 'reason'>) => boolean,
 ): Examined {
   const { header, body, columns } = layOut(table, mapping, today);
+  const { doubts, ...rest } = lookInto(table, mapping, today, kinds, reading, isSettled);
   return {
-    questions: findDoubts(table, mapping, today, kinds, reading).map(
+    ...rest,
+    questions: doubts.map(
       ({ shown, ...doubt }): ImportQuestion => ({
         ...doubt,
         lines: (shown ?? doubt.lines).slice(0, doubt.reason === 'unread' ? 50 : 2),
@@ -90,23 +113,42 @@ interface Doubt extends Omit<ImportQuestion, 'rows'> {
 }
 
 /** The questions with all their lines, by which tests tell whether each row is covered. */
-export function findDoubts(
+export const findDoubts = (
   table: string[][],
   mapping: CsvMapping,
   today: string,
   kinds?: Kinds,
-  reading: CsvReading = readCsv(table, mapping),
-): Doubt[] {
+): Doubt[] => lookInto(table, mapping, today, kinds, readCsv(table, mapping)).doubts;
+
+function lookInto(
+  table: string[][],
+  mapping: CsvMapping,
+  today: string,
+  kinds: Kinds,
+  reading: CsvReading,
+  isSettled: (doubt: Doubt) => boolean = () => false,
+) {
   const file = { table, mapping, reading, ...layOut(table, mapping, today) };
   const dates = examineDates(file, today);
   const rivals = findRivals(file);
-  return [
-    ...dates,
-    ...examineRows(file, rivals),
-    ...examineAmounts(file, rivals),
-    // Which row is the oldest depends on the days, and the direction of the balance on that.
-    ...examineSigns(file, kinds, dates.length === 0),
+  const amounts = examineAmounts(file, rivals);
+  // Which row is the oldest depends on the days, and the direction of the balance on that.
+  const signs = examineSigns(file, kinds, dates.doubts.every(isSettled));
+  const proven: Examined['proven'] = [
+    ...(dates.isProven ? (['dateOrder'] as const) : []),
+    ...(amounts.isProven ? (['decimal'] as const) : []),
   ];
+  const rows = examineRows(file, rivals);
+  return {
+    ...{ proven, signs: signs.signs },
+    doubts: [...dates.doubts, ...rows, ...amounts.doubts, ...signs.doubts],
+  };
+}
+
+/** A part of the questions, and whether the file leaves no other way to read what they are about. */
+interface Found {
+  doubts: Doubt[];
+  isProven: boolean;
 }
 
 interface File {
@@ -117,11 +159,12 @@ interface File {
   columns: Column[];
 }
 
-function examineDates({ table, mapping, reading, columns }: File, today: string): Doubt[] {
+function examineDates({ table, mapping, reading, columns }: File, today: string): Found {
   const { rows } = reading.source;
   const chosen = mapping.date;
   if (chosen === null) {
-    return [{ about: 'date', reason: 'missing', lines: [...linesOf(rows), ...reading.leftOut] }];
+    const lines = [...linesOf(rows), ...reading.leftOut];
+    return { doubts: [{ about: 'date', reason: 'missing', lines }], isProven: false };
   }
   const cell = (line: number, column: number) => table[line - 1]?.[column]?.trim() ?? '';
   const found: Doubt[] = [];
@@ -175,7 +218,12 @@ function examineDates({ table, mapping, reading, columns }: File, today: string)
       found.push({ about: 'dateOrder', reason: 'contradicted', lines: linesOf(wrong) });
     }
   }
-  return found;
+  // Not when all days are such as 1 January, which every order reads.
+  const read = days.filter(({ day }) => parseDate(day, mapping.dateOrder));
+  const isOnly = dateOrders.every(
+    (order) => order === mapping.dateOrder || read.some(({ day }) => !parseDate(day, order)),
+  );
+  return { doubts: found, isProven: isOnly && !!dates?.sure && dates.order === mapping.dateOrder };
 }
 
 const linesOf = (rows: { line: number }[]) => rows.map(({ line }) => line);
@@ -314,12 +362,13 @@ function isNewWord(cells: string[], { amount, decimal }: CsvMapping) {
 }
 
 /** Whether the columns hold the money, and what their commas and points mean. */
-function examineAmounts(file: File, rivals: Rivals): Doubt[] {
+function examineAmounts(file: File, rivals: Rivals): Found {
   const { table, mapping, reading, columns } = file;
   const { amount, decimal } = mapping;
   const { rows } = reading.source;
   if (!amount) {
-    return [{ about: 'amount', reason: 'missing', lines: [...linesOf(rows), ...reading.leftOut] }];
+    const lines = [...linesOf(rows), ...reading.leftOut];
+    return { doubts: [{ about: 'amount', reason: 'missing', lines }], isProven: false };
   }
   const found: Doubt[] = [];
   const own = amountColumns(amount);
@@ -414,7 +463,11 @@ function examineAmounts(file: File, rivals: Rivals): Doubt[] {
       found.push({ about: 'decimal', reason, lines: linesOf(unclear) });
     }
   }
-  return found;
+  const other = decimal === '.' ? ',' : '.';
+  const isOnly = cells.some(({ texts }) =>
+    texts.some((text) => parseAmount(text, decimal) !== null && parseAmount(text, other) === null),
+  );
+  return { doubts: found, isProven: isOnly && marks.sure && marks.decimal === decimal };
 }
 
 /**
@@ -562,10 +615,14 @@ interface Moved {
  * words and the share of minus signs, only says why it is a question. Each account is a question of
  * its own, and proof for one says nothing about another.
  */
-function examineSigns(file: File, kinds: Kinds, isDated: boolean): Doubt[] {
+function examineSigns(
+  file: File,
+  kinds: Kinds,
+  isDated: boolean,
+): { doubts: Doubt[]; signs: Sign[] } {
   const { table, mapping, reading, columns, body } = file;
   const { amount } = mapping;
-  if (!amount) return [];
+  if (!amount) return { doubts: [], signs: [] };
   const { rows } = reading.source;
   const types = amount.kind === 'signed' ? findDirections(columns, body, amount.column) : [];
   // A payee can have the name of a direction too.
@@ -603,6 +660,7 @@ function examineSigns(file: File, kinds: Kinds, isDated: boolean): Doubt[] {
       return odd.length * 2 < group.length ? odd : [];
     }),
   );
+  const signs: Sign[] = [];
   const isTrusted = isDated && canTrust(mapping, columns, reading);
   for (const account of reading.accounts) {
     const { accountKey, currency, places, run } = account;
@@ -616,7 +674,17 @@ function examineSigns(file: File, kinds: Kinds, isDated: boolean): Doubt[] {
     const rest = open.filter((row) => !reversed.has(row));
     const about = { about: 'sign', account: { accountKey, currency } } as const;
     const failed = new Set(run?.failed);
-    const against = own.some(({ place }) => failed.has(place))
+    const hasFailed = own.some(({ place }) => failed.has(place));
+    const after = new Set(run?.after);
+    const isPendingIn = ({ place, way }: Moved) =>
+      way === 'in' && (!!rows[place]?.pending || after.has(place));
+    signs.push({
+      account: { accountKey, currency },
+      isProven: proven.size > 0 && open.length === 0,
+      isOpposed: isOpposed || hasFailed,
+      hasPendingIn: open.some(isPendingIn),
+    });
+    const against = hasFailed
       ? rest.filter(({ place }) => failed.has(place))
       : isOpposed
         ? rest
@@ -625,9 +693,9 @@ function examineSigns(file: File, kinds: Kinds, isDated: boolean): Doubt[] {
       const shown = linesOf(against);
       found.push({ ...about, reason: 'contradicted', lines: linesOf(rest), shown });
     } else if (rest.length > 0) {
-      // One of each way, if there are both.
-      const other = rest.find(({ way }) => way !== rest[0]?.way);
-      const shown = linesOf(rest.slice(0, 1).concat(other ?? []));
+      // One of each way, if there are both. No earlier answer covers one that is pending.
+      const other = rest.find(isPendingIn) ?? rest.find(({ way }) => way !== rest[0]?.way);
+      const shown = linesOf([...new Set([...rest.slice(0, 1), ...(other ? [other] : [])])]);
       found.push({ ...about, reason: 'unproven', lines: linesOf(rest), shown });
     }
     const reversals = open.filter((row) => reversed.has(row));
@@ -635,7 +703,7 @@ function examineSigns(file: File, kinds: Kinds, isDated: boolean): Doubt[] {
       found.push({ ...about, reason: 'reversal', lines: linesOf(reversals) });
     }
   }
-  return found;
+  return { doubts: found, signs };
 }
 
 /**

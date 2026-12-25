@@ -171,6 +171,17 @@ export function findDirections(columns: Column[], body: string[][], amount: numb
   return found.toSorted((a, b) => Number(b.isTold) - Number(a.isTold) || b.known - a.known);
 }
 
+/** Every column that a mapping uses. */
+export const columnsOf = (mapping: CsvMapping): number[] => {
+  const { amount, payee, memo, accountKey, date, category, tags, notes } = mapping;
+  const { externalId, checkNumber, status, balance, currency } = mapping;
+  return [
+    ...[...amountColumns(amount), ...payee, ...memo, ...accountKey],
+    ...(amount?.kind === 'typed' ? [amount.type] : []),
+    ...[date, category, tags, notes, externalId, checkNumber, status, balance, currency],
+  ].filter((column) => column !== null);
+};
+
 export const amountColumns = (amount: CsvMapping['amount']): number[] => {
   if (!amount) return [];
   if (amount.kind === 'debitCredit') return [amount.debit, amount.credit];

@@ -6,6 +6,7 @@ import { none } from '@/shared/filters';
 import { type ExclusionField, exclusionFields } from '@/shared/lists';
 import { defaultCurrency } from '@/shared/money';
 import {
+  type DetectedSeries,
   directionOf,
   type MatchMode,
   matchModes,
@@ -95,6 +96,17 @@ function valuesOf(series: Series | undefined): Values {
   };
 }
 
+/** What was found in the payments, for the owner to check. */
+function valuesOfFound(found: DetectedSeries): Values {
+  const { kind, payeeName, amount, accountId, categoryId, schedule, startDate, matchMode } = found;
+  return {
+    ...valuesOf(undefined),
+    ...{ kind, payeeName, accountId, categoryId, startDate, matchMode },
+    amount: Math.abs(amount),
+    schedule: toDraft(schedule, startDate),
+  };
+}
+
 const hasEnd = ({ schedule, endsOnce }: Pick<Values, 'schedule' | 'endsOnce'>) =>
   schedule.every !== 'once' || endsOnce;
 
@@ -148,17 +160,22 @@ export interface SeriesFormProps {
   finalFocus?: () => HTMLElement | null;
   /** The series to edit. Without one the form adds a new one. */
   series?: Series;
+  /** What a new one starts from. */
+  found?: DetectedSeries;
 }
 
 /** Give it another `key` each time it opens, so that it starts from the series as it is then. */
-export function SeriesForm({ series, ...dialog }: SeriesFormProps) {
+export function SeriesForm({ series, found, ...dialog }: SeriesFormProps) {
   const reference = useReference().data;
   /** The category that was filled in because of the payee, and not chosen. */
   const suggested = useRef<string | null>(null);
   /** The schedule as it was before the first date was changed. */
   const beforeStart = useRef<ScheduleDraft>(null);
   const { control, formState, getValues, handleSubmit, register, setValue, watch } =
-    useForm<Values>({ defaultValues: valuesOf(series), resolver });
+    useForm<Values>({
+      defaultValues: found ? valuesOfFound(found) : valuesOf(series),
+      resolver,
+    });
   const { errors, isDirty, isSubmitted, isSubmitting } = formState;
   const name = series?.name ?? (getValues('name').trim() || getValues('payeeName').trim());
   const save = useSaveSeries(series?.id, name);
@@ -176,6 +193,17 @@ export function SeriesForm({ series, ...dialog }: SeriesFormProps) {
   const accountOf = (id: string | null) => reference?.accounts.find((each) => each.id === id);
   const currencyOf = (id: string | null) => accountOf(id)?.currency;
   const isTransfer = kind === 'transfer';
+  const isClosed = (...ids: (string | null | undefined)[]) =>
+    ids.some((id) => accountOf(id ?? null)?.closed);
+  const isAnyClosed = isClosed(accountId, isTransfer ? toAccountId : null);
+  // The server dismisses it then, and a date that is chosen in a later save changes nothing about that.
+  const isLeftBehind =
+    series?.schedule?.every === 'once' &&
+    schedule.every === 'once' &&
+    isClosed(series.accountId, series.toAccountId) &&
+    !isAnyClosed &&
+    startDate === series.startDate &&
+    startDate < today();
   const change = <Key extends keyof Values>(key: Key, value: Values[Key]) =>
     // The types of the library do not follow a key that is a parameter.
     setValue(key, value as never, { shouldDirty: true, shouldValidate: isSubmitted });
@@ -368,9 +396,7 @@ export function SeriesForm({ series, ...dialog }: SeriesFormProps) {
             startDate={startDate}
             endDate={showsEnd ? endDate : null}
             today={today()}
-            isClosed={[accountId, isTransfer ? toAccountId : null].some(
-              (id) => accountOf(id)?.closed,
-            )}
+            isClosed={isAnyClosed}
           />
           <div className="grid items-start gap-4 sm:grid-cols-2">
             <Controller
@@ -380,6 +406,10 @@ export function SeriesForm({ series, ...dialog }: SeriesFormProps) {
                 <Field
                   label={schedule.every === 'once' ? 'Date' : 'First date'}
                   error={errors.startDate && 'Enter a date'}
+                  hint={
+                    isLeftBehind &&
+                    'If it fell due while its account was closed, saving dismisses it. To have it due, choose its new date now.'
+                  }
                 >
                   {(props) => (
                     // biome-ignore lint/a11y/noStaticElementInteractions: only hears of the focus

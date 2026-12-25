@@ -193,7 +193,8 @@ export function readCsv(table: Cells[], mapping: CsvMapping): CsvReading {
     running.push(parseAmount(balance ?? '', mapping.decimal));
   }
   if (rows.length > maxFileRows) refuseLong();
-  const followed = followAccounts(rows, running, mapping);
+  const name = mapping.hasHeader ? (table[mapping.skipRows]?.[mapping.balance ?? -1] ?? '') : '';
+  const followed = followAccounts(rows, running, mapping, isAvailable(name));
   return {
     source: {
       rows,
@@ -207,6 +208,9 @@ export function readCsv(table: Cells[], mapping: CsvMapping): CsvReading {
     accounts: followed.map(({ closing: _, ...account }) => account),
   };
 }
+
+/** A name of what can be spent, which leaves out what is on hold or adds a credit limit. */
+const isAvailable = (name: string) => /available|disponible/i.test(name);
 
 /** Whether a line has a date and a number, in cells of their own. */
 export const looksLikeRow = (cells: Cells) => {
@@ -357,6 +361,8 @@ export interface Run {
   followed: number[];
   /** Those of which it also proves the direction. */
   checked: number[];
+  /** Those after the last balance, when there is one that goes with the amounts. */
+  after: number[];
   /** The rows where it does not go with them, when it never does all along. */
   failed: number[];
 }
@@ -391,6 +397,7 @@ export function followBalance(rows: Step[]): Run {
     ...{ fits: fits.map(({ sign, newest }) => ({ sign, newest })), compared },
     followed: first?.followed ?? [],
     checked: rises === falls ? [] : (first?.checked ?? []),
+    after: first?.after ?? [],
     failed: fits.length > 0 ? [] : (nearest?.failed ?? []),
   };
 }
@@ -499,7 +506,7 @@ function walk(rows: Step[], sign: 1 | -1, newest: 'first' | 'last') {
     [before, sum] = [i, 0];
   }
   close();
-  return { ...found, failed };
+  return { ...found, failed, after: places.slice((before ?? -1) + 1) };
 }
 
 /** The rows of each account, how its balance runs, and the latest one where that is certain. */
@@ -507,6 +514,7 @@ function followAccounts(
   rows: ParsedRow[],
   running: (number | null)[],
   { amount, balance }: CsvMapping,
+  isAvailable: boolean,
 ): (AccountReading & { closing: ParsedBalance | undefined })[] {
   const currencies = amount?.kind === 'perCurrency' ? Object.keys(amount.columns) : [];
   const accounts = new Map<string, FileAccount & { places: number[]; posted: number[] }>();
@@ -528,24 +536,31 @@ function followAccounts(
       balance: running[place] ?? null,
     }));
     const run = followBalance(own);
+    // The balance after the newest row has all of them, whatever day that row itself is of.
+    const lastDay = own
+      .flatMap(({ date }) => date ?? [])
+      .sort()
+      .at(-1);
     const closings = run.fits.map(({ sign, newest }): ParsedBalance | null => {
       const row = newest === 'last' ? own.at(-1) : own[0];
       // The balance of an older row is not the latest one when the newest row cannot be read.
-      if (!row || row.date === null || row.amount === null || row.balance === null) return null;
-      const { accountKey, currency, date } = row;
+      if (!row?.date || !lastDay || row.amount === null || row.balance === null) return null;
+      const { accountKey, currency } = row;
       // A balance that goes down with money in says what is owed.
-      return { accountKey, currency, date, balance: sign === 1 ? row.balance : -row.balance || 0 };
+      const closing = sign === 1 ? row.balance : -row.balance || 0;
+      const found = { accountKey, currency, date: lastDay, balance: closing };
+      return isAvailable ? { ...found, isAvailable } : found;
     });
     const [closing] = closings;
     const isCertain = closings.every(
       (one) => one && one.date === closing?.date && one.balance === closing.balance,
     );
     const inFile = (some: number[]) => some.map((place) => posted[place] as number);
-    const { followed, checked, failed } = run;
+    const { followed, checked, after, failed } = run;
     return {
       ...account,
       run: {
-        ...{ ...run, followed: inFile(followed) },
+        ...{ ...run, followed: inFile(followed), after: inFile(after) },
         ...{ checked: inFile(checked), failed: inFile(failed) },
       },
       closing: (isCertain && closing) || undefined,
