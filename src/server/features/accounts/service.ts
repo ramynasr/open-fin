@@ -28,6 +28,7 @@ import { saveAnchor, setOpeningBalance } from '../../lib/anchors.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { accountBalance, balanceSeries } from '../../lib/ledger.ts';
+import { readPreferences } from '../../lib/preferences.ts';
 
 type Row = typeof accounts.$inferSelect;
 
@@ -111,7 +112,10 @@ export function listAccounts(db: Db, includeHidden: boolean): AccountList {
       const trend = balanceSeries(db, row.id, days).map(({ balance }) => balance);
       return { ...toAccount(db, row, trend.at(-1) ?? null), trend };
     });
-  return { groups: groupAccounts(listed), hiddenCount: rows.filter((row) => !isOpen(row)).length };
+  return {
+    groups: groupAccounts(listed, readPreferences(db).currency),
+    hiddenCount: rows.filter((row) => !isOpen(row)).length,
+  };
 }
 
 export function readDetail(db: Db, id: string, query: Partial<DateRange>): AccountDetail {

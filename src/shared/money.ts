@@ -4,7 +4,14 @@ import { z } from 'zod';
 export const currencies = ['CAD', 'USD'] as const;
 export type Currency = (typeof currencies)[number];
 export const currencySchema = z.enum(currencies);
+/** Until the owner chooses another one in the preferences. */
 export const defaultCurrency: Currency = 'CAD';
+
+/** Sorts currencies by name, with the owner's default first. */
+export const byCurrency =
+  (first: Currency = defaultCurrency) =>
+  (a: Currency, b: Currency): number =>
+    Number(b === first) - Number(a === first) || a.localeCompare(b);
 
 export const moneySchema = z.int();
 

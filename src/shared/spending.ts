@@ -10,7 +10,7 @@ import {
 import { addPeriods, type DateRange, daysInRange, periodRange, periodUnit } from './dates.ts';
 import type { LedgerLine } from './ledger.ts';
 import { type CategoryKind, categoryKinds } from './lists.ts';
-import { type Currency, currencies, defaultCurrency } from './money.ts';
+import { byCurrency, type Currency, currencies } from './money.ts';
 import {
   buildReport,
   type CurrencyReport,
@@ -169,7 +169,7 @@ export function buildSpending(
     report.currencies.find((section) => section.currency === currency);
   const present = currencies
     .filter((currency) => [history, ...before].some((report) => sectionOf(report, currency)))
-    .sort((a, b) => Number(b === defaultCurrency) - Number(a === defaultCurrency));
+    .sort(byCurrency(records.defaultCurrency));
 
   return {
     range,

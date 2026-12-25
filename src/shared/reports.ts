@@ -13,7 +13,7 @@ import {
 import { type Filter, none } from './filters.ts';
 import { countsIn, type LedgerLine } from './ledger.ts';
 import type { CategoryKind, colourNames } from './lists.ts';
-import { type Currency, currencies, currencySchema, defaultCurrency } from './money.ts';
+import { byCurrency, type Currency, currencies, currencySchema } from './money.ts';
 
 export const reportTypes = ['spending', 'income', 'net'] as const;
 export const reportGroupings = ['category', 'payee', 'tag', 'account'] as const;
@@ -109,6 +109,8 @@ export interface ReportRecords {
   accounts: readonly { id: string; name: string }[];
   categories: readonly ReportCategory[];
   tags: readonly { id: string; name: string; colour: Colour | null }[];
+  /** Whose section comes first. */
+  defaultCurrency?: Currency;
 }
 interface ReportCategory {
   id: string;
@@ -346,34 +348,32 @@ export function buildReport<Bucket extends ReportBucket>(
     ...config,
     range: { from, to },
     periods,
-    currencies: currencies
-      .toSorted((a, b) => Number(b === defaultCurrency) - Number(a === defaultCurrency))
-      .flatMap((currency) => {
-        const tally = tallies.get(currency);
-        if (!tally) return [];
-        const total = tally.figure;
-        const groupsIn = ({ children }: Tally): ReportGroup[] =>
-          [...children]
-            .map(([key, child]) => ({
-              key,
-              ...label(key),
-              ...child.figure,
-              share:
-                total.amount > 0 ? Math.round((child.figure.amount * 10_000) / total.amount) : null,
-              periods: periods.map((period) => child.periods.get(period) ?? null),
-              // Lines directly in a category are only worth a row beside its sub-categories.
-              children: [...child.children.keys()].every((id) => id.startsWith(ownPrefix))
-                ? []
-                : groupsIn(child),
-            }))
-            .sort((a, b) => b.amount - a.amount || compare(a.name, b.name));
-        return {
-          currency,
-          total,
-          periods: periods.map((period) => tally.periods.get(period) ?? newFigure()),
-          groups: groupsIn(tally),
-        };
-      }),
+    currencies: currencies.toSorted(byCurrency(records.defaultCurrency)).flatMap((currency) => {
+      const tally = tallies.get(currency);
+      if (!tally) return [];
+      const total = tally.figure;
+      const groupsIn = ({ children }: Tally): ReportGroup[] =>
+        [...children]
+          .map(([key, child]) => ({
+            key,
+            ...label(key),
+            ...child.figure,
+            share:
+              total.amount > 0 ? Math.round((child.figure.amount * 10_000) / total.amount) : null,
+            periods: periods.map((period) => child.periods.get(period) ?? null),
+            // Lines directly in a category are only worth a row beside its sub-categories.
+            children: [...child.children.keys()].every((id) => id.startsWith(ownPrefix))
+              ? []
+              : groupsIn(child),
+          }))
+          .sort((a, b) => b.amount - a.amount || compare(a.name, b.name));
+      return {
+        currency,
+        total,
+        periods: periods.map((period) => tally.periods.get(period) ?? newFigure()),
+        groups: groupsIn(tally),
+      };
+    }),
   };
 }
 

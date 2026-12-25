@@ -2,6 +2,7 @@ import type { Db } from '../../../db/client.ts';
 import { accounts, categories, payees, tags } from '../../../db/schema/index.ts';
 import { accountKinds } from '../../../shared/lists.ts';
 import type { CategoryRef, Reference } from '../../../shared/reference.ts';
+import { readPreferences } from '../../lib/preferences.ts';
 import { countByPayee } from '../../lib/usage.ts';
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
@@ -19,6 +20,7 @@ export function readReference(db: Db, includeHidden: boolean): Reference {
       .all()
       .sort(byName),
     payees: readPayees(db),
+    defaultCurrency: readPreferences(db).currency,
   };
 }
 

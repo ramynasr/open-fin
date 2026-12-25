@@ -3,7 +3,7 @@ import type { Db } from '../../../db/client.ts';
 import { accounts, payees, transactions, transactionTags } from '../../../db/schema/index.ts';
 import { today } from '../../../shared/dates.ts';
 import { toLedgerFilter } from '../../../shared/filters.ts';
-import { defaultCurrency } from '../../../shared/money.ts';
+import { byCurrency } from '../../../shared/money.ts';
 import {
   onlyAccount,
   type RegisterFilter,
@@ -16,6 +16,7 @@ import {
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { type LedgerFilter, matchedTransactions } from '../../lib/ledger.ts';
+import { readPreferences } from '../../lib/preferences.ts';
 import { balancesAfter } from './balances.ts';
 import { readTransfers } from './links.ts';
 
@@ -136,6 +137,7 @@ export function totalTransactions(db: Db, filter: RegisterFilter): TransactionTo
   const matched = matchedTransactions(db, ledgerFilterOf(filter));
   const found = sql`json_array_length(${matched.matchedPartIds})`;
   const all = sql`(select count(*) from ${transactions} as part where part.parent_id = ${matched.id} and part.deleted_at is null)`;
+  const order = byCurrency(readPreferences(db).currency);
   const rows = db
     .select({
       currency: accounts.currency,
@@ -149,8 +151,8 @@ export function totalTransactions(db: Db, filter: RegisterFilter): TransactionTo
     .innerJoin(transactions, eq(transactions.id, matched.id))
     .innerJoin(accounts, eq(accounts.id, transactions.accountId))
     .groupBy(accounts.currency)
-    .orderBy(desc(sql`${accounts.currency} = ${defaultCurrency}`), accounts.currency)
-    .all();
+    .all()
+    .sort((a, b) => order(a.currency, b.currency));
   const sum = (key: 'count' | 'partly') => rows.reduce((total, row) => total + row[key], 0);
   const currencies = rows.map(({ partly: _, ...row }) => row);
   return { count: sum('count'), partly: sum('partly'), currencies };
