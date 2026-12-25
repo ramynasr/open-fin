@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { payees, transactions } from '../../../db/schema/index.ts';
 import type { AccountType } from '../../../shared/accounts.ts';
+import type { CsvMapping } from '../../../shared/imports.ts';
 import { addAccount, testApp } from '../../lib/testing.ts';
 import { csvProfiles, ofxProfiles } from './bank-profiles.ts';
 import { decode } from './decode.ts';
