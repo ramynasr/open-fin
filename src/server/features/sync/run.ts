@@ -35,7 +35,7 @@ import {
 } from './store.ts';
 
 /** The daily work runs again every hour after a failure. That would soon use up the requests. */
-const DAILY_TRIES = 3;
+export const DAILY_TRIES = 3;
 
 type Trigger = 'manual' | 'daily';
 type Run = typeof syncRuns.$inferSelect;

@@ -8,8 +8,10 @@ import {
   linkUpdate,
 } from '../../../shared/sync.ts';
 import { registerListener } from '../../lib/hooks.ts';
+import { checkNotices, registerNoticeKind } from '../../lib/notices.ts';
 import { validate } from '../../lib/validate.ts';
 import { importWaiting, syncAndImportDaily } from './import.ts';
+import { syncFailure } from './notices.ts';
 import { ProviderError } from './provider.ts';
 import { runSync } from './run.ts';
 import {
@@ -26,6 +28,7 @@ import {
 import { findConnection, hasBudget, removeConnection } from './store.ts';
 
 registerListener('daily', syncAndImportDaily, { name: 'sync', phase: 'fetch' });
+registerNoticeKind(syncFailure);
 
 const param = validate('param', z.object({ id: idSchema }));
 
@@ -55,6 +58,7 @@ export const syncRoutes = new Hono()
     const { id } = c.req.valid('param');
     await runSync(c.var.db, id, 'manual');
     await importWaiting(c.var.db, id);
+    checkNotices(c.var.db, { only: [syncFailure.id] });
     return c.json(readConnection(c.var.db, id));
   })
   .put('/links/:id/mapping', param, validate('json', linkMapping), (c) =>

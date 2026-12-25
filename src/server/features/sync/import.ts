@@ -10,12 +10,14 @@ import {
 import type { SyncProblem, SyncRow } from '../../../shared/sync.ts';
 import { saveAnchor } from '../../lib/anchors.ts';
 import { emit } from '../../lib/hooks.ts';
+import { checkNotices } from '../../lib/notices.ts';
 import { type TransactionChanges, updateEach } from '../../lib/transactions.ts';
 import { commitBatch } from '../imports/commit.ts';
 import { ownerBalance } from '../imports/pipeline.ts';
 import { createFromSource, discard } from '../imports/service.ts';
 import { readLinked } from '../transactions/links.ts';
 import { finishHandover, type Handover, nextHandover } from './handover.ts';
+import { syncFailure } from './notices.ts';
 import { syncDaily } from './run.ts';
 import { changeState, findConnection, inOneStep, readConnections, stateOf } from './store.ts';
 
@@ -232,5 +234,7 @@ export async function syncAndImportDaily(today: { db: Db; date: string }) {
     await syncDaily(today);
   } finally {
     for (const { id } of readConnections(today.db)) await importWaiting(today.db, id);
+    // It can be a later try of the same day, after the daily look for notices.
+    checkNotices(today.db, { only: [syncFailure.id] });
   }
 }
