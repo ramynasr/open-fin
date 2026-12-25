@@ -309,6 +309,8 @@ export interface ImportPreview extends ImportBatch {
   balancesLeftOut: BalanceLeftOut[];
   /** Rows that are skipped because of a bank's id that may since be of another transaction. */
   reusedIds: number;
+  /** Rows that the page says something about, such as that the bank gave their id to others too. */
+  notedRows: number;
   sums: ImportSums[];
   proposed: Record<Proposal, number>;
   /** Lines without a date, such as totals. */

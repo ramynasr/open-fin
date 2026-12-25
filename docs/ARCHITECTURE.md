@@ -958,17 +958,22 @@ one to `createFromFile`. It looks rather than wait to be told, because a network
 
 - A file is read once two looks in a row find it with the same size and time, so not while it is
   still written. The folder's state is in `settings` (`imports.folder` and `imports.folderFiles`), so
-  a restart or a drive that was away reads nothing twice. A name is kept with its long numbers cut.
+  a restart or a drive that was away reads nothing twice. Files that are gone stay known for a while,
+  as a drive can look empty for a moment. A name is kept with its long numbers cut.
 - A file with the bytes of an import that waits or is in place becomes no import. One that was undone
-  or thrown away comes back only when somebody drops it again. A file that changed takes the place of
+  or thrown away comes back only when its time or its name is another one, and then waits for the
+  owner whatever the switches say. A file that changed takes the place of
   its own preview, unless the owner has been there.
 - It saves by itself only when the owner has switched that on *and* there is nothing left to agree to:
   no blocker; the way it is read comes from a saved profile or a verified one; the columns have names;
-  the file gives every account by a number that is known for it; and there is nothing that the page
-  would point out, such as a row that cannot be read, a match, or a category that is not here. A match
-  only says that two rows are probably the same, so somebody has to look.
+  the file gives every account by a number that is known for it, as two banks can both have an account
+  called "Chequing"; a CSV file ends with a whole line, as a copy can stop within an amount; and there
+  is nothing that the page would point out, such as a row that cannot be read, a match, a remark on a
+  row, or a category or tag that is not here. A match only says that two rows are probably the same, so
+  somebody has to look.
 - Files stay where they are. When the owner wants that, an imported one is moved to `Imported` in the
   folder, under a name that is free. Links are followed neither to files nor to that folder.
+- The folder that holds the database is refused. One inside it is fine, as a container may share no other.
 - A folder or a file that cannot be opened is an error on the import page, and is tried again.
 - Each look takes the database anew, and not before the folder has answered: a drive that hangs would
   keep a restore waiting. A restore brings back what was known about the folder at the time, so files

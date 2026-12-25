@@ -14,7 +14,8 @@ import { homedir, tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { eq, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { importBatches, settings, transactions } from '../../../db/schema/index.ts';
+import { openDatabase } from '../../../db/client.ts';
+import { accounts, importBatches, settings, transactions } from '../../../db/schema/index.ts';
 import type {
   ImportBatch,
   ImportBlocker,
@@ -26,6 +27,7 @@ import { maxFileBytes } from '../../../shared/imports.ts';
 import { registerListener } from '../../lib/hooks.ts';
 import { addAccount, addTransaction, testApp } from '../../lib/testing.ts';
 import { isClear, maxFolderFiles, scanFolder, startFolderWatch } from './folder.ts';
+import { routeKey } from './keys.ts';
 import { fixture, importCalls, simpleMapping, statement } from './testing.ts';
 
 let { app, db } = testApp();
@@ -386,6 +388,24 @@ describe('a file in the folder', () => {
   });
 });
 
+it('shows no whole number that a file from the folder has in quotes', async () => {
+  const card = '9000005780879999';
+  const statement = Buffer.from(fixture('ca/bmo-bank.csv')).toString();
+  expect(statement).toContain("'0000000000009999'");
+  await watch();
+  drop('bmo.csv', statement.replaceAll('0000000000009999', card));
+  await settle();
+  const preview = await call<ImportPreview>('GET', `/${(await imports())[0]?.id}`);
+  expect(preview.columns[0]?.samples).toEqual([routeKey(card)]);
+  const routes = preview.routes.map((route) => ({
+    ...{ key: route.key, currency: route.currency, accountId: own['0001'] ?? '' },
+  }));
+  await confirm(preview.id, { routes });
+  const { items } = await call<{ items: unknown[] }>('GET', `/${preview.id}/rows`);
+  expect(items).not.toEqual([]);
+  expect(JSON.stringify([preview, items, await imports(), await status()])).not.toContain(card);
+});
+
 describe('saving by itself', () => {
   /** An account that a file with this number was imported into, and read in a way that has a name. */
   async function teach() {
@@ -443,13 +463,7 @@ describe('saving by itself', () => {
     async (institution) => {
       const accountId = addAccount(db, { name: 'Puffin', institution }).id;
       await watch({ autoSave: true });
-      const lines = (day: number) =>
-        [
-          `04/0${day}/2026,TINY KETTLE,4.75,,95.25`,
-          `04/0${day + 1}/2026,PAY,,20.00,115.25`,
-          '',
-        ].join('\n');
-      drop('first.csv', lines(1));
+      drop('first.csv', '04/01/2026,TINY KETTLE,4.75,,95.25\n04/02/2026,PAY,,20.00,115.25\n');
       await settle();
       const [first] = await imports();
       const seen = await call<ImportPreview>('GET', `/${first?.id}`);
@@ -458,13 +472,19 @@ describe('saving by itself', () => {
       await commit(seen.id, { profileName: 'Mine' });
       expect(saved()).toBe(2);
 
-      drop('second.csv', lines(5));
-      await settle();
-      const [second] = await imports();
-      expect(second).toMatchObject({ fileName: 'second.csv', status: 'preview' });
-      const next = await call<ImportPreview>('GET', `/${second?.id}`);
-      expect(next.routes[0]).not.toHaveProperty('accountId');
-      expect(next.blockers).toContainEqual(expect.objectContaining({ about: 'account' }));
+      // One of the same bank, and one of a bank that has money in where this one has money out.
+      for (const [name, text] of [
+        ['second.csv', '04/05/2026,CAFE,4.75,,95.25\n04/06/2026,PAY,,20.00,115.25\n'],
+        ['other.csv', '04/05/2026,CAFE,,4.75,95.25\n04/06/2026,PAY,20.00,,115.25\n'],
+      ] as const) {
+        drop(name, text);
+        await settle();
+        const [last] = await imports();
+        expect(last).toMatchObject({ fileName: name, status: 'preview' });
+        const next = await call<ImportPreview>('GET', `/${last?.id}`);
+        expect(next.routes[0], name).not.toHaveProperty('accountId');
+        expect(next.blockers[0]).toMatchObject({ about: 'account', reason: 'missing' });
+      }
       expect(saved()).toBe(2);
     },
   );
@@ -484,6 +504,7 @@ describe('saving by itself', () => {
         { linesLeftOut: 1 },
         { newTags: ['a'] },
         { reusedIds: 1 },
+        { notedRows: 1 },
         { slowRuleIds: ['a'] },
       ],
       ...[{ hasInvestments: true }, { balanceDisagrees: true }, { categories: [category] }],
@@ -542,6 +563,23 @@ describe('saving by itself', () => {
     drop('next.ofx', file);
     await settle();
     expect(await imports()).toMatchObject([{ status: 'preview' }, { status: 'committed' }]);
+  });
+
+  it('does not happen to a file with an id on two rows, where the ids of the bank count', async () => {
+    db.update(accounts).set({ institution: null }).run();
+    await teach();
+    await watch({ autoSave: true });
+    const file = (second: string) =>
+      month([
+        ['b', '2026-03-09', '-9.00', 'COPPER KITE'],
+        [second, '2026-03-10', '-3.00', 'HOLLOW OAK'],
+      ]);
+    drop('twice.ofx', file('b'));
+    await settle();
+    expect(await imports()).toMatchObject([{ status: 'preview' }, { status: 'committed' }]);
+    drop('once.ofx', file('c'));
+    await settle();
+    expect((await imports())[0]).toMatchObject({ fileName: 'once.ofx', status: 'committed' });
   });
 
   it('never does so again with what the owner undid', async () => {
@@ -716,6 +754,23 @@ describe('the folder', () => {
     expect((await status()).path).toBeNull();
     // The home folder has a short name that everyone uses.
     expect((await watch({ path: '~' })).path).toBe(homedir());
+  });
+
+  it('is not the one where Open Fin keeps its own data', async () => {
+    const data = join(path, 'data');
+    mkdirSync(join(data, 'statements'), { recursive: true });
+    symlinkSync(data, join(path, 'link'));
+    const stored = openDatabase(join(data, 'openfin.db'));
+    ({ app, db } = testApp({ db: stored }));
+    for (const own of [data, `${data}/`, join(path, 'link')]) {
+      const values = { autoSave: false, moveDone: false, path: own };
+      expect((await refused('PUT', '/folder', values)).message, own).toBe(
+        'Open Fin keeps its own data in this folder. Use one that is only for statements.',
+      );
+    }
+    // A folder in it can be the only one that a container shares.
+    await watch({ path: join(data, 'statements') });
+    stored.$client.close();
   });
 
   it('that is gone for now can still be set up', async () => {

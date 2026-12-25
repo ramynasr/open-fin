@@ -45,7 +45,7 @@ const column = (index: number, name: string, sample: string, words: string[] = [
 const preview: ImportPreview = {
   ...{ ...batch, status: 'preview', committedAt: null, mapping, blockers: [], plan: 'plan 0' },
   ...{ mappingFrom: 'detected', profileName: null, profileAccountId: null, lapsed: 0 },
-  ...{ categories: [], newTags: [], balancesLeftOut: [], reusedIds: 0 },
+  ...{ categories: [], newTags: [], balancesLeftOut: [], reusedIds: 0, notedRows: 0 },
   bank: null,
   columns: [
     column(0, 'Date', '2026-03-02'),

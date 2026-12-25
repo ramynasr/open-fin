@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { Stats } from 'node:fs';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { extname, isAbsolute, join, normalize, parse } from 'node:path';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { dirname, extname, isAbsolute, join, normalize, parse } from 'node:path';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 import type { Db } from '../../../db/client.ts';
 import { accounts, importBatches, settings } from '../../../db/schema/index.ts';
@@ -131,19 +131,31 @@ export async function saveFolder(db: Db, { path: written, ...choices }: ImportFo
         code: 'no_folder',
       });
     }
-    const problem = await findProblem(path);
+    const problem = await findProblem(db, path);
     if (problem) fail(422, problem, { code: 'no_folder' });
   }
   writeSetting(db, folderKey, { path, ...choices });
 }
 
-async function findProblem(path: string): Promise<string | null> {
+async function findProblem(db: Db, path: string): Promise<string | null> {
   try {
     await listFiles(path);
-    return null;
+    return (await holdsOwnData(db, path))
+      ? 'Open Fin keeps its own data in this folder. Use one that is only for statements.'
+      : null;
   } catch (error) {
     return folderProblem(error);
   }
+}
+
+/** Whether the database is in this folder, whatever way its path is written. */
+async function holdsOwnData(db: Db, path: string): Promise<boolean> {
+  const { file } = db.get<{ file: string }>(sql`pragma database_list`);
+  if (!file) return false;
+  const [chosen, own] = await Promise.all(
+    [path, dirname(file)].map((folder) => stat(folder, { bigint: true })),
+  );
+  return chosen?.dev === own?.dev && chosen?.ino === own?.ino;
 }
 
 const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code ?? '';
@@ -417,7 +429,7 @@ export function isClear(db: Db, preview: ImportPreview): boolean {
     ...[preview.blockers.length, proposed.invalid, proposed.match, preview.linesLeftOut],
     ...[preview.reusedIds, preview.balancesLeftOut.length, preview.slowRuleIds.length],
     categories.filter(({ categoryId }) => !categoryId).length,
-    preview.newTags.length,
+    ...[preview.newTags.length, preview.notedRows],
   ];
   return (
     !!isConfirmed &&
