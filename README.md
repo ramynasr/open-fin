@@ -43,6 +43,14 @@ Production: `pnpm build && pnpm start`, then open http://localhost:8787.
 | `OPENFIN_DB` | `./data/openfin.db` | Database file |
 | `OPENFIN_DEMO_BANKS` | | `1` offers made-up banks in place of real ones. Development always does |
 
+### Keep the database file private
+
+Everything is in the database file, unencrypted. If you connect a bank, that includes the access
+secret from your provider as plain text: anyone who can read the file, or a backup of it, can read the
+bank data that the provider gives. Open Fin lets only your own user account read the file. Give your
+backups the same care. Deleting a connection removes its secret from the file, but not from backups
+made before; to end the access for good, remove it at your provider too.
+
 ## Develop
 
 Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) first. Run `pnpm exec playwright install chromium`

@@ -342,17 +342,31 @@ app never asks for a bank password and never signs in to a bank by itself.
 - **The network** is reachable only in production. Everywhere else `configureSync({ http: null })`
   leaves just the `mock` provider, so no test and no development server can contact a bank. Its
   tokens are in `mock.ts`. `http.ts` calls public `https` hosts only, and follows no redirect.
-- **The secret** is in `sync_connections.secret`. Only `readSecret` and `saveSecret` (`store.ts`)
-  touch it. Whatever handles it runs in `guarded`, because errors of the database, of `URL` and of
-  `JSON.parse` quote what they were given. `sync.test.ts` looks for it in every log line and answer.
+- **The secret** is in `sync_connections.secret`, **as plain text**. Anyone who can read the database
+  file, or a backup of it, can read the bank data that the provider gives. `openDatabase` therefore
+  lets only the owner of the file read it (mode 600, with its `-wal` and `-shm`), and has SQLite
+  overwrite what is deleted, so deleting the connection or linking it again removes the old secret
+  from the file. Whatever writes a copy of the database must give it mode 600 too.
+- Only `readSecret` and `saveSecret` (`store.ts`) touch the secret. Whatever handles it runs in
+  `guarded`, because errors of the database, of `URL` and of `JSON.parse` quote what they were given.
+  An answer that repeats it anywhere, an id included, is refused. `sync.test.ts` looks for it in every
+  log line, every answer and every file of the database.
 - **Requests** of the last 24 hours are counted per connection, before they are sent. A few are kept
   for the daily sync, so syncs by hand cannot use them all.
 - **A sync** saves all of an answer or nothing. It asks again for the last days before the previous
-  sync, because banks post late, and leaves out the rows it had already. What it brings waits in
-  `sync_connections.state`; it is not in the ledger.
+  sync, because banks post late, and leaves out the rows it had already, unless they changed. What it
+  brings waits in `sync_connections.state`; it is not in the ledger. An account of which anything may
+  be missing asks for the same days again the next time.
+- **The owner's check** is for one reading (`readingOf`): host, account at the bank, account here,
+  currency and switches. Whatever changes any of them calls `dropCheck`, and the owner is asked again.
+  An account whose currency at the bank differs from the one here gets nothing until it is mapped
+  again.
+- **Ids** of transactions are stored as `host/account at the bank/id`, because a provider's id is
+  unique within one account only.
 - **The hand-over**: `nextHandover(db, connectionId)` gives the oldest waiting result as parsed rows
   with their routes, for the accounts whose first rows the owner has agreed with. After the import
-  took them, call `finishHandover` with the id of its batch, in the same database transaction.
+  took them, call `finishHandover` with the id of its batch, in the same database transaction. It
+  throws when an account or its check has changed since; then the import must not be kept either.
 
 ## Web conventions
 
