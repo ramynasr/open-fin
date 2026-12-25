@@ -152,6 +152,19 @@ export function reassignTag(db: Db, from: string, to: string | null): string[] {
   });
 }
 
+/**
+ * For deleting an account, which the database does with all that hangs on it. A stored filter goes on
+ * without the account, and one about no other account finds nothing.
+ */
+export const forgetAccount = (db: Db, id: string) =>
+  replaceStoredId(
+    db,
+    id,
+    null,
+    [],
+    storedIds.filter(({ isFilter }) => isFilter),
+  );
+
 interface StoredIds {
   table: SQLiteTable;
   column: SQLiteColumn;
@@ -190,8 +203,14 @@ const ownCategories = 'ownCategoryIds' satisfies keyof Filter;
 export const holdsId = (column: SQLiteColumn, id: string) => sql`instr(${column}, ${id}) > 0`;
 
 /** The database does not check ids inside JSON, so nothing else keeps these up to date. */
-function replaceStoredId(db: Db, from: string, to: string | null, released: string[] = []) {
-  for (const { table, column, isFilter = false } of storedIds) {
+function replaceStoredId(
+  db: Db,
+  from: string,
+  to: string | null,
+  released: string[] = [],
+  places = storedIds,
+) {
+  for (const { table, column, isFilter = false } of places) {
     const inList = [...(to ? [to] : []), ...(isFilter ? released : [])];
     const rows = db
       .select({ rowid: sql<number>`rowid`, value: sql<string>`${column}` })

@@ -16,7 +16,7 @@ import {
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
-import { reassignCategory, reassignPayee, reassignTag } from './reassign.ts';
+import { forgetAccount, reassignCategory, reassignPayee, reassignTag } from './reassign.ts';
 import {
   addAccount,
   addCategory,
@@ -279,4 +279,22 @@ it('moves a tag, also where both were present', () => {
   expect(reassignTag(db, next, null).toSorted()).toEqual([one, both].toSorted());
   expect(db.select().from(rules).get()?.actions).toEqual({ addTagIds: [] });
   db.delete(tags).run();
+});
+
+describe('an account', () => {
+  it('goes from stored filters, and one about no other account finds nothing', () => {
+    const other = addAccount(db).id;
+    const save = (name: string, filter: Record<string, unknown>, position: number) =>
+      db.insert(savedFilters).values({ name, filter, position }).run();
+    save('Both', { accountIds: [accountId, other] }, 0);
+    save('Only', { accountIds: [accountId], flagged: true }, 1);
+    save('Not', { accountIds: [accountId, other], exclude: ['accounts'] }, 2);
+    forgetAccount(db, accountId);
+    const saved = db.select().from(savedFilters).orderBy(savedFilters.position).all();
+    expect(saved.map((row) => row.filter)).toEqual([
+      { accountIds: [other] },
+      { accountIds: [accountId], flagged: true },
+      { accountIds: [other], exclude: ['accounts'] },
+    ]);
+  });
 });
