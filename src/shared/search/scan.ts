@@ -57,6 +57,43 @@ const isOperator = (lead: string) => ['<', '>', '<=', '>=', '='].includes(lead);
 export const quote = (text: string) =>
   `"${[...text].map((char) => (isQuoteMark(char) ? char + char : char)).join('')}"`;
 
+/** What there can be between the two ends of a range, and how the second one starts. */
+const rangeOn =
+  /^(?:\.\.|(?:[-\u2013\u2014&]|(?:to|and|until|till)(?=\s))\s*(?:[$\d<>=]|(?:today|yesterday)\b|(?:this|last|recent)-))/i;
+
+/**
+ * What is wrong with free text that starts with `rest` right after a term or a word, when it seems to
+ * be a part of that: `amount:50 to 100` or `category :food`. Null for any other text.
+ */
+function whyApart(before: Term | Word, rest: string): string | null {
+  const quoteIt = 'To search for this text, put it in quotation marks.';
+  if ('text' in before) {
+    const field = before.text.toLowerCase();
+    const isApart =
+      Object.hasOwn(fields, field) &&
+      (/^:(?:\s|$|[\p{L}\p{N}#=$<>"\u201c\u201d\u201e])/u.test(rest) ||
+        (singleFields.includes(field) && /^[<>=]/.test(rest)));
+    return isApart
+      ? `Write “${field}” and its value without a space between them. ${quoteIt}`
+      : null;
+  }
+  const { field, values } = before;
+  if (rest.startsWith(',')) return `Write a comma without a space before it. ${quoteIt}`;
+  if (field === 'category' && rest.startsWith('>')) {
+    return 'Put all of the name in quotation marks: category:"Food > Other".';
+  }
+  if (!singleFields.includes(field)) return null;
+  if (/^[<>=]/.test(rest)) return `Write “${field}” again: amount:>50 amount:<100. ${quoteIt}`;
+  const isOpen = values.at(-1)?.lead.endsWith('..');
+  if (rangeOn.test(rest) || (isOpen && /^[$\d]/.test(rest))) {
+    return 'Write a range without spaces, such as 50..100 or 2026-01..2026-03.';
+  }
+  // The rest of a number such as 1 234, or the other end of a range.
+  return /^[$\d][$\d.,]*(?:\s|$)/.test(rest)
+    ? `Write the ${field} without spaces. ${quoteIt}`
+    : null;
+}
+
 export function scan(text: string): { terms: Term[]; words: Word[]; problems: Problem[] } {
   const terms: Term[] = [];
   const words: Word[] = [];
@@ -117,12 +154,12 @@ export function scan(text: string): { terms: Term[]; words: Word[]; problems: Pr
     }
   }
 
-  /** The amount or date just before, to notice a range with spaces in it. */
-  let single: Term | null = null;
+  /** The term or the word just before, to notice what belongs to it after a space. */
+  let last: Term | Word | null = null;
   for (skipSpaces(); at < text.length; skipSpaces()) {
     const start = at;
-    const before = single;
-    single = null;
+    const before: Term | Word | null = last;
+    last = null;
     const isNegated = text[at] === '-' && (isLetter(text[at + 1]) || isQuoteMark(text[at + 1]));
     if (isNegated) at += 1;
     const nameStart = at;
@@ -134,7 +171,7 @@ export function scan(text: string): { terms: Term[]; words: Word[]; problems: Pr
       const values = readValues(!isSingle);
       const term = { start, end: at, field, isNegated, values };
       terms.push(term);
-      if (isSingle) single = term;
+      last = term;
       continue;
     }
     const isQuoted = at === nameStart && isQuoteMark(text[at]);
@@ -150,11 +187,12 @@ export function scan(text: string): { terms: Term[]; words: Word[]; problems: Pr
       problems.push({ start, end: at, message });
       continue;
     }
-    words.push({ start, end: at, text: content, isQuoted });
+    const word = { start, end: at, text: content, isQuoted };
+    words.push(word);
     if (isQuoted) continue;
-    const isOpen = before?.values.at(-1)?.lead.endsWith('..');
-    if (before && (content.startsWith('..') || (isOpen && /^[$\d]/.test(content)))) {
-      const message = 'Write a range without spaces, such as 50..100 or 2026-01..2026-03.';
+    last = word;
+    const message = before && whyApart(before, text.slice(start));
+    if (message) {
       problems.push({ start: before.start, end: at, message });
     } else if (fieldInside.test(content)) {
       const message =
