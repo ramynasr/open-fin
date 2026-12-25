@@ -7,6 +7,7 @@ import type {
   ImportBatch,
   ImportBlocker,
   ImportCounts,
+  ImportPreview,
   ImportRoute,
   ImportRow,
   Proposal,
@@ -75,6 +76,8 @@ const questions: Partial<Record<string, string>> = {
   'sign reversal':
     'These rows go against the others of their kind, like a refund does. Did the money go the way they say?',
   'words unproven': 'Which way did the money go in rows with these words?',
+  'bank unproven':
+    'Open Fin has never seen a real file from this bank. Are the day, the payee and the direction of these rows right?',
   'rows unread': 'These rows have money in them but cannot be read. Import the file without them?',
 };
 
@@ -87,8 +90,10 @@ export const questionText = ({ about, reason }: Named) => questions[`${about} ${
 export function accountText({ account }: Named, routes: ImportRoute[]): string | null {
   if (!account?.accountKey || routes.length < 2) return null;
   const { accountKey: key, currency } = account;
-  const isAlone = routes.filter((route) => route.key === key).length < 2;
-  return isAlone || !currency ? `account ${key}` : `account ${key} in ${currency}`;
+  const own = routes.filter((route) => route.key === key);
+  const { name = null } = own.find((route) => route.currency === currency) ?? own[0] ?? {};
+  const text = name ? routeName({ key, name }) : `account ${endingText(key)}`;
+  return own.length < 2 || !currency ? text : `${text} in ${currency}`;
 }
 
 const settled: Partial<Record<ImportBlocker['about'], string>> = {
@@ -114,6 +119,7 @@ const tasks: Partial<Record<string, string>> = {
   decimal: 'Check the cents',
   sign: 'Check which way the money went',
   words: 'Say which words mean money in and money out',
+  bank: 'Check that the bank’s file is read the right way',
 };
 
 /** What is left to do before the import can be saved. */
@@ -124,6 +130,29 @@ export function taskText(blocker: ImportBlocker, routes: ImportRoute[]) {
   if (!task) return `Something this page does not know is open (${about}, ${reason})`;
   const account = accountText(blocker, routes);
   return account ? `${task} in ${account}` : task;
+}
+
+/** A number is kept as its last four digits, "#" and three letters. */
+const endingText = (key: string) => key.replace(/^(\d{4})#.*$/, 'ending in $1');
+
+/** What the file says about an account: "Chequing ending in 4567", or the name it has there. */
+export const routeName = ({ key, name }: Pick<ImportRoute, 'key' | 'name'>) =>
+  key || name ? `${name ?? 'Account'} ${endingText(key)}`.trim() : 'This file';
+
+/** How the file is read, unless the owner saved that before. */
+export function sourceText({
+  mapping,
+  mappingFrom,
+  bank,
+}: Pick<ImportPreview, 'mapping' | 'mappingFrom' | 'bank'>) {
+  if (bank) {
+    const checked = bank.isVerified ? '' : ' That was not checked with a real file yet.';
+    return `It looks like a file from ${bank.name}, so it is read the way that bank writes them.${checked}`;
+  }
+  if (mappingFrom === 'owner') return 'The file is read the way you chose.';
+  return mapping?.format === 'ofx'
+    ? 'This kind of file says itself what everything is.'
+    : 'The columns were recognised by what is in them.';
 }
 
 /** Why a balance in the file is not used. */
@@ -148,7 +177,8 @@ export const roleLabels: Record<ColumnRole, string> = {
   tags: 'Tags',
   notes: 'Notes',
   status: 'Pending or posted',
-  accountKey: 'Account',
+  accountKey: 'Account number or name',
+  accountName: 'Kind of account',
   currency: 'Currency',
   checkNumber: 'Cheque number',
   externalId: 'Bank id',

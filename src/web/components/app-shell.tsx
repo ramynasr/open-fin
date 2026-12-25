@@ -13,6 +13,7 @@ import {
 import { mainNav } from '@/web/lib/nav';
 import { readStored, writeStored } from '@/web/lib/storage';
 import { FinMark } from './fin-mark';
+import { NoticeBell } from './notice-bell';
 import { ThemeToggle } from './theme-toggle';
 
 const COLLAPSED_KEY = 'openfin.sidebar-collapsed';
@@ -56,7 +57,10 @@ function Sidebar() {
       <Brand collapsed={collapsed} />
       <MainNav collapsed={collapsed} />
       <div className={cn('flex gap-1 pt-3', collapsed ? 'flex-col' : 'justify-between')}>
-        <ThemeToggle />
+        <div className={cn('flex gap-1', collapsed && 'flex-col')}>
+          <NoticeBell />
+          <ThemeToggle />
+        </div>
         <Button variant="ghost" size="icon-lg" aria-label={label} title={label} onClick={toggle}>
           <Icon />
         </Button>
@@ -83,7 +87,8 @@ function TopBar() {
         </SheetContent>
       </Sheet>
       <Brand />
-      <div className="ml-auto">
+      <div className="ml-auto flex">
+        <NoticeBell />
         <ThemeToggle />
       </div>
     </header>

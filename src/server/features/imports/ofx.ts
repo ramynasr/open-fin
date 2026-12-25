@@ -1,5 +1,6 @@
 import { type ImportMapping, type ImportQuestion, maxFileRows } from '../../../shared/imports.ts';
 import { refuseFile } from './decode.ts';
+import { keyShower } from './keys.ts';
 import type { ParsedRow, ParsedSource } from './parsed.ts';
 import { parseDate, parseOfxAmount, parseOfxBalance } from './values.ts';
 
@@ -123,6 +124,8 @@ export function parseOfx(
   }
 
   const turn = (amount: number | null) => (amount && negate ? -amount : amount);
+  const keyOf = keyShower();
+  for (const own of statements) own.accountKey = keyOf(own.accountKey);
   const rows = found.map(({ fields, statement }, index): ParsedRow => {
     const [name, memo] = [fields.get('NAME') ?? null, fields.get('MEMO') ?? null];
     const texts = [name, memo !== name && memo].filter(Boolean);

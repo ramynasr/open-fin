@@ -63,6 +63,44 @@ describe('app shell', () => {
     expect(localStorage.getItem('openfin.theme')).toBe('light');
   });
 
+  describe('the bell', () => {
+    /** Opens a page while the server answers the count with this. Gives the paths it was asked for. */
+    function openWith(answer: () => Response) {
+      const asked: string[] = [];
+      vi.stubGlobal('fetch', async (input: string) => {
+        const { pathname } = new URL(input, 'http://localhost');
+        asked.push(pathname);
+        return pathname === '/api/notifications/unread' ? answer() : new Promise(() => {});
+      });
+      open('/plan');
+      return () => asked.filter((path) => path.startsWith('/api/notifications'));
+    }
+    const bells = (name: string) => screen.findAllByRole('link', { name });
+
+    it('says how many notices are unread, with one small request for both places', async () => {
+      const asked = openWith(() => Response.json({ count: 3 }));
+      const found = await bells('Notifications, 3 unread');
+      expect(found.map((bell) => bell.textContent)).toEqual(['3', '3']);
+      expect(found[0]?.getAttribute('href')).toBe('/notifications');
+      expect(asked()).toEqual(['/api/notifications/unread']);
+    });
+
+    it('shows no number without unread notices, and a short one for very many', async () => {
+      openWith(() => Response.json({ count: 0 }));
+      expect((await bells('Notifications'))[0]?.textContent).toBe('');
+      cleanup();
+      openWith(() => Response.json({ count: 250 }));
+      expect((await bells('Notifications, 250 unread'))[0]?.textContent).toBe('99+');
+    });
+
+    it('says so when the number could not load', async () => {
+      const error = { code: 'invalid', message: 'No' };
+      openWith(() => Response.json({ error }, { status: 400 }));
+      const [bell] = await bells('Notifications, the number of unread ones could not load');
+      expect(bell?.textContent).toBe('?');
+    });
+  });
+
   it('offers a way back from an unknown address', async () => {
     open('/no-such-page');
     expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeTruthy();
