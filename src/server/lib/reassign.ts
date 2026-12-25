@@ -17,6 +17,8 @@ import {
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
+import type { ManualField } from '../../shared/lists.ts';
+import { nameKey } from '../../shared/names.ts';
 import { fail } from './errors.ts';
 import { inIds } from './in-ids.ts';
 import { updateTransactions } from './transactions.ts';
@@ -25,7 +27,8 @@ import { updateTransactions } from './transactions.ts';
  * For merging or deleting a category, payee or tag: each function moves everything that points at
  * `from` over to `to`, or away from it when `to` is null. It changes every transaction, deleted
  * ones and parts of splits included, and keeps what `manual_fields` and `category_source` say, except
- * where a category is taken away, so that rules can fill it in again. The caller checks that `to` exists and then deletes `from`.
+ * where a category or payee is taken away, so that rules can fill it in again. The caller checks that
+ * `to` exists, and that a category has the same kind, and then deletes `from`.
  *
  * They return the ids to pass to `emit('transactions.changed')`.
  */
@@ -58,15 +61,18 @@ export function reassignCategory(db: Db, from: string, to: string | null): strin
     // Not a plain update: a transfer category brings exclusions, and leaving one takes them away.
     const changed = updateTransactions(tx, ids, { categoryId }, 'manual', { keepProvenance: true });
     if (!to) {
-      const others = sql`(select json_group_array(value) from json_each(${transactions.manualFields}) where value <> 'category')`;
       tx.update(transactions)
-        .set({ categorySource: null, manualFields: others })
+        .set({ categorySource: null, manualFields: withoutMark('category') })
         .where(inIds(transactions.id, ids))
         .run();
     }
     return changed;
   });
 }
+
+/** What the owner set by hand, less one field. */
+const withoutMark = (field: ManualField) =>
+  sql`(select json_group_array(value) from json_each(${transactions.manualFields}) where value <> ${field})`;
 
 export function reassignPayee(db: Db, from: string, to: string | null): string[] {
   if (from === to) return [];
@@ -79,14 +85,37 @@ export function reassignPayee(db: Db, from: string, to: string | null): string[]
       tx.update(table).set({ payeeId }).where(eq(table.payeeId, from)).run();
     }
     replaceStoredId(tx, from, to);
+    const nameOf = (id: string) =>
+      tx.select({ name: payees.name }).from(payees).where(eq(payees.id, id)).get()?.name ?? null;
+    const name = nameOf(from);
+    if (name !== null) renamePayeeInRules(tx, name, to && nameOf(to));
     const rows = tx
       .update(transactions)
-      .set({ payeeId })
+      .set({ payeeId, ...(!to && { manualFields: withoutMark('payee') }) })
       .where(eq(transactions.payeeId, from))
       .returning()
       .all();
     return [...new Set(rows.map((row) => row.parentId ?? row.id))];
   });
+}
+
+/** The rules that give this payee. A rule keeps the name of a payee, not its id. */
+export function rulesForPayee(db: Db, name: string) {
+  const key = nameKey(name);
+  return db
+    .select({ id: rules.id, actions: rules.actions })
+    .from(rules)
+    .all()
+    .filter(({ actions: { payeeName } }) => payeeName !== undefined && nameKey(payeeName) === key);
+}
+
+/** Call it for a new name too, or a rule would bring the payee back under the old one. */
+export function renamePayeeInRules(db: Db, from: string, to: string | null) {
+  for (const { id, actions } of rulesForPayee(db, from)) {
+    const { payeeName: _, ...others } = actions;
+    const next = to === null ? others : { ...others, payeeName: to };
+    db.update(rules).set({ actions: next }).where(eq(rules.id, id)).run();
+  }
 }
 
 export function reassignTag(db: Db, from: string, to: string | null): string[] {

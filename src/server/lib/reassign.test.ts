@@ -187,6 +187,33 @@ it('moves a payee with its aliases, and keeps who chose it', () => {
   db.delete(payees).where(eq(payees.id, old)).run();
 });
 
+it('leaves nothing behind that would stop a rule from choosing another payee', () => {
+  const [old, next] = [addPayee(db, 'Grocer 042').id, addPayee(db, 'Grocer').id];
+  const values = { accountId, amount: -1, payeeId: old, notes: 'Mine' };
+  const { id } = addTransaction(db, values, 'manual');
+  expect(reassignPayee(db, old, null)).toEqual([id]);
+  expect(read(id)).toMatchObject({ payeeId: null, manualFields: ['notes'] });
+  updateTransactions(db, [id], { payeeId: next }, 'rule');
+  expect(read(id)?.payeeId).toBe(next);
+});
+
+it('follows a payee in rules, which know it by its name', () => {
+  const [old, next] = [addPayee(db, 'Épicerie 042').id, addPayee(db, 'Épicerie').id];
+  const add = (payeeName: string) =>
+    db
+      .insert(rules)
+      .values({ name: 'R', conditions: {}, actions: { payeeName, reviewed: true } })
+      .returning()
+      .get().id;
+  const actionsOf = (id: string) => db.select().from(rules).where(eq(rules.id, id)).get()?.actions;
+  const [mine, other] = [add('ÉPICERIE 042'), add('Bakery')];
+  reassignPayee(db, old, next);
+  expect(actionsOf(mine)).toEqual({ payeeName: 'Épicerie', reviewed: true });
+  reassignPayee(db, next, null);
+  expect(actionsOf(mine), 'or the rule would bring the payee back').toEqual({ reviewed: true });
+  expect(actionsOf(other)).toEqual({ payeeName: 'Bakery', reviewed: true });
+});
+
 it('moves a tag, also where both were present', () => {
   const [old, next] = [addTag(db, 'Trip').id, addTag(db, 'Travel').id];
   const one = addTransaction(db, { accountId, amount: -1, tagIds: [old] }).id;
