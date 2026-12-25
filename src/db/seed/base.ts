@@ -27,6 +27,7 @@ import type { SeedContext } from './index.ts';
 
 type NewTransaction = typeof transactions.$inferInsert;
 type AccountKey = keyof typeof accountList;
+type Details = Partial<NewTransaction> & { tags?: string[] };
 
 /** Every name, number and amount here is invented. */
 const accountList = {
@@ -87,7 +88,13 @@ const habits: [string, AccountKey, number, number, number, string[]][] = [
     15,
     1500,
     14500,
-    ['Corner Grocer', 'Maple Market', 'Green Basket Foods', 'Sunrise Produce', 'Old Mill Bakery'],
+    [
+      'Gentle Turnip Grocer',
+      'Copper Beet Market',
+      'Striped Pumpkin Foods',
+      'Purple Mitten Produce',
+      'Flannel Loaf Bakery',
+    ],
   ],
   [
     'Dining',
@@ -96,14 +103,14 @@ const habits: [string, AccountKey, number, number, number, string[]][] = [
     1800,
     9500,
     [
-      'The Copper Ladle',
-      'Noodle Alley',
-      'Harbour Fish House',
-      'Juniper Table',
+      'The Walrus Ladle',
+      'Lopsided Noodle House',
+      'Tin Mitten Fish House',
+      'Marble Radish Kitchen',
       'Taco Lantern',
-      'Saffron Room',
-      'Brick Oven Pizzeria',
-      'Dockside Diner',
+      'Saffron Umbrella',
+      'Brass Radish Pizzeria',
+      'Wooden Parsnip Diner',
     ],
   ],
   [
@@ -113,102 +120,217 @@ const habits: [string, AccountKey, number, number, number, string[]][] = [
     280,
     1350,
     [
-      'Morning Kettle Cafe',
-      'Third Street Coffee',
-      'Butter and Crumb',
-      'Snowdrift Ice Cream',
-      'Bean Counter',
+      'Dapper Marmot Cafe',
+      'Lopsided Teaspoon Coffee',
+      'Flannel Crumpet Cafe',
+      'Woolly Radish Ice Cream',
+      'Sideways Kettle Espresso Bar',
     ],
   ],
-  ['Delivery', 'travel', 6, 2200, 6500, ['Doorstep Dinners', 'Quick Fork Delivery']],
+  ['Delivery', 'travel', 6, 2200, 6500, ['Punctual Parsnip Meals', 'Hasty Walnut Delivery']],
   [
     'Beer, wine and spirits',
     'cashback',
     4,
     1400,
     7000,
-    ['Cellar Door Wines', 'Sleepy Otter Brewing'],
+    ['Drowsy Radish Wines', 'Sleepy Otter Brewing'],
   ],
-  ['Transit', 'everyday', 42, 335, 335, ['Metro Transit Tap']],
+  ['Transit', 'everyday', 42, 335, 335, ['Teal Acorn Transit']],
   [
     'Fuel',
     'cashback',
     4,
     4500,
     8800,
-    ['Junction Gas Bar', 'Highway 9 Fuels', 'Lakeside Fuel Stop'],
+    ['Rusty Heron Gas Bar', 'Tin Moose Fuels', 'Yellow Turnip Fuel Stop'],
   ],
-  ['Parking', 'cashback', 10, 200, 2400, ['City Parking Meters', 'Market Square Garage']],
-  ['Cabs and car share', 'travel', 5, 900, 3800, ['Beacon Cabs', 'Neighbour Car Share']],
-  ['Car upkeep', 'cashback', 0.4, 6000, 48000, ['Elm Street Auto Repair', 'Four Corners Tire']],
-  ['Pharmacy', 'cashback', 5, 600, 5500, ['Wellspring Pharmacy', 'Parkdale Drug Mart']],
-  ['Teeth', 'travel', 0.3, 9000, 26000, ['Bright Smile Dental']],
-  ['Eyes', 'travel', 0.15, 9000, 38000, ['Clearview Optical']],
-  ['Therapies', 'travel', 0.8, 7000, 12000, ['Balance Physiotherapy', 'Quiet Room Counselling']],
-  ['School', 'cashback', 0.6, 1000, 9000, ['Willow Park School']],
+  ['Parking', 'cashback', 10, 200, 2400, ['Striped Curb Parking', 'Orange Pigeon Parkade']],
+  ['Cabs and car share', 'travel', 5, 900, 3800, ['Plum Badger Cabs', 'Borrowed Badger Car Share']],
+  ['Car upkeep', 'cashback', 0.4, 6000, 48000, ['Patient Walrus Auto Repair', 'Round Radish Tire']],
+  ['Pharmacy', 'cashback', 5, 600, 5500, ['Tin Mitten Pharmacy', 'Plaid Thimble Drugs']],
+  ['Teeth', 'travel', 0.3, 9000, 26000, ['Polished Walrus Dental']],
+  ['Eyes', 'travel', 0.15, 9000, 38000, ['Square Walrus Optical']],
+  [
+    'Therapies',
+    'travel',
+    0.8,
+    7000,
+    12000,
+    ['Bendy Heron Physiotherapy', 'Unhurried Heron Counselling'],
+  ],
+  ['School', 'cashback', 0.6, 1000, 9000, ['Marble Trombone School']],
   [
     'Clubs and lessons',
     'cashback',
     1.2,
     3000,
     14000,
-    ['Riverside Swim Club', 'Little Maestros Music'],
+    ['Brass Minnow Swim Club', 'Wobbly Trumpet Music'],
   ],
-  ['Pets', 'cashback', 2.5, 1500, 9000, ['Happy Tails Pet Supply', 'Cedar Animal Clinic']],
+  [
+    'Pets',
+    'cashback',
+    2.5,
+    1500,
+    9000,
+    ['Polite Badger Pet Supply', 'Brave Trombone Animal Clinic'],
+  ],
   [
     'Clothes and shoes',
     'travel',
     3.5,
     2500,
     18000,
-    ['Thread and Needle', 'Northbound Outfitters', 'Second Spin Thrift', 'Sole Mates Shoes'],
+    [
+      'Crooked Thimble Clothing',
+      'Woolly Teapot Outfitters',
+      'Velvet Walrus Thrift',
+      'Left Radish Shoes',
+    ],
   ],
-  ['Hair and skin', 'travel', 1.5, 2500, 11000, ['Shear Delight Salon', 'Birch and Balm']],
-  ['Everyday supplies', 'cashback', 6, 500, 5000, ['Handy Home Goods', 'Parkdale Drug Mart']],
-  ['Gadgets', 'travel', 0.3, 3000, 60000, ['Circuit Shed']],
-  ['Games and apps', 'travel', 2, 399, 2999, ['Pixel Arcade', 'App Parcel']],
-  ['Books and magazines', 'travel', 2, 1200, 4500, ['Page Turner Books', 'The Paper Moose']],
-  ['Hobbies', 'cashback', 2, 1500, 9000, ['Yarn and Yonder', 'Clay Corner Studio']],
+  [
+    'Hair and skin',
+    'travel',
+    1.5,
+    2500,
+    11000,
+    ['Tidy Porcupine Salon', 'Dapper Thistle Skin Care'],
+  ],
+  [
+    'Everyday supplies',
+    'cashback',
+    6,
+    500,
+    5000,
+    ['Useful Walnut Home Goods', 'Plaid Thimble Drugs'],
+  ],
+  ['Gadgets', 'travel', 0.3, 3000, 60000, ['Copper Parsnip Electronics']],
+  ['Games and apps', 'travel', 2, 399, 2999, ['Pixel Trombone Games', 'Crumpled Teacup Apps']],
+  [
+    'Books and magazines',
+    'travel',
+    2,
+    1200,
+    4500,
+    ['Inky Turnip Books', 'Patient Moose Magazines'],
+  ],
+  ['Hobbies', 'cashback', 2, 1500, 9000, ['Stubborn Badger Yarn', 'Lopsided Badger Pottery']],
   [
     'Nights out',
     'travel',
     3,
     1500,
     12000,
-    ['Orpheum Playhouse', 'Lantern Cinema', 'The Blue Door'],
+    ['Crimson Teapot Playhouse', 'Velvet Pigeon Cinema', 'The Velvet Turnip'],
   ],
-  ['Camping', 'cashback', 0.4, 2500, 16000, ['Pine Hollow Campground']],
-  ['Snow sports', 'cashback', 0.4, 4000, 18000, ['Frostline Ski Hill']],
-  ['Furnishings', 'travel', 0.8, 2500, 40000, ['Oak and Anchor Furniture', 'Handy Home Goods']],
-  ['Fixes and upkeep', 'cashback', 1.2, 1200, 22000, ['Tack and Timber Hardware']],
-  ['Garden and snow', 'cashback', 0.7, 1200, 9000, ['Green Thumb Nursery']],
-  ['Presents', 'travel', 1.5, 2000, 12000, ['Ribbon and Bow Gifts', 'Page Turner Books']],
-  ['Donations', 'everyday', 0.4, 2000, 10000, ['Harbour Shelter Society']],
+  ['Camping', 'cashback', 0.4, 2500, 16000, ['Mossy Trombone Campground']],
+  ['Snow sports', 'cashback', 0.4, 4000, 18000, ['Frosty Trombone Ski Hill']],
+  [
+    'Furnishings',
+    'travel',
+    0.8,
+    2500,
+    40000,
+    ['Sturdy Radish Furniture', 'Useful Walnut Home Goods'],
+  ],
+  ['Fixes and upkeep', 'cashback', 1.2, 1200, 22000, ['Bent Walnut Hardware']],
+  ['Garden and snow', 'cashback', 0.7, 1200, 9000, ['Muddy Teacup Nursery']],
+  ['Presents', 'travel', 1.5, 2000, 12000, ['Speckled Parsnip Gifts', 'Inky Turnip Books']],
+  ['Donations', 'everyday', 0.4, 2000, 10000, ['Warm Teapot Shelter Society']],
 ];
 
 /** Day of the month, category, account, amount, how far it varies, and who. */
 const monthly: [number, string, AccountKey, number, number, string][] = [
-  [1, 'Rent', 'bills', -218_000, 0, 'Maple Court Rentals'],
-  [3, 'Child care', 'bills', -26_000, 0, 'Little Sprouts Child Care'],
-  [5, 'Internet', 'bills', -8_475, 0, 'Northline Internet'],
+  [1, 'Rent', 'bills', -218_000, 0, 'Brick Parsnip Rentals'],
+  [3, 'Child care', 'bills', -26_000, 0, 'Tiny Walrus Child Care'],
+  [5, 'Internet', 'bills', -8_475, 0, 'Tin Parsnip Internet'],
   [7, 'Mobile', 'cashback', -9_605, 0, 'Loonwave Mobile'],
   [8, 'Streaming', 'travel', -1_699, 0, 'Lantern Streaming'],
-  [11, 'Streaming', 'travel', -1_199, 0, 'Tunebox Music'],
-  [12, 'Power', 'bills', -8_400, 0.25, 'Tri-River Hydro'],
-  [14, 'Games and apps', 'travel', -399, 0, 'Stowaway Cloud Storage'],
-  [15, 'Exercise', 'cashback', -5_900, 0, 'Iron Heron Gym'],
-  [16, 'Home insurance', 'bills', -3_450, 0, 'Blue Canoe Insurance'],
-  [16, 'Car insurance', 'bills', -14_200, 0, 'Blue Canoe Insurance'],
-  [19, 'Heating', 'bills', -9_800, 0.5, 'Valley Gas Co-op'],
+  [11, 'Streaming', 'travel', -1_199, 0, 'Humming Walnut Music'],
+  [12, 'Power', 'bills', -8_400, 0.25, 'Humble Parsnip Hydro'],
+  [14, 'Games and apps', 'travel', -399, 0, 'Drowsy Teapot Cloud Storage'],
+  [15, 'Exercise', 'cashback', -5_900, 0, 'Iron Radish Gym'],
+  [16, 'Home insurance', 'bills', -3_450, 0, 'Sensible Walrus Insurance'],
+  [16, 'Car insurance', 'bills', -14_200, 0, 'Sensible Walrus Insurance'],
+  [19, 'Heating', 'bills', -9_800, 0.15, 'Toasty Badger Gas Co-op'],
   [20, 'Benefits and credits', 'everyday', 31_000, 0, 'Family Benefit'],
   [21, 'Donations', 'cashback', -4_000, 0, 'Paper Lantern Food Shelf'],
   [22, 'Car loan interest', 'carLoan', -11_200, 0.05, 'Copper Loon Bank'],
   [28, 'Account fees', 'everyday', -1_695, 0, 'Copper Loon Bank'],
   [28, 'Savings interest', 'savings', 3_900, 0.2, 'Boreal Heron Credit Union'],
-  [15, 'Pay', 'bills', 206_500, 0, 'Harbourview Clinic'],
-  [28, 'Pay', 'bills', 206_500, 0, 'Harbourview Clinic'],
-  [10, 'Side work', 'dollars', 38_000, 0.4, 'Blue Heron Studio'],
-  [17, 'Games and apps', 'dollars', -1_200, 0, 'Cascade Web Hosting'],
+  [15, 'Pay', 'bills', 206_500, 0, 'Paper Canoe Clinic'],
+  [28, 'Pay', 'bills', 206_500, 0, 'Paper Canoe Clinic'],
+  [10, 'Side work', 'dollars', 38_000, 0.4, 'Plaid Heron Studio'],
+  [17, 'Games and apps', 'dollars', -1_200, 0, 'Drifting Parsnip Web Hosting'],
+];
+
+/** How busy each month from January to December is for some categories. Each row averages 1. */
+const seasons: Record<string, number[]> = {
+  Heating: [2.1, 1.9, 1.5, 1, 0.6, 0.35, 0.3, 0.3, 0.4, 0.7, 1.2, 1.65],
+  'Snow sports': [4, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 3],
+  Camping: [0, 0, 0, 0, 1, 3, 4, 3, 1, 0, 0, 0],
+  'Garden and snow': [1.5, 1.5, 1, 1, 2, 1.5, 0.5, 0.5, 0.5, 0.5, 0.5, 1],
+  School: [1, 1, 1, 1, 1, 0.5, 0, 1, 3, 1, 0.75, 0.75],
+  Presents: [0.5, 1, 0.5, 0.5, 1, 1, 0.5, 0.5, 0.5, 0.5, 1, 4.5],
+};
+const season = (category: string, date: string) =>
+  seasons[category]?.[Number(date.slice(5, 7)) - 1] ?? 1;
+
+/** What goes up once a year: in which month and by how much. */
+const raises: Record<string, { month: number; rate: number }> = {
+  Rent: { month: 9, rate: 0.025 },
+  Pay: { month: 4, rate: 0.03 },
+};
+
+/**
+ * Receipts with several categories: shop, account, smallest and largest total, and the usual share
+ * of each category in percent.
+ */
+const baskets: [string, AccountKey, number, number, [string, number][]][] = [
+  [
+    'Burly Parsnip Wholesale',
+    'cashback',
+    18_000,
+    42_000,
+    [
+      ['Groceries', 60],
+      ['Everyday supplies', 20],
+      ['Furnishings', 20],
+    ],
+  ],
+  [
+    'Burly Parsnip Wholesale',
+    'cashback',
+    18_000,
+    42_000,
+    [
+      ['Groceries', 75],
+      ['Clothes and shoes', 25],
+    ],
+  ],
+  [
+    'Useful Walnut Home Goods',
+    'travel',
+    6_000,
+    24_000,
+    [
+      ['Furnishings', 50],
+      ['Everyday supplies', 30],
+      ['Garden and snow', 20],
+    ],
+  ],
+  [
+    'Plaid Thimble Drugs',
+    'cashback',
+    3_000,
+    11_000,
+    [
+      ['Pharmacy', 60],
+      ['Everyday supplies', 25],
+      ['Presents', 15],
+    ],
+  ],
 ];
 
 /** Days before today, nights, account and tag. */
@@ -217,15 +339,26 @@ const trips: [number, number, AccountKey, string][] = [
   [214, 4, 'dollars', 'Trip: Seattle'],
   [433, 9, 'travel', 'Trip: Gaspé'],
 ];
-const everydayTags = [
-  'Home office',
-  'Paid for a friend',
-  'One-off',
-  'Birthdays',
-  'Cottage',
-  'Kids',
-  'Shared costs',
-];
+/** Each everyday tag with the categories it suits. */
+const everydayTags: Record<string, string[]> = {
+  'Home office': ['Everyday supplies', 'Gadgets', 'Books and magazines'],
+  'Paid for a friend': ['Dining', 'Coffee and treats', 'Nights out'],
+  'One-off': ['Car upkeep', 'Eyes', 'Teeth', 'Furnishings'],
+  Birthdays: ['Presents', 'Dining'],
+  Cottage: ['Camping', 'Fuel', 'Groceries'],
+  Kids: ['School', 'Clubs and lessons', 'Clothes and shoes', 'Books and magazines'],
+  'Shared costs': ['Groceries', 'Dining', 'Cabs and car share'],
+};
+const tagsFor = (category: string) =>
+  Object.keys(everydayTags).filter((tag) => everydayTags[tag]?.includes(category));
+
+/** Which fields count as set by the household, given what was filled in besides the usual. */
+const setByHand = (values: Partial<NewTransaction>, tagNames: string[], hasOwnCategory: boolean) =>
+  manualFields.filter((field) => {
+    if (field === 'category') return hasOwnCategory;
+    if (field === 'tags') return tagNames.length > 0;
+    return field !== 'reviewed' && field !== 'payee' && Boolean(values[field]);
+  });
 
 /** The demo household: two pays, a rented home, a child, a car loan and a habit of eating out. */
 export function seedBase({ db, today, random }: SeedContext) {
@@ -233,6 +366,14 @@ export function seedBase({ db, today, random }: SeedContext) {
   const between = (low: number, high: number) => low + Math.floor(random() * (high - low + 1));
   const pick = <T>(items: readonly T[]): T => items[between(0, items.length - 1)] as T;
   const chance = (probability: number) => random() < probability;
+  /** An amount as it is on a date, after the raises since the demo began, in whole dollars. */
+  const raised = (category: string, amount: number, date: string) => {
+    const raise = raises[category];
+    if (!raise) return amount;
+    const yearOf = (day: string) => Number(addMonths(day, 1 - raise.month).slice(0, 4));
+    const times = yearOf(date) - yearOf(start);
+    return Math.round((amount * (1 + raise.rate) ** times) / 100) * 100;
+  };
 
   addDefaultCategories(db);
   const tree = readCategoryTree(db);
@@ -260,37 +401,34 @@ export function seedBase({ db, today, random }: SeedContext) {
   }
 
   const tagIds = new Map<string, string>();
-  for (const name of [...trips.map(([, , , tag]) => tag), ...everydayTags]) {
+  for (const name of [...trips.map(([, , , tag]) => tag), ...Object.keys(everydayTags)]) {
     tagIds.set(name, db.insert(tags).values(named(name)).returning().get().id);
   }
 
-  const payeeIds = new Map<string, string>();
+  const payeesByName = new Map<string, { id: string; uses: Set<string> }>();
   const payeeId = (name: string, category: string | null) => {
-    let id = payeeIds.get(name);
-    if (!id) {
-      const defaultCategoryId = category && categoryId(category);
-      id = db
-        .insert(payees)
-        .values({ ...named(name), defaultCategoryId })
-        .returning()
-        .get().id;
-      payeeIds.set(name, id);
-    }
-    return id;
+    const payee = payeesByName.get(name) ?? { id: newId(), uses: new Set() };
+    payeesByName.set(name, payee);
+    if (category) payee.uses.add(category);
+    return payee.id;
   };
 
   const rows: NewTransaction[] = [];
   const rowTags: (typeof transactionTags.$inferInsert)[] = [];
   const bankIds: (typeof transactionExternalIds.$inferInsert)[] = [];
 
+  const tagRow = (transactionId: string, names: string[]) => {
+    for (const name of names) rowTags.push({ transactionId, tagId: tagIds.get(name) ?? '' });
+  };
+
   /** Records a transaction, unless it would be in the future. */
-  function add(
+  function record(
     account: AccountKey,
     date: string,
     amount: number,
     payee: string,
     category: string | null,
-    more: Partial<NewTransaction> & { tags?: string[] } = {},
+    more: Details = {},
   ) {
     const { tags: names = [], ...values } = more;
     const code = between(1000, 9999);
@@ -311,26 +449,40 @@ export function seedBase({ db, today, random }: SeedContext) {
       originalDescription: `${payee.toUpperCase()} ${code}`,
       categoryId: own,
       categorySource: category === null ? null : isManual ? 'manual' : 'rule',
-      manualFields: manualFields.filter(
-        (field) =>
-          (field === 'category' && isManual) ||
-          (field === 'tags' && names.length > 0) ||
-          (field === 'notes' && values.notes),
-      ),
+      manualFields: setByHand(values, names, isManual),
       status: isCard && date > addDays(today, -4) ? 'pending' : 'cleared',
       reviewed,
       ...defaultExclusions(tree, own),
       ...values,
     } satisfies NewTransaction;
     rows.push(row);
-    for (const name of names) {
-      rowTags.push({ transactionId: id, tagId: tagIds.get(name) ?? '' });
-    }
+    tagRow(id, names);
     if (isCard) {
       const externalId = `DEMO${String(rows.length).padStart(6, '0')}`;
       bankIds.push({ accountId, source: 'file', externalId, transactionId: id });
     }
     return row;
+  }
+
+  /**
+   * Records income or spending. An amount that happens to mirror one on another account in the same
+   * week changes by a cent, because the app would suggest linking the two as a transfer.
+   */
+  function add(
+    account: AccountKey,
+    date: string,
+    amount: number,
+    payee: string,
+    category: string | null,
+    more: Details = {},
+  ) {
+    const [from, to] = [addDays(date, -7), addDays(date, 7)];
+    const others = rows.filter(
+      (row) => row.accountId !== accountIds[account] && row.date >= from && row.date <= to,
+    );
+    let own = amount;
+    while (others.some((row) => row.amount === -own)) own -= 1;
+    return record(account, date, own, payee, category, more);
   }
 
   const links: (typeof transfers.$inferInsert)[] = [];
@@ -342,10 +494,31 @@ export function seedBase({ db, today, random }: SeedContext) {
   ) {
     const arrival = addDays(date, 1);
     if (arrival > today) return;
-    const out = add(from, date, -amount, accountList[to].name, category);
-    const into = add(to, arrival, received, accountList[from].name, category);
+    const out = record(from, date, -amount, accountList[to].name, category);
+    const into = record(to, arrival, received, accountList[from].name, category);
     if (out && into) links.push({ outTransactionId: out.id, inTransactionId: into.id });
   }
+
+  // Two moves between own accounts that nobody has linked yet, for the app to suggest.
+  for (const [from, to, daysAgo, days, amount] of [
+    ['everyday', 'savings', 9, 1, 40_000],
+    ['savings', 'bills', 23, 2, 55_000],
+  ] as const) {
+    const sent = addDays(today, -daysAgo);
+    record(from, sent, -amount, 'Online Transfer', null);
+    record(to, addDays(sent, days), amount, 'Online Transfer', null);
+  }
+
+  // Two purchases that the household left out of its totals by hand.
+  add('travel', addDays(today, -19), -18_640, 'Sturdy Radish Furniture', 'Furnishings', {
+    excludeFromPlan: true,
+    excludeFromReports: true,
+    notes: 'Desk chair, paid back by work',
+  });
+  add('cashback', addDays(today, -52), -23_400, 'Bent Walnut Hardware', 'Fixes and upkeep', {
+    excludeFromReports: true,
+    notes: 'The landlord paid this back',
+  });
 
   for (const [category, , , , , places] of habits) {
     for (const place of places) payeeId(place, category);
@@ -357,15 +530,16 @@ export function seedBase({ db, today, random }: SeedContext) {
       add(account, day(night), -between(low, high), payee, category, {
         tags: chance(0.2) ? [tag, 'Shared costs'] : [tag],
       });
-    pay(-20, 18000, 52000, 'Skylark Airways', 'Fares and flights');
-    pay(nights, 9000, 14000 * nights, 'Tideline Inn', 'Places to stay');
+    pay(-20, 18000, 52000, 'Paper Radish Airways', 'Fares and flights');
+    pay(nights, 9000, 14000 * nights, 'Dozing Parsnip Inn', 'Places to stay');
     for (let night = 0; night <= nights; night++) {
-      pay(night, 1200, 3000, 'Morning Kettle Cafe', 'Food on the road');
-      pay(night, 2500, 9500, 'Lighthouse Kitchen', 'Food on the road');
-      if (night % 2 === 0) pay(night, 1500, 8000, 'Coastal Walking Tours', 'Sights and tours');
+      pay(night, 1200, 3000, 'Dapper Marmot Cafe', 'Food on the road');
+      pay(night, 2500, 9500, 'Salty Thimble Kitchen', 'Food on the road');
+      if (night % 2 === 0) pay(night, 1500, 8000, 'Wandering Teapot Tours', 'Sights and tours');
     }
   }
 
+  let splits = 0;
   for (const month of periodsIn({ from: start, to: today }, 'month')) {
     const { from, to } = periodRange(month);
     const dayOf = (day: number) => addDays(from, day - 1);
@@ -389,62 +563,90 @@ export function seedBase({ db, today, random }: SeedContext) {
       add(
         account,
         dayOf(day),
-        Math.round(amount * (1 + (random() * 2 - 1) * spread)),
+        Math.round(
+          raised(category, amount, dayOf(day)) *
+            season(category, from) *
+            (1 + (random() * 2 - 1) * spread),
+        ),
         payee,
         category,
       );
     }
 
     for (const [category, account, perMonth, low, high, places] of habits) {
-      const times = Math.floor(perMonth) + (chance(perMonth % 1) ? 1 : 0);
+      const expected = perMonth * season(category, from);
+      const times = Math.floor(expected) + (chance(expected % 1) ? 1 : 0);
+      const fitting = tagsFor(category);
+      // Tags are as common on what is bought once a month as on what is bought every day.
+      const tagged = fitting.length > 0 ? Math.min(0.2, 0.3 / perMonth) : 0;
       for (let time = 0; time < times; time++) {
         const date = dayOf(between(1, lastDay));
         // Squaring makes small purchases more common than large ones.
         const amount = low + Math.round(random() ** 2 * (high - low));
-        const row = add(account, date, -amount, pick(places), chance(0.015) ? null : category, {
-          tags: chance(0.03) ? [pick(everydayTags)] : [],
+        const place = pick(places);
+        const row = add(account, date, -amount, place, chance(0.015) ? null : category, {
+          tags: chance(tagged) ? [pick(fitting)] : [],
           flag: chance(0.005) ? 'orange' : null,
           notes: chance(0.01) ? 'Ask about the receipt' : null,
         });
         if (row && category === 'Clothes and shoes' && chance(0.3)) {
           const refund = chance(0.5) ? amount : Math.round(amount * 0.4);
-          add(account, addDays(date, between(4, 15)), refund, 'Thread and Needle', category);
+          add(account, addDays(date, between(4, 15)), refund, place, category);
         }
       }
     }
 
-    add('everyday', dayOf(between(1, 25)), -between(2000, 15000), 'e-Transfer to Robin', null);
-    addSplit(dayOf(between(2, 12)), between(18000, 42000));
-    addSplit(dayOf(between(13, 27)), between(18000, 42000));
+    add('everyday', dayOf(between(1, 25)), -between(2000, 15000), 'Transfer to Robin', null);
+    addSplit(dayOf(between(2, 12)), pick(baskets.slice(0, 2)));
+    addSplit(dayOf(between(13, 27)), pick(baskets));
   }
 
-  /** One trip to the warehouse store covers three categories. */
-  function addSplit(date: string, total: number) {
-    const parent = add('cashback', date, -total, 'Harbour Wholesale Warehouse', null, {
-      reviewed: true,
-    });
+  /** One receipt over several categories. A few parts have a note, a tag or an exclusion. */
+  function addSplit(date: string, [shop, account, low, high, shares]: (typeof baskets)[number]) {
+    const parent = add(account, date, -between(low, high), shop, null, { reviewed: true });
     if (!parent) return;
-    const amounts = allocate(-total, [between(50, 70), between(10, 25), between(10, 25)]);
-    for (const [index, category] of ['Groceries', 'Everyday supplies', 'Furnishings'].entries()) {
-      const { accountId, payeeId, status, reviewed } = parent;
+    const nth = splits++;
+    const returned = nth % 8 === 2 ? between(900, 2_900) : 0;
+    const weights = shares.map(([, share]) => between(share - 10, share + 10));
+    const parts: [string, number, Partial<NewTransaction>, string[]][] = allocate(
+      parent.amount - returned,
+      weights,
+    ).map((amount, index) => {
+      const category = shares[index]?.[0] ?? '';
+      const isLast = index === shares.length - 1;
+      if (isLast && nth % 6 === 3) {
+        const excluded = { excludeFromPlan: true, excludeFromReports: true };
+        return [category, amount, { ...excluded, notes: 'Robin paid this back' }, []];
+      }
+      const notes = index === 0 && nth % 5 === 1 ? 'Stocking up for the month' : null;
+      return [category, amount, { notes }, nth % 4 === 0 ? tagsFor(category).slice(0, 1) : []];
+    });
+    if (returned) {
+      parts.push([shares.at(-1)?.[0] ?? '', returned, { notes: 'Brought one item back' }, []]);
+    }
+    for (const [category, amount, values, names] of parts) {
+      const id = newId();
+      const { accountId, status, reviewed } = parent;
       rows.push({
-        id: newId(),
+        id,
         parentId: parent.id,
         accountId,
         date,
-        payeeId,
+        payeeId: payeeId(shop, category),
         status,
         reviewed,
-        amount: amounts[index] ?? 0,
+        amount,
         categoryId: categoryId(category),
         categorySource: 'manual',
-        manualFields: ['category'],
+        manualFields: setByHand(values, names, true),
+        ...values,
       });
+      tagRow(id, names);
     }
   }
 
   for (let date = addDays(start, 4); date <= today; date = addDays(date, 14)) {
-    add('everyday', date, 268_400, 'Fernbrook Design Studio', 'Pay');
+    add('everyday', date, raised('Pay', 268_400, date), 'Quiet Trombone Design Studio', 'Pay');
   }
 
   // SQLite limits the number of values in one statement.
@@ -452,6 +654,13 @@ export function seedBase({ db, today, random }: SeedContext) {
     Array.from({ length: Math.ceil(items.length / 500) }, (_, i) =>
       items.slice(i * 500, (i + 1) * 500),
     );
+  // A payee that is used for several things has no usual category.
+  const payeeRows = [...payeesByName].map(([name, { id, uses }]) => {
+    const [only] = uses;
+    const defaultCategoryId = only && uses.size === 1 ? categoryId(only) : null;
+    return { ...named(name), id, defaultCategoryId };
+  });
+  db.insert(payees).values(payeeRows).run();
   for (const chunk of chunks(rows)) db.insert(transactions).values(chunk).run();
   for (const chunk of chunks(rowTags)) db.insert(transactionTags).values(chunk).run();
   for (const chunk of chunks(bankIds)) db.insert(transactionExternalIds).values(chunk).run();
