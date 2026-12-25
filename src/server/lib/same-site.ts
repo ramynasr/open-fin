@@ -1,5 +1,4 @@
 import type { MiddlewareHandler } from 'hono';
-import { csrf } from 'hono/csrf';
 import { HTTPException } from 'hono/http-exception';
 import { hostName } from '../env.ts';
 
@@ -20,8 +19,28 @@ export function onlyHosts(extraHosts: string[]): MiddlewareHandler {
   };
 }
 
-const checkOrigin = csrf();
+const isRead = (method: string) => ['GET', 'HEAD', 'OPTIONS'].includes(method);
 
-/** Refuses changes sent by another site's page. Scripts send neither header, so they pass. */
-export const onlySameOrigin: MiddlewareHandler = (c, next) =>
-  c.req.header('origin') || c.req.header('sec-fetch-site') ? checkOrigin(c, next) : next();
+/**
+ * Refuses changes sent by another site's page, whatever they carry. Every browser says where a change
+ * comes from, over plain HTTP only with `Origin`. Scripts send neither header, so they pass.
+ */
+export const onlySameOrigin: MiddlewareHandler = async (c, next) => {
+  const site = c.req.header('sec-fetch-site');
+  const origin = c.req.header('origin');
+  const isOwn = site
+    ? site === 'same-origin'
+    : !origin || isSameHost(origin, c.req.header('host') ?? new URL(c.req.url).host);
+  if (!isRead(c.req.method) && !isOwn) {
+    throw new HTTPException(403, { message: 'This change was sent by the page of another site' });
+  }
+  await next();
+};
+
+/** Compares without the scheme: behind a proxy the browser uses HTTPS and this server does not. */
+function isSameHost(origin: string, host: string): boolean {
+  if (!URL.canParse(origin)) return false;
+  const { protocol, host: sender } = new URL(origin);
+  const own = `${protocol}//${host}`;
+  return sender !== '' && URL.canParse(own) && new URL(own).host === sender;
+}

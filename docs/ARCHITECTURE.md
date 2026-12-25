@@ -1803,6 +1803,30 @@ transactions that are not saved yet have none. They are added and deleted at onc
 - **A new table** needs nothing for the backup. The JSON export has every table by itself; leave out what is secret in
   `export.ts`, and add the table to the list in `docs/data-export.md`.
 
+## Password
+
+Optional, and off until the owner sets one. `features/access` has it all, apart from two checks for every request in
+`app.ts`: `onlySameOrigin` and `guard`.
+
+- **Closed by default.** `guard` refuses everything under `/api` with 401 `login_needed`, apart from the short list
+  `open` in `access/service.ts`. A new endpoint needs nothing, and must not go on that list. A test asks for every
+  route there is. No other answer may have the status 401: the web app shows the login page for it. The built
+  web app itself is public, so never put records in it.
+- **The file.** `<database>.access.json` (mode 600) holds the scrypt hash (N = 2^17, r = 8, p = 1, 16 bytes of salt) and
+  the SHA-256 of each session token. It is not in the settings table, because a backup would then carry the hash
+  along, and restoring an old one would bring back an old password or none. No file means no password. A file
+  that cannot be read keeps everyone out. It is looked at for each request, so `pnpm reset-password` works at once.
+- **The cookie** is `HttpOnly`, `SameSite=Strict` and for `/api` only, and `Secure` when the browser came by HTTPS. Its name
+  has an id from the file, as browsers share cookies between the ports of a machine.
+- **Guessing.** `attempts.ts` counts wrong passwords for each address, and for all together at most 100 an hour. An
+  attempt counts from when it begins. `X-Forwarded-For` is not used, since anyone can send it. Hashes are made one
+  at a time, for the memory they take.
+- **Never** put what someone typed as a password in a message, an error or the log.
+
+In the web app, `fetchData` sees a 401 and `lib/sign-in.ts` tells `App`, which forgets everything loaded and shows the
+login page in place of the app. A mutation that takes a password goes through `usePasswordMutation`, which does not
+keep it.
+
 ## Overview
 
 `/` is a list of cards from `src/web/features/overview/registry.ts`. A feature adds a card in its own PR:

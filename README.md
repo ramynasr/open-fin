@@ -50,7 +50,8 @@ are in the folder `openfin.db.files` beside it.
 - **Deleting a connection** removes its secret from the file, but not from backups made before, nor from records
   that a restore replaced, which stay beside the file. If the app is killed at that moment, the secret can stay in
   the file until the next start. To end the access for good, remove it at your provider too.
-- **No login.** The app answers only on this machine by default. Keep it that way.
+- **No password by default.** The app then answers only on this machine. Set one before you let other devices reach
+  it: see [Password](#password).
 
 ## Run it
 
@@ -68,10 +69,40 @@ on http://localhost:8788. Both ways use the same database file unless you set `O
 |---|---|---|
 | `PORT` | `5173` | Web port in development |
 | `API_PORT` | `8788` in development, `8787` in production | API port; in production it serves the web app too |
-| `OPENFIN_HOST` | `127.0.0.1` | Address to listen on. There is no login yet, so keep the default |
+| `OPENFIN_HOST` | `127.0.0.1` | Address to listen on. Set a [password](#password) before you change it |
 | `OPENFIN_ALLOWED_HOSTS` | | Extra host names to answer to, separated by commas |
 | `OPENFIN_DB` | `./data/openfin.db` | Database file |
 | `OPENFIN_DEMO_BANKS` | | `1` offers made-up banks in place of real ones. Development always does |
+
+## Password
+
+Open Fin asks for a password once you set one, under Settings → Password. Without it, whoever can reach the app can
+see and change everything.
+
+To use the app from other devices on your network:
+
+1. Set the password while the app still answers only on this machine.
+2. Choose how they reach it. **HTTPS is the safe way:** put a proxy that has a certificate on this machine, let it pass
+   on the `Host` header, and add the name you open to `OPENFIN_ALLOWED_HOSTS`. `OPENFIN_HOST` stays as it is. The
+   other way is to set `OPENFIN_HOST` to this machine's address on the network. That is plain HTTP, so others on
+   the network can read the password and your records on their way.
+3. Restart the app, and sign in on each device. It stays signed in until you sign out there, change the password, or
+   leave it unused for 30 days.
+
+After five wrong passwords a device has to wait, first 30 seconds and in the end 15 minutes each time. Browsers that
+are signed in go on working. Behind a proxy all devices count as one.
+
+**If you forget it,** run this in the folder of the app, on the machine that it runs on. The app can stay on. Set
+`OPENFIN_DB` as you do for the app itself:
+
+```
+pnpm reset-password
+```
+
+It takes the password away and signs everyone out. Set a new one at once, as the app is open to everyone until then.
+
+The password is not kept anywhere. A hash of it is in `openfin.db.access.json` beside the database, and not in
+backups: a restore keeps the password that is set now. It does not encrypt your records.
 
 ## Develop
 

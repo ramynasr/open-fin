@@ -2,6 +2,8 @@ import { extname } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import type { Database } from '../db/client.ts';
+import { accessRoutes } from './features/access/routes.ts';
+import { Access } from './features/access/service.ts';
 import { accountsRoutes } from './features/accounts/routes.ts';
 import { attachmentsRoutes } from './features/attachments/routes.ts';
 import { calendarRoutes } from './features/calendar/routes.ts';
@@ -36,12 +38,15 @@ declare module 'hono' {
     db: Database;
     /** What holds that database, for the few that need the file or replace it. */
     live: LiveDatabase;
+    /** The password and who is signed in. */
+    access: Access;
   }
 }
 
 /** Every feature router is mounted here once. Features add endpoints in their own routes.ts. */
 const api = new Hono()
   .get('/health', (c) => c.json({ status: 'ok' as const }))
+  .route('/access', accessRoutes)
   .route('/reference', referenceRoutes)
   .route('/accounts', accountsRoutes)
   .route('/categories', categoriesRoutes)
@@ -75,14 +80,17 @@ export interface AppOptions {
   db: Database | LiveDatabase;
   /** Folder holding the built web app. Left out in development, where Vite serves it. */
   webRoot?: string;
+  /** Made from the path of the database when left out. */
+  access?: Access;
   /** Host names to answer to, besides this machine's own. */
   allowedHosts?: string[];
 }
 
-export function createApp({ db, webRoot, allowedHosts = [] }: AppOptions) {
+export function createApp({ db, webRoot, access, allowedHosts = [] }: AppOptions) {
   const live = db instanceof LiveDatabase ? db : new LiveDatabase(db);
+  const { guard } = access ?? new Access(live.path);
   const app = new Hono()
-    .use(onlyHosts(allowedHosts), onlySameOrigin)
+    .use(onlyHosts(allowedHosts), onlySameOrigin, guard)
     .use((c, next) =>
       live.use((db) => {
         c.set('db', db);

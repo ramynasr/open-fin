@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { useEffect, useReducer } from 'react';
 import { toast } from 'sonner';
 import { dataVersionHeader } from '@/shared/data';
+import { currentVisit, isSignedOut, signedOut } from './sign-in';
 
 /** Which set of records this page shows. Null until the server has answered once. */
 let version: string | null = null;
@@ -10,12 +11,15 @@ const listeners = new Set<() => void>();
 /**
  * `fetch` for the API. It notices an answer from another set of records, and sends along with each
  * change which one it is meant for, so that the server can refuse one meant for the records of before.
+ * It also notices when the server wants a password.
  */
 export async function fetchData(input: RequestInfo | URL, init: RequestInit = {}) {
   const shown = version;
+  const visit = currentVisit();
   const headers = new Headers(init.headers);
   if (shown && (init.method ?? 'GET') !== 'GET') headers.set(dataVersionHeader, shown);
   const response = await fetch(input, { ...init, headers });
+  if (response.status === 401) signedOut(visit);
   const found = response.headers.get(dataVersionHeader);
   // An answer that took long may be from before a change that is known by now.
   if (found && found !== version && shown === version) {
@@ -25,7 +29,7 @@ export async function fetchData(input: RequestInfo | URL, init: RequestInit = {}
   return response;
 }
 
-/** How often a page that nobody uses looks whether its records are still there. */
+/** How often a page that nobody uses looks whether its records are still there, and still open to it. */
 const interval = 15_000;
 
 /**
@@ -45,7 +49,8 @@ export function useReplacements(client: QueryClient): number {
     };
     const look = () => {
       // Without an answer there is nothing to tell. Whoever uses the page finds out by themselves.
-      if (!document.hidden) fetchData('/api/health').catch(() => {});
+      if (document.hidden || isSignedOut()) return;
+      fetchData('/api/access/session').catch(() => {});
     };
     listeners.add(onReplaced);
     const timer = setInterval(look, interval);

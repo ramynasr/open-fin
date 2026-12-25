@@ -1,0 +1,84 @@
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { signedIn } from '@/web/lib/sign-in';
+import { openPage, press, refusal } from '../records/testing';
+
+afterEach(() => {
+  cleanup();
+  signedIn();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const type = (label: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const loginNeeded = () => refusal(401, 'login_needed', 'Sign in to Open Fin first');
+
+/** A server with a password. `state` says what it knows. */
+function openLocked(state: { hasPassword: boolean; signedIn: boolean }, path = '/settings/tags') {
+  const changes = openPage(path, ({ method, path, body }) => {
+    if (path === '/api/access') return { ...state };
+    if (path === '/api/access/login') {
+      if ((body as { password: string }).password !== 'right words')
+        return refusal(422, 'wrong_password', 'That is not the password');
+      state.signedIn = true;
+      return null;
+    }
+    if (state.hasPassword && !state.signedIn) return loginNeeded();
+    if (path === '/api/access/logout') state.signedIn = false;
+    if (path === '/api/access/password' && method === 'PUT') state.hasPassword = true;
+    if (path === '/api/tags')
+      return [{ id: 'a', name: 'Cottage', colour: null, transactions: 0, lastUsedAt: null }];
+    return null;
+  });
+  return { changes, state };
+}
+
+it('asks for the password in place of the page, and shows the page afterwards', async () => {
+  openLocked({ hasPassword: true, signedIn: false });
+  expect(await screen.findByRole('heading', { name: 'Open Fin' })).toBeTruthy();
+  expect(screen.queryByRole('navigation')).toBeNull();
+
+  type('Password', 'wrong words');
+  press('Sign in');
+  expect(await screen.findByText('That is not the password')).toBeTruthy();
+
+  type('Password', 'right words');
+  await waitFor(() => press('Sign in'));
+  expect(await screen.findByRole('heading', { name: 'Tags' })).toBeTruthy();
+  expect(screen.queryByLabelText('Password')).toBeNull();
+});
+
+it('opens by itself when the browser was signed in from another tab', async () => {
+  const { state } = openLocked({ hasPassword: true, signedIn: false });
+  await screen.findByLabelText('Password');
+  state.signedIn = true;
+  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+  expect(await screen.findByRole('heading', { name: 'Tags' })).toBeTruthy();
+});
+
+it('sets a password, and wants it typed twice', async () => {
+  const { changes } = openLocked({ hasPassword: false, signedIn: true }, '/settings/password');
+  await screen.findByLabelText('New password');
+  expect(screen.queryByLabelText('Current password')).toBeNull();
+  type('New password', 'right words');
+  type('New password again', 'other words');
+  press('Set password');
+  expect(await screen.findByText('This is not the same password')).toBeTruthy();
+  expect(changes).toEqual([]);
+
+  type('New password again', 'right words');
+  await waitFor(() => press('Set password'));
+  expect(await screen.findByLabelText('Current password')).toBeTruthy();
+  expect(changes).toEqual([
+    { method: 'PUT', path: '/api/access/password', body: { next: 'right words' } },
+  ]);
+  expect((screen.getByLabelText('New password') as HTMLInputElement).value).toBe('');
+});
+
+it('shows nothing of the app after signing out', async () => {
+  openLocked({ hasPassword: true, signedIn: true }, '/settings/password');
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+  expect(await screen.findByLabelText('Password')).toBeTruthy();
+  expect(screen.queryByText('Change the password')).toBeNull();
+});
