@@ -308,6 +308,7 @@ invented data in all its states.
   set, but always show one that is already chosen. `CategoryPicker` adds transfer categories with
   `includeTransfers`; with `withDescendants` a chosen category covers everything under it. `allowNone`
   offers "Uncategorised" or "Untagged", whose value is `none` from `src/shared/filters.ts`.
+  They take all that a `Controller` gives, like the fields below.
 - `MoneyInput` and `DatePicker` give null for an empty field and for text they cannot read. In the
   second case the browser also refuses to submit the form around them, so do not set `noValidate`.
 - In a form they take everything a `Controller` gives, and its error state:
@@ -346,10 +347,13 @@ validateSearch: (search) => ({ ...filterSearch(search), ...ownParams(search) }),
 // page
 const [filter, setFilter] = useUrlFilter();
 <FilterBar value={filter} onChange={setFilter} types={['account', 'category', 'date']} />;
-useQuery({
-  queryKey: ['transactions', filter],
-  queryFn: () => send(api.transactions.$get({ query: filterToParams(filter) })),
-});
+useQuery(
+  featureQuery({
+    queryKey: ['transactions', 'list', filter],
+    dependsOn: ['accounts', 'categories', 'tags', 'payees'],
+    queryFn: () => send(api.transactions.$get({ query: filterToParams(filter) })),
+  }),
+);
 // server
 validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 'reports', today())
 ```
