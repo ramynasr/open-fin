@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { RotateCw, Split } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { ArrowLeftRight, RotateCw, Split } from 'lucide-react';
 import { type FormEvent, Fragment, type MouseEvent, useEffect, useRef, useState } from 'react';
 import { Controller, type Resolver, type UseFormReturn, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -13,6 +14,7 @@ import {
   type Transaction,
   type TransactionCreate,
   type TransactionUpdate,
+  type TransferLink,
   transactionCreate,
   transactionUpdate,
 } from '@/shared/transactions';
@@ -31,6 +33,10 @@ import { Textarea } from '@/web/components/ui/textarea';
 import { ApiError } from '@/web/lib/api';
 import { useReference } from '@/web/lib/reference';
 import { useCreateTag } from '../tags/api';
+import { DeleteTransferDialog } from '../transfers/delete-dialog';
+import { LinkedNote } from '../transfers/linked-note';
+import { TransferFields } from '../transfers/transfer-fields';
+import { noTransfer, readTransfer, type TransferValues } from '../transfers/transfer-values';
 import { useDeleteTransaction, useSaveTransaction } from './queries';
 import { SplitEditor, type SplitForm } from './split-editor';
 import {
@@ -47,13 +53,15 @@ import {
 interface Values
   extends Omit<
     Required<TransactionCreate>,
-    'date' | 'accountId' | 'amount' | 'reviewed' | 'flag' | 'parts'
+    'date' | 'accountId' | 'amount' | 'reviewed' | 'flag' | 'parts' | 'transfer'
   > {
   date: string | null;
   accountId: string | null;
   amount: number | null;
   /** Empty unless it is split. */
   parts: PartValues[];
+  /** The other side it gets, when it is not linked yet. */
+  transfer: TransferValues;
 }
 
 const valuesOf = (row?: Transaction): Values => ({
@@ -68,6 +76,7 @@ const valuesOf = (row?: Transaction): Values => ({
   excludeFromPlan: row?.excludeFromPlan ?? false,
   excludeFromReports: row?.excludeFromReports ?? false,
   parts: row?.parts.map(partValuesOf) ?? [],
+  transfer: noTransfer,
 });
 
 /**
@@ -78,7 +87,7 @@ const valuesOf = (row?: Transaction): Values => ({
  */
 function changesTo(
   row: Transaction,
-  { tagIds, parts: partValues, ...rest }: Values,
+  { tagIds, parts: partValues, transfer: _, ...rest }: Values,
   isTransfer: (categoryId: string | null) => boolean,
 ) {
   const crossesTransfer = isTransfer(row.categoryId) !== isTransfer(rest.categoryId);
@@ -136,6 +145,7 @@ export function TransactionDialog({
   accountId,
   onOpen,
 }: TransactionDialogProps) {
+  const client = useQueryClient();
   const reference = useReference().data;
   const createTag = useCreateTag();
   const save = useSaveTransaction(row?.id);
@@ -149,7 +159,7 @@ export function TransactionDialog({
     defaultValues: { ...valuesOf(row), ...(!row && accountId && { accountId }) },
     resolver: (values, context, options) => {
       if (row) return checkUpdate(changesTo(row, values, isTransfer) as Values, context, options);
-      const { parts: _, ...whole } = values;
+      const { parts: _, transfer: __, ...whole } = values;
       const parts = changedParts([], values.parts, isTransfer);
       return checkCreate({ ...whole, ...(parts && { parts }) } as Values, context, options);
     },
@@ -161,6 +171,7 @@ export function TransactionDialog({
     handleSubmit,
     register,
     reset,
+    setError,
     setFocus,
     setValue,
     watch,
@@ -173,6 +184,9 @@ export function TransactionDialog({
   /** The owner tried to save while the parts did not add up. */
   const [isRefused, setIsRefused] = useState(false);
   const [formKey, setFormKey] = useState(0);
+  /** Links that were taken away while this is open. `row` still has them. */
+  const [unlinked, setUnlinked] = useState<string[]>([]);
+  const [isDeleting, setDeleting] = useState(false);
 
   const account = reference?.accounts.find(({ id }) => id === watch('accountId'));
   const currency = account?.currency ?? defaultCurrency;
@@ -183,16 +197,24 @@ export function TransactionDialog({
     if (wasSplit.current !== isSplit) setFocus(isSplit ? 'parts.0.categoryId' : 'categoryId');
     wasSplit.current = isSplit;
   }, [isSplit, setFocus]);
+  const isMove = isTransfer(watch('categoryId'));
+  // So is the one that made it a transfer.
+  const startsTransfer = useRef(false);
+  useEffect(() => {
+    if (isMove && startsTransfer.current) setFocus('transfer');
+    startsTransfer.current = false;
+  }, [isMove, setFocus]);
   useEffect(() => {
     if (formKey > 0) setFocus('payeeName');
   }, [formKey, setFocus]);
-  const link = [row, ...(row?.parts ?? [])].find((side) => side?.transfer)?.transfer;
-  const other = reference?.accounts.find(({ id }) => id === link?.accountId)?.name;
-  const isLinked = !!link;
-  /** The transaction itself and not a part of it is linked, so its amount is that of the transfer. */
-  const isSide = !!row?.transfer;
-  const partLinkOf = (partId: string | null) =>
-    row?.parts.find(({ id }) => id === partId)?.transfer;
+  const linkOf = (side?: { transfer: TransferLink | null }) =>
+    side?.transfer && !unlinked.includes(side.transfer.id) ? side.transfer : null;
+  /** The other side of the transaction itself. Those of its parts are with the parts. */
+  const link = linkOf(row);
+  const links = [row, ...(row?.parts ?? [])].flatMap((side) => linkOf(side) ?? []);
+  const isLinked = links.length > 0;
+  const onUnlinked = ({ id }: TransferLink) => setUnlinked((ids) => [...ids, id]);
+  const partLinkOf = (partId: string | null) => linkOf(row?.parts.find(({ id }) => id === partId));
   /** That of the whole, which the owner can choose before there is an amount. */
   const [direction, setDirection] = useState<Direction>((row?.amount ?? 0) > 0 ? 'in' : 'out');
   const isBusy = save.isPending || remove.isPending;
@@ -218,8 +240,11 @@ export function TransactionDialog({
   function submit(event: FormEvent<HTMLFormElement>) {
     // Read now, because checking the values takes a moment.
     const another = addsAnother.current;
-    void handleSubmit((checked) => {
-      const { amount, parts } = getValues();
+    event.preventDefault();
+    // It looks for the other sides of transfers before it saves.
+    if (formState.isSubmitting) return;
+    void handleSubmit(async (checked) => {
+      const { amount, parts, accountId, date, transfer, categoryId } = getValues();
       const partAmounts = parts.map((part) => part.amount);
       if (parts.length > 0 && restOf(amount ?? 0, partAmounts) !== 0) {
         setIsRefused(true);
@@ -227,6 +252,24 @@ export function TransactionDialog({
         return setFocus(`parts.${parts.length - 1}.amount`);
       }
       const json = checked as TransactionCreate | TransactionUpdate;
+      const read = (own: number | null, value: TransferValues) =>
+        readTransfer(client, { accountId, date, amount: own }, value, reference?.accounts ?? []);
+      try {
+        if (parts.length === 0 && isTransfer(categoryId)) {
+          const other = await read(amount, transfer);
+          if (other === 'needs_amount') return askAmount('transfer');
+          if (other) json.transfer = other;
+        }
+        for (const [index, part] of parts.entries()) {
+          const other = await read(part.amount, part.transfer);
+          if (other === 'needs_amount') return askAmount(`parts.${index}.transfer`);
+          const target = json.parts?.[index];
+          if (other && target) target.transfer = other;
+        }
+      } catch (error) {
+        toast.error((error as Error).message);
+        return;
+      }
       if (Object.keys(json).length === 0) return onOpenChange(false);
       save.mutate(json, {
         onSuccess: () => {
@@ -236,6 +279,25 @@ export function TransactionDialog({
         },
       });
     })(event);
+  }
+
+  function askAmount(name: 'transfer' | `parts.${number}.transfer`) {
+    setError(name, { message: 'Enter an amount' }, { shouldFocus: true });
+  }
+
+  /** The other side of a transfer may go too, which only the owner knows. */
+  function deleteRow(all: boolean) {
+    if (!row) return;
+    const alsoIds = all ? [...new Set(links.map(({ transactionId }) => transactionId))] : [];
+    remove.mutate(
+      { transaction: row, alsoIds },
+      { onSuccess: () => onOpenChange(false), onSettled: () => setDeleting(false) },
+    );
+  }
+
+  function openOther(transactionId: string) {
+    if (formState.isDirty) toast('Save or cancel your changes first');
+    else onOpen?.(transactionId);
   }
 
   function submitAndStay(event: MouseEvent<HTMLButtonElement>) {
@@ -251,6 +313,7 @@ export function TransactionDialog({
       for (const field of exclusionFields) {
         setValue(field, own.current[field] || becomesTransfer, { shouldDirty: true });
       }
+      setValue('transfer', noTransfer);
     }
     setValue('categoryId', categoryId, { shouldDirty: true });
   }
@@ -266,12 +329,20 @@ export function TransactionDialog({
     }
   }
 
+  function makeTransfer() {
+    const system = reference?.categories.find(({ systemKey }) => systemKey === 'transfer');
+    if (!system) return;
+    changeCategory(system.id);
+    startsTransfer.current = true;
+  }
+
   function split() {
     const { categoryId, excludeFromPlan, excludeFromReports } = getValues();
     const first = {
       ...emptyPart(categoryId),
       // Those of a transfer go with its category. Any others stay with the whole.
       ...(isTransfer(categoryId) && { excludeFromPlan, excludeFromReports }),
+      transfer: getValues('transfer'),
     };
     setValue('parts', [first, emptyPart()], { shouldDirty: true });
     changeCategory(null);
@@ -285,6 +356,7 @@ export function TransactionDialog({
     setValue('parts', [], { shouldDirty: true });
     changeCategory(first?.categoryId ?? null);
     if (!first || !isTransfer(first.categoryId)) return;
+    setValue('transfer', first.transfer);
     // The owner may count this transfer, which `changeCategory` does not know.
     for (const field of exclusionFields) {
       own.current[field] ||= first.own[field];
@@ -318,7 +390,7 @@ export function TransactionDialog({
           <Button
             variant="destructive"
             disabled={isBusy}
-            onClick={() => remove.mutate(row, { onSuccess: () => onOpenChange(false) })}
+            onClick={() => (isLinked ? setDeleting(true) : deleteRow(false))}
           >
             Delete
           </Button>
@@ -361,12 +433,13 @@ export function TransactionDialog({
             </Field>
           )}
         />
-        {isLinked && (
-          <p className="rounded-lg bg-muted px-3 py-2 text-muted-foreground">
-            {isSide ? 'This is' : 'A part of this is'} linked to a transfer in{' '}
-            {other ?? 'another account'}. {isSide ? 'Its date, amount' : 'The date'} and account
-            stay as they are, so that both sides agree.
-          </p>
+        {link && row && (
+          <LinkedNote
+            link={link}
+            accountId={row.accountId}
+            onUnlinked={() => onUnlinked(link)}
+            onOpenOther={openOther}
+          />
         )}
         <div className="grid gap-4 sm:grid-cols-2">
           <Controller
@@ -383,7 +456,7 @@ export function TransactionDialog({
                     {...field}
                     {...props}
                     currency={currency}
-                    readOnly={isSide}
+                    readOnly={!!link?.partId}
                     onDirectionChange={changeDirection}
                   />
                 )}
@@ -395,7 +468,7 @@ export function TransactionDialog({
             name="date"
             render={({ field, fieldState }) => (
               <Field label="Date" error={fieldState.error?.message}>
-                {(props) => <DatePicker {...field} {...props} readOnly={isLinked} />}
+                {(props) => <DatePicker {...field} {...props} />}
               </Field>
             )}
           />
@@ -403,7 +476,11 @@ export function TransactionDialog({
             control={control}
             name="accountId"
             render={({ field, fieldState }) => (
-              <Field label="Account" error={fieldState.error?.message}>
+              <Field
+                label="Account"
+                error={fieldState.error?.message}
+                hint={isLinked && 'Unlink the transfer to change it'}
+              >
                 <AccountPicker
                   {...field}
                   label="Account"
@@ -432,21 +509,53 @@ export function TransactionDialog({
             />
           )}
         </div>
+        {!isSplit && !link && isMove && (
+          <Controller
+            control={control}
+            name="transfer"
+            render={({ field: { value, onChange, ref }, fieldState }) => (
+              <TransferFields
+                ref={ref}
+                own={{
+                  accountId: watch('accountId'),
+                  date: watch('date'),
+                  amount: watch('amount'),
+                }}
+                direction={direction}
+                value={value}
+                onChange={onChange}
+                error={fieldState.error?.message}
+              />
+            )}
+          />
+        )}
         {isSplit ? (
           <SplitEditor
             form={form as unknown as UseFormReturn<SplitForm>}
             currency={currency}
             direction={direction}
             linkOf={partLinkOf}
+            onUnlinked={onUnlinked}
+            onOpenOther={openOther}
             isRefused={isRefused}
             onRemoveSplit={removeSplit}
           />
         ) : (
-          !isSide && (
-            <Button variant="outline" size="sm" onClick={split}>
-              <Split aria-hidden />
-              Split into parts
-            </Button>
+          !link && (
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" onClick={split}>
+                <Split aria-hidden />
+                Split into parts
+              </Button>
+              {!isMove && (
+                <Button variant="outline" size="sm" onClick={makeTransfer}>
+                  <ArrowLeftRight aria-hidden />
+                  {direction === 'in'
+                    ? 'Transfer from another account'
+                    : 'Transfer to another account'}
+                </Button>
+              )}
+            </div>
           )
         )}
         {goneCount > 0 && (
@@ -511,6 +620,17 @@ export function TransactionDialog({
           ))}
         </div>
       </Fragment>
+      <DeleteTransferDialog
+        open={isDeleting}
+        onOpenChange={setDeleting}
+        accountNames={links.map(
+          (one) =>
+            reference?.accounts.find(({ id }) => id === one.accountId)?.name ?? 'another account',
+        )}
+        canDeleteAll={links.every(({ partId }) => partId === null)}
+        pending={remove.isPending}
+        onDelete={deleteRow}
+      />
     </FormDialog>
   );
 }

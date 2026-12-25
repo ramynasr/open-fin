@@ -85,6 +85,30 @@ const done = { changed: 1, partly: 0, skipped };
 const bar = () => screen.queryByRole('button', { name: 'Clear selection' });
 
 describe('the bulk bar', () => {
+  it('links two rows as a transfer, and only two', async () => {
+    const { changes } = await show(() => ({ id: testId(200) }));
+    for (const name of names) select(name);
+    press('More');
+    await screen.findByRole('menu');
+    expect(screen.queryByRole('menuitem', { name: 'Link as transfer' })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    select('Kiosk');
+    await choose('Link as transfer');
+    await screen.findByText('Linked as a transfer');
+    expect(changes()).toMatchObject([
+      { method: 'POST', path: 'transfers', body: { lineIds: [testId(100), testId(120)] } },
+    ]);
+
+    // The same two, picked as all rows but one.
+    press('Clear selection');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all loaded rows' }));
+    select('Kiosk');
+    await choose('Link as transfer');
+    await waitFor(() => expect(changes()).toHaveLength(2));
+    expect(changes()[1]?.body).toEqual({ lineIds: [testId(100), testId(120)] });
+  });
+
   it('sends the ids of the rows picked, and says what was skipped and why', async () => {
     const skipped = { split: 1, unchanged: 1, missing: 0 };
     const result: BulkResult = { changed: 1, partly: 0, skipped };

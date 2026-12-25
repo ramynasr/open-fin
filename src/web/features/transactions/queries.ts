@@ -204,10 +204,21 @@ async function undo(client: QueryClient, restore: () => Promise<string | false>)
   await refresh(client);
 }
 
+interface Deletion {
+  transaction: Transaction;
+  /** The transactions with the other sides of its transfers, if they go too. */
+  alsoIds?: string[];
+}
+
 export function useDeleteTransaction() {
   const client = useQueryClient();
 
-  async function restore(transaction: Transaction) {
+  async function restore({ transaction, alsoIds = [] }: Deletion) {
+    if (alsoIds.length > 0) {
+      const ids = [transaction.id, ...alsoIds];
+      await send(api.transactions.bulk.restore.$post({ json: { ids } }));
+      return false;
+    }
     const param = { id: transaction.id };
     const { unlinked } = await send(api.transactions[':id'].restore.$post({ param }));
     return (
@@ -217,13 +228,24 @@ export function useDeleteTransaction() {
   }
 
   return useMutation({
-    mutationFn: ({ id }: Transaction) => send(api.transactions[':id'].$delete({ param: { id } })),
-    onSuccess: (_, transaction) => {
-      toast(`${nameOf(transaction)} is deleted`, {
+    // In one request, so that never only one of them goes.
+    async mutationFn({ transaction: { id }, alsoIds = [] }: Deletion) {
+      if (alsoIds.length === 0) {
+        await send(api.transactions[':id'].$delete({ param: { id } }));
+        return;
+      }
+      const json = { target: { kind: 'rows' as const, ids: [id, ...alsoIds] } };
+      await send(api.transactions.bulk.delete.$post({ json }));
+    },
+    onSuccess: (_, deletion) => {
+      const { transaction, alsoIds = [] } = deletion;
+      const isAlone = alsoIds.length === 0;
+      toast(isAlone ? `${nameOf(transaction)} is deleted` : 'The whole transfer is deleted', {
         duration: undoTime,
-        action: { label: 'Undo', onClick: () => void undo(client, () => restore(transaction)) },
+        action: { label: 'Undo', onClick: () => void undo(client, () => restore(deletion)) },
       });
-      updateRows(client, (rows) => rows.filter(({ id }) => id !== transaction.id));
+      const gone = new Set([transaction.id, ...alsoIds]);
+      updateRows(client, (rows) => rows.filter(({ id }) => !gone.has(id)));
       void refresh(client);
     },
   });

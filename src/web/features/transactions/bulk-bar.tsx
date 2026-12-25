@@ -21,6 +21,7 @@ import {
 } from '@/web/components/ui/dropdown-menu';
 import { Textarea } from '@/web/components/ui/textarea';
 import { useCreateTag } from '../tags/api';
+import { useLinkLines } from '../transfers/api';
 import { FlagMark, flagColours } from './cells';
 import { countRows, useBulkChange, useBulkDelete } from './queries';
 import type { Selected } from './use-selection';
@@ -57,15 +58,16 @@ function describeDeletion({ partly, isLoaded }: Selected): string {
 
 /** The buttons beside the count of selected rows. They act on the server, loaded or not. */
 export function BulkBar({ selected, onDone }: BulkBarProps) {
-  const { target, partly } = selected;
+  const { target, partly, pair } = selected;
   const isEverything = target.kind === 'matching';
   // Rows picked by hand stay selected while they are in the list.
   const onSaved = isEverything ? onDone : undefined;
   const change = useBulkChange();
   const remove = useBulkDelete();
+  const link = useLinkLines();
   const [form, setForm] = useState<FormName | null>(null);
   const [isConfirming, setConfirming] = useState(false);
-  const isBusy = change.isPending || remove.isPending;
+  const isBusy = change.isPending || remove.isPending || link.isPending;
   const rows = describe(selected);
 
   const apply = (changes: BulkChanges) => change.mutate({ target, changes, onSaved });
@@ -106,6 +108,11 @@ export function BulkBar({ selected, onDone }: BulkBarProps) {
           <DropdownMenuItem onClick={() => apply({ reviewed: false })}>
             Mark not reviewed
           </DropdownMenuItem>
+          {pair && (
+            <DropdownMenuItem onClick={() => link.mutate({ lineIds: pair })}>
+              Link as transfer
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuGroup className="flex justify-between">
             <DropdownMenuLabel className="sr-only">Flag</DropdownMenuLabel>
