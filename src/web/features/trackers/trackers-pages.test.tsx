@@ -77,7 +77,11 @@ const stored = (
 /** Answers as the server does, from the lines above. */
 function serve(
   list: Stored[],
-  { since = '2025-01-01', beforeDelete }: { since?: string; beforeDelete?: Promise<void> } = {},
+  {
+    since = '2025-01-01',
+    beforeDelete,
+    beforeRefusal,
+  }: { since?: string; beforeDelete?: Promise<void>; beforeRefusal?: Promise<void> } = {},
 ) {
   const month = on.slice(0, 7);
   const about = { month, range: currentSpan(month, on), since };
@@ -126,6 +130,7 @@ function serve(
       list.push({ id: testId(99), name: settings.name, settings, problem: null });
       return Response.json({ id: testId(99) }, { status: 201 });
     }
+    if (!found) await beforeRefusal;
     if (!found) return refusal(404, 'not_found', 'No such tracker');
     if (method === 'GET') return { ...about, running: null, items: [], ...read(found) };
     if (move) {
@@ -514,7 +519,8 @@ it('goes back to the list after its tracker is deleted', async () => {
 });
 
 it('is gone when the owner goes back to it after it was deleted', async () => {
-  serve([stored(50), stored(51, { name: 'Other' })]);
+  const slow = Promise.withResolvers<void>();
+  serve([stored(50), stored(51, { name: 'Other' })], { beforeRefusal: slow.promise });
   const { path, back } = open(detail);
   await heading('Food and car');
   press('Delete');
@@ -522,6 +528,9 @@ it('is gone when the owner goes back to it after it was deleted', async () => {
   press('Delete tracker');
   await card('Other');
   back();
+  // Nor is it there for a moment, until the server has answered.
+  expect(await screen.findByText('Loading the tracker')).toBeTruthy();
+  slow.resolve();
   expect(await screen.findByText('No such tracker')).toBeTruthy();
   expect(path()).toBe(detail);
   expect(screen.queryByRole('heading', { name: 'Food and car' })).toBeNull();
