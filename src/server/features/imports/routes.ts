@@ -14,9 +14,11 @@ import {
   importUpload,
   maxOwnFileBytes,
 } from '../../../shared/imports.ts';
+import { registerNoticeKind } from '../../lib/notices.ts';
 import { validate } from '../../lib/validate.ts';
 import { commitBatch } from './commit.ts';
 import { saveFolder, viewFolder } from './folder.ts';
+import { importFolderNews } from './notices.ts';
 import { dismissReminder } from './progress.ts';
 import {
   checkSeen,
@@ -34,6 +36,8 @@ import {
   viewSaved,
 } from './service.ts';
 import { planUndo, undoBatch } from './undo.ts';
+
+registerNoticeKind(importFolderNews);
 
 const param = validate('param', z.object({ id: idSchema }));
 
