@@ -12,6 +12,7 @@ import {
 } from '@/shared/reports';
 import { buildSpending, spendingQuery } from '@/shared/spending';
 import { App } from '@/web/app';
+import { PrivacyProvider } from '@/web/components/money';
 import { testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 
@@ -91,10 +92,14 @@ function serve(lines: LedgerLine[], since: string | null = '2025-01-01') {
   return asked;
 }
 
-function open(search = '') {
+function open(search = '', isHidden = false) {
   const history = createMemoryHistory({ initialEntries: [`/spending${search}`] });
   const router = createAppRouter(history);
-  render(<App router={router} />);
+  render(
+    <PrivacyProvider hidden={isHidden}>
+      <App router={router} />
+    </PrivacyProvider>,
+  );
   return {
     search: () => router.state.location.search as Record<string, string | undefined>,
     back: () => router.history.back(),
@@ -318,6 +323,19 @@ it('links what needs sorting or a look to the register', async () => {
   expect(await paramsOf('1 uncategorised line')).toEqual({ ...shared, category: 'none' });
   expect(await paramsOf('1 line to review')).toEqual({ ...shared, reviewed: 'no' });
 });
+
+it.each(['bars', 'shares', 'list'])(
+  'shows no amount in %s while amounts are hidden',
+  async (view) => {
+    serve(base);
+    open(`?view=${view}`, true);
+    await card(/^Total spent/);
+    await table(view === 'list' ? 'Spending in May 2026, CAD' : 'Spending by category, CAD');
+    const main = screen.getByRole('main');
+    expect(main.textContent).toContain('••••');
+    expect(main.textContent).not.toMatch(/\$\s?\d/);
+  },
+);
 
 it('keeps currencies apart', async () => {
   serve([...base, spent('2026-05-05', 700, [car], { currency: 'USD', accountId: testId(3) })]);
