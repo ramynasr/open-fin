@@ -55,6 +55,8 @@ export const syncErrorCodes = [
   'unavailable',
   'too_large',
   'unreadable',
+  /** The answer repeats the secret. */
+  'leaked',
   'budget',
   'demo_only',
   'interrupted',

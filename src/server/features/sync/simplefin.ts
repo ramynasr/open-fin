@@ -29,42 +29,52 @@ const id = z.string().min(1).max(1000);
 const moment = z.int().min(0).max(4_102_444_800);
 const decimal = z.string().regex(/^[+-]?\d{1,18}(\.\d{1,18})?$/);
 
+/** Far more than any household has. Every sync blocks the server for as long as it reads. */
+const [mostAccounts, mostProblems, mostRows] = [200, 200, 20_000];
+
 const accountSet = z.object({
-  errlist: z.array(
-    z.object({
-      code: z.string().max(100),
-      msg: text,
-      conn_id: id.nullish(),
-      account_id: id.nullish(),
-    }),
-  ),
+  errlist: z
+    .array(
+      z.object({
+        code: z.string().max(100),
+        msg: text,
+        conn_id: id.nullish(),
+        account_id: id.nullish(),
+      }),
+    )
+    .max(mostProblems),
   /** From the first version, but some servers still put warnings here. */
-  errors: z.array(text).nullish(),
-  connections: z.array(z.object({ conn_id: id, name: text, org_name: text.nullish() })),
-  accounts: z.array(
-    z.object({
-      id,
-      name: text,
-      conn_id: id,
-      currency: z.string().min(1).max(1000),
-      balance: decimal,
-      'balance-date': moment,
-      transactions: z
-        .array(
-          z.object({
-            id,
-            posted: moment,
-            amount: decimal,
-            description: text,
-            transacted_at: moment.nullish(),
-            pending: z.boolean().nullish(),
-            /** Not in the specification, but sent by some. */
-            payee: text.nullish(),
-          }),
-        )
-        .nullish(),
-    }),
-  ),
+  errors: z.array(text).max(mostProblems).nullish(),
+  connections: z
+    .array(z.object({ conn_id: id, name: text, org_name: text.nullish() }))
+    .max(mostAccounts),
+  accounts: z
+    .array(
+      z.object({
+        id,
+        name: text,
+        conn_id: id,
+        currency: z.string().min(1).max(1000),
+        balance: decimal,
+        'balance-date': moment,
+        transactions: z
+          .array(
+            z.object({
+              id,
+              posted: moment,
+              amount: decimal,
+              description: text,
+              transacted_at: moment.nullish(),
+              pending: z.boolean().nullish(),
+              /** Not in the specification, but sent by some. */
+              payee: text.nullish(),
+            }),
+          )
+          .max(mostRows)
+          .nullish(),
+      }),
+    )
+    .max(mostAccounts),
 });
 type AccountSet = z.infer<typeof accountSet>;
 
@@ -90,6 +100,8 @@ interface Opened {
   authorization: string;
   /** Everything that must never come out again. */
   parts: string[];
+  /** The same, but too short to tell from an ordinary word, such as the "demo" of a trial account. */
+  words: string[];
 }
 
 function openSecret(secret: string): Opened | null {
@@ -108,24 +120,47 @@ function openSecret(secret: string): Opened | null {
   return {
     base,
     authorization: `Basic ${login}`,
-    // Shorter ones are ordinary words, such as the "demo" of a trial account.
-    parts: parts.filter((part) => part.length > 5).sort((a, b) => b.length - a.length),
+    parts: parts.filter((part) => part.length > 5),
+    words: parts.filter((part) => part.length <= 5),
   };
 }
 
-/** Plain text on one line, without anything of the secret, whatever the server put in there. */
-function cleaner({ parts }: Opened) {
-  return (value: string, length = 200) => {
-    let clean = value.replaceAll(/[\p{Cc}\p{Cf}\s]+/gu, ' ');
-    for (const part of parts) clean = clean.replaceAll(part, '…');
-    return clean
-      .replaceAll(/\/\/[^/\s@]*@/g, '//')
-      .trim()
-      .slice(0, length)
-      .toWellFormed();
-  };
+/** Whether the server repeats the secret anywhere. It may be in an id, where it cannot be hidden. */
+function repeatsSecret(set: AccountSet, { parts }: Opened): boolean {
+  const texts = [
+    ...set.errlist.flatMap(({ code, msg, conn_id, account_id }) => [
+      ...[code, msg, conn_id, account_id],
+    ]),
+    ...(set.errors ?? []),
+    ...set.connections.flatMap(({ conn_id, name, org_name }) => [conn_id, name, org_name]),
+    ...set.accounts.flatMap(({ id, name, conn_id, currency, transactions }) => [
+      ...[id, name, conn_id, currency],
+      ...(transactions ?? []).flatMap((row) => [row.id, row.description, row.payee]),
+    ]),
+  ].join('\n');
+  return parts.some((part) => texts.includes(part));
 }
-type Clean = ReturnType<typeof cleaner>;
+
+/** Plain text on one line, whatever the server put in there. */
+const clean = (value: string, length = 200) =>
+  value
+    .replaceAll(/[\p{Cc}\p{Cf}\s]+/gu, ' ')
+    .replaceAll(/\/\/[^/\s@]*@/g, '//')
+    .trim()
+    .slice(0, length)
+    .toWellFormed();
+
+/** Leaves the words out where they stand alone. Inside a longer word they mean something else. */
+function withoutWords(value: string, words: string[]) {
+  const isLetter = (text: string | undefined) => /[\p{L}\p{N}]/u.test(text ?? '');
+  let rest = value;
+  for (const word of words) {
+    rest = rest.replaceAll(word, (_, at: number, all: string) =>
+      isLetter(all[at - 1]) || isLetter(all[at + word.length]) ? word : '…',
+    );
+  }
+  return rest;
+}
 
 /** Exact, without going through a fraction. Null for more decimals than the currency has. */
 export function toMinorUnits(value: string): number | null {
@@ -166,14 +201,15 @@ function checkStatus(status: number) {
 }
 
 async function readAccounts(
-  { base, authorization }: Opened,
+  opened: Opened,
   { http }: Access,
   params: [string, string][],
 ): Promise<AccountSet> {
-  const url = new URL(base);
+  const url = new URL(opened.base);
   url.pathname += '/accounts';
   url.search = new URLSearchParams([['version', '2'], ...params]).toString();
-  const { status, body } = await http({ method: 'GET', url, headers: { authorization } });
+  const headers = { authorization: opened.authorization };
+  const { status, body } = await http({ method: 'GET', url, headers });
   checkStatus(status);
   let json: unknown;
   try {
@@ -182,14 +218,20 @@ async function readAccounts(
     // Its own error would quote what came.
     throw new ProviderError('unreadable');
   }
-  return accountSet.safeParse(json).data ?? unreadable();
+  const { data: set, error } = accountSet.safeParse(json);
+  if (!set) {
+    const isTooLong = error.issues.some((one) => one.code === 'too_big' && one.origin === 'array');
+    throw new ProviderError(isTooLong ? 'too_large' : 'unreadable');
+  }
+  if (repeatsSecret(set, opened)) throw new ProviderError('leaked');
+  return set;
 }
 
 const unreadable = (): never => {
   throw new ProviderError('unreadable');
 };
 
-function toRemote(account: AccountSet['accounts'][number], set: AccountSet, clean: Clean) {
+function toRemote(account: AccountSet['accounts'][number], set: AccountSet) {
   const connection = set.connections.find(({ conn_id }) => conn_id === account.conn_id);
   return {
     remoteId: remoteIdOf(account.conn_id, account.id),
@@ -199,12 +241,8 @@ function toRemote(account: AccountSet['accounts'][number], set: AccountSet, clea
   };
 }
 
-function toFetched(
-  account: AccountSet['accounts'][number],
-  set: AccountSet,
-  clean: Clean,
-): FetchedAccount {
-  const remote = toRemote(account, set, clean);
+function toFetched(account: AccountSet['accounts'][number], set: AccountSet): FetchedAccount {
+  const remote = toRemote(account, set);
   if (!currencySchema.safeParse(remote.currency).success) {
     return { ...remote, balance: null, rows: [] };
   }
@@ -230,32 +268,41 @@ function toFetched(
 const codeOf = (code: string): SyncErrorCode => {
   if (code === 'gen.auth') return 'auth';
   if (code === 'con.auth') return 'reauth';
-  if (code === 'act.missingdata') return 'incomplete';
+  // `gen.api` is about what was asked for, so not all of it may have come.
+  if (code === 'act.missingdata' || code === 'gen.api') return 'incomplete';
   return code.startsWith('con.') || code.startsWith('act.') ? 'bank' : 'notice';
 };
 
-function readProblems(set: AccountSet, asked: string[], clean: Clean): Problem[] {
-  const named = set.errlist.map(({ code, msg, conn_id, account_id }): Problem => {
+function readProblems(set: AccountSet, asked: string[], { words }: Opened): Problem[] {
+  const accounts = asked.map((remoteId) => ({ remoteId, ...splitRemoteId(remoteId) }));
+  const textOf = (message: string) => withoutWords(clean(message, 300), words);
+  const named = set.errlist.map(({ code: said, msg, conn_id, account_id }): Problem => {
     const bank = set.connections.find((connection) => connection.conn_id === conn_id);
     const name = bank && clean(bank.org_name || bank.name);
-    const said = clean(msg, 300) || 'The provider reported a problem without saying which.';
-    const isAbout = (remoteId: string) => {
-      const { connection, account } = splitRemoteId(remoteId);
-      return (!conn_id || connection === conn_id) && (!account_id || account === account_id);
-    };
+    const message = textOf(msg) || 'The provider reported a problem without saying which.';
+    const code = codeOf(said);
+    const about = accounts.filter(
+      ({ connection, account }) =>
+        (!conn_id || connection === conn_id) && (!account_id || account === account_id),
+    );
+    // A notice about nothing in particular can stay for months. The rows are all there.
+    const isGeneral = !conn_id && !account_id;
     return {
-      code: codeOf(code),
-      message: name ? `${name}: ${said}` : said,
-      affects: conn_id || account_id ? asked.filter(isAbout) : 'all',
+      code,
+      message: name ? `${name}: ${message}` : message,
+      affects: !isGeneral ? about.map(({ remoteId }) => remoteId) : code === 'notice' ? [] : 'all',
     };
   });
   const others = (set.errors ?? []).map((message): Problem => {
-    return { code: 'notice', message: clean(message, 300), affects: 'all' };
+    return { code: 'notice', message: textOf(message), affects: [] };
   });
-  return [...named, ...others].filter(
-    ({ message }, index, all) => all.findIndex((other) => other.message === message) === index,
-  );
+  return [...named, ...others];
 }
+
+/** Each problem once. The same words about another account are another problem. */
+const distinct = (problems: Problem[]): Problem[] => [
+  ...new Map(problems.map((problem) => [JSON.stringify(problem), problem])).values(),
+];
 
 const open = (secret: string) => openSecret(secret) ?? unreadable();
 
@@ -276,22 +323,20 @@ export const simplefin: SyncProvider = {
 
   async listAccounts(secret, access): Promise<Answer<RemoteAccount>> {
     const opened = open(secret);
-    const clean = cleaner(opened);
     const set = await readAccounts(opened, access, [['balances-only', '1']]);
     return {
-      accounts: set.accounts.map((account) => toRemote(account, set, clean)),
-      problems: readProblems(set, [], clean),
+      accounts: set.accounts.map((account) => toRemote(account, set)),
+      problems: distinct(readProblems(set, [], opened)),
     };
   },
 
   async fetchSince(secret, { since, remoteIds }, access) {
     const opened = open(secret);
-    const clean = cleaner(opened);
     const ids = remoteIds.map((remoteId): [string, string] => [
       'account',
       splitRemoteId(remoteId).account,
     ]);
-    const accounts = new Map<string, FetchedAccount>();
+    const pieces: FetchedAccount[][] = [];
     const problems: Problem[] = [];
     const now = Math.floor(Date.now() / 1000);
     let start = Date.parse(`${since}T00:00:00Z`) / 1000;
@@ -303,15 +348,22 @@ export const simplefin: SyncProvider = {
         ['pending', '1'],
         ...ids,
       ]);
-      for (const account of set.accounts) {
-        const fetched = toFetched(account, set, clean);
-        // An id can also be that of an account at another bank, which was not asked for.
-        if (!remoteIds.includes(fetched.remoteId)) continue;
-        const earlier = accounts.get(fetched.remoteId)?.rows ?? [];
-        accounts.set(fetched.remoteId, { ...fetched, rows: [...earlier, ...fetched.rows] });
-      }
-      problems.push(...readProblems(set, remoteIds, clean));
+      pieces.push(set.accounts.map((account) => toFetched(account, set)));
+      problems.push(...readProblems(set, remoteIds, opened));
     }
-    return { accounts: [...accounts.values()], problems };
+    // By what was asked for: an id can also be that of an account at another bank.
+    const accounts = remoteIds.flatMap((remoteId) => {
+      const latest = pieces.flat().findLast((account) => account.remoteId === remoteId);
+      if (!latest) return [];
+      const same = pieces.map((piece) =>
+        piece.filter((one) => one.remoteId === remoteId && one.currency === latest.currency),
+      );
+      if (same.some((found) => found.length === 0)) {
+        const message = `Your provider left out “${latest.name}” for some of the time asked for.`;
+        problems.push({ code: 'incomplete', message, affects: [remoteId] });
+      }
+      return [{ ...latest, rows: same.flat().flatMap(({ rows }) => rows) }];
+    });
+    return { accounts, problems: distinct(problems) };
   },
 };

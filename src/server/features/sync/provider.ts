@@ -18,9 +18,9 @@ export interface FetchedAccount extends RemoteAccount {
 /** Something wrong with a part of an answer. */
 export interface Problem {
   code: SyncErrorCode;
-  /** Cleaned by the provider: no markup, and nothing of the secret. */
+  /** Cleaned by the provider: one line, and nothing of the secret. */
   message: string;
-  /** The accounts whose rows may be incomplete because of it. */
+  /** The accounts whose rows may be incomplete because of it. None for a mere notice. */
   affects: string[] | 'all';
 }
 
@@ -80,6 +80,8 @@ const messages: Partial<Record<SyncErrorCode, string>> = {
   timeout: 'Your provider took too long to answer. Try again later.',
   unavailable: 'Your provider has a problem of its own. Try again later.',
   too_large: 'Your provider sent more than Open Fin can take in. Nothing was saved.',
+  leaked:
+    'Your provider sent back a part of the secret that gives access. Nothing was saved. Tell your provider, and link again with a new setup token.',
   unreadable: 'Your provider sent something that Open Fin cannot read. Nothing was saved.',
   budget: 'All requests for today are used up. Your provider allows only so many a day.',
   demo_only: 'This copy of Open Fin runs with demo banks and does not contact real ones.',

@@ -16,6 +16,13 @@ const tokenFor = (url: string) => Buffer.from(url).toString('base64');
 const connect = (token: string) => simplefin.connect(token, bridge.http);
 const fetchSince = (since = '2026-03-01', remoteIds = ['C1/A1', 'C1/A2', 'C2/A1', 'C2/A9']) =>
   simplefin.fetchSince(accessUrl, { since, remoteIds }, access);
+const many = <T>(count: number, one: T): T[] => Array.from({ length: count }, () => one);
+const row = {
+  id: 'T9',
+  posted: seconds('2026-03-08T00:00:00Z'),
+  amount: '-1.00',
+  description: 'x',
+};
 const answer = (status: number, body: string) => {
   bridge.answer = () => ({ status, body });
 };
@@ -182,18 +189,106 @@ describe('an answer', () => {
     expect(problems).toMatchObject([
       { code: 'reauth', message: 'Maple Bank: Sign in again', affects: ['C1/A1', 'C1/A2'] },
       { code: 'incomplete', affects: ['C2/A1'] },
-      { code: 'notice', affects: 'all' },
+      { code: 'notice', affects: [] },
     ]);
   });
 
-  it('is cleaned of control characters and of the secret', async () => {
+  it('keeps the same words about two accounts apart, and says nothing twice', async () => {
+    const of = { code: 'act.failed', msg: 'Failed to get all transactions', conn_id: 'C1' };
+    bridge.set.errlist = [
+      { ...of, account_id: 'A1' },
+      { ...of, account_id: 'A2' },
+      { ...of, account_id: 'A1' },
+      { code: 'gen.api', msg: 'The dates were cut' },
+    ];
+    const { problems } = await fetchSince('2025-08-01');
+    expect(problems.map(({ code, affects }) => [code, affects])).toEqual([
+      ['bank', ['C1/A1']],
+      ['bank', ['C1/A2']],
+      ['incomplete', 'all'],
+    ]);
+  });
+
+  it('is incomplete for an account that a part of the time has nothing about', async () => {
+    const [chequing, dollars, ...others] = bridge.set.accounts;
+    const answers = [
+      { ...bridge.set, accounts: [dollars, ...others] },
+      { ...bridge.set, accounts: [{ ...chequing, currency: 'USD' }, dollars, ...others] },
+      bridge.set,
+    ];
+    bridge.answer = () => ({ status: 200, body: JSON.stringify(answers.shift()) });
+    const { accounts, problems } = await fetchSince('2025-08-01');
+    expect(accounts[0], 'only what is in the same currency').toMatchObject({
+      ...{ remoteId: 'C1/A1', currency: 'CAD', rows: { length: 2 } },
+    });
+    expect(problems).toEqual([
+      { code: 'incomplete', message: expect.stringContaining('0021'), affects: ['C1/A1'] },
+    ]);
+  });
+
+  it.each<[string, (set: ReturnType<typeof fakeBridge>['set']) => void]>([
+    ['messages', (set) => void set.errlist.push(...many(201, { code: 'gen.', msg: 'x' }))],
+    ['accounts', (set) => void set.accounts.push(...many(200, set.accounts[2] as never))],
+    ['rows', (set) => void set.accounts[0]?.transactions?.push(...many(20_000, { ...row }))],
+  ])('with far too many %s is refused', async (_, spoil) => {
+    spoil(bridge.set);
+    await expect(fetchSince()).rejects.toMatchObject({ code: 'too_large' });
+  });
+
+  it('that is as large as it may be is read in a moment', async () => {
+    const [first] = bridge.set.accounts;
+    first?.transactions?.push(...many(19_998, row));
+    bridge.set.errlist = many(200, { code: 'act.', msg: 'Failed', conn_id: 'C1' });
+    const remoteIds = Array.from({ length: 200 }, (_, index) => `C1/A${index + 1}`);
+    const start = performance.now();
+    const { accounts } = await fetchSince('2026-03-01', remoteIds);
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(accounts[0]?.rows).toHaveLength(20_000);
+  });
+
+  it('is cleaned of control characters and of addresses with a login', async () => {
     const [account] = bridge.set.accounts;
-    if (account) account.name = `Chequing\u0000\u202e ${password}`;
-    bridge.set.errlist = [{ code: 'gen.', msg: `See ${accessUrl}\n<b>now</b>` }];
+    if (account) account.name = 'Chequing\u0000\u202e 0021';
+    bridge.set.errlist = [{ code: 'gen.', msg: 'See https://a:b@bank.example\n<b>now</b>' }];
     const result = await fetchSince();
-    expect(result.accounts[0]?.name).toBe('Chequing …');
-    expect(result.problems[0]?.message).toBe('See … <b>now</b>');
-    for (const secret of secrets) expect(JSON.stringify(result)).not.toContain(secret);
+    expect(result.accounts[0]?.name).toBe('Chequing 0021');
+    expect(result.problems[0]?.message).toBe('See https://bank.example <b>now</b>');
+  });
+
+  const repeated = [password, user, accessUrl, btoa(`${user}:${password}`)];
+  it.each<[string, (part: string) => unknown]>([
+    ['the id of a row', (part) => Object.assign(firstRow(), { id: `T-${part}` })],
+    ['the text of a row', (part) => Object.assign(firstRow(), { description: part })],
+    ['a payee', (part) => Object.assign(firstRow(), { payee: part })],
+    ['the id of an account', (part) => Object.assign(first(), { id: part })],
+    ['the name of an account', (part) => Object.assign(first(), { name: `Chequing ${part}` })],
+    ['a currency', (part) => Object.assign(first(), { currency: part })],
+    [
+      'the id of a bank',
+      (part) => Object.assign(bridge.set.connections[0] ?? {}, { conn_id: part }),
+    ],
+    [
+      'the name of a bank',
+      (part) => Object.assign(bridge.set.connections[0] ?? {}, { name: part }),
+    ],
+    ['a message', (part) => bridge.set.errlist.push({ code: 'gen.', msg: `See ${part}` })],
+    ['an old message', (part) => Object.assign(bridge.set, { errors: [part] })],
+  ])('that has the secret in %s is refused, without repeating it', async (_, spoil) => {
+    for (const part of repeated) {
+      bridge.set = fakeBridge().set;
+      spoil(part);
+      const error = await fetchSince().catch((thrown) => thrown);
+      expect(error).toMatchObject({ code: 'leaked' });
+      for (const secret of secrets) expect(error.message).not.toContain(secret);
+    }
+  });
+
+  it('loses a short password where it stands alone in a message', async () => {
+    const short = 'https://demo:ab1@bridge.example/simplefin';
+    bridge.set.errlist = [{ code: 'gen.', msg: 'Use demo/ab1, not the demotion of tab1' }];
+    const query = { since: '2026-03-01', remoteIds: ['C1/A1'] };
+    const { problems } = await simplefin.fetchSince(short, query, access);
+    expect(problems[0]?.message).toBe('Use …/…, not the demotion of tab1');
   });
 });
 
