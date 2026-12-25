@@ -330,3 +330,41 @@ it('refuses a period that is none, or absurd', () => {
     false,
   ]);
 });
+
+describe('the income beside it', () => {
+  const earned = (date: string, amount: number, rest: Partial<LedgerLine> = {}) =>
+    spent(date, -amount, ['home'], { kind: 'income', countsAs: 'income', ...rest });
+  const withIncome = [
+    ...lines,
+    earned('2026-04-30', 9000),
+    earned('2026-05-01', 5000),
+    earned('2026-05-15', 700, { payeeId: 'studio', payeeName: 'Kite Studio' }),
+    earned('2026-05-18', 400),
+  ];
+
+  it('is the income report of the same days, and changes no figure of the spending', () => {
+    const { income, current } = build(withIncome);
+    expect(income).toMatchObject({ type: 'income', by: 'category', range: { to: on } });
+    expect(income.currencies[0]?.total.amount).toBe(5700);
+    expect(current.currencies).toEqual(build(lines).current.currencies);
+  });
+
+  it('is by the categories under the top one, which is often the same for all of it', () => {
+    const { income } = build([
+      earned('2026-05-02', 300, { categoryId: 'groceries', categoryPath: ['food', 'groceries'] }),
+      earned('2026-05-02', 50, { categoryId: 'food', categoryPath: ['food'] }),
+    ]);
+    expect(income.currencies[0]?.groups.map(({ name, amount }) => [name, amount])).toEqual([
+      ['Groceries', 300],
+      [expect.stringContaining('Food'), 50],
+    ]);
+  });
+
+  it('is grouped like the spending', () => {
+    const { income } = build(withIncome, { by: 'payee' });
+    expect(income.currencies[0]?.groups.map(({ key, amount }) => [key, amount])).toEqual([
+      ['none', 5000],
+      ['studio', 700],
+    ]);
+  });
+});
