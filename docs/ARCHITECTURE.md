@@ -590,6 +590,10 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   and beside each group. `registerFilter` then finds what is left out too: by the `kinds` of the lines, so
   give it those of `ReportLinesPage`. With transfers on one side of a report it is only exact when the
   filter also says which way the money went.
+- A share or a change in percent comes from `shareOf` in `src/shared/rounding.ts`, and is shown with
+  `shareText`. It is rounded once, from the exact ratio to the tenth of a percent that is shown, halves
+  away from zero. Never round it on the way. Only the donut works out its own, in whole percents, also
+  rounded once. A column of shares sorts by `shareOrder`, as two that differ can look the same.
 - Averages come from `src/shared/report-table.ts`, for the screen, the file and paper alike.
   `fullPeriods` gives the periods that are over and that the dates cover from the first day to the last:
   a month in progress, or cut short by the dates, is not in an average. A period without lines counts as

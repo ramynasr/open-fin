@@ -249,6 +249,15 @@ describe('what counts', () => {
   });
 });
 
+it('rounds the share of a group once, to the tenth of a percent that is shown', () => {
+  const sharesOf = (...amounts: number[]) =>
+    only(build(amounts.map((amount, index) => line(index ? 'home' : 'food', -amount)))).groups.map(
+      ({ share }) => share,
+    );
+  expect(sharesOf(92_447, 7553)).toEqual([9240, 760]);
+  expect(sharesOf(7355, 2645)).toEqual([7360, 2650]);
+});
+
 describe('currencies', () => {
   it('are kept apart, the default one first', () => {
     const { currencies } = build([
@@ -281,9 +290,9 @@ describe('order and shares', () => {
     expect(names(lines.toReversed())).toEqual(['Oak', 'Étoile', 'Fern', 'zebra']);
   });
 
-  it('gives shares in hundredths of a percent of the total', () => {
+  it('gives shares of the total, to the tenth of a percent', () => {
     const lines = [line('food', -1), line('home', -2)];
-    expect(only(build(lines)).groups.map(({ share }) => share)).toEqual([6667, 3333]);
+    expect(only(build(lines)).groups.map(({ share }) => share)).toEqual([6670, 3330]);
   });
 
   it('gives no share of a total that is zero or less', () => {

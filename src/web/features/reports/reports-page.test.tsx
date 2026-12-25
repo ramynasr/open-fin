@@ -137,6 +137,35 @@ it('starts with last month by category, and opens a category into its parts', as
   expect(screen.getByRole('figure', { name: 'Spending by category' })).toBeTruthy();
 }, 30_000);
 
+it('rounds a share once, from the exact one', async () => {
+  // 92.447%, which would be 92.5% by way of 92.45%.
+  serve([line(101, -92447, [food]), line(102, -7553, [car])]);
+  open();
+  expect(texts(await table('Spending by category, CAD'))).toEqual([
+    'Food | $924.47 | 92.4% | 1',
+    'Car | $75.53 | 7.6% | 1',
+    'Total | $1,000.00 | 2',
+  ]);
+});
+
+it('sorts shares that look the same by what is behind them', async () => {
+  // 47.15%, 26.44% and 26.41%.
+  serve([line(101, -4715, []), line(102, -2644, [food]), line(103, -2641, [car])]);
+  open();
+  const grid = await table('Spending by category, CAD');
+  const inOrder = (direction: string) => {
+    fireEvent.click(within(grid).getByRole('button', { name: 'Share of total' }));
+    const head = within(grid).getByRole('columnheader', { name: 'Share of total' });
+    expect(head.getAttribute('aria-sort')).toBe(direction);
+    return texts(grid)
+      .slice(0, 3)
+      .map((row) => row.split(' | ').slice(0, 3).join(' '));
+  };
+  const largestFirst = ['Uncategorised $47.15 47.2%', 'Food $26.44 26.4%', 'Car $26.41 26.4%'];
+  expect(inOrder('descending')).toEqual(largestFirst);
+  expect(inOrder('ascending')).toEqual(largestFirst.toReversed());
+});
+
 it('keeps every setting in the URL, and leaves out the ones that change nothing', async () => {
   serve(base);
   const search = open();
