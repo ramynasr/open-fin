@@ -25,7 +25,7 @@ beforeEach(() => {
   ({ app, db } = testApp());
   accountId = addAccount(db, { name: 'Everyday' }).id;
 });
-const { call, upload, rowsOf, planOf, setUp, commit, undo, confirm, importFile, refused } =
+const { call, upload, rowsOf, planOf, setUp, commit, undo, confirm, importFile, refused, decide } =
   importCalls(() => ({ app, accountId }));
 
 const all = () => db.select().from(transactions).orderBy(transactions.date).all();
@@ -67,7 +67,7 @@ describe('a preview that waited while the records changed', () => {
   it('does not add rows that another import has added, even when told to add them', async () => {
     const [one, two] = [await upload('signed.csv'), await upload('signed.csv')];
     const rows = { proposal: 'new', except: [] };
-    const seen = await call<ImportPreview>('PATCH', `/${two.id}/rows`, { action: 'add', rows });
+    const seen = await decide(two.id, { action: 'add', rows });
     await commit(one.id);
     expect((await refusedPreview(seen)).counts).toEqual({ ...nothing, duplicate: 7 });
     expect((await commit(two.id)).counts).toMatchObject({ added: 0 });
@@ -89,8 +89,7 @@ describe('a preview that waited while the records changed', () => {
     const { id } = await upload('signed.csv');
     const lines = (await rowsOf(id)).map(({ line }) => line);
     const [first, match] = lines;
-    const skip = (line = 0) =>
-      call('PATCH', `/${id}/rows`, { action: 'skip', rows: { lines: [line] } });
+    const skip = (line = 0) => decide(id, { action: 'skip', rows: { lines: [line] } });
     await skip(first);
     await skip(match);
     remove(grocer.id);
@@ -104,7 +103,7 @@ describe('a preview that waited while the records changed', () => {
   it('forgets a decision to add a row that was deleted in the meantime', async () => {
     const [one, two] = [await upload('signed.csv'), await upload('signed.csv')];
     const rows = { proposal: 'new', except: [] };
-    await call('PATCH', `/${two.id}/rows`, { action: 'add', rows });
+    await decide(two.id, { action: 'add', rows });
     await commit(one.id);
     for (const { id } of all()) remove(id);
     await undo(one.id);
@@ -143,7 +142,7 @@ describe('a preview that waited while the records changed', () => {
     expect(now.routes[1]).not.toHaveProperty('accountId');
     const gone = { routes: chosen.map((route) => ({ ...route, currency: null })) };
     await refused('PUT', `/${id}/setup`, gone, 404);
-    await call('PUT', `/${id}/setup`, { routes: chosen.map((r) => ({ ...r, accountId })) });
+    await setUp(id, { routes: chosen.map((r) => ({ ...r, accountId })) });
     expect((await commit(id)).counts).toMatchObject({ added: 2 });
   });
 
@@ -175,7 +174,7 @@ describe('a preview that waited while the records changed', () => {
   });
 
   it('cannot be changed or saved once it is saved', async () => {
-    const { id, plan } = await upload('signed.csv');
+    const { plan, id } = await confirm((await upload('signed.csv')).id);
     const { isWaiting, release } = slowRule();
     const late = refused('PUT', `/${id}/setup`, { categories: [] });
     await isWaiting;
@@ -195,7 +194,7 @@ describe('a preview that waited while the records changed', () => {
     const { isWaiting, release } = slowRule();
     const late = refused('PUT', `/${id}/setup`, { categories: [] }, 409);
     await isWaiting;
-    await call('PATCH', `/${id}/rows`, { action: 'skip', rows: { except: [] } });
+    await decide(id, { action: 'skip', rows: { except: [] } });
     release();
     expect(await late).toMatchObject({
       ...{ code: 'preview_changed', details: { counts: { skipped: 7 } } },
@@ -241,7 +240,7 @@ describe('a commit', () => {
   it('gives an id to one transaction only', async () => {
     await importFile(statement([['A1', '2026-03-03', '-5.00', 'SHOP']]));
     const { id } = await upload(statement([['A1', '2026-03-03', '-5.00', 'SHOP']]));
-    await call('PATCH', `/${id}/rows`, { action: 'add', rows: { except: [] } });
+    await decide(id, { action: 'add', rows: { except: [] } });
     expect((await commit(id)).counts).toMatchObject({ added: 1 });
     expect(all()).toHaveLength(2);
     expect(db.select().from(transactionExternalIds).all()).toHaveLength(1);
@@ -252,7 +251,7 @@ describe('a commit', () => {
     const header = 'Date,Description,Amount,Balance\n';
     await importFile(header + one.replace('8.00', '13.00') + one);
     const { id } = await upload(header + one);
-    await call('PATCH', `/${id}/rows`, { action: 'add', rows: { except: [] } });
+    await decide(id, { action: 'add', rows: { except: [] } });
     await commit(id);
     const numbers = all().map(({ fingerprint }) => fingerprint?.split(':')[1]);
     expect(numbers.toSorted()).toEqual(['0', '1', '2']);
@@ -278,7 +277,7 @@ describe('a commit', () => {
       'Date,Description,Amount,Category,Balance\n2026-03-02,A,-1.00,New,9.00\n2026-03-03,B,-2.00,Newer,7.00\n',
     );
     const create = paths.map(({ path }) => ({ path, categoryId: null, create: true }));
-    await call('PUT', `/${id}/setup`, { categories: create });
+    await setUp(id, { categories: create });
     expect((await commit(id)).counts).toMatchObject({ matched: 2 });
     expect(db.select().from(categories).all()).toHaveLength(1);
     expect(read(none).categoryId).toBeNull();
@@ -291,7 +290,7 @@ describe('a commit', () => {
       'Date,Description,Amount,Category,Balance\n2026-03-02,A,-1.00,New,9.00\n2026-03-03,B,-2.00,,7.00\n',
     );
     const categories = [{ path: 'New', categoryId: null, create: true }];
-    await call('PUT', `/${id}/setup`, { categories });
+    await setUp(id, { categories });
     expect((await commit(id)).counts).toMatchObject({ matched: 1, added: 1 });
     expect(await db.query.categories.findMany()).toEqual([]);
   });
@@ -348,13 +347,14 @@ describe('questions about a file', () => {
   const file = `${header}01/02/2026,SHOP,a,12.00\n03/04/2026,CAFE,b,3.00\n`;
 
   const order = { about: 'dateOrder', reason: 'unproven' };
-  const sign = { about: 'sign', reason: 'unproven' };
+  const account = { accountKey: '', currency: null };
+  const sign = { about: 'sign', reason: 'unproven', account };
 
   it('stay open until each has its own answer', async () => {
     const { id, blockers, mapping } = await upload(file);
     expect(blockers).toEqual([
-      { ...order, lines: [2, 3], rows: 2 },
-      { ...sign, lines: [2], rows: 2 },
+      { ...order, lines: [2, 3], rows: 2, waitsFor: [] },
+      { ...sign, lines: [2], rows: 2, waitsFor: ['dateOrder'] },
     ]);
     const other = { ...mapping, payee: [2] };
     expect(openIn(await setUp(id, { mapping: other }))).toHaveLength(2);
@@ -371,8 +371,8 @@ describe('questions about a file', () => {
     const { id } = await upload(
       'Date,Description,Debit,Credit\n2026-01-02,A,5.00,\n2026-01-03,B,6.00,\n2026-01-04,C,-6.00,\n',
     );
-    const reversal = { about: 'sign', reason: 'reversal' };
-    const contradicted = { about: 'sign', reason: 'contradicted' };
+    const reversal = { about: 'sign', reason: 'reversal', account };
+    const contradicted = { about: 'sign', reason: 'contradicted', account };
     expect(openIn(await setUp(id, { answers: [sign, contradicted] }))).toEqual(['sign reversal']);
     expect(openIn(await setUp(id, { answers: [reversal] }))).toEqual([]);
   });
@@ -381,7 +381,7 @@ describe('questions about a file', () => {
     const { id, mapping } = await upload(
       'Date,Description,Amount,Balance\n2026-01-02,A,5.00,3.00\n2026-01-03,B,6.00,90.00\n2026-01-04,C,7.00,97.00\n',
     );
-    const contradicted = { about: 'sign', reason: 'contradicted' };
+    const contradicted = { about: 'sign', reason: 'contradicted', account };
     const without = { ...mapping, balance: null };
     const early = await setUp(id, { mapping: without, answers: [sign, contradicted] });
     expect(openIn(early)).toEqual([]);
@@ -398,7 +398,9 @@ describe('questions about a file', () => {
     expect(await openWith({ negate: true })).toEqual(['sign unproven']);
     const { dateOrder } = mapping?.format === 'csv' ? mapping : expect.fail('no CSV');
     const another = dateOrder === 'DMY' ? 'MDY' : 'DMY';
-    expect(await openWith({ dateOrder: another })).toEqual(['dateOrder unproven']);
+    expect(await openWith({ dateOrder: another })).toEqual([
+      ...['dateOrder unproven', 'sign unproven'],
+    ]);
     expect(await openWith({ amount: null })).toEqual(['amount missing']);
     expect(await openWith({ date: null })).toEqual(['date missing']);
     expect(await openWith({}), 'as it was answered').toEqual([]);
@@ -415,8 +417,11 @@ describe('questions about a file', () => {
     expect(blockers).toEqual([]);
     db.update(accounts).set({ type: 'credit_card' }).where(eq(accounts.id, accountId)).run();
     const now = await call<ImportPreview>('GET', `/${id}`);
-    expect(now.blockers).toEqual([{ ...sign, lines: [2, 3], rows: 2 }]);
-    expect((await refused('POST', `/${id}/commit`, { expect: plan })).code).toBe('open_questions');
+    expect(now.blockers).toEqual([{ ...sign, lines: [2, 3], rows: 2, waitsFor: [] }]);
+    const late = await refused('POST', `/${id}/commit`, { expect: plan }, 409);
+    expect(late.code, 'it was agreed to for a bank account').toBe('preview_changed');
+    const early = await refused('POST', `/${id}/commit`, { expect: now.plan });
+    expect(early.code).toBe('open_questions');
     expect((await setUp(id, { answers: [sign] })).blockers).toEqual([]);
     await commit(id);
   });
@@ -439,8 +444,8 @@ describe('questions about a file', () => {
       `Date,Description,Type,Amount\n${rows.join('')}`,
     );
     expect(preview.blockers).toEqual([
-      { about: 'words', reason: 'unproven', lines: [7], rows: 1 },
-      { ...sign, lines: [2, 6], rows: 5 },
+      { about: 'words', reason: 'unproven', lines: [7], rows: 1, waitsFor: [] },
+      { ...sign, lines: [2, 6], rows: 5, waitsFor: ['words'] },
     ]);
     expect(preview.columns[2]?.words).toEqual(['Debit', 'Credit', 'Bill']);
     const amount = { kind: 'typed', column: 3, type: 2, out: ['Debit', 'Bill'], in: ['Credit'] };
@@ -476,7 +481,7 @@ describe('questions about a file', () => {
 
 it('keeps decisions on rows that stay what they were, and says how many it dropped', async () => {
   const { id, mapping } = await upload('signed.csv');
-  await call('PATCH', `/${id}/rows`, { action: 'skip', rows: { lines: [2, 3] } });
+  await decide(id, { action: 'skip', rows: { lines: [2, 3] } });
   const change = (changes: object) => setUp(id, { mapping: { ...mapping, ...changes } });
   expect(await change({ idsUnstable: true })).toMatchObject({ lapsed: 0, counts: { skipped: 2 } });
   expect(await change({ negate: true })).toMatchObject({ lapsed: 2, counts: { skipped: 0 } });
@@ -595,10 +600,10 @@ describe('what the owner said about a file', () => {
     expect(next).toMatchObject({ mappingFrom: 'profile', accountIds: [card] });
     const [route] = next.routes;
     const moved = { key: route?.key, currency: route?.currency, accountId };
-    const setup = await call<ImportPreview>('PUT', `/${next.id}/setup`, { routes: [moved] });
+    const setup = await setUp(next.id, { routes: [moved] });
     expect([setup.mappingFrom, openIn(setup)]).toEqual(['detected', ['sign unproven']]);
     const back = { ...moved, accountId: card };
-    expect(await call('PUT', `/${next.id}/setup`, { routes: [back] })).toMatchObject({
+    expect(await setUp(next.id, { routes: [back] })).toMatchObject({
       ...{ mappingFrom: 'profile', blockers: [] },
     });
   });

@@ -31,8 +31,20 @@ beforeEach(() => {
   accountId = addAccount(db, { name: 'Everyday' }).id;
 });
 
-const { call, send, upload, rowsOf, planOf, commit, undo, confirm, importFile, refused } =
-  importCalls(() => ({ app, accountId }));
+const {
+  call,
+  send,
+  upload,
+  rowsOf,
+  planOf,
+  commit,
+  undo,
+  confirm,
+  importFile,
+  refused,
+  setUp,
+  decide,
+} = importCalls(() => ({ app, accountId }));
 
 const all = () => db.select().from(transactions).orderBy(transactions.date).all();
 const read = (id: string) =>
@@ -104,7 +116,7 @@ describe('a file with a header', () => {
     const [row] = await rowsOf(id, '?proposal=deleted');
     expect(row).toMatchObject({ action: 'skip', actions: ['skip', 'add'], existing: { id: cafe } });
 
-    await call('PATCH', `/${id}/rows`, { action: 'add', rows: { lines: [row?.line] } });
+    await decide(id, { action: 'add', rows: { lines: [row?.line] } });
     expect((await commit(id)).counts).toMatchObject({ restored: 1, added: 0, duplicate: 6 });
     expect(read(cafe)).toMatchObject({ deletedAt: null, notes: 'Mine' });
     await undo(id);
@@ -141,7 +153,7 @@ describe('statements with ids', () => {
     );
     const [route] = routes;
     const chosen = { key: route?.key, currency: route?.currency, accountId: card };
-    await call('PUT', `/${id}/setup`, { routes: [chosen] });
+    await setUp(id, { routes: [chosen] });
     await commit(id);
     expect(accountBalance(db, card, '2026-04-30')).toBe(-31_209);
 
@@ -257,12 +269,12 @@ describe('rows entered by hand', () => {
     add({});
     const { id } = await upload('signed.csv');
     const proposal = { proposal: 'match', except: [] };
-    const skip = await call<ImportPreview>('PATCH', `/${id}/rows`, {
+    const skip = await decide(id, {
       action: 'skip',
       rows: proposal,
     });
     expect(skip.counts).toEqual({ ...nothing, added: 6, skipped: 1 });
-    await call('PATCH', `/${id}/rows`, { action: 'add', rows: proposal });
+    await decide(id, { action: 'add', rows: proposal });
     const refusal = await refused('PATCH', `/${id}/rows`, {
       action: 'match',
       rows: { lines: [2] },
@@ -323,7 +335,7 @@ describe('categories, tags and payees', () => {
       { ...missing, rows: 1 },
     ]);
     const choice = { path: missing.path, categoryId: null, create: true };
-    await call('PUT', `/${id}/setup`, { categories: [choice] });
+    await setUp(id, { categories: [choice] });
     expect((await rowsOf(id))[2]).toMatchObject({ newCategory: 'Sorties > Cafés' });
     await commit(id);
     const cafes = db.select().from(categories).where(eq(categories.name, 'Cafés')).get();
@@ -416,7 +428,7 @@ describe('the mapping', () => {
   it('is remembered for files like it', async () => {
     const mapping = simpleMapping({ balance: 3, memoAsPayee: true, memo: [1], payee: [] });
     const { id } = await upload('signed.csv');
-    await call('PUT', `/${id}/setup`, { mapping });
+    await setUp(id, { mapping });
     await commit(id, { profileName: 'My bank' });
     // The account comes with it.
     const next = await upload('signed-later.csv', null);

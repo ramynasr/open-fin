@@ -96,9 +96,6 @@ export function importCalls(
   const rowsOf = async (id: string, query = '') =>
     (await call<{ items: ImportRow[] }>('GET', `/${id}/rows${query}`)).items;
   const planOf = async (id: string) => (await call<ImportPreview>('GET', `/${id}`)).plan;
-  /** Saves what the preview says now. */
-  const commit = async (id: string, options = {}) =>
-    call<ImportBatch>('POST', `/${id}/commit`, { expect: await planOf(id), ...options });
   /** Undoes an import, and does with edited transactions what it says, as they are now. */
   const undo = async (id: string, edited?: 'keep' | 'remove') => {
     const { editedPlan } = await call<UndoPlan>('GET', `/${id}/undo`);
@@ -109,8 +106,8 @@ export function importCalls(
   const seen = async (id: string, change: object) => ({ expect: await planOf(id), ...change });
   const setUp = async (id: string, setup: object) =>
     call<ImportPreview>('PUT', `/${id}/setup`, await seen(id, setup));
-  const decide = async (id: string, action: ImportAction, rows: object) =>
-    call<ImportPreview>('PATCH', `/${id}/rows`, await seen(id, { action, rows }));
+  const decide = async (id: string, decision: { action: ImportAction; rows: object }) =>
+    call<ImportPreview>('PATCH', `/${id}/rows`, await seen(id, decision));
   /**
    * Changes how the file is read, if at all, and agrees to all that is asked about that. The signs
    * are looked at once more when the rest is settled.
@@ -123,13 +120,21 @@ export function importCalls(
     }
     return preview;
   };
-  const importFile = async (file: string, account?: string | null) => {
-    const { id, blockers } = await upload(file, account);
-    if (blockers.length > 0) await confirm(id);
-    return commit(id);
+  /** Saves what the preview says now, and agrees to all that is still asked. */
+  const commit = async (id: string, options = {}) => {
+    const { blockers, plan } = await call<ImportPreview>('GET', `/${id}`);
+    const isOpen = questionsOf(blockers).length > 0;
+    const expect = isOpen ? (await confirm(id)).plan : plan;
+    return call<ImportBatch>('POST', `/${id}/commit`, { expect, ...options });
   };
-  const refused = (method: string, path: string, json = {}, status = 422) =>
-    call<Refusal>(method, path, json, status).then(({ error }) => error);
+  const importFile = async (file: string, account?: string | null) =>
+    commit((await upload(file, account)).id);
+  /** The change is one to the preview as it is now, unless it says what it expects. */
+  const refused = async (method: string, path: string, json = {}, status = 422) => {
+    const [, id] = /^\/(.*)\/(?:setup|rows)$/.exec(path) ?? [];
+    const { error } = await call<Refusal>(method, path, id ? await seen(id, json) : json, status);
+    return error;
+  };
   return {
     ...{ call, send, upload, rowsOf, planOf, seen, setUp, decide, commit, undo, confirm },
     ...{ importFile, refused },

@@ -78,7 +78,15 @@ describe('undoing', () => {
     const before = db.select().from(payees).all();
     const { id } = await importFile('signed.csv');
     expect(await call<UndoPlan>('GET', `/${id}/undo`)).toEqual({
-      ...{ removed: 7, edited: 0, restored: 0, deletedAgain: 0, balances: 1, blockedBy: [] },
+      ...{
+        editedPlan: expect.any(String),
+        removed: 7,
+        edited: 0,
+        restored: 0,
+        deletedAgain: 0,
+        balances: 1,
+        blockedBy: [],
+      },
     });
     expect(await undo(id)).toMatchObject({ status: 'undone' });
     expect(all()).toEqual([]);
@@ -515,7 +523,7 @@ describe('deleted rows', () => {
     await undo(id);
     const next = await upload(file);
     if (next.blockers.length > 0) await confirm(next.id);
-    const everything = { action: 'add', rows: { proposal: 'deleted', except: [] } };
+    const everything = { action: 'add' as const, rows: { proposal: 'deleted', except: [] } };
     await decide(next.id, everything);
     expect((await commit(next.id)).counts).toMatchObject({ added: 6000 });
     expect(db.select().from(importTombstones).all()).toEqual([]);
@@ -540,7 +548,7 @@ describe('deleted rows', () => {
     for (const { id } of all()) remove(id);
     await undo(first);
     const second = await start();
-    const everything = { action: 'add', rows: { except: [] } };
+    const everything = { action: 'add' as const, rows: { except: [] } };
     await decide(second, everything);
     await commit(second);
     deleteAccount(db, other, 'Other');
