@@ -416,6 +416,7 @@ What is told, and when:
 | `bill_due` | The series and the due date | Open occurrences of the next 3 days (a setting), and those of the last 7 days (a setting) that were never told, because the server was off. Not what was due before the series was entered, nor from the day one of its accounts was closed |
 | `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
 | `goal_reached` | Each time what is saved comes to the target | Active goals, also right after a change to a goal or its entries. One that is completed or archived, or has money set aside in a closed account, is remembered without a word, so reopening it is no news |
+| `plan_low` | Low, and over: each once for a currency and month | What is left in the plan of this month (`readPlan`), against its income. Low is at 10 % (a setting) of the income or less, and over is below zero. A bill that passes both is told as over. Without income in the plan nothing is told. It also looks right after a change to the plan. A change to a goal, a series or an account waits for the next transaction or the daily look |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it

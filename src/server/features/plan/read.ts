@@ -149,8 +149,7 @@ function readSource(db: Db, when: PlanWhen): { source: PlanSource; horizon: stri
   return { source, horizon };
 }
 
-export function readPlan(db: Db, asked?: string): PlanAnswer {
-  const on = today();
+export function readPlan(db: Db, asked?: string, on = today()): PlanAnswer {
   const month = asked ?? periodOf(on, 'month');
   checkReach(month, on);
   const { source, horizon } = readSource(db, { month, on });
