@@ -921,6 +921,30 @@ it('asks which column has the days when most in one of them do not exist', () =>
   expect(read(text, 'cash').asked).toContainEqual(expect.stringMatching(/^date several/));
 });
 
+it('asks which column has the days when only rows of another width show them', () => {
+  const rows = [
+    ...['2026-01-02,CAFE,2026-01-01,12,00,', '2026-01-05,DELI,2026-01-04,30,50,'],
+    'Pending,CAFE,2026-01-06,"8,00",',
+  ];
+  const { asked } = read(file('When,What,Value Date,Came,Left', ...rows), 'cash');
+  expect(asked).toContain('date several: 2, 3 of 3');
+});
+
+it('asks about another pair of columns when all of one half is damaged', () => {
+  const text = (name: string) =>
+    file(
+      `Date,Name,Withdrawals,Deposits,${name},Credit,Balance`,
+      ...['2026-01-05,CAFE,,400.00,,400.00,2159.84', '2026-01-04,DELI,,20.00,N/A,,1759.84'],
+      '2026-01-02,CAFE,,133.65,,99.00,1739.84',
+    );
+  for (const name of ['Debit', 'Settled']) {
+    expect(read(text(name), 'cash').asked, name).toEqual(['amount several: 4 of 1']);
+  }
+  // A note beside a column that is always filled is no half of anything.
+  const noted = text('Remark').replace('N/A,,', 'N/A,20.00,').replace('99.00', '133.65');
+  expect(read(noted, 'cash').asked).toEqual([]);
+});
+
 describe('a balance is never the amount without a question about that', () => {
   it('when there is no other column, or it goes with another balance', () => {
     const only = ['2026-01-02,100.00,90.00', '2026-01-03,80.00,70.00'];

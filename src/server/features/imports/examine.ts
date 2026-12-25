@@ -409,11 +409,14 @@ const maxPartly = 12;
  * and pairs of which a row fills one. Says whether one of them reads something else in a row.
  */
 function findDisputes(
-  { table, mapping, reading, columns }: File,
+  file: File,
   isEither: (one: number, other: number) => boolean,
   followed: number[],
 ): (place: number) => boolean {
+  const { table, mapping, reading, columns } = file;
   const { rows } = reading.source;
+  // One half of a pair can have no amount that is not damaged. Then it looks like a text.
+  const unknown = findUnknown(file);
   const isEmpty = (size: number | null) => size === 0;
   /** Zero when there is nothing, and null when it cannot be read. */
   const sizeAt = (place: number, index: number) => {
@@ -427,7 +430,9 @@ function findDisputes(
   };
   const sizeOf = (place: number) => Math.abs(rows[place]?.amount ?? 0);
   const alike = columns.flatMap(({ index, header, hasAmounts }) => {
-    if (!hasAmounts || index === mapping.balance || isBalanceName(header)) return [];
+    const isMoney = hasAmounts || isAmountName(header);
+    if (index === mapping.balance || isBalanceName(header)) return [];
+    if (!isMoney && !unknown.includes(index)) return [];
     let [isSame, isWhole] = [false, true];
     for (const place of followed) {
       const [size, wanted] = [sizeAt(place, index), sizeOf(place)];
@@ -437,17 +442,19 @@ function findDisputes(
       else if (size === null) isSame = true;
       else return [];
     }
-    return isSame ? [{ index, isWhole }] : [];
+    return isSame ? [{ index, isWhole, isMoney }] : [];
   });
   // One column of a pair that the mapping uses is part of the same reading.
   const own = amountColumns(mapping.amount);
-  const single = alike.flatMap(({ index, isWhole }) =>
-    isWhole && !own.includes(index) ? [[index]] : [],
+  const single = alike.flatMap(({ index, isWhole, isMoney }) =>
+    isWhole && isMoney && !own.includes(index) ? [[index]] : [],
   );
-  const partly = alike.flatMap(({ index, isWhole }) => (isWhole ? [] : index));
+  const partly = alike.filter(({ isWhole }) => !isWhole);
   if (partly.length > maxPartly) return () => true;
-  const pairs = partly.flatMap((one, i) =>
-    partly.slice(i + 1).flatMap((other) => {
+  const pairs = partly.flatMap((first, i) =>
+    partly.slice(i + 1).flatMap((another) => {
+      if (!first.isMoney && !another.isMoney) return [];
+      const [one, other] = [first.index, another.index];
       const isWhole = followed.every(
         (place) =>
           sizeOf(place) === 0 || !isEmpty(sizeAt(place, one)) || !isEmpty(sizeAt(place, other)),

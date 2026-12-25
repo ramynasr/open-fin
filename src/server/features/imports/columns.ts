@@ -78,22 +78,26 @@ export function layOut(table: string[][], { skipRows, hasHeader }: Layout, today
     ([null, 'uneven'] as const)
       .map((shape) => filled.filter((cells) => shapeOf(cells) === shape))
       .find((rows) => rows.length > 0) ?? filled;
-  return { header, body, columns: readColumns(header, body, today) };
+  return { header, body, columns: readColumns(header, body, filled, today) };
 }
 
-function readColumns(header: string[], body: string[][], today: string): Column[] {
+function readColumns(
+  header: string[],
+  body: string[][],
+  rows: string[][],
+  today: string,
+): Column[] {
   // What stands beyond the names belongs to a row that cannot be read.
   const width = Math.min(200, header.length || usualWidth(body).width);
   return Array.from({ length: width }, (_, index) => {
-    const filled: string[] = [];
-    for (const cells of body) {
-      const text = textOf(cells, index);
-      if (text !== null && filled.push(text) === sampleSize) break;
-    }
+    const filled = firstTexts(body, index);
     const share = (test: (text: string) => boolean) =>
       filled.filter(test).length / Math.max(1, filled.length);
     // A line with a total has a word here.
-    const days = filled.filter((text) => /\d/.test(text));
+    const withNumbers = (texts: string[]) => texts.filter((text) => /\d/.test(text));
+    const days = withNumbers(filled);
+    // One day is enough to ask about a column, so a row of another width counts too.
+    const anyDays = body === rows ? days : withNumbers(firstTexts(rows, index));
     const isDate = days.length * 2 >= filled.length && detectDateOrder(days, today) !== null;
     const numbers = isDate ? 0 : share(readsAsNumber);
     const hasNumbers = numbers >= 0.5;
@@ -104,8 +108,8 @@ function readColumns(header: string[], body: string[][], today: string): Column[
       hasDates:
         isDate ||
         ((!hasNumbers ||
-          days.filter((text) => /^(?:19|20)\d{6}$/.test(text)).length * 2 > days.length) &&
-          days.some((text) => readsAsDate(text, today))),
+          anyDays.filter((text) => /^(?:19|20)\d{6}$/.test(text)).length * 2 > anyDays.length) &&
+          anyDays.some((text) => readsAsDate(text, today))),
       hasAmounts: numbers > 0 && body.some((cells) => isAmount(cells[index] ?? '')),
       isCode:
         codeNames.test(clean(header[index] ?? '')) &&
@@ -113,6 +117,16 @@ function readColumns(header: string[], body: string[][], today: string): Column[
       isMoney: hasNumbers && cents >= 0.5,
     };
   });
+}
+
+/** The first cells of a column that are not empty. */
+function firstTexts(rows: string[][], index: number): string[] {
+  const texts: string[] = [];
+  for (const cells of rows) {
+    const text = textOf(cells, index);
+    if (text !== null && texts.push(text) === sampleSize) break;
+  }
+  return texts;
 }
 
 export const clean = (header: string) =>
