@@ -392,3 +392,23 @@ it('locks a typed confirmation until the exact name is entered', () => {
   submit();
   expect(onConfirm).toHaveBeenCalledOnce();
 });
+
+it('has room for a choice below the question, outside its description', () => {
+  render(
+    <ConfirmDialog
+      open
+      onOpenChange={vi.fn()}
+      title="Undo import"
+      description="Seven will go."
+      confirmLabel="Undo"
+      onConfirm={vi.fn()}
+    >
+      <fieldset>
+        <legend>Changed ones</legend>
+      </fieldset>
+    </ConfirmDialog>,
+  );
+  const choice = screen.getByRole('group', { name: 'Changed ones' });
+  expect(choice.closest('p')).toBeNull();
+  expect(screen.getByText('Seven will go.').contains(choice)).toBe(false);
+});

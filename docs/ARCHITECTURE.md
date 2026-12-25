@@ -821,6 +821,17 @@ answers, the decisions on rows, and the commit. If the plan is another by now, t
 the sign of a bank account that has just become a card. In the same way, a decision about a row counts
 only while the row is what it was when the owner decided.
 
+Each page of rows names the plan it is of. The import page offers the button only when `blockers` is
+empty and all rows on screen are of the plan it would send, so what the page adds can only hold an
+import back: a change that is half made or on its way, and rows that did not come. A question it
+does not know is shown and cannot be agreed to. Each change is made from the latest preview when its
+turn comes, so two quick ones never undo each other. It names the plan that was on screen when it was
+made, moved on only by the owner's own changes in between. A choice for a row goes by the plan of the
+rows, and a change to how the file is read ends that: the rows are others then.
+
+The rules run when a file is read. So when somebody comes back to a waiting import, the page sends its
+setup again with nothing changed, and a rule that was added since counts too.
+
 Two calls take no `expect`, because neither can change the ledger, whatever the owner overlooked.
 Throwing away a preview is refused once the import is saved; it loses the choices made in it, and
 uploading the file again gives a new preview. Deleting a profile only means that the next file of

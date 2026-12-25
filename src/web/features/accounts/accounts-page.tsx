@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { Plus, Wallet } from 'lucide-react';
+import { FileInput, Plus, Wallet } from 'lucide-react';
 import { useId, useMemo, useRef, useState } from 'react';
 import {
   type Account,
@@ -14,7 +14,7 @@ import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState } from '@/web/components/states';
 import { Badge } from '@/web/components/ui/badge';
-import { Button } from '@/web/components/ui/button';
+import { Button, buttonVariants } from '@/web/components/ui/button';
 import { Label } from '@/web/components/ui/label';
 import { Switch } from '@/web/components/ui/switch';
 import { useAccountDialogs } from './account-dialogs';
@@ -123,7 +123,17 @@ export function AccountsPage() {
     <PageShell
       title="Accounts"
       description="What you hold and what you owe, account by account."
-      actions={rows.length > 0 && add}
+      actions={
+        rows.length > 0 && (
+          <>
+            <Link to="/settings/import" className={buttonVariants({ variant: 'outline' })}>
+              <FileInput />
+              Import
+            </Link>
+            {add}
+          </>
+        )
+      }
     >
       <section
         ref={box}

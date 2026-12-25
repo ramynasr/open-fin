@@ -408,8 +408,9 @@ export const importCommit = z.strictObject({
    * Remembers the mapping under this name, for the next file like it. One that the owner checked is
    * remembered without a name too, so that no question comes twice.
    */
-  profileName: z.string().trim().min(1).max(80).optional(),
+  profileName: z.string().trim().min(1, 'Give it a name').max(80).optional(),
 });
+export type ImportCommit = z.infer<typeof importCommit>;
 
 export const importListQuery = z.strictObject({
   cursor: idSchema.optional(),
