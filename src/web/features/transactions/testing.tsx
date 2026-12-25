@@ -9,6 +9,7 @@ export const testRow = (number: number, rest: Partial<TransactionRow> = {}): Tra
   return {
     id: testId(number),
     accountId: testId(1),
+    currency: 'CAD',
     date: '2026-03-09',
     amount,
     matchedAmount: amount,

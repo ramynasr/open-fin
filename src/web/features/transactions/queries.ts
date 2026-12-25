@@ -65,6 +65,13 @@ export const transactionsQuery = (filter: RegisterFilter, { id: sort, desc }: Re
   });
 };
 
+/** The rows the register begins with when it is opened, with what they name, for the overview. */
+export const recentQuery = featureQuery({
+  queryKey: ['transactions', 'recent'],
+  dependsOn,
+  queryFn: () => send(api.transactions.recent.$get()),
+});
+
 export const savedFiltersQuery = featureQuery({
   queryKey: ['transactions', 'saved'],
   // They hold the ids of these, which a merge replaces.

@@ -679,6 +679,19 @@ describe('what was found', () => {
     });
   });
 
+  it('starts left out of the plan when its payments are, and the form says so', async () => {
+    const { changes } = open(path, { detected: [{ ...music, excludeFromPlan: true }] }, () =>
+      testSeries(205),
+    );
+    await ready();
+    await press('Add Humming Walnut as a series');
+    const form = await screen.findByRole('dialog', { name: 'Add something that repeats' });
+    expect(within(form).getByText(/so this starts left out too/)).toBeTruthy();
+    fireEvent.click(within(form).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    expect(changes()[0]?.body).toMatchObject({ excludeFromPlan: true, excludeFromReports: false });
+  });
+
   it('is dismissed with a key, and that can be undone', async () => {
     const { changes } = open(path, { detected: [music] });
     const grid = await ready();

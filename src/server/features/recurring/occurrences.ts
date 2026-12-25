@@ -62,7 +62,10 @@ export function updateOccurrence(db: Db, id: string, changes: OccurrenceUpdate):
     if (amount) checkDirection(of.kind, amount);
     // What the series has is nothing of its own, so a form can send what it showed.
     const own = {
-      ...(amount !== undefined && { amount: amount === of.amount ? null : amount }),
+      ...(amount !== undefined && {
+        amount: amount === of.amount ? null : amount,
+        amountIsKept: false,
+      }),
       ...(excludeFromPlan !== undefined && {
         excludeFromPlan: excludeFromPlan === of.excludeFromPlan ? null : excludeFromPlan,
       }),

@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, lt, lte } from 'drizzle-orm';
 import { addPeriods, periodOf, periodRange } from '../../shared/dates.ts';
 import type { EntryKind } from '../../shared/goals.ts';
 import { accounts, goalEntries, goals, transactions } from '../schema/index.ts';
@@ -43,6 +43,11 @@ export function seedGoals({ db, today }: SeedContext) {
           enter({ kind: 'contribute', date, amount, transactionId });
         }
       },
+      /** The same with the latest one before today. */
+      putLatest(amount: number) {
+        const { id: transactionId, date } = readLatest(amount);
+        enter({ kind: 'contribute', date, amount, transactionId });
+      },
       take: (kind: EntryKind, month: number, amount: number) =>
         enter({ kind, date: monthAt(month).from, amount }),
     };
@@ -63,6 +68,17 @@ export function seedGoals({ db, today }: SeedContext) {
       .orderBy(asc(date))
       .get();
     return found ?? fail(`No transfer of ${amount} in ${from.slice(0, 7)}`);
+  }
+
+  function readLatest(amount: number) {
+    const { accountId: account, amount: moved, date } = transactions;
+    const found = db
+      .select()
+      .from(transactions)
+      .where(and(eq(account, accountId), eq(moved, amount), lt(date, today)))
+      .orderBy(desc(date))
+      .get();
+    return found ?? fail(`No transfer of ${amount} before ${today}`);
   }
 
   const auto = (endsIn: number) => ({
@@ -91,11 +107,13 @@ export function seedGoals({ db, today }: SeedContext) {
     ...{ name: 'Kitchen table', targetAmount: 120_000, targetDate: monthAt(7).to },
     ...{ contributionMode: 'manual', monthlyAmount: 12_000 },
   });
-  table.put(smaller, -2, -1);
+  table.open(smaller);
+  table.put(smaller, -2);
 
-  // Reached, and not spent yet.
-  const tent = add(-7, { name: 'Tent for four', targetAmount: 60_000, ...auto(2) });
+  // Reached with the latest transfer, which gives the notice about it, and not spent yet.
+  const tent = add(-7, { name: 'Tent for four', targetAmount: 85_000, ...auto(2) });
   tent.put(larger, -7, -6);
+  tent.putLatest(smaller);
 
   // Without a day to have it by, there is nothing to be late for.
   const piano = add(-5, {
