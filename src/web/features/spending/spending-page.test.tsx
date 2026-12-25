@@ -107,7 +107,7 @@ function open(search = '', isHidden = false) {
 }
 
 /** The card with a headline figure. The names of comparisons are in the choice and the table too. */
-const card = (label: RegExp, timeout = 1000) =>
+const card = (label: RegExp, timeout?: number) =>
   waitFor(
     () => {
       const cards = screen.queryAllByText(label).map(({ parentElement }) => parentElement);
