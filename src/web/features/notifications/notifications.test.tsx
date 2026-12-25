@@ -194,6 +194,7 @@ describe('the list of notifications', () => {
     isDown = true;
     await waitFor(() => press('Mark all as read'));
     expect(await screen.findByText('Not now')).toBeTruthy();
+    expect(changes).toHaveLength(2);
     expect(screen.getByText('1 unread')).toBeTruthy();
   });
 
@@ -530,6 +531,7 @@ describe('the notification settings', () => {
     expect((await within(dialog).findByRole('alert')).textContent).toMatch(
       /^These settings were changed somewhere else.*Save once more/,
     );
+    expect(screen.getAllByText(/^These settings were changed/)).toHaveLength(1);
     const typed = (label: string) => screen.getByLabelText<HTMLInputElement>(label).value;
     expect(typed('From this amount, CAD')).toBe('250');
     expect(typed('From this amount, USD')).toBe('60.00');
