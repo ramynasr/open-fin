@@ -159,6 +159,8 @@ export interface PlanLine extends LedgerLine {
   counted: number;
   /** What was paid from goals, and is not in `counted`. */
   fromGoals: number;
+  /** What went into goals and counts there, and is not in `counted`. */
+  toGoals: number;
   /** Spending that the owner can count as a bill. A mark is for a whole split, which went out. */
   canBeBill: boolean;
 }

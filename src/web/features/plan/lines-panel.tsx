@@ -73,6 +73,11 @@ function Lines({ month, drill, title, register }: Opened) {
             <Money amount={line.fromGoals} currency={line.currency} /> from a goal
           </span>
         )}
+        {line.toGoals > 0 && (
+          <span className="text-xs text-muted-foreground">
+            <Money amount={line.toGoals} currency={line.currency} /> counts under goals
+          </span>
+        )}
       </span>
     );
     const markAsBill = (line: PlanLine) => (
