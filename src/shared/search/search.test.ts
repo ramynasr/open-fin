@@ -4,11 +4,13 @@ import {
   type Filter,
   filterSchema,
   filterToParams,
+  longestText,
+  mostRecords,
   type RecordList,
   tidyFilter,
 } from '../filters.ts';
 import { type NameSource, searchNames } from './names.ts';
-import { longestText, mostRecords, parseSearch } from './parse.ts';
+import { parseSearch } from './parse.ts';
 import { printSearch } from './print.ts';
 
 const id = (number: number) => `01890000-0000-7000-8000-${String(number).padStart(12, '0')}`;
@@ -45,6 +47,9 @@ const source: NameSource = {
     account(3, 'Savings', true),
     account(4, 'Joint'),
     account(5, 'Joint'),
+    account(6, 'Epargne', true),
+    account(7, 'Épargne'),
+    account(8, 'Old card', true),
   ],
   categories: [
     category(10, 'Food'),
@@ -56,6 +61,11 @@ const source: NameSource = {
     category(21, 'Other', 20),
     category(22, 'A > B'),
     category(23, 'None'),
+    // Hidden, and named exactly as what is meant by a looser way of matching.
+    category(24, 'Pets', undefined, true),
+    category(25, 'Pets', 20),
+    category(26, 'Cafes', undefined, true),
+    category(27, 'Cafés', 20),
   ],
   tags: ['Trip', 'gift, wrapped', '#1', '=x', '-off', 'a"b', '“curly”'].map((name, index) => ({
     id: id(30 + index),
@@ -107,6 +117,8 @@ describe('parseSearch', () => {
     ['category:=food,="Home"', { ownCategoryIds: [id(10), id(20)] }],
     ['category:"epicerie fine"', { categoryIds: [id(14)] }],
     ['category:"none"', { categoryIds: [id(23)] }],
+    ['category:pets,cafes', { categoryIds: [id(25), id(27)] }],
+    ['account:epargne,"old card"', { accountIds: [id(7), id(8)] }],
     ['payee:"Gentle Turnip Grocer"', { payeeIds: [id(50)] }],
     ['payee:“gentle turnip grocer”', { payeeIds: [id(50)] }],
     ['payee:cafe', { payeeIds: [id(51)] }],
@@ -131,6 +143,9 @@ describe('parseSearch', () => {
     ['is:uncategorised is:untagged', { uncategorised: true, untagged: true }],
     ['not:untagged -is:flagged', { untagged: true, exclude: ['tags'], flagged: false }],
     ['not:in-reports is:out', { inReports: false, direction: 'out' }],
+    ['"(category:food)" is:out', { text: '(category:food)', direction: 'out' }],
+    ['amount:50 "..100"', { minAmount: 5000, maxAmount: 5000, text: '..100' }],
+    ['(tea) +milk ..5', { text: '(tea) +milk ..5' }],
   ])('reads %s', (text, expected) => {
     expect(filterOf(text)).toEqual(tidyFilter(expected));
   });
@@ -194,6 +209,15 @@ describe('parseSearch', () => {
     ['is:pending is:cleared', 'is:cleared', /contradicts/],
     ['is:pending,flagged', 'is:pending,flagged', /one state at a time/],
     ['not:refund', 'not:refund', /opposite/],
+    ['amount:50 ..100', 'amount:50 ..100', /without spaces/],
+    ['amount:50 .. 100', 'amount:50 ..', /without spaces/],
+    ['amount:50.. 100', 'amount:50.. 100', /without spaces/],
+    ['date:2026-01 ..2026-03', 'date:2026-01 ..2026-03', /without spaces/],
+    ['(category:food)', '(category:food)', /a space before a field/],
+    ['+category:food', '+category:food', /a space before a field/],
+    ['--category:food', '--category:food', /a space before a field/],
+    ['!category:food', '!category:food', /a space before a field/],
+    ['(amount>50)', '(amount>50)', /a space before a field/],
     ['-kind:income,spending,transfer', '-kind:income,spending,transfer', /everything/],
   ])('says what is wrong with %s', (text, part, message) => {
     const problems = problemsOf(text);
@@ -311,6 +335,9 @@ const pieces = [
     '#',
     '=',
     '>',
+    '(',
+    '+',
+    '!',
   ],
   ...['<', '..', '.', '5', '50', '2026', '-03', 'none', 'all', 'today', 'last-', 'month', id(11)],
   ...['category:', 'payee:', 'tag:', 'account:', 'amount:', 'date:', 'kind:', 'is:', 'not:'],

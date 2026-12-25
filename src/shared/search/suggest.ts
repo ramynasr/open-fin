@@ -1,6 +1,7 @@
+import { recordLists } from '../filters.ts';
 import { categoryKinds } from '../lists.ts';
 import { foldText } from '../names.ts';
-import { fields, isField, isRecordField, kindWords, recordLists, states } from './fields.ts';
+import { fields, isField, isRecordField, kindWords, states } from './fields.ts';
 import { pathKey } from './names.ts';
 import type { SearchContext } from './parse.ts';
 import { writeName } from './print.ts';

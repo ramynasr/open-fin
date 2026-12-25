@@ -7,7 +7,7 @@ export interface NamedRecord {
   /** For a category with the ones above it: "Food > Groceries". */
   path: string;
   name: string;
-  /** Closed accounts and hidden records. A visible one with the same name goes first. */
+  /** Closed accounts and hidden records. Any visible one that a text can mean goes first. */
   hidden: boolean;
 }
 
@@ -75,11 +75,12 @@ export function searchNames({ accounts, categories, tags, payees }: NameSource):
   };
 
   const find = (list: RecordList, text: string): string[] => {
-    for (const { key, found } of indexes[list]) {
-      const items = found.get(key(text));
-      if (!items) continue;
-      const shown = items.filter(({ hidden }) => !hidden);
-      return (shown.length === 1 ? shown : items).map(({ id }) => id);
+    // Every way among the visible ones first: a hidden one with the very name must not win unseen.
+    for (const isHidden of [false, true]) {
+      for (const { key, found } of indexes[list]) {
+        const items = found.get(key(text))?.filter(({ hidden }) => hidden === isHidden) ?? [];
+        if (items.length > 0) return items.map(({ id }) => id);
+      }
     }
     return [];
   };

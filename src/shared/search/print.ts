@@ -1,5 +1,5 @@
-import { type Filter, pickedIn, type RecordList, tidyFilter } from '../filters.ts';
-import { kindWords, recordLists, type StateName, states } from './fields.ts';
+import { type Filter, pickedIn, type RecordList, recordLists, tidyFilter } from '../filters.ts';
+import { kindWords, type StateName, states } from './fields.ts';
 import type { SearchNames } from './names.ts';
 import { isQuoteMark, quote, scan } from './scan.ts';
 import { writeAmounts, writeDates } from './values.ts';

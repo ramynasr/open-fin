@@ -1,14 +1,8 @@
-import type { Filter, RecordList } from '../filters.ts';
+import { type Filter, recordLists } from '../filters.ts';
 import { type CategoryKind, categoryKinds } from '../lists.ts';
 
 /** What the search box knows: for the parser, the suggestions and the help alike. */
 
-export const recordLists = {
-  account: 'accounts',
-  category: 'categories',
-  tag: 'tags',
-  payee: 'payees',
-} as const satisfies Record<string, RecordList>;
 export type RecordField = keyof typeof recordLists;
 
 export const fields = {

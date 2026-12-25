@@ -2,24 +2,19 @@ import {
   type Filter,
   hasRecords,
   joinPicked,
+  longestText,
   noRecords,
   type Picked,
   pickedIn,
   type RecordList,
+  recordLists,
   tidyFilter,
+  tooMuchFor,
   withPicked,
 } from '../filters.ts';
 import { idSchema } from '../ids.ts';
 import { type CategoryKind, categoryKinds } from '../lists.ts';
-import {
-  fields,
-  isField,
-  isRecordField,
-  readKind,
-  readState,
-  recordLists,
-  states,
-} from './fields.ts';
+import { fields, isField, isRecordField, readKind, readState, states } from './fields.ts';
 import type { SearchNames } from './names.ts';
 import { type Problem, scan, type Term, type Value } from './scan.ts';
 import { readAmounts, readDates } from './values.ts';
@@ -38,10 +33,6 @@ export interface SearchContext {
   /** The page is about one account already, so a search on it cannot name any. */
   isOneAccount?: boolean;
 }
-
-/** A URL has room for about 420 ids and no text. */
-export const mostRecords = 300;
-export const longestText = 300;
 
 const lists = Object.values(recordLists);
 const textOf = ({ lead, quoted }: Value) => lead + (quoted ?? '');
@@ -217,15 +208,9 @@ export function parseSearch(text: string, { names, today, isOneAccount }: Search
     } else filter.text = found;
   }
 
-  const count = lists
-    .flatMap((list) => both(pickedIn(filter, list)))
-    .reduce((sum, { ids, own }) => sum + ids.length + own.length, 0);
-  if (count > mostRecords) {
-    report(
-      { start: 0, end: text.length },
-      `This names too many records. ${mostRecords} is the most.`,
-    );
-  }
+  // The text has been checked, so this is about the records.
+  const tooMuch = tooMuchFor(filter);
+  if (tooMuch) report({ start: 0, end: text.length }, `${tooMuch}.`);
   return {
     filter: tidyFilter(filter),
     problems: problems.sort((a, b) => a.start - b.start || a.end - b.end),
