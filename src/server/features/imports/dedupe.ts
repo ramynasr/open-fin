@@ -213,6 +213,7 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
       ({ id }) => id,
     );
     const withId = sorted.filter((row) => row.externalId !== null);
+    const contents = new Set(stored.flatMap(({ fingerprints }) => fingerprints.map(keyOf)));
     const groups = Map.groupBy(withId, (row) => `${row.accountId}|${row.externalId}`);
     for (const [id, same] of groups) {
       const [row] = same;
@@ -227,6 +228,9 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
         gone[0];
       if (same.length > 1 || (existing && isOther(row, existing)))
         for (const each of same) distrusted.add(each);
+      // The other purchase was added since, and the next step finds it by its content.
+      else if (existing?.deleted && isOtherPurchase(row, existing) && contents.has(row.key))
+        continue;
       else if (existing && !claimed.has(existing)) settle(row, existing);
       // A file can have a row both as pending and as posted. The bank's ids say that it is one.
       else if (existing) verdicts.set(row, { proposal: 'duplicate', existing, notes: [] });

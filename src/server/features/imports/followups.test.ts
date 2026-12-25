@@ -175,6 +175,16 @@ describe('a deleted transaction whose id comes again', () => {
     const [, date, , originalDescription] = next;
     expect(live()).toMatchObject([{ date, originalDescription, notes: null }]);
     expect(db.select().from(transactions).where(eq(transactions.id, id)).get()).toEqual(before);
+    // From then on it is the new one that the file has.
+    const again = await upload(statement([next]));
+    expect(again).toMatchObject({ counts: { duplicate: 1, deleted: 0 }, reusedIds: 0 });
+    // Also when that is deleted in its turn.
+    const added = live()[0]?.id;
+    change(added, { deletedAt });
+    const last = await upload(statement([next]));
+    await decide(last.id, { action: 'add', rows: { lines: [1] } });
+    expect((await commit(last.id)).counts).toMatchObject({ restored: 1, added: 0 });
+    expect(live().map((row) => row.id)).toEqual([added]);
   });
 
   it('comes back without a content key only for a row that is the same in all', async () => {
