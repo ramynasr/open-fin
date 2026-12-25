@@ -29,13 +29,16 @@ export function suggest(
     const after = isFinished ? text.slice(end).trimStart() : text.slice(end);
     return { text: before + after, caret: before.length };
   };
-  /** Those that contain what is typed, and first those that start with it. */
+  /** Those that contain what is typed, first those that start with it. None once it is complete. */
   const matching = <Item>(items: Item[], typed: string, nameOf: (item: Item) => string) => {
     const wanted = pathKey(typed, foldText).trim();
     const found = items
-      .map((item) => ({ item, at: pathKey(nameOf(item), foldText).indexOf(wanted) }))
-      .filter(({ at }) => at >= 0);
-    return [...found.filter(({ at }) => at === 0), ...found.filter(({ at }) => at > 0)]
+      .map((item) => ({ item, name: pathKey(nameOf(item), foldText) }))
+      .filter(({ name }) => name.includes(wanted));
+    if (found.filter(({ name }) => name === wanted).length === 1) return [];
+    const isFirst = ({ name }: { name: string }) => Number(name.startsWith(wanted));
+    return found
+      .toSorted((a, b) => isFirst(b) - isFirst(a))
       .slice(0, most)
       .map(({ item }) => item);
   };

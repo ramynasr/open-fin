@@ -61,6 +61,9 @@ it.each([
   ['date:last-m|', [['last-month', 'date:last-month |']]],
   ['kind:sp|', [['spending', 'kind:spending |']]],
   ['not:pend|', [['pending', 'not:pending |']]],
+  // Complete already, although another name goes on from it.
+  ['category:food|', []],
+  ['is:in|', []],
   ['not:ref|', []],
   ['amount:5|', []],
   ['nothing:x|', []],
