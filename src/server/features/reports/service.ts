@@ -3,6 +3,7 @@ import { today } from '../../../shared/dates.ts';
 import { type Filter, toLedgerFilter } from '../../../shared/filters.ts';
 import type { LedgerLine } from '../../../shared/ledger.ts';
 import { categoryKinds } from '../../../shared/lists.ts';
+import { type ExportLayout, reportCsv, reportFileName } from '../../../shared/report-table.ts';
 import {
   buildReport,
   type Drill,
@@ -25,6 +26,18 @@ function readLines(db: Db, { excluded }: ReportConfig, filter: Filter) {
 export function readReport(db: Db, config: ReportConfig, filter: Filter): Report {
   const { lines, range } = readLines(db, config, filter);
   return buildReport(lines, config, readReference(db, true), range);
+}
+
+/** A report as a file, with the name to save it under. */
+export function exportReport(
+  db: Db,
+  config: ReportConfig,
+  filter: Filter,
+  layout: ExportLayout,
+): { name: string; text: string } {
+  const report = readReport(db, config, filter);
+  const { categories } = readReference(db, true);
+  return { name: reportFileName(report), text: reportCsv(report, layout, today(), categories) };
 }
 
 const cursorOf = ({ date, id }: LedgerLine) => `${date}_${id}`;

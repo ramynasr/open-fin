@@ -166,7 +166,18 @@ describe('the seeded records, against separate SQL', () => {
         periods.map(({ amount }) => [currency, amount]),
       ),
     );
+    if (report.refunds === 'separate') {
+      const refunds = nested.rows.filter(({ Row }) => Row === 'Refunds');
+      expect(
+        refunds.map((row) => [cents(row.Total), ...report.periods.map((key) => cents(row[key]))]),
+      ).toEqual(
+        report.currencies.map(({ total, periods }) => [total, ...periods].map((f) => f.refunds)),
+      );
+    }
     if (isNet) return;
+    // No two rows could be added together by mistake.
+    const places = flat.rows.map((row) => [row.Currency, row['Group id'], row.Period].join());
+    expect(new Set(places).size).toBe(places.length);
     expect(
       flat.rows
         .filter(({ Row }) => Row === 'Group')
@@ -203,11 +214,15 @@ describe('the seeded records, against separate SQL', () => {
 
 describe('a small export', () => {
   const { app, db } = testApp();
+  let food = '';
+  let snacks = '';
+  let tripSnacks = '';
   beforeAll(() => {
     const everyday = addAccount(db).id;
     const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
-    const food = addCategory(db, 'Food, "fresh"').id;
-    const snacks = addCategory(db, '=Snacks', { parentId: food }).id;
+    food = addCategory(db, 'Food, "fresh"').id;
+    snacks = addCategory(db, '=Snacks', { parentId: food }).id;
+    tripSnacks = addCategory(db, '=Snacks', { parentId: addCategory(db, 'Trips').id }).id;
     const tags = [addTag(db, 'Trip').id, addTag(db, 'Gift').id];
     const add = (values: Partial<Parameters<typeof addTransaction>[1]>) =>
       addTransaction(db, { accountId: everyday, amount: -1000, ...values });
@@ -216,6 +231,8 @@ describe('a small export', () => {
     add({ date: '2025-03-11', categoryId: food, amount: 150 });
     add({ date: '2025-02-01', categoryId: food, amount: -300, accountId: dollars });
     add({ date: '2025-02-02', categoryId: food, amount: -9, excludeFromReports: true });
+    add({ date: '2024-06-01', categoryId: tripSnacks, amount: -10 });
+    add({ date: '2025-02-03', categoryId: food, amount: 4, excludeFromReports: true });
   });
   const dates = 'date=2025-01-01..2025-03-31';
   const textOf = async (query: string) =>
@@ -224,59 +241,85 @@ describe('a small export', () => {
       .split('\r\n');
 
   it('has a row per group and period when it is flat', async () => {
+    const fresh = `"Food, ""fresh""",,${food}`;
     expect(await textOf('layout=flat')).toEqual([
-      'Currency,Row,Group,Period,Amount,Lines',
-      'CAD,Group,"Food, ""fresh""",2025-01,1234.56,1',
-      'CAD,Group,"Food, ""fresh""",2025-02,0.00,0',
-      'CAD,Group,"Food, ""fresh""",2025-03,-1.00,2',
-      'CAD,Total,Total,2025-01,1234.56,1',
-      'CAD,Total,Total,2025-02,0.00,0',
-      'CAD,Total,Total,2025-03,-1.00,2',
-      'USD,Group,"Food, ""fresh""",2025-01,0.00,0',
-      'USD,Group,"Food, ""fresh""",2025-02,3.00,1',
-      'USD,Group,"Food, ""fresh""",2025-03,0.00,0',
-      'USD,Total,Total,2025-01,0.00,0',
-      'USD,Total,Total,2025-02,3.00,1',
-      'USD,Total,Total,2025-03,0.00,0',
+      'Currency,Row,Group,Parent,Group id,Period,Amount,Lines',
+      `CAD,Group,${fresh},2025-01,1234.56,1`,
+      `CAD,Group,${fresh},2025-02,0.00,0`,
+      `CAD,Group,${fresh},2025-03,-1.00,2`,
+      'CAD,Total,Total,,,2025-01,1234.56,1',
+      'CAD,Total,Total,,,2025-02,0.00,0',
+      'CAD,Total,Total,,,2025-03,-1.00,2',
+      `USD,Group,${fresh},2025-01,0.00,0`,
+      `USD,Group,${fresh},2025-02,3.00,1`,
+      `USD,Group,${fresh},2025-03,0.00,0`,
+      'USD,Total,Total,,,2025-01,0.00,0',
+      'USD,Total,Total,,,2025-02,3.00,1',
+      'USD,Total,Total,,,2025-03,0.00,0',
       '',
     ]);
   });
 
-  it('has sub-categories under their group when it is nested', async () => {
+  it('has sub-categories under their group when it is nested, and refunds as a row', async () => {
     const [head, ...rows] = await textOf('layout=nested&refunds=separate');
     expect(head).toBe(
-      'Currency,Row,Level,Group,Parent,Total,Refunds,Lines,Average per full month,2025-01,2025-02,2025-03',
+      'Currency,Row,Level,Group,Parent,Group id,Total,Refunds,Lines,Average per full month,2025-01,2025-02,2025-03',
     );
-    expect(rows.slice(0, 4)).toEqual([
-      'CAD,Group,1,"Food, ""fresh""",,1235.06,1.50,2,411.69,1234.56,,0.50',
-      `CAD,Group,2,'=Snacks,"Food, ""fresh""",1234.56,0.00,1,411.52,1234.56,,`,
-      'CAD,Group,2,"Food, ""fresh"", no sub-category","Food, ""fresh""",0.50,1.50,1,0.17,,,0.50',
-      'CAD,Total,1,Total,,1235.06,1.50,2,411.69,1234.56,0.00,0.50',
+    const inFresh = '"Food, ""fresh"""';
+    expect(rows.slice(0, 5)).toEqual([
+      `CAD,Group,1,${inFresh},,${food},1235.06,1.50,2,411.69,1234.56,,0.50`,
+      `CAD,Group,2,'=Snacks,${inFresh},${snacks},1234.56,0.00,1,411.52,1234.56,,`,
+      `CAD,Group,2,"Food, ""fresh"", no sub-category",${inFresh},own_${food},0.50,1.50,1,0.17,,,0.50`,
+      'CAD,Refunds,1,Refunds,,,1.50,,,0.50,0.00,0.00,1.50',
+      'CAD,Total,1,Total,,,1235.06,1.50,2,411.69,1234.56,0.00,0.50',
     ]);
+    // A column there, so that a pivot table does not add them to the groups.
+    const flat = await textOf('layout=flat&refunds=separate');
+    expect(flat.filter((row) => row.startsWith('CAD,Refunds'))).toEqual([]);
+    expect(flat).toContain('CAD,Total,Total,,,2025-03,0.50,1.50,1');
   });
 
-  it('says that the total has each line once by tag, and marks what is normally left out', async () => {
+  it('tells sub-categories with one name apart by the category above', async () => {
+    for (const layout of ['flat', 'nested']) {
+      const { rows } = await readCsv(
+        app,
+        `date=2024-01-01..2025-03-31&level=2&bucket=year&layout=${layout}`,
+      );
+      const found = rows.filter(({ Currency, Row }) => Currency === 'CAD' && Row === 'Group');
+      const once = found.filter(({ Period = '2025' }) => Period === '2025');
+      expect(once.map((row) => [row.Group, row.Parent, row['Group id']])).toEqual([
+        ["'=Snacks", 'Food, "fresh"', snacks],
+        ["'=Snacks", 'Trips', tripSnacks],
+        ['Food, "fresh", no sub-category', 'Food, "fresh"', `own_${food}`],
+      ]);
+    }
+  });
+
+  it('says that the total has each line once by tag, and counts what is normally left out', async () => {
     const byTag = await textOf('layout=nested&by=tag');
-    const total = 'CAD,Total,1,"Total, each line once",,1233.56,3,411.19,1234.56,0.00,-1.00';
+    const total = 'CAD,Total,1,"Total, each line once",,,1233.56,3,411.19,1234.56,0.00,-1.00';
     expect(byTag).toContain(total);
     expect(
-      byTag.filter((row) => row.startsWith('CAD,Group')).map((row) => row.slice(0, 27)),
+      byTag
+        .filter((row) => row.startsWith('CAD,Group'))
+        .map((row) => row.replace(/[\da-f-]{36}/, 'id').slice(0, 29)),
     ).toEqual([
-      'CAD,Group,1,Untagged,,1233.',
-      'CAD,Group,1,Gift,,0.50,1,0.',
-      'CAD,Group,1,Trip,,0.50,1,0.',
+      'CAD,Group,1,Untagged,,none,12',
+      'CAD,Group,1,Gift,,id,0.50,1,0',
+      'CAD,Group,1,Trip,,id,0.50,1,0',
     ]);
-    const all = await textOf('layout=flat&excluded=show');
-    expect(all[0]).toMatch(/Lines,Lines normally left out$/);
-    expect(all).toContain('CAD,Total,Total,2025-02,0.09,1,1');
+    const all = await textOf('layout=flat&excluded=show&refunds=separate');
+    expect(all[0]).toMatch(/Lines,Lines normally left out,Refunds normally left out$/);
+    expect(all).toContain('CAD,Total,Total,,,2025-02,0.09,0.04,1,1,1');
   });
 
   it('has the sides of net income', async () => {
-    const rows = await textOf('layout=nested&type=net');
-    expect(rows.slice(1, 4)).toEqual([
-      'CAD,Group,1,Income,,0.00,,0.00,0.00,0.00,0.00',
-      'CAD,Group,1,Spending,,1233.56,,411.19,1234.56,0.00,-1.00',
-      'CAD,Total,1,Net income,,-1233.56,3,-411.19,-1234.56,0.00,1.00',
+    const rows = await textOf('layout=nested&type=net&refunds=separate');
+    expect(rows.slice(1, 5)).toEqual([
+      'CAD,Group,1,Income,,,0.00,,0.00,0.00,0.00,0.00',
+      'CAD,Group,1,Spending,,,1235.06,,411.69,1234.56,0.00,0.50',
+      'CAD,Refunds,1,Refunds,,,1.50,,0.50,0.00,0.00,1.50',
+      'CAD,Total,1,Net income,,,-1233.56,3,-411.19,-1234.56,0.00,1.00',
     ]);
   });
 

@@ -1,9 +1,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { today } from '../../../shared/dates.ts';
 import { filterQuery } from '../../../shared/filters.ts';
 import { idSchema } from '../../../shared/ids.ts';
-import { exportLayouts, reportCsv, reportFileName } from '../../../shared/report-table.ts';
+import { exportLayouts } from '../../../shared/report-table.ts';
 import { drillQuery, pageQuery, type ReportConfig, reportQuery } from '../../../shared/reports.ts';
 import { savedReportCreate, savedReportUpdate } from '../../../shared/saved-reports.ts';
 import { validate } from '../../lib/validate.ts';
@@ -13,7 +12,7 @@ import {
   listSavedReports,
   updateSavedReport,
 } from './saved.ts';
-import { readReport, readReportLines } from './service.ts';
+import { exportReport, readReport, readReportLines } from './service.ts';
 
 /** Takes what the report is about out of a query, and leaves the rest. */
 function split<Query extends ReportConfig>(query: Query) {
@@ -42,10 +41,10 @@ export const reportsRoutes = new Hono()
   .get('/export', validate('query', reportQuery.and(exportQuery).and(filterQuery)), (c) => {
     const { config, rest } = split(c.req.valid('query'));
     const { layout, ...filter } = rest;
-    const report = readReport(c.var.db, config, filter);
-    return c.body(reportCsv(report, layout, today()), 200, {
+    const { name, text } = exportReport(c.var.db, config, filter, layout);
+    return c.body(text, 200, {
       'Content-Type': 'text/csv; charset=utf-8',
-      'Content-Disposition': `attachment; filename="${reportFileName(report)}"`,
+      'Content-Disposition': `attachment; filename="${name}"`,
       'Cache-Control': 'no-store',
     });
   })

@@ -1,6 +1,13 @@
 import { type CsvCell, toCsv } from './csv.ts';
 import { periodOf, periodRange } from './dates.ts';
-import type { CurrencyReport, Figure, Report, ReportGroup } from './reports.ts';
+import {
+  type CurrencyReport,
+  type Figure,
+  ownPrefix,
+  type Report,
+  type ReportGroup,
+  type ReportRecords,
+} from './reports.ts';
 
 /** The periods an average is taken over. */
 export interface PeriodSpan {
@@ -61,10 +68,12 @@ export type ExportLayout = (typeof exportLayouts)[number];
 
 /** A row of the whole table, as the file and the printed page have it. */
 export interface ReportRow {
-  kind: 'Group' | 'Total';
+  /** `Refunds` are those shown apart: they are in no group and not in the total. */
+  kind: 'Group' | 'Refunds' | 'Total';
   level: number;
+  /** The key of its group. */
+  key: string | null;
   name: string;
-  parent: string | null;
   total: Figure;
   periods: readonly (Figure | null)[];
   amountOf: (figure: Figure) => number;
@@ -74,40 +83,66 @@ export interface ReportRow {
 
 const amountIn = ({ amount }: Figure) => amount;
 
-function* groupRows(groups: readonly ReportGroup[], level = 1, parent = ''): Generator<ReportRow> {
+function* groupRows(groups: readonly ReportGroup[], level = 1): Generator<ReportRow> {
   for (const group of groups) {
-    const { name, periods } = group;
+    const { key, name, periods } = group;
     const look = { kind: 'Group', amountOf: amountIn, hasCount: true } as const;
-    yield { ...look, level, name, parent: parent || null, total: group, periods };
-    yield* groupRows(group.children, level + 1, name);
+    yield { ...look, level, key, name, total: group, periods };
+    yield* groupRows(group.children, level + 1);
   }
 }
 
-/** What the table on screen has: the groups and their total, or for net income the sides of it. */
+/**
+ * What the table on screen has: the groups, the refunds when they are apart, and the total. For net
+ * income it is the sides of it.
+ */
 export function reportRows({ type, by, refunds }: Report, section: CurrencyReport): ReportRow[] {
   const { total, periods, groups } = section;
-  const row = { level: 1, parent: null, total, periods };
+  const row = { level: 1, key: null, total, periods };
+  const refundsRow: ReportRow = {
+    ...{ ...row, kind: 'Refunds', name: 'Refunds' },
+    ...{ amountOf: ({ refunds }) => refunds, hasCount: false },
+  };
   if (type !== 'net') {
     const name = by === 'tag' ? 'Total, each line once' : 'Total';
     const last = { ...row, kind: 'Total', name, amountOf: amountIn, hasCount: true } as const;
-    return [...groupRows(groups), last];
+    const isApart = type === 'spending' && refunds === 'separate';
+    return [...groupRows(groups), ...(isApart ? [refundsRow] : []), last];
   }
-  const side = (name: string, key: 'income' | 'spending' | 'refunds') =>
+  const side = (name: string, key: 'income' | 'spending') =>
     ({ ...row, kind: 'Group', name, amountOf: (f: Figure) => f[key], hasCount: false }) as const;
   return [
     side('Income', 'income'),
     side('Spending', 'spending'),
-    ...(refunds === 'separate' ? [side('Refunds', 'refunds')] : []),
+    ...(refunds === 'separate' ? [refundsRow] : []),
     { ...row, kind: 'Total', name: 'Net income', amountOf: amountIn, hasCount: true },
   ];
 }
 
+/** The name of the category above a group. In a report by sub-category the groups do not have it. */
+function parentNamer({ by }: Report, categories: ReportRecords['categories']) {
+  const byId = new Map(categories.map((category) => [category.id, category]));
+  return (key: string | null): string | null => {
+    if (by !== 'category' || !key) return null;
+    const above = key.startsWith(ownPrefix) ? key.slice(ownPrefix.length) : byId.get(key)?.parentId;
+    return byId.get(above ?? '')?.name ?? null;
+  };
+}
+
 /**
  * A report as a CSV file, with the same figures as on screen. `flat` has a row per group and period,
- * for a pivot table. `nested` has a row per group with its sub-categories under it, and a column per
- * period. Both name the currency in each row and mark the rows that are a total.
+ * for a pivot table, with refunds as a column. `nested` has a row per group with its sub-categories
+ * under it, and a column per period. Both name the currency in each row and mark the rows that are a
+ * total. Categories are only unique under the one above them, so each group has that one and its key
+ * beside its name.
  */
-export function reportCsv(report: Report, layout: ExportLayout, on: string): string {
+export function reportCsv(
+  report: Report,
+  layout: ExportLayout,
+  on: string,
+  categories: ReportRecords['categories'],
+): string {
+  const parentOf = parentNamer(report, categories);
   const isApart = report.type === 'spending' && report.refunds === 'separate';
   const isShowingAll = report.excluded === 'show';
   const span = fullPeriods(report, on);
@@ -115,37 +150,46 @@ export function reportCsv(report: Report, layout: ExportLayout, on: string): str
     ...(isApart ? ['Refunds'] : []),
     'Lines',
     ...(isShowingAll ? ['Lines normally left out'] : []),
+    ...(isShowingAll && isApart ? ['Refunds normally left out'] : []),
   ];
-  const extras = (figure: Figure | null, { hasCount }: ReportRow): CsvCell[] => [
-    ...(isApart ? [{ amount: figure?.refunds ?? 0 }] : []),
-    hasCount ? (figure?.count ?? 0) : null,
-    ...(isShowingAll ? [hasCount ? (figure?.leftOut ?? 0) : null] : []),
-  ];
+  const extras = (figure: Figure | null, { hasCount }: ReportRow): CsvCell[] => {
+    const cells: CsvCell[] = [
+      ...(isApart ? [{ amount: figure?.refunds ?? 0 }] : []),
+      figure?.count ?? 0,
+      ...(isShowingAll ? [figure?.leftOut ?? 0] : []),
+      ...(isShowingAll && isApart ? [figure?.leftOutRefunds ?? 0] : []),
+    ];
+    return hasCount ? cells : cells.map(() => null);
+  };
   const sections = report.currencies.flatMap((section) =>
     reportRows(report, section).map((row) => ({ currency: section.currency, row })),
   );
 
   if (layout === 'flat') {
     return toCsv([
-      ['Currency', 'Row', 'Group', 'Period', 'Amount', ...extraHeads],
+      ['Currency', 'Row', 'Group', 'Parent', 'Group id', 'Period', 'Amount', ...extraHeads],
       ...sections
-        .filter(({ row }) => row.level === 1)
+        // Refunds shown apart are a column here, and a side of net income a row.
+        .filter(({ row }) => row.level === 1 && !(isApart && row.kind === 'Refunds'))
         .flatMap(({ currency, row }) =>
           report.periods.map((period, index) => {
             const figure = row.periods[index] ?? null;
             const amount = figure ? row.amountOf(figure) : 0;
-            return [currency, row.kind, row.name, period, { amount }, ...extras(figure, row)];
+            return [
+              ...[currency, row.kind, row.name, parentOf(row.key), row.key],
+              ...[period, { amount }, ...extras(figure, row)],
+            ];
           }),
         ),
     ]);
   }
-  const heads = ['Currency', 'Row', 'Level', 'Group', 'Parent', 'Total', ...extraHeads];
+  const heads = ['Currency', 'Row', 'Level', 'Group', 'Parent', 'Group id', 'Total', ...extraHeads];
   return toCsv([
     [...heads, `Average per full ${report.bucket}`, ...report.periods],
     ...sections.map(({ currency, row }) => {
-      const { kind, level, name, parent, total, periods, amountOf } = row;
+      const { kind, level, key, name, total, periods, amountOf } = row;
       return [
-        ...[currency, kind, level, name, parent, { amount: amountOf(total) }],
+        ...[currency, kind, level, name, parentOf(key), key, { amount: amountOf(total) }],
         ...extras(total, row),
         span && { amount: averageOfRow(periods, report.periods, span, amountOf).amount },
         ...periods.map((figure) => figure && { amount: amountOf(figure) }),

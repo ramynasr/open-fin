@@ -185,7 +185,8 @@ export interface ReportLinesPage {
 }
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
-const ownPrefix = 'own_';
+/** Starts the key of the lines directly in a category that has others under it. */
+export const ownPrefix = 'own_';
 const ownName = (name: string) => `${name}, no sub-category`;
 
 /**
