@@ -20,7 +20,7 @@ import {
   DropdownMenuTrigger,
 } from '@/web/components/ui/dropdown-menu';
 
-const plural = (count: number, one: string, many = `${one}s`) =>
+export const plural = (count: number, one: string, many = `${one}s`) =>
   `${count.toLocaleString('en-CA')} ${count === 1 ? one : many}`;
 
 /** How often a record is used, as a link to the transactions that use it. */
@@ -78,9 +78,15 @@ export function RowMenu({
   autoFocus = false,
   onAutoFocus,
   isBusy = false,
+  shortcut,
   children,
 }: {
   name: string;
+  /**
+   * Opens the menu of the active row, for a table whose `keyHelp` says so. It is then no Tab stop, and
+   * the table has the focus afterwards.
+   */
+  shortcut?: string;
   /**
    * Takes the focus once this is true, or as the row appears, when the row that had it is gone. For
    * a record that was put elsewhere, or that others were merged into.
@@ -116,12 +122,28 @@ export function RowMenu({
             size="icon"
             className="max-md:size-10"
             aria-label={`Actions for ${name}`}
+            {...(shortcut && {
+              tabIndex: -1,
+              'aria-keyshortcuts': shortcut,
+              title: `Actions (${shortcut})`,
+            })}
           />
         }
       >
         <Ellipsis />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56 max-md:[&_[role=menuitem]]:min-h-10">
+      <DropdownMenuContent
+        align="end"
+        className="w-56 max-md:[&_[role=menuitem]]:min-h-10"
+        finalFocus={
+          shortcut
+            ? // A dialog that the menu opened has the focus by the time the menu is gone, and keeps it.
+              () =>
+                !document.activeElement?.closest('[role$=dialog]') &&
+                button.current?.closest('table')
+            : undefined
+        }
+      >
         <IsBusy value={isBusy}>{children}</IsBusy>
       </DropdownMenuContent>
     </DropdownMenu>
