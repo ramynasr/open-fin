@@ -1,6 +1,6 @@
 import { createMemoryHistory } from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/web/app';
 import { mainNav } from '@/web/lib/nav';
 import { createAppRouter } from '@/web/router';
@@ -12,8 +12,13 @@ function open(path: string) {
 beforeEach(() => {
   localStorage.clear();
   document.documentElement.className = '';
+  // The pages ask for their records, and there is no server here to answer.
+  vi.stubGlobal('fetch', () => new Promise(() => {}));
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe('app shell', () => {
   it('links to every section and marks the current one', async () => {
