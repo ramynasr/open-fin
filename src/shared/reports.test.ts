@@ -428,7 +428,18 @@ describe('what is normally left out', () => {
       'Pay 9000, Transfers 4000',
     );
     const apart = only(build(lines, { ...show, refunds: 'separate' }));
-    expect(apart.total).toMatchObject({ amount: 5200, refunds: 50, leftOut: 2 });
+    expect(apart.total).toMatchObject({ amount: 5200, refunds: 50, leftOut: 2, leftOutRefunds: 1 });
+    expect(apart.groups.map(({ leftOut, leftOutRefunds }) => [leftOut, leftOutRefunds])).toEqual([
+      [1, undefined],
+      [1, 1],
+    ]);
+    // A day with nothing but a refund that is normally left out.
+    const refund = only(build([line('food', 533, hidden)], { ...show, refunds: 'separate' }));
+    expect(refund.total).toMatchObject({ amount: 0, refunds: 533, leftOut: 0, leftOutRefunds: 1 });
+    // Taken off its group it is one of the lines of the amount, as it always is of net income.
+    expect(only(build(lines, { ...show, type: 'net', refunds: 'separate' })).total).toMatchObject({
+      leftOut: 5,
+    });
     expect(only(build(lines.slice(0, 1), show)).total.leftOut).toBe(0);
   });
 

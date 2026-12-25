@@ -130,6 +130,8 @@ export interface Figure {
   count: number;
   /** How many of those reports normally leave out. Only there when they are asked for. */
   leftOut?: number;
+  /** The same for the refunds that are shown apart, and so are not among those of `amount`. */
+  leftOutRefunds?: number;
 }
 
 export interface ReportGroup extends Figure {
@@ -266,12 +268,15 @@ function getOrAdd<K, V>(map: Map<K, V>, key: K, make: () => V): V {
 
 function addTo(figure: Figure, line: LedgerLine, config: AnyConfig) {
   const { amount } = line;
-  if (isIn(line, config)) {
+  const isCounted = isIn(line, config);
+  if (isCounted) {
     figure.amount += amount * signOf(config);
     figure.count += 1;
-    if (config.excluded === 'show') {
-      figure.leftOut = (figure.leftOut ?? 0) + Number(!line.inReports);
-    }
+  }
+  if (config.excluded === 'show') {
+    const key = isCounted ? 'leftOut' : 'leftOutRefunds';
+    figure.leftOut ??= 0;
+    figure[key] = (figure[key] ?? 0) + Number(!line.inReports);
   }
   if (sideOf(line, config) === 'income') figure.income += amount;
   else {
@@ -301,8 +306,9 @@ const parentsIn = (categories: readonly ReportCategory[]) =>
 
 /**
  * Turns the lines of a range into a report. Give it every line of the range at once, read with
- * scope `reports`, or `all` when the report shows what is left out: it sorts out by itself which ones count and in which period they fall. Lines
- * outside the range are left out, so one read can serve reports about several parts of it.
+ * scope `reports`, or `all` when the report shows what is left out: it sorts out by itself which ones
+ * count and in which period they fall. Lines outside the range are left out, so one read can serve
+ * reports about several parts of it.
  */
 export function buildReport<Bucket extends ReportBucket>(
   lines: readonly LedgerLine[],
