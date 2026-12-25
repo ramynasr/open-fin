@@ -33,6 +33,8 @@ test.describe('in the gallery', () => {
     await expect(stored(page, 'Amount')).toHaveText('123450');
     await field.fill('-20');
     await expect(stored(page, 'Amount')).toHaveText('-2000');
+    await field.fill('US$20');
+    await expect(stored(page, 'Amount')).toHaveText('null');
     await field.fill('20 or so');
     await expect(stored(page, 'Amount')).toHaveText('null');
     await field.blur();
@@ -61,6 +63,23 @@ test.describe('in the gallery', () => {
     await page.keyboard.press('Enter');
     await expect(page.getByRole('grid')).toHaveCount(0);
     await expect(stored(page, 'Date')).toHaveText('2026-03-08');
+  });
+
+  test('a date outside the limits is neither typed nor picked', async ({ page }) => {
+    const field = page.getByRole('textbox', { name: 'Date in spring 2026' });
+    await field.fill('2026-03-19');
+    await expect(stored(page, 'Date in spring 2026')).toHaveText('null');
+    await field.press('Tab');
+    await expect(field).toHaveAttribute('aria-invalid', 'true');
+    await field.fill('2026-03-20');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: /March 20/ })).toBeFocused();
+    await expect(page.getByRole('button', { name: /March 19/ })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Go to the Previous Month' })).toBeDisabled();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter');
+    await expect(stored(page, 'Date in spring 2026')).toHaveText('2026-03-21');
   });
 
   test('months step and jump, up to the first and last one', async ({ page }) => {
@@ -116,6 +135,8 @@ test.describe('in the gallery', () => {
     await picker.getByRole('radio', { name: 'Since' }).press('Space');
     await picker.getByRole('button', { name: 'Use this range' }).press('Enter');
     await expect(picker, 'a date is needed first').toBeVisible();
+    await picker.getByRole('textbox', { name: 'From' }).fill('2026-05-18');
+    await expect(picker.getByRole('alert')).toContainText('starts after today');
     await picker.getByRole('textbox', { name: 'From' }).fill('2026-02-10');
     await use('2026-02-10 to 2026-05-17');
 

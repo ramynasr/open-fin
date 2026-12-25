@@ -60,6 +60,7 @@ export function MoneyDemo() {
 
 export function DateDemo() {
   const [date, setDate] = useState<string | null>('2026-03-09');
+  const [limited, setLimited] = useState<string | null>(null);
   const [month, setMonth] = useState('2025-12');
   const [range, setRange] = useState<DateRangeSpec | null>({
     kind: 'last-full',
@@ -68,9 +69,20 @@ export function DateDemo() {
   });
   const dates = range && resolveRange(range, today());
   return (
-    <div className="grid gap-4 rounded-xl border bg-card p-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid gap-4 rounded-xl border bg-card p-4 sm:grid-cols-2 lg:grid-cols-3">
       <Field label="Date" stored={date}>
         {(id) => <DatePicker id={id} value={date} onChange={setDate} />}
+      </Field>
+      <Field label="Date in spring 2026" stored={limited}>
+        {(id) => (
+          <DatePicker
+            id={id}
+            min="2026-03-20"
+            max="2026-06-20"
+            value={limited}
+            onChange={setLimited}
+          />
+        )}
       </Field>
       <Field label="Locked date">
         {(id) => <DatePicker id={id} disabled value="2025-06-30" onChange={() => {}} />}
