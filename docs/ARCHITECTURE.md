@@ -493,6 +493,25 @@ changes existing transactions shows a preview first, and its button states the c
   taken it away. It asks `GET /api/rules/offer`, where `planOffer` in
   `src/server/features/rules/offer.ts` says what to offer.
 
+**Rule templates.** Ready-made rules for texts that many Canadian banks write are in
+`src/server/features/rules/templates.ts`: a name, how the bank text begins, in or out, what the rule
+does, and a made-up example. None is on by itself. "Add from templates…" on the rules page lists them
+(`GET /api/rules/templates`) with how many transactions each would match now, the same number as in a
+preview of that rule. `POST /api/rules/templates` makes ordinary rules of those that were picked, below
+the rules there are, and changes no transaction.
+
+- A rule does not store that it came from a template. It is known by its texts: while any rule looks for
+  one of them, the template shows as added and is not offered. So a rule stays known with another name,
+  other actions or some other texts, a rule of the owner's own for the same text counts too, and a
+  template is offered again once its rule is deleted. That is why no two templates may share a text.
+- A category is named as in the default tree and looked up by name and kind, wherever the owner moved it.
+  When it was deleted, merged, renamed or hidden, or several have the name, the rule is added without
+  one and the list says so. It never gets another. So each template also does something else.
+- Where the text goes on to say who was paid, as after "e-Transfer sent", the rule adds a note and leaves
+  the payee alone. It could only give one fixed name to all of them.
+- To add one, use shapes that are publicly known, and give it a line in `templates.test.ts` that it finds
+  and one that it must not.
+
 **What an offer promises.** "Always" is only offered for a rule that was tried: `runOnDrafts`, the same
 step an import goes through, runs with it over the bank's text of the transaction, once with each payee
 that an import can give that text. A rule above it that also looks at the amount or the account must
