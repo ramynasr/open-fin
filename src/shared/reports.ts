@@ -19,8 +19,10 @@ import {
   type Picked,
   pickedIn,
   recordLists,
+  tooMuchFor,
   withPicked,
 } from './filters.ts';
+import { idSchema } from './ids.ts';
 import { countsIn, type LedgerLine } from './ledger.ts';
 import type { CategoryKind, colourNames } from './lists.ts';
 import { type Currency, currencies, currencySchema, defaultCurrency } from './money.ts';
@@ -74,6 +76,10 @@ export function periodEnds(period: string): [first: string, last: string] {
 }
 
 const except = 'not';
+const isGroupKey = (key: string) =>
+  key === none ||
+  idSchema.safeParse(key.startsWith(ownPrefix) ? key.slice(ownPrefix.length) : key).success;
+
 /** A drill-down as search params. Groups are written like the ids of a filter. */
 export const drillQuery = z.object({
   currency: currencySchema,
@@ -93,6 +99,10 @@ export const drillQuery = z.object({
       const keys = text.split('.');
       return keys[0] === except ? { keys: keys.slice(1), except: true } : { keys };
     })
+    .refine(
+      (picked) => picked && picked.keys.length > 0 && picked.keys.every(isGroupKey),
+      'Expected the ids of groups',
+    )
     .optional(),
 });
 export const drillToParams = ({ group, ...rest }: Drill): z.input<typeof drillQuery> => ({
@@ -465,13 +475,33 @@ export interface RegisterFilter {
 }
 
 /**
- * The filter that shows the lines of a drill-down in the register. It finds all of them. Null for a
- * period outside the range of the report, which has no lines to show.
+ * Whether a report has such a figure at all. After the report was changed, a URL can still name a
+ * period, a part or a group of what it was before.
+ */
+function hasFigure(
+  { type, by, bucket }: ReportConfig,
+  { period, part, group }: Drill,
+  categories: readonly Pick<ReportCategory, 'id' | 'parentId'>[],
+): boolean {
+  const isBucket = (key: string) => periodOf(periodRange(key).from, bucket) === key;
+  if (period && !periodEnds(period).every(isBucket)) return false;
+  if (part === 'refunds' ? type === 'income' : part && part !== type && type !== 'net')
+    return false;
+  // Only a category that has others under it has a part of its own.
+  return readKeys(group?.keys ?? []).own.every(
+    (id) => by === 'category' && categories.some(({ parentId }) => parentId === id),
+  );
+}
+
+/**
+ * The filter that shows the lines of a drill-down in the register. It finds all of them. Null when
+ * there is none to offer: for a figure the report does not have, for a period outside its range, or
+ * when the filter would name more records than the register takes.
  */
 export function registerFilter({
   filter,
-  config: { type, by, refunds, excluded },
-  drill: { currency, period, part, group },
+  config,
+  drill,
   kinds = [],
   categories,
   accounts,
@@ -489,6 +519,9 @@ export function registerFilter({
   tags?: readonly { id: string }[];
   range?: Report['range'];
 }): RegisterFilter | null {
+  if (!hasFigure(config, drill, categories)) return null;
+  const { type, by, refunds, excluded } = config;
+  const { currency, period, part, group } = drill;
   let next: Filter = { ...filter };
   const side = part ?? type;
   if (excluded !== 'show') {
@@ -541,7 +574,7 @@ export function registerFilter({
       next = withPicked(next, list, { wanted: found ?? (group.except ? wanted : named), left });
     }
   }
-  return { filter: tidy(next), isExact };
+  return tooMuchFor(next) ? null : { filter: tidy(next), isExact };
 }
 
 /** The records that the keys of groups stand for. */

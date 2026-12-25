@@ -7,6 +7,7 @@ import {
   filterToParams,
   toLedgerFilter,
 } from '../../../shared/filters.ts';
+import { newId } from '../../../shared/ids.ts';
 import type { LedgerLine } from '../../../shared/ledger.ts';
 import { categoryKinds } from '../../../shared/lists.ts';
 import {
@@ -15,8 +16,10 @@ import {
   type ReportConfig,
   refundPolicies,
   registerFilter,
+  reportBuckets,
   reportGroupings,
   reportLines,
+  reportParts,
   reportTypes,
 } from '../../../shared/reports.ts';
 import { ledgerLines } from '../../lib/ledger.ts';
@@ -103,7 +106,10 @@ const kindsIn = (lines: LedgerLine[]) =>
   categoryKinds.filter((kind) => lines.some((line) => line.kind === kind));
 
 /** Checks the link of every drill-down there is for each report, and counts them. */
-function sweep(drillsFor: (config: ReportConfig, groups: string[]) => Drill[]) {
+function sweep(
+  drillsFor: (config: ReportConfig, groups: string[]) => Drill[],
+  bucket: ReportConfig['bucket'] = 'month',
+) {
   const reference = readReference(db, true);
   const counts = { links: 0, exact: 0, none: 0, zeros: 0 };
   for (const type of reportTypes)
@@ -111,7 +117,7 @@ function sweep(drillsFor: (config: ReportConfig, groups: string[]) => Drill[]) {
       for (const refunds of refundPolicies)
         for (const excluded of [undefined, 'show'] as const)
           for (const part of filters()) {
-            const config: ReportConfig = { type, by, refunds, excluded, level: 1, bucket: 'month' };
+            const config: ReportConfig = { type, by, refunds, excluded, level: 1, bucket };
             const filter: Filter = { ...part, dates };
             const scope = excluded ? 'all' : 'reports';
             const lines = ledgerLines(db, toLedgerFilter(filter, scope, today()));
@@ -162,3 +168,36 @@ it('links to the lines behind every figure, and says when there are others', () 
   expect(counts.exact).toBeGreaterThan(counts.links / 2);
   expect(counts.zeros).toBeGreaterThan(1000);
 }, 60_000);
+
+it.each(reportBuckets)(
+  'claims nothing for a figure the report by %s does not have',
+  (bucket) => {
+    const [currency, unknown] = ['CAD', newId()] as const;
+    const [top, sub] = [tops.get('expense'), subs.get('expense')];
+    const groups = [
+      'none',
+      unknown,
+      `own_${top}`,
+      `own_${sub}`,
+      `own_${unknown}`,
+      `${top}`,
+      `${sub}`,
+    ];
+    const counts = sweep(
+      () => [
+        ...['2026-02', '2026-Q1', '2026', '2026-01..2026-02', '2025', '2025-Q4..2026-Q1'].map(
+          (period): Drill => ({ currency, period }),
+        ),
+        ...reportParts.map((part): Drill => ({ currency, part })),
+        ...groups.flatMap((key): Drill[] => [
+          { currency, group: { keys: [key] } },
+          { currency, group: { keys: [key], except: true } },
+        ]),
+      ],
+      bucket,
+    );
+    expect(counts.none).toBeGreaterThan(1000);
+    expect(counts.exact).toBeGreaterThan(1000);
+  },
+  60_000,
+);

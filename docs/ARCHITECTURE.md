@@ -571,8 +571,11 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - A `Drill` names one figure. `reportLines` gives exactly its lines and `sumLines` their amount.
   `registerFilter` makes the `filter` that shows them in the register. The register always lists
   splits whole. `isExact` is false when the filter finds other lines still: for two conditions on tags
-  that do not fit in one list, and for a figure without lines because the filter contradicts it. For a
-  period outside the range of the report it gives null, and there is no link to offer.
+  that do not fit in one list, and for a figure without lines because the filter contradicts it. True
+  is a promise: the list has exactly the lines behind the figure. It gives null, and there is no link to
+  offer, for a figure the report cannot have (a quarter in a report by month, refunds of income), for a
+  period outside its range, and for a filter with more records than the API takes. Offer no link for a
+  figure without lines either. `register-links.test.ts` checks this for every kind of figure.
 - `GET /api/reports` takes the config and the shared filter as its query and gives a `Report`.
   `GET /api/reports/lines` takes a drill-down as well (`currency`, `period`, `part`, `group`), with
   `cursor` and `limit`. Both read the ledger once. Without a `date` they cover every date; the page
