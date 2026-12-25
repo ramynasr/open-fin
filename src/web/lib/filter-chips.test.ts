@@ -63,3 +63,8 @@ describe('filter chips', () => {
     expect(withoutFilter(filter, 'category')).toEqual({ tagIds: [testId(30)], exclude: ['tags'] });
   });
 });
+
+it('masks amounts while they are hidden', () => {
+  const chips = filterChips({ minAmount: 1000, maxAmount: 5000 }, testReference, true);
+  expect(chips.map(({ label }) => label)).toEqual(['Amount: •••• to ••••']);
+});

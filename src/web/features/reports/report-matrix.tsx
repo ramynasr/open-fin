@@ -16,7 +16,7 @@ import { today } from '@/shared/dates';
 import { formatMoney } from '@/shared/money';
 import { averageOfRow, fullPeriods, type PeriodSpan } from '@/shared/report-table';
 import type { Drill, Figure, ReportGroup } from '@/shared/reports';
-import { useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, useAmountsHidden } from '@/web/components/money';
 import { useMediaQuery } from '@/web/lib/use-media-query';
 import { LeftOutMark } from './left-out';
 import type { FigureProps } from './report-chart';
@@ -64,7 +64,7 @@ export function ReportMatrix({ report, section, onDrill }: FigureProps) {
   const span = useMemo(() => fullPeriods(report, day), [report, day]);
 
   const { rows, foot } = useMemo(() => {
-    const money = (amount: number) => (isHidden ? '••••' : formatMoney(amount, currency));
+    const money = (amount: number) => (isHidden ? hiddenAmount : formatMoney(amount, currency));
     const toRow = (
       row: Pick<MatrixRow, 'key' | 'name' | 'depth' | 'canOpen' | 'colour'>,
       total: Figure,
@@ -368,7 +368,7 @@ const Row = memo(function Row(props: RowProps) {
         <button
           type="button"
           tabIndex={tabIndex(column)}
-          aria-label={`${row.name}, ${heading}: ${text === '••••' ? 'amount hidden' : text}`}
+          aria-label={`${row.name}, ${heading}: ${text === hiddenAmount ? 'amount hidden' : text}`}
           className={buttonLook}
           onClick={() => onOpen(drill)}
         >

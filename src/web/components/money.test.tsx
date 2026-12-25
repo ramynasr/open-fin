@@ -198,3 +198,23 @@ describe('MoneyInput', () => {
     expect(onChange).toHaveBeenLastCalledWith(null);
   });
 });
+
+it('shows a hidden amount in its field only while that is being edited', () => {
+  const setUpHidden = (value: number | null) =>
+    render(
+      <PrivacyProvider hidden>
+        <MoneyInput aria-label="Amount" value={value} onChange={() => {}} />
+      </PrivacyProvider>,
+    );
+  setUpHidden(-1250);
+  const input = screen.getByRole<HTMLInputElement>('textbox');
+  expect(input.value).toBe('••••');
+  fireEvent.focus(input);
+  expect(input.value).toBe('12.50');
+  fireEvent.blur(input);
+  expect(input.value).toBe('••••');
+  cleanup();
+  // Dots in an empty field would look like an amount.
+  setUpHidden(null);
+  expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('');
+});

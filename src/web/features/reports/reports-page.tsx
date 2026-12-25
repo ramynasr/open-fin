@@ -4,7 +4,7 @@ import { ChartColumn } from 'lucide-react';
 import { useRef } from 'react';
 import { type Drill, drillToParams } from '@/shared/reports';
 import type { ChartKind, ReportView } from '@/shared/saved-reports';
-import { Money } from '@/web/components/money';
+import { Money, useAmountsHidden } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { StatCard } from '@/web/components/stat-card';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
@@ -32,6 +32,7 @@ import { GroupTable, NetTable } from './report-table';
 import { PinnedReports, ReportActions, useOpenReport } from './saved-actions';
 
 export function ReportsPage() {
+  const isHidden = useAmountsHidden();
   const search = useSearch({ from: '/reports/' });
   const state = readSearch(search);
   const { saved, isMissing } = useOpenReport(search.saved);
@@ -78,8 +79,8 @@ export function ReportsPage() {
       <p className="mb-5 hidden print:block">
         {describeReport(state.saved)}. {describeRange(filter.dates)}
         {report.data && !report.isPlaceholderData && `: ${datesOf(report.data)}`}.{' '}
-        {describeFilter(filter, reference)}. This page has totals only on paper. For the chart and
-        every row, choose Export, then Print view.
+        {describeFilter(filter, reference, isHidden)}. This page has totals only on paper. For the
+        chart and every row, choose Export, then Print view.
       </p>
       <div className="print:hidden">
         <ReportControls

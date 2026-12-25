@@ -9,6 +9,7 @@ import {
   InputGroupText,
 } from '@/web/components/ui/input-group';
 import { type TypedFieldProps, useTypedValue } from '@/web/lib/use-typed-value';
+import { hiddenAmount, useAmountsHidden } from './money';
 
 interface MoneyInputProps extends TypedFieldProps {
   /** Minor units; negative is money out. Null when empty, or when the text is not an amount. */
@@ -73,6 +74,10 @@ export function MoneyInput({
     props,
   );
 
+  // To change an amount one has to see it, so it shows while the field has the focus.
+  const [hasFocus, setHasFocus] = useState(false);
+  const isMasked = useAmountsHidden() && !hasFocus && field.input.value !== '';
+
   function flip() {
     setDirection(direction === 'out' ? 'in' : 'out');
     if (field.current) field.set(-field.current);
@@ -94,7 +99,21 @@ export function MoneyInput({
           </InputGroupButton>
         </InputGroupAddon>
       )}
-      <InputGroupInput inputMode="decimal" autoComplete="off" placeholder="0.00" {...field.input} />
+      <InputGroupInput
+        inputMode="decimal"
+        autoComplete="off"
+        placeholder="0.00"
+        {...field.input}
+        value={isMasked ? hiddenAmount : field.input.value}
+        onFocus={(event) => {
+          setHasFocus(true);
+          props.onFocus?.(event);
+        }}
+        onBlur={(event) => {
+          setHasFocus(false);
+          field.input.onBlur(event);
+        }}
+      />
       {currency && (
         <InputGroupAddon align="inline-end">
           <InputGroupText>{currency}</InputGroupText>

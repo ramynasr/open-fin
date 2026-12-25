@@ -4,7 +4,7 @@ import { formatMoney } from '@/shared/money';
 import type { SpendingGroup, SpendingSection } from '@/shared/spending';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { DeltaBadge, type DeltaBadgeProps } from '@/web/components/delta-badge';
-import { Money, useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { shareText } from '@/web/features/reports/report-table';
 
 /**
@@ -21,7 +21,7 @@ export function useChange(currency: Currency, isPartly: boolean) {
         : !isPartly && before === 0 && amount > 0 && 'new';
     return {
       change: change?.amount ?? null,
-      formatValue: (value) => (isHidden ? '••••' : formatMoney(value, currency)),
+      formatValue: (value) => (isHidden ? hiddenAmount : formatMoney(value, currency)),
       goodWhen: 'down',
       context: share && change?.amount !== 0 ? `(${share})` : undefined,
     };

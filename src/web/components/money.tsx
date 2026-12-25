@@ -2,6 +2,9 @@ import { cn } from 'cn';
 import { createContext, type ReactNode, useContext } from 'react';
 import { type Currency, type FormatMoneyOptions, formatMoney } from '@/shared/money';
 
+/** What stands in place of an amount. Its length says nothing about the amount. */
+export const hiddenAmount = '••••';
+
 const HiddenContext = createContext(false);
 
 /** Hides every amount under it while `hidden` is set, for using the app where others can see it. */
@@ -26,7 +29,7 @@ export function Money({ amount, currency, tone = 'plain', className, ...options 
   if (useAmountsHidden()) {
     return (
       <span className={cn('whitespace-nowrap', className)}>
-        <span aria-hidden>••••</span>
+        <span aria-hidden>{hiddenAmount}</span>
         <span className="sr-only">Amount hidden</span>
       </span>
     );
