@@ -218,6 +218,17 @@ describe('an OFX file whose signs are turned around', () => {
     expect(accountsOf(await setUp(id, { routes: routes(third) }))).toEqual(['00-2']);
   });
 
+  it('is asked about again when the types of the rows contradict both readings', async () => {
+    const rows = statement([
+      ['A', '2026-03-03', '-5.00', 'SHOP'],
+      ['B', '2026-03-04', '7.00', 'CAFE'],
+    ]).replaceAll('<DTPOSTED>', '<TRNTYPE>DEBIT<DTPOSTED>');
+    const { id } = await upload(rows);
+    const against = { ...sign('00-1'), reason: 'contradicted' };
+    expect((await setUp(id, { answers: [against] })).blockers).toEqual([]);
+    expect(openIn(await setUp(id, { mapping: turned }))).toEqual(['sign contradicted']);
+  });
+
   it('is settled for the accounts that were answered for, and no others', async () => {
     const one = (id: string, account: string) =>
       statement([[id, '2026-03-03', '5.00', 'SHOP']], { account });
