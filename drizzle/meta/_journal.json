@@ -19,8 +19,15 @@
     {
       "idx": 2,
       "version": "6",
-      "when": 1798192717862,
-      "tag": "0002_tracker-average",
+      "when": 1798186288907,
+      "tag": "0002_transfer-currencies",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1798202876825,
+      "tag": "0003_tracker-average",
       "breakpoints": true
     }
   ]
