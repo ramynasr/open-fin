@@ -1,5 +1,5 @@
 import { type PeriodUnit, periodOf } from './dates.ts';
-import type { CategoryKind, transactionFlags, transactionStatuses } from './lists.ts';
+import type { CategoryKind, directions, transactionFlags, transactionStatuses } from './lists.ts';
 import { byCurrency, type Currency } from './money.ts';
 
 /** The unit every total is made of: an unsplit transaction, or one part of a split. */
@@ -42,7 +42,8 @@ export interface LedgerLine {
 
 /**
  * How a line counts in the plan or the reports: null when it is excluded there. A transfer the
- * owner included counts by its direction.
+ * owner included counts by its direction, where nothing at all is not money in: a transfer of zero is
+ * spending, as the filter for `direction` has it.
  */
 export function countsIn(
   line: Pick<LedgerLine, 'kind' | 'amount' | 'inPlan' | 'inReports'>,
@@ -50,38 +51,55 @@ export function countsIn(
 ): 'income' | 'expense' | null {
   if (!(target === 'plan' ? line.inPlan : line.inReports)) return null;
   if (line.kind !== 'transfer') return line.kind;
-  return line.amount < 0 ? 'expense' : 'income';
+  return line.amount <= 0 ? 'expense' : 'income';
 }
 
-/** Filters combine with AND; the values inside one combine with OR. An empty list is no filter. */
-export interface LedgerFilter {
-  /** `reports` and `plan` leave out what the owner excluded from them. */
-  scope: 'reports' | 'plan' | 'all';
-  /** Exactly these transactions, with all their parts. Unlike elsewhere, an empty list is none. */
-  transactionIds?: string[];
-  /** Found in the payee, the notes or the bank's text, whatever the case. */
-  text?: string;
+/** The records a filter names. An empty list is no filter. */
+export interface RecordFilter {
   accountIds?: string[];
   /** Each category includes everything under it. */
   categoryIds?: string[];
+  /** Adds the lines directly in these categories, without what is under them. */
+  ownCategoryIds?: string[];
   /** Adds lines without a category to the ones `categoryIds` finds. */
   uncategorised?: boolean;
   tagIds?: string[];
   /** Adds lines without a tag to the ones `tagIds` finds. */
   untagged?: boolean;
   payeeIds?: string[];
+  /** Adds lines without a payee to the ones `payeeIds` finds. */
+  noPayee?: boolean;
+}
+
+/** Filters combine with AND; the values inside one combine with OR. An empty list is no filter. */
+export interface LedgerFilter extends RecordFilter {
+  /** `reports` and `plan` leave out what the owner excluded from them. */
+  scope: 'reports' | 'plan' | 'all';
+  /** Exactly these transactions, with all their parts. Unlike elsewhere, an empty list is none. */
+  transactionIds?: string[];
+  /** Found in the payee, the notes or the bank's text, whatever the case. */
+  text?: string;
   /** Turns these filters around, to keep everything they do not match. */
   exclude?: ('accounts' | 'categories' | 'tags' | 'payees')[];
+  /** Leaves lines with any of these out of what the others find. */
+  except?: RecordFilter;
   from?: string | null;
   to?: string | null;
   /** Sizes in minor units, whichever way the money went. */
   minAmount?: number;
   maxAmount?: number;
+  /** Above zero, or not. A refund is `in` that counts as `expense`. */
+  direction?: (typeof directions)[number];
   status?: LedgerLine['status'];
   /** Kinds of category. Included transfers are `transfer` here, whatever they count as. */
   kinds?: CategoryKind[];
-  /** What `line.countsAs` says. Use this one for what a spending or income total is made of. */
+  /**
+   * What `line.countsAs` says, so nothing that is excluded. Use this one for what a spending or
+   * income total is made of.
+   */
   countsAs?: 'income' | 'expense';
+  /** What `line.inReports` says. */
+  inReports?: boolean;
   reviewed?: boolean;
   flagged?: boolean;
   /** What is not reviewed, or has no category. */
