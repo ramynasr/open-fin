@@ -1,6 +1,6 @@
 import { createMemoryHistory } from '@tanstack/react-router';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compareReports } from '@/shared/compared-report';
 import { compareQuery, compareRange } from '@/shared/comparison';
 import { resolveRange } from '@/shared/dates';
@@ -70,8 +70,10 @@ function serve(
     const range = resolveRange(dates, on);
     if (url.pathname === '/api/reports') {
       const { compare } = compareQuery.parse(query);
-      const build = (range: Parameters<typeof buildReport>[3]) =>
-        buildReport(lines, config, testReference, range);
+      const build = (range: Parameters<typeof buildReport>[3]) => ({
+        ...buildReport(lines, config, testReference, range),
+        ...{ since, today: on },
+      });
       if (!compare) return Response.json(build(range));
       const { range: now, ...found } = compareRange(dates, compare, on, since);
       const comparison = { compare, ...found };
@@ -699,6 +701,40 @@ it('marks a group with something left out of either period', async () => {
   expect(inRow(grid, 'Food').getByText('Has 2 lines normally left out')).toBeTruthy();
   expect(inRow(grid, 'Car').getByText('Has 1 line normally left out')).toBeTruthy();
   expect(screen.getAllByRole('note')[0]?.textContent).toContain('3 lines here are normally not');
+});
+
+describe('with a browser that is a month ahead of the server', () => {
+  beforeEach(() => {
+    vi.setSystemTime(new Date('2026-06-01T00:05:00'));
+    serve(lines, undefined, undefined, '2026-05-31');
+  });
+
+  it('keeps the month in progress out of the averages, on screen and on paper', async () => {
+    open('?view=matrix&date=recent-3-month');
+    expect(
+      await screen.findByText(/^Averages are over 2 full months: Mar 2026 to Apr/),
+    ).toBeTruthy();
+    cleanup();
+    open('/print?view=matrix&date=recent-3-month');
+    const paper = await table('Spending by category, per month, CAD');
+    // 50.00 in April and nothing in March. With May it would be 41.67.
+    expect(inRow(paper, 'Food').getByText('$25.00')).toBeTruthy();
+    expect(screen.getByText(/Printed May 31, 2026\.$/)).toBeTruthy();
+  });
+
+  it('offers a chart over time when the dates have several months to the server', async () => {
+    vi.setSystemTime(new Date('2026-07-01T00:05:00'));
+    serve(lines, undefined, undefined, '2026-06-30');
+    open('?date=recent-1-quarter');
+    expect(await screen.findByRole('radio', { name: 'Over time' })).toBeTruthy();
+  });
+
+  it('starts other dates before those that the server counted', async () => {
+    const search = open('?date=last-1-month');
+    await table('Spending by category, CAD');
+    await choose('Other dates');
+    await waitFor(() => expect(search().compare).toBe('2026-03-01..2026-03-31'));
+  });
 });
 
 it('starts other dates from last year when the report is of all time', async () => {

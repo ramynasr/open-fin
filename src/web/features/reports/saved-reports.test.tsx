@@ -188,7 +188,7 @@ it('says so when a saved report is gone, or can no longer be read', async () => 
 
 it('gives the same report back from its search params', () => {
   const full = { ...config, excluded: 'show', chart: 'donut', level: 2 } as const;
-  expect(readSearch(reportSearch(searchFor(full, testId(1)))).saved).toEqual(full);
+  expect(readSearch(reportSearch(searchFor(full, testId(1))), '2026-05-17').saved).toEqual(full);
   expect(isSameReport(full, { ...full })).toBe(true);
   expect(isSameReport(full, { ...full, excluded: undefined })).toBe(false);
 });

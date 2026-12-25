@@ -6,7 +6,7 @@ import { BarSeries, StackedBars } from '@/web/components/charts/charts';
 import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { type CardProps, OtherCurrencies, OverviewCard } from '@/web/components/overview-card';
 import { reportQueryOptions } from './queries';
-import { periodLabel, readSearch, reportSearch } from './report-search';
+import { periodLabel, readRequest, reportSearch } from './report-search';
 
 type Side = 'income' | 'spending' | 'amount';
 
@@ -15,7 +15,7 @@ type Side = 'income' | 'spending' | 'amount';
  * share this one request.
  */
 function useMonths() {
-  const { config, filter } = readSearch(reportSearch({ type: 'net' }));
+  const { config, filter } = readRequest(reportSearch({ type: 'net' }));
   return useQuery(reportQueryOptions(config, filter));
 }
 

@@ -20,7 +20,7 @@ import { PrivacyProvider } from '@/web/components/money';
 import { testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 
-const on = '2026-05-17';
+const pageDay = '2026-05-17';
 const [food, groceries, car, pay] = [testId(10), testId(11), testId(13), testId(16)];
 const [cottage, bakery] = [testId(30), testId(40)];
 
@@ -69,7 +69,7 @@ const base = [
 ];
 
 /** Answers as the server does, from these lines. Only the dates of the filter are applied. */
-function serve(lines: LedgerLine[], since: string | null = '2025-01-01') {
+function serve(lines: LedgerLine[], since: string | null = '2025-01-01', on = pageDay) {
   const asked: { path: string; query: Record<string, string> }[] = [];
   vi.stubGlobal('fetch', async (input: string) => {
     const { pathname: path, searchParams } = new URL(input, 'http://localhost');
@@ -206,6 +206,15 @@ describe('a category', () => {
     );
     expect(screen.getByRole('button', { name: 'Dates: Recent 13 months' })).toBeTruthy();
     expect(screen.getByText(/May 2026 is still in progress/)).toBeTruthy();
+  });
+
+  it('knows from the server that the month is still in progress', async () => {
+    vi.setSystemTime(new Date(2026, 5, 1, 0, 5));
+    serve(base, undefined, '2026-05-30');
+    openFood('');
+    await chart();
+    expect(screen.getByText(/May 2026 is still in progress/)).toBeTruthy();
+    expect(screen.queryByText(/^The bars are whole months/)).toBeNull();
   });
 
   it('says up to when it is without a first day', async () => {
