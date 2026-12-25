@@ -1,7 +1,8 @@
 import { eq, sql } from 'drizzle-orm';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '../../../db/client.ts';
 import {
+  accounts,
   notificationRules,
   notifications,
   trackers,
@@ -12,9 +13,10 @@ import { addDays, addMonths, today } from '../../../shared/dates.ts';
 import { filterFromParams } from '../../../shared/filters.ts';
 import { newId } from '../../../shared/ids.ts';
 import type { Notice, NoticeList, NoticeSettings } from '../../../shared/notifications.ts';
+import type { Occurrence } from '../../../shared/recurring.ts';
 import { setOpeningBalance } from '../../lib/anchors.ts';
 import { emit, startDailyTimer } from '../../lib/hooks.ts';
-import { checkNotices, mostAtOnce } from '../../lib/notices.ts';
+import { checkNotices, mostAtOnce, mostKept } from '../../lib/notices.ts';
 import {
   addAccount,
   addCategory,
@@ -44,8 +46,21 @@ const list = async (kind?: string) => {
   return items.filter((notice) => !kind || notice.kind === kind);
 };
 const unread = async () => (await call('GET', '/notifications/unread')).body.count as number;
-const setKind = (kind: string, change: object) =>
-  call('PATCH', `/notifications/settings/${kind}`, change);
+const readKind = async (kind: string) => {
+  const { kinds } = (await call('GET', '/notifications/settings')).body as NoticeSettings;
+  return kinds.find(({ id }) => id === kind);
+};
+const setKind = async (kind: string, change: object) =>
+  call('PATCH', `/notifications/settings/${kind}`, {
+    version: (await readKind(kind))?.version,
+    ...change,
+  });
+const dayAfter = (days: number) => new Date(`${addDays(day, days)}T09:00:00`);
+/** What the register shows behind the link of a notice. */
+const shownBy = async ({ link }: Notice) => {
+  const { body } = await call('GET', `${link}&limit=200`);
+  return (body.items as { id: string }[]).map(({ id }) => id).sort();
+};
 /** Adds a transaction as the owner does, and gives its id. */
 const enter = async (amount: number, more: object = {}) => {
   const values = { accountId, date: day, amount, payeeName: 'Loon Shop', ...more };
@@ -135,9 +150,52 @@ describe('large amounts', () => {
     expect(await list()).toEqual([]);
     await enter(-900_00, { date: addDays(day, -6) });
     expect(await list()).toHaveLength(1);
+    // With a day more, the one of a week ago is not history any longer.
     await setKind('large_expense', { settings: { days: 8 } });
-    await enter(-901_00, { date: addDays(day, -7) });
     expect(await list()).toHaveLength(2);
+    await enter(-901_00, { date: addDays(day, -7) });
+    expect(await list()).toHaveLength(3);
+  });
+
+  it('applies a lower amount at once to what was added since the kind is on', async () => {
+    const old = await enter(-300_00);
+    db.update(transactions).set({ createdAt: '2020-01-01T00:00:00.000Z' }).run();
+    const id = await enter(-300_00);
+    await enter(-199_99);
+    await setKind('large_expense', { settings: { amounts: { CAD: 200_00, USD: 200_00 } } });
+    const told = (await list()).map(subjectOf);
+    expect(told).toEqual([id]);
+    expect(told).not.toContain(old);
+  });
+
+  it('finds the next day what was saved when nothing could look', async () => {
+    // As after a crash between the two: it is saved, and no event was sent.
+    const { id } = addTransaction(db, { accountId, amount: -900_00, date: day });
+    checkNotices(db, { isDaily: true, now: dayAfter(1) });
+    checkNotices(db, { isDaily: true, now: dayAfter(2) });
+    expect((await list()).map(subjectOf)).toEqual([id]);
+  });
+
+  it('finds the next day what a look that failed did not tell', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    db.run(sql`create trigger busy before insert on notifications
+      begin select raise(abort, 'busy'); end`);
+    const id = await enter(-900_00);
+    expect(log).toHaveBeenCalled();
+    db.run(sql`drop trigger busy`);
+    log.mockRestore();
+    expect(await list()).toEqual([]);
+    checkNotices(db, { isDaily: true, now: dayAfter(1) });
+    expect((await list()).map(subjectOf)).toEqual([id]);
+  });
+
+  it('tells what was dated ahead also when the server was off on its day', async () => {
+    const id = await enter(-900_00, { date: addDays(day, 2) });
+    checkNotices(db, { isDaily: true, now: dayAfter(1) });
+    expect(await list()).toEqual([]);
+    checkNotices(db, { isDaily: true, now: dayAfter(4) });
+    checkNotices(db, { isDaily: true, now: dayAfter(5) });
+    expect((await list()).map(subjectOf)).toEqual([id]);
   });
 
   it('tells what was entered ahead of time on its day', async () => {
@@ -155,6 +213,24 @@ describe('large amounts', () => {
     db.update(transactions).set({ createdAt: '2020-01-01T00:00:00.000Z' }).run();
     await call('PATCH', `/transactions/${id}`, { amount: -900_00 });
     expect(await list()).toEqual([]);
+    // Its new parts are rows that were just added.
+    const parts = [{ amount: -600_00 }, { amount: -300_00 }];
+    expect(
+      (
+        await call('PATCH', `/transactions/${id}`, {
+          parts,
+          amountBefore: -900_00,
+          partsBefore: [],
+        })
+      ).status,
+    ).toBe(200);
+    const saved = db.select().from(transactions).where(eq(transactions.parentId, id)).all();
+    expect(saved).toHaveLength(2);
+    await emit('transactions.changed', {
+      ...{ db, source: 'manual' },
+      transactionIds: [id, ...saved.map((part) => part.id)],
+    });
+    expect(await list()).toEqual([]);
   });
 
   it('says nothing about two years of history, and all of it stays quiet afterwards', async () => {
@@ -168,7 +244,7 @@ describe('large amounts', () => {
     expect(await list('large_expense')).toEqual([]);
   });
 
-  it('sums up what is too much, with a link that finds it', async () => {
+  it('sums up what is too much, with the number that its link shows', async () => {
     const dollars = addAccount(db, { currency: 'USD' }).id;
     const count = mostAtOnce + 143;
     await importRows(
@@ -183,22 +259,39 @@ describe('large amounts', () => {
     // The largest is on top, and the sums come after all others.
     expect(told[0]?.text[0]).toMatchObject({ amount: 500_00 + count - 1 });
     const sums = told.slice(mostAtOnce);
-    const [cad, usd] = sums.map(({ title }) => Number(/And (\d+) more/.exec(title)?.[1]));
-    expect((cad ?? 0) + (usd ?? 0)).toBe(143);
     for (const { title, link, text } of sums) {
       const { body } = await call('GET', link?.replace('?', '/totals?') ?? '');
       const currency = title.slice(-3);
       const isIn = (index: number) => (index % 3 === 0) === (currency === 'USD');
       const all = Array.from({ length: count }, (_, index) => index).filter(isIn);
       expect(body.count, title).toBe(all.length);
+      expect(title).toBe(`${all.length} large expenses in ${currency}`);
       expect(text[0]).toEqual({ amount: 500_00, currency });
     }
+  });
+
+  it('counts and shows the twenty that were told as well, and no money that went the other way', async () => {
+    const income = addCategory(db, 'Pay', { kind: 'income' }).id;
+    const row = (amount: number, more: object = {}) => ({
+      ...{ accountId, date: day, amount, ...more },
+    });
+    // The largest, which have a notice of their own, are in another account and of another day.
+    const largest = { accountId: addAccount(db, { name: 'Second' }).id, date: addDays(day, -2) };
+    const rows = Array.from({ length: 30 }, (_, index) =>
+      row(-600_00 - index, index < 10 ? {} : largest),
+    );
+    // Money that had to be paid back has the category of the income it was.
+    const out = await importRows([...rows, row(-600_00, { categoryId: income })]);
+    await importRows([row(700_00, { categoryId: income })]);
+    const sum = (await list('large_expense')).at(-1) as Notice;
+    expect(sum.title).toBe('31 large expenses in CAD');
+    expect(await shownBy(sum)).toEqual(out.toSorted());
   });
 
   it('agrees with SQL on made-up transactions of all sorts', async () => {
     const random = randomFor('notices');
     const pick = <T>(items: T[]) => items[Math.floor(random() * items.length)] as T;
-    const accounts = [
+    const accountIds = [
       accountId,
       addAccount(db, { currency: 'USD' }).id,
       addAccount(db, { type: 'credit_card' }).id,
@@ -217,7 +310,7 @@ describe('large amounts', () => {
     for (let batch = 0; batch < 40; batch += 1) {
       await importRows(
         Array.from({ length: 10 }, () => ({
-          ...{ accountId: pick(accounts), categoryId: pick(categoryIds) },
+          ...{ accountId: pick(accountIds), categoryId: pick(categoryIds) },
           amount: pick(amounts) * pick([1, -1]),
           date: addDays(day, -Math.floor(random() * 10)),
           excludeFromReports: pick([undefined, undefined, true, false]),
@@ -282,6 +375,38 @@ describe('low balance', () => {
     await enter(-4_950_00, { excludeFromReports: true });
     await enter(-450_00, { accountId: other });
     expect((await list('low_balance')).map(({ link }) => link)).toEqual([`/accounts/${other}`]);
+  });
+
+  it('does not watch an account that is closed', async () => {
+    const other = addAccount(db, { name: 'Other' }).id;
+    setOpeningBalance(db, other, addDays(day, -10), 500_00);
+    checkNotices(db);
+    db.update(accounts)
+      .set({ closedAt: `${day}T12:00:00.000Z` })
+      .where(eq(accounts.id, other))
+      .run();
+    await enter(-450_00, { accountId: other });
+    expect(await list('low_balance')).toEqual([]);
+  });
+
+  it('takes only accounts that are there and hold money, and says which are gone', async () => {
+    const card = addAccount(db, { type: 'credit_card' }).id;
+    const other = addAccount(db, { name: 'Other' }).id;
+    for (const accountIds of [[newId()], [other, newId()], [card]]) {
+      const { status, body } = await setKind('low_balance', { settings: { accountIds } });
+      expect([status, body.error?.message]).toEqual([
+        400,
+        'Choose only accounts that are there and hold money',
+      ]);
+    }
+    const { body } = await setKind('low_balance', { settings: { accountIds: [other, accountId] } });
+    expect(body.missingAccounts).toEqual([]);
+    await call('DELETE', `/accounts/${other}`, { name: 'Other' });
+    expect(await readKind('low_balance')).toMatchObject({
+      settings: { accountIds: [other, accountId] },
+      missingAccounts: [other],
+    });
+    expect((await readKind('large_expense'))?.missingAccounts).toEqual([]);
   });
 
   it('applies a new limit at once', async () => {
@@ -403,6 +528,105 @@ describe('bills', () => {
     checkNotices(db, { isDaily: true, now: new Date(`${addMonths(due, 1)}T09:00:00`) });
     expect((await list()).filter(({ title }) => title.endsWith('Hydro'))).toHaveLength(2);
   });
+
+  const lookAfter = (days: number) => checkNotices(db, { isDaily: true, now: dayAfter(days) });
+  const dates = async () =>
+    (await list('bill_due')).map(
+      ({ text }) =>
+        text.flatMap((part) => (typeof part === 'object' && 'date' in part ? [part.date] : []))[0],
+    );
+  const openDates = async () =>
+    (await call('GET', `/recurring/occurrences?status=open`)).body.occurrences as Occurrence[];
+
+  it('tells the new date of one that was moved', async () => {
+    const due = addDays(day, 3);
+    await series(due);
+    lookAfter(0);
+    const [first] = await openDates();
+    const later = addDays(due, 18);
+    const moved = await call('PATCH', `/recurring/occurrences/${first?.id}`, { dueDate: later });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    for (const days of [1, 18, 19]) lookAfter(days);
+    expect(await dates()).toEqual([later, due]);
+  });
+
+  it('does not tell a date again when the schedule is changed and changed back', async () => {
+    const due = addDays(day, 3);
+    const { id } = (await series(due)).body;
+    lookAfter(0);
+    const [first] = await openDates();
+    const every = (dueDate: string) => ({
+      startDate: dueDate,
+      schedule: { every: 'month', interval: 1, days: [Number(dueDate.slice(8))] },
+    });
+    for (const date of [addDays(day, 2), due]) {
+      const { status, body } = await call('PATCH', `/recurring/${id}`, every(date));
+      expect(status, JSON.stringify(body)).toBe(200);
+      lookAfter(0);
+    }
+    expect((await openDates())[0]).toMatchObject({ dueDate: due });
+    expect((await openDates())[0]?.id).not.toBe(first?.id);
+    expect((await dates()).toSorted()).toEqual([addDays(day, 2), due]);
+  });
+
+  it('tells once what fell due while the server was off, for a week', async () => {
+    await series(addDays(day, 10));
+    await series(addDays(day, 5), { payeeName: 'Told' });
+    lookAfter(3);
+    expect(await list()).toHaveLength(1);
+    for (const days of [17, 18]) lookAfter(days);
+    expect((await list()).map(({ title }) => title)).toEqual([
+      'Overdue: Loon Hydro',
+      'Due soon: Told',
+    ]);
+    expect((await list())[0]?.text).toEqual([
+      { amount: 80_00, currency: 'CAD' },
+      ' was due on ',
+      { date: addDays(day, 10) },
+    ]);
+  });
+
+  it('leaves out what was due before the bill was entered', async () => {
+    await series(addDays(day, -3));
+    expect((await openDates()).map(({ dueDate }) => dueDate)).toContain(addDays(day, -3));
+    lookAfter(1);
+    expect(await list()).toEqual([]);
+  });
+
+  it('leaves out what was missed longer ago than the setting says', async () => {
+    await series(addDays(day, 10));
+    lookAfter(18);
+    expect(await list()).toEqual([]);
+    await setKind('bill_due', { settings: { daysLate: 0 } });
+    await series(addDays(day, 1), { payeeName: 'Second' });
+    lookAfter(2);
+    expect(await list()).toEqual([]);
+  });
+
+  it.each(['pays', 'gets the money'])(
+    'says nothing from the day on which the account that %s was closed',
+    async (which) => {
+      const other = addAccount(db, { name: 'Other' }).id;
+      addCategory(db, 'Moves', { kind: 'transfer', systemKey: 'transfer' });
+      const { status, body } = await series(addDays(day, 2), {
+        ...{ kind: 'transfer', toAccountId: other },
+      });
+      expect(status, JSON.stringify(body)).toBe(201);
+      const id = which === 'pays' ? accountId : other;
+      const close = (date: string) =>
+        db
+          .update(accounts)
+          .set({ closedAt: `${date}T12:00:00.000Z` })
+          .where(eq(accounts.id, id))
+          .run();
+      close(addDays(day, 2));
+      lookAfter(0);
+      expect(await list('bill_due')).toEqual([]);
+      close(addDays(day, 3));
+      lookAfter(0);
+      expect(await dates()).toEqual([addDays(day, 2)]);
+    },
+  );
 
   it('says nothing about one that is paid', async () => {
     addPayee(db, 'Loon Hydro');
@@ -616,6 +840,18 @@ describe('the list', () => {
     ]);
   });
 
+  it('never gives a link that leads out of the app', async () => {
+    add(3);
+    const links = ['https://example.com/x', '//example.com', '/plan'];
+    for (const [index, link] of links.entries()) {
+      db.update(notifications)
+        .set({ link })
+        .where(eq(notifications.title, String(index)))
+        .run();
+    }
+    expect((await list()).map(({ link }) => link)).toEqual(['/plan', null, null]);
+  });
+
   it('shows a notice whose text cannot be read without it', async () => {
     add(2);
     db.run(sql`update notifications set body = 'cut {' where title = '0'`);
@@ -667,6 +903,22 @@ describe('settings', () => {
     expect((await read()).kinds.find(({ id }) => id === 'large_expense')).toEqual(body);
   });
 
+  it('refuses a change that was made from settings that are others by now', async () => {
+    const seen = await readKind('large_expense');
+    const amounts = { CAD: 400_00, USD: 500_00 };
+    await setKind('large_expense', { settings: { amounts } });
+    const change = { settings: { amounts: { CAD: 500_00, USD: 300_00 } } };
+    const path = '/notifications/settings/large_expense';
+    const late = await call('PATCH', path, { ...change, version: seen?.version });
+    expect([late.status, late.body.error.code]).toEqual([409, 'settings_outdated']);
+    expect((await call('PATCH', path, change)).status, 'without a version').toBe(400);
+    expect((await readKind('large_expense'))?.settings.amounts).toEqual(amounts);
+    // A switch is not one of the settings, and turning it does not make them others.
+    const now = await readKind('large_expense');
+    expect((await call('PATCH', path, { isOn: false })).status).toBe(200);
+    expect((await readKind('large_expense'))?.version).toBe(now?.version);
+  });
+
   it('tells nothing about what came while a kind was off', async () => {
     await setKind('large_expense', { isOn: false });
     const id = await enter(-900_00);
@@ -702,6 +954,47 @@ describe('settings', () => {
     await enter(-499_00);
     expect((await list()).map(({ kind }) => kind)).toEqual(['low_balance', 'large_expense']);
   });
+});
+
+it('clears old notices away in the daily work, also on a day without news', async () => {
+  const createdAt = '2020-01-01T00:00:00.000Z';
+  const rows = Array.from({ length: mostKept + 3 }, (_, index) => ({
+    ...{ kind: 'old', title: 'Old', createdAt, dedupeKey: `old ${index}` },
+  }));
+  db.insert(notifications).values(rows).run();
+  const kept = () => db.select({ id: notifications.id }).from(notifications).all().length;
+  await enter(-1_00);
+  expect(kept()).toBe(mostKept + 3);
+  const stop = startDailyTimer(db);
+  await vi.waitFor(() => expect(kept()).toBe(mostKept));
+  stop();
+});
+
+it('saves a correction also when notices cannot be read or cleared away', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const correct = (balance: number) =>
+    call('POST', `/accounts/${accountId}/corrections`, { date: day, balance });
+  db.run(sql`create trigger busy before delete on notifications
+    begin select raise(abort, 'busy'); end`);
+  const createdAt = '2020-01-01T00:00:00.000Z';
+  const rows = Array.from({ length: mostKept + 3 }, (_, index) => ({
+    ...{ kind: 'old', title: 'Old', createdAt, dedupeKey: `old ${index}` },
+  }));
+  db.insert(notifications).values(rows).run();
+  expect((await correct(5_00)).status).toBe(201);
+  expect(await list('low_balance')).toHaveLength(1);
+  expect(log.mock.calls[0]?.[0]).toContain('cleared away');
+
+  db.run(sql`alter table settings rename to settings_gone`);
+  expect((await correct(6_00)).status).toBe(201);
+  expect(log.mock.calls.at(-1)?.[0]).toContain('paused');
+  log.mockRestore();
+
+  // Nor is anything told while that cannot be known, because the owner may have paused them.
+  await correct(500_00);
+  await correct(7_00);
+  db.run(sql`alter table settings_gone rename to settings`);
+  expect(await list('low_balance')).toHaveLength(1);
 });
 
 it('looks once a day by itself, and not again after a restart', async () => {

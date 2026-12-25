@@ -327,7 +327,7 @@ something to tell adds a *kind* in a file of its own and registers it in its `ro
 count, the settings page and the housekeeping then work without another line:
 
 ```ts
-// src/server/features/recurring/notices.ts
+// src/server/features/recurring/notices.ts, without what it leaves out
 export const billDue = defineKind({
   id: 'bill_due', // stored with what was told, so it never changes
   name: 'Bill due soon',
@@ -339,8 +339,9 @@ export const billDue = defineKind({
   look: ({ db, today, settings }) =>
     listOccurrences(db, { from: today, to: addDays(today, settings.days), status: 'open' }, today)
       .occurrences.filter(({ kind }) => kind !== 'income')
-      .map(({ id, name, dueDate, expected, currency }) => ({
-        subject: id,
+      .map(({ seriesId, name, dueDate, expected, currency }) => ({
+        subject: seriesId,
+        period: dueDate, // each date is news once, also when it is moved
         title: `Due soon: ${name}`,
         text: [{ amount: Math.abs(expected), currency }, ' on ', { date: dueDate }],
         link: '/recurring',
@@ -364,33 +365,47 @@ registerNoticeKind(billDue);
 - **Amounts go in `text`, never in `title`**, and as `{ amount, currency }`, so that they are hidden when the
   owner hides amounts. Dates go there as `{ date }`.
 - `fields` are the settings with their defaults: `amounts` (one for each currency), `number` and
-  `accounts`. The API checks them and the settings page makes the form from them. Read old settings with
+  `accounts`. The API checks them and the settings page makes the form from them. It refuses an account
+  that is not there or holds no money, and names chosen ones that were deleted since in
+  `missingAccounts`. Read old settings with
   a new field, or damaged ones, without any care: `look` gets the default for what is missing.
 - `link` goes to the page that shows the cause. Something can be deleted by the time it is pressed, so
-  that page has to say so. `/transactions?open=<id>` opens a transaction.
-- One look of a kind makes at most 20 notices. What is left over goes into one more: give `sumUp` to say
-  something useful about it, with a link that finds it.
+  that page has to say so. `/transactions?open=<id>` opens a transaction. A link has to lead to one of
+  the `linkedPages` in `src/shared/notifications.ts`: a kind that gives another one fails, and the API
+  never hands one out.
+- One look of a kind makes at most 20 notices, and one more for what is left over, or one for each currency
+  where the amounts differ. So many news of one kind never push out those of another. Give `sumUp` to say
+  something useful about the rest. A number in it has to be the one that its link shows.
+- **What was added:** `newLines(look, { scope: 'reports', from })` in `src/server/lib/notices.ts` gives the
+  ledger lines that were added since the kind is on, which `ledgerLines` does not say. After a change it
+  gives only those of what changed, in every other look all of them. So a look that failed, or never
+  came because of a crash, is made up for the next day. A kind that finds its news in another way has to do so too:
+  look at the last days, not at today, and leave it to the marks to tell nothing twice.
 
 The kinds look after `transactions.changed`, once for the whole batch and in the phase `notify`, and once a
 day. `transactionIds` holds what changed, or null for another cause. When something else is the cause, such
 as a sync that failed, call `checkNotices(db, { only: ['sync_failure'] })` once that is saved. A kind that
-throws is logged and has changed nothing. It never fails the request, nor the kinds after it.
+throws is logged and has changed nothing. Nothing that goes wrong here fails the request, nor the kinds after
+it.
 
 What is told, and when:
 
 | Kind | Subject, told once for each | Looks at |
 | --- | --- | --- |
-| `large_expense`, `large_deposit` | The transaction, however often it changes | Lines that count in reports, without transfers, dated in the last 7 days (a setting) up to today and added since the kind was switched on. One dated ahead is looked at on its day |
+| `large_expense`, `large_deposit` | The transaction, however often it changes | Lines that count in reports, without transfers, dated in the last 7 days (a setting) up to today and added since the kind was switched on. One dated ahead is told once its day has come |
 | `low_balance` | Each time the account goes below the amount | Today's balance of open accounts of the kind `cash` |
 | `uncategorised` | Each time there come to be more than 25 (a setting), and once a day at most | Transactions without a category that are not reviewed, as many as the register shows |
-| `bill_due` | The due date | Open occurrences of the next 3 days (a setting) |
+| `bill_due` | The series and the due date | Open occurrences of the next 3 days (a setting), and those of the last 7 days (a setting) that were never told, because the server was off. Not what was due before the series was entered, nor from the day one of its accounts was closed |
 | `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
   has been above the amount again. A transaction that was added during it is never told.
 - A new setting is applied at once. Raise the limit for a low balance, and the accounts that are now below it
-  are told.
+  are told. Lower the amount for a large expense, and those of the last days that were added since the kind
+  was switched on are told.
+- A change to the settings of a kind needs the `version` they had when it was made. When they are others by
+  now, the API answers 409 `settings_outdated`, so two open tabs do not undo each other.
 - A notice is history. It stays as it was told when the transaction changes or goes.
 - Notices are cleared away after 90 days, except the newest 500.
 - The bell in the shell asks for the unread count alone. It asks again when a feature that can cause notices
@@ -440,13 +455,50 @@ preview showed. `runRules` does the same for a single row, without the pauses an
 - `match_count` counts the transactions a rule decided something about, in real runs only, never in a
   preview. The demo data makes these counts up, like everything else in it.
 
+In the browser, `src/web/features/rules/` has the page, the form and the preview. `useRuleFrom` opens
+the form for a rule like a transaction, as does `/settings/rules?like=<transaction id>`, and
+`/settings/rules?rule=<id>` opens that of a stored one. Whatever
+changes existing transactions shows a preview first, and its button states the count; there is no undo.
+
+- Every rule comes with a `version`, which stands for what its form holds. A change, a switch and a move
+  send the one they were shown, and get a 409 `rule_changed` when the rule is another by now, so a form
+  that is out of date never takes back what another window did. It keeps what was typed and offers to
+  load the rule again. Moving a rule, using it or turning it on or off leaves its version as it is.
+- The form never drops a condition by itself: when all accounts of a rule are gone, it asks which to look
+  in now.
+- `useOfferRule` gives a function to call after the owner has given a transaction another category, or
+  taken it away. It asks `GET /api/rules/offer`, where `planOffer` in
+  `src/server/features/rules/offer.ts` says what to offer.
+
+**What an offer promises.** "Always" is only offered for a rule that was tried: `runOnDrafts`, the same
+step an import goes through, runs with it over the bank's text of the transaction, once with each payee
+that an import can give that text. A rule above it that also looks at the amount or the account must
+not be able to decide otherwise for another amount. When nothing passes, the offer is the filled-in
+form, and no message says "always".
+
+- A rule there is only gets another category, and only when it is on, looks for a text alone, does not
+  stop the others and does nothing else than give a category, or a name to the payee, which the message
+  then says. Otherwise there is a new rule above all others. "Always" never turns a rule on or moves one.
+- The new rule also wins over an older one for some amounts or accounts. The message says that it goes to
+  the top, and names those rules (`over`).
+- A rule with a pattern is never changed, because a large import may leave it out. One that looks for a
+  pattern in the payee is taken to fit, because the import can give a name that no one knows yet.
+- With a bank text the rule looks for that. One for the payee is only made where there is no text.
+- After an entry by hand the offer is about entries by hand, and says so. It changes no rule that names
+  payees for imports; the next import that files such a row otherwise has an offer of its own.
+  The rule also looks at imports that come with that name, and the message says that too.
+- An imported row without any text gets the form: the next one like it has no payee to go by.
+- It is worked out again when the owner says yes. If another rule is needed by then, it asks once more.
+
 **Rules never hold up the server.** They run over every transaction, on the one thread there is.
 
 - What a rule costs is counted in steps (`Work`), not in time, so it does not depend on how busy the
   machine is. After every slice of about 20 ms other requests get their turn.
-- One rule may take a second or two and all of them together some ten. Beyond that a preview or a run
-  answers 422 `rule_too_slow` and names the rule in `details.ruleId`. An import leaves that rule out for
-  all of its rows, not only for those that were left, and goes on.
+- One rule may take a second or two and all of them together some ten. A rule that needs more is left
+  out for all rows, not only for those that were left, and the others go on: in an import, a preview
+  and a run alike. `slowRuleIds` names it. Only when it is the one that is previewed or run by itself is
+  the answer 422 `rule_too_slow`, with its id in `details.ruleId`; that one always gets its own second
+  or two, whatever the others took.
 - A preview stops when whoever asked for it has left. Give `previewRules` the signal of the request.
 - A rule is refused when it is saved with patterns that are too large, by themselves or together. There
   is room for 300 rules, and the lists in a rule have limits too. It adds at most 10 tags, because each
@@ -600,7 +652,9 @@ change their amounts, dates or categories, because the other modules rely on the
 - Accounts, categories, tags and payees for pickers and names come from `useReference()`, one query
   for the whole app; never fetch these lists again. It includes closed and hidden records, so that
   an old transaction can name them: leave those out wherever something new is chosen.
-- Forms: `react-hook-form` + zod resolver using the shared schema.
+- Forms: `react-hook-form` + zod resolver using the shared schema. The form of a rule is an exception and
+  keeps its values itself: they are texts and choices that `readValues` turns into the nested conditions
+  and actions of a rule, and the preview needs that whole rule after every keystroke.
 - Search params are text: `?page=2` gives `'2'`, and nothing is taken for JSON. Keep them as text in
   `validateSearch` too, and convert them in the page: after a conversion there, a `Link` to the same
   URL is no longer marked as active. A page declares its own params with `ownSearch`
@@ -680,7 +734,8 @@ invented data in all its states.
   rows are loaded, and before that the table offers it.
 - A control in a cell gets a key with `aria-keyshortcuts="T"`, which presses it in the active row, and
   `tabIndex={-1}`, because the table is one Tab stop. Say what the keys do in `keyHelp`, which screen
-  readers read out with the table, and in the control's `title`.
+  readers read out with the table, and in the control's `title`. The cards of a narrow screen have
+  controls of their own, so say in `cardKeyHelp` which keys those take.
   Reset the selection when the query changes, and call `pruneSelection` when a complete list
   refreshes without some of its rows. A list with pages may do so too if a refresh loads as many pages
   as before. Give the query as `queryKey` too, so that the table goes back to
@@ -727,6 +782,7 @@ validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 're
 | `date` | `2026-01-01..2026-03-31`, `2026-01-01..` | Between two dates; since a date |
 | | `last-3-month`, `recent-2-quarter`, `all` | Full periods; the current one and those before it; up to today |
 | `amount` | `1000..5000`, `1000..`, `..5000` | Size in minor units, whichever way the money went |
+| `direction` | `in`, `out` | Only money in, or only money out, whatever the category |
 | `status`, `kind` | `pending`, `income.transfer` | |
 | `reviewed`, `flagged` | `yes`, `no` | |
 
@@ -858,8 +914,29 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - `/reports` keeps all of this in its URL under the same names, with `chart` for the drawing,
   `view=matrix` for a table with a column per period and `saved` for the saved report it came from.
   `src/web/features/reports/` has `useReport` and `reportLinesOptions` in `queries.ts`, `LinesPanel` in
-  `lines-panel.tsx`, and `ReportChart`, `GroupTable`, `ReportMatrix` and `NetTable`, which draw one
-  currency of a report.
+  `lines-panel.tsx` with the `RegisterLink` from a figure to the register, and `ReportChart`,
+  `GroupTable`, `ReportMatrix` and `NetTable`, which draw one currency of a report.
+
+### One category, payee or tag
+
+`/reports/category/<id>`, `/reports/payee/<id>` and `/reports/tag/<id>` show everything about one group.
+In place of an id there can be any other key of a group: `none`, or `own_<id>`. To open the page use
+`useOpenDetail` from `src/web/features/reports/detail-search.ts`, which remembers where it came from in
+`back`, or `detailLink` for a link on the page itself.
+
+- `GET /api/reports/detail` takes `by`, `key`, `type`, `excluded` and the shared filter. `buildDetail` in
+  `src/shared/detail.ts` makes the answer from one read of the ledger, with `buildReport` for every
+  figure. The item itself is no part of the filter: the share needs everything beside it.
+- The figures are for the chosen dates. The bars are whole months: those of the dates, but at least
+  twelve that are over, and the month in progress when the dates reach it. Dates without a first day, or
+  of more than 240 months, have the months from the day the records begin. The answer has them as
+  `months` and, as dates, `bars`: do not work them out again in the browser. The average is over the full
+  months among them from the day the records begin, those without lines included; `span` says which.
+- A category has its sub-categories in it, and each of them has a page as well. Its kind says whether it
+  is about spending or income. For a payee, a tag or no category, `type` does, and is spending without.
+- Refunds always come off here, also when the report it was opened from has them apart.
+- The shares of sub-categories, payees and categories inside it are of the item, not of everything.
+- `isDetailKey` checks a key. An account has no page: pressing one opens its lines.
 
 ## Recurring
 
@@ -974,7 +1051,9 @@ in the comparison. Each also has what it is compared with, the running total per
 uncategorised or not reviewed.
 
 `/spending` keeps its settings in its URL. Without `period` a link moves with today. Pressing a group
-goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in.
+goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in,
+and opens [its page](#one-category-payee-or-tag) with the dates of the period, or of all twelve from the
+grid. Everything else, and figures of a single one of the twelve, open their lines.
 
 ## Trackers
 

@@ -77,6 +77,8 @@ export interface LedgerFilter {
   /** Sizes in minor units, whichever way the money went. */
   minAmount?: number;
   maxAmount?: number;
+  /** Only money in or only money out, whatever the category. */
+  direction?: 'in' | 'out';
   status?: LedgerLine['status'];
   /** Kinds of category. Included transfers are `transfer` here, whatever they count as. */
   kinds?: CategoryKind[];

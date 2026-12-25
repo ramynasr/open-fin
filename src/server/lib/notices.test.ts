@@ -179,7 +179,11 @@ describe('many at once', () => {
   it('tells the first ones, the most important as the newest, and sums up the rest', () => {
     const finds = { now: [] as Finding[] };
     const sumUp = vi.fn((rest: Finding[]) => [
-      { title: `And ${rest.length}`, text: [{ amount: 5, currency: 'CAD' as const }], link: '/x' },
+      {
+        title: `And ${rest.length}`,
+        text: [{ amount: 5, currency: 'CAD' as const }],
+        link: '/plan',
+      },
     ]);
     const look = kindOf(finds, { sumUp });
     look();
@@ -190,7 +194,7 @@ describe('many at once', () => {
     expect(told[1]).toMatch(new RegExp(`^About ${mostAtOnce} `));
     expect(told.at(-1)).toMatch(/^About 1 /);
     expect(db.select().from(notifications).all()[0]).toMatchObject({
-      link: '/x',
+      link: '/plan',
       body: '[{"amount":5,"currency":"CAD"}]',
     });
     // Those in the sum were told as well.
@@ -212,6 +216,28 @@ describe('many at once', () => {
     finds.now = many(1, mostAtOnce + 1);
     expect(look()[0]).toMatch(/^Test: 1 more /);
   });
+});
+
+it('makes no notice that leads out of the app', () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const finds = { now: [] as Finding[] };
+  const look = kindOf(finds);
+  look();
+  const wrong = [
+    'https://example.com/x',
+    '//example.com/plan',
+    '/\\example.com/plan',
+    '/\t/example.com/plan',
+  ];
+  for (const link of [...wrong, 'plan', '/nowhere', '/']) {
+    finds.now = [about('a', { link })];
+    expect(look(), link).toEqual([]);
+    expect(log.mock.lastCall?.[1]).toMatchObject({ message: expect.stringContaining(link) });
+  }
+  for (const link of ['/plan', '/accounts/1', '/transactions?open=1', '/trackers/1#top']) {
+    finds.now = [about(link, { link })];
+    expect(look(), link).toHaveLength(1);
+  }
 });
 
 describe('pausing and switching off', () => {
@@ -312,13 +338,13 @@ it('gives a kind its settings, with the default for what is missing or damaged',
   checkNotices(db, { only: ['test'], transactionIds: ['t'], now: new Date('2026-12-25T12:00:00') });
   expect(seen[0]).toMatchObject({
     settings: { amounts: amounts.default, days: 7, more: 3 },
-    ...{ transactionIds: ['t'], isDaily: false, since: '2026-01-01', today: '2026-12-25' },
+    ...{ transactionIds: ['t'], since: '2026-01-01', today: '2026-12-25' },
   });
   db.run(sql`update notification_rules set settings = '[]'`);
   checkNotices(db, { only: ['test'], isDaily: true });
   expect(seen[1]).toMatchObject({
     settings: { days: 3 },
-    ...{ transactionIds: null, isDaily: true },
+    transactionIds: null,
   });
 });
 

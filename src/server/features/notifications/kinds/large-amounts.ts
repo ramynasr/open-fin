@@ -1,11 +1,16 @@
-import { and, gte } from 'drizzle-orm';
-import { transactions } from '../../../../db/schema/index.ts';
+import { count } from 'drizzle-orm';
 import { addDays } from '../../../../shared/dates.ts';
-import { filterToParams } from '../../../../shared/filters.ts';
+import { type Filter, filterToParams, toLedgerFilter } from '../../../../shared/filters.ts';
+import type { LedgerLine } from '../../../../shared/ledger.ts';
 import { currencies } from '../../../../shared/money.ts';
-import { inIds } from '../../../lib/in-ids.ts';
-import { type LedgerLine, ledgerLines } from '../../../lib/ledger.ts';
-import { defineKind, type Finding, type Look, type NoticeContent } from '../../../lib/notices.ts';
+import { matchedTransactions } from '../../../lib/ledger.ts';
+import {
+  defineKind,
+  type Finding,
+  type Look,
+  type NoticeContent,
+  newLines,
+} from '../../../lib/notices.ts';
 import { accountNames } from '../accounts.ts';
 
 const fieldsWith = (amount: number) =>
@@ -37,39 +42,16 @@ interface LargeFinding extends Finding {
  * of its parts that are large by themselves.
  */
 function findLarge(
-  { db, today, settings, since, transactionIds, isDaily }: Look<Fields>,
+  look: Look<Fields>,
   { sign, name }: { sign: 1 | -1; name: string },
 ): LargeFinding[] {
-  // On its day, a transaction that was entered ahead of time is looked at once more.
-  if (!transactionIds && !isDaily) return [];
-  const from = transactionIds ? addDays(today, 1 - settings.days) : today;
-  const { id, date, createdAt } = transactions;
-  const isNew = new Set(
-    db
-      .select({ id })
-      .from(transactions)
-      .where(
-        and(
-          transactionIds ? inIds(id, transactionIds) : undefined,
-          gte(date, from),
-          gte(createdAt, since),
-        ),
-      )
-      .all()
-      .map((row) => row.id),
-  );
-  if (isNew.size === 0) return [];
-
-  const minAmount = Math.min(...Object.values(settings.amounts));
-  const lines = ledgerLines(db, {
-    ...{ scope: 'reports', from, to: today, minAmount },
-    transactionIds: [...isNew],
+  const { db, settings } = look;
+  const lines = newLines(look, {
+    ...{ scope: 'reports', from: addDays(look.today, 1 - settings.days) },
+    minAmount: Math.min(...Object.values(settings.amounts)),
+    direction: sign < 0 ? 'out' : 'in',
   }).filter(
-    (line) =>
-      line.kind !== 'transfer' &&
-      line.amount * sign > 0 &&
-      line.amount * sign >= settings.amounts[line.currency] &&
-      isNew.has(line.transactionId),
+    (line) => line.kind !== 'transfer' && line.amount * sign >= settings.amounts[line.currency],
   );
   const byTransaction = Map.groupBy(lines, (line) => line.transactionId);
   const accounts = accountNames(db);
@@ -93,37 +75,45 @@ function findLarge(
     }));
 }
 
-/** One notice for each currency, because each has a threshold of its own to look for. */
+/**
+ * One notice for each currency, because each has a threshold of its own to look for. It says how many
+ * the register shows behind its link, which are also those that have a notice of their own.
+ */
 const sumUpWith =
-  (thing: string) =>
-  (rest: Finding[], { settings }: Look<Fields>): NoticeContent[] =>
+  (thing: string, direction: 'in' | 'out') =>
+  (rest: Finding[], { db, settings, today }: Look<Fields>, all: Finding[]): NoticeContent[] =>
     currencies.flatMap((currency) => {
-      const lines = (rest as LargeFinding[])
-        .map(({ line }) => line)
-        .filter((line) => line.currency === currency);
-      if (lines.length === 0) return [];
+      const linesOf = (findings: Finding[]) =>
+        (findings as LargeFinding[])
+          .map(({ line }) => line)
+          .filter((line) => line.currency === currency);
+      if (linesOf(rest).length === 0) return [];
+      const lines = linesOf(all);
       const each = <Key extends 'accountId' | 'kind' | 'date'>(key: Key) => [
         ...new Set(lines.map((line) => line[key]).toSorted()),
       ];
       const dates = each('date');
       const [from, to] = [dates[0] as string, dates.at(-1) as string];
       const amount = settings.amounts[currency];
-      const params = filterToParams({
+      const filter: Filter = {
         accountIds: each('accountId'),
         kinds: each('kind'),
         dates: { kind: 'fixed', from, to },
         minAmount: amount,
-      });
-      const count = lines.length.toLocaleString('en-CA');
+        direction,
+      };
+      const shown = matchedTransactions(db, toLedgerFilter(filter, 'all', today));
+      const total = db.select({ count: count() }).from(shown).get()?.count ?? 0;
       return {
-        title: `And ${count} more large ${thing}${lines.length === 1 ? '' : 's'} in ${currency}`,
+        title: `${total.toLocaleString('en-CA')} large ${thing}${total === 1 ? '' : 's'} in ${currency}`,
         text: [
           { amount, currency },
           ' or more, dated ',
           { date: from },
           ...(from === to ? [] : [' to ', { date: to }]),
+          '. Not each of them has a notice of its own.',
         ],
-        link: `/transactions?${new URLSearchParams(params)}`,
+        link: `/transactions?${new URLSearchParams(filterToParams(filter))}`,
       };
     });
 
@@ -135,7 +125,7 @@ export const largeExpense = defineKind({
   tells: 'each',
   fields: fieldsWith(500_00),
   look: (context) => findLarge(context, { sign: -1, name: 'Large expense' }),
-  sumUp: sumUpWith('expense'),
+  sumUp: sumUpWith('expense', 'out'),
 });
 
 export const largeDeposit = defineKind({
@@ -146,5 +136,5 @@ export const largeDeposit = defineKind({
   tells: 'each',
   fields: fieldsWith(1000_00),
   look: (context) => findLarge(context, { sign: 1, name: 'Large deposit' }),
-  sumUp: sumUpWith('deposit'),
+  sumUp: sumUpWith('deposit', 'in'),
 });

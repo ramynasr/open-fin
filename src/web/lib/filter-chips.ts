@@ -21,6 +21,7 @@ const typeOf = {
   dates: 'date',
   minAmount: 'amount',
   maxAmount: 'amount',
+  direction: 'direction',
   kinds: 'kind',
   status: 'status',
   reviewed: 'reviewed',
@@ -100,7 +101,8 @@ export function filterChips(
     const isExcluded = filter.exclude?.includes(excludeNames[type]);
     return names.length > 0 && `${isExcluded ? 'all except ' : ''}${listOf(names)}`;
   };
-  const { text, dates, minAmount: min, maxAmount: max, kinds, status, reviewed, flagged } = filter;
+  const { text, dates, minAmount: min, maxAmount: max, direction } = filter;
+  const { kinds, status, reviewed, flagged } = filter;
 
   const texts: Record<FilterType, string | false | undefined> = {
     text: text?.trim() && `Text: “${text.trim()}”`,
@@ -120,6 +122,7 @@ export function filterChips(
           ? `${plain(min)} or more`
           : `${plain(min)} to ${plain(max)}`,
     ),
+    direction: direction && (direction === 'in' ? 'Money in' : 'Money out'),
     kind: prefixed('Kind', !!kinds?.length && listOf(kinds.map((kind) => kindLabels[kind]))),
     status: status && `Status: ${status === 'pending' ? 'Pending' : 'Cleared'}`,
     reviewed: reviewed === undefined ? undefined : reviewed ? 'Reviewed' : 'Not reviewed',

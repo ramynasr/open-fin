@@ -1,20 +1,24 @@
-import { and, desc, eq, lt, notInArray, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, lt, notInArray, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.ts';
 import {
   notificationMarks as marks,
   notifications,
   notificationRules as rules,
   settings,
+  transactions,
 } from '../../db/schema/index.ts';
 import { toIsoDate } from '../../shared/dates.ts';
 import { newId } from '../../shared/ids.ts';
+import type { LedgerFilter, LedgerLine } from '../../shared/ledger.ts';
 import {
+  isPageLink,
   type NoticeFields,
   type NoticeText,
   readSettings,
   type SettingsOf,
 } from '../../shared/notifications.ts';
 import { inIds } from './in-ids.ts';
+import { ledgerLines } from './ledger.ts';
 
 /** What the owner reads. */
 export interface NoticeContent {
@@ -47,8 +51,6 @@ export interface Look<Fields extends NoticeFields = NoticeFields> {
   since: string;
   /** What has just been added, changed or deleted. Null when that is not why this look is taken. */
   transactionIds: string[] | null;
-  /** It is the look of the day. */
-  isDaily: boolean;
 }
 
 export interface NoticeKind<Fields extends NoticeFields = NoticeFields> {
@@ -67,12 +69,45 @@ export interface NoticeKind<Fields extends NoticeFields = NoticeFields> {
   fields: Fields;
   /** Finds what there is to tell, the most important first. It must not write. */
   look: (context: Look<Fields>) => Finding[];
-  /** One or a few notices for all that is too much to tell one by one. */
-  sumUp?: (rest: Finding[], context: Look<Fields>) => NoticeContent[];
+  /**
+   * One or a few notices for all that is too much to tell one by one. `all` has those that are told as
+   * well, for a link that finds both. A number that is said has to be that of what the link shows.
+   */
+  sumUp?: (rest: Finding[], context: Look<Fields>, all: Finding[]) => NoticeContent[];
 }
 
 /** Gives a kind the types of its own settings. */
 export const defineKind = <const Fields extends NoticeFields>(kind: NoticeKind<Fields>) => kind;
+
+/**
+ * The lines of transactions that were added since the kind began to tell, dated from `from` up to
+ * today. After a change, only those of what has changed. In every other look all of them, so that what
+ * was missed, by a crash or by a look that failed, is found the next day.
+ */
+export function newLines(
+  { db, today, since, transactionIds }: Pick<Look, 'db' | 'today' | 'since' | 'transactionIds'>,
+  { from, ...filter }: Omit<LedgerFilter, 'transactionIds' | 'to' | 'from'> & { from: string },
+): LedgerLine[] {
+  const { id, date, createdAt } = transactions;
+  const added = db
+    .select({ id })
+    .from(transactions)
+    .where(
+      and(
+        transactionIds ? inIds(id, transactionIds) : undefined,
+        gte(date, from),
+        gte(createdAt, since),
+      ),
+    )
+    .all()
+    .map((row) => row.id);
+  if (added.length === 0) return [];
+  // A part that was made later belongs to a split that is not new.
+  const isNew = new Set(added);
+  return ledgerLines(db, { ...filter, from, to: today, transactionIds: added }).filter((line) =>
+    isNew.has(line.transactionId),
+  );
+}
 
 const kinds = new Map<string, NoticeKind>();
 
@@ -113,8 +148,9 @@ interface CheckOptions {
 }
 
 /**
- * Lets the kinds look and stores what is news. It never throws because of a kind: one that fails has
- * changed nothing, is logged, and looks again next time. Returns how many notices were made.
+ * Lets the kinds look and stores what is news. It never throws, because what caused it is saved and
+ * done: a kind that fails has changed nothing, is logged, and looks again next time. Returns how many
+ * notices were made.
  *
  * Call it outside a database transaction, once the cause is saved. Changes to transactions and the
  * daily work come here by themselves. For any other cause, such as a sync that failed, call
@@ -124,36 +160,39 @@ export function checkNotices(
   db: Db,
   { transactionIds, isDaily = false, only, now = new Date() }: CheckOptions = {},
 ): number {
-  if (isPaused(db)) return 0;
+  // Whether there is a pause is not known when it cannot be read, and then nothing is told.
+  if (attempt('It could not be read whether notices are paused', () => isPaused(db)) ?? true)
+    return 0;
   let made = 0;
   for (const kind of noticeKinds()) {
     if (only && !only.includes(kind.id)) continue;
-    try {
-      made += db.transaction((tx) =>
-        check(tx, kind, { transactionIds: transactionIds ?? null, isDaily }, now),
-      );
-    } catch (error) {
-      console.error(`The notices of kind "${kind.id}" could not be checked:`, error);
-    }
+    made +=
+      attempt(`The notices of kind "${kind.id}" could not be checked`, () =>
+        db.transaction((tx) => check(tx, kind, transactionIds ?? null, now)),
+      ) ?? 0;
   }
-  if (made > 0 || isDaily) clearOld(db, now);
+  if (made > 0 || isDaily)
+    attempt('Old notices could not be cleared away', () => clearOld(db, now));
   return made;
 }
 
-function check(
-  db: Db,
-  kind: NoticeKind,
-  cause: Pick<Look, 'transactionIds' | 'isDaily'>,
-  now: Date,
-): number {
+function attempt<Result>(failure: string, action: () => Result): Result | undefined {
+  try {
+    return action();
+  } catch (error) {
+    console.error(`${failure}:`, error);
+    return undefined;
+  }
+}
+
+function check(db: Db, kind: NoticeKind, transactionIds: string[] | null, now: Date): number {
   const rule =
     db.select().from(rules).where(eq(rules.kind, kind.id)).get() ??
     db.insert(rules).values({ kind: kind.id }).returning().get();
   if (!rule.enabled) return 0;
   const createdAt = now.toISOString();
   const context: Look = {
-    ...cause,
-    db,
+    ...{ db, transactionIds },
     today: toIsoDate(now),
     settings: readSettings(kind.fields, rule.settings),
     since: rule.since ?? createdAt,
@@ -166,7 +205,7 @@ function check(
   }
   const told = news.slice(0, mostAtOnce);
   const rest = news.slice(mostAtOnce);
-  const summaries = rest.length > 0 ? (kind.sumUp ?? countOnly(kind))(rest, context) : [];
+  const summaries = rest.length > 0 ? (kind.sumUp ?? countOnly(kind))(rest, context, news) : [];
   // The list has the newest first, so the most important one goes in last.
   const rows = [
     ...told.map(({ key, title, text, link }) => ({ key, title, text, link })),
@@ -174,6 +213,9 @@ function check(
   ].reverse();
   let made = 0;
   for (const { key, title, text, link } of rows) {
+    if (link !== null && !isPageLink(link)) {
+      throw new Error(`"${link}" is not a page a notice can lead to; see linkedPages`);
+    }
     made += db
       .insert(notifications)
       .values({

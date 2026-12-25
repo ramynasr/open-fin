@@ -20,6 +20,8 @@ describe('filter chips', () => {
     ['Amount: 10.00 to 1,250.00', { minAmount: 1000, maxAmount: 125_000 }],
     ['Amount: 10.00 or more', { minAmount: 1000 }],
     ['Amount: up to 20.00', { maxAmount: 2000 }],
+    ['Money out', { direction: 'out' }],
+    ['Money in', { direction: 'in' }],
     ['Status: Pending', { status: 'pending' }],
     ['Not reviewed', { reviewed: false }],
     ['Flagged', { flagged: true }],
