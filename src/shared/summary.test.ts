@@ -266,6 +266,15 @@ describe('a year', () => {
 });
 
 describe('the currencies', () => {
+  it('begin with one that has something to show in either period', () => {
+    const order = (found: LedgerLine[], options = {}) =>
+      build(found, '2026-04', options).currencies.map(({ currency }) => currency);
+    const found = [spent('2026-04-03', 0, ['food']), spent('2026-04-04', 50, ['food'], usd)];
+    expect(order(found)).toEqual(['USD', 'CAD']);
+    expect(order(found, { since: '2026-04-01' })).toEqual(['USD', 'CAD']);
+    expect(order([...found, spent('2026-03-04', 9, ['food'])])).toEqual(['CAD', 'USD']);
+  });
+
   it('are kept apart', () => {
     const summary = build([...lines, spent('2026-04-03', 77, ['trips'], usd)]);
     const [first, second] = summary.currencies;
