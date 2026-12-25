@@ -49,6 +49,7 @@ import {
   readSearch,
   spanLabel,
   withDates,
+  withoutIncomeAlone,
 } from './spending-search';
 import { SpendingTable } from './spending-table';
 
@@ -108,17 +109,6 @@ export function SpendingPage() {
       />
     </PageShell>
   );
-}
-
-/** Leaves out currencies in which nothing was spent. They have only income, which the flow shows. */
-function withoutIncomeAlone(spending: Spending): Spending {
-  const { current, history } = spending;
-  const isSpentIn = ({ currency, groups, running }: SpendingSection) =>
-    groups.length > 0 ||
-    history.currencies.some((section) => section.currency === currency) ||
-    // In the rest of a month before, which only the line of the comparison has.
-    running.compared?.some((amount) => amount !== 0);
-  return { ...spending, current: { ...current, currencies: current.currencies.filter(isSpentIn) } };
 }
 
 /** The groups of the period have parts that the twelve periods can be without, and the other way round. */

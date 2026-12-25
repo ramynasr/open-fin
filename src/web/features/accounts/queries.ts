@@ -177,6 +177,8 @@ export function useReorder(loaded: AccountGroup[]) {
   latest.current = { groups, orders };
   const place = (kind: AccountOrder['kind'], ids: string[] | undefined) =>
     setOrders((current) => ({ ...current, [kind]: ids }));
+  /** The orders that are being saved. */
+  const saving = useRef(new Set<string[]>());
 
   const { mutate } = useMutation({
     // One after another, so that the last order sent is the one that stays.
@@ -191,6 +193,7 @@ export function useReorder(loaded: AccountGroup[]) {
       })),
     onError: showError,
     onSettled: (_data, _error, { kind, accountIds }) => {
+      saving.current.delete(accountIds);
       // A newer order stays.
       setOrders((current) =>
         current[kind] === accountIds ? { ...current, [kind]: undefined } : current,
@@ -201,6 +204,7 @@ export function useReorder(loaded: AccountGroup[]) {
   });
   function store(kind: AccountOrder['kind'], accountIds: string[]) {
     place(kind, accountIds);
+    saving.current.add(accountIds);
     mutate({ kind, accountIds });
   }
 
@@ -219,8 +223,8 @@ export function useReorder(loaded: AccountGroup[]) {
     /** Returns what puts the group back in the order it has now. */
     hold(kind: AccountOrder['kind']) {
       const before = latest.current.orders[kind];
-      // An order still on its way is sent once more, which also ends it being held here.
-      return () => (before ? store(kind, before) : place(kind, undefined));
+      // By then it may be saved or refused, and the list has what is stored.
+      return () => place(kind, before && saving.current.has(before) ? before : undefined);
     },
   };
 }

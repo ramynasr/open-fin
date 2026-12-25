@@ -912,12 +912,11 @@ needs:
   records the answer is made from.
 
   ```ts
-  export const overviewQuery = (month: string) =>
-    featureQuery({
-      queryKey: ['overview', month],
-      dependsOn: ['transactions', 'accounts', 'categories'],
-      queryFn: () => send(api.overview.$get({ query: { month } })),
-    });
+  export const recentQuery = featureQuery({
+    queryKey: ['transactions', 'recent'],
+    dependsOn: ['accounts', 'categories', 'tags', 'payees', 'transfers'],
+    queryFn: () => send(api.transactions.recent.$get()),
+  });
   ```
 
   A change says what it changed: `onSuccess: () => invalidate(queryClient, 'transactions')`, or
@@ -968,6 +967,8 @@ invented data in all its states.
 | `Field` | A control in a form with its label, a hint, and what is wrong with it |
 | `ConfirmDialog` | Asking before an action; `typeToConfirm` when it cannot be undone |
 | `StatCard`, `DeltaBadge` | One headline figure; how a figure compares, and whether that is good |
+| `OverviewCard`, `OtherCurrencies` | The frame of a card on the overview; its figures in further currencies. See "Overview" below |
+| `MoveHandle` | Moving a row of a list by dragging, by touch or with the arrow keys. In a `DataTable` it gets a `shortcut` |
 | `ProgressBar` | A figure against a target: a `limit` such as a tracker, or a `goal` |
 | `SegmentedControl` | Switching between two to five views of the same thing |
 | `LabelledSelect` | One choice out of a list too long for that, without a search |
@@ -1209,7 +1210,10 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   of a filter count as zero. A line from before that day makes them begin earlier, and one dated after
   today makes them end later. The limits that the range does have still cut them off.
 - Code can also ask for the bucket `day`, for a running total. The API and `/reports` do not offer it.
-- A `Report` has a section per currency, the default one first and none for a currency without lines.
+- A `Report` has a section per currency and none for a currency without lines. Those with a figure in the
+  period come first, and the default one before the others (`leadingFirst` in `src/shared/money.ts`).
+  `leads` names the one to begin with for each side: null when no currency has a figure. In a compared
+  report, a figure in either of the two periods will do.
   Each has a `total`, one figure per period, and `groups` with a figure per period and their
   sub-categories as `children`. `groups × periods` is a matrix; a null in it is a period without lines.
 - The key of a group is the id of its record, or `none`. `own_<id>` is the lines directly in a category
@@ -1562,6 +1566,55 @@ when the row is unreadable.
 
 `TrackersCard` in `src/web/features/trackers/trackers-card.tsx` is for the overview. It loads its own
 data.
+
+## Overview
+
+`/` is a list of cards from `src/web/features/overview/registry.ts`. A feature adds a card in its own PR:
+a component and its test in the feature's own folder, and one line in the registry.
+
+```ts
+{ id: 'accounts', title: 'Account balances', detail: '/accounts', Card: AccountsCard },
+```
+
+- `id` is stored with the layout, so it never changes. `title` names the card and `detail` is the page
+  its heading leads to. `size: 'wide'` takes two columns where there are two. The place in the list is
+  the default place.
+- `Card` gets its `title` and nothing else (`CardProps`), and draws the whole card in `OverviewCard` from
+  `src/web/components/overview-card.tsx`. That frame has the heading, and shows the card while it loads,
+  takes long, fails or has nothing. Give it `reserve`, a class for about the height the card has at
+  390 px, so that the cards under it do not move far when it is there.
+- **Data.** A card makes at most one request, with `featureQuery`. What it depends on is in the
+  `dependsOn` of that query and not in the registry. Two cards on the same figures use the same query, so
+  they share the request: ask for what the detail page asks for, as that page is then ready as well. The
+  answer holds all the card shows: a card that would need `/api/reference` for a name or a currency gets
+  that from its own endpoint, as `GET /api/transactions/recent` does.
+- **Figures** equal those of the page the card links to, for the same period. "Reports" and "Comparing
+  periods" hold here too, and so does `useAmountsHidden()`.
+- **Currency.** A card draws one currency, says which one, and lists the others that have a figure with
+  `OtherCurrencies`. The server decides which one leads, with `leadingFirst`: the default currency if it
+  has any figure in the period of the card, otherwise one that has. The page behind the card then begins
+  with the same one. In a report it is `leads`, for each side.
+- **Width.** At 390 px a card has the whole width, in one column. Nothing in it scrolls sideways.
+- A card that throws takes only its own place on the page, where it can be tried again.
+
+**Tests.** `registry.test.tsx` runs what every card has to do over the whole registry: the id, the heading
+and its link, one request, the height it keeps, and a failure. The tests of the page use cards of their
+own, and `e2e/overview.spec.ts` reads which cards there are from the page. So a new card changes none of
+these. It adds one test in its own folder, with `loadCard(id)` from
+`src/web/features/overview/testing.tsx`: its figures, what it says without any, a period that has only
+refunds or another currency, and hidden amounts, for which `anyAmount` also looks at the axes of a chart.
+Its figures against separate SQL go in `src/server/features/overview/cards.test.ts` when no test of the
+endpoint has them.
+
+The layout is in `overview_layout`: `GET` and `PUT /api/overview/layout` hold every card in its order and
+whether it is shown. The server does not know which cards there are; `arrange` in
+`src/shared/overview.ts` puts the two together. A stored id that no longer exists is left out. A card the
+layout does not know shows right after the one it follows by default. An empty list puts everything back.
+
+A layout has a `version`, made from what is stored. A `PUT` names the version that was changed and gets
+the new one; when another tab was faster it gets a 409 with the code `layout_changed` and the layout there
+is, which the page then shows. When the layout cannot be read, the cards show in their default order,
+nothing can be arranged, and the page says so.
 
 ## Net worth
 
