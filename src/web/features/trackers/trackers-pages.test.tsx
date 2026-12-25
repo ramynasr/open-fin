@@ -325,8 +325,13 @@ it('asks for what cannot be shown to be chosen again', async () => {
   fireEvent.click(screen.getByRole('option', { name: /Everyday/ }));
   expect(await screen.findByText(/^The accounts it watched were deleted\. Choose/)).toBeTruthy();
   press('Save');
+  const accounts = screen.getByRole('combobox', { name: /^Accounts/ });
+  await waitFor(() => expect(document.activeElement).toBe(accounts));
+  // As with the keyboard, which leaves the focus on a button that then goes away.
+  screen.getByRole('button', { name: 'Count all accounts' }).focus();
   press('Count all accounts');
   expect(await screen.findByText('Choose none to count all of them.')).toBeTruthy();
+  expect(document.activeElement).toBe(accounts);
   expect(changesIn(sent)).toHaveLength(0);
   press('Save');
   await waitFor(() => expect(changesIn(sent)).toHaveLength(1));

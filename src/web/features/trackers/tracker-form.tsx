@@ -65,15 +65,16 @@ interface TrackerFormProps extends DialogProps {
 /** Give it another `key` each time it opens. */
 export function TrackerForm({ tracker, reference, ...dialog }: TrackerFormProps) {
   const [before] = useState(() => valuesOf(tracker, reference));
-  const { control, formState, handleSubmit, register, setValue, watch } = useForm<TrackerSettings>({
-    defaultValues: before,
-    resolver: (values, ...rest) => {
-      // The parts of a deleted category can be more than anyone may choose, and may stay.
-      const isAsBefore = values.itemIds.join() === before.itemIds.join();
-      const schema = isAsBefore ? storedTrackerSettings : trackerSettings;
-      return (zodResolver(schema) as Resolver<TrackerSettings>)(values, ...rest);
-    },
-  });
+  const { control, formState, handleSubmit, register, setFocus, setValue, watch } =
+    useForm<TrackerSettings>({
+      defaultValues: before,
+      resolver: (values, ...rest) => {
+        // The parts of a deleted category can be more than anyone may choose, and may stay.
+        const isAsBefore = values.itemIds.join() === before.itemIds.join();
+        const schema = isAsBefore ? storedTrackerSettings : trackerSettings;
+        return (zodResolver(schema) as Resolver<TrackerSettings>)(values, ...rest);
+      },
+    });
   /** Its accounts are gone or cannot be read, and the owner has not said what it is for now. */
   const [lostAccounts, setLostAccounts] = useState(before.accountIds?.length === 0);
   const { dirtyFields, errors, isDirty } = formState;
@@ -186,6 +187,8 @@ export function TrackerForm({ tracker, reference, ...dialog }: TrackerFormProps)
                   onClick={() => {
                     setLostAccounts(false);
                     onChange(null);
+                    // This button goes away, and the focus would go with it.
+                    setFocus('accountIds');
                   }}
                 >
                   Count all accounts
