@@ -1,4 +1,14 @@
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { is } from 'drizzle-orm';
@@ -39,6 +49,7 @@ it('sets the pragmas the app relies on', () => {
   expect(pragma('foreign_keys')).toBe(1);
   expect(pragma('busy_timeout')).toBe(5000);
   expect(pragma('synchronous')).toBe(1);
+  expect(pragma('secure_delete')).toBe(1);
   closeDatabase(db);
 });
 
@@ -46,6 +57,53 @@ it('leaves everything in the main file once closed, so that copying it is enough
   const path = join(dir, 'a.db');
   closeDatabase(openDatabase(path));
   expect(existsSync(`${path}-wal`)).toBe(false);
+});
+
+describe('the file', () => {
+  const modes = () =>
+    readdirSync(dir).map((name) => [name, (statSync(join(dir, name)).mode & 0o777).toString(8)]);
+
+  it('can be read by its owner only, with its side files, also when it was open to all', () => {
+    const path = join(dir, 'a.db');
+    const first = openDatabase(path);
+    first.insert(accounts).values({ name: 'Wallet', type: 'cash' }).run();
+    const all = [
+      ['a.db', '600'],
+      ['a.db-shm', '600'],
+      ['a.db-wal', '600'],
+    ];
+    expect(modes().sort()).toEqual(all);
+    for (const [name] of all) chmodSync(join(dir, name as string), 0o644);
+    const second = openDatabase(path);
+    expect(modes().sort()).toEqual(all);
+    closeDatabase(second);
+    closeDatabase(first);
+    expect(modes()).toEqual([['a.db', '600']]);
+  });
+
+  it('keeps nothing of what was deleted or replaced after it was opened again', () => {
+    const path = join(dir, 'a.db');
+    const words = ['first-Kq83hd', 'second-Vm20xs'];
+    const reopened = (work: (db: ReturnType<typeof openDatabase>) => void) => {
+      const db = openDatabase(path);
+      work(db);
+      closeDatabase(db);
+      return words.map((word) => readFileSync(path).includes(word));
+    };
+    const [first = '', second = ''] = words;
+    const add = reopened((db) => {
+      for (let index = 0; index < 50; index += 1) {
+        const values = { name: `${first} ${index}`, type: 'cash' as const };
+        db.insert(accounts).values(values).run();
+      }
+    });
+    expect(add).toEqual([true, false]);
+    expect(reopened((db) => db.update(accounts).set({ name: second }).run())).toEqual([
+      false,
+      true,
+    ]);
+    expect(reopened((db) => db.delete(accounts).run())).toEqual([false, false]);
+  });
 });
 
 it('refuses rows that point at nothing', () => {
