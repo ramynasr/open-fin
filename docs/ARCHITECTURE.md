@@ -752,6 +752,10 @@ app never asks for a bank password and never signs in to a bank by itself.
   turned round. The imports from before are in `importedOtherwise`, and the Amounts dialog leads to them, to be undone. After
   that, the next sync asks for all days again and brings the rows back the right way round (`readUndoneAgain`). A correction
   of a row from before is read as that row was. A pending one from before posts the new way, and the run says so.
+  Rows from before have the other sign, so they are found by it too: a known id with exactly the opposite amount is the
+  same row whatever its text is now (`eitherSign`), and a row with a new id is also compared the other way round with what
+  those imports added (`noteOtherwise`, and `findPosted` for what the owner deleted). An import that has rows of
+  both signs, because one posted after the change, is in `importedBothWays` and stays named after a change back.
 - **Ids** of transactions are stored as `host/account at the bank/id`, because a provider's id is
   unique within one account only. Their `source` is `provider:host` (`idSourceOf`). So for the import each
   host is another source, and it knows a purchase that an earlier host sent by its day and amount. It then gets the

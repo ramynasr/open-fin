@@ -45,6 +45,8 @@ export interface Handover {
   /** Whose ids the rows have, as in `transaction_external_ids`; see `idSourceOf`. */
   idSource: string;
   routes: { key: string; currency: string | null; rows: number; accountId: string }[];
+  /** The accounts whose earlier rows can have the other sign; see signs.ts. */
+  eitherSign: string[];
   /** For each key, what the owner agreed with. `finishHandover` refuses when it has changed since. */
   readings: Record<string, string>;
   /**
@@ -122,7 +124,7 @@ const readyLinks = (db: Db, connection: Connection): Map<string, MappedLink> =>
 export function nextHandover(db: Db, connectionId: string): Handover | null {
   const connection = findConnection(db, connectionId);
   const links = readyLinks(db, connection);
-  const { waiting, sentFrom } = stateOf(connection);
+  const { waiting, sentFrom, importedOtherwise } = stateOf(connection);
   for (const { runId, accounts } of waiting) {
     const host = accounts[0]?.host ?? connection.name;
     const ready = accounts.flatMap((account) => {
@@ -164,6 +166,7 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
           ...{ rows: rows.length, accountId: link.accountId },
         };
       }),
+      eitherSign: ready.flatMap(({ link }) => (importedOtherwise[link.id] ? link.accountId : [])),
       readings: Object.fromEntries(ready.map(({ link }) => [link.id, readingOf(connection, link)])),
       parsed: {
         rows: [...rows, ...known.flatMap((one) => one.rows)].map((row, index) => ({

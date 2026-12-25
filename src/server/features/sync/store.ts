@@ -108,8 +108,10 @@ type ConnectionState = {
    * Without an answer nothing is imported.
    */
   invertAmounts: Record<string, Record<string, boolean>>;
-  /** For each link, the imports from before the owner changed that. */
+  /** For each link whose answer the owner changed, the imports from before that. */
   importedOtherwise: Record<string, string[]>;
+  /** For each link, those in which a row has the sign from after a change by now, because it posted then. */
+  importedBothWays: Record<string, string[]>;
   /** What posted for pending transactions that the owner had deleted, until they decide. */
   posted: Posted;
 };
@@ -243,7 +245,7 @@ export function stateOf({ state }: Pick<Connection, 'state'>): ConnectionState {
   const empty = {
     ...{ requests: [], checked: {}, moved: [], waiting: [] },
     ...{ sentFrom: {}, rowsAt: {}, replacedBy: {}, handedOver: {}, imported: {}, missing: {} },
-    ...{ posted: {}, invertAmounts: {}, importedOtherwise: {} },
+    ...{ posted: {}, invertAmounts: {}, importedOtherwise: {}, importedBothWays: {} },
   };
   return { ...empty, ...(state as Partial<ConnectionState> | null) };
 }

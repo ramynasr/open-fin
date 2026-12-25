@@ -5,7 +5,13 @@ import type { PostedRow, PostedUpdate, SyncRow } from '../../../shared/sync.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { updateTransactions } from '../../lib/transactions.ts';
-import { compareRows, contentKey, type Incoming, occurrenceOf } from '../imports/dedupe.ts';
+import {
+  compareRows,
+  contentKey,
+  type Incoming,
+  occurrenceOf,
+  type Stored,
+} from '../imports/dedupe.ts';
 import { contentSource, hasContent, loadKnown } from '../imports/known.ts';
 import { review } from '../imports/pipeline.ts';
 import { findPreview } from '../imports/service.ts';
@@ -13,7 +19,7 @@ import { readLinked } from '../transactions/links.ts';
 import { restoreTransactions } from '../transactions/write.ts';
 import { type Handover, refuseOutdated } from './handover.ts';
 import { findLink, hostOf, idSourceOf } from './service.ts';
-import { asHere } from './signs.ts';
+import { asHere, noteTurned, otherwiseOf, turned } from './signs.ts';
 import { type Connection, changeState, findConnection, inOneStep, stateOf } from './store.ts';
 
 /*
@@ -88,13 +94,27 @@ function findPosted(
     const isGone = own.length > 0 && !own.some(({ externalId }) => there.has(externalId));
     return isGone ? [{ ...item, deleted: false }] : [];
   });
-  const verdicts = compareRows(rows, {
-    ...{ stored, tombstones: [], periods: new Map(), idsUnstable: false },
-  });
-  for (const [index, { externalId }] of rows.entries()) {
-    const existing = verdicts[index]?.existing;
-    if (existing && externalId) found.set(externalId, existing.id);
-  }
+  const find = (rows: Incoming[], stored: Stored[]) => {
+    const verdicts = compareRows(rows, {
+      ...{ stored, tombstones: [], periods: new Map(), idsUnstable: false },
+    });
+    for (const [index, { externalId }] of rows.entries()) {
+      const existing = verdicts[index]?.existing;
+      if (existing && externalId) found.set(externalId, existing.id);
+    }
+  };
+  find(rows, stored);
+  // From before the owner changed how the amounts are read, they have the other sign.
+  const linkIds = routes.map(({ key }) => key);
+  const isOtherwise = otherwiseOf(
+    ...([db, connection, linkIds] as const),
+    stored.map(({ id }) => id),
+  );
+  const asked = new Set(found.values());
+  find(
+    rows.filter(({ externalId }) => !found.has(externalId ?? '')).map(turned),
+    stored.filter(({ id }) => isOtherwise.has(id) && !asked.has(id)),
+  );
   return found;
 }
 
@@ -183,6 +203,7 @@ export function settlePosted(
       return [];
     }
     const isAdded = action === 'add';
+    if (Math.sign(was.amount) === -Math.sign(row.amount)) noteTurned(tx, connectionId, linkId, was);
     const back = isAdded ? restoreTransactions(tx, [transactionId]).changedIds : [];
     // From now on it is known as the bank has it, also at another host.
     const own = { accountId, transactionId };

@@ -8,6 +8,12 @@ import {
   transactions,
 } from '../../../db/schema/index.ts';
 import type { LinkUpdate, OtherwiseImport, SyncRow } from '../../../shared/sync.ts';
+import { inIds } from '../../lib/in-ids.ts';
+import { compareRows, contentKey, type Incoming } from '../imports/dedupe.ts';
+import { loadKnown } from '../imports/known.ts';
+import { review } from '../imports/pipeline.ts';
+import { findPreview } from '../imports/service.ts';
+import type { Handover } from './handover.ts';
 import { dropCheck, fullId, hostOf, idSourceOf, type Link, mappedLinks } from './service.ts';
 import { type Connection, changeState, findConnection, stateOf } from './store.ts';
 
@@ -38,7 +44,7 @@ export const asHere = (
   amount: signed(row.amount, invertsAmounts(connection, linkId, hostOf(row.externalId))),
 });
 
-/** The imports still in place that added rows a host sent of this account, newest first. */
+/** The imports still in place that added rows a host sent of this account, also deleted ones. */
 const importsOf = (db: Db, connection: Connection, { remoteId }: Link, host: string): string[] => {
   const prefix = fullId(host, remoteId, '');
   const ids = transactionExternalIds;
@@ -52,7 +58,6 @@ const importsOf = (db: Db, connection: Connection, { remoteId }: Link, host: str
         eq(ids.source, idSourceOf(connection, host)),
         sql`substr(${ids.externalId}, 1, length(${prefix})) = ${prefix}`,
         ...[eq(importBatches.source, 'sync'), eq(importBatches.status, 'committed')],
-        isNull(transactions.deletedAt),
       ),
     )
     .orderBy(desc(importBatches.committedAt), desc(importBatches.id))
@@ -70,7 +75,7 @@ export function answerSign(
   { host, isInverted }: NonNullable<LinkUpdate['amounts']>,
 ) {
   const connection = findConnection(db, link.connectionId);
-  const { invertAmounts, importedOtherwise } = stateOf(connection);
+  const { invertAmounts, importedOtherwise, importedBothWays } = stateOf(connection);
   const before = invertAmounts[link.id]?.[host];
   if (before === isInverted) return;
   changeState(db, connection.id, () => ({
@@ -83,15 +88,97 @@ export function answerSign(
   if (before === undefined) return;
   // There are two signs only: on a change back, just those that had the wrong one until now are right.
   const others = importedOtherwise[link.id] ?? [];
+  const mixed = importedBothWays[link.id] ?? [];
   const all = importsOf(db, connection, link, host);
   const now = [
-    ...all.filter((id) => !others.includes(id)),
+    ...all.filter((id) => !others.includes(id) || mixed.includes(id)),
     ...others.filter((id) => !all.includes(id)),
   ];
   changeState(db, connection.id, () => ({
     importedOtherwise: { ...importedOtherwise, [link.id]: now },
   }));
   if (hasUndone(db, connection.id)) readAgain(db, connection.id, [link]);
+}
+
+/** Notes that a row of an earlier import now has the sign from after the change. */
+export function noteTurned(
+  db: Db,
+  connectionId: string,
+  linkId: string,
+  { importBatchId }: { importBatchId: string | null },
+) {
+  const { importedOtherwise, importedBothWays } = stateOf(findConnection(db, connectionId));
+  if (!importBatchId || !importedOtherwise[linkId]?.includes(importBatchId)) return;
+  const all = new Set([...(importedBothWays[linkId] ?? []), importBatchId]);
+  changeState(db, connectionId, () => ({
+    importedBothWays: { ...importedBothWays, [linkId]: [...all] },
+  }));
+}
+
+/** Of these transactions, those that came with one of the imports from before a change. */
+export function otherwiseOf(db: Db, connection: Connection, linkIds: string[], ids: string[]) {
+  const { importedOtherwise } = stateOf(connection);
+  const batchIds = linkIds.flatMap((id) => importedOtherwise[id] ?? []);
+  if (batchIds.length === 0 || ids.length === 0) return new Set<string>();
+  const isIt = and(inIds(transactions.id, ids), inIds(transactions.importBatchId, batchIds));
+  const found = db.select({ id: transactions.id }).from(transactions).where(isIt).all();
+  return new Set(found.map(({ id }) => id));
+}
+
+/** A row as it would have come before the change. */
+export const turned = <T extends Incoming>(row: T): T => {
+  const amount = signed(row.amount, true);
+  return { ...row, amount, key: contentKey({ ...row, amount, description: row.text }) };
+};
+
+/**
+ * A row can stand for a transaction from before a change, whose amount has the other sign, although it
+ * has a new id: one that was pending posts, or another host sends it. The import would add it beside
+ * that one, so it gets to know the id.
+ */
+export function noteOtherwise(
+  db: Db,
+  connectionId: string,
+  { idSource, routes, parsed }: Handover,
+  batchId: string,
+) {
+  const connection = findConnection(db, connectionId);
+  const { importedOtherwise } = stateOf(connection);
+  const linkIds = routes.map(({ key }) => key);
+  if (linkIds.every((id) => !importedOtherwise[id]?.length)) return;
+  const reviewed = review(db, findPreview(db, batchId).state);
+  const taken = new Set(reviewed.flatMap(({ verdict }) => verdict?.existing?.id ?? []));
+  const rows = reviewed.flatMap(({ row, proposal }): Incoming[] => {
+    const { line, accountId, date, amount, externalId, pending, description: text, key } = row;
+    if (proposal !== 'new' || !key || !externalId || date === null || amount === null) return [];
+    return [turned({ line, accountId, date, amount, externalId, pending, text, key })];
+  });
+  const known = loadKnown(db, rows, idSource).stored.filter(({ id }) => !taken.has(id));
+  const isOtherwise = otherwiseOf(
+    ...([db, connection, linkIds] as const),
+    known.map(({ id }) => id),
+  );
+  const stored = known.filter(({ id, deleted, pending, externalIds }) => {
+    // A deleted one that was pending is a question for the owner; see posted.ts.
+    const canBe = pending ? !deleted : externalIds.length === 0;
+    return canBe && isOtherwise.has(id);
+  });
+  const accountOf = new Map(routes.map(({ key, accountId }) => [key, accountId]));
+  const periods = new Map(
+    parsed.periods.map(({ accountKey, from, to }) => [
+      accountOf.get(accountKey) ?? '',
+      { from, to },
+    ]),
+  );
+  const verdicts = compareRows(rows, { stored, tombstones: [], periods, idsUnstable: false });
+  for (const [index, { accountId, externalId }] of rows.entries()) {
+    const transactionId = verdicts[index]?.existing?.id;
+    if (!transactionId || !externalId) continue;
+    db.insert(transactionExternalIds)
+      .values({ accountId, source: idSource, externalId, transactionId })
+      .onConflictDoNothing()
+      .run();
+  }
 }
 
 const hasUndone = (db: Db, connectionId: string): boolean =>
@@ -165,5 +252,12 @@ const readImports = (db: Db, ids: string[]): OtherwiseImport[] =>
 /** The imports of an account at the bank that still have the sign from before the owner changed it. */
 export function readOtherwise(db: Db, connection: Connection, linkId: string): OtherwiseImport[] {
   const ids = stateOf(connection).importedOtherwise[linkId] ?? [];
-  return ids.length === 0 ? [] : readImports(db, ids);
+  if (ids.length === 0) return [];
+  const isLive = and(inIds(transactions.importBatchId, ids), isNull(transactions.deletedAt));
+  const live = db
+    .selectDistinct({ id: transactions.importBatchId })
+    .from(transactions)
+    .where(isLive)
+    .all();
+  return readImports(db, ids).filter(({ id }) => live.some((one) => one.id === id));
 }

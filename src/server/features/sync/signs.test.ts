@@ -160,6 +160,19 @@ describe('the question', () => {
     expect(amounts()).toEqual([-1200]);
   });
 
+  it('waits for a row that shows the answer when all are zero', async () => {
+    const { connection } = await connect();
+    const check = posted('T0', '2026-03-09', '0.00', 'CARD CHECK');
+    sends(check);
+    await sync(connection);
+    expect((await waitingOf(connection)).signs).toEqual([]);
+    await agree(connection);
+    days(1);
+    sends(check, posted('T1', '2026-03-10', '12.00'));
+    expect(linkOf(await sync(connection))).toMatchObject({ needsCheck: true, waiting: 1 });
+    expect(amounts()).toEqual([0]);
+  });
+
   it('is asked again when the rows go to another account here', async () => {
     const { connection } = await started(true, posted('T1', '2026-03-09', '12.00'));
     const { id: accountId } = addAccount(db, { name: 'Other' });
@@ -417,4 +430,143 @@ describe('a later change', () => {
       ]);
     },
   );
+});
+
+describe('a row from before a change that comes in another form', () => {
+  const other = posted('T0', '2026-03-09', '1.00', 'KIOSK');
+  const lines = () =>
+    live()
+      .filter(({ originalDescription }) => originalDescription !== 'KIOSK')
+      .map(({ amount, status }) => [amount, status]);
+  /** The first rows came the wrong way round. The owner deleted the last one, or not, and then said so. */
+  const changed = async (row: Sent, isDeleted = false) => {
+    const { connection } = await started(false, other, row);
+    const id = live().find(({ amount }) => amount !== 100)?.id ?? '';
+    if (isDeleted) removeTransaction(db, id);
+    await answer(connection, true);
+    return { connection, id };
+  };
+  const next = async (connection: SyncConnection, ...rows: Sent[]) => {
+    days(1);
+    sends(other, ...rows);
+    const after = await sync(connection);
+    return linkOf(after).needsCheck ? agree(connection) : after;
+  };
+
+  it.each([
+    ['its own id and another text', posted('P1', '2026-03-11', '4.50', 'BLUE HERON')],
+    ['another id', posted('N1', '2026-03-11', '4.50', 'AUTH HOLD')],
+    ['another id and a tip', posted('N1', '2026-03-11', '4.75', 'AUTH HOLD')],
+  ])('posts once with %s', async (_, row) => {
+    const { connection } = await changed(pending('P1', '2026-03-10', '4.50', 'AUTH HOLD'));
+    const { runs } = await next(connection, row);
+    expect(lines()).toEqual([[row.amount === '4.75' ? -475 : -450, 'cleared']]);
+    expect(runs[0]?.errors.map(({ message }) => message)).toEqual([
+      'Your bank posted Auth Hold. Its amount is read the way you chose since.',
+    ]);
+  });
+
+  it('is there once when the bank gives it another text', async () => {
+    const { connection } = await changed(posted('T1', '2026-03-10', '4.50', 'AUTH HOLD'));
+    await next(connection, posted('T1', '2026-03-10', '4.50', 'BLUE HERON'));
+    expect(lines()).toEqual([[450, 'cleared']]);
+  });
+
+  it.each([
+    ['a posted one', posted('T1', '2026-03-10', '4.50', 'AUTH HOLD')],
+    ['a pending one', pending('T1', '2026-03-10', '4.50', 'AUTH HOLD')],
+  ])('stays deleted when it was %s and has another text', async (_, row) => {
+    const { connection } = await changed(row, true);
+    await next(connection, posted('T1', '2026-03-10', '4.50', 'BLUE HERON'));
+    expect(lines()).toEqual([]);
+  });
+
+  it.each(['4.50', '4.75'])(
+    'is a question when it was deleted while pending and posts as %s under another id',
+    async (amount) => {
+      const { connection, id } = await changed(pending('P1', '2026-03-10', '4.50'), true);
+      const after = await next(connection, posted('N1', '2026-03-11', amount));
+      expect(lines()).toEqual([]);
+      const now = Math.round(Number(amount) * -100);
+      expect(linkOf(after).posted).toMatchObject([{ id, amount: now }]);
+      await ok('POST', `${pathOf(connection)}/posted`, { transactionId: id, action: 'add' });
+      expect(lines()).toEqual([[now, 'cleared']]);
+    },
+  );
+
+  it('is a question also when nothing else came with it', async () => {
+    const { connection } = await started(false, pending('P1', '2026-03-10', '4.50'));
+    const id = live()[0]?.id ?? '';
+    removeTransaction(db, id);
+    expect(linkOf(await answer(connection, true)).importedOtherwise, 'none to undo').toEqual([]);
+    const after = await next(connection, posted('N1', '2026-03-11', '4.50'));
+    expect(linkOf(after).posted).toMatchObject([{ id }]);
+  });
+
+  it('is not doubled at another host, and one that was deleted stays deleted', async () => {
+    const { connection } = await started(
+      false,
+      ...[other, posted('T1', '2026-03-05', '4.50'), posted('T2', '2026-03-06', '9.00', 'BOOKS')],
+    );
+    removeTransaction(db, live().find(({ amount }) => amount === 900)?.id ?? '');
+    await answer(connection, true);
+    await moveTo(connection, 'other.example');
+    // Two that are alike are two.
+    const twins = ['N1', 'N3'].map((id) => posted(id, '2026-03-05', '-4.50'));
+    sends(...twins, posted('N2', '2026-03-06', '-9.00', 'BOOKS'));
+    await sync(connection);
+    await answer(connection, false, 'other.example');
+    await agree(connection);
+    expect(lines()).toEqual([
+      [-450, 'cleared'],
+      [450, 'cleared'],
+    ]);
+  });
+
+  it('does not hide another purchase of the same amount', async () => {
+    const hold = pending('P1', '2026-03-10', '4.50');
+    const { connection } = await changed(hold);
+    const same = [posted('N1', '2026-03-10', '4.50'), posted('N2', '2026-03-10', '4.50')];
+    await next(connection, hold, ...same);
+    expect(lines()).toEqual([
+      [-450, 'cleared'],
+      [-450, 'cleared'],
+      [450, 'pending'],
+    ]);
+  });
+
+  it('does not hide an equal purchase that comes later', async () => {
+    const first = posted('T1', '2026-03-10', '4.50');
+    const { connection } = await changed(first);
+    await next(connection, first, posted('T2', '2026-03-10', '4.50'));
+    expect(lines()).toEqual([
+      [-450, 'cleared'],
+      [450, 'cleared'],
+    ]);
+  });
+
+  it('follows the bank after it posted, and is named again after a change back', async () => {
+    const { connection } = await changed(pending('P1', '2026-03-10', '4.50'));
+    await next(connection, posted('P1', '2026-03-10', '4.50'));
+    await next(connection, posted('P1', '2026-03-10', '4.75'));
+    expect(lines()).toEqual([[-475, 'cleared']]);
+    const [{ importBatchId } = expect.fail()] = live();
+    const { importedOtherwise } = linkOf(await answer(connection, false));
+    expect(importedOtherwise.map(({ id }) => id)).toEqual([importBatchId]);
+  });
+
+  it('is there once when all days are read again and the owner had moved it', async () => {
+    const first = [other, posted('T1', '2026-03-01', '4.50')];
+    const { connection } = await started(false, ...first);
+    updateTransactions(db, [live()[0]?.id ?? ''], { date: '2026-02-10' }, 'manual');
+    const books = posted('T2', '2026-03-10', '9.00', 'BOOKS');
+    await next(connection, ...first.slice(1), books);
+    const { importedOtherwise } = linkOf(await answer(connection, true));
+    await undo(importedOtherwise[0]?.id);
+    await next(connection, ...first.slice(1), books);
+    expect(lines()).toEqual([
+      [450, 'cleared'],
+      [-900, 'cleared'],
+    ]);
+  });
 });

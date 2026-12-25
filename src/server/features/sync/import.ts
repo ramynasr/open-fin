@@ -23,7 +23,7 @@ import { finishHandover, type Handover, nextHandover } from './handover.ts';
 import { syncFailure } from './notices.ts';
 import { hasParts, holdPosted, nextPrint, settleRestored } from './posted.ts';
 import { syncDaily } from './run.ts';
-import { asHere, signed } from './signs.ts';
+import { asHere, noteOtherwise, noteTurned, signed } from './signs.ts';
 import { changeState, findConnection, inOneStep, readConnections, stateOf } from './store.ts';
 import { namesOf, noteVanished } from './vanished.ts';
 
@@ -83,13 +83,14 @@ async function importOne(db: Db, connectionId: string, handover: Handover) {
     return;
   }
   const batchId = await createFromSource(db, parsed, {
-    ...{ source: 'sync', idSource },
+    ...{ source: 'sync', idSource, eitherSign: handover.eitherSign },
     routes: routes.map((route) => ({ ...route, name: null })),
   });
   let corrected: string[] = [];
   let leftOut = 0;
   let notes: string[] = [];
   try {
+    noteOtherwise(db, connectionId, handover, batchId);
     const held = holdPosted(db, connectionId, handover, batchId);
     if (held > 0) {
       dropPreview(db, batchId);
@@ -227,8 +228,11 @@ function correctRows(
       .get()?.row;
     if (!found) continue;
     const { id, amount, date } = found;
-    // From before the owner changed how amounts are read, and it stays as it was read then.
-    const isOtherwise = importedOtherwise[row.accountKey]?.includes(found.importBatchId ?? '');
+    // From before the owner changed how amounts are read, and it stays as it was read then. One that
+    // posted since, or that the owner turned round, is as the others.
+    const isOtherwise =
+      amount !== was.amount &&
+      importedOtherwise[row.accountKey]?.includes(found.importBatchId ?? '');
     const [before, after] = [was.amount, row.amount].map((one) => signed(one, isOtherwise));
     if (before === undefined || after === undefined) continue;
     if (amount === after || before === after) continue;
@@ -296,6 +300,7 @@ function settleAmounts(
     const [name] = namesOf(db, [found]);
     const isOtherwise = importedOtherwise[linkId]?.includes(found.importBatchId ?? '');
     if (isOtherwise && (existing.amount === -amount || wasSent(-existing.amount))) {
+      noteTurned(db, connectionId, linkId, found);
       notes.push(`Your bank posted ${name}. Its amount is read the way you chose since.`);
       continue;
     }

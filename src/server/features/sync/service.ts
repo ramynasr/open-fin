@@ -119,11 +119,14 @@ const waitingFor = (connection: Connection, link: Link): WaitingAccount[] =>
 const resultsOf = (waiting: WaitingResult[], link: Link): WaitingAccount[] =>
   waiting.flatMap(({ accounts }) => accounts.filter(({ linkId }) => linkId === link.id));
 
+/** A row of zero is the same both ways, so it shows nobody how the bank writes money out. */
+const showsSign = ({ rows }: WaitingAccount) => rows.some(({ amount }) => amount !== 0);
+
 /** Whether it is known which way the money went in all rows that wait. */
 const hasSigns = (connection: Connection, link: Link): boolean =>
   waitingFor(connection, link).every(
-    ({ host, rows }) =>
-      rows.length === 0 || invertsAmounts(connection, link.id, host) !== undefined,
+    (account) =>
+      !showsSign(account) || invertsAmounts(connection, link.id, account.host) !== undefined,
   );
 
 /**
@@ -333,7 +336,12 @@ const forgetRows = (db: Db, link: Link, isWaitingToo: boolean) => {
   changeState(db, link.connectionId, ({ waiting, sentFrom, missing, posted, ...state }) => ({
     sentFrom: Object.fromEntries(Object.entries(sentFrom).filter(([id]) => id !== link.id)),
     invertAmounts: { ...state.invertAmounts, [link.id]: {} },
-    importedOtherwise: { ...state.importedOtherwise, [link.id]: [] },
+    // What was imported can still have the sign that the owner chose for the account before this one.
+    importedOtherwise:
+      Object.keys(state.invertAmounts[link.id] ?? {}).length > 0
+        ? { ...state.importedOtherwise, [link.id]: [] }
+        : state.importedOtherwise,
+    importedBothWays: { ...state.importedBothWays, [link.id]: [] },
     replacedBy: { ...state.replacedBy, [link.id]: {} },
     handedOver: { ...state.handedOver, [link.id]: [] },
     missing: Object.fromEntries(
@@ -537,9 +545,9 @@ export function readWaiting(db: Db, linkId: string): WaitingRows {
         }
       : null,
     invertBalance: link.invertBalance,
-    signs: [
-      ...new Set([...own, ...waiting].flatMap(({ host, rows }) => (rows[0] ? [host] : []))),
-    ].map((host) => ({ host, isInverted: invertsAmounts(connection, linkId, host) ?? null })),
+    signs: [...new Set([...own, ...waiting].filter(showsSign).map(({ host }) => host))].map(
+      (host) => ({ host, isInverted: invertsAmounts(connection, linkId, host) ?? null }),
+    ),
     needsCheck: viewLink(db, link, connection).needsCheck,
     replacesFrom: waiting.length > own.length ? replacesFrom(connection, link) : null,
     replaced: countOf(waiting) - countOf(left),
