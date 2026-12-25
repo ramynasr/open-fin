@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, type SQL, sql } from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../db/client.ts';
 import {
@@ -8,6 +8,7 @@ import {
   payeeAliases,
   payees,
   plannedItems,
+  recurringOccurrences,
   recurringSeries,
   rules,
   savedFilters,
@@ -94,9 +95,23 @@ export function reassignPayee(db: Db, from: string, to: string | null): string[]
     if (to) {
       tx.update(payeeAliases).set({ payeeId: to }).where(eq(payeeAliases.payeeId, from)).run();
     }
-    for (const table of [recurringSeries, expectedRefunds]) {
-      tx.update(table).set({ payeeId }).where(eq(table.payeeId, from)).run();
-    }
+    tx.update(expectedRefunds).set({ payeeId }).where(eq(expectedRefunds.payeeId, from)).run();
+    const moved = tx
+      .update(recurringSeries)
+      .set({ payeeId })
+      .where(eq(recurringSeries.payeeId, from))
+      .returning({ id: recurringSeries.id })
+      .all();
+    const payable = to
+      ? withOpenDates(
+          tx,
+          to,
+          inIds(
+            recurringSeries.id,
+            moved.map(({ id }) => id),
+          ),
+        )
+      : [];
     replaceStoredId(tx, from, to);
     const nameOf = (id: string) =>
       tx.select({ name: payees.name }).from(payees).where(eq(payees.id, id)).get()?.name ?? null;
@@ -108,8 +123,35 @@ export function reassignPayee(db: Db, from: string, to: string | null): string[]
       .where(eq(transactions.payeeId, from))
       .returning()
       .all();
-    return [...new Set(rows.map((row) => row.parentId ?? row.id))];
+    return [...new Set([...rows.map((row) => row.parentId ?? row.id), ...payable])];
   });
+}
+
+/**
+ * The transactions a payee already had that can pay an open date of the series that came to it. Nothing
+ * about them has changed, but they have to be looked at again.
+ */
+function withOpenDates(db: Db, payeeId: string, isMoved: SQL): string[] {
+  const { dueDate } = recurringOccurrences;
+  const days = recurringSeries.matchWindowDays;
+  const near = sql`${transactions.date} between date(${dueDate}, '-' || ${days} || ' days')
+    and date(${dueDate}, '+' || ${days} || ' days')`;
+  return db
+    .selectDistinct({ id: transactions.id })
+    .from(recurringSeries)
+    .innerJoin(recurringOccurrences, eq(recurringOccurrences.seriesId, recurringSeries.id))
+    .innerJoin(transactions, and(eq(transactions.payeeId, payeeId), near))
+    .where(
+      and(
+        isMoved,
+        eq(recurringOccurrences.status, 'open'),
+        isNull(transactions.recurringOccurrenceId),
+        isNull(transactions.parentId),
+        isNull(transactions.deletedAt),
+      ),
+    )
+    .all()
+    .map(({ id }) => id);
 }
 
 /** The rules that give this payee. A rule keeps the name of a payee, not its id. */
