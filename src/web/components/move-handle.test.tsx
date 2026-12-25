@@ -72,3 +72,29 @@ it('goes back when the browser takes the pointer away', () => {
   expect(order()).toEqual(start);
   expect(onSave).not.toHaveBeenCalled();
 });
+
+it('goes back with Escape during a drag, and leaves alone what the key or the release would do', () => {
+  const onSave = open();
+  const [onKey, onClick] = [vi.fn(), vi.fn()];
+  document.addEventListener('keydown', onKey);
+  document.addEventListener('click', onClick);
+  pointAt('three');
+  fireEvent.pointerDown(handle('one'), { button: 0 });
+  fireEvent.pointerMove(window);
+  expect(order()).toEqual(['two', 'three', 'one']);
+  fireEvent.keyDown(handle('one'), { key: 'Escape' });
+  expect(order()).toEqual(start);
+  // A panel around it would close.
+  expect(onKey).not.toHaveBeenCalled();
+  fireEvent.pointerMove(window);
+  fireEvent.pointerUp(window);
+  // The row under the pointer would open.
+  fireEvent.click(handle('three'));
+  expect(onClick).not.toHaveBeenCalled();
+  expect(order()).toEqual(start);
+  expect(onSave).not.toHaveBeenCalled();
+  fireEvent.keyDown(handle('one'), { key: 'Escape' });
+  expect(onKey, 'without a drag the key is not its own').toHaveBeenCalledOnce();
+  document.removeEventListener('keydown', onKey);
+  document.removeEventListener('click', onClick);
+});

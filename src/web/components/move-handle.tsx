@@ -24,7 +24,7 @@ interface MoveHandleProps {
   onGrab: () => () => void;
 }
 
-/** Drags a row of a table or list to another place, or moves it with the arrow keys. */
+/** Drags a row of a table or list to another place, or moves it with the arrow keys. Escape ends a drag. */
 export function MoveHandle(props: MoveHandleProps) {
   const button = useRef<HTMLButtonElement>(null);
   const latest = useRef(props);
@@ -74,8 +74,27 @@ export function MoveHandle(props: MoveHandleProps) {
       latest.current.onSave();
     });
     window.addEventListener('pointerup', drop, { signal });
+    const cancel = end(putBack);
     // The browser took the pointer for something else, so this was no drop.
-    window.addEventListener('pointercancel', end(putBack), { signal });
+    window.addEventListener('pointercancel', cancel, { signal });
+    window.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.key !== 'Escape') return;
+        // The key is for the drag, and not for the panel around it.
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+        const holding = new AbortController();
+        const release = (event: Event) => {
+          holding.abort();
+          if (event.type === 'pointerup') ignoreNextClick();
+        };
+        window.addEventListener('pointerup', release, { signal: holding.signal });
+        window.addEventListener('pointercancel', release, { signal: holding.signal });
+      },
+      { capture: true, signal },
+    );
   }
 
   return (
@@ -101,7 +120,7 @@ export function MoveHandle(props: MoveHandleProps) {
   );
 }
 
-/** A drop beside the handle is a click on the row to the browser, which would open it. */
+/** A release beside the handle is a click on the row to the browser, which would open it. */
 function ignoreNextClick() {
   const listening = new AbortController();
   window.addEventListener('click', (event) => event.stopPropagation(), {
