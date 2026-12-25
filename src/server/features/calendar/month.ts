@@ -70,7 +70,8 @@ export function readMonth(db: Db, query: CalendarMonthQuery, on: string): Calend
 /**
  * Open and dismissed occurrences on the day they are due. A paid one is in the calendar through its
  * transaction. Nothing is due from the day on which an account of the series was closed. What was due
- * before stays, as in the lists of recurring items. As in a projection, only the side that the amount belongs to counts when the accounts have different currencies.
+ * before stays, as in the lists of recurring items. As in a projection, only the side that the amount
+ * belongs to counts when the accounts have different currencies.
  */
 function dueEntries(
   db: Db,
