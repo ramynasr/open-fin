@@ -90,7 +90,7 @@ function addOtherSide(db: Db, lineId: string, accountId: string, amount?: number
 export function readUndo(db: Db, lineIds: Pair): TransferUndo {
   const lineBefore = (id: string) => {
     const row = db.select().from(transactions).where(eq(transactions.id, id)).get();
-    if (!row) fail(404, 'One of the transactions no longer exists');
+    if (!row) refuseMissing();
     const { categoryId, categorySource, manualFields } = row;
     return {
       id,
@@ -104,7 +104,7 @@ export function readUndo(db: Db, lineIds: Pair): TransferUndo {
 
 /**
  * Makes it as if two lines had not been linked, so they can be suggested again. A category that was
- * changed since stays.
+ * changed since stays: only the one that linking gave is replaced.
  */
 export function undoLink(db: Db, { lines, isRejected }: TransferUndo): string[] {
   return db.transaction((tx) => {
@@ -118,11 +118,18 @@ export function undoLink(db: Db, { lines, isRejected }: TransferUndo): string[] 
     if (isRejected)
       rejectPair(tx, { outLineId: gone.outTransactionId, inLineId: gone.inTransactionId });
     const tree = readCategoryTree(tx);
+    const into = tx
+      .select({ kind: accounts.kind })
+      .from(transactions)
+      .innerJoin(accounts, eq(accounts.id, transactions.accountId))
+      .where(eq(transactions.id, gone.inTransactionId))
+      .get();
+    const given = categoryFor(tx, into?.kind ?? null);
     return lines.flatMap(({ id, categoryId, chosenBy }) => {
       const row = tx.select().from(transactions).where(eq(transactions.id, id)).get();
       if (!row) return [];
       const isStillThere = categoryId === null || tree.has(categoryId);
-      if (isStillThere && !isTransfer(tree, categoryId) && isTransfer(tree, row.categoryId)) {
+      if (isStillThere && !isTransfer(tree, categoryId) && row.categoryId === given) {
         const by = chosenBy ?? 'rule';
         updateTransactions(tx, [id], { categoryId }, by, { overwriteManual: true });
       }
@@ -201,8 +208,13 @@ export function turnTransfer(db: Db, id: string) {
 const isSide = (id: string) =>
   or(eq(transfers.outTransactionId, id), eq(transfers.inTransactionId, id));
 
+/** The codes are in "Linking from an import" in `docs/ARCHITECTURE.md`. */
 function refuse(code: string, message: string): never {
   return fail(422, message, { code });
+}
+
+function refuseMissing(): never {
+  return refuse('missing_side', 'One of the transactions no longer exists');
 }
 
 /** A line that can become a side: it is there, is not split and is not linked. */
@@ -215,7 +227,7 @@ function readLine(db: Db, id: string) {
     .leftJoin(parent, eq(parent.id, transactions.parentId))
     .where(and(eq(transactions.id, id), isNull(transactions.deletedAt), isNull(parent.deletedAt)))
     .get();
-  if (!found) fail(404, 'One of the transactions no longer exists');
+  if (!found) refuseMissing();
   const { row, parent: whole, account } = found;
   if (db.select().from(transactions).where(eq(transactions.parentId, id)).get()) {
     refuse('split_side', 'Link one part of a split, not the whole');

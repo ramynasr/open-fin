@@ -64,9 +64,9 @@ const change = async <T = Transaction>(id: string, json: object, status = 200) =
 const refused = async (id: string, json: object) =>
   (await change<{ error: { code: string } }>(id, json, 422)).error.code;
 const link = (a: string, b: string) => call<TransferUndo>('POST', 'transfers', { lineIds: [a, b] });
-const notLinked = async (a: string, b: string, status = 422) => {
+const notLinked = async (a: string, b: string) => {
   const answer = call<{ error: { code: string } }>;
-  return (await answer('POST', 'transfers', { lineIds: [a, b] }, status)).error.code;
+  return (await answer('POST', 'transfers', { lineIds: [a, b] }, 422)).error.code;
 };
 const setCurrency = (id: string, currency: string) => call('PATCH', `accounts/${id}`, { currency });
 const pairs = () =>
@@ -232,11 +232,11 @@ describe('linking two transactions', () => {
       [add(savings, 0), 'same_direction'],
       [add(savings, 501), 'other_amount'],
       [split.id, 'split_side'],
+      [newId(), 'missing_side'],
+      [add(savings, 500, { deletedAt: '2026-03-11T00:00:00.000Z' }), 'missing_side'],
     ] as const) {
       expect(await notLinked(out, other)).toBe(code);
     }
-    await notLinked(out, newId(), 404);
-    await notLinked(out, add(savings, 500, { deletedAt: '2026-03-11T00:00:00.000Z' }), 404);
     await link(out, add(savings, 500));
     expect(await notLinked(out, add(savings, 500))).toBe('already_linked');
     expect(pairs()).toHaveLength(1);
@@ -284,6 +284,18 @@ describe('taking back a link', () => {
     await call('POST', 'transfers/undo', undo, 204);
     expect((await read(into)).categoryId).toBeNull();
     expect(await suggested()).toEqual([]);
+  });
+
+  it('leaves another category for transfers alone that was chosen since', async () => {
+    const own = addCategory(db, 'Cottage fund', { kind: 'transfer', parentId: move }).id;
+    const [out, into] = [add(everyday, -500, { categoryId: food }), add(card, 500)];
+    const undo = await link(out, into);
+    expect((await read(out)).categoryId).toBe(payment);
+    await change(out, { categoryId: own });
+    await change(into, { categoryId: move });
+    await call('POST', 'transfers/undo', undo, 204);
+    expect(await read(out)).toMatchObject({ categoryId: own, transfer: null, ...leftOut });
+    expect(await read(into)).toMatchObject({ categoryId: move, transfer: null });
   });
 });
 
@@ -333,6 +345,33 @@ describe('linking for an import or a rule', () => {
     expect(codeOf(() => linkLines(db, [out, add(savings, 500)], 'import'))).toBe('already_linked');
     expect(codeOf(() => linkLines(db, [out, into], 'manual'))).toBe('already_linked');
     expect(pairs()).toEqual([{ out, in: into }]);
+  });
+
+  it('has a code for each refusal, and an import goes on with the next pair', async () => {
+    const [out, into] = [add(everyday, -500), add(savings, 500)];
+    const [deleted, turnedDown] = [add(savings, 500), add(savings, 500)];
+    await call('DELETE', `transactions/${deleted}`, undefined, 204);
+    await call('POST', 'transfers/rejections', { outLineId: out, inLineId: turnedDown }, 204);
+    const linked = add(card, 500);
+    await link(linked, add(savings, -500));
+    const cases = [
+      ['missing_side', deleted],
+      ['missing_side', newId()],
+      ['rejected_pair', turnedDown],
+      ['already_linked', linked],
+      ['same_account', add(everyday, 500)],
+      ['same_direction', add(savings, -500)],
+      ['same_direction', add(dollars, 0)],
+      ['other_amount', add(savings, 501)],
+      ['split_side', add(savings, 500, { parts: [{ amount: 200 }, { amount: 300 }] })],
+    ] as const;
+    const codes = db.transaction((tx) => {
+      const found = cases.map(([, id]) => codeOf(() => linkLines(tx, [out, id], 'import')));
+      linkLines(tx, [out, into], 'import');
+      return found;
+    });
+    expect(codes).toEqual(cases.map(([code]) => code));
+    expect(pairs()).toContainEqual({ out, in: into });
   });
 });
 
