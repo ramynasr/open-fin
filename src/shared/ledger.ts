@@ -102,6 +102,8 @@ export interface LedgerFilter extends RecordFilter {
   inReports?: boolean;
   reviewed?: boolean;
   flagged?: boolean;
+  /** Files belong to the whole transaction, so each part of a split has those of the whole. */
+  hasFiles?: boolean;
   /** What is not reviewed, or has no category. */
   toReview?: boolean;
 }

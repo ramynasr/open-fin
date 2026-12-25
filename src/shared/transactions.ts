@@ -249,6 +249,8 @@ export interface Transaction extends TransactionPart {
   reviewed: boolean;
   flag: (typeof transactionFlags)[number] | null;
   recurringOccurrenceId: string | null;
+  /** How many files are attached. */
+  files: number;
   /** Empty unless it is split. The category of a split is null, and each part has its own. */
   parts: TransactionPart[];
 }

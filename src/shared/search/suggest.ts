@@ -1,7 +1,7 @@
 import { recordLists } from '../filters.ts';
 import { categoryKinds } from '../lists.ts';
 import { foldText } from '../names.ts';
-import { fields, isField, isRecordField, kindWords, states } from './fields.ts';
+import { fields, fileWord, isField, isRecordField, kindWords, states } from './fields.ts';
 import { pathKey } from './names.ts';
 import type { SearchContext } from './parse.ts';
 import { writeName } from './print.ts';
@@ -99,6 +99,7 @@ export function suggest(
   }
   if (field === 'date') return simple(datesToOffer(today).map((name) => ({ name })));
   if (field === 'kind') return simple(categoryKinds.map((kind) => ({ name: kindWords[kind] })));
+  if (field === 'has') return simple([{ name: fileWord }]);
   if (field === 'amount') return [];
   return simple(
     Object.entries(states)
