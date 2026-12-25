@@ -1,12 +1,14 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { Split } from 'lucide-react';
 import { type FormEvent, Fragment, type MouseEvent, useEffect, useRef, useState } from 'react';
-import { Controller, type Resolver, useForm } from 'react-hook-form';
+import { Controller, type Resolver, type UseFormReturn, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { today } from '@/shared/dates';
 import { none } from '@/shared/filters';
 import { type ExclusionField, exclusionFields } from '@/shared/lists';
-import { type Currency, defaultCurrency } from '@/shared/money';
+import { defaultCurrency } from '@/shared/money';
 import type { PayeeRef } from '@/shared/reference';
+import { restOf } from '@/shared/splits';
 import {
   type Transaction,
   type TransactionCreate,
@@ -19,7 +21,6 @@ import { CategoryPicker } from '@/web/components/category-picker';
 import { DatePicker } from '@/web/components/date-picker';
 import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
-import { Money } from '@/web/components/money';
 import { MoneyInput } from '@/web/components/money-input';
 import { PayeeInput } from '@/web/components/payee-input';
 import { SegmentedControl } from '@/web/components/segmented-control';
@@ -30,13 +31,27 @@ import { Textarea } from '@/web/components/ui/textarea';
 import { useReference } from '@/web/lib/reference';
 import { useCreateTag } from '../tags/api';
 import { useDeleteTransaction, useSaveTransaction } from './queries';
+import { SplitEditor } from './split-editor';
+import {
+  changedParts,
+  emptyPart,
+  ownExclusions,
+  type PartValues,
+  partValuesOf,
+  stored,
+} from './split-values';
 
 /** What the form holds. A field that has to be filled in is null until it is. */
 interface Values
-  extends Omit<Required<TransactionCreate>, 'date' | 'accountId' | 'amount' | 'reviewed' | 'flag'> {
+  extends Omit<
+    Required<TransactionCreate>,
+    'date' | 'accountId' | 'amount' | 'reviewed' | 'flag' | 'parts'
+  > {
   date: string | null;
   accountId: string | null;
   amount: number | null;
+  /** Empty unless it is split. */
+  parts: PartValues[];
 }
 
 const valuesOf = (row?: Transaction): Values => ({
@@ -50,19 +65,8 @@ const valuesOf = (row?: Transaction): Values => ({
   status: row?.status ?? 'cleared',
   excludeFromPlan: row?.excludeFromPlan ?? false,
   excludeFromReports: row?.excludeFromReports ?? false,
+  parts: row?.parts.map(partValuesOf) ?? [],
 });
-
-/** The exclusions the owner or a rule chose, without those that only came with the category. */
-const ownExclusions = (row?: Transaction): Record<ExclusionField, boolean> => {
-  const isOwn = (field: ExclusionField) => !!row?.[field] && !row.derivedExclusions.includes(field);
-  return {
-    excludeFromPlan: isOwn('excludeFromPlan'),
-    excludeFromReports: isOwn('excludeFromReports'),
-  };
-};
-
-/** Text as the server stores it. */
-const stored = (text: string | null) => text?.trim() || null;
 
 /**
  * What the owner changed. It is compared before it is checked, so that a value from elsewhere that
@@ -70,8 +74,12 @@ const stored = (text: string | null) => text?.trim() || null;
  * is stored, so tags go as additions and removals, and exclusions only if they were changed here or
  * `crossesTransfer`: a category on the other side of that line would change them by itself.
  */
-function changesTo(row: Transaction, values: Values, crossesTransfer: boolean) {
-  const { tagIds, ...rest } = values;
+function changesTo(
+  row: Transaction,
+  { tagIds, parts: partValues, ...rest }: Values,
+  isTransfer: (categoryId: string | null) => boolean,
+) {
+  const crossesTransfer = isTransfer(row.categoryId) !== isTransfer(rest.categoryId);
   const before = valuesOf(row);
   const isChanged = (key: keyof typeof rest) => {
     if (key === 'payeeName' || key === 'notes') return stored(rest[key]) !== stored(before[key]);
@@ -80,12 +88,14 @@ function changesTo(row: Transaction, values: Values, crossesTransfer: boolean) {
   };
   const addTagIds = tagIds.filter((id) => !row.tagIds.includes(id));
   const removeTagIds = row.tagIds.filter((id) => !tagIds.includes(id));
+  const parts = changedParts(row.parts, partValues, isTransfer);
   return {
     ...Object.fromEntries(
       Object.entries(rest).filter(([key]) => isChanged(key as keyof typeof rest)),
     ),
     ...(addTagIds.length > 0 && { addTagIds }),
     ...(removeTagIds.length > 0 && { removeTagIds }),
+    ...(parts && { parts }),
   };
 }
 
@@ -121,6 +131,15 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
   const crossesTransfer = (from: string | null, to: string | null) =>
     isTransfer(from) !== isTransfer(to);
 
+  const form = useForm<Values>({
+    defaultValues: { ...valuesOf(row), ...(!row && accountId && { accountId }) },
+    resolver: (values, context, options) => {
+      if (row) return checkUpdate(changesTo(row, values, isTransfer) as Values, context, options);
+      const { parts: _, ...whole } = values;
+      const parts = changedParts([], values.parts, isTransfer);
+      return checkCreate({ ...whole, ...(parts && { parts }) } as Values, context, options);
+    },
+  });
   const {
     control,
     formState,
@@ -131,30 +150,33 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
     setFocus,
     setValue,
     watch,
-  } = useForm<Values>({
-    defaultValues: { ...valuesOf(row), ...(!row && accountId && { accountId }) },
-    resolver: (values, context, options) => {
-      if (!row) return checkCreate(values, context, options);
-      const crosses = crossesTransfer(row.categoryId, values.categoryId);
-      return checkUpdate(changesTo(row, values, crosses) as Values, context, options);
-    },
-  });
+  } = form;
   const own = useRef(ownExclusions(row));
   /** The category that was filled in because of the payee, and not chosen. */
   const suggested = useRef<string | null>(null);
   const addsAnother = useRef(false);
 
+  /** The owner tried to save while the parts did not add up. */
+  const [isRefused, setIsRefused] = useState(false);
   const [formKey, setFormKey] = useState(0);
-  useEffect(() => {
-    if (formKey > 0) setFocus('payeeName');
-  }, [formKey, setFocus]);
 
   const account = reference?.accounts.find(({ id }) => id === watch('accountId'));
   const currency = account?.currency ?? defaultCurrency;
-  const isSplit = !!row && row.parts.length > 0;
+  const isSplit = watch('parts').length > 0;
+  // The button that was pressed to split it, or not to, is gone by then.
+  const wasSplit = useRef(isSplit);
+  useEffect(() => {
+    if (wasSplit.current !== isSplit) setFocus(isSplit ? 'parts.0.categoryId' : 'categoryId');
+    wasSplit.current = isSplit;
+  }, [isSplit, setFocus]);
+  useEffect(() => {
+    if (formKey > 0) setFocus('payeeName');
+  }, [formKey, setFocus]);
   const link = [row, ...(row?.parts ?? [])].find((side) => side?.transfer)?.transfer;
   const other = reference?.accounts.find(({ id }) => id === link?.accountId)?.name;
   const isLinked = !!link;
+  /** The transaction itself and not a part of it is linked, so its amount is that of the transfer. */
+  const isSide = !!row?.transfer;
   const isBusy = save.isPending || remove.isPending;
 
   function startAgain() {
@@ -162,6 +184,7 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
     reset({ ...valuesOf(), date, accountId });
     own.current = ownExclusions();
     suggested.current = null;
+    setIsRefused(false);
     // Fields made anew also forget text they could not read.
     setFormKey((key) => key + 1);
   }
@@ -170,6 +193,13 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
     // Read now, because checking the values takes a moment.
     const another = addsAnother.current;
     void handleSubmit((checked) => {
+      const { amount, parts } = getValues();
+      const partAmounts = parts.map((part) => part.amount);
+      if (parts.length > 0 && restOf(amount ?? 0, partAmounts) !== 0) {
+        setIsRefused(true);
+        // Beside the line that says what is wrong, which may be out of view.
+        return setFocus(`parts.${parts.length - 1}.amount`);
+      }
       const json = checked as TransactionCreate | TransactionUpdate;
       if (Object.keys(json).length === 0) return onOpenChange(false);
       save.mutate(json, {
@@ -199,10 +229,30 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
     setValue('categoryId', categoryId, { shouldDirty: true });
   }
 
+  function split() {
+    const categoryId = getValues('categoryId');
+    const isOut = isTransfer(categoryId);
+    const first = {
+      ...emptyPart(categoryId),
+      excludeFromPlan: isOut,
+      excludeFromReports: isOut,
+    };
+    setValue('parts', [first, emptyPart()], { shouldDirty: true });
+    changeCategory(null);
+    setIsRefused(false);
+  }
+
+  /** The whole gets the category of the first part, which is the one it had before it was split. */
+  function removeSplit() {
+    const [first] = getValues('parts');
+    setValue('parts', [], { shouldDirty: true });
+    changeCategory(first?.categoryId ?? null);
+  }
+
   function changePayee(name: string, payee: PayeeRef | null) {
     setValue('payeeName', name, { shouldDirty: true });
     const categoryId = getValues('categoryId');
-    if (row || (categoryId !== null && categoryId !== suggested.current)) return;
+    if (row || isSplit || (categoryId !== null && categoryId !== suggested.current)) return;
     suggested.current = payee?.defaultCategoryId ?? null;
     if (categoryId !== suggested.current) changeCategory(suggested.current);
   }
@@ -252,8 +302,9 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
         />
         {isLinked && (
           <p className="rounded-lg bg-muted px-3 py-2 text-muted-foreground">
-            This is linked to a transfer in {other ?? 'another account'}. Its date, amount and
-            account stay as they are, so that both sides agree.
+            {isSide ? 'This is' : 'A part of this is'} linked to a transfer in{' '}
+            {other ?? 'another account'}. {isSide ? 'Its date, amount' : 'The date'} and account
+            stay as they are, so that both sides agree.
           </p>
         )}
         <div className="grid gap-4 sm:grid-cols-2">
@@ -264,15 +315,10 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
               <Field
                 label="Amount"
                 error={fieldState.error?.message}
-                hint={isSplit && 'The sum of the parts below'}
+                hint={isSplit && 'What the parts below add up to'}
               >
                 {(props) => (
-                  <MoneyInput
-                    {...field}
-                    {...props}
-                    currency={currency}
-                    readOnly={isSplit || isLinked}
-                  />
+                  <MoneyInput {...field} {...props} currency={currency} readOnly={isSide} />
                 )}
               </Field>
             )}
@@ -319,7 +365,22 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
             />
           )}
         </div>
-        {isSplit && <Parts row={row} currency={currency} />}
+        {isSplit ? (
+          <SplitEditor
+            form={form as unknown as UseFormReturn<{ amount: number | null; parts: PartValues[] }>}
+            currency={currency}
+            linkOf={(partId) => row?.parts.find(({ id }) => id === partId)?.transfer}
+            isRefused={isRefused}
+            onRemoveSplit={removeSplit}
+          />
+        ) : (
+          !isSide && (
+            <Button variant="outline" size="sm" onClick={split}>
+              <Split aria-hidden />
+              Split into parts
+            </Button>
+          )
+        )}
         <Controller
           control={control}
           name="tagIds"
@@ -374,33 +435,5 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
         </div>
       </Fragment>
     </FormDialog>
-  );
-}
-
-function Parts({ row, currency }: { row: Transaction; currency: Currency }) {
-  const { data } = useReference();
-  const nameOf = (categoryId: string | null) =>
-    categoryId === null
-      ? 'Uncategorised'
-      : (data?.categories.find(({ id }) => id === categoryId)?.name ?? 'Unknown');
-  return (
-    <Field
-      label="Parts"
-      hint="The parts can be read here. Changing them comes with a later version."
-    >
-      <ul aria-label="Parts" className="divide-y rounded-lg border">
-        {row.parts.map((part) => (
-          <li key={part.id} className="flex items-baseline justify-between gap-3 px-3 py-2">
-            <span className="min-w-0">
-              <span className="block truncate">{nameOf(part.categoryId)}</span>
-              {part.notes && (
-                <span className="block truncate text-xs text-muted-foreground">{part.notes}</span>
-              )}
-            </span>
-            <Money amount={part.amount} currency={currency} tone="direction" />
-          </li>
-        ))}
-      </ul>
-    </Field>
   );
 }

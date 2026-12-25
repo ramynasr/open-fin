@@ -59,7 +59,7 @@ const fields = {
   excludeFromReports: z.boolean(),
 };
 
-const { amount, categoryId, tagIds, notes, excludeFromPlan, excludeFromReports } = fields;
+const { categoryId, notes, excludeFromPlan, excludeFromReports } = fields;
 /**
  * A part of a split. One that is there already comes with its `id`, and besides its amount only
  * needs what changes.
@@ -67,9 +67,9 @@ const { amount, categoryId, tagIds, notes, excludeFromPlan, excludeFromReports }
 const partInput = z
   .strictObject({
     id: idSchema,
-    amount,
+    amount: fields.amount,
     categoryId,
-    tagIds,
+    tagIds: fields.tagIds,
     notes,
     excludeFromPlan,
     excludeFromReports,
@@ -117,16 +117,14 @@ const bulkTarget = z.discriminatedUnion('kind', [
 ]);
 export type BulkTarget = z.infer<typeof bulkTarget>;
 
-const { payeeName, categoryId, notes, reviewed, flag, excludeFromPlan, excludeFromReports } =
-  fields;
 const bulkChanges = z
   .strictObject({
-    payeeName,
+    payeeName: fields.payeeName,
     categoryId,
     ...tagChanges,
     notes,
-    reviewed,
-    flag,
+    reviewed: fields.reviewed,
+    flag: fields.flag,
     excludeFromPlan,
     excludeFromReports,
   })

@@ -5,7 +5,7 @@ import type { TransactionRow } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
 import { renderWithReference, testId } from '@/web/lib/testing';
 import { nameOf, transactionsQuery } from './queries';
-import { stubServer, testRow } from './testing';
+import { partlyFound, stubServer, testRow } from './testing';
 import { useTransactionEditor } from './use-transaction-editor';
 
 afterEach(() => {
@@ -28,6 +28,7 @@ function Page() {
             <button type="button" onClick={() => editor.edit(row)}>
               {nameOf(row)}
             </button>
+            <span>{`${row.matchedAmount} of ${row.amount}`}</span>
           </li>
         ))}
       </ul>
@@ -50,7 +51,8 @@ async function show(rows: TransactionRow[], answer: (body: unknown) => object | 
   return () => sent.filter(({ method }) => method !== 'GET');
 }
 
-const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
+const field = (name: string) =>
+  screen.getByLabelText<HTMLInputElement>(name, { selector: 'input, textarea' });
 const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const isClosed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -98,6 +100,26 @@ it('shows what was just saved when the row is opened again before the list is ba
   press('Save');
   await waitFor(() => expect(sent()).toHaveLength(2));
   expect(sent()[1]?.body).toEqual({ notes: 'Again' });
+});
+
+it('counts the same parts of a split until the list is back', async () => {
+  const row = testRow(100, partlyFound(100));
+  const { matchedAmount: _, matchedPartIds: __, ...transaction } = row;
+  const [first, second] = row.parts;
+  if (!first || !second) throw new Error('It is not split');
+  const answers = [
+    { ...transaction, amount: -1000, parts: [{ ...first, amount: -700 }, second] },
+    { ...transaction, amount: -1000, categoryId: testId(11), parts: [] },
+  ];
+  await show([row], () => answers.shift() ?? null);
+  expect(screen.getByText('-600 of -900')).toBeTruthy();
+  for (const text of ['-700 of -1000', '-1000 of -1000']) {
+    fireEvent.click(screen.getByText('Harbour Bakery'));
+    type('Notes', text);
+    press('Save');
+    await isClosed();
+    expect(screen.getByText(text)).toBeTruthy();
+  }
 });
 
 it('takes a deleted row away before the list is back', async () => {

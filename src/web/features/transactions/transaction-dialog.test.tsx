@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { today } from '@/shared/dates';
 import type { TransactionRow } from '@/shared/transactions';
@@ -192,30 +192,6 @@ it('leaves a transfer out of the totals, and brings it back with another categor
     excludeFromPlan: true,
     excludeFromReports: false,
   });
-});
-
-it('shows the parts of a split, and edits what belongs to the whole', async () => {
-  const part = { ...testRow(0), derivedExclusions: undefined, notes: null };
-  open(
-    testRow(100, {
-      amount: -900,
-      categoryId: null,
-      parts: [
-        { ...part, id: testId(101), amount: -600, categoryId: testId(11), notes: 'Bread' },
-        { ...part, id: testId(102), amount: -300, categoryId: testId(14) },
-      ],
-    }),
-  );
-  const parts = within(screen.getByRole('list', { name: 'Parts' }));
-  expect(parts.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
-    expect.stringMatching(/Groceries.*Bread.*6\.00/),
-    expect.stringMatching(/Fuel.*3\.00/),
-  ]);
-  expect(screen.queryByRole('combobox', { name: /^Category: / })).toBeNull();
-  expect(field('Amount').readOnly).toBe(true);
-  type('Notes', 'Big shop');
-  press('Save');
-  expect((await changes())?.body).toEqual({ notes: 'Big shop' });
 });
 
 it('locks what a linked transfer shares with its other side', () => {
