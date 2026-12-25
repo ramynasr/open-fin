@@ -108,7 +108,7 @@ test('two categories with a target: this month, the average, the year and the li
 });
 
 test('the lines of this month open in the register', async ({ page, app }) => {
-  const { inMonth } = readTracked(app.databasePath, ['Dining', 'Delivery', 'Coffee and treats']);
+  const { inMonth } = readTracked(app.databasePath, ['Dining', 'Coffee and treats']);
   test.skip(inMonth(thisMonth).length === 0, 'Nothing is spent on this yet this month');
   await page.goto('/trackers');
   await page.getByRole('link', { name: 'Eating out' }).click();
@@ -116,7 +116,7 @@ test('the lines of this month open in the register', async ({ page, app }) => {
   await expect(page).toHaveURL(/\/transactions\?/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Transactions');
   const active = page.getByRole('group', { name: 'Active filters' });
-  await expect(active).toContainText('Category: Dining, Coffee and treats or Delivery');
+  await expect(active).toContainText('Category: Dining or Coffee and treats');
   await expect(active).toContainText('Kind: Spending');
   await expect(page.locator('tr[aria-level="1"]').first()).toBeVisible();
   expect(await overflow(page)).toBe(0);

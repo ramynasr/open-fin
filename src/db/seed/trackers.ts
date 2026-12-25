@@ -14,8 +14,8 @@ const demo: Demo[] = [
   {
     name: 'Eating out',
     kind: 'category',
-    items: ['Dining', 'Delivery', 'Coffee and treats'],
-    monthlyTarget: 110_000,
+    items: ['Dining', 'Coffee and treats'],
+    monthlyTarget: 80_000,
   },
   { name: 'Groceries', kind: 'category', items: ['Groceries'], monthlyTarget: 130_000 },
   {
