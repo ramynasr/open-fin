@@ -126,7 +126,15 @@ export function FormDialog({
       ? [SheetContent, 'data-[side=right]:w-full']
       : [DialogContent, 'flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden'];
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : requestClose())}>
+    <Dialog
+      open={open}
+      onOpenChange={(next, { reason, event }) => {
+        // The second click of a double click lands outside the dialog that the first one opened.
+        if (reason === 'outside-press' && event instanceof MouseEvent && event.detail > 1) return;
+        if (next) onOpenChange(true);
+        else requestClose();
+      }}
+    >
       <Content finalFocus={finalFocus} className={cn('gap-0 p-0', look, widths[variant][size])}>
         {form}
       </Content>

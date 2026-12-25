@@ -42,6 +42,19 @@ describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
     expect(button('Cancel')).not.toContain('text-destructive');
   });
 
+  it('stays open for the second click of a double click that opened it, and closes on another', () => {
+    const { onOpenChange } = open();
+    const pressOutside = (detail: number) => {
+      const backdrop = document.querySelector('[data-slot$="overlay"]') as HTMLElement;
+      fireEvent.pointerDown(backdrop, { button: 0 });
+      fireEvent.click(backdrop, { detail });
+    };
+    pressOutside(2);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    pressOutside(1);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
   it('asks before it drops unsaved changes', async () => {
     const { onOpenChange } = open({ dirty: true });
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
