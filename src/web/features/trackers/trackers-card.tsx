@@ -1,13 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import type { Tracker } from '@/shared/trackers';
-import { type CardProps, cardLink, OverviewCard } from '@/web/components/overview-card';
+import {
+  type CardProps,
+  cardLink,
+  OtherCurrencies,
+  OverviewCard,
+} from '@/web/components/overview-card';
 import { formatMonth } from '@/web/lib/date-text';
 import { trackersQuery } from './queries';
-import { MonthSoFar, StateBadge, TrackerNotes } from './tracker-parts';
+import { MissingNotes, MonthSoFar, StateBadge } from './tracker-parts';
+
+const shown = 4;
 
 /** The first few trackers, for the overview. */
-export function TrackersCard({ title, most = 4 }: CardProps & { most?: number }) {
+export function TrackersCard({ title }: CardProps) {
   return (
     <OverviewCard
       title={title}
@@ -28,13 +35,13 @@ export function TrackersCard({ title, most = 4 }: CardProps & { most?: number })
       {({ trackers }) => (
         <>
           <ul className="space-y-4">
-            {trackers.slice(0, most).map((tracker) => (
+            {trackers.slice(0, shown).map((tracker) => (
               <li key={tracker.id}>
                 <Row tracker={tracker} />
               </li>
             ))}
           </ul>
-          {trackers.length > most && (
+          {trackers.length > shown && (
             <p>
               <Link to="/trackers" className={cardLink}>
                 All {trackers.length} trackers
@@ -66,13 +73,12 @@ function Row({ tracker }: { tracker: Tracker }) {
           {figures.state !== 'under' && (
             <StateBadge figures={figures} target={settings.monthlyTarget} />
           )}
+          <OtherCurrencies amounts={figures.others.month} />
         </>
       ) : (
-        <>
-          <span className="font-medium">{name}</span>
-          <TrackerNotes tracker={tracker} />
-        </>
+        <span className="font-medium">{name}</span>
       )}
+      <MissingNotes tracker={tracker} />
     </Link>
   );
 }
