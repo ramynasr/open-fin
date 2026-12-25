@@ -38,6 +38,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   text-pattern.ts      regular expressions that somebody typed, matched in linear time
   exclusions.ts        what a new category does to the exclusions of a line
   recurrence.ts        the dates on which something that repeats falls due; see "Recurring"
+  projection.ts        what accounts will hold, day by day; see "Projected balances"
   <feature>.ts         request/response schemas and types for one feature
 src/db/
   schema/<feature>.ts  Drizzle tables (complete schema lands in the foundation PR)
@@ -361,13 +362,50 @@ preview showed. `runRules` does the same for a single row, without the pauses an
 - `match_count` counts the transactions a rule decided something about, in real runs only, never in a
   preview. The demo data makes these counts up, like everything else in it.
 
+In the browser, `src/web/features/rules/` has the page, the form and the preview. `useRuleFrom` opens
+the form for a rule like a transaction, as does `/settings/rules?like=<transaction id>`, and
+`/settings/rules?rule=<id>` opens that of a stored one. Whatever
+changes existing transactions shows a preview first, and its button states the count; there is no undo.
+
+- Every rule comes with a `version`, which stands for what its form holds. A change, a switch and a move
+  send the one they were shown, and get a 409 `rule_changed` when the rule is another by now, so a form
+  that is out of date never takes back what another window did. It keeps what was typed and offers to
+  load the rule again. Moving a rule, using it or turning it on or off leaves its version as it is.
+- The form never drops a condition by itself: when all accounts of a rule are gone, it asks which to look
+  in now.
+- `useOfferRule` gives a function to call after the owner has given a transaction another category, or
+  taken it away. It asks `GET /api/rules/offer`, where `planOffer` in
+  `src/server/features/rules/offer.ts` says what to offer.
+
+**What an offer promises.** "Always" is only offered for a rule that was tried: `runOnDrafts`, the same
+step an import goes through, runs with it over the bank's text of the transaction, once with each payee
+that an import can give that text. A rule above it that also looks at the amount or the account must
+not be able to decide otherwise for another amount. When nothing passes, the offer is the filled-in
+form, and no message says "always".
+
+- A rule there is only gets another category, and only when it is on, looks for a text alone, does not
+  stop the others and does nothing else than give a category, or a name to the payee, which the message
+  then says. Otherwise there is a new rule above all others. "Always" never turns a rule on or moves one.
+- The new rule also wins over an older one for some amounts or accounts. The message says that it goes to
+  the top, and names those rules (`over`).
+- A rule with a pattern is never changed, because a large import may leave it out. One that looks for a
+  pattern in the payee is taken to fit, because the import can give a name that no one knows yet.
+- With a bank text the rule looks for that. One for the payee is only made where there is no text.
+- After an entry by hand the offer is about entries by hand, and says so. It changes no rule that names
+  payees for imports; the next import that files such a row otherwise has an offer of its own.
+  The rule also looks at imports that come with that name, and the message says that too.
+- An imported row without any text gets the form: the next one like it has no payee to go by.
+- It is worked out again when the owner says yes. If another rule is needed by then, it asks once more.
+
 **Rules never hold up the server.** They run over every transaction, on the one thread there is.
 
 - What a rule costs is counted in steps (`Work`), not in time, so it does not depend on how busy the
   machine is. After every slice of about 20 ms other requests get their turn.
-- One rule may take a second or two and all of them together some ten. Beyond that a preview or a run
-  answers 422 `rule_too_slow` and names the rule in `details.ruleId`. An import leaves that rule out for
-  all of its rows, not only for those that were left, and goes on.
+- One rule may take a second or two and all of them together some ten. A rule that needs more is left
+  out for all rows, not only for those that were left, and the others go on: in an import, a preview
+  and a run alike. `slowRuleIds` names it. Only when it is the one that is previewed or run by itself is
+  the answer 422 `rule_too_slow`, with its id in `details.ruleId`; that one always gets its own second
+  or two, whatever the others took.
 - A preview stops when whoever asked for it has left. Give `previewRules` the signal of the request.
 - A rule is refused when it is saved with patterns that are too large, by themselves or together. There
   is room for 300 rules, and the lists in a rule have limits too. It adds at most 10 tags, because each
@@ -482,7 +520,8 @@ are not replaced.
 
 *Two transactions that become one*, as when an import finds that a row is there twice: what points to the one that
 goes has to move to the one that stays before it is deleted. That includes the link of a goal's entry
-(`goal_entries.transaction_id`), which the database would otherwise only empty.
+(`goal_entries.transaction_id`), which the database would otherwise only empty. **This is not done yet:**
+nothing merges transactions so far. The import is to do it where it merges them, with a test.
 
 **Seed modules.** Add `src/db/seed/<feature>.ts` exporting `(context: SeedContext) => void` and list it
 in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.random`, never the clock
@@ -525,7 +564,9 @@ change their amounts, dates or categories, because the other modules rely on the
 - Accounts, categories, tags and payees for pickers and names come from `useReference()`, one query
   for the whole app; never fetch these lists again. It includes closed and hidden records, so that
   an old transaction can name them: leave those out wherever something new is chosen.
-- Forms: `react-hook-form` + zod resolver using the shared schema.
+- Forms: `react-hook-form` + zod resolver using the shared schema. The form of a rule is an exception and
+  keeps its values itself: they are texts and choices that `readValues` turns into the nested conditions
+  and actions of a rule, and the preview needs that whole rule after every keystroke.
 - Search params are text: `?page=2` gives `'2'`, and nothing is taken for JSON. Keep them as text in
   `validateSearch` too, and convert them in the page: after a conversion there, a `Link` to the same
   URL is no longer marked as active. A page declares its own params with `ownSearch`
@@ -605,7 +646,8 @@ invented data in all its states.
   rows are loaded, and before that the table offers it.
 - A control in a cell gets a key with `aria-keyshortcuts="T"`, which presses it in the active row, and
   `tabIndex={-1}`, because the table is one Tab stop. Say what the keys do in `keyHelp`, which screen
-  readers read out with the table, and in the control's `title`.
+  readers read out with the table, and in the control's `title`. The cards of a narrow screen have
+  controls of their own, so say in `cardKeyHelp` which keys those take.
   Reset the selection when the query changes, and call `pruneSelection` when a complete list
   refreshes without some of its rows. A list with pages may do so too if a refresh loads as many pages
   as before. Give the query as `queryKey` too, so that the table goes back to
@@ -783,8 +825,29 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - `/reports` keeps all of this in its URL under the same names, with `chart` for the drawing,
   `view=matrix` for a table with a column per period and `saved` for the saved report it came from.
   `src/web/features/reports/` has `useReport` and `reportLinesOptions` in `queries.ts`, `LinesPanel` in
-  `lines-panel.tsx`, and `ReportChart`, `GroupTable`, `ReportMatrix` and `NetTable`, which draw one
-  currency of a report.
+  `lines-panel.tsx` with the `RegisterLink` from a figure to the register, and `ReportChart`,
+  `GroupTable`, `ReportMatrix` and `NetTable`, which draw one currency of a report.
+
+### One category, payee or tag
+
+`/reports/category/<id>`, `/reports/payee/<id>` and `/reports/tag/<id>` show everything about one group.
+In place of an id there can be any other key of a group: `none`, or `own_<id>`. To open the page use
+`useOpenDetail` from `src/web/features/reports/detail-search.ts`, which remembers where it came from in
+`back`, or `detailLink` for a link on the page itself.
+
+- `GET /api/reports/detail` takes `by`, `key`, `type`, `excluded` and the shared filter. `buildDetail` in
+  `src/shared/detail.ts` makes the answer from one read of the ledger, with `buildReport` for every
+  figure. The item itself is no part of the filter: the share needs everything beside it.
+- The figures are for the chosen dates. The bars are whole months: those of the dates, but at least
+  twelve that are over, and the month in progress when the dates reach it. Dates without a first day, or
+  of more than 240 months, have the months from the day the records begin. The answer has them as
+  `months` and, as dates, `bars`: do not work them out again in the browser. The average is over the full
+  months among them from the day the records begin, those without lines included; `span` says which.
+- A category has its sub-categories in it, and each of them has a page as well. Its kind says whether it
+  is about spending or income. For a payee, a tag or no category, `type` does, and is spending without.
+- Refunds always come off here, also when the report it was opened from has them apart.
+- The shares of sub-categories, payees and categories inside it are of the item, not of everything.
+- `isDetailKey` checks a key. An account has no page: pressing one opens its lines.
 
 ## Recurring
 
@@ -857,6 +920,48 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   restore an account. The transactions on other accounts stay and lose their link. Closing an account
   changes nothing about its series except `problem`, so opening it again leaves them as they were.
 
+## Projected balances
+
+`GET /api/calendar/projection` takes a `span` (`2w`, `1m` to `12m`), `account` (ids with a dot between
+them) and `overdue=out`. It answers what those accounts will hold on each day from today, from what is
+known to come. Everyday spending is not in it. The dates are the server's: the answer carries the range,
+and the web app never works one out.
+
+- **The engine** is `project(range, accounts, events)` in `src/shared/projection.ts`: pure, without a
+  clock, and blind to where an event comes from. `lowestPoint` gives the first of the lowest days. Each
+  currency has a projection of its own, and nothing is added up across them.
+- **It starts** from the balance at the end of today, as the accounts pages show it, so what is dated
+  today or earlier is in it already. Balances are signed as everywhere: what is owed is below zero. A
+  month ends the day before the same date.
+- **An open occurrence** counts on its due date, with its own amount or else that of its series. It is
+  marked as an estimate (`isEstimate`) when the amount is that of a series that accepts any amount or a
+  range. Paid ones count through their transaction only, and dismissed ones not at all.
+- **An overdue one** counts as due today and comes first (`day` is today, `date` keeps the real one),
+  unless `overdue=out`.
+- **A transaction dated after today** counts on its date, a split once with its total, a deleted one not.
+- **A transfer** that repeats gives an event on both sides. In a group with both they cancel, and the list
+  shows the pair. When either account is closed it counts on neither side, like any series of a closed
+  account: the series then has the `problem` `account_closed`, which means that nothing should fall due
+  any more. Its dates are kept, so they count again once the account is open. When the accounts no
+  longer have the same currency, only the side that the amount belongs to counts: what arrives is not
+  known. Once a transfer is marked as paid ahead, only the side that was recorded counts until the other
+  is entered, because marking creates no other. The page says so.
+- **A known balance** for a day to come is an event with the source `balance` when it differs from what
+  leads up to it. The owner cannot give one (`future_date`), but a bank can report one ahead of its day.
+  So each day is what the accounts pages will show, plus what is only expected: an amount expected by
+  then still counts on top of that balance.
+- **Which accounts**: the open cash accounts, or all open ones when there is none. Hidden and closed ones
+  count only when asked for by id. Being left out of the plan or reports makes no difference here.
+- **Running short** (`shortfall`) is the first day an account ends below zero, or a credit account past
+  its limit. A loan, and a card without a limit, never does.
+- When `horizon` is before the end of the range, repeating items are missing after it. The page says so.
+- **To add a source**, such as refunds that are expected: add a member to `ExpectedEvent` in
+  `src/shared/calendar.ts`, read its events in `readProjection`, and say what it is in
+  `src/web/features/calendar/event-text.tsx`. The engine stays as it is.
+- A request reads the balances once with `balancesOf(db, accountIds, dates)`, the occurrences once with
+  `listOccurrences`, and the later transactions once. Use the same two functions for any other view of
+  what is to come.
+
 ## Comparing periods
 
 One rule holds everywhere in the app: a finished period is compared with whole periods, and one in
@@ -899,7 +1004,9 @@ in the comparison. Each also has what it is compared with, the running total per
 uncategorised or not reviewed.
 
 `/spending` keeps its settings in its URL. Without `period` a link moves with today. Pressing a group
-goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in.
+goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in,
+and opens [its page](#one-category-payee-or-tag) with the dates of the period, or of all twelve from the
+grid. Everything else, and figures of a single one of the twelve, open their lines.
 
 ## Trackers
 
@@ -953,8 +1060,11 @@ it pure and given today by the caller.
 
 - Money goes only into an active goal, an open account of the kind `cash` in the goal's currency, and never
   more than the account has available. What comes out needs neither an active goal nor an open account.
-- An edit that puts more into an account follows the rules of a new entry. A withdrawal can change into the
-  other kind, for money that was taken back and then spent on the goal after all. No other kind changes.
+- Every change that sets more aside in an account follows the rules of a new entry. So does undoing a
+  withdrawal: to lower, move or delete one of a completed goal or from a closed account, the owner first
+  reopens the goal or the account, and the refusal says so.
+- A withdrawal can change into the other kind, for money that was taken back and then spent on the goal after
+  all, or grow, whatever the state of either. No other kind changes.
 - An account that goals use keeps its currency and kind, until another usual account or none (null) is
   chosen and no entry is left there. An archived goal blocks nothing.
 - When the balance later falls below what is set aside, no entry changes. `available` is negative, the goal
@@ -993,8 +1103,10 @@ amount of a goal that is behind.
 | this one and later | the larger of `due` and `contributed`, − `released` |
 
 - **A month that is over is a fact.** No change to the target, a date, the monthly amount or the state of a goal
-  changes it, and nothing is due in it any more. Only its entries count, so correcting one of those does change
-  it. What a missed month left out is part of what is due later.
+  changes it, and nothing is due in it any more. What a missed month left out is part of what is due later.
+- Only its entries are the facts, so a month that is over still changes in two ways: when one of its entries is
+  corrected, deleted or added with an earlier date, and when an account is deleted, which takes the entries
+  there along: six months of 100.00 are then 0.00.
 - **Releases** come off in full, not only up to the amount of the month: with 200.00 due, 500.00 in and 350.00 out,
   150.00 counts. They do not have to go in again in the same month; the months after it make up for them.
 - For months to come, those before are taken to go as planned. The opening amount is in no month.
@@ -1004,11 +1116,17 @@ amount of a goal that is behind.
 
 - **Spending from a goal.** The plan took the money off when it was set aside, so a purchase paid from it must
   not count as spending again. `purchases` has the transactions that `withdraw_spent` entries are linked to, by
-  the date of the transaction, each with the amount that came from the goal. The plan leaves that amount out of
-  other spending. A purchase without a link counts twice; nothing else can tell. Neither a deleted
-  transaction nor one in another currency is in it.
-- **Only the switch of the goal decides** whether it is part of the plan, for past months too. That its account
-  is left out of the plan (`excludeFromPlan`) changes nothing here.
+  the date of the transaction, each with the amount to leave out of other spending. A purchase without a link
+  counts twice; nothing else can tell. Neither a deleted transaction nor one in another currency is in it.
+- **Never more than was spent.** All amounts of one transaction together, over all goals in the plan, are at
+  most what it counts as spending in the plan: 30.00 for a purchase of 30.00 with 100.00 linked to it, and
+  50.00 for one of 50.00 linked to two entries of 50.00, of which the first has it all. A transfer, income
+  and what is left out of the plan are not in it at all.
+- **A split** is named as a whole, with at most what its spending parts add up to. The plan has to choose
+  which of those parts, and so which categories, to reduce by the amount. That is for F23 to decide.
+- **Only the switch of the goal decides** whether it is part of the plan, for past months too. The switch only
+  changes what is shown: off and on again gives the same figures. That the account of a goal is left out of
+  the plan (`excludeFromPlan`) changes nothing in what the goal takes.
 
 **The end of a goal.** A completed goal keeps what is set aside until it is withdrawn, and takes no more.
 Archiving needs nothing set aside, and closes the entries. Reopening undoes either.

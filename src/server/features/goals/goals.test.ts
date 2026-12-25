@@ -10,6 +10,7 @@ import { goalsInPlan } from '../../lib/goals.ts';
 import { accountBalance } from '../../lib/ledger.ts';
 import {
   addAccount,
+  addCategory,
   addPayee,
   addTransaction,
   createTestDb,
@@ -377,6 +378,55 @@ describe('what goes in and what comes out', () => {
     expect((await read(goal.id)).goal.saved).toBe(18_000);
   });
 
+  describe.each(['closed account', 'completed goal'])('a withdrawal and a %s', (state) => {
+    it.each(['withdraw_spent', 'withdraw_released'] as const)(
+      'is not undone, not even in part, but can be more or of the other kind: %s',
+      async (kind) => {
+        const goal = await make({ opening: [{ accountId: savings, amount: 50_000 }] });
+        // So that moving the withdrawal there would be fine for the other account.
+        await added(goal.id, { accountId: chequing, amount: 45_000 });
+        const { entries } = await added(goal.id, { kind, amount: 40_000 });
+        const out = `/${goal.id}/entries/${entries.find((entry) => entry.kind === kind)?.id}`;
+        const reopen = async (isOpen: boolean) => {
+          const { status } =
+            state === 'closed account'
+              ? await requester(app, '/api/accounts')('PATCH', `/${savings}`, { closed: !isOpen })
+              : await call('PATCH', `/${goal.id}`, { status: isOpen ? 'active' : 'completed' });
+          expect(status).toBe(200);
+        };
+        await reopen(false);
+        const stored = await read(goal.id);
+
+        const refused =
+          state === 'closed account'
+            ? ['closed_account', 'Savings is closed. Reopen the account to set money aside in it.']
+            : ['not_active', 'This goal is completed. Reopen the goal to set more aside.'];
+        const undo = {
+          lower: () => call('PATCH', out, { amount: 10_000 }),
+          delete: () => call('DELETE', out),
+          move: () => call('PATCH', out, { accountId: chequing }),
+        };
+        for (const [name, request] of Object.entries(undo)) {
+          const { status, body } = await request();
+          expect([status, body.error?.code, body.error?.message], name).toEqual([422, ...refused]);
+          expect(await read(goal.id), name).toEqual(stored);
+        }
+
+        const setAside = async () => (await read(goal.id)).goal.setAside;
+        expect((await call('PATCH', out, { amount: 45_000 })).status).toBe(200);
+        expect(await setAside()).toBe(50_000);
+        const other = kind === 'withdraw_spent' ? 'withdraw_released' : 'withdraw_spent';
+        expect((await call('PATCH', out, { kind: other, notes: 'Other' })).status).toBe(200);
+        expect(await setAside()).toBe(50_000);
+
+        await reopen(true);
+        expect((await call('PATCH', out, { amount: 10_000 })).status).toBe(200);
+        expect(await setAside()).toBe(85_000);
+        expect((await call('DELETE', out)).status).toBe(200);
+      },
+    );
+  });
+
   it('can say later that a withdrawal was for the goal, or that it was not', async () => {
     const goal = await make({ targetAmount: 100_000 });
     await added(goal.id, { amount: 100_000 });
@@ -458,6 +508,11 @@ describe('changing a goal', () => {
       expect((await call('PATCH', `/${goal.id}`, change)).status).toBe(200);
       expect(past(), JSON.stringify(change)).toEqual([10_000, 0]);
     }
+    // Out of the plan it is not shown, and nothing is lost by that.
+    await call('PATCH', `/${goal.id}`, { includeInPlan: false });
+    expect(past()).toEqual([0, 0]);
+    await call('PATCH', `/${goal.id}`, { includeInPlan: true });
+    expect(past()).toEqual([10_000, 0]);
   });
 
   it('deletes it with its entries, which frees the money', async () => {
@@ -598,4 +653,58 @@ it('tells the plan what was bought from a goal, in the month of the purchase', a
   expect(plan('2026-04')).toEqual([['Bike', [{ transactionId: april, amount: 8_000 }]]]);
   expect(plan('2026-05')).toEqual([['Bike', [{ transactionId: may, amount: 7_500 }]]]);
   expect(plan('2026-03')).toEqual([]);
+});
+
+it('leaves out no more of a purchase than it counts as spending', async () => {
+  const openWith = (name: string, includeInPlan = true) =>
+    make({ name, includeInPlan, opening: [{ accountId: savings, amount: 30_000 }] });
+  const goal = await openWith('Bike');
+  const other = await openWith('Trip');
+  const apart = await openWith('Not in the plan', false);
+  const food = addCategory(db, 'Food').id;
+  const moves = addCategory(db, 'Moves', { kind: 'transfer' }).id;
+  const add = (amount: number, categoryId: string | null = food) =>
+    addTransaction(db, { accountId: chequing, amount, categoryId, date: '2026-05-02' }).id;
+  const spend = (transactionId: string, amount: number, goalId = goal.id) =>
+    added(goalId, { kind: 'withdraw_spent', amount, transactionId });
+
+  const small = add(-3_000);
+  await spend(small, 10_000);
+  const shared = add(-5_000);
+  // What this goal set aside was never taken off the plan, so it uses up nothing.
+  await spend(shared, 5_000, apart.id);
+  await spend(shared, 4_000);
+  await spend(shared, 5_000, other.id);
+  await spend(shared, 100);
+  for (const id of [add(-2_000, moves), add(2_000), add(2_000, null)]) await spend(id, 1_000);
+  const hidden = add(-1_000);
+  db.update(transactions).set({ excludeFromPlan: true }).where(eq(transactions.id, hidden)).run();
+  await spend(hidden, 1_000);
+  // Of 60.00, 45.00 is spending: 50.00 less a refund of 5.00.
+  const split = add(-6_000);
+  for (const [amount, categoryId] of [
+    [-5_000, food],
+    [500, food],
+    [-1_500, moves],
+  ] as const) {
+    db.insert(transactions)
+      .values({
+        ...{ accountId: chequing, amount, categoryId, date: '2026-05-02', parentId: split },
+        excludeFromPlan: categoryId === moves,
+      })
+      .run();
+  }
+  await spend(split, 6_000);
+
+  expect(goalsInPlan(db, '2026-05', today()).map((row) => [row.name, row.purchases])).toEqual([
+    [
+      'Bike',
+      [
+        { transactionId: small, amount: 3_000 },
+        { transactionId: shared, amount: 4_000 },
+        { transactionId: split, amount: 4_500 },
+      ],
+    ],
+    ['Trip', [{ transactionId: shared, amount: 1_000 }]],
+  ]);
 });

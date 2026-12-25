@@ -155,19 +155,21 @@ function checkNotFuture(date: string) {
 /**
  * Changes entries, and refuses the change as a whole when more would be set aside in an account than it
  * holds today. An account that is short already, because its balance fell, only refuses what would make
- * it worse. `goalId` is checked for taking out more than was there on any day.
+ * it worse. Whatever way more is set aside, by a new entry, an edit or a withdrawal that is undone, the
+ * goal has to be active and the account open. `goalId` is also checked for taking out more than was there
+ * on any day.
  */
 function changeEntries(db: Db, goalId: string, change: () => void) {
   const before = goalsByAccount(db);
   change();
   const after = goalsByAccount(db);
   const readFree = accountReader(db, after);
-  const { goal, entries } = findRecord(db, goalId);
+  const record = findRecord(db, goalId);
+  const { goal, entries } = record;
   for (const [accountId, { setAside }] of after) {
     const more = setAside - (before.get(accountId)?.setAside ?? 0);
     if (more <= 0) continue;
-    // Also when a withdrawal is undone: the account may have changed since the goal was archived.
-    const { name, currency } = findFunding(db, accountId, goal.currency);
+    const { name, currency } = checkPut(db, record, accountId);
     const { available } = readFree(accountId);
     if (available >= 0) continue;
     const free = formatMoney(Math.max(0, available + more), currency);
@@ -210,10 +212,14 @@ export function createGoal(db: Db, { opening, ...values }: GoalCreate): Goal {
   });
 }
 
-/** The same for money that goes in, which an account that is closed does not take. */
+/** The same for money that goes in, which a closed account does not take. */
 function findOpen(db: Db, id: string, currency?: Goal['currency']) {
   const account = findFunding(db, id, currency);
-  if (account.closedAt) fail(422, `${account.name} is closed`, { code: 'closed_account' });
+  if (account.closedAt) {
+    fail(422, `${account.name} is closed. Reopen the account to set money aside in it.`, {
+      code: 'closed_account',
+    });
+  }
   return account;
 }
 
@@ -259,9 +265,9 @@ export function deleteGoal(db: Db, id: string) {
 /** Money goes into an active goal and an open account. What comes out needs neither. */
 function checkPut(db: Db, { goal }: GoalRecord, accountId: string) {
   if (goal.status !== 'active') {
-    fail(422, 'This goal is completed. Reopen it to save more.', { code: 'not_active' });
+    fail(422, 'This goal is completed. Reopen the goal to set more aside.', { code: 'not_active' });
   }
-  findOpen(db, accountId, goal.currency);
+  return findOpen(db, accountId, goal.currency);
 }
 
 function checkLink(db: Db, { goal }: GoalRecord, transactionId: string | null | undefined) {
@@ -298,8 +304,7 @@ function findChangeable(db: Db, id: string): GoalRecord {
 export function addEntry(db: Db, goalId: string, values: EntryCreate): GoalDetail {
   return db.transaction((tx) => {
     const record = findChangeable(tx, goalId);
-    if (values.kind === 'contribute') checkPut(tx, record, values.accountId);
-    else findFunding(tx, values.accountId, record.goal.currency);
+    findFunding(tx, values.accountId, record.goal.currency);
     checkNotFuture(values.date);
     checkLink(tx, record, values.transactionId);
     changeEntries(tx, goalId, () =>
@@ -332,10 +337,9 @@ export function updateEntry(db: Db, goalId: string, id: string, changes: EntryUp
       });
     }
     // What stays is not checked: the account may be closed by now, or the linked transaction deleted.
-    const isMoved = next.accountId !== entry.accountId;
-    if (!isWithdrawal && (isMoved || next.amount > entry.amount)) {
-      checkPut(tx, record, next.accountId);
-    } else if (isMoved) findFunding(tx, next.accountId, record.goal.currency);
+    if (next.accountId !== entry.accountId) {
+      findFunding(tx, next.accountId, record.goal.currency);
+    }
     checkNotFuture(next.date);
     if (next.transactionId !== entry.transactionId) checkLink(tx, record, next.transactionId);
     const values = { ...changes, updatedAt: new Date().toISOString() };

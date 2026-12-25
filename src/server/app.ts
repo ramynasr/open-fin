@@ -3,6 +3,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import type { Db } from '../db/client.ts';
 import { accountsRoutes } from './features/accounts/routes.ts';
+import { calendarRoutes } from './features/calendar/routes.ts';
 import { categoriesRoutes } from './features/categories/routes.ts';
 import { dataRoutes } from './features/data/routes.ts';
 import { goalsRoutes } from './features/goals/routes.ts';
@@ -51,6 +52,7 @@ const api = new Hono()
   .route('/overview', overviewRoutes)
   .route('/sync', syncRoutes)
   .route('/recurring', recurringRoutes)
+  .route('/calendar', calendarRoutes)
   .route('/goals', goalsRoutes)
   .route('/plan', planRoutes)
   .route('/notifications', notificationsRoutes)
