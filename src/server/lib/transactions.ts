@@ -47,6 +47,9 @@ interface OnlyWhenNew {
 }
 export type NewPart = Partial<Omit<Editable, (typeof onlyOnParent)[number] | 'deletedAt'>> &
   OnlyWhenNew & {
+    addTagIds?: string[];
+    /** Only for an existing part. */
+    removeTagIds?: string[];
     amount: number;
     /** An existing part, which keeps its links and files. Left out, the part is a new one. */
     id?: string;
@@ -96,11 +99,34 @@ export function createTransaction(db: Db, values: NewTransaction, by: ChangedBy)
 interface SplitOptions {
   /** What the transaction and its parts add up to from now on. */
   amount?: number;
-  /**
-   * The parts the change was made from. When others are stored by now, it is refused with a 409 and
-   * the code `split_changed`. Left out, whatever is stored is replaced.
-   */
-  expected?: { id: string; amount: number }[];
+  /** See `refuseOutdated`. Left out, whatever is stored is replaced. */
+  expected?: SeenSplit;
+}
+
+/** A transaction and its parts, if any, as someone saw them. */
+export interface SeenSplit {
+  amount: number;
+  parts: { id: string; amount: number }[];
+}
+
+/** Answers 409 `split_changed` when the amount or the parts are no longer what a change was made from. */
+export function refuseOutdated(db: Db, transactionId: string, { amount, parts }: SeenSplit) {
+  const { id, parentId, deletedAt } = transactions;
+  const whole = db.select().from(transactions).where(eq(id, transactionId)).get();
+  const stored = db
+    .select()
+    .from(transactions)
+    .where(and(eq(parentId, transactionId), isNull(deletedAt)))
+    .all();
+  const seen = new Map(parts.map((part) => [part.id, part.amount]));
+  const isSame =
+    whole?.amount === amount &&
+    // An id that is given twice is not what anyone saw.
+    parts.length === stored.length &&
+    stored.every((part) => seen.get(part.id) === part.amount);
+  if (!isSame) {
+    fail(409, 'This transaction was changed elsewhere meanwhile', { code: 'split_changed' });
+  }
 }
 
 /**
@@ -120,6 +146,7 @@ export function setParts(
     const before = tx.select().from(transactions).where(isParent).get();
     if (!before) fail(404, 'No such transaction');
     if (before.parentId) fail(422, 'A part of a split cannot be split again');
+    if (expected) refuseOutdated(tx, transactionId, expected);
     const parent = { ...before, amount: amount ?? before.amount };
     const old = tx
       .select()
@@ -127,13 +154,6 @@ export function setParts(
       .where(eq(transactions.parentId, transactionId))
       .all();
     const live = new Map(old.filter((row) => !row.deletedAt).map((row) => [row.id, row]));
-    const isAsExpected =
-      !expected ||
-      (expected.length === live.size &&
-        expected.every((part) => live.get(part.id)?.amount === part.amount));
-    if (!isAsExpected) {
-      fail(409, 'The parts of this split were changed elsewhere', { code: 'split_changed' });
-    }
     if (parts.length > 0 && !addsUp(parent.amount, parts)) {
       fail(422, 'The parts of a split must add up to its amount', { code: 'unbalanced_split' });
     }
@@ -153,8 +173,10 @@ export function setParts(
       const row = id && live.get(id);
       if (row) planned.push(planChange(row, tags.get(row.id), values, options));
       else {
+        const { addTagIds = [], removeTagIds: _, ...own } = values;
         const place = { accountId, date, parentId: transactionId };
-        insertRow(tx, { ...values, categorySource, ...place }, by, tree);
+        const tagIds = [...(own.tagIds ?? []), ...addTagIds];
+        insertRow(tx, { ...own, tagIds, categorySource, ...place }, by, tree);
       }
     }
     writeChanges(tx, planned);

@@ -119,13 +119,18 @@ describe('a split', () => {
 
   it('is not replaced when it is no longer what the change was made from', () => {
     const { id } = createTransaction(db, { ...base(), parts }, 'manual');
+    const { amount } = base();
     const seen = partsOf(id).map((part) => ({ id: part.id, amount: part.amount }));
     const [first, second] = seen.map((part) => part.id);
     const others = [{ id: first, amount: -600 }, { id: second, amount: -300 }, { amount: -100 }];
     // The order does not matter, only what is there.
-    setParts(db, id, others, 'manual', { expected: seen.toReversed() });
+    setParts(db, id, others, 'manual', { expected: { amount, parts: seen.toReversed() } });
     const now = partsOf(id);
-    for (const expected of [seen, [], now.slice(1)]) {
+    const twice = [...now.slice(1), ...now.slice(1, 2)];
+    for (const expected of [
+      ...[seen, [], now.slice(1), twice].map((parts) => ({ amount, parts })),
+      { amount: amount - 1, parts: now },
+    ]) {
       for (const wanted of [parts, []]) {
         expect(() => setParts(db, id, wanted, 'manual', { expected })).toThrow(/changed/);
       }
