@@ -20,12 +20,14 @@ export interface Changes {
   /** Reads the file another way. `answers` are the questions that are settled by that. */
   read: (edit: Edit, answers?: ImportSetup['answers']) => void;
   setUp: (setup: SetupChange) => void;
+  /** Has the import worked out again, with nothing changed. */
+  catchUp: () => void;
   /** `seen` is the plan of the rows on screen, which the decision is about. */
   decide: (decision: Decision, seen: string) => void;
 }
 
 export function useChanges(preview: ImportPreview): Changes {
-  const { setUp, decide, shown: sent, isPending } = useChangePreview(preview);
+  const { setUp, catchUp, decide, shown: sent, isPending } = useChangePreview(preview);
   const [halfMade, setHalfMade] = useState<Edit[]>([]);
   const mapping = withEdits(sent.mapping, halfMade);
   return {
@@ -45,7 +47,7 @@ export function useChanges(preview: ImportPreview): Changes {
         ...(answers && { answers }),
       }));
     },
-    ...{ setUp, decide },
+    ...{ setUp, catchUp, decide },
   };
 }
 

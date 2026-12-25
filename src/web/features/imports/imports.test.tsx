@@ -90,7 +90,12 @@ type Request = Parameters<Parameters<typeof openPage>[1]>[0];
  */
 function open(start: Shown, answer: (request: Request, now: Shown) => unknown = () => undefined) {
   let now = start;
-  return openPage(`/settings/import/${batch.id}`, async (request) => {
+  const changes = openPage(`/settings/import/${batch.id}`, async (request) => {
+    if (isCatchUp(request)) {
+      // Not one of the owner's.
+      changes.splice(changes.indexOf(request), 1);
+      return now;
+    }
     const { method, path, query } = request;
     const own = await answer(request, now);
     if (method === 'GET') {
@@ -107,7 +112,11 @@ function open(start: Shown, answer: (request: Request, now: Shown) => unknown = 
     now = (own as Shown | undefined) ?? now;
     return now;
   });
+  return changes;
 }
+/** What the page sends by itself when somebody comes back to a waiting import. */
+const isCatchUp = ({ method, path, body }: Request) =>
+  method === 'PUT' && path.endsWith('/setup') && Object.keys(body as object).join() === 'expect';
 /** An answer that waits until it is let go. */
 function gate() {
   let release = () => {};
@@ -301,6 +310,36 @@ describe('a waiting import', () => {
     expect(await screen.findByText(/^It has the id of a transaction/)).toBeTruthy();
   });
 
+  it('is worked out again, once, when somebody comes back to it, as rules can be new', async () => {
+    const later = { ...preview, plan: 'plan 1', sums: [] };
+    const changes = openPage(`/settings/import/${batch.id}`, ({ method, path }) =>
+      path.endsWith('/rows')
+        ? {
+            items: rows,
+            nextCursor: null,
+            plan: method === 'GET' && changes[0] ? 'plan 1' : 'plan 0',
+          }
+        : changes[0]
+          ? later
+          : preview,
+    );
+    await canImport();
+    await waitFor(() => expect(changes).toHaveLength(1));
+    expect(changes).toMatchObject([{ method: 'PUT', body: { expect: 'plan 0' } }]);
+    press((await importButton()).textContent ?? '');
+    await waitFor(() => expect(changes.at(-1)?.path).toMatch(/commit$/));
+    expect(changes).toHaveLength(2);
+    expect(body(changes)).toMatchObject({ expect: 'plan 1' });
+  });
+
+  it('is left alone when that is not possible, as for one that is saved', async () => {
+    const changes = openPage(`/settings/import/${batch.id}`, ({ path }) =>
+      path.endsWith('/rows') ? { items: [], nextCursor: null, plan: '' } : batch,
+    );
+    await screen.findByRole('heading', { name: 'march.csv' });
+    expect(changes).toEqual([]);
+  });
+
   it('promises nothing about rows it did not recognise', async () => {
     const importedBefore = '2026-03-20T15:00:00.000Z';
     open({ ...preview, importedBefore });
@@ -422,13 +461,6 @@ describe('what the file does not say itself', () => {
     expect(body(changes)).toMatchObject({
       ...{ mapping: { [part]: values[part as keyof typeof values] }, answers: [{ about, reason }] },
     });
-  });
-
-  it('about pending rows does not offer to turn the signs of all rows around', async () => {
-    open({ ...preview, blockers: [blocker('sign', 'pending')] });
-    const card = await question(/^These rows are not posted yet and have no minus/);
-    expect(card.queryByRole('button', { name: /other way/ })).toBeNull();
-    expect(card.getByRole('button', { name: 'This is right' })).toBeTruthy();
   });
 
   it('is asked for each account in the file, and answered for that one', async () => {
@@ -840,7 +872,7 @@ describe('the settings of a file', () => {
     const changes = { shown: preview, isPending: false, half: null, forget: none, read: none };
     renderWithReference(
       <PrivacyProvider hidden>
-        <Reading changes={{ ...changes, setUp: none, decide: none }} />
+        <Reading changes={{ ...changes, catchUp: () => {}, setUp: none, decide: none }} />
       </PrivacyProvider>,
     );
     press('Change this');

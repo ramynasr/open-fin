@@ -31,6 +31,7 @@ import {
   batchQuery,
   isPreview,
   rulesQuery,
+  useCatchUp,
   useCommit,
   useDiscard,
   useRefresh,
@@ -44,9 +45,11 @@ import { type Changes, useChanges } from './use-changes';
 
 /** Give it the import as its `key`. */
 export function ImportPage({ importId }: { importId: string }) {
-  const { data, error, refetch } = useQuery(batchQuery(importId));
+  const { data, error, refetch, isFetchedAfterMount } = useQuery(batchQuery(importId));
   const status = error instanceof ApiError ? error.status : null;
-  if (data && isPreview(data)) return <Preview preview={data} error={error} />;
+  if (data && isPreview(data)) {
+    return <Preview preview={data} error={error} isFresh={isFetchedAfterMount && !error} />;
+  }
   if (data) return <Finished batch={data} />;
   return (
     <PageShell title="Import">
@@ -78,10 +81,19 @@ const AllImports = () => (
 );
 
 /** `error` says why the preview could not be asked for again. */
-function Preview({ preview, error }: { preview: ImportPreview; error: Error | null }) {
+function Preview({
+  preview,
+  error,
+  isFresh,
+}: {
+  preview: ImportPreview;
+  error: Error | null;
+  isFresh: boolean;
+}) {
   const { id, routes, categories, firstDate, lastDate, proposed } = preview;
   const navigate = useNavigate();
   const changes = useChanges(preview);
+  useCatchUp(preview, isFresh, changes.catchUp);
   const [chosen, setChosen] = useState<Shown>('all');
   // Another account or mapping can leave no row of the kind that was chosen.
   const shownRows = chosen !== 'all' && proposed[chosen] === 0 ? 'all' : chosen;

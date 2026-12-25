@@ -610,6 +610,9 @@ turn comes, so two quick ones never undo each other. It names the plan that was 
 made, moved on only by the owner's own changes in between. A choice for a row goes by the plan of the
 rows, and a change to how the file is read ends that: the rows are others then.
 
+The rules run when a file is read. So when somebody comes back to a waiting import, the page sends its
+setup again with nothing changed, and a rule that was added since counts too.
+
 Two calls take no `expect`, because neither can change the ledger, whatever the owner overlooked.
 Throwing away a preview is refused once the import is saved; it loses the choices made in it, and
 uploading the file again gives a new preview. Deleting a profile only means that the next file of

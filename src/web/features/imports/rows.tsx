@@ -174,7 +174,7 @@ export function Rows({
                       focusableWhenDisabled
                       onClick={() => decide({ action, rows: { proposal, except: [] } })}
                     >
-                      {actionLabel(action, first)}
+                      {actionLabel(action, { proposal, rowNotes: [] })}
                     </Button>
                   ))}
                 </div>

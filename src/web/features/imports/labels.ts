@@ -24,12 +24,15 @@ export const proposalLabels: Record<Proposal, string> = {
   invalid: 'Cannot be read',
 };
 
-export const actionLabel = (action: ImportAction, { proposal }: Pick<ImportRow, 'proposal'>) =>
+export const actionLabel = (
+  action: ImportAction,
+  { proposal, rowNotes }: Pick<ImportRow, 'proposal' | 'rowNotes'>,
+) =>
   action === 'match'
     ? 'Match'
     : action === 'skip'
       ? 'Leave out'
-      : proposal === 'deleted'
+      : proposal === 'deleted' && !rowNotes.includes('id_reused')
         ? 'Bring back'
         : proposal === 'new'
           ? 'Add'
@@ -71,8 +74,6 @@ const questions: Partial<Record<string, string>> = {
     'The file also says otherwise about which way the money went. Did it go the way these rows say?',
   'sign reversal':
     'These rows go against the others of their kind, like a refund does. Did the money go the way they say?',
-  'sign pending':
-    'These rows are not posted yet and have no minus, which some banks leave out until then. Is it money in? If it is not, leave them out below. They come with a later file.',
   'words unproven': 'Which way did the money go in rows with these words?',
   'rows unread': 'These rows have money in them but cannot be read. Import the file without them?',
 };
@@ -127,7 +128,7 @@ export function taskText(blocker: ImportBlocker, routes: ImportRoute[]) {
 
 /** Why a balance in the file is not used. */
 export const balanceLabels: Record<BalanceLeftOut['reason'], string> = {
-  left: 'can be what is left to spend, not what is owed',
+  left: 'is above zero, so it can be what is left to spend',
   available: 'is only what is available, which can differ from what is there',
 };
 
