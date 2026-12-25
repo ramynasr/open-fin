@@ -60,6 +60,8 @@ interface TagPickerProps extends ControlProps, OpenedProps, OfferedTags {
    */
   onCreate?: (name: string) => Promise<string | null>;
   disabled?: boolean;
+  /** On the button while no tag is chosen. */
+  placeholder?: string;
   /** Names the tags on the button and leaves out the chips, where there is little room. */
   compact?: boolean;
 }
@@ -73,6 +75,7 @@ export function TagPicker({
   offers,
   onCreate,
   disabled,
+  placeholder = 'Add tags',
   compact = false,
   ...rest
 }: TagPickerProps) {
@@ -119,7 +122,7 @@ export function TagPicker({
           {...rest}
           multiple
           label={label}
-          buttonText={value.length === 0 ? 'Add tags' : compact ? undefined : 'Change'}
+          buttonText={value.length === 0 ? placeholder : compact ? undefined : 'Change'}
           value={value}
           onChange={change}
           onCreate={onCreate && create}
