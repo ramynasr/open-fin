@@ -18,7 +18,7 @@ import { deleteAccount } from '../accounts/service.ts';
 import { commitBatch } from './commit.ts';
 import type { ParsedRow } from './parsed.ts';
 import { createFromSource } from './service.ts';
-import { importCalls, nothing, openIn, statement } from './testing.ts';
+import { bytes, importCalls, nothing, openIn, statement } from './testing.ts';
 
 let { app, db } = testApp();
 let accountId: string;
@@ -710,6 +710,17 @@ it('refuses a file of a byte too many', async () => {
   expect(large.status).toBe(413);
   const allowed = await send(new Uint8Array(10 * 1024 * 1024).fill(65), 'big.csv', accountId);
   expect(allowed.status).toBe(422);
+});
+
+it('takes 50,000 rows and not one more', { timeout: 180_000 }, async () => {
+  const { send } = importCalls(() => ({ app, accountId }));
+  const text = (count: number) =>
+    `Date,Description,Amount\n${Array.from({ length: count }, (_, i) => `2026-01-02,ROW ${i} X,-1.00\n`).join('')}`;
+  const over = await send(bytes(text(50_001)), 'own.csv', accountId);
+  expect(over.status).toBe(422);
+  expect(await over.text()).toContain('more than 50,000 lines');
+  expect(await call('GET', '')).toMatchObject({ items: [] });
+  expect(await upload(text(50_000))).toMatchObject({ counts: { added: 50_000 } });
 });
 
 it('throws the text of a file away with its import', async () => {
