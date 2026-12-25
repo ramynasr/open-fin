@@ -289,8 +289,10 @@ it('fits on a card, with a line for each currency', async () => {
   openCard();
   await screen.findByText('$1,450.00');
   const shown = screen.getByRole('region', { name: 'Net worth' });
-  expect(shown.textContent).toMatch(/\$1,450\.00 CADUp \$250\.00 \(20\.8%\) since May 17, 2025/);
-  expect(shown.textContent).toMatch(/US\$77\.00 USDUp US\$7\.00/);
+  expect(shown.textContent).toMatch(
+    /Canadian dollars\$1,450\.00Up \$250\.00 \(20\.8%\) since May 17, 2025/,
+  );
+  expect(shown.textContent).toMatch(/US dollarsUS\$77\.00Up US\$7\.00/);
   expect(within(shown).getAllByRole('img')).toHaveLength(2);
   expect(within(shown).getByRole('link', { name: 'Net worth' }).getAttribute('href')).toBe(
     '/net-worth',

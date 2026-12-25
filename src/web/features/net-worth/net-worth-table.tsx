@@ -190,6 +190,11 @@ function NameLink({
 }
 
 /** In a table it is no Tab stop, like everything there, and answers to a key instead. */
+const inTableProps = {
+  title: 'Count in net worth (C)',
+  'aria-keyshortcuts': 'C',
+  tabIndex: -1,
+};
 function CountSwitch({ account, inTable }: { account: NetWorthAccount; inTable?: boolean }) {
   const { counted, setCounted } = useCounted(account);
   return (
@@ -197,9 +202,8 @@ function CountSwitch({ account, inTable }: { account: NetWorthAccount; inTable?:
       checked={counted}
       onCheckedChange={setCounted}
       aria-label={`Count ${account.name} in net worth`}
-      title={inTable ? 'Count in net worth (C)' : undefined}
-      aria-keyshortcuts={inTable ? 'C' : undefined}
-      tabIndex={inTable ? -1 : undefined}
+      // Not `undefined` for each of them, which would take away the Tab stop it has by itself.
+      {...(inTable && inTableProps)}
     />
   );
 }

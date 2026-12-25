@@ -6,6 +6,7 @@ import { Sparkline } from '@/web/components/charts/sparkline';
 import { DeltaBadge } from '@/web/components/delta-badge';
 import { Money } from '@/web/components/money';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { currencyNames } from '@/web/features/reports/report-search';
 import { formatDate } from '@/web/lib/date-text';
 import { useChange } from './net-worth-change';
 import { netWorthQueryOptions } from './queries';
@@ -56,25 +57,24 @@ function CardLine({ section: { currency, range, points } }: { section: NetWorthS
   const nets = points.map(netOf);
   const [first = 0, last = 0] = [nets[0], nets.at(-1)];
   return (
-    <div className="flex items-end justify-between gap-4">
-      <div className="min-w-0">
-        <div className="text-2xl font-semibold proportional-nums font-stretch-[108%]">
-          <Money amount={last} currency={currency} />{' '}
-          <span className="text-xs font-normal text-muted-foreground">{currency}</span>
-        </div>
+    <div>
+      <div className="text-xs text-muted-foreground">{currencyNames[currency]}</div>
+      <div className="flex items-center justify-between gap-4">
+        <Money
+          amount={last}
+          currency={currency}
+          className="text-2xl font-semibold font-stretch-[108%]"
+        />
         {nets.length > 1 && (
-          <DeltaBadge
-            {...change(last, first, {
-              goodWhen: 'up',
-              since: `since ${formatDate(range.from)}`,
-            })}
-          />
+          <div className="h-8 w-28 min-w-12 shrink">
+            <Sparkline label={`Net worth in ${currencyNames[currency]}, past year`} values={nets} />
+          </div>
         )}
       </div>
       {nets.length > 1 && (
-        <div className="h-8 w-28 shrink-0">
-          <Sparkline label={`Net worth in ${currency} over the past year`} values={nets} />
-        </div>
+        <DeltaBadge
+          {...change(last, first, { goodWhen: 'up', since: `since ${formatDate(range.from)}` })}
+        />
       )}
     </div>
   );
