@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Series } from '@/shared/recurring';
 import { createQueryClient } from '@/web/lib/api';
 import { referenceQueryOptions } from '@/web/lib/reference';
-import { renderWithReference, testId, testReference } from '@/web/lib/testing';
+import { browserAhead, renderWithReference, testId, testReference } from '@/web/lib/testing';
 import { refusal, type SentRequest, stubServer } from '../accounts/testing';
 import { SeriesForm } from './series-form';
 import { testSeries } from './testing';
@@ -245,6 +245,27 @@ it('says to choose a new date too when a bill of a closed account moves to an op
   expect(hint()).toBeTruthy();
   type('Date', '2027-02-20');
   expect(hint()).toBeNull();
+});
+
+describe('when the browser is a day ahead of the server', () => {
+  it('starts on the day of the server, which is one of the next dates', () => {
+    browserAhead();
+    open();
+    expect(field('First date').value).toBe('2026-04-30');
+    expect(preview()).toMatch(/Next: Apr 30, 2026 · May 30, 2026 · Jun 30, 2026$/);
+  });
+
+  it('does not take what is due today for overdue', async () => {
+    browserAhead();
+    const once = { schedule: { every: 'once' }, accountId: testId(4) } as const;
+    const { client } = open(testSeries(200, { ...once, startDate: '2026-04-30' }));
+    const accounts = reference.accounts.map((each) => ({ ...each, closed: each.id === testId(4) }));
+    act(() => void client.setQueryData(referenceQueryOptions.queryKey, { ...reference, accounts }));
+    await waitFor(() => expect(preview()).toMatch(/Nothing is due while/));
+    await choose(/^Account: /, 'Everyday');
+    expect(preview()).toMatch(/Next: Apr 30, 2026$/);
+    expect(screen.queryByText(/saving dismisses it/)).toBeNull();
+  });
 });
 
 it('says that it is not added to an owner who has left the page', async () => {

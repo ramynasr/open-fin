@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { today } from '@/shared/dates';
 import type { TransactionRow } from '@/shared/transactions';
 import { Toaster } from '@/web/components/ui/sonner';
-import { renderWithReference, testId, typeInto } from '@/web/lib/testing';
+import { browserAhead, renderWithReference, testId, typeInto } from '@/web/lib/testing';
 import { refusal, type SentRequest, stubServer, testRow } from './testing';
 import { TransactionDialog } from './transaction-dialog';
 
@@ -297,4 +297,10 @@ it.each([
   press('Add transaction');
   await waitFor(() => expect(saved()).toHaveLength(1));
   expect(saved()[0]?.body).toMatchObject(body);
+});
+
+it('dates a new transaction on the day of the server, as a later one would not count yet', () => {
+  browserAhead();
+  open();
+  expect(field('Date').value).toBe('2026-04-30');
 });

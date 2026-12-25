@@ -12,7 +12,6 @@ import {
   kindOf,
   typesByKind,
 } from '@/shared/accounts';
-import { today } from '@/shared/dates';
 import { accountKinds } from '@/shared/lists';
 import { currencies, defaultCurrency } from '@/shared/money';
 import { DatePicker } from '@/web/components/date-picker';
@@ -33,6 +32,7 @@ import { api, send } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
 import { currencyLabels } from '@/web/lib/kind-labels';
 import { useDefaultCurrency } from '@/web/lib/preferences';
+import { today, useToday } from '@/web/lib/today';
 import { FormField, FormFields } from './form-field';
 import { isDebt, kindLabels, typeLabels } from './labels';
 import { showSaved } from './queries';
@@ -99,6 +99,7 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
     resolver: zodResolver(accountCreate) as Resolver<Values>,
   });
   const { dirtyFields, isDirty } = formState;
+  const lastDay = useToday();
   const [type, currency] = watch(['type', 'currency']);
   const addsAnother = useRef(false);
   const [formKey, setFormKey] = useState(0);
@@ -286,7 +287,7 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
             name="openingDate"
             render={({ field, fieldState }) => (
               <FormField label="Opening day" error={fieldState.error?.message}>
-                {(props) => <DatePicker max={today()} {...field} {...props} />}
+                {(props) => <DatePicker max={lastDay} {...field} {...props} />}
               </FormField>
             )}
           />

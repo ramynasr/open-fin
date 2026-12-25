@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Account } from '@/shared/accounts';
 import { today } from '@/shared/dates';
-import { testId } from '@/web/lib/testing';
+import { browserAhead, testId } from '@/web/lib/testing';
 import { AccountFormDialog } from './account-form';
 import { refusal, stubServer, testAccount } from './testing';
 
@@ -255,4 +255,13 @@ describe('an edit sends only what changed, because the rest may be newer on the 
   it('sends nothing when nothing changed', async () => {
     expect(await bodyAfter(testAccount(7, 'Card', card), () => {})).toEqual([]);
   });
+});
+
+it('opens an account on the day of the server, and on no later one', () => {
+  browserAhead();
+  open();
+  const day = field('Opening day');
+  expect(day.value).toBe('2026-04-30');
+  fill('Opening day', '2026-05-01');
+  expect(day.validationMessage).toBe('Enter a date on or before Apr 30, 2026');
 });

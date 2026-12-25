@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { accountBalance } from '../src/server/lib/ledger';
 import { createTransaction } from '../src/server/lib/transactions';
 import type { AccountList } from '../src/shared/accounts';
-import { today } from '../src/shared/dates';
+import { addDays, addMonths, today } from '../src/shared/dates';
 import { formatMoney } from '../src/shared/money';
 import type { Reference } from '../src/shared/reference';
 import { changeDatabase, withDatabase } from './register';
@@ -363,4 +363,20 @@ test('the page of an account shows its balance over time, corrections and transa
   expect(balanceNow()).toBe(before - 1234);
   await expect(balance).toContainText(`Balance today${formatMoney(before - 1234, 'CAD')}`);
   expect(await overflowOf(page)).toBe(0);
+});
+
+test('the server says what day it is, also to a browser that is a day ahead', async ({
+  page,
+  freshApp,
+}) => {
+  const on = today();
+  await page.clock.setFixedTime(new Date(`${addDays(on, 1)}T12:00:00`));
+  const asked: string[] = [];
+  page.on('request', (request) => asked.push(request.url()));
+  await page.goto(`${freshApp.url}/accounts`);
+  await row(page, 'Everyday Chequing').getByRole('link').click();
+  const from = `${addMonths(on, -2).slice(0, 7)}-01`;
+  await expect.poll(() => asked.join('\n')).toContain(`?to=${on}&from=${from}`);
+  await act(page, 'Everyday Chequing', 'Correct the balance…');
+  await expect(page.getByRole('textbox', { name: 'At the end of' })).toHaveValue(on);
 });
