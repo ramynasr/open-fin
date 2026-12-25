@@ -532,12 +532,13 @@ one `Filter`. `src/shared/search/` has no state and no requests:
 A new field of `Filter` needs a term here too, or `printSearch` would lose it. Add it to `randomFilter` in
 `search.test.ts`, which then fails until the parser and the printer agree.
 
-**Saved filters** are kept in `saved_filters` as `filterSchema` has them, dates as a rule. One that can no longer
-be read is listed with `filter: null`, to be replaced or deleted. `storedIds` in `src/server/lib/reassign.ts` keeps
-their ids up to date; a deleted account goes from them with `forgetAccount`.
+**Saved filters** are kept in `saved_filters` as `registerFilterSchema` has them: dates as a rule, and with
+the view of what is left to review. One that can no longer be read is listed with `filter: null`, to be replaced or deleted. `storedIds` in `src/server/lib/reassign.ts` keeps
+their ids up to date; a deleted account goes from them with `forgetAccount`. The page of one account does not
+offer them, because they are for all accounts.
 
-**The export** is described in `docs/transaction-export.md`. `exportTransactions(db, ledgerFilter)` also takes
-`transactionIds`, for an export of selected rows. `src/shared/csv.ts` writes every CSV file of the app.
+**The export** is described in `docs/transaction-export.md`. `exportTransactions` takes a filter and
+`exportTarget` the target of a bulk action. `src/shared/csv.ts` writes every CSV file of the app.
 
 ## Reports
 
