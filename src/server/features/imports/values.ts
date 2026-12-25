@@ -1,4 +1,4 @@
-import type { DateOrder } from '../../../shared/imports.ts';
+import { type DateOrder, dateOrders } from '../../../shared/imports.ts';
 import { foldText } from '../../../shared/names.ts';
 
 /* Reads the dates and amounts that banks write. Null is text that is not clearly one. */
@@ -74,35 +74,57 @@ export function parseAmount(input: string, decimal: '.' | ','): number | null {
   return isOut && minor !== 0 ? -minor : minor;
 }
 
-/** The mark most amounts of a column can be read with. */
-export function detectDecimal(values: string[]): '.' | ',' {
-  const readable = (decimal: '.' | ',') =>
-    values.filter((value) => parseAmount(value, decimal) !== null).length;
-  return readable(',') > readable('.') ? ',' : '.';
+/**
+ * The mark that most amounts can be read with. `sure` is false when both read as many, and some of
+ * them differently: "1.000" can be one or a thousand.
+ */
+export function detectDecimal(values: string[]): { decimal: '.' | ','; sure: boolean } {
+  let [point, comma] = [0, 0];
+  let differs = false;
+  for (const value of values) {
+    const [a, b] = [parseAmount(value, '.'), parseAmount(value, ',')];
+    if (a !== null) point++;
+    if (b !== null) comma++;
+    if (a !== null && b !== null && a !== b) differs = true;
+  }
+  return { decimal: comma > point ? ',' : '.', sure: point !== comma || !differs };
 }
 
+/** Whether a date can be read as different days. */
+export const isAmbiguousDate = (value: string) =>
+  new Set(dateOrders.flatMap((order) => parseDate(value, order) ?? [])).size > 1;
+
 /**
- * The order of day, month and year in a column, or null when it does not hold dates. `sure` is false
- * when another order fits just as well. The guess is then the one with the fewest days still to
- * come, and after that the one with the shorter steps from row to row.
+ * The order of day, month and year in a column, or null when less than half of it is dates. `sure` is false
+ * when another order fits just as well, or reads a date that this one does not. The guess is then
+ * the one with the fewest days still to come, and after that the one with the shorter steps from row
+ * to row.
  */
 export function detectDateOrder(
   values: string[],
   today: string,
 ): { order: DateOrder; sure: boolean } | null {
-  const fits = (['YMD', 'DMY', 'MDY'] as const).flatMap((order) => {
-    const dates = values.flatMap((value) => parseDate(value, order) ?? []);
-    if (dates.length === 0 || dates.length < values.length * 0.9) return [];
-    const times = dates.map((date) => Date.parse(date));
+  const readings = dateOrders.map((order) => ({
+    order,
+    dates: values.map((value) => parseDate(value, order)),
+  }));
+  const fits = readings.flatMap(({ order, dates }) => {
+    const read = dates.filter((date) => date !== null);
+    if (read.length === 0 || read.length < values.length * 0.5) return [];
+    const times = read.map((date) => Date.parse(date));
     const steps = times.reduce((sum, time, i) => sum + Math.abs(time - (times[i - 1] ?? time)), 0);
-    return [{ order, dates, toCome: dates.filter((date) => date > today).length, steps }];
+    const toCome = read.filter((date) => date > today).length;
+    return [{ order, dates, count: read.length, toCome, steps }];
   });
   // An order that reads more of the column than the others is not a guess.
-  const most = Math.max(...fits.map(({ dates }) => dates.length));
+  const most = Math.max(...fits.map(({ count }) => count));
   const [best, ...others] = fits
-    .filter(({ dates }) => dates.length === most)
+    .filter(({ count }) => count === most)
     .sort((a, b) => a.toCome - b.toCome || a.steps - b.steps);
   if (!best) return null;
   const isSame = others.every(({ dates }) => dates.every((date, i) => date === best.dates[i]));
-  return { order: best.order, sure: isSame };
+  const isAlone = readings.every(({ dates }) =>
+    dates.every((date, i) => date === null || best.dates[i] !== null),
+  );
+  return { order: best.order, sure: isSame && isAlone };
 }

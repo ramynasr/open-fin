@@ -13,9 +13,12 @@ const column = z.int().min(0).max(199);
 const optionalColumn = column.nullable().default(null);
 const columnList = z.array(column).max(10).default([]);
 
+/** So many words fit in a mapping, for each way. */
+export const maxWords = 50;
+
 /** What a bank does differently from most, for CSV and OFX files alike. */
 const quirks = {
-  /** Turns every amount round, for files where money out is positive. */
+  /** Turns every amount round that has no "CR" or "DR", for files where money out is positive. */
   negate: z.boolean().default(false),
   /** The bank gives new ids at each download, or the same one twice, so rows go by their content. */
   idsUnstable: z.boolean().default(false),
@@ -49,8 +52,8 @@ export const csvMapping = z.strictObject({
         column,
         type: column,
         /** The words for each way. The amount of a row with any other word cannot be read. */
-        out: z.array(z.string().max(80)).max(50),
-        in: z.array(z.string().max(80)).max(50),
+        out: z.array(z.string().max(80)).max(maxWords),
+        in: z.array(z.string().max(80)).max(maxWords),
       }),
       /** A signed amount in the column of its currency. */
       z.strictObject({
@@ -82,9 +85,35 @@ export const ofxMapping = z.strictObject({ format: z.literal('ofx'), ...quirks }
 export const importMapping = z.discriminatedUnion('format', [csvMapping, ofxMapping]);
 export type ImportMapping = z.infer<typeof importMapping>;
 
-/** What the detection could not settle and the owner has to. */
-export const importQuestions = ['date', 'amount', 'dateOrder', 'sign'] as const;
-export type ImportQuestion = (typeof importQuestions)[number];
+/** What can be wrong about the way a file is read. `words`: what a word in the type column means. */
+export const questionSubjects = [
+  'date',
+  'dateOrder',
+  'amount',
+  'decimal',
+  'sign',
+  'words',
+] as const;
+/**
+ * Why the owner has to say it. `missing`: no column looks like it. `several`: more than one does.
+ * `unproven`: nothing in the file can check it. `contradicted`: the file also says otherwise.
+ * `reversal`: single rows go against the rest of their column.
+ */
+export const questionReasons = [
+  'missing',
+  'several',
+  'unproven',
+  'contradicted',
+  'reversal',
+] as const;
+export interface ImportQuestion {
+  about: (typeof questionSubjects)[number];
+  reason: (typeof questionReasons)[number];
+  /** One or two rows that show it. */
+  lines: number[];
+  /** How many rows it is about. The file proves the others. */
+  rows: number;
+}
 
 export const proposals = ['new', 'duplicate', 'match', 'deleted', 'invalid'] as const;
 /**
@@ -104,4 +133,6 @@ export interface ImportColumn {
   index: number;
   name: string | null;
   samples: string[];
+  /** All its texts, when they are few enough to be the words for a direction. */
+  words: string[];
 }

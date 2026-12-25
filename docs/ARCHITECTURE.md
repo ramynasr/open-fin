@@ -288,28 +288,40 @@ change their amounts, dates or categories, because the other modules rely on the
 nothing to the database:
 
 - `decode` finds the encoding and the format, and refuses what is not a bank file.
-- `detectCsv` suggests which column holds what, and lists as `questions` what is only a guess.
+- `detectCsv` proposes which column holds what, and `examine` lists as `questions` what the file does
+  not prove about that, or about any other mapping.
 - `parseCsv` and `parseOfx` both give a `ParsedSource`, so nothing after them depends on the format.
 - `compareRows` says of each row whether it is new, seen before, deleted by the owner, or the same
   as a transaction that is already here in another form.
 
-**Detection asks when the file does not prove which amounts are money out.** A wrong sign turns
-spending into income, so a guess is always a question:
+**Detection proposes. Only proof or the owner decides.** A wrong sign turns spending into income, so
+whatever is not proven is a question, with a reason, one or two example lines and the number of rows it
+is about. The sign is proven in three cases and no others:
 
-- Column names such as "Debit" and "Credit", or a column with such words for each row, say it. The
-  words are read over the whole file, and one that is not known is a question.
-- A balance that follows the amounts proves it for an account that holds money, because it goes up
-  with money in. If it says the opposite of the names, that is a question. So is a balance that
-  does not follow the amounts, or that fits both ways, which equal amounts on one day do.
-- For a card or a loan no balance proves it, as it may show what is owed or what is left. A single
-  column of amounts is always a question there, and also while the kind of account is unknown.
-- Without a balance, a minus is taken as money out in an account that holds money, but only when at
-  least half of the rows have one. This is the one convention that is not checked against anything.
-- A column of sizes with an odd sign in it holds a reversal, and is a question unless a balance
-  proves it.
+- A balance column goes up with money in by the amount of every row, in an account that holds money.
+  A card or a loan can show what is owed or what is left, so no balance proves it there. The balance
+  cannot check the oldest row, a pending one or one without a balance. Such a row is proven only if a
+  row that was checked is written in the same way: the same column, the same word in a type column,
+  and, where only the sign tells, money out with a minus. Otherwise the question is about that row.
+- A profile states it: a built-in one, or the owner's answer for this account.
+- The file is OFX, where the specification defines the sign. A type such as `DEBIT` on a positive
+  amount is a question.
 
-`detect.test.ts` writes files in every layout with amounts it knows, and fails when one is read
-wrongly without a question. A new layout belongs in there.
+Names of columns, words such as "Debit", the share of minus signs and the kind of account shape the
+proposal. They never prove a sign and never take a question away. What else can be wrong:
+
+- `amount`: another column could hold the money, and no balance moves by the chosen one, or the
+  chosen one holds dates.
+- `date`: another column has other dates, and the chosen one is not called the posted one.
+- `dateOrder`, `decimal`: another way reads the column just as well.
+- `words`: a type column has a word that nobody placed. Its rows cannot be read until then.
+
+The reasons are `missing` and `several` for columns, `unproven` when nothing in the file can check it,
+`contradicted` when the file also says otherwise, and `reversal` for single rows that go against their
+column.
+
+`generator.ts` writes files of which the truth is known, and `detect.test.ts` fails when one is read
+wrongly without a question about that very thing. A new layout belongs in there.
 
 **What makes two rows the same,** in the order in which it is tried. Each transaction is claimed by
 one row at most, and the order of the rows in the file does not matter:
@@ -333,8 +345,8 @@ already there, and the purchase would disappear into it.
 **OFX is read by our own code** (`ofx.ts`), not a library. Banks write files that break the standard,
 and the library we tried, `ofx-js`, rejects the whole file over one empty element. It also makes the
 names of elements into the keys of objects, which is not safe with files from elsewhere. Ours reads
-the few elements we need, in one pass, and skips the rest. A file that stops before its statement
-ends is refused, because the last amount could be cut short.
+the few elements we need, in one pass, and skips the rest. A file without its closing tag is refused,
+because the last amount could be cut short, or an account could be missing.
 
 **A transaction in OFX can be in another currency than its statement.** Section 5.2 of the OFX
 specification (2.3) has two elements for that: `CURRENCY` means that the amount was not converted,

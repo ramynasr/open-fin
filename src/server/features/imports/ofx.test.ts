@@ -74,6 +74,32 @@ it('refuses a file that stops in the middle', () => {
     expect(() => parseOfx(cut), end).toThrow('stops in the middle');
   }
   expect(parseOfx(whole).rows).toHaveLength(1);
+  // Between two accounts, everything that was opened is closed.
+  const between = whole.slice(0, whole.indexOf('</OFX>'));
+  expect(() => parseOfx(between)).toThrow('stops in the middle');
+});
+
+it('reads CDATA sections as text, whatever is in them', () => {
+  const text = '<![CDATA[A & B <STMTTRN> &amp;]]>';
+  const { rows } = parseOfx(
+    wrap(`<STMTTRN><DTPOSTED>20260101<TRNAMT>-1<FITID>A<NAME>${text}<MEMO>M</STMTTRN>`),
+  );
+  expect(rows).toMatchObject([{ name: 'A & B <STMTTRN> &amp;', amount: -100 }]);
+});
+
+it('trusts the sign of an amount, and asks when the type says otherwise', () => {
+  const row = (type: string, amount: string) =>
+    `<STMTTRN><TRNTYPE>${type}<DTPOSTED>20260101<TRNAMT>${amount}<FITID>${type}${amount}</STMTTRN>`;
+  const plain = [row('DEBIT', '-5'), row('CREDIT', '5'), row('POS', '5'), row('ATM', '-5')];
+  expect(parseOfx(wrap(plain.join(''))).questions).toEqual([]);
+  const odd = [...plain, row('DEBIT', '7'), row('directdep', '-8'), row('CHECK', '9')];
+  const { questions, rows } = parseOfx(wrap(odd.join('')));
+  expect(questions).toEqual([{ about: 'sign', reason: 'contradicted', lines: [5, 6], rows: 3 }]);
+  expect(rows[4]?.amount).toBe(700);
+  // A bank that turns every sign round is read with a mapping that does the same.
+  const turned = wrap(row('DEBIT', '5') + row('CREDIT', '-5'));
+  expect(parseOfx(turned).questions).toHaveLength(1);
+  expect(parseOfx(turned, { negate: true }).questions).toEqual([]);
 });
 
 it('keeps the signs "<" and ">" in a text', () => {
@@ -117,8 +143,9 @@ it('survives hostile files quickly', () => {
     `<OFX>${'>'.repeat(1_000_000)}`,
     `<OFX>${'<A>'.repeat(300_000)}`,
     `<OFX><__proto__>x${'&'.repeat(500_000)}`,
+    `<OFX>${'<![CDATA['.repeat(300_000)}`,
   ]) {
-    expect(() => parseOfx(text)).toThrow('no transactions');
+    expect(() => parseOfx(`${text}</OFX>`)).toThrow('no transactions');
   }
   expect(() => parseOfx(`<OFX>${'<STMTRS>'.repeat(200_000)}`)).toThrow('stops in the middle');
   // Entities stay text: nothing is ever expanded or fetched.

@@ -52,7 +52,8 @@ describe('detecting the columns', () => {
   });
 
   it('reads debit and credit columns, day first, under some lines of text', () => {
-    const { mapping, questions } = detectCsv(load('debit-credit-day-first.csv'), today);
+    const text = load('debit-credit-day-first.csv');
+    const { mapping, questions } = detectCsv(text, today, 'cash');
     expect(mapping).toMatchObject({
       ...{ skipRows: 3, hasHeader: true, date: 0, dateOrder: 'DMY', payee: [1], balance: 4 },
       amount: { kind: 'debitCredit', debit: 2, credit: 3 },
@@ -108,33 +109,7 @@ describe('detecting the columns', () => {
     });
   });
 
-  it('asks when day and month could be swapped', () => {
-    const { mapping, questions } = detect('Date,Name,Amount\n01/02/2026,A,-1.00\n');
-    expect(questions).toEqual(['dateOrder']);
-    expect(mapping.date).toBe(0);
-  });
-
-  it('asks about the sign when no money goes the other way', () => {
-    const file = 'Date,Name,Amount\n2026-01-02,A,5.00\n2026-01-03,B,7.00\n';
-    expect(detect(file)).toMatchObject({ mapping: { negate: false }, questions: ['sign'] });
-    // Purchases on a card are usually the bulk of the file.
-    expect(detect(file, 'credit')).toMatchObject({
-      mapping: { negate: true },
-      questions: ['sign'],
-    });
-  });
-
-  it('settles the sign with the balance column', () => {
-    const file = 'Date,Name,Amount,Balance\n2026-01-02,A,5.00,95.00\n2026-01-03,B,7.00,88.00\n';
-    expect(detect(file)).toMatchObject({ mapping: { negate: true }, questions: [] });
-    const income = file.replace('95.00', '105.00').replace('88.00', '112.00');
-    expect(detect(income)).toMatchObject({ mapping: { negate: false }, questions: [] });
-  });
-
-  it('asks for the columns it cannot find, and refuses a file without rows', () => {
-    const { mapping, questions } = detect('When,What,Size\n2026-01-02,A,much\n2026-01-04,B,1\n');
-    expect(mapping.amount).toBeNull();
-    expect(questions).toEqual(['amount']);
+  it('refuses a file without rows', () => {
     expect(() => detect('Date,Description,Amount\n')).toThrow('no transactions');
     expect(() => detect('just some words')).toThrow('no transactions');
   });
@@ -238,6 +213,49 @@ describe('reading the rows', () => {
     const perCurrency = { kind: 'perCurrency', columns: { CAD: 2, USD: 3 } } as const;
     const two = parseText(text, simpleMapping({ hasHeader: false, amount: perCurrency }));
     expect(two.rows.map((row) => row.amount)).toEqual([null, 500, null]);
+  });
+
+  it('gives no closing balance when the newest row cannot be read', () => {
+    const rows = ['2026-01-02,A,-5.00,60.00', '2026-01-03,B,-10.00,50.00'];
+    const read = (last: string) =>
+      parseText(
+        `Date,Name,Amount,Balance\n${rows.join('\n')}\n${last}\n`,
+        simpleMapping({ balance: 3 }),
+      );
+    expect(read('2026-01-04,E,-10.00,40.00').balances).toMatchObject([{ balance: 4000 }]);
+    for (const last of [
+      '2026-01-04,E,tbd,40.00',
+      '2026-02-30,E,-10.00,40.00',
+      '2026-01-04,E,-10.00,',
+    ]) {
+      expect(read(last), last).toMatchObject({ balances: [], balanceDisagrees: false });
+    }
+    // The newest row of a second currency does not count for the first.
+    const amount = { kind: 'perCurrency', columns: { CAD: 2, USD: 3 } } as const;
+    const text = '2026-01-02,A,-5.00,,60.00\n2026-01-03,B,-10.00,,50.00\n2026-01-04,E,,9.00,9.00\n';
+    const mapping = simpleMapping({ hasHeader: false, amount, balance: 4 });
+    expect(parseText(text, mapping).balances).toMatchObject([{ currency: 'CAD', balance: 5000 }]);
+    const unread = text.replace(',9.00,9.00', 'tbd,,9.00');
+    expect(parseText(unread, mapping).balances).toEqual([]);
+  });
+
+  it('does not take a zero in one column for an amount it cannot read in the other', () => {
+    const amount = { kind: 'debitCredit', debit: 2, credit: 3 } as const;
+    const text = '2026-01-02,A,0.00,tbd\n2026-01-03,B,tbd,0.00\n2026-01-03,C,0.00,6.00\n';
+    const { rows } = parseText(text, simpleMapping({ hasHeader: false, amount }));
+    expect(rows.map((row) => row.amount)).toEqual([null, null, 600]);
+  });
+
+  it('reads a file with Windows line ends whose last line has none, after a cell in quotes', () => {
+    const text = 'Date,Name,Amount\r\n2026-01-02,"A","-5.00"\r\n2026-01-03,"B","-6.00"\n';
+    expect(readTable(text, ',')).toEqual([
+      ...[
+        ['Date', 'Name', 'Amount'],
+        ['2026-01-02', 'A', '-5.00'],
+        ['2026-01-03', 'B', '-6.00'],
+      ],
+      [''],
+    ]);
   });
 
   it('refuses a quote that is never closed', () => {

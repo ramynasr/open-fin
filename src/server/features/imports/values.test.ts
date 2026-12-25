@@ -59,9 +59,11 @@ it.each([
 });
 
 it('finds the decimal mark from the whole column', () => {
-  expect(detectDecimal(['1,234', '12.50'])).toBe('.');
-  expect(detectDecimal(['1.234', '12,50'])).toBe(',');
-  expect(detectDecimal(['12', '1 200'])).toBe('.');
+  expect(detectDecimal(['1,234', '12.50'])).toEqual({ decimal: '.', sure: true });
+  expect(detectDecimal(['1.234', '12,50'])).toEqual({ decimal: ',', sure: true });
+  expect(detectDecimal(['12', '1 200'])).toEqual({ decimal: '.', sure: true });
+  // One, or a thousand.
+  expect(detectDecimal(['1.000', '20'])).toEqual({ decimal: '.', sure: false });
 });
 
 it('finds the order of a date from the whole column', () => {
