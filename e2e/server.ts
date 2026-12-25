@@ -37,6 +37,8 @@ export function run(script: string, env: Record<string, string>) {
       ...process.env,
       OPENFIN_HOST: '',
       OPENFIN_ALLOWED_HOSTS: '',
+      // The tests run the production build, which would otherwise contact real providers.
+      OPENFIN_DEMO_BANKS: '1',
       NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} ${exitWithParent}`,
       ...env,
     },
