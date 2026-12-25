@@ -122,6 +122,8 @@ export interface DataTableProps<T extends object> {
    * its row is the active one; such controls need `tabIndex={-1}`, as the table is one Tab stop.
    */
   keyHelp?: string;
+  /** The same for the cards on a narrow screen, which may have other controls. */
+  cardKeyHelp?: string;
 
   /** Whether more rows can be loaded. Leave out when all of them are here. */
   more?: 'idle' | 'loading' | 'error';
@@ -239,6 +241,7 @@ export function DataTable<T extends object>({
   getSubRows,
   onRowActivate,
   keyHelp,
+  cardKeyHelp,
   more,
   onEndReached,
   loading = false,
@@ -512,7 +515,7 @@ export function DataTable<T extends object>({
     'Arrow keys move between the rows.',
     selection && 'Space selects a row.',
     onRowActivate && 'Enter opens it.',
-    !asCards && keyHelp,
+    asCards ? cardKeyHelp : keyHelp,
   ];
   const minWidth = visible.reduce((sum, { width = 140 }) => sum + width, 0);
 

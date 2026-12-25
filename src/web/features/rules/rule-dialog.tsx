@@ -1,17 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import { exclusionFields } from '@/shared/lists';
-import {
-  draftId,
-  mostGroups,
-  mostTags,
-  type RuleItem,
-  type RuleProblem,
-  type RuleUpdate,
-} from '@/shared/rules';
+import { draftId, mostGroups, mostTags, type RuleItem } from '@/shared/rules';
 import { AccountPicker } from '@/web/components/account-picker';
 import { CategoryPicker } from '@/web/components/category-picker';
 import { Field } from '@/web/components/field';
@@ -34,16 +27,17 @@ import type { DialogProps } from '../records/changes';
 import { useCreateTag } from '../tags/api';
 import { type Lookup, useLookup } from '../transactions/lookup';
 import { OutdatedNote, OverwriteSwitch, PreviewPanel, useRulePreview } from './preview';
-import { countTransactions, isOutdated, refreshAfterRun, rulesQuery, sayResult } from './queries';
-import { Toggle } from './toggle';
 import {
-  emptyValues,
-  type FieldName,
-  partsOf,
-  type RuleValues,
-  readValues,
-  valuesOf,
-} from './values';
+  countTransactions,
+  isChangedElsewhere,
+  isOutdated,
+  refreshAfterRun,
+  rulesQuery,
+  sayResult,
+  showSaved,
+} from './queries';
+import { Toggle } from './toggle';
+import { emptyValues, type FieldName, type RuleValues, readValues, valuesOf } from './values';
 import { exclusionWords, fieldLabels, matchLabels, problemTexts, sizeLabels } from './words';
 
 const directionLabels = { any: 'Any amount', out: 'Money out', in: 'Money in' };
@@ -73,37 +67,6 @@ function withoutGone(values: RuleValues, { problems }: RuleItem, lookup: Lookup)
   };
 }
 
-type Draft = NonNullable<ReturnType<typeof readValues>['rule']>;
-
-/**
- * What to send for a stored rule: only what the owner changed, because the rest may have been changed
- * elsewhere since. What was gone is cleaned up along with that.
- */
-function changesTo(
-  draft: Draft,
-  values: RuleValues,
-  stored: RuleValues,
-  problems: RuleProblem[],
-): RuleUpdate {
-  const isGone = (...names: RuleProblem[]) => names.some((name) => problems.includes(name));
-  const isDue: Partial<Record<keyof Draft, boolean>> = {
-    conditions: isGone('unreadable', 'account_gone'),
-    actions: isGone('unreadable', 'category_gone', 'tag_gone'),
-  };
-  const [now, before] = [partsOf(values), partsOf(stored)];
-  const keys = (Object.keys(now) as (keyof Draft)[]).filter(
-    (key) => isDue[key] || JSON.stringify(now[key]) !== JSON.stringify(before[key]),
-  );
-  return Object.fromEntries(keys.map((key) => [key, draft[key]]));
-}
-
-/** The rule as it will be once the changes are saved, with what was changed elsewhere meanwhile. */
-function asSaved(draft: Draft, changes: RuleUpdate, rule: RuleItem | undefined): Draft {
-  if (!rule?.conditions || !rule.actions) return draft;
-  const { name, stopProcessing, applyToManual, conditions, actions } = rule;
-  return { name, stopProcessing, applyToManual, conditions, actions, ...changes };
-}
-
 export interface RuleDialogProps extends DialogProps {
   /** The rule to edit. Without one the form adds a new one. */
   rule?: RuleItem;
@@ -126,10 +89,9 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
   const [appliesNow, setAppliesNow] = useState(false);
   const [overwriteManual, setOverwriteManual] = useState(false);
   const [showsErrors, setShowsErrors] = useState(false);
-  /** Also set once a new rule is saved but could not be run. */
-  const [ruleId, setRuleId] = useState(rule?.id);
-  /** What is still wrong with the stored rule. */
-  const [problems, setProblems] = useState(rule?.problems ?? []);
+  /** The rule as this form knows it, also once a new one is saved but could not be run. */
+  const [known, setKnown] = useState(rule);
+  const ruleId = known?.id;
   /** The rule was saved, whatever became of the run after that. */
   const [isSaved, setSaved] = useState(false);
   const body = useRef<HTMLDivElement>(null);
@@ -139,21 +101,7 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
   const errors = showsErrors ? read.errors : {};
   const draft = read.rule;
   const run = { overwriteManual: appliesNow && overwriteManual };
-  const changes = draft && ruleId ? changesTo(draft, values, stored, problems) : {};
-  const { data: rules = [] } = useQuery(rulesQuery);
-  const preview = useRulePreview(
-    open && draft
-      ? {
-          ...run,
-          ruleId,
-          draft: asSaved(
-            draft,
-            changes,
-            rules.find(({ id }) => id === ruleId),
-          ),
-        }
-      : null,
-  );
+  const preview = useRulePreview(open && draft ? { ...run, ruleId, draft } : null);
   const { current } = preview;
   const changed = current?.changed ?? 0;
 
@@ -161,18 +109,21 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
     async mutationFn(token: string | undefined) {
       if (!draft) return;
       setSaved(false);
-      let id = ruleId;
-      if (id) {
-        if (Object.keys(changes).length > 0) {
-          await send(api.rules[':id'].$patch({ param: { id }, json: changes }));
-        }
-      } else ({ id } = await send(api.rules.$post({ json: draft })));
-      setRuleId(id);
+      // The whole rule, which the server refuses when it is not the one that was opened here.
+      const saved = known
+        ? await send(
+            api.rules[':id'].$patch({
+              param: { id: known.id },
+              json: { ...draft, version: known.version },
+            }),
+          )
+        : await send(api.rules.$post({ json: draft }));
+      showSaved(client, saved);
+      setKnown(saved);
       setStored(values);
-      setProblems([]);
       setSaved(true);
       if (!token) return;
-      return send(api.rules.apply.$post({ json: { ...run, ruleId: id, token } }));
+      return send(api.rules.apply.$post({ json: { ...run, ruleId: saved.id, token } }));
     },
     onSuccess(counts) {
       if (counts) sayResult(counts);
@@ -183,6 +134,25 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
   });
   const isOnlySaved = save.isError && isSaved;
   const needsPreview = isOutdated(save.error);
+  const isOther = isChangedElsewhere(save.error);
+
+  /** Shows the rule as it is by now in place of what is in the form. */
+  const reload = useMutation({
+    mutationFn: () => client.fetchQuery({ ...rulesQuery, staleTime: 0 }),
+    onSuccess(rules) {
+      const now = rules.find(({ id }) => id === ruleId);
+      if (!now) {
+        toast.error('This rule was deleted in the meantime');
+        return;
+      }
+      const values = withoutGone(valuesOf(now), now, lookup);
+      setKnown(now);
+      setStored(values);
+      setValues(values);
+      save.reset();
+    },
+    onError: (error) => toast.error(error.message),
+  });
 
   const isLost = values.lostAccounts && values.accountIds.length === 0;
   const set = (changes: Partial<RuleValues>) => setValues((before) => ({ ...before, ...changes }));
@@ -198,7 +168,7 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
     save.mutate(appliesNow && changed > 0 ? current?.token : undefined);
   }
 
-  const shownProblems = problems.filter((problem) => problem !== 'no_action');
+  const shownProblems = (known?.problems ?? []).filter((problem) => problem !== 'no_action');
   return (
     <FormDialog
       open={open}
@@ -218,7 +188,7 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
       }
       pending={save.isPending}
       // It has to be known what it changes before it is agreed to.
-      submitDisabled={!needsPreview && appliesNow && !!draft && !current}
+      submitDisabled={isOther || (!needsPreview && appliesNow && !!draft && !current)}
       dirty={JSON.stringify(values) !== JSON.stringify(stored)}
       extraActions={
         // The button has a count of its own once it changes something, and a phone room for one.
@@ -231,10 +201,26 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
       }
       errors={[
         ...(isOnlySaved ? ['The rule is saved, but it has not changed any transaction yet.'] : []),
-        ...(save.error && !needsPreview ? [save.error.message] : []),
+        ...(save.error && !needsPreview && !isOther ? [save.error.message] : []),
       ]}
     >
       <div ref={body} className="space-y-6">
+        {isOther && (
+          <div role="alert" className="space-y-2 rounded-lg bg-muted px-3 py-2">
+            <p>
+              This rule was changed somewhere else since you opened it, so nothing was saved. What
+              you filled in is still here. Loading the rule again puts what it is now in its place.
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={reload.isPending}
+              onClick={() => reload.mutate()}
+            >
+              Load the rule again
+            </Button>
+          </div>
+        )}
         {shownProblems.length > 0 && (
           <ul className="space-y-1 rounded-lg bg-muted px-3 py-2">
             {shownProblems.map((problem) => (
@@ -589,6 +575,7 @@ function ActionFields({ values, set, errors }: PartProps) {
           value={addTagIds}
           onChange={(addTagIds) => set({ addTagIds })}
           onCreate={createTag}
+          aria-invalid={!!errors.addTagIds}
         />
       </Field>
       <Field label="Add a note" hint="Only where there is no note yet." error={errors.addNote}>

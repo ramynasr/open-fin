@@ -1,7 +1,8 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { ListChecks, Play, Plus, TriangleAlert } from 'lucide-react';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { toIsoDate } from '@/shared/dates';
 import type { RuleItem } from '@/shared/rules';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
@@ -16,12 +17,20 @@ import { useKeptFocus } from '../accounts/use-kept-focus';
 import { useDialogs } from '../records/changes';
 import { RowAction, RowMenu } from '../records/parts';
 import { type Lookup, useLookup } from '../transactions/lookup';
+import { transactionQuery } from '../transactions/queries';
 import { rulesQuery, useDeleteRule, useRuleOrder, useSwitchRule } from './queries';
 import { RuleDialog } from './rule-dialog';
 import { RunDialog } from './run-dialog';
+import { type RuleValues, valuesLike } from './values';
 import { describeActions, problemTexts, ruleTitle, sayConditions } from './words';
 
-type Dialog = { kind: 'form' | 'run'; rule?: RuleItem } | { kind: 'delete'; rule: RuleItem };
+type Dialog =
+  | { kind: 'form'; rule?: RuleItem; start?: Partial<RuleValues> }
+  | { kind: 'run'; rule?: RuleItem }
+  | { kind: 'delete'; rule: RuleItem };
+
+const keyHelp =
+  'O turns a rule on or off, and M opens a menu of actions. V takes hold of the rule: the arrow keys then move it, and Escape lets go.';
 
 const noRules: RuleItem[] = [];
 
@@ -34,19 +43,29 @@ export function RulesPage() {
   const remove = useDeleteRule(() => props.onOpenChange(false));
   const [announcement, setAnnouncement] = useState('');
 
-  // A link to a rule opens it once, and leaves the address of the page itself.
-  const { rule: linkedId } = useSearch({ from: '/settings/rules' });
+  // A link to a rule, or to a new one like a transaction, opens the form once and leaves the address
+  // of the page itself.
+  const { rule: linkedId, like } = useSearch({ from: '/settings/rules' });
   const navigate = useNavigate();
-  const linked = data?.find(({ id }) => id === linkedId);
-  // A rule that was just made is not in the list that is kept from before.
-  const isReady = (linked || !isFetching) && !isPending && lookup.categories.size > 0;
-  const openLinked = useEffectEvent(() => {
+  const client = useQueryClient();
+  // The list from before the rule was made or changed may still be there while it loads again.
+  const isReady = !isFetching && !isPending && lookup.categories.size > 0;
+  const openLinked = useEffectEvent(async () => {
+    const linked = data?.find(({ id }) => id === linkedId);
     if (linked) open({ kind: 'form', rule: linked });
+    if (like) {
+      try {
+        const row = await client.fetchQuery(transactionQuery(like));
+        open({ kind: 'form', start: valuesLike(row) });
+      } catch (error) {
+        toast.error((error as Error).message);
+      }
+    }
     void navigate({ to: '/settings/rules', replace: true });
   });
   useEffect(() => {
-    if (linkedId && isReady) openLinked();
-  }, [linkedId, isReady]);
+    if ((linkedId || like) && isReady) void openLinked();
+  }, [linkedId, like, isReady]);
 
   const box = useRef<HTMLElement>(null);
   // The table goes with the last rule.
@@ -73,7 +92,7 @@ export function RulesPage() {
             count={rules.length}
             onPlace={placeAt}
             onPlaceAt={(rowId) => placeAt(rules.findIndex(({ id }) => id === rowId))}
-            onSave={() => save(rule.id)}
+            onSave={() => save(rule)}
             onGrab={() => {
               const putBack = hold();
               return () => {
@@ -104,7 +123,7 @@ export function RulesPage() {
       aria-keyshortcuts="O"
       checked={rule.enabled}
       disabled={!rule.conditions}
-      onCheckedChange={(enabled) => turn({ id: rule.id, enabled })}
+      onCheckedChange={(enabled) => turn({ rule, enabled })}
     />
   );
 
@@ -167,7 +186,8 @@ export function RulesPage() {
           getRowId={({ id }) => id}
           getRowLabel={(rule) => ruleTitle(rule, lookup)}
           density="comfortable"
-          keyHelp="O turns a rule on or off, and M opens a menu of actions. V takes hold of the rule: the arrow keys then move it, and Escape lets go."
+          keyHelp={keyHelp}
+          cardKeyHelp={keyHelp}
           // Every rule shows at once, so the page scrolls and not the table.
           className="max-h-none overscroll-auto"
           loading={isPending}
@@ -214,6 +234,7 @@ export function RulesPage() {
         <RuleDialog
           key={key}
           rule={shown.rule}
+          start={shown.start}
           {...props}
           // Another button by then, when this was the first rule.
           finalFocus={shown.rule ? restingPlace : () => addButton.current}

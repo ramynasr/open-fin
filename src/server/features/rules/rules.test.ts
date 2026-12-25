@@ -41,6 +41,13 @@ const add = async (values: object): Promise<RuleItem> => {
   return body;
 };
 const list = async (): Promise<RuleItem[]> => (await call('GET', '')).body;
+const versionOf = async (id: string | undefined) =>
+  (await list()).find((rule) => rule.id === id)?.version ?? '';
+/** Changes a rule as it is now. */
+const patch = async (id: string | undefined, changes: object) =>
+  call('PATCH', `/${id}`, { ...changes, version: await versionOf(id) });
+const move = async (id: string | undefined, after: string | null | undefined) =>
+  call('POST', `/${id}/move`, { after, version: await versionOf(id) });
 const names = async () => (await list()).map(({ name }) => name);
 const bakery = (values: object = {}) =>
   addTransaction(db, {
@@ -53,15 +60,15 @@ describe('keeping rules', () => {
     expect(rule).toEqual({
       ...{ id: rule.id, name: 'Bakery', ...lune(), enabled: true, stopProcessing: false },
       ...{ applyToManual: false, matchCount: 0, lastMatchedAt: null, problems: [] },
+      version: rule.version,
     });
-    const changed = await call('PATCH', `/${rule.id}`, { enabled: false });
+    const changed = await patch(rule.id, { enabled: false });
     expect(changed.body).toEqual({ ...rule, enabled: false });
     expect(await list()).toEqual([changed.body]);
     expect((await call('DELETE', `/${rule.id}`)).status).toBe(204);
     expect(await list()).toEqual([]);
-    for (const method of ['PATCH', 'DELETE']) {
-      expect((await call(method, `/${rule.id}`, { enabled: true })).status).toBe(404);
-    }
+    expect((await patch(rule.id, { enabled: true })).status).toBe(404);
+    expect((await call('DELETE', `/${rule.id}`)).status).toBe(404);
   });
 
   it('refuses one without conditions, without actions, or for records that are gone', async () => {
@@ -77,8 +84,42 @@ describe('keeping rules', () => {
     expect(await refused({ actions: { addTagIds: [tagId, gone] } })).toEqual([422, 'tag_gone']);
     const { id } = await add(lune());
     for (const change of [{ actions: {} }, { actions: { addTagIds: [] } }]) {
-      expect((await call('PATCH', `/${id}`, change)).body.error.code).toBe('no_action');
+      expect((await patch(id, change)).body.error.code).toBe('no_action');
     }
+  });
+
+  it('refuses a change to a rule as it is no longer, and one that does not say', async () => {
+    const seen = await add({ ...lune(), name: 'Bread' });
+    const others = await add({ ...lune(), conditions: looksFor('moon') });
+    const elsewhere = { conditions: { ...lune().conditions, accountIds: [accountId] } };
+    expect((await patch(seen.id, elsewhere)).status).toBe(200);
+    const stale = { conditions: looksFor('moon'), version: seen.version };
+    for (const { path, method, json } of [
+      { method: 'PATCH', path: '', json: stale },
+      { method: 'PATCH', path: '', json: { enabled: false, version: seen.version } },
+      { method: 'POST', path: '/move', json: { after: others.id, version: seen.version } },
+    ]) {
+      const { status, body } = await call(method, `/${seen.id}${path}`, json);
+      expect([status, body.error.code]).toEqual([409, 'rule_changed']);
+      const { version: _, ...unsaid } = json;
+      expect((await call(method, `/${seen.id}${path}`, unsaid)).status).toBe(400);
+    }
+    expect(await list()).toMatchObject([{ id: seen.id, ...elsewhere, enabled: true }, {}]);
+
+    // What the form does not hold leaves the version as it is: the switch, the place and the counts.
+    const { version } = (await list())[0] as RuleItem;
+    bakery();
+    await patch(seen.id, { enabled: false });
+    await patch(seen.id, { enabled: true });
+    await move(seen.id, others.id);
+    const { body } = await call('POST', '/preview', {});
+    await call('POST', '/apply', { token: body.token });
+    expect((await list())[1]).toMatchObject({ id: seen.id, version, matchCount: 1 });
+    // And a new name of the payee, a tag that is gone and the like are changes.
+    await patch(seen.id, { actions: { addTagIds: [tagId], categoryId: food } });
+    const before = await versionOf(seen.id);
+    await send('DELETE', `/tags/${tagId}`);
+    expect(await versionOf(seen.id)).not.toBe(before);
   });
 
   it('has room for a limited number', async () => {
@@ -96,8 +137,6 @@ describe('keeping rules', () => {
     await add({ ...lune(), name: 'a', place: 'first' });
     expect(await names()).toEqual(['a', 'b', 'c']);
     const [a, b, c] = (await list()).map(({ id }) => id);
-    const move = (id: string | undefined, after: string | null | undefined) =>
-      call('POST', `/${id}/move`, { after });
     // Two windows that both still show a, b, c: the second move does not undo the first.
     await move(c, null);
     await move(a, b);
@@ -144,7 +183,7 @@ describe('keeping rules', () => {
     await send('DELETE', `/tags/${tagId}`);
     await send('DELETE', `/payees/${payee}`);
     expect((await list())[0]).toMatchObject({ id, actions: { categoryId: food, addTagIds: [] } });
-    await call('PATCH', `/${id}`, { actions: { addNote: 'x' } });
+    await patch(id, { actions: { addNote: 'x' } });
     expect((await send('GET', `/categories/${food}/usage`)).body.rules).toBe(0);
   });
 });
@@ -188,7 +227,7 @@ describe('a run over what is there', () => {
     expect(await read(second)).toMatchObject({ categoryId: null });
     const next = await preview();
     expect(next.changed).toBe(2);
-    await call('PATCH', `/${rule.id}`, { actions: { categoryId: fun } });
+    await patch(rule.id, { actions: { categoryId: fun } });
     expect((await call('POST', '/apply', { token: next.token })).status).toBe(409);
   });
 
@@ -265,7 +304,7 @@ describe('a run over what is there', () => {
     await add({ ...lune(), actions: { payeeName: 'BAKERY' } });
     await apply();
     for (const id of ids) expect(await read(id)).toMatchObject({ payeeId: known });
-    await call('PATCH', `/${(await list())[0]?.id}`, { actions: { payeeName: 'Moon' } });
+    await patch((await list())[0]?.id, { actions: { payeeName: 'Moon' } });
     await apply();
     const [one, two] = [await read(ids[0] as string), await read(ids[1] as string)];
     expect(one.payeeName).toBe('Moon');
@@ -297,7 +336,7 @@ describe('a run over what is there', () => {
     const second = await add({ ...lune(), actions: { categoryId: fun } });
     expect((await preview()).samples[0].changes.categoryId).toBe(food);
     expect(await preview({ ruleId: second.id })).toMatchObject({ matched: 1, changed: 0 });
-    await call('POST', `/${second.id}/move`, { after: null });
+    await move(second.id, null);
     expect((await preview()).samples[0].changes.categoryId).toBe(fun);
   });
 

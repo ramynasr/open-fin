@@ -359,16 +359,33 @@ preview showed. `runRules` does the same for a single row, without the pauses an
   preview. The demo data makes these counts up, like everything else in it.
 
 In the browser, `src/web/features/rules/` has the page, the form and the preview. `useRuleFrom` opens
-the form for a rule like a transaction, and `/settings/rules?rule=<id>` that of a stored one. Whatever
+the form for a rule like a transaction, as does `/settings/rules?like=<transaction id>`, and
+`/settings/rules?rule=<id>` opens that of a stored one. Whatever
 changes existing transactions shows a preview first, and its button states the count; there is no undo.
 
-- The form sends only what the owner changed, because another window may have changed the rest. It never
-  drops a condition by itself: when all accounts of a rule are gone, it asks which to look in now.
+- Every rule comes with a `version`, which stands for what its form holds. A change, a switch and a move
+  send the one they were shown, and get a 409 `rule_changed` when the rule is another by now, so a form
+  that is out of date never takes back what another window did. It keeps what was typed and offers to
+  load the rule again. Moving a rule, using it or turning it on or off leaves its version as it is.
+- The form never drops a condition by itself: when all accounts of a rule are gone, it asks which to look
+  in now.
 - `useOfferRule` gives a function to call after the owner has given a transaction another category, or
-  taken it away. `planOffer` in `src/shared/rule-offer.ts` says which rule to offer. Rules see a row as
-  the bank sends it, so a rule for a payee does not find a row that gets this payee from another rule:
-  then that other rule gets the category, and otherwise the new rule looks for the bank's text. What the
-  message says must be so for the next import, and `offer.test.ts` runs one.
+  taken it away. It asks `GET /api/rules/offer`, where `planOffer` in
+  `src/server/features/rules/offer.ts` says what to offer.
+
+**What an offer promises.** "Always" is only offered for a rule that was tried: `runOnDrafts`, the same
+step an import goes through, runs with it over the bank's text of the transaction, once with each payee
+that an import can give that text. A rule above it that also looks at the amount or the account must
+not be able to decide otherwise for another amount. When nothing passes, the offer is the filled-in
+form, and no message says "always".
+
+- A rule there is only gets another category, and only when it is on, looks for a text alone, does not
+  stop the others and does nothing else than give a category, or a name to the payee, which the message
+  then says. Otherwise there is a new rule above all others. "Always" never turns a rule on or moves one.
+- With a bank text the rule looks for that. One for the payee is only made where there is no text.
+- After an entry by hand the offer is about entries by hand, and says so. It changes no rule that names
+  payees for imports; the next import that files such a row otherwise has an offer of its own.
+- It is worked out again when the owner says yes. If another rule is needed by then, it asks once more.
 
 **Rules never hold up the server.** They run over every transaction, on the one thread there is.
 
@@ -614,7 +631,8 @@ invented data in all its states.
   rows are loaded, and before that the table offers it.
 - A control in a cell gets a key with `aria-keyshortcuts="T"`, which presses it in the active row, and
   `tabIndex={-1}`, because the table is one Tab stop. Say what the keys do in `keyHelp`, which screen
-  readers read out with the table, and in the control's `title`.
+  readers read out with the table, and in the control's `title`. The cards of a narrow screen have
+  controls of their own, so say in `cardKeyHelp` which keys those take.
   Reset the selection when the query changes, and call `pruneSelection` when a complete list
   refreshes without some of its rows. A list with pages may do so too if a refresh loads as many pages
   as before. Give the query as `queryKey` too, so that the table goes back to

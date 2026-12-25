@@ -81,7 +81,7 @@ export function PreviewPanel({
     const rule = rules.find((rule) => rule.id === id);
     return rule && `“${ruleTitle(rule, lookup)}”`;
   };
-  const { data, error, isPending, refetch } = query;
+  const { data, error, isPending, isFetching, refetch } = query;
   const isThis = (id: string) => id === ruleId || id === draftId;
   const slow = slowRule(error);
   if (slow !== null) {
@@ -95,7 +95,8 @@ export function PreviewPanel({
       </div>
     );
   }
-  if (error && !data) {
+  // Also when there is one of before, which nothing can be done with.
+  if (error && !isFetching) {
     return (
       <ErrorState
         title="The preview could not load"

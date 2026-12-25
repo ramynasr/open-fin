@@ -175,15 +175,19 @@ export const ruleCreate = z
   .refine(({ actions, stopProcessing }) => stopProcessing || doesSomething(actions), hasWork);
 export type RuleCreate = z.infer<typeof ruleCreate>;
 
+/** Of the rule as it was shown. When it is another by now, the answer is a 409 `rule_changed`. */
+const version = z.string();
+
 /** `PATCH /api/rules/:id`: only what changes. */
-export const ruleUpdate = z.strictObject(ruleFields).partial();
+export const ruleUpdate = z.strictObject(ruleFields).partial().extend({ version });
 export type RuleUpdate = z.infer<typeof ruleUpdate>;
 
 /**
  * `POST /api/rules/:id/move`: puts it right below another, or first with null. One rule moves and
  * the others keep their order, so two windows can move rules without undoing each other's work.
  */
-export const ruleMove = z.strictObject({ after: idSchema.nullable() });
+export const ruleMove = z.strictObject({ after: idSchema.nullable(), version });
+export type RuleMove = z.infer<typeof ruleMove>;
 
 /** What keeps a rule from doing all it says. */
 export type RuleProblem =
@@ -202,6 +206,11 @@ export interface RuleItem {
   matchCount: number;
   lastMatchedAt: string | null;
   problems: RuleProblem[];
+  /**
+   * Stands for all that the form of a rule holds. It is another one after a change of that, but not
+   * after the rule is moved, used or turned on or off.
+   */
+  version: string;
 }
 
 const runFields = {

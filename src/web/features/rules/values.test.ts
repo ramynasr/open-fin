@@ -91,7 +91,14 @@ describe('what the form describes', () => {
       },
     } satisfies Partial<RuleItem>;
     const item: RuleItem = {
-      ...{ id: testId(60), enabled: true, matchCount: 0, lastMatchedAt: null, problems: [] },
+      ...{
+        id: testId(60),
+        enabled: true,
+        matchCount: 0,
+        lastMatchedAt: null,
+        version: 'v1',
+        problems: [],
+      },
       ...stored,
     };
     expect(readValues(valuesOf(item)).rule).toEqual(stored);

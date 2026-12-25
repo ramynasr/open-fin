@@ -147,7 +147,7 @@ test('a new category offers a rule for the payee', async ({ page, freshApp }) =>
     await expect(page.getByRole('option').first()).toHaveAttribute('data-highlighted');
     await page.keyboard.press('Enter');
   }
-  await expect(page.getByText('Always categorise “Flannel Loaf Bakery” as Dining?')).toBeVisible();
+  await expect(page.getByText('Always categorise transactions like this as Dining?')).toBeVisible();
   await page.getByRole('button', { name: 'Always', exact: true }).press('Enter');
   const promise = 'Bank texts with “FLANNEL LOAF BAKERY” are always Dining from now on';
   await expect(page.getByText(promise)).toBeVisible();
@@ -171,4 +171,42 @@ test('a new category offers a rule for the payee', async ({ page, freshApp }) =>
   await expect(run).toHaveCount(0);
   await expect(page.getByText(/^\d+ transactions changed$/)).toBeVisible();
   expect(await sideways(page)).toBe(0);
+});
+
+test('a form that is out of date does not take back a change from another tab', async ({
+  page,
+  context,
+  freshApp,
+  consoleErrors,
+}) => {
+  const open = async (tab: Page) => {
+    await tab.goto(`${freshApp.url}/settings/rules`);
+    await rows(tab)
+      .filter({ hasText: 'Coffee places' })
+      .getByRole('button', { name: 'Actions for Coffee places' })
+      .click();
+    await tab.getByRole('menuitem', { name: 'Edit…' }).click();
+    const form = tab.getByRole('dialog', { name: 'Edit rule' });
+    await expect(form.getByLabel('Text', { exact: true })).toBeVisible();
+    return form;
+  };
+  const other = await context.newPage();
+  const stale = await open(page);
+  const fresh = await open(other);
+  await fresh.getByLabel('Add a note').fill('From the other tab');
+  await fresh.getByRole('button', { name: 'Save' }).click();
+  await expect(fresh).toHaveCount(0);
+
+  await stale.getByLabel('Name', { exact: true }).fill('Cafés');
+  await stale.getByRole('button', { name: 'Save' }).click();
+  await expect(stale.getByText(/changed somewhere else since you opened it/)).toBeVisible();
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 409')]);
+  await expect(stale.getByLabel('Name', { exact: true })).toHaveValue('Cafés');
+  expect(await sideways(page)).toBe(0);
+  await stale.getByRole('button', { name: 'Load the rule again' }).click();
+  await expect(stale.getByLabel('Add a note')).toHaveValue('From the other tab');
+  await stale.getByLabel('Name', { exact: true }).fill('Cafés');
+  await stale.getByRole('button', { name: 'Save' }).click();
+  await expect(stale).toHaveCount(0);
+  await expect(rows(page).filter({ hasText: 'Cafés' })).toContainText('From the other tab');
 });

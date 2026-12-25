@@ -76,7 +76,7 @@ export function stubServer(answer: (request: SentRequest) => object | null) {
   vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
     const { pathname, searchParams } = new URL(input, 'http://localhost');
     if (pathname === '/api/reference') return Response.json(testReference);
-    if (pathname === '/api/rules' && init.method !== 'POST') return Response.json([]);
+    if (pathname === '/api/rules/offer') return Response.json(null);
     const request = {
       method: init.method ?? 'GET',
       path: pathname.replace('/api/', ''),

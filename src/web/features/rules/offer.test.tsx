@@ -2,7 +2,8 @@ import { QueryClient } from '@tanstack/react-query';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RuleItem } from '@/shared/rules';
+import type { RuleOffer } from '@/shared/rule-offer';
+import type { RuleConditions, RuleItem } from '@/shared/rules';
 import type { TransactionRow } from '@/shared/transactions';
 import { Toaster } from '@/web/components/ui/sonner';
 import { renderWithReference, testId } from '@/web/lib/testing';
@@ -17,184 +18,196 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const always = 'Always categorise “Harbour Bakery” as Groceries?';
-const forBakery = (rest: Partial<RuleItem> = {}): RuleItem => ({
+const like = 'Always categorise transactions like this as Groceries?';
+const byHand = 'Always categorise “Harbour Bakery” as Groceries when you enter it?';
+const looksFor = (
+  field: 'original' | 'payee',
+  match: 'contains' | 'exact',
+  ...words: string[]
+) => ({
+  payee: { field, match, groups: [words] },
+});
+const stored = (rest: Partial<RuleItem> = {}): RuleItem => ({
   ...{ id: testId(60), name: '', enabled: true, stopProcessing: false, applyToManual: false },
-  conditions: { payee: { field: 'payee', match: 'exact', groups: [['harbour bakery']] } },
-  actions: { categoryId: testId(14), reviewed: true },
-  ...{ matchCount: 0, lastMatchedAt: null, problems: [] },
+  conditions: looksFor('original', 'contains', 'HB', 'QUAY'),
+  actions: { categoryId: testId(14) },
+  ...{ matchCount: 0, lastMatchedAt: null, problems: [], version: 'v1' },
   ...rest,
 });
-/** The bank names the payee as the app does, or else a rule for it looks for the bank's text. */
-const fromBank = { originalDescription: 'HARBOUR BAKERY' };
-const onText = { originalDescription: 'HB 0231 QUAY' };
+const added = (
+  conditions: RuleConditions,
+  applyToManual = false,
+): Extract<RuleOffer, { kind: 'add' }> => ({
+  kind: 'add',
+  rule: { conditions, actions: { categoryId: testId(11) }, applyToManual, place: 'first' },
+});
+const onText = added(looksFor('original', 'contains', 'HB', 'QUAY'));
+const onPayee = (applyToManual: boolean) =>
+  added(looksFor('payee', 'exact', 'Harbour Bakery'), applyToManual);
 /** What was offered, also when it is not on the screen yet. */
 const offered = () =>
   toast
     .getToasts()
     .flatMap((one) =>
-      'title' in one && String(one.title).startsWith('Always') ? [one.title] : [],
+      'title' in one && /^(Always|Make)/.test(String(one.title)) ? [one.title] : [],
     );
-const openRule = vi.fn();
+const pages = { openRule: vi.fn(), makeRule: vi.fn() };
 
 let client: QueryClient;
 
-/** Offers a rule for a row, with these rules there already. Returns what is sent. */
-async function offer(row: TransactionRow, rules: RuleItem[] = [], answer?: () => Response) {
+/**
+ * Offers a rule for a row, where the server comes up with these, one each time it is asked and then
+ * the last one again. Returns what is sent to change something.
+ */
+async function offer(row: TransactionRow, plans: (RuleOffer | null)[], answer?: () => Response) {
   const sent: { method: string; path: string; body: unknown }[] = [];
-  vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
-    const { method = 'GET', body } = init;
-    if (method === 'GET') return Response.json(rules);
+  const asked: unknown[] = [];
+  vi.stubGlobal('fetch', async (path: string, { method = 'GET', body }: RequestInit = {}) => {
+    const { pathname, searchParams } = new URL(path, 'http://localhost');
+    if (pathname === '/api/rules/offer') {
+      asked.push(Object.fromEntries(searchParams));
+      return Response.json(plans[Math.min(asked.length, plans.length) - 1] ?? null);
+    }
+    if (method === 'GET') return Response.json([]);
     sent.push({ method, path, body: JSON.parse(String(body)) });
-    return answer?.() ?? Response.json(forBakery());
+    return answer?.() ?? Response.json(stored());
   });
   client = new QueryClient();
   renderWithReference(<Toaster />, client);
-  await offerRule(client, row, openRule);
-  return sent;
+  await offerRule(client, row, pages);
+  return { sent, asked };
 }
 
 describe('the offer of a rule', () => {
-  it('adds a rule for the payee, above the others', async () => {
-    const sent = await offer(testRow(100, fromBank));
-    expect(await screen.findByText(always)).toBeTruthy();
+  it('adds the rule that the server has tried, and says what is so from now on', async () => {
+    const { sent, asked } = await offer(testRow(100), [onText]);
+    await screen.findByText(like);
+    expect(screen.getByText('This makes a rule for bank texts with “HB QUAY”.')).toBeTruthy();
     press('Always');
-    await screen.findByText('“Harbour Bakery” is always Groceries from now on');
-    expect(sent).toEqual([
-      {
-        method: 'POST',
-        path: '/api/rules',
-        body: {
-          conditions: { payee: { field: 'payee', match: 'exact', groups: [['Harbour Bakery']] } },
-          actions: { categoryId: testId(11) },
-          ...{ applyToManual: false, place: 'first' },
-        },
-      },
-    ]);
+    await screen.findByText('Bank texts with “HB QUAY” are always Groceries from now on');
+    expect(sent).toEqual([{ method: 'POST', path: '/api/rules', body: onText.rule }]);
+    const about = { transactionId: testId(100), categoryId: testId(11) };
+    expect(asked, 'once more before it is saved').toEqual([about, about]);
   });
 
-  it('changes the rule for that payee when there is one', async () => {
-    const sent = await offer(testRow(100), [forBakery({ enabled: false })]);
-    await screen.findByText(always);
-    press('Always');
-    await waitFor(() => expect(sent).toHaveLength(2));
-    const actions = { categoryId: testId(11), reviewed: true };
-    const path = `/api/rules/${testId(60)}`;
-    expect(sent).toEqual([
-      // It was entered by hand, so the rule has to look there too.
-      { method: 'PATCH', path, body: { actions, applyToManual: true, enabled: true } },
-      { method: 'POST', path: `${path}/move`, body: { after: null } },
-    ]);
-  });
-
-  it('still knows that rule after the payee was renamed, but not one for others too', async () => {
-    const groups = (names: string[]) => ({
-      payee: { field: 'payee' as const, match: 'exact' as const, groups: names.map((n) => [n]) },
-    });
-    const right = { actions: { categoryId: testId(11) } };
-    await offer(testRow(100, fromBank), [
-      forBakery({ conditions: groups(['Old bakery 12', 'HARBOUR BAKERY']), ...right }),
-    ]);
-    expect(offered()).toEqual([]);
-    cleanup();
-    await offer(testRow(100, fromBank), [
-      forBakery({ conditions: groups(['Northside Fuel', 'Harbour Bakery']) }),
-    ]);
-    await screen.findByText(always);
+  it.each([
+    [true, byHand, '“Harbour Bakery” is always Groceries from now on when you enter it'],
+    [
+      false,
+      'Always categorise “Harbour Bakery” as Groceries?',
+      '“Harbour Bakery” is always Groceries from now on',
+    ],
+  ])('about the payee says whether it is for entries by hand: %s', async (isManual, ask, done) => {
+    await offer(testRow(100), [onPayee(isManual)]);
+    await screen.findByText(ask);
     expect(screen.getByText('This makes a rule for this payee.')).toBeTruthy();
+    press('Always');
+    await screen.findByText(done);
+  });
+
+  it('changes a rule and nothing else about it, and opens it', async () => {
+    const rule = stored({
+      name: 'Bread',
+      conditions: looksFor('original', 'contains', 'quay'),
+    });
+    const actions = { payeeName: 'Harbour Bakery', categoryId: testId(11) };
+    const { sent } = await offer(testRow(100), [
+      { kind: 'change', rule, actions, givesPayee: true },
+    ]);
+    await screen.findByText(like);
+    expect(screen.getByText(/changes your rule “Bread”, which gives this payee/)).toBeTruthy();
+    press('Always');
+    await screen.findByText('Your rule “Bread” now gives the category Groceries');
+    const body = { actions, version: 'v1' };
+    expect(sent).toEqual([{ method: 'PATCH', path: `/api/rules/${testId(60)}`, body }]);
+    press('Open rule');
+    expect(pages.openRule).toHaveBeenCalledWith(testId(60));
+  });
+
+  it('promises nothing without a rule that does it, and leads to the form', async () => {
+    const { sent } = await offer(testRow(100), [{ kind: 'form' }]);
+    await screen.findByText('Make a rule for transactions like this?');
+    expect(screen.queryByText(/always/i)).toBeNull();
+    press('Make a rule…');
+    expect(pages.makeRule).toHaveBeenCalledWith(testId(100));
+    expect(sent).toEqual([]);
+  });
+
+  it('asks again when it would be another rule by now', async () => {
+    const actions = { categoryId: testId(11) };
+    const change = { kind: 'change', rule: stored(), actions, givesPayee: false } as const;
+    const { sent } = await offer(testRow(100), [onText, change]);
+    await screen.findByText('This makes a rule for bank texts with “HB QUAY”.');
+    press('Always');
+    await screen.findByText('This changes your rule for bank texts with “HB QUAY”.');
+    expect(sent).toEqual([]);
+    // The button of the first one goes with it.
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Always' })).toHaveLength(1));
+    press('Always');
+    await waitFor(() => expect(sent).toMatchObject([{ method: 'PATCH' }]));
+  });
+
+  it('says so when the rules do it by now', async () => {
+    const { sent } = await offer(testRow(100), [onText, null]);
+    await screen.findByText(like);
+    press('Always');
+    await screen.findByText('Your rules do that already');
+    expect(sent).toEqual([]);
   });
 
   it('can be tried again', async () => {
     let tries = 0;
-    const sent = await offer(testRow(100, fromBank), [], () =>
+    const { sent } = await offer(testRow(100), [onText], () =>
       ++tries === 1
         ? refusal(422, 'category_gone', 'That category no longer exists')
-        : Response.json(forBakery()),
+        : Response.json(stored()),
     );
-    await screen.findByText(always);
+    await screen.findByText(like);
     press('Always');
     await screen.findByText('That category no longer exists');
     press('Try again');
-    await screen.findByText('“Harbour Bakery” is always Groceries from now on');
+    await screen.findByText('Bank texts with “HB QUAY” are always Groceries from now on');
     expect(sent).toHaveLength(2);
   });
 
-  it.each<[string, Partial<TransactionRow>, RuleItem[]]>([
-    ['the rule is there', fromBank, [forBakery({ actions: { categoryId: testId(11) } })]],
-    ['nobody was paid', { payeeName: null }, []],
-    ['it has no category', { categoryId: null }, []],
+  it.each<[string, Partial<TransactionRow>, RuleOffer | null]>([
+    ['the rules do it already', {}, null],
+    ['nobody was paid', { payeeName: null }, onText],
+    ['it has no category', { categoryId: null }, onText],
     // Neither has a category of its own by rights, so this is what keeps the offer away.
-    ['it is split', { ...partlyFound(100), categoryId: testId(11) }, []],
+    ['it is split', { ...partlyFound(100), categoryId: testId(11) }, onText],
     [
       'it is linked to a transfer',
       { transfer: { transactionId: testId(101), accountId: testId(2) } as never },
-      [],
+      onText,
     ],
-  ])('is not made when %s', async (_, row, rules) => {
-    await offer(testRow(100, row), rules);
+  ])('is not made when %s', async (_, row, plan) => {
+    await offer(testRow(100, row), [plan]);
     expect(offered()).toEqual([]);
   });
 
-  it('changes the rule that gives the payee its name, and opens it', async () => {
-    const naming = forBakery({
-      name: 'Bread',
-      conditions: { payee: { field: 'original', match: 'contains', groups: [['quay']] } },
-      actions: { payeeName: 'Harbour Bakery', categoryId: testId(14) },
-    });
-    const sent = await offer(testRow(100, onText), [naming]);
-    await screen.findByText(always);
-    expect(screen.getByText(/changes your rule “Bread”/)).toBeTruthy();
-    press('Always');
-    await screen.findByText('Your rule “Bread” now gives the category Groceries');
-    const actions = { payeeName: 'Harbour Bakery', categoryId: testId(11) };
-    expect(sent).toEqual([
-      { method: 'PATCH', path: `/api/rules/${testId(60)}`, body: { actions } },
-    ]);
-    press('Open rule');
-    expect(openRule).toHaveBeenCalledWith(testId(60));
-  });
-
-  it('looks for the bank’s text when that is not the payee, and says so', async () => {
-    const sent = await offer(testRow(100, onText));
-    await screen.findByText(always);
-    expect(screen.getByText('This makes a rule for bank texts with “HB QUAY”.')).toBeTruthy();
-    press('Always');
-    const text = 'Bank texts with “HB QUAY” are always Groceries from now on';
-    await screen.findByText(text);
-    expect(sent[0]?.body).toMatchObject({
-      conditions: { payee: { field: 'original' } },
-      place: 'first',
-    });
-  });
-
   it('goes when the category is taken away again', async () => {
-    await offer(testRow(100, fromBank));
-    await screen.findByText(always);
-    await offerRule(client, testRow(100, { ...fromBank, categoryId: null }), openRule);
+    await offer(testRow(100), [onText]);
+    await screen.findByText(like);
+    await offerRule(client, testRow(100, { categoryId: null }), pages);
     expect(offered()).toEqual([]);
   });
 
   it('takes the place of the one before, and stays', async () => {
-    await offer(testRow(100, fromBank));
-    await screen.findByText(always);
-    await offerRule(client, testRow(101, { ...fromBank, categoryId: testId(14) }), openRule);
-    await screen.findByText('Always categorise “Harbour Bakery” as Fuel?');
-    await waitFor(() => expect(screen.queryByText(always)).toBeNull());
+    await offer(testRow(100), [onText]);
+    await screen.findByText(like);
+    await offerRule(client, testRow(101, { categoryId: testId(14) }), pages);
+    const next = 'Always categorise transactions like this as Fuel?';
+    await screen.findByText(next);
+    await waitFor(() => expect(screen.queryByText(like)).toBeNull());
     // Longer than a message needs to fade out.
     await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(screen.getByText('Always categorise “Harbour Bakery” as Fuel?')).toBeTruthy();
-  });
-
-  it('does not take a rule with more conditions for the one of that payee', async () => {
-    const conditions = { ...forBakery().conditions, accountIds: [testId(1)] };
-    await offer(testRow(100, fromBank), [forBakery({ conditions })]);
-    await screen.findByText(always);
-    expect(screen.getByText('This makes a rule for this payee.')).toBeTruthy();
+    expect(screen.getByText(next)).toBeTruthy();
   });
 });
 
 describe('in the register', () => {
-  const row = testRow(100, { ...fromBank, categoryId: null });
+  const row = testRow(100, { originalDescription: 'HARBOUR BAKERY', categoryId: null });
   const openRegister = (rows: TransactionRow[]) =>
     openPage('/transactions', ({ method, path, body }) => {
       if (method === 'PATCH') {
@@ -205,6 +218,7 @@ describe('in the register', () => {
       if (path === '/api/transactions/totals') {
         return { count: rows.length, partly: 0, currencies: [] };
       }
+      if (path === '/api/rules/offer') return onPayee(false);
       if (path === '/api/rules/preview') {
         const counts = { matched: 0, changed: 0, partly: 0, kept: 0, unchanged: 0 };
         return { ...counts, token: '', samples: [], slowRuleIds: [] };

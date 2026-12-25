@@ -63,6 +63,14 @@ export const transactionsQuery = (filter: RegisterFilter, { id: sort, desc }: Re
   });
 };
 
+/** One transaction by its id, whether or not a list has it. */
+export const transactionQuery = (id: string) =>
+  featureQuery({
+    queryKey: ['transactions', 'one', id],
+    dependsOn,
+    queryFn: () => send(api.transactions[':id'].$get({ param: { id } })),
+  });
+
 /** How many rows a filter finds, and what they add up to. */
 export const totalsQuery = (filter: RegisterFilter) => {
   const query = paramsOf(filter);

@@ -1,121 +1,402 @@
 import { describe, expect, it } from 'vitest';
-import type { Database } from '../../../db/client.ts';
+import { payeeAliases, rules } from '../../../db/schema/index.ts';
+import { randomFor } from '../../../db/seed/index.ts';
 import { nameKey } from '../../../shared/names.ts';
-import { conditionsLike, planOffer } from '../../../shared/rule-offer.ts';
-import { ruleCreate } from '../../../shared/rules.ts';
+import { conditionsLike, type RuleOffer } from '../../../shared/rule-offer.ts';
+import type { RuleItem } from '../../../shared/rules.ts';
 import type { Transaction } from '../../../shared/transactions.ts';
 import { type DraftTransaction, emit } from '../../lib/hooks.ts';
-import { addAccount, addCategory, createTestDb } from '../../lib/testing.ts';
-import { createRule, listRules, moveRule, readKnown, updateRule } from './service.ts';
+import {
+  addAccount,
+  addCategory,
+  addPayee,
+  addTransaction,
+  createTestDb,
+  requester,
+  testApp,
+} from '../../lib/testing.ts';
 
-const payee = (field: 'original' | 'payee', match: 'contains' | 'exact', ...words: string[]) => ({
+const looksFor = (field: 'original' | 'payee', match: string, ...words: string[]) => ({
   payee: { field, match, groups: [words] },
 });
 
+const offerOf = (transactionId: string, categoryId: string) =>
+  `/rules/offer?${new URLSearchParams({ transactionId, categoryId })}`;
+
 function open() {
   const db = createTestDb();
-  const accountId = addAccount(db).id;
-  const [coffee, dining] = ['Coffee', 'Dining'].map((name) => addCategory(db, name).id) as [
-    string,
-    string,
-  ];
-  const add = (values: object) => createRule(db, ruleCreate.parse(values));
-  /** Says yes to the offer for a transaction that was just filed under this category. */
-  const accept = (
-    originalDescription: string | null,
-    categoryId: string,
-    payeeName = 'Maple Bean',
-  ) => {
-    const saved = { accountId, amount: -450, originalDescription, payeeName, categoryId };
-    const plan = planOffer(saved as Transaction, listRules(db), readKnown(db), [payeeName]);
-    if (!plan) return null;
-    if (plan.rule) {
-      updateRule(db, plan.rule.id, plan.update);
-      if (plan.goesFirst) moveRule(db, plan.rule.id, null);
-    } else createRule(db, ruleCreate.parse(plan.create));
-    return plan;
+  const call = requester(testApp({ db }).app, '/api');
+  const [accountId, other] = [addAccount(db).id, addAccount(db).id];
+  const [coffee = '', dining = '', transit = ''] = ['Coffee', 'Dining', 'Transit'].map(
+    (name) => addCategory(db, name).id,
+  );
+  const add = async (values: object): Promise<RuleItem> => {
+    const { status, body } = await call('POST', '/rules', values);
+    expect(status, JSON.stringify(body)).toBe(201);
+    return body;
   };
-  return { db, accountId, coffee, dining, add, accept };
+  const list = async (): Promise<RuleItem[]> => (await call('GET', '/rules')).body;
+
+  interface Row {
+    /** Null for an entry by hand. */
+    text: string | null;
+    payee?: string;
+    amount?: number;
+  }
+  /** A transaction that is there, and what is offered once it has this category. */
+  const plan = async ({ text, payee = 'Maple Bean', amount = -450 }: Row, categoryId: string) => {
+    const known = db.query.payees.findFirst({
+      where: (p, { eq }) => eq(p.nameKey, nameKey(payee)),
+    });
+    const payeeId = known.sync()?.id ?? addPayee(db, payee).id;
+    const { id } = addTransaction(db, { accountId, amount, payeeId, originalDescription: text });
+    const { status, body } = await call('GET', offerOf(id, categoryId));
+    expect(status).toBe(200);
+    return body as RuleOffer | null;
+  };
+  /** The same, and says yes to it, as the app does. */
+  const accept = async (row: Row, categoryId: string) => {
+    const offer = await plan(row, categoryId);
+    if (offer?.kind === 'add') await add(offer.rule);
+    if (offer?.kind === 'change') {
+      const { rule, actions } = offer;
+      const json = { actions, version: rule.version };
+      expect((await call('PATCH', `/rules/${rule.id}`, json)).status).toBe(200);
+    }
+    return offer;
+  };
+  /** What an import makes of a row with this text, whatever it takes for the payee. */
+  const bring = async (
+    originalDescription: string,
+    names: (string | null)[] = [originalDescription, null, 'Maple Bean'],
+    more: Partial<DraftTransaction> = {},
+  ) => {
+    const drafts = names.map(
+      (payeeName): DraftTransaction => ({
+        ...{ accountId, date: '2026-03-10', amount: -700, status: 'cleared', tagIds: [] },
+        ...{ originalDescription, payeeName, ...more },
+      }),
+    );
+    await emit('import.normalise', { db, drafts });
+    return drafts;
+  };
+  /** The categories of those rows, each once. */
+  const broughtIn = async (...row: Parameters<typeof bring>) => [
+    ...new Set((await bring(...row)).map((draft) => draft.categoryId ?? null)),
+  ];
+  const enter = async (payeeName: string): Promise<Transaction> => {
+    const json = { accountId, date: '2026-03-10', amount: -300, payeeName };
+    return (await call('POST', '/transactions', json)).body;
+  };
+  return {
+    ...{ db, call, accountId, other, coffee, dining, transit },
+    ...{ add, list, plan, accept, bring, broughtIn, enter },
+  };
 }
 
-/** What an import makes of a row with this text, whatever it takes for the payee. */
-async function bring(db: Database, accountId: string, text: string, names: (string | null)[]) {
-  const drafts = names.map(
-    (payeeName): DraftTransaction => ({
-      ...{ accountId, date: '2026-03-10', amount: -700, status: 'cleared', tagIds: [] },
-      ...{ originalDescription: text, payeeName },
-    }),
-  );
-  await emit('import.normalise', { db, drafts });
-  return drafts.map(({ categoryId, payeeName }) => ({ categoryId, payeeName }));
-}
+const text = 'MAPLE BEAN #118';
+const naming = (word: string, actions: object = {}) => ({
+  conditions: looksFor('original', 'contains', word),
+  actions: { payeeName: 'Maple Bean', ...actions },
+});
 
 describe('after “Always”, the next import', () => {
-  const text = 'MAPLE BEAN 0231 QUAY';
-  const names = [text, null, 'Maple Bean'];
-
   it('has the category, when a rule gives the payee its name', async () => {
-    const { db, accountId, coffee, dining, add, accept } = open();
-    const rule = add({
-      conditions: payee('original', 'contains', 'maple', 'bean'),
-      actions: { payeeName: 'Maple Bean', categoryId: coffee, addNote: 'Beans' },
+    const { coffee, dining, add, accept, plan, bring, list } = open();
+    const rule = await add(naming('maple', { categoryId: coffee }));
+    expect(await accept({ text }, dining)).toMatchObject({
+      ...{ kind: 'change', rule: { id: rule.id }, givesPayee: true },
     });
-    expect(accept(text, dining)).toMatchObject({ kind: 'payee', rule: { id: rule.id } });
     const row = { categoryId: dining, payeeName: 'Maple Bean' };
-    expect(await bring(db, accountId, 'MAPLE BEAN 0417', names)).toEqual([row, row, row]);
-    expect(listRules(db)).toMatchObject([
-      { id: rule.id, actions: { payeeName: 'Maple Bean', categoryId: dining, addNote: 'Beans' } },
+    expect(await bring('MAPLE BEAN 0417')).toMatchObject([row, row, row]);
+    expect(await list()).toMatchObject([
+      { id: rule.id, actions: { payeeName: 'Maple Bean', categoryId: dining } },
     ]);
-    expect(accept(text, dining), 'nothing more to offer').toBeNull();
+    expect(await plan({ text }, dining), 'nothing more to offer').toBeNull();
   });
 
-  it('has it also when a rule above that one decides on the category', async () => {
-    const { db, accountId, coffee, dining, add, accept } = open();
-    add({ conditions: payee('original', 'contains', 'bean'), actions: { categoryId: coffee } });
-    add({
-      conditions: payee('original', 'contains', 'maple'),
-      actions: { payeeName: 'Maple Bean', categoryId: coffee },
+  it('has it when a rule for the payee stands above the one that names it', async () => {
+    const { coffee, dining, add, accept, plan, broughtIn, list } = open();
+    await add(naming('maple'));
+    // The payee rule of an earlier yes after an entry by hand.
+    expect(await accept({ text: null }, coffee)).toMatchObject({ kind: 'add' });
+    expect((await list()).map(({ actions }) => actions)).toEqual([
+      { categoryId: coffee },
+      { payeeName: 'Maple Bean' },
+    ]);
+    expect(await accept({ text }, dining)).toMatchObject({ kind: 'add' });
+    expect(await broughtIn(text)).toEqual([dining]);
+    expect(await plan({ text }, dining)).toBeNull();
+  });
+
+  it('has it after two yeses and no other rules', async () => {
+    const { coffee, dining, accept, broughtIn } = open();
+    await accept({ text }, coffee);
+    await accept({ text: null }, coffee);
+    await accept({ text }, dining);
+    expect(await broughtIn(text)).toEqual([dining]);
+  });
+
+  it('has it when the import cleans the name to another one than the text', async () => {
+    const { dining, accept, broughtIn, list } = open();
+    const row = { text: 'STUDIO 54', payee: 'Studio 54' };
+    expect(await accept(row, dining)).toMatchObject({
+      ...{ kind: 'add', rule: { conditions: looksFor('original', 'contains', 'STUDIO') } },
     });
-    expect(accept(text, dining)).toMatchObject({ kind: 'like', goesFirst: true });
+    expect(await broughtIn('STUDIO 54', ['Studio', 'Studio 54', null])).toEqual([dining]);
+    expect(await list()).toHaveLength(1);
+  });
+
+  it('promises nothing about other texts of that payee', async () => {
+    const { coffee, dining, add, plan, accept, broughtIn } = open();
+    await add(naming('mb*', { categoryId: coffee }));
+    const row = { text: 'MAPLE BEAN', payee: 'Maple Bean' };
+    expect(await plan(row, dining)).toMatchObject({
+      ...{ kind: 'add', rule: { conditions: { payee: { field: 'original' } } } },
+    });
+    await accept(row, dining);
+    expect(await broughtIn('MAPLE BEAN')).toEqual([dining]);
+    expect(await broughtIn('MB*0417')).toEqual([coffee]);
+  });
+
+  it('has it when a rule above the naming one decides on the category', async () => {
+    const { coffee, dining, add, accept, bring, list } = open();
+    await add({
+      conditions: looksFor('original', 'contains', 'bean'),
+      actions: { categoryId: coffee },
+    });
+    await add(naming('maple', { categoryId: coffee }));
+    expect(await accept({ text }, dining)).toMatchObject({ kind: 'add', rule: { place: 'first' } });
     const row = { categoryId: dining, payeeName: 'Maple Bean' };
-    expect(await bring(db, accountId, text, names)).toEqual([row, row, row]);
-    expect(listRules(db)).toHaveLength(3);
+    expect(await bring(text)).toMatchObject([row, row, row]);
+    expect(await list()).toHaveLength(3);
   });
 
-  it('has it when no rule knows the text, and once more when that changes', async () => {
-    const { db, accountId, coffee, dining, add, accept } = open();
-    add({ conditions: { amount: { direction: 'out' } }, actions: { categoryId: coffee } });
+  it('has it for every amount, also when a rule above looks at that', async () => {
+    const { coffee, dining, add, accept, broughtIn } = open();
+    const amount = { direction: 'out', compare: { is: 'less', value: 400 } };
+    await add({ conditions: { amount }, actions: { categoryId: coffee } });
+    await add(naming('maple', { categoryId: coffee }));
+    // The rule above does not find this one, but it would find a smaller one.
+    expect(await accept({ text, amount: -450 }, dining)).toMatchObject({ kind: 'add' });
+    expect(await broughtIn(text, [text], { amount: -100 })).toEqual([dining]);
+  });
+
+  it('has it once more when that changes, with one rule for each text', async () => {
+    const { coffee, dining, accept, broughtIn, list } = open();
     for (const categoryId of [dining, coffee, dining]) {
-      expect(accept(text, categoryId)?.kind).toBe('like');
-      const found = await bring(db, accountId, 'MAPLE BEAN 0417 QUAY', names);
-      expect(found.map((row) => row.categoryId)).toEqual(Array(3).fill(categoryId));
+      await accept({ text }, categoryId);
+      expect(await broughtIn('MAPLE BEAN 0417 QUAY')).toEqual([categoryId]);
     }
-    expect(listRules(db), 'one rule for each text').toHaveLength(2);
+    expect(await list()).toHaveLength(1);
   });
 
-  it('has it when the bank’s text is the payee', async () => {
-    const { db, accountId, dining, accept } = open();
-    expect(accept('MAPLE BEAN', dining)?.conditions).toEqual(payee('payee', 'exact', 'Maple Bean'));
-    const [row] = await bring(db, accountId, 'MAPLE BEAN', ['MAPLE BEAN']);
-    expect(row?.categoryId).toBe(dining);
+  it('has it with the name that an alias gives', async () => {
+    const { db, coffee, dining, add, accept, broughtIn } = open();
+    const payeeId = addPayee(db, 'Corner Shop').id;
+    db.insert(payeeAliases).values({ payeeId, match: 'contains', pattern: 'BEAN' }).run();
+    await add({
+      conditions: looksFor('payee', 'exact', 'Corner Shop'),
+      actions: { categoryId: coffee },
+    });
+    await add(naming('maple', { categoryId: coffee }));
+    expect(await accept({ text }, dining)).toMatchObject({ kind: 'add' });
+    expect(await broughtIn(text, ['Corner Shop', text])).toEqual([dining]);
+  });
+});
+
+describe('“Always” leaves other rules as they are', () => {
+  it.each([
+    ['is off', { enabled: false, actions: { payeeName: 'Old Maple' } }],
+    ['is off, with nothing else to it', { enabled: false }],
+    ['stops the others', { stopProcessing: true }],
+    ['does more than give a category', { actions: { addNote: 'Beans' } }],
+    ['looks at the amount too', { conditions: { amount: { direction: 'out' } } }],
+  ])('when the one for this text %s', async (_, values: Record<string, unknown>) => {
+    const { coffee, dining, add, accept, list, broughtIn } = open();
+    const { actions = {}, conditions = {}, ...rest } = values as Record<string, object>;
+    const rule = await add({
+      conditions: { ...looksFor('original', 'contains', 'MAPLE', 'BEAN'), ...conditions },
+      actions: { categoryId: coffee, ...actions },
+      ...rest,
+    });
+    const { id } = await add(naming('bean #'));
+    await accept({ text }, dining);
+    const others = (await list()).slice(-2);
+    expect(others, 'neither changed nor moved').toMatchObject([rule, { id }]);
+    expect(await broughtIn(text)).toEqual([dining]);
   });
 
-  it('is not promised by a rule that is off', () => {
-    const { coffee, dining, add, accept } = open();
-    const conditions = payee('original', 'contains', 'maple');
-    add({ conditions, actions: { payeeName: 'Maple Bean', categoryId: coffee }, enabled: false });
-    expect(accept(text, dining)?.kind).toBe('like');
+  it('but finds its own again below one that is off', async () => {
+    const { coffee, dining, add, accept, list } = open();
+    const conditions = looksFor('original', 'contains', 'MAPLE', 'BEAN');
+    await add({ conditions, actions: { categoryId: coffee }, enabled: false });
+    const own = await add({ conditions, actions: { categoryId: coffee } });
+    expect(await accept({ text }, dining)).toMatchObject({ kind: 'change', rule: { id: own.id } });
+    expect(await list()).toHaveLength(2);
   });
 
-  it('has it after an entry by hand, and the next entry after another yes', async () => {
-    const { db, accountId, coffee, dining, add, accept } = open();
-    const conditions = payee('original', 'contains', 'maple');
-    add({ conditions, actions: { payeeName: 'Maple Bean', categoryId: coffee } });
-    expect(accept(null, dining)?.kind).toBe('payee');
-    expect((await bring(db, accountId, text, [text]))[0]?.categoryId).toBe(dining);
-    expect(accept(null, dining)).toMatchObject({ kind: 'like', create: { applyToManual: true } });
-    expect(accept(null, dining)).toBeNull();
+  it('when the one that names the payee does more, or stops the others', async () => {
+    for (const more of [{ stopProcessing: true }, { actions: { reviewed: true } }]) {
+      const { coffee, dining, add, accept, list } = open();
+      const own = naming('maple', { categoryId: coffee });
+      const rule = await add({ ...own, ...more, actions: { ...own.actions, ...more.actions } });
+      expect(await accept({ text }, dining)).toMatchObject({ kind: 'add' });
+      expect((await list())[1]).toEqual(rule);
+    }
   });
+});
+
+describe('after “Always” on an entry by hand', () => {
+  it('has the next entry the category, after one yes, whatever names the payee', async () => {
+    const { coffee, dining, add, plan, accept, enter, list, broughtIn } = open();
+    await add({
+      conditions: looksFor('original', 'contains', 'bean'),
+      actions: { categoryId: coffee },
+    });
+    const named = [];
+    for (const word of ['maple', 'mb*', 'bean']) {
+      named.push(await add(naming(word, { categoryId: coffee })));
+    }
+    expect(await accept({ text: null }, dining)).toMatchObject({
+      kind: 'add',
+      rule: { conditions: looksFor('payee', 'exact', 'Maple Bean'), applyToManual: true },
+    });
+    expect(await enter('Maple Bean')).toMatchObject({ categoryId: dining });
+    expect(await plan({ text: null }, dining)).toBeNull();
+    // Nothing was said about imports, and the rules for those are as they were.
+    expect((await list()).slice(2)).toEqual(named);
+    expect(await broughtIn('MB*0417', ['MB*0417'])).toEqual([coffee]);
+  });
+
+  it('changes the rule for that payee, but only one for entries by hand', async () => {
+    const { coffee, dining, transit, add, accept, enter, list } = open();
+    const conditions = looksFor('payee', 'exact', 'maple bean');
+    await add({ conditions, actions: { categoryId: coffee } });
+    expect(await accept({ text: null }, dining)).toMatchObject({ kind: 'add' });
+    expect(await accept({ text: null }, transit)).toMatchObject({
+      kind: 'change',
+      givesPayee: false,
+    });
+    expect(await enter('Maple Bean')).toMatchObject({ categoryId: transit });
+    expect((await list()).map(({ actions }) => actions?.categoryId)).toEqual([transit, coffee]);
+  });
+
+  it('still knows that rule after the payee was renamed, but not one for others too', async () => {
+    const { db, coffee, dining, add, plan } = open();
+    const payee = { field: 'payee', match: 'exact', groups: [['Old Maple'], ['Maple Bean']] };
+    const rule = await add({
+      conditions: { payee },
+      actions: { categoryId: coffee },
+      applyToManual: true,
+    });
+    expect(await plan({ text: null }, dining)).toMatchObject({
+      kind: 'change',
+      rule: { id: rule.id },
+    });
+    addPayee(db, 'Old Maple');
+    expect(await plan({ text: null }, dining)).toMatchObject({ kind: 'add' });
+  });
+});
+
+it('promises nothing when no rule was found that does it', async () => {
+  const { db, dining, plan } = open();
+  const filler = { name: 'R', conditions: {}, actions: {} };
+  db.insert(rules)
+    .values(Array.from({ length: 300 }, () => filler))
+    .run();
+  // There is no room for another rule.
+  expect(await plan({ text }, dining)).toEqual({ kind: 'form' });
+});
+
+it('is no offer for a split, a transfer or what has no payee', async () => {
+  const { db, call, accountId, other, dining } = open();
+  addCategory(db, 'Transfers', { kind: 'transfer', systemKey: 'transfer' });
+  const make = (more: object = {}) =>
+    addTransaction(db, { accountId, amount: -500, originalDescription: text, ...more }).id;
+  const payeeId = addPayee(db, 'Maple Bean').id;
+  const linked = make({ payeeId });
+  const into = addTransaction(db, { accountId: other, amount: 500 }).id;
+  expect((await call('POST', '/transfers', { lineIds: [linked, into] })).status).toBe(200);
+  const split = make({ payeeId, parts: [{ amount: -200 }, { amount: -300 }] });
+  for (const transactionId of [linked, split, make()]) {
+    const { body } = await call('GET', offerOf(transactionId, dining));
+    expect(body).toBeNull();
+  }
+});
+
+it('keeps every promise it makes, whatever rules there are', async () => {
+  const random = randomFor('offers');
+  const pick = <T>(values: readonly T[]) => values[Math.floor(random() * values.length)] as T;
+  const maybe = <T extends object>(chance: number, values: () => T) =>
+    random() < chance ? values() : {};
+  const { db, accountId, other, coffee, dining, transit, add, accept, bring, enter } = open();
+  const texts = ['MAPLE BEAN #118', 'MB*0417', 'STUDIO 54', 'BEAN', '4411 88-2', 'CAFE-7 QUAY'];
+  const names = ['Maple Bean', 'Studio', 'Studio 54', 'Bean', 'Cafe', 'Old Maple'];
+  for (const name of names.slice(0, 5)) addPayee(db, name);
+  const words = ['maple', 'bean', 'mb*', 'studio', 'cafe', '4411', 'quay', '1'];
+  const categories = [coffee, dining, transit];
+  const seen = { add: 0, change: 0, form: 0, none: 0 };
+
+  for (let round = 0; round < 250; round++) {
+    db.delete(rules).run();
+    for (let count = Math.floor(random() * 6); count > 0; count--) {
+      const field = pick(['original', 'payee'] as const);
+      const match = pick(['contains', 'exact', 'starts_with']);
+      const word = match === 'contains' ? pick(words) : pick(field === 'payee' ? names : texts);
+      await add({
+        conditions: {
+          ...looksFor(field, match, word),
+          ...maybe(0.2, () => ({ accountIds: [pick([accountId, other])] })),
+          ...maybe(0.2, () => ({
+            amount: { direction: 'out', compare: { is: 'less', value: pick([300, 600]) } },
+          })),
+        },
+        actions: {
+          reviewed: true,
+          ...maybe(0.6, () => ({ reviewed: undefined, categoryId: pick(categories) })),
+          ...maybe(0.4, () => ({ reviewed: undefined, payeeName: pick(names) })),
+        },
+        ...{ enabled: random() < 0.8, stopProcessing: random() < 0.15 },
+        ...{ applyToManual: random() < 0.4 },
+      });
+    }
+    // Several yeses one after another, as they are what the next one finds.
+    for (let yes = 0; yes < 3; yes++) {
+      const row = {
+        text: pick([...texts, null]),
+        payee: pick(names),
+        amount: -pick([200, 450, 900]),
+      };
+      const categoryId = pick(categories);
+      const offer = await accept(row, categoryId);
+      seen[offer?.kind ?? 'none']++;
+      const where = `round ${round}: ${JSON.stringify([row, offer])}`;
+      if (offer?.kind === 'form') continue;
+      if (row.text === null) {
+        const { categoryId: found } = await enter(row.payee);
+        if (offer) expect(found, where).toBe(categoryId);
+        continue;
+      }
+      // Without an offer it is only known of the same amount.
+      for (const amount of offer ? [-200, -450, -900, 450] : [row.amount]) {
+        const accounts = offer ? [accountId, other] : [accountId];
+        for (const id of accounts) {
+          const given = [
+            row.text,
+            row.payee,
+            null,
+            ...names.filter((name) => row.text?.includes(name.toUpperCase())),
+          ];
+          const drafts = await bring(row.text, given, { amount, accountId: id });
+          for (const draft of drafts) expect(draft.categoryId, where).toBe(categoryId);
+        }
+      }
+    }
+  }
+  for (const kind of ['add', 'change', 'none'] as const)
+    expect(seen[kind], kind).toBeGreaterThan(20);
+  expect(seen.form, 'a new rule always finds these').toBe(0);
 });
 
 describe('what finds others like a transaction', () => {

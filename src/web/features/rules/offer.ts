@@ -2,14 +2,13 @@ import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import type { Reference } from '@/shared/reference';
-import { planOffer, type RuleOffer } from '@/shared/rule-offer';
-import type { KnownRecords, RuleConditions } from '@/shared/rules';
+import type { RuleOffer } from '@/shared/rule-offer';
+import type { RuleConditions } from '@/shared/rules';
 import type { Transaction } from '@/shared/transactions';
 import { api, send } from '@/web/lib/api';
-import { invalidate } from '@/web/lib/invalidation';
 import { referenceQueryOptions } from '@/web/lib/reference';
 import { type Lookup, toLookup } from '../transactions/lookup';
-import { rulesQuery } from './queries';
+import { refreshAfterChange } from './queries';
 import { ruleTitle } from './words';
 
 /**
@@ -21,42 +20,53 @@ let latest = 0;
 const nameOffer = (number: number) => `rule-offer-${number}`;
 const offerTime = 10_000;
 
-const knownIn = ({ accounts, categories, tags }: Reference): KnownRecords => ({
-  accountIds: new Set(accounts.map(({ id }) => id)),
-  tagIds: new Set(tags.map(({ id }) => id)),
-  categories: new Map(categories.map(({ id, kind }) => [id, { isTransfer: kind === 'transfer' }])),
-});
+/** A rule that is offered, which was tried and does what the message says. */
+type Tried = Exclude<RuleOffer, { kind: 'form' }>;
 
 /** For example "bank texts with “MAPLE BEAN”", or null when it is about the payee. */
-function sayText({ payee }: RuleConditions): string | null {
+function sayText(conditions: RuleConditions | null): string | null {
+  const payee = conditions?.payee;
   if (payee?.field !== 'original') return null;
   const text = `“${payee.groups[0]?.join(' ')}”`;
   if (payee.match === 'contains') return `bank texts with ${text}`;
   return payee.match === 'exact' ? `the bank text ${text}` : `bank texts that start with ${text}`;
 }
 
-/** What saying yes does. */
-function describe({ kind, rule, conditions }: RuleOffer, lookup: Lookup): string {
-  if (kind === 'payee' && rule) {
-    return `This changes your rule “${ruleTitle(rule, lookup)}”, which gives this payee its name.`;
-  }
-  const what = sayText(conditions) ?? 'this payee';
-  return rule ? `This changes your rule for ${what}.` : `This makes a rule for ${what}.`;
+interface Names {
+  payee: string;
+  category: string;
+  lookup: Lookup;
 }
 
-/** What is so from now on. It must be true for whatever comes in next. */
-function confirm(
-  { kind, rule, conditions }: RuleOffer,
-  payee: string,
-  category: string,
-  lookup: Lookup,
-) {
-  if (kind === 'payee' && rule) {
-    return `Your rule “${ruleTitle(rule, lookup)}” now gives the category ${category}`;
+function ask({ rule }: Tried, { payee, category }: Names): string {
+  if (rule.conditions?.payee?.field !== 'payee') {
+    return `Always categorise transactions like this as ${category}?`;
   }
+  return `Always categorise “${payee}” as ${category}${rule.applyToManual ? ' when you enter it' : ''}?`;
+}
+
+/** What saying yes does. */
+function describe(offer: Tried, { lookup }: Names): string {
+  if (offer.kind === 'change' && offer.givesPayee) {
+    return `This changes your rule “${ruleTitle(offer.rule, lookup)}”, which gives this payee its name.`;
+  }
+  const what = sayText(offer.rule.conditions) ?? 'this payee';
+  return offer.kind === 'change'
+    ? `This changes your rule for ${what}.`
+    : `This makes a rule for ${what}.`;
+}
+
+/** What is so from now on, and no more than was tried. */
+function confirm(offer: Tried, { payee, category, lookup }: Names) {
+  if (offer.kind === 'change' && offer.givesPayee) {
+    return `Your rule “${ruleTitle(offer.rule, lookup)}” now gives the category ${category}`;
+  }
+  const { conditions, applyToManual } = offer.rule;
   const text = sayText(conditions);
-  if (!text) return `“${payee}” is always ${category} from now on`;
-  const isOne = conditions.payee?.match === 'exact';
+  if (!text) {
+    return `“${payee}” is always ${category} from now on${applyToManual ? ' when you enter it' : ''}`;
+  }
+  const isOne = conditions?.payee?.match === 'exact';
   return `${text.charAt(0).toUpperCase()}${text.slice(1)} ${isOne ? 'is' : 'are'} always ${category} from now on`;
 }
 
@@ -68,77 +78,94 @@ function focusTable() {
     ?.focus({ preventScroll: true });
 }
 
-async function save({ rule, update, goesFirst, create }: RuleOffer): Promise<string> {
-  if (!rule) return (await send(api.rules.$post({ json: create }))).id;
-  const param = { id: rule.id };
-  await send(api.rules[':id'].$patch({ param, json: update }));
-  if (goesFirst) await send(api.rules[':id'].move.$post({ param, json: { after: null } }));
-  return rule.id;
+async function save(offer: Tried): Promise<string> {
+  if (offer.kind === 'add') return (await send(api.rules.$post({ json: offer.rule }))).id;
+  const { id, version } = offer.rule;
+  const json = { actions: offer.actions, version };
+  await send(api.rules[':id'].$patch({ param: { id }, json }));
+  return id;
+}
+
+/** Whether the owner would still agree to the same. */
+const isSameOffer = (one: Tried, other: RuleOffer) => {
+  const parts = (offer: RuleOffer) =>
+    offer.kind === 'change' ? [offer.rule.id, offer.rule.version, offer.actions] : offer;
+  return JSON.stringify(parts(one)) === JSON.stringify(parts(other));
+};
+
+/** Where the messages lead to, both in Settings. */
+interface Pages {
+  openRule: (ruleId: string) => void;
+  /** The form for a new rule, filled in from the transaction. */
+  makeRule: (transactionId: string) => void;
 }
 
 /**
- * Offers a rule after the owner gave a transaction another category; `planOffer` says which one. Call
- * it also when the category was taken away: that ends the offer from before. `openRule` shows a rule
- * in Settings.
+ * Offers a rule after the owner gave a transaction another category. The server says which one, once
+ * it has tried it. Call it also when the category was taken away: that ends the offer from before.
  */
-export async function offerRule(
-  client: QueryClient,
-  saved: Transaction,
-  openRule: (ruleId: string) => void,
-) {
-  const { payeeName, categoryId, parts, transfer } = saved;
+export async function offerRule(client: QueryClient, saved: Transaction, pages: Pages) {
+  const { id: transactionId, payeeName, categoryId, parts, transfer } = saved;
   toast.dismiss(nameOffer(latest));
-  const offer = ++latest;
+  const number = ++latest;
   if (!payeeName || !categoryId || parts.length > 0 || transfer) return;
   const reference = client.getQueryData<Reference>(referenceQueryOptions.queryKey);
-  const category = reference?.categories.find(({ id }) => id === categoryId);
+  const category = reference?.categories.find(({ id }) => id === categoryId)?.name;
   if (!reference || !category) return;
-  const lookup = toLookup(reference);
+  const names: Names = { payee: payeeName, category, lookup: toLookup(reference) };
 
-  const plan = async () => {
-    const rules = await client.fetchQuery({ ...rulesQuery, staleTime: 0 });
-    const names = reference.payees.map(({ name }) => name);
-    return planOffer(saved, rules, knownIn(reference), names);
-  };
-  let first: RuleOffer | null;
-  try {
-    first = await plan();
-  } catch {
-    // The category is saved, so that is nothing to bother the owner with.
-    return;
+  const plan = () => send(api.rules.offer.$get({ query: { transactionId, categoryId } }));
+
+  function show(offer: RuleOffer) {
+    const options = { id: nameOffer(number), duration: offerTime };
+    if (offer.kind === 'form') {
+      toast('Make a rule for transactions like this?', {
+        ...options,
+        description:
+          'Your other rules may decide first, so look at what it finds before you save it.',
+        action: { label: 'Make a rule…', onClick: () => pages.makeRule(transactionId) },
+      });
+      return;
+    }
+    toast(ask(offer, names), {
+      ...options,
+      description: describe(offer, names),
+      action: { label: 'Always', onClick: () => void accept(offer) },
+    });
   }
-  if (!first || offer !== latest) return;
 
-  async function accept() {
+  async function accept(offer: Tried) {
     focusTable();
     try {
       // The rules may have changed since the offer was made.
       const now = await plan();
-      const id = now && (await save(now));
-      toast.success(
-        now
-          ? confirm(now, payeeName ?? '', category?.name ?? '', lookup)
-          : 'Your rules do that already',
-        {
-          duration: offerTime,
-          action: id ? { label: 'Open rule', onClick: () => openRule(id) } : undefined,
-        },
-      );
+      if (now && !isSameOffer(offer, now)) {
+        // Others by now, so this asks once more.
+        void offerRule(client, saved, pages);
+        return;
+      }
+      const ruleId = now && (await save(offer));
+      // Before the message, whose button leads to the list.
+      void refreshAfterChange(client);
+      toast.success(now ? confirm(offer, names) : 'Your rules do that already', {
+        duration: offerTime,
+        action: ruleId ? { label: 'Open rule', onClick: () => pages.openRule(ruleId) } : undefined,
+      });
     } catch (error) {
+      void refreshAfterChange(client);
       toast.error((error as Error).message, {
         duration: offerTime,
-        action: { label: 'Try again', onClick: () => void accept() },
+        action: { label: 'Try again', onClick: () => void accept(offer) },
       });
     }
-    await invalidate(client, 'rules');
   }
 
-  toast(`Always categorise “${payeeName}” as ${category.name}?`, {
-    id: nameOffer(offer),
-    duration: offerTime,
-    description: describe(first, lookup),
-    action: { label: 'Always', onClick: () => void accept() },
-  });
+  try {
+    const offer = await plan();
+    if (offer && number === latest) show(offer);
+  } catch {
+    // The category is saved, so that is nothing to bother the owner with.
+  }
 }
 
 /** `offerRule` for a component or its hooks. */
@@ -146,8 +173,10 @@ export function useOfferRule() {
   const client = useQueryClient();
   // Some tests show a part of the app without its pages.
   const router = useRouter({ warn: false });
+  const to = '/settings/rules';
   return (saved: Transaction) =>
-    void offerRule(client, saved, (rule) =>
-      router.navigate({ to: '/settings/rules', search: { rule } }),
-    );
+    void offerRule(client, saved, {
+      openRule: (rule) => router.navigate({ to, search: { rule } }),
+      makeRule: (like) => router.navigate({ to, search: { like } }),
+    });
 }
