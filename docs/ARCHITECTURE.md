@@ -33,6 +33,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   reports.ts           report data from ledger lines; see "Reports"
   comparison.ts        what a period is compared with; see "Comparing periods"
   search/              the text of the search box, to and from a filter; see "Search"
+  csv.ts               writes CSV files that a spreadsheet reads safely
   names.ts             the keys that keep names unique, and accent-free text for searching
   <feature>.ts         request/response schemas and types for one feature
 src/db/
@@ -530,6 +531,13 @@ one `Filter`. `src/shared/search/` has no state and no requests:
 
 A new field of `Filter` needs a term here too, or `printSearch` would lose it. Add it to `randomFilter` in
 `search.test.ts`, which then fails until the parser and the printer agree.
+
+**Saved filters** are kept in `saved_filters` as `filterSchema` has them, dates as a rule. One that can no longer
+be read is listed with `filter: null`, to be replaced or deleted. `storedIds` in `src/server/lib/reassign.ts` keeps
+their ids up to date; a deleted account goes from them with `forgetAccount`.
+
+**The export** is described in `docs/transaction-export.md`. `exportTransactions(db, ledgerFilter)` also takes
+`transactionIds`, for an export of selected rows. `src/shared/csv.ts` writes every CSV file of the app.
 
 ## Reports
 

@@ -1,0 +1,45 @@
+# The transaction export
+
+`GET /api/transactions/export` takes the filter of the register as its query and gives a CSV file with
+exactly the lines that filter finds. The columns are in `exportColumns` of
+`src/server/features/transactions/export.ts`. Other tools may read this file by the names of its columns, so
+keep those names and their meaning, and add new columns at the end.
+
+## Rows
+
+- One row for each line. A transaction that is split has a row for each part and none for itself, so the
+  amounts add up. A filter that finds only some parts exports only those.
+- Oldest first. The parts of a split follow each other.
+- What is deleted is left out. What is excluded from reports or the plan is there, and its columns say so.
+
+## Columns
+
+| Column | Content |
+|---|---|
+| `Date` | `YYYY-MM-DD` |
+| `Payee` | Empty without one |
+| `Category` | With the ones above it: `Food and drink > Groceries` |
+| `Amount` | In the unit of the currency, as `-1234.50`: a dot, two decimals, no separators. Negative is money out |
+| `Currency` | `CAD` or `USD`. Never add amounts of different currencies |
+| `Account` | Its name |
+| `Tags` | Joined with `; `, also those of the whole split. A name that holds a `;` cannot be told from two |
+| `Notes` | Of the line itself |
+| `Split notes` | Of the whole split |
+| `Status` | `pending` or `cleared` |
+| `Reviewed`, `In plan`, `In reports` | `yes` or `no` |
+| `Flag` | A colour, or empty |
+| `Bank text` | The bank's own description |
+| `Check number` | |
+| `ID` | Of the line. It never changes, and no other line gets it |
+| `Split ID` | Of the split a part belongs to, empty for any other line |
+| `Account ID` | |
+
+## Format
+
+- UTF-8 with a byte-order mark, because Excel would otherwise misread accents. Commas between cells, CRLF
+  after each row, and quotation marks around a cell where it needs them, as in RFC 4180.
+- Text that starts with `=`, `+`, `-`, `@`, a tab or a line break gets an apostrophe in front, because a
+  spreadsheet could run it as a formula. Amounts never do: they are written by the app and not taken from
+  anywhere. So a payee called `-Fees` is in the file as `'-Fees`.
+- To read a file back, take one apostrophe off where one of those characters follows it. An import that does
+  not would name that payee `'-Fees`. A name that really starts with an apostrophe and such a character loses it.
