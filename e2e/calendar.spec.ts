@@ -281,6 +281,91 @@ test('the arrow keys move between the days of the grid', async ({ page }) => {
   }
 });
 
+test('the keys lead to the ends of a week and to other months, and Tab skips the panels', async ({
+  page,
+}) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 640, 'a phone has a list of days');
+  await page.goto('/calendar?view=month&month=2026-01');
+  const focused = page.locator(':focus');
+  await monthDay(page, '2026-01-31').focus();
+  const scroll = await page.evaluate(() => window.scrollY);
+  for (const [key, date] of [
+    ['Home', '2026-01-25'],
+    ['End', '2026-01-31'],
+    ['PageDown', '2026-02-28'],
+    ['PageUp', '2026-01-28'],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect(focused).toHaveAttribute('data-date', date);
+    // February 2026 has a week less, which makes the page shorter.
+    if (key === 'End') expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
+  }
+  await expect(page).toHaveURL(/month=2026-01/);
+  await expect(page.getByRole('grid')).toHaveAccessibleDescription(/Page Up and Page Down/);
+
+  for (const name of ['Month', 'Projected balance']) {
+    await page.getByRole('tab', { name }).click();
+    await expect(page.locator('[aria-busy=false]')).toBeVisible();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('combobox', { name: /Accounts/ })).toBeFocused();
+  }
+});
+
+test('no amount is cut in the narrowest grid, a long name is', async ({ page, freshApp }) => {
+  const { accounts } = (await (
+    await page.request.get(`${freshApp.url}/api/reference`)
+  ).json()) as Reference;
+  const everyday = accounts.find(({ name }) => name === 'Everyday Chequing');
+  const month = addPeriods(periodOf(today(), 'month'), 3);
+  for (const [day, amount] of [
+    [10, -345_678],
+    [10, 1_234_567],
+    [11, -12_345_678],
+    [12, -8_697],
+  ] as const) {
+    const added = await page.request.post(`${freshApp.url}/api/transactions`, {
+      headers: { origin: freshApp.url },
+      data: {
+        ...{ accountId: everyday?.id, date: `${month}-${day}`, amount },
+        payeeName: 'The Extraordinarily Long Company of Cardboard Moose Repairs',
+      },
+    });
+    expect(added.ok(), await added.text()).toBe(true);
+  }
+  for (const width of [640, 768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${freshApp.url}/calendar?view=month&month=${month}`);
+    const cell = page.locator(`[role=gridcell][data-date="${month}-10"]`);
+    await expect(cell).toContainText('$12,345.67');
+    const cut = await page.getByRole('grid').evaluate((grid) => {
+      return [...grid.querySelectorAll('.whitespace-nowrap')].flatMap((amount) => {
+        const [own, cell] = [amount, amount.closest('td') as Element].map((element) =>
+          element.getBoundingClientRect(),
+        ) as [DOMRect, DOMRect];
+        return own.left >= cell.left && own.right <= cell.right ? [] : [amount.textContent];
+      });
+    });
+    expect(cut, `${width} px`).toEqual([]);
+    const name = cell.getByText(/^The Extraordinarily Long/).first();
+    expect(await name.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+    expect(await overflow(page)).toBe(0);
+  }
+
+  // With the amounts of the demo data nothing has to scroll, also where the menu takes some room.
+  await page.setViewportSize({ width: 768, height: 900 });
+  for (const months of [-2, -1, 1]) {
+    const shown = addPeriods(periodOf(today(), 'month'), months);
+    await page.goto(`${freshApp.url}/calendar?view=month&month=${shown}`);
+    const grid = page.getByRole('grid', { name: formatMonth(shown) });
+    await expect(grid).toBeVisible();
+    expect(
+      await grid.evaluate(({ parentElement: box }) =>
+        box ? box.scrollWidth - box.clientWidth : -1,
+      ),
+    ).toBe(0);
+  }
+});
+
 test('a day of the month leads to exactly its transactions, a year back too', async ({ page }) => {
   const lastMonth = addPeriods(periodOf(today(), 'month'), -1);
   const response = await page.request.get(`/api/calendar/month?month=${lastMonth}`);
