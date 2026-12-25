@@ -171,10 +171,13 @@ export interface DetectedSeries {
   schedule: Schedule;
   startDate: string;
   matchMode: MatchMode;
+  /** As its latest payment is, by itself or with its account. What is out of reports is out of the plan. */
+  excludeFromPlan: boolean;
+  excludeFromReports: boolean;
   /** How many payments it was found in, and the latest of them. */
   count: number;
   lastDate: string;
-  /** The first date from today on. */
+  /** The first date from today on that is not paid yet. */
   nextDate: string;
 }
 

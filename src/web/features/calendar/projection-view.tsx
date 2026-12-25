@@ -13,6 +13,7 @@ import { EmptyState } from '@/web/components/states';
 import { buttonVariants } from '@/web/components/ui/button';
 import { currencyNames } from '@/web/features/reports/report-search';
 import { formatDate } from '@/web/lib/date-text';
+import { restProps } from './day-sheet';
 import { describeEvent, EventMarks, eventName, type NameOf, type ShownEvent } from './event-text';
 
 interface ProjectionViewProps {
@@ -84,11 +85,6 @@ function Shortfalls({
   );
 }
 
-/** Can take the focus, but not with Tab. Unlike the chart, it does not turn into a table then. */
-const chartCaption = { tabIndex: -1, 'data-chart-caption': '' };
-export const findChartCaption = (within: ParentNode | null) =>
-  within?.querySelector<HTMLElement>('[data-chart-caption]') ?? null;
-
 function BalanceChart({
   projection: { currency, days, events },
   onOpenDay,
@@ -105,6 +101,7 @@ function BalanceChart({
   const caption = useRef<HTMLParagraphElement>(null);
   function select({ key }: { key: string }) {
     // The drawing takes no focus from a press, and closing the day has to lead back to somewhere.
+    // Not to the chart itself: with the focus in it, it turns into a table.
     if (!chart.current?.contains(document.activeElement)) {
       caption.current?.focus({ preventScroll: true });
     }
@@ -127,7 +124,11 @@ function BalanceChart({
         canSelect={({ key }) => busy.has(key)}
         className="h-64"
       />
-      <p ref={caption} {...chartCaption} className="text-xs text-muted-foreground outline-none">
+      <p
+        ref={caption}
+        {...restProps(currency)}
+        className="text-xs text-muted-foreground outline-none"
+      >
         At the end of each day, from what is known to come. Everyday spending is not in it. A
         transfer that you mark as paid ahead counts in one account until you enter its other side.
         Press a day to see what happens on it.

@@ -8,7 +8,7 @@ const wrap = (inner: string) =>
 
 it('reads the SGML form, where tags are left open', () => {
   const { rows, balances, periods } = parseOfx(decode(fixture('bank-sgml.ofx')).text);
-  const account = { accountKey: '000001110001', currency: 'CAD' };
+  const account = { accountKey: '0001#OBO', currency: 'CAD' };
   expect(rows).toHaveLength(4);
   expect(rows[0]).toEqual({
     ...{ line: 1, ...account, date: '2026-03-02', amount: 215_000, externalId: 'T-0001' },
@@ -25,7 +25,7 @@ it('reads the XML form and card statements', () => {
   const { rows, balances } = parseOfx(decode(fixture('card-xml.qfx')).text);
   expect(rows).toMatchObject([
     {
-      accountKey: '0000000000004242',
+      accountKey: '4242#NCL',
       amount: -7150,
       description: 'CRIMSON FERN BISTRO Café étoile',
     },
