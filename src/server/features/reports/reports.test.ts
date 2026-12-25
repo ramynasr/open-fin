@@ -360,6 +360,20 @@ describe('a small set of records', () => {
     }
   });
 
+  it('gives the kinds among all of the lines, whatever is on the page', async () => {
+    const { app, db } = testApp();
+    const accountId = addAccount(db).id;
+    const pay = addCategory(db, 'Pay', { kind: 'income' }).id;
+    const food = addCategory(db, 'Food').id;
+    addTransaction(db, { accountId, categoryId: pay, amount: 5000, date: '2026-03-01' });
+    addTransaction(db, { accountId, categoryId: food, amount: -70, date: '2026-03-02' });
+    const path = `/lines?type=net&currency=CAD&limit=1&${march}`;
+    const first = await get<ReportLinesPage>(app, path);
+    const second = await get<ReportLinesPage>(app, `${path}&cursor=${first.nextCursor}`);
+    expect([first, second].map(({ items }) => items[0]?.kind)).toEqual(['expense', 'income']);
+    for (const { kinds } of [first, second]) expect(kinds).toEqual(['income', 'expense']);
+  });
+
   it('names closed accounts and hidden categories', async () => {
     const { app, db } = testApp();
     const closed = addAccount(db, { name: 'Old savings', closedAt: '2026-04-01' }).id;
