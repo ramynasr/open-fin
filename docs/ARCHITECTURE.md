@@ -204,7 +204,9 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
 - `text` finds accents and capitals either way: "epicerie" finds "ÉPICERIE". Other searches do the
   same with the SQL function `fold(column)` and `foldText(text)`.
 - Compare a column with a list of ids through `inIds`, not `inArray`, which fails on long lists.
-- Balances come from `accountBalance` and `balanceSeries`, which ignore exclusions.
+- Balances come from `accountBalance` and `balanceSeries`, which ignore exclusions. For several
+  accounts, `readBalances(db, accountIds)` reads all of them at once and then gives the balance of any
+  day, and the day the records of each account begin. `balancesOf` is the same for a list of days.
 - The register lists transactions, not lines: `parent_id is null and deleted_at is null`. A filter
   finds lines, so it may find only some parts of a split: the row then shows what those parts add up
   to (`matchedAmount`). `matchedTransactions(db, filter)` is that list as a subquery, to sort and page
@@ -1178,6 +1180,40 @@ when the row is unreadable.
 
 `TrackersCard` in `src/web/features/trackers/trackers-card.tsx` is for the overview. It loads its own
 data.
+
+## Net worth
+
+`GET /api/net-worth?range=1y` (`1m`, `3m`, `6m`, `1y`, `5y`, `ytd`, `all`) gives, for each currency, what
+the accounts held and owed at the end of each day to draw, and each account at both ends of the range.
+Two currencies are never added together. `buildNetWorth` in `src/shared/net-worth.ts` makes the whole
+answer from one read of the balances.
+
+- It covers cash, cards, lines of credit and loans. Investments, property and other valued assets are
+  not part of the app yet.
+- An account is an asset or a debt by its kind, not by the sign of its balance, so an overdrawn account
+  lowers the assets, below zero if need be. Debts leave `buildNetWorth` as what is owed, so a card with
+  300 to pay is 300, and one that was paid ahead is below zero. Nothing changes sign after.
+- `exclude_from_net_worth` of the account decides what counts. The flags for reports and the plan, and
+  hiding an account, do not matter here.
+- A range starts at the end of a day: "past month" on 17 May compares with the end of 17 April, and
+  "year to date" with the end of 31 December. So the change holds every transaction since.
+- History begins for each currency on its own, on the day of the first balance or transaction of an
+  account that counts. That is not `recordsBegin`, which looks only at transactions, and only in accounts
+  that reports include. An account whose records begin later counts from that day, and the page names it
+  with that day. For an opening balance this is the day the owner entered, although the balance is known
+  from the end of the day before.
+- `partlySince` of a currency says that its records cover only part of the range: they begin after the
+  day that was asked for, or an account that counts begins later than the range. That holds also when it
+  was closed since, because its money can be in another account by now. It is the day from which they are
+  complete. The page, the table and the card then show both amounts and the
+  difference, no percentage, and a note.
+- A closed account counts up to the day before it was closed, whatever balance it was closed with.
+- Points are a day apart for up to 3 months, a week for up to a year, the ends of months for up to 20
+  years, and a year beyond, always with the first and the last day.
+
+`NetWorthCard` in `src/web/features/net-worth/net-worth-card.tsx` shows the past year on the
+overview, or since the records begin. It takes no props and loads its own figures in one request. The frame, the title and the link
+to the page belong to the card it is put in.
 
 ## Goals
 

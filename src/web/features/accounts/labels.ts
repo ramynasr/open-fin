@@ -20,5 +20,5 @@ export const kindLabels: Record<AccountKind, string> = {
 export const isDebt = (type: AccountType) => kindOf(type) !== 'cash';
 
 /** "Chequing · Copper Loon Bank" */
-export const describeAccount = ({ type, institution }: Account) =>
+export const describeAccount = ({ type, institution }: Pick<Account, 'type' | 'institution'>) =>
   [typeLabels[type], institution].filter(Boolean).join(' · ');
