@@ -7,7 +7,7 @@ import { formatDate } from '@/web/lib/date-text';
 import { FormFields } from '../accounts/form-field';
 import type { DialogState } from './dialogs';
 import { Choices } from './link-payment';
-import { linksQuery, useLink, useOccurrenceActions, useSendOnce } from './queries';
+import { linksQuery, useLink, useOccurrenceActions } from './queries';
 
 /**
  * For the register: `open` shows what a row pays or could pay, in `dialog`, drawn once beside it.
@@ -38,9 +38,7 @@ export function useLinkSeries(finalFocus: () => HTMLElement | null) {
 function LinkTransactionDialog({ row, ...dialog }: DialogState & { row: TransactionRow }) {
   const [chosen, setChosen] = useState<string | null>(null);
   const links = useQuery({ ...linksQuery(row.id), enabled: dialog.open });
-  const link = useSendOnce(
-    useLink(links.data?.open.find(({ id }) => id === chosen)?.name ?? 'a series'),
-  );
+  const link = useLink(links.data?.open.find(({ id }) => id === chosen)?.name ?? 'a series');
   const { unlink } = useOccurrenceActions();
   const paid = links.data?.paid;
   const close = () => dialog.onOpenChange(false);
@@ -72,13 +70,13 @@ function LinkTransactionDialog({ row, ...dialog }: DialogState & { row: Transact
       description={`Choose what ${payee} of ${formatDate(row.date)} pays. Of each series you see the open date that is nearest.`}
       submitLabel="Link"
       submitDisabled={chosen === null}
-      pending={link.isSending}
+      pending={link.isPending}
       errors={link.error ? [link.error.message] : []}
       onSubmit={() => {
-        if (chosen) link.send({ id: chosen, transactionId: row.id }, { onSuccess: close });
+        if (chosen) link.mutate({ id: chosen, transactionId: row.id }, { onSuccess: close });
       }}
     >
-      <FormFields locked={link.isSending}>
+      <FormFields locked={link.isPending}>
         <Choices
           label="Series"
           source={links}
