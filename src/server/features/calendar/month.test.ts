@@ -345,7 +345,7 @@ it('has what was dismissed after everything else on its day', async () => {
   const { entries } = dayOf(await read({ month: next }), date);
   expect(
     entries.map((entry) =>
-      entry.source === 'occurrence' ? entry.name : (entry.paid?.name ?? 'entered'),
+      entry.source === 'transaction' ? (entry.paid?.name ?? 'entered') : entry.name,
     ),
   ).toEqual(['Upcoming', 'Paid', 'entered', 'Dismissed']);
 });

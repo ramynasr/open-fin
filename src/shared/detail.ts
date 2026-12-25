@@ -83,6 +83,8 @@ export interface Detail {
   span: PeriodSpan | null;
   /** The day the records begin. Null without any. */
   since: string | null;
+  /** The day it is to the server. */
+  today: string;
   /** Only currencies with lines of it in these months. Those with a figure in the dates come first. */
   currencies: DetailSection[];
 }
@@ -223,7 +225,7 @@ export function buildDetail(
     records.defaultCurrency,
   );
   return {
-    ...{ key, config, insideBy, range, months, bars, span, since },
+    ...{ key, config, insideBy, range, months, bars, span, since, today: on },
     currencies: sections.sort((a, b) => order.indexOf(a.currency) - order.indexOf(b.currency)),
   };
 }

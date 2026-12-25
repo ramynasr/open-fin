@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
+  expectedRefunds,
   rules,
   transactions,
   transactionTags,
@@ -101,6 +102,17 @@ it('takes the side that is there already, and undoing gives it back as it was', 
   expect((await request('DELETE', `/transactions/${paymentId(paid)}`)).status).toBe(204);
   expect(lines(savings)).toMatchObject([{ id: there, categoryId: food, deletedAt: null }]);
   expect(links()).toEqual([]);
+});
+
+it('leaves a refund that the owner waited for, and adds the side', async () => {
+  const values = { accountId: savings, date: today, amount: 10_000 };
+  const refund = addTransaction(db, values, 'import').id;
+  db.insert(expectedRefunds)
+    .values({ accountId: savings, amount: 10_000, expectedDate: today, transactionId: refund })
+    .run();
+  const paid = await pay();
+  expect(paid.undo.addedIds).toHaveLength(1);
+  expect(links()).toEqual([{ out: paymentId(paid), into: paid.undo.addedIds[0] }]);
 });
 
 it.each([

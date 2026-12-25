@@ -462,3 +462,23 @@ it('shows no amount in privacy mode', async () => {
   expect(document.body.textContent).toMatch(/Rent/);
   expect(document.body.textContent).not.toMatch(/\$\d/);
 });
+
+it('has a refund that is expected, in words, with nothing to open', async () => {
+  const refund = (id: number, date: string, name: string | null): ExpectedEvent => ({
+    ...{ source: 'refund', id: testId(id), refundId: testId(id), name },
+    ...{ accountId: everyday.id, date, amount: 8000 },
+  });
+  serve('/calendar', {
+    events: [refund(210, '2026-05-10', 'Left Radish Shoes'), refund(211, '2026-06-01', null)],
+  });
+  const [overdue, named] = await rows();
+  expect(overdue).toMatch(/Left Radish Shoes.*Expected refund.*\$80\.00/);
+  expect(overdue).toMatch(/Overdue/);
+  expect(named).toMatch(/Refund.*Expected refund.*\$80\.00/);
+  expect(screen.getByRole('switch', { name: 'Leave out overdue (1)' })).toBeTruthy();
+
+  fireEvent.click(within(await region()).getByText('Left Radish Shoes'));
+  const panel = within(await screen.findByRole('dialog'));
+  expect(panel.getByRole('listitem').textContent).toMatch(/Expected refund · /);
+  expect(panel.queryByRole('button', { name: /^Open transaction/ })).toBeNull();
+});

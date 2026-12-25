@@ -16,11 +16,14 @@ export const expectedRefunds = sqliteTable(
     categoryId: text().references(() => categories.id),
     amount: money().notNull(),
     expectedDate: date().notNull(),
-    /** Overdue is not stored: it is expected with a date in the past. */
+    /**
+     * Not used. Whether it was received follows from its credit, which can be deleted and restored; see
+     * `src/server/features/refunds/read.ts`.
+     */
     status: text({ enum: ['expected', 'received'] })
       .notNull()
       .default('expected'),
-    /** The credit that settled it. */
+    /** The credit that settled it. It is remembered while that is deleted. */
     transactionId: text().references(() => transactions.id, { onDelete: 'set null' }),
     notes: text(),
     ...timestamps(),

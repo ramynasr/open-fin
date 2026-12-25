@@ -3,7 +3,6 @@ import { Link, useSearch } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { ArrowLeft, Printer } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { today } from '@/shared/dates';
 import { formatMoney } from '@/shared/money';
 import {
   averageOfRow,
@@ -28,10 +27,12 @@ import {
   compareLabel,
   currencyNames,
   datesOf,
+  dayOf,
   describeFilter,
   describeReport,
   groupingLabels,
   periodLabel,
+  readRequest,
   readSearch,
   typeLabels,
 } from './report-search';
@@ -42,10 +43,12 @@ import { useOpenReport } from './saved-actions';
 export function PrintPage() {
   const isHidden = useAmountsHidden();
   const search = useSearch({ from: '/reports/print' });
-  const { config, filter, view, chart, compare, saved: settings } = readSearch(search);
+  const { config, filter, view, compare } = readRequest(search);
+  const report = useReport(config, filter, compare);
+  const today = dayOf(report.data);
+  const { chart, saved: settings } = readSearch(search, today);
   const { saved } = useOpenReport(search.saved);
   const reference = useQuery(referenceQueryOptions);
-  const report = useReport(config, filter, compare);
   const title = saved?.name ?? describeReport(settings);
   return (
     <div className="px-4 py-5 md:px-8 print:p-0">
@@ -74,7 +77,7 @@ export function PrintPage() {
               {report.data && <>: {datesOf(report.data)}</>}
             </p>
             <p className="text-muted-foreground">
-              {`${describeFilter(filter, reference.data, isHidden)}. Printed ${formatDate(today())}.`}
+              {`${describeFilter(filter, reference.data, isHidden)}. Printed ${formatDate(today)}.`}
             </p>
           </header>
           {report.data ? (
@@ -128,7 +131,7 @@ interface PaperProps {
 function PaperTables({ report, section, view }: PaperProps) {
   const { currency } = section;
   const { type, by, bucket, refunds } = report;
-  const span = fullPeriods(report, today(), report.since ?? null);
+  const span = fullPeriods(report, dayOf(report), report.since ?? null);
   const money = (amount: number) => <Money amount={amount} currency={currency} />;
   const rows = reportRows(report, section);
   const { comparison } = report;

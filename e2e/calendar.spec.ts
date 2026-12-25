@@ -311,6 +311,50 @@ test('the keys lead to the ends of a week and to other months, and Tab skips the
   }
 });
 
+test('keys go on from a month that is loading, and the focus survives one that fails', async ({
+  page,
+  consoleErrors,
+}) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 640, 'a phone has a list of days');
+  let answer: 'now' | 'later' | 'never' = 'now';
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/calendar/month?*', async (route) => {
+    if (answer === 'later') await released;
+    if (answer !== 'never') return route.continue();
+    const error = { code: 'validation', message: 'Refused by the test' };
+    return route.fulfill({ status: 400, json: { error } });
+  });
+  // One where the grid is taller than the window, so that there is something to scroll.
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await page.goto('/calendar?view=month&month=2026-01');
+  const focused = page.locator(':focus');
+  await monthDay(page, '2026-01-21').focus();
+  answer = 'later';
+  await page.keyboard.press('PageDown');
+  await expect(page.locator('[aria-busy=true]')).toBeVisible();
+  // The browser takes the focus from what is inert.
+  await expect(focused).toHaveCount(0);
+  const scroll = await page.evaluate(() => window.scrollY);
+  await page.keyboard.press('PageDown');
+  await expect(page).toHaveURL(/month=2026-03/);
+  expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
+  answer = 'now';
+  release();
+  await expect(focused).toHaveAttribute('data-date', '2026-03-21');
+  await expect(page.getByRole('grid')).toHaveAccessibleName(/^March 2026/);
+
+  answer = 'never';
+  await page.keyboard.press('PageDown');
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeFocused();
+  answer = 'now';
+  await page.keyboard.press('Enter');
+  await expect(focused).toHaveAttribute('data-date', '2026-04-21');
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 400')]);
+});
+
 test('no amount is cut in the narrowest grid, a long name is', async ({ page, freshApp }) => {
   const { accounts } = (await (
     await page.request.get(`${freshApp.url}/api/reference`)

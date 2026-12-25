@@ -110,6 +110,8 @@ function serve(path: string, { horizon = '2027-06-30', shown = entries } = {}) {
   return { asked, state };
 }
 
+const openPageAgain = (path = '/calendar?view=month') =>
+  render(<App router={createAppRouter(createMemoryHistory({ initialEntries: [path] }))} />);
 const grid = (name = 'May 2026') => screen.findByRole('grid', { name });
 const cell = (name: RegExp) => screen.getByRole('gridcell', { name });
 const panel = (name: string) => screen.findByRole('dialog', { name });
@@ -188,11 +190,126 @@ it('says what its keys do, and goes to the ends of the week and to other months'
   key('PageDown');
   await grid('March 2026');
   await waitFor(() => expect(document.activeElement).toBe(cell(/March 28, 2026/)));
+  // The second is pressed before the page has turned.
   key('PageDown');
   key('PageDown');
+  await grid('May 2026');
+  await waitFor(() => expect(document.activeElement).toBe(cell(/May 28, 2026/)));
+  expect(asked).not.toContain('?month=2026-06');
+});
+
+/** Lets answers wait until `release`. */
+function hold(state: { wait: Promise<void> | null }) {
+  let release = () => {};
+  state.wait = new Promise((resolve) => {
+    release = resolve;
+  });
+  return () => {
+    state.wait = null;
+    release();
+  };
+}
+/** Waits until the grid is `inert`, which takes the focus from it. The test DOM leaves it there. */
+async function loseFocus() {
+  await waitFor(() => expect(document.querySelector('[aria-busy=true]')).toBeTruthy());
+  (document.activeElement as HTMLElement).blur();
+  expect(document.activeElement).toBe(document.body);
+}
+
+it('goes on from the month that is loading, once for each press', async () => {
+  const { state } = serve('/calendar?view=month&month=2026-03');
+  await grid('March 2026');
+  cell(/March 31, 2026/).focus();
+  const release = hold(state);
+  key('PageDown');
+  await loseFocus();
+  // `false` when the page does not scroll with it.
+  expect(key('PageDown')).toBe(false);
+  expect(key('PageDown')).toBe(false);
+  expect(key('PageUp')).toBe(false);
+  // Held down, it would go through the years, with a request for each month.
+  expect(fireEvent.keyDown(document.body, { key: 'PageDown', repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(document.body, { key: 'PageDown', ctrlKey: true })).toBe(true);
+  release();
+  await grid('May 2026');
+  await waitFor(() => expect(document.activeElement).toBe(cell(/May 30, 2026/)));
+  // Nothing is loading, so the key is the browser's again.
+  (document.activeElement as HTMLElement).blur();
+  expect(key('PageDown')).toBe(true);
+  await act(async () => {});
+  expect(screen.getByRole('grid', { name: 'May 2026' })).toBeTruthy();
+});
+
+it('leaves the key to whoever went elsewhere while the month is loading', async () => {
+  const { state } = serve('/calendar?view=month&month=2026-03');
+  await grid('March 2026');
+  cell(/March 10, 2026/).focus();
+  const release = hold(state);
+  key('PageDown');
+  await loseFocus();
+  const tab = screen.getByRole('tab', { name: 'Month' });
+  tab.focus();
+  expect(key('PageDown')).toBe(true);
+  release();
   await grid('April 2026');
-  await waitFor(() => expect(document.activeElement).toBe(cell(/April 28, 2026/)));
-  expect(asked).toContain('?month=2026-04');
+  expect(document.activeElement).toBe(tab);
+  // Nor does the day take the focus later on.
+  tab.blur();
+  press('Next month');
+  await grid('May 2026');
+  press('Previous month');
+  await grid('April 2026');
+  expect(document.activeElement).toBe(document.body);
+});
+
+it('goes to the way to try again when a month fails, and back to its day after that', async () => {
+  const { state } = serve('/calendar?view=month&month=2026-03');
+  await grid('March 2026');
+  cell(/March 12, 2026/).focus();
+  state.refusal = refusal(400, 'validation', 'That did not work');
+  key('PageDown');
+  const again = await screen.findByRole('button', { name: 'Try again' });
+  await waitFor(() => expect(document.activeElement).toBe(again));
+  // It fails once more.
+  const release = hold(state);
+  fireEvent.click(again);
+  await screen.findByText('Loading the calendar');
+  release();
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Try again' })),
+  );
+  state.refusal = null;
+  press('Try again');
+  await grid('April 2026');
+  await waitFor(() => expect(document.activeElement).toBe(cell(/April 12, 2026/)));
+});
+
+it('takes no focus when it fails at the start, but gives it a place after that', async () => {
+  const { state } = serve('/calendar?view=month');
+  state.refusal = refusal(400, 'validation', 'That did not work');
+  cleanup();
+  openPageAgain();
+  const again = await screen.findByRole('button', { name: 'Try again' });
+  expect(document.activeElement).toBe(document.body);
+  state.refusal = null;
+  again.focus();
+  fireEvent.click(again);
+  await grid();
+  await waitFor(() => expect(document.activeElement).toBe(cell(/May 17, 2026/)));
+});
+
+it('keeps the focus near when an account is gone', async () => {
+  const { state } = serve(`/calendar?view=month&account=${testId(1)}`);
+  await grid();
+  cell(/May 12, 2026/).focus();
+  state.refusal = refusal(404, 'not_found', 'No such account');
+  key('PageDown');
+  const others = await screen.findByRole('button', { name: 'Look at the others' });
+  await waitFor(() => expect(document.activeElement).toBe(others));
+  state.refusal = null;
+  fireEvent.click(others);
+  await grid('June 2026');
+  await waitFor(() => expect(document.activeElement).toBe(cell(/June 12, 2026/)));
 });
 
 it('begins on a day of the month it shows, and leaves the focus where it went', async () => {
@@ -489,4 +606,25 @@ it('shows no amount in privacy mode, not even in the name of a day', async () =>
   expect((await panel('May 1, 2026')).textContent).toMatch(/Rent/);
   expect(container.innerHTML).toMatch(/out amount hidden/);
   expect(document.body.innerHTML).not.toMatch(/\$\d/);
+});
+
+it('has a refund that is expected, in words, with nothing to open', async () => {
+  const refund = (id: number, date: string, status: string, name: string | null) =>
+    ({
+      ...{ ...base, source: 'refund', id: testId(id), date, status, name },
+      ...{ amount: 8000, counted: inAndOut([8000]) },
+    }) as CalendarEntry;
+  serve('/calendar?view=month', {
+    shown: [
+      refund(310, '2026-05-10', 'overdue', 'Left Radish Shoes'),
+      refund(311, '2026-05-20', 'upcoming', null),
+    ],
+  });
+  await grid();
+  expect(cell(/May 10, 2026, 1 item, in \$80\.00, Left Radish Shoes \(Overdue\)$/)).toBeTruthy();
+  const day = cell(/May 20, 2026, 1 item, in \$80\.00, Refund \(Upcoming\)$/);
+  fireEvent.click(day);
+  const item = within(await panel('May 20, 2026')).getByRole('listitem');
+  expect(item.textContent).toMatch(/^Refund\+\$80\.00Expected refund · .*Upcoming$/);
+  expect(within(item).queryByRole('button')).toBeNull();
 });
