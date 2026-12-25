@@ -103,7 +103,8 @@ Requests for any other host name are refused, and so are changes sent by another
   reports flag is set; same for the plan. A line gets both flags with a transfer category, whether
   it is created, recategorised, linked or imported, and loses those again, but no others, when it
   stops being a transfer. The parent of a split has no category, so it gets none of this.
-  When the owner clears one, the line counts there by its direction: out as spending, in as income.
+  When the owner clears one, the line counts there by its direction: out as spending, in as income. One
+  of zero counts as spending, because `direction` finds it with `out`.
 - **Netting**: spending for a group is `-sum(amount)` over expense-kind lines, so refunds reduce
   spending. Income is `sum(amount)` over income-kind lines.
 - **Transfers**: two transactions linked through `transfers`; edits to amount and date mirror;

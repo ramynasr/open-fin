@@ -71,7 +71,7 @@ function line(category: string | null, amount: number, rest: Partial<LedgerLine>
     rootCategoryId: categoryPath[0] ?? null,
     categoryPath,
     kind,
-    countsAs: kind === 'transfer' ? (amount < 0 ? 'expense' : 'income') : kind,
+    countsAs: kind === 'transfer' ? (amount <= 0 ? 'expense' : 'income') : kind,
     tagIds: [],
     notes: null,
     originalDescription: null,

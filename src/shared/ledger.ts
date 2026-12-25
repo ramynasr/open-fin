@@ -42,7 +42,8 @@ export interface LedgerLine {
 
 /**
  * How a line counts in the plan or the reports: null when it is excluded there. A transfer the
- * owner included counts by its direction.
+ * owner included counts by its direction, where nothing at all is not money in: a transfer of zero is
+ * spending, as the filter for `direction` has it.
  */
 export function countsIn(
   line: Pick<LedgerLine, 'kind' | 'amount' | 'inPlan' | 'inReports'>,
@@ -50,7 +51,7 @@ export function countsIn(
 ): 'income' | 'expense' | null {
   if (!(target === 'plan' ? line.inPlan : line.inReports)) return null;
   if (line.kind !== 'transfer') return line.kind;
-  return line.amount < 0 ? 'expense' : 'income';
+  return line.amount <= 0 ? 'expense' : 'income';
 }
 
 /** The records a filter names. An empty list is no filter. */

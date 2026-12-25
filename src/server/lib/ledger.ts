@@ -229,14 +229,14 @@ function isOfKind(kind: CategoryKind, tree: CategoryTree): SQL | undefined {
   return or(inIds(categoryId, ids), and(isNull(categoryId), hasSign));
 }
 
-/** The same as `countsIn`: an included transfer counts by its direction. */
+/** The same as `countsIn`: an included transfer counts by its direction, one of zero as spending. */
 function isCountedAs(
   side: NonNullable<LedgerFilter['countsAs']>,
   scope: LedgerFilter['scope'],
   tree: CategoryTree,
 ): SQL | undefined {
   const { amount } = transactions;
-  const hasSign = side === 'expense' ? lt(amount, 0) : gte(amount, 0);
+  const hasSign = side === 'expense' ? lte(amount, 0) : gt(amount, 0);
   return and(
     scope === 'plan' ? inPlan : inReports,
     or(isOfKind(side, tree), and(isOfKind('transfer', tree), hasSign)),
