@@ -306,17 +306,33 @@ const typeOf = (amount: CsvMapping['amount']) => (amount?.kind === 'typed' ? amo
 
 /**
  * Those that say something else than the mapping in at least one row. Where another column has the
- * same, zero or nothing in all of them, it does not matter which of the two holds the money.
+ * same, zero or nothing in all of them, it does not matter which of the two holds the money. But a
+ * column that has the same in some rows and says zero in another can be the one that holds it, and
+ * then no money moved there. Not when it is half of a pair, whose other half has the money there.
  */
-const findDiffering = ({ table, mapping, reading }: File, rivals: Rivals) =>
-  rivals.filter(({ index, holdsMoney }) =>
-    reading.source.rows.some(({ line, amount }) => {
+function findDiffering({ table, mapping, reading }: File, rivals: Rivals) {
+  const rows = reading.source.rows.map(({ line, amount }) => ({
+    amount: Math.abs(amount ?? Number.NaN),
+    /** Undefined when there is no money, and null when it cannot be read. */
+    sizes: rivals.map(({ index, holdsMoney }) => {
       const text = table[line - 1]?.[index] ?? '';
-      if (!holdsMoney(text)) return false;
       const size = parseAmount(text, mapping.decimal);
-      return size === null || (size !== 0 && Math.abs(size) !== Math.abs(amount ?? Number.NaN));
+      if (size !== 0 && !holdsMoney(text)) return undefined;
+      return size === null ? null : Math.abs(size);
     }),
+  }));
+  const isPair = memoizePairs((one, other) =>
+    rows.every(({ sizes }) => !sizes[one] || !sizes[other]),
   );
+  return rivals.filter((_, i) => {
+    const isAlike = rows.some(({ amount, sizes }) => amount !== 0 && sizes[i] === amount);
+    return rows.some(({ amount, sizes }) => {
+      const size = sizes[i];
+      if (size === undefined || size === amount) return false;
+      return size !== 0 || (isAlike && !sizes.some((it, j) => it === amount && isPair(i, j)));
+    });
+  });
+}
 
 /** What programs write where they have no value. */
 const isErrorMark = (text: string) =>
@@ -496,7 +512,7 @@ function examineAmounts(file: File, rivals: Rivals): Found {
   const isBalanceGone = (row: ParsedRow, cells: string[]) =>
     hasBalances &&
     !row.pending &&
-    balanceOf(cells) === null &&
+    !readsAsNumber(balanceOf(cells) ?? '') &&
     (isOddFile || mapping.payee.some((index) => isOddText(cells[index] ?? '')));
   /** Whether the cents went into the next cell: "-188,81" between commas. */
   const isSplit = (cells: string[], column: number) =>

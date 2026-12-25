@@ -1199,6 +1199,13 @@ describe('a row that looks whole although its cells moved', () => {
       ...['2026-08-19,?,-1606.38,', '2026-08-18,WIRE,-20.00,-1250.00'],
     );
     expect(linesAbout(text, 'amount')).toEqual(['amount contradicted: 3 of 1']);
+    // A word can have moved to where the balance was.
+    const worded = file(
+      ...['Date,Details,Status,Amount,Balance,Way', '2026-02-03,PAY,Posted,-20.00,980.00,Debit'],
+      ...['2026-02-05,SHOP,?,960.00,Debit,', '2026-02-06,CAFE,,Posted,-5.00,955.00,Debit'],
+      '2026-02-07,WIRE,Posted,-5.00,950.00,Debit',
+    );
+    expect(linesAbout(worded, 'amount')).toEqual(['amount contradicted: 3 of 1']);
     // A row that waits has no balance yet.
     const waiting = file(
       ...['Date,Details,Status,Amount,Balance', '2026-08-23,SHOP,Pending,-5.00,'],
@@ -1278,9 +1285,11 @@ describe('which column holds the money is only asked where it matters', () => {
     const rows = [
       '2026-02-03,SHOP,-20.00,-20.00',
       '2026-02-02,PAY,50.00,',
-      '2026-02-01,A,1.00,0.00',
+      '2026-02-01,A,0.00,0.00',
     ];
     expect(amountOf(file(names, ...rows))).toEqual([]);
+    const zeros = rows.map((row) => `${row.split(',').slice(0, 3)},0.00`);
+    expect(amountOf(file(names, ...zeros))).toEqual([]);
     // Also where no name says which one it is.
     expect(amountOf(file('When,What,Size,After', ...rows))).toEqual([]);
     expect(
@@ -1289,6 +1298,19 @@ describe('which column holds the money is only asked where it matters', () => {
     expect(amountOf(file(names, ...rows, '2026-01-31,B,-3.00,-4.00'))).toHaveLength(1);
     expect(amountOf(file(names, ...rows, '2026-01-31,B,-3.00,#REF!'))).toHaveLength(1);
     expect(amountOf(file(names, ...rows, '2026-01-31,B,0.00,-4.00'))).toHaveLength(1);
+  });
+
+  it('but when the column that has the same elsewhere says that no money moved', () => {
+    const rows = ['2026-02-01,PAY,100.00,100.00', '2026-02-02,HOTEL,-40.00,0.00'];
+    for (const own of [names, 'Date,Details,Requested,Settled']) {
+      expect(amountOf(file(own, ...rows)), own).toEqual([expect.stringMatching(/several.* of 2$/)]);
+    }
+    // One half of a pair says zero because the other one has the money.
+    const pair = ['2026-02-01,PAY,100.00,0.00,100.00', '2026-02-02,SHOP,-40.00,40.00,0.00'];
+    expect(amountOf(file('Date,Details,Amount,Taken,Given', ...pair))).toEqual([]);
+    // A total that has the same is no such half.
+    const total = ['2026-02-01,PAY,100.00,100.00,100.00', '2026-02-02,HOTEL,100.00,0.00,100.00'];
+    expect(amountOf(file('Date,Details,Total,Settled,After', ...total))).toHaveLength(1);
   });
 
   it('not for a column that only says what kind of row it is', () => {
