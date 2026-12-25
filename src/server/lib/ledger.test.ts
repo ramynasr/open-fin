@@ -151,6 +151,7 @@ describe('the day the records begin', () => {
     const hidden = addAccount(db, { name: 'Shared', excludeFromReports: true }).id;
     spend(-1, { date: '2024-01-01', accountId: hidden });
     expect(recordsBegin(db)).toBeNull();
+    expect(recordsBegin(db, 'all')).toBe('2024-01-01');
     const { id } = spend(-2, { date: '2025-02-01' });
     spend(-3, { date: '2025-03-01', parts: [{ amount: -1 }, { amount: -2 }] });
     expect(recordsBegin(db)).toBe('2025-02-01');
