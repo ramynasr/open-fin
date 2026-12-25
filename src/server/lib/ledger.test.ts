@@ -280,7 +280,7 @@ describe('inclusion', () => {
     });
   });
 
-  it('of an amount of zero goes by its category, and is spending for a transfer', () => {
+  it('of an amount of zero goes by its category, and is spending for a transfer or without one', () => {
     const kinds = ['expense', 'income', 'transfer'] as const;
     for (const kind of kinds) {
       const categoryId = addCategory(db, kind, { kind }).id;
@@ -295,13 +295,12 @@ describe('inclusion', () => {
         ['expense', 'expense'],
         ['income', 'income'],
         ['transfer', 'expense'],
-        // Without a category there is only the sign, and an amount of zero has none.
-        ['none', 'income'],
+        ['none', 'expense'],
       ]);
       expect(totalsOf(lines)).toMatchObject([{ income: 0, spending: 0, refunds: 0, count: 4 }]);
-      expect(found({ scope, countsAs: 'expense' })).toEqual(['expense', 'transfer']);
-      expect(found({ scope, countsAs: 'income' })).toEqual(['income', 'none']);
-      expect(found({ scope, countsAs: 'expense', direction: 'out' })).toHaveLength(2);
+      expect(found({ scope, countsAs: 'expense' })).toEqual(['expense', 'transfer', 'none']);
+      expect(found({ scope, countsAs: 'income' })).toEqual(['income']);
+      expect(found({ scope, countsAs: 'expense', direction: 'out' })).toHaveLength(3);
       expect(found({ scope, direction: 'in' })).toEqual([]);
     }
   });

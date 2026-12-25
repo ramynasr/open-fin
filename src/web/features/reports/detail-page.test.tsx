@@ -283,13 +283,26 @@ describe('a category', () => {
 
   it('opens a category with only what has no payee in it, and nothing about what counts', async () => {
     serve(base);
-    const page = open(`/reports/payee/none?date=last-1-month`);
+    for (const counted of ['', '&excluded=show']) {
+      const page = open(`/reports/payee/none?date=last-1-month${counted}`);
+      await heading('No payee');
+      fireEvent.click(within(await table('Spending by category, CAD')).getByText('Food'));
+      await heading('Food');
+      expect(page.search()).toMatchObject({ date: 'last-1-month', payee: 'none' });
+      // The page itself says that it is about spending.
+      for (const name of ['counts', 'reports', 'kind']) expect(page.search()[name]).toBeUndefined();
+      cleanup();
+    }
+  });
+
+  it("keeps the owner's own condition on the kind in what it opens", async () => {
+    serve(base);
+    const page = open('/reports/payee/none?date=last-1-month&kind=expense');
     await heading('No payee');
     fireEvent.click(within(await table('Spending by category, CAD')).getByText('Food'));
     await heading('Food');
-    expect(page.search()).toMatchObject({ date: 'last-1-month', payee: 'none' });
-    // The page itself says that it is about spending.
-    for (const name of ['counts', 'reports', 'kind']) expect(page.search()[name]).toBeUndefined();
+    expect(page.search()).toMatchObject({ payee: 'none', kind: 'expense' });
+    expect(page.search().counts).toBeUndefined();
   });
 
   it('says so when what is inside cannot be opened as only a part', async () => {

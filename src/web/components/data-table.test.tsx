@@ -87,6 +87,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('sorting', () => {
@@ -317,6 +318,19 @@ describe('keyboard', () => {
     show({ selection, onRowActivate: vi.fn(), keyHelp: 'T changes the tags.' });
     expect(help()).toBe(
       'Arrow keys move between the rows. Space selects a row. Enter opens it. T changes the tags.',
+    );
+  });
+
+  it('says which keys the cards take, which may be others', () => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    show({ renderCard: () => 'Card', keyHelp: 'T changes the tags.', cardKeyHelp: 'O opens it.' });
+    const id = grid().getAttribute('aria-describedby') ?? '';
+    expect(document.getElementById(id)?.textContent).toBe(
+      'Arrow keys move between the rows. O opens it.',
     );
   });
 

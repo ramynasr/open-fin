@@ -8,12 +8,12 @@ const ownParams = ownSearch({ view: registerViews, sort: sortKeys, order: sortOr
 
 /**
  * The parts of a link that could not be read, joined with dots. The router takes them out of the URL,
- * so their names stay there for the page to say it.
+ * so their names stay there for the page to say it, until the part is there again and can be read.
  */
 function ignoredParams(search: Record<string, unknown>): string | undefined {
   const known = String(search.ignored ?? '')
     .split('.')
-    .filter((name) => filterParamNames.includes(name));
+    .filter((name) => filterParamNames.includes(name) && search[name] === undefined);
   return [...new Set([...unreadableParams(search), ...known])].join('.') || undefined;
 }
 

@@ -35,6 +35,15 @@ it('says which part of a link it could not read, until that is accepted', async 
   expect(search()).toEqual({ q: 'tea' });
 });
 
+it('says no more that a part could not be read once that is put right by hand', async () => {
+  const { sent, search } = open('?ignored=date.status&date=2026-03-01..2026-03-31');
+  expect((await screen.findByText(/cannot be read/)).textContent).toContain('(status)');
+  expect(search()).toEqual({ date: '2026-03-01..2026-03-31', ignored: 'status' });
+  expect(sent.find(({ path }) => path === 'transactions')?.query).toMatchObject({
+    date: '2026-03-01..2026-03-31',
+  });
+});
+
 it('says nothing about a link it can read, or about a name that is not of a filter', async () => {
   open('?q=tea&ignored=nonsense');
   await screen.findByText('Nothing matches');

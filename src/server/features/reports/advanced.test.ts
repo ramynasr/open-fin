@@ -92,7 +92,7 @@ describe('the seeded records, against separate SQL', () => {
       from whole join accounts a on a.id = whole.account_id
         left join tree on tree.id = whole.category_id
       where whole.date between '${from}' and '${today()}'
-        and (tree.kind = 'expense' or (coalesce(tree.kind, 'transfer') = 'transfer' and whole.amount < 0))
+        and (tree.kind = 'expense' or (coalesce(tree.kind, 'transfer') = 'transfer' and whole.amount <= 0))
     )`;
   type Row = Record<string, string | number | null>;
   const query = (sql: string) => db.$client.prepare(`${lines} ${sql}`).all() as Row[];
