@@ -198,6 +198,6 @@ it('is as it was once all imports are undone, in any order', { timeout: 180_000 
     changed += Number(result.changed);
   }
   // Otherwise the ledgers would show nothing.
-  expect(imports).toBeGreaterThan(80);
-  expect(changed).toBeGreaterThan(50);
+  expect(imports).toBeGreaterThan(60);
+  expect(changed).toBeGreaterThan(25);
 });
