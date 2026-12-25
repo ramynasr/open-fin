@@ -216,7 +216,9 @@ describe('the list of notifications', () => {
         ? refusal(404, 'not_found', 'This is not there')
         : request.path.startsWith('/api/notifications')
           ? answer(request)
-          : { items: [], nextCursor: null, count: 0, totals: [], groups: [], accounts: [] },
+          : request.path === '/api/transactions/saved'
+            ? []
+            : { items: [], nextCursor: null, count: 0, totals: [], groups: [], accounts: [] },
     );
     fireEvent.click(await link(2));
     expect(await screen.findByText(words)).toBeTruthy();

@@ -23,6 +23,7 @@ function open(answer: () => unknown, address = path) {
     }
     if (path === '/api/transactions') return { items: [], nextCursor: null };
     if (path === '/api/transactions/totals') return totals;
+    if (path === '/api/transactions/saved') return [];
     if (path === '/api/notifications/unread') return { count: 0 };
     return null;
   });
