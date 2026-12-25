@@ -43,17 +43,19 @@ export function KindForm({ kind: opened, ...dialog }: DialogProps & { kind: Noti
   const [kind, setKind] = useState(opened);
   const { fields } = kind;
   const client = useQueryClient();
-  const { control, formState, handleSubmit, reset } = useForm<Values>({
+  const { control, formState, getFieldState, handleSubmit, reset } = useForm<Values>({
     defaultValues: valuesOf(kind),
     resolver: zodResolver(settingsSchema(fields)) as Resolver<Values>,
   });
-  const { dirtyFields, isDirty } = formState;
+  // `getFieldState` knows only of what is read here.
+  const { dirtyFields: _, isDirty } = formState;
   const save = useKindUpdate();
 
   const submit = handleSubmit((values) => {
-    // Only what was changed here, because the rest may have been changed elsewhere.
+    // Only what was changed here, because the rest may have been changed elsewhere. Asked for now:
+    // after an error, the form is drawn with the newest change only once that is checked.
     const settings = Object.fromEntries(
-      Object.entries(values).filter(([name]) => dirtyFields[name]),
+      Object.entries(values).filter(([name]) => getFieldState(name).isDirty),
     );
     if (Object.keys(settings).length === 0) return dialog.onOpenChange(false);
     save.mutate(

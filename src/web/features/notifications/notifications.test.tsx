@@ -645,13 +645,20 @@ describe('the notification settings', () => {
       ...{ ...low, settings: { accountIds: [testId(98), testId(99)] } },
       missingAccounts: [testId(98), testId(99)],
     };
-    openPage(path, serveSettings({ kinds: [some] }).answer);
+    const changes = openPage(path, serveSettings({ kinds: [some] }).answer);
     expect(await setting('2 deleted accounts')).toBeTruthy();
     expect(screen.getByText(/^None of the chosen accounts is there any more/)).toBeTruthy();
     await change('Low balance');
     expect(screen.getByText(/^2 chosen accounts were deleted/)).toBeTruthy();
     press('Save');
     expect(await screen.findByText('Choose at least one account')).toBeTruthy();
+    expect(changes).toEqual([]);
+    // The server refuses accounts that are gone, so only the one that is there may be sent.
+    fireEvent.click(screen.getByRole('combobox', { name: /Accounts/ }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Everyday' }));
+    press('Save');
+    await waitFor(() => expect(changes).toHaveLength(1));
+    expect(changes[0]?.body).toEqual({ settings: { accountIds: [testId(1)] }, version: 'v1' });
   });
 
   it('locks the fields while they are saved', async () => {
