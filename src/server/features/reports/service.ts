@@ -1,5 +1,11 @@
 import type { Db } from '../../../db/client.ts';
-import { today } from '../../../shared/dates.ts';
+import { resolveRange, today } from '../../../shared/dates.ts';
+import {
+  buildDetail,
+  type Detail,
+  type DetailQuery,
+  historyRange,
+} from '../../../shared/detail.ts';
 import { type Filter, toLedgerFilter } from '../../../shared/filters.ts';
 import type { LedgerLine } from '../../../shared/ledger.ts';
 import { categoryKinds } from '../../../shared/lists.ts';
@@ -13,7 +19,7 @@ import {
   reportLines,
   sumLines,
 } from '../../../shared/reports.ts';
-import { ledgerLines } from '../../lib/ledger.ts';
+import { ledgerLines, recordsBegin } from '../../lib/ledger.ts';
 import { readReference } from '../reference/service.ts';
 
 /** The one read of a request: every line that counts, whatever the report is about. */
@@ -31,6 +37,18 @@ export function readReport(
 ): Report {
   const { lines, range } = readLines(db, config, filter);
   return buildReport(lines, config, reference, range);
+}
+
+/** All about one category, payee or tag, from one read of its months. */
+export function readDetail(db: Db, query: DetailQuery, { dates, ...filter }: Filter): Detail {
+  const on = today();
+  const range = resolveRange(dates ?? { kind: 'all' }, on);
+  const scope = query.excluded === 'show' ? 'all' : 'reports';
+  const lines = ledgerLines(db, {
+    ...toLedgerFilter(filter, scope, on),
+    ...historyRange(range, on),
+  });
+  return buildDetail(lines, query, readReference(db, true), { range, on, since: recordsBegin(db) });
 }
 
 /** A report as a file, with the name to save it under. */
