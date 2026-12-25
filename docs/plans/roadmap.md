@@ -99,7 +99,7 @@ All six gates passed on `main` at `stable-2026-12-25-3` (`e88f281`) and `stable-
 | F23 | plan | 5 | F20, F22 | part 1 merged, part 2 open | #60, #72 | `a0c0c77` |
 | F24 | notifications | 5 | F15 | merged | #47, #59, #64 | `5e00ea2`, `5ba272c`, `54ae4a9` |
 | F25 | data-preferences | 5 | F08 | part 1 open | #55 | |
-| F26 | refunds | 5 | F10 | part A open, part B in progress | #81 | |
+| F26 | refunds | 5 | F10 | part A open, part B open | #81, #89 | |
 | F27 | net-worth | 5 | F04 | merged | #42 | `e88f281` |
 | — | investments | — | — | noted, not built | | |
 | — | asset management | — | — | noted, not built | | |
