@@ -307,7 +307,7 @@ it('fills in many at once as one after another would', () => {
   const of = (id: string, index: number) => ({ id, draft: drafts[index] as DraftTransaction });
   const counted = fillFromDrafts(db, [...together.map(of), { id: 'gone', draft: draft() }]);
   expect(counted).toEqual(single.flatMap((id, i) => fillFromDraft(db, id, of(id, i).draft)));
-  expect(counted).toEqual(['a', 'b', 'b', 'c', 'd']);
+  expect(counted, 'the fourth only got what the file said').toEqual(['a', 'b', 'b', 'c']);
   const plain = (id: string) => {
     const { id: _, createdAt: __, updatedAt: ___, ...row } = read(id);
     return row;
