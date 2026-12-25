@@ -1,9 +1,10 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { expect, expectTypeOf, it } from 'vitest';
+import type { Feature } from '@/shared/features';
 import { featureQuery, invalidate } from './invalidation';
 import { referenceQueryOptions } from './reference';
 
-const query = (key: [string, ...unknown[]], dependsOn: string[]) =>
+const query = (key: [Feature, ...unknown[]], dependsOn: Feature[]) =>
   featureQuery({ queryKey: key, dependsOn, queryFn: () => key.length });
 
 async function setUp() {
@@ -38,7 +39,7 @@ it('takes several features at once', async () => {
 });
 
 it('marks the reference lists after a change to anything they hold', async () => {
-  for (const feature of ['accounts', 'categories', 'tags', 'payees', 'transactions']) {
+  for (const feature of ['accounts', 'categories', 'tags', 'payees', 'transactions'] as const) {
     const client = new QueryClient();
     // An observer gives the query its options, as a page does.
     new QueryObserver(client, { ...referenceQueryOptions, enabled: false });
@@ -51,6 +52,18 @@ it('marks the reference lists after a change to anything they hold', async () =>
     await invalidate(client, feature);
     expect(client.getQueryState(['reference'])?.isInvalidated, feature).toBe(true);
   }
+});
+
+it('refuses a misspelt feature when the types are checked', () => {
+  const client = new QueryClient();
+  // @ts-expect-error: not a feature
+  invalidate(client, 'transaction');
+  // @ts-expect-error: not a feature
+  featureQuery({ queryKey: ['tag'], dependsOn: [], queryFn: () => 1 });
+  // @ts-expect-error: not a feature
+  featureQuery({ queryKey: ['tags'], dependsOn: ['account'], queryFn: () => 1 });
+  // @ts-expect-error: not a feature
+  client.fetchQuery({ queryKey: ['tags'], queryFn: () => 1, meta: { dependsOn: ['account'] } });
 });
 
 it('keeps the type of the answer, also through select', async () => {
