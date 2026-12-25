@@ -5,6 +5,7 @@ import { resolveRange } from '@/shared/dates';
 import { buildDetail, detailQuery } from '@/shared/detail';
 import { filterQuery } from '@/shared/filters';
 import type { LedgerLine } from '@/shared/ledger';
+import { categoryKinds } from '@/shared/lists';
 import {
   buildReport,
   drillQuery,
@@ -96,7 +97,7 @@ function serve(lines: LedgerLine[], since: string | null = '2025-01-01') {
       items,
       nextCursor: null,
       total: { amount: sumLines(items, config, drill.part), count: items.length },
-      kinds: items.length > 0 ? ['expense'] : [],
+      kinds: categoryKinds.filter((kind) => items.some((line) => line.kind === kind)),
       range,
     };
     return Response.json(page);
@@ -318,6 +319,16 @@ it('shows a payee or tag as spending or as income', async () => {
   fireEvent.click(screen.getByRole('radio', { name: 'Income' }));
   expect(texts(await table('Income by category, CAD'))[0]).toBe('Pay | $2,000.00 | 100.0% | 1');
   expect(page.search().type).toBe('income');
+  // The payee has spending as well, which the register is to leave out.
+  await waitFor(() => {
+    const link = screen.getByRole('link', { name: 'Open in Transactions' });
+    const { pathname, searchParams } = new URL(link.getAttribute('href') ?? '', 'http://localhost');
+    expect([pathname, searchParams.get('payee'), searchParams.get('kind')]).toEqual([
+      '/transactions',
+      bakery,
+      'income',
+    ]);
+  });
   cleanup();
   open(`/reports/tag/${cottage}?date=last-1-month`);
   await heading('Cottage');
