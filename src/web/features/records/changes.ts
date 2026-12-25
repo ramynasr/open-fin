@@ -38,7 +38,7 @@ export interface DialogProps {
 
 /** What the form of a tag or payee takes, for a list to see to its rows afterwards. */
 export interface RecordFormProps extends DialogProps {
-  onSaved?: (name: string) => void;
+  onSaved?: () => void;
   onMerged?: () => void;
 }
 

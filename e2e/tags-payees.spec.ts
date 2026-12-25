@@ -186,18 +186,85 @@ test.describe('payees', () => {
     await expect(search(page)).toBeFocused();
   });
 
-  test('the keyboard goes on in the list when a new name sorts the row out of sight', async ({
-    page,
-  }) => {
-    const hardware = 'Bent Walnut Hardware';
-    await act(page, hardware, 'Edit…');
-    const form = page.getByRole('dialog', { name: 'Edit payee' });
-    await form.getByRole('textbox', { name: 'Name' }).fill('Zebra Hardware');
-    await form.getByRole('button', { name: 'Save' }).press('Enter');
-    await expect(form).toHaveCount(0);
-    await expect(actions(page, hardware)).toHaveCount(0);
-    await expect(actions(page, 'Zebra Hardware'), 'not drawn').toHaveCount(0);
-    await expect(page.getByRole('grid', { name: 'Payees' })).toBeFocused();
+  test.describe('after a save', () => {
+    const grid = (page: Page) => page.getByRole('grid', { name: 'Payees' });
+    const activeRow = (page: Page) => page.locator('tr[data-active]');
+    const scrollTop = (page: Page) =>
+      grid(page).evaluate((table) => table.parentElement?.scrollTop ?? 0);
+
+    /** Changes the name, or else only the default category. */
+    async function edit(page: Page, from: string, to?: string) {
+      await act(page, from, 'Edit…');
+      const form = page.getByRole('dialog', { name: 'Edit payee' });
+      if (to) await form.getByRole('textbox', { name: 'Name' }).fill(to);
+      else await choose(page, /^Default category: /, 'Dining');
+      await form.getByRole('button', { name: 'Save' }).press('Enter');
+      await expect(form).toHaveCount(0);
+    }
+
+    test('the keyboard stays with a row in the middle of the list', async ({ page }) => {
+      // An old active row, far from the one that is edited.
+      await grid(page).focus();
+      await page.keyboard.press('ArrowDown');
+      await grid(page).evaluate((table) => table.parentElement?.scrollTo(0, 1800));
+      const button = page.getByRole('button', { name: /^Actions for / });
+      await expect(actions(page, 'Bills Chequing')).toHaveCount(0);
+      const box = await grid(page).locator('..').boundingBox();
+      const middle = (box?.y ?? 0) + (box?.height ?? 0) / 2;
+      const places = await button.evaluateAll((all) =>
+        all.map((one) => ({
+          name: one.getAttribute('aria-label')?.replace('Actions for ', '') ?? '',
+          y: one.getBoundingClientRect().y,
+        })),
+      );
+      const index = places.findIndex(({ y }) => y > middle);
+      const [row, next] = [places[index]?.name ?? '', places[index + 1]?.name ?? ''];
+
+      const before = await scrollTop(page);
+      for (const to of [undefined, `${row} 2`]) {
+        await edit(page, row, to);
+        await expect(actions(page, to ?? row)).toBeFocused();
+        await expect(activeRow(page)).toContainText(to ?? row);
+        expect(await scrollTop(page)).toBe(before);
+      }
+      await grid(page).focus();
+      await expect(activeRow(page)).toContainText(`${row} 2`);
+      await page.keyboard.press('ArrowDown');
+      await expect(activeRow(page)).toContainText(next);
+      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('ArrowUp');
+      await expect(activeRow(page)).toContainText(places[index - 1]?.name ?? '');
+      expect(await scrollTop(page)).toBe(before);
+    });
+
+    test('the keyboard follows a row that its new name sorts out of sight', async ({ page }) => {
+      await edit(page, 'Bent Walnut Hardware', 'Zebra Hardware');
+      await expect(grid(page)).toBeFocused();
+      await expect(activeRow(page)).toContainText('Zebra Hardware');
+      // The height of the list is a share of the window, so it can end within a pixel.
+      await expect(activeRow(page)).toBeInViewport({ ratio: 0.98 });
+      await expect(actions(page, 'Bendy Heron Physiotherapy')).toHaveCount(0);
+      const before = await scrollTop(page);
+      await page.keyboard.press('ArrowUp');
+      await expect(activeRow(page)).not.toContainText('Zebra Hardware');
+      expect(await scrollTop(page)).toBe(before);
+    });
+
+    test('the keyboard goes on from the next row when a new name leaves the search', async ({
+      page,
+    }) => {
+      await search(page).fill('heron');
+      const names = await page
+        .getByRole('button', { name: /^Actions for / })
+        .evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')?.slice(12) ?? ''));
+      const [first = '', second = '', third = '', fourth = ''] = names;
+      await edit(page, second, 'Marsh Studio');
+      await expect(grid(page)).toBeFocused();
+      await expect(activeRow(page)).toContainText(third);
+      await page.keyboard.press('ArrowDown');
+      await expect(activeRow(page)).toContainText(fourth);
+      await expect(actions(page, first)).toBeVisible();
+    });
   });
 
   test('a renamed payee keeps its transactions', async ({ page, freshApp }) => {

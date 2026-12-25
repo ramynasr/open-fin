@@ -21,14 +21,14 @@ export function TagForm({
   onMerged,
   ...dialog
 }: RecordFormProps & { tag?: TagItem }) {
-  const { control, formState, getValues, handleSubmit } = useForm<Values>({
+  const { control, formState, handleSubmit } = useForm<Values>({
     defaultValues: { name: tag?.name ?? '', colour: tag?.colour ?? null },
     resolver: zodResolver(schema),
   });
   const close = () => dialog.onOpenChange(false);
   const change = useRecordChange('tags', () => {
     close();
-    onSaved?.(getValues('name'));
+    onSaved?.();
   });
   const save = handleSubmit((json) =>
     change.mutate(() =>

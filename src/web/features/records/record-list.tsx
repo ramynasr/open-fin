@@ -1,10 +1,18 @@
 import { type UseQueryOptions, useQuery } from '@tanstack/react-query';
 import { Search } from 'lucide-react';
-import { Fragment, type ReactNode, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { Filter } from '@/shared/filters';
 import { foldText } from '@/shared/names';
 import type { Usage } from '@/shared/records';
-import { type DataColumn, DataTable } from '@/web/components/data-table';
+import { type DataColumn, DataTable, type DataTableHandle } from '@/web/components/data-table';
 import { EmptyState, ErrorState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/web/components/ui/dropdown-menu';
@@ -44,16 +52,30 @@ interface RecordListProps<T extends ListedRecord> {
   empty: ReactNode;
 }
 
-type Shown<T> = { name: 'edit' | 'delete'; record: T } | { name: 'merge'; records: T[] };
+type Shown<T> =
+  | { name: 'edit'; record: T; fromMenu: boolean }
+  | { name: 'delete'; record: T }
+  | { name: 'merge'; records: T[] };
+
+/** A record that was saved, whose row can be elsewhere or gone once the list is loaded again. */
+interface Landing {
+  id: string;
+  /** Whether the form was opened from the menu of the row, which gets the focus back. */
+  fromMenu: boolean;
+  /** The rows that were drawn after it, and then those before it from the nearest one up. */
+  near: string[];
+}
 
 /** The settings page of tags and of payees: a list to search, sort, merge and edit. */
 export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
   const { feature, columns, nameCell, cardDetail, filterFor, picker } = props;
-  const { data, isPending, isError, refetch } = useQuery(props.query);
+  const { data, dataUpdatedAt, isPending, isError, refetch } = useQuery(props.query);
   const [search, setSearch] = useState('');
   const [selection, setSelection] = useState<RowSelection>(noRows);
   const { shown, key, open, props: dialogProps } = useDialogs<Shown<T>>();
   const list = useRef<HTMLDivElement>(null);
+  const table = useRef<DataTableHandle>(null);
+  const landing = useRef<Landing | null>(null);
   const noun = nouns[feature];
   const label = feature === 'tags' ? 'Tags' : 'Payees';
 
@@ -65,7 +87,15 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
 
   const menu = (record: T) => (
     <RowMenu name={record.name}>
-      <DropdownMenuItem onClick={() => open({ name: 'edit', record })}>Edit…</DropdownMenuItem>
+      <DropdownMenuItem
+        onClick={() => {
+          // Not every browser focuses a button that is clicked, and the table goes by the focus.
+          table.current?.showRow(record.id);
+          open({ name: 'edit', record, fromMenu: true });
+        }}
+      >
+        Edit…
+      </DropdownMenuItem>
       <DropdownMenuItem onClick={() => open({ name: 'merge', records: [record] })}>
         Merge into another…
       </DropdownMenuItem>
@@ -96,15 +126,42 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
     [columns],
   );
 
-  /**
-   * After a change, which can take the row that had the focus out of sight, and the focus with it.
-   * `ids` are those the list will not have any more.
-   */
+  /** These rows are about to go, and the one that had the focus would take it along. */
   function takeFocus(...ids: string[]) {
     // Without rows there is no grid either.
     const isLeft = rows.some(({ id }) => !ids.includes(id));
     const next = isLeft ? '[role=grid]' : 'input[type=search]';
     list.current?.querySelector<HTMLElement>(next)?.focus();
+  }
+
+  /** Follows a record to its new place, unless the owner has gone on to something else. */
+  function land({ id, fromMenu, near }: Landing) {
+    const grid = list.current?.querySelector<HTMLElement>('[role=grid]');
+    const row = grid?.querySelector<HTMLElement>(`[data-row="${id}"]`);
+    const { activeElement } = document;
+    const isLost = activeElement === document.body || activeElement?.closest('[role$=dialog]');
+    const activeId = grid?.querySelector<HTMLElement>('[data-active]')?.dataset.row ?? id;
+    const isHere = row?.contains(activeElement) || (activeElement === grid && activeId === id);
+    if (!isLost && !isHere) return;
+    if (!grid) return takeFocus(id);
+    const target = [id, ...near].find((other) => rows.some((record) => record.id === other));
+    if (target) table.current?.showRow(target);
+    const button = fromMenu && row?.querySelector<HTMLElement>('[aria-haspopup=menu]');
+    (button || grid).focus({ preventScroll: true });
+  }
+  const handleRefreshed = useEffectEvent(() => {
+    if (landing.current) land(landing.current);
+    landing.current = null;
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: also when a save changed nothing
+  useEffect(() => handleRefreshed(), [dataUpdatedAt]);
+
+  function handleSaved(id: string, fromMenu: boolean) {
+    const drawn = [...(list.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [])];
+    const ids = drawn.map(({ dataset }) => dataset.row ?? '');
+    const index = ids.indexOf(id);
+    const near = [...ids.slice(index + 1), ...ids.slice(0, index + 1).reverse()];
+    landing.current = { id, fromMenu, near };
   }
 
   function handleMerged(ids: string[]) {
@@ -125,13 +182,14 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
   return (
     <div ref={list}>
       <DataTable
+        ref={table}
         label={label}
         rows={rows}
         columns={allColumns}
         getRowId={({ id }) => id}
         getRowLabel={({ name }) => name}
         defaultSort={{ id: 'name', desc: false }}
-        onRowActivate={(record) => open({ name: 'edit', record })}
+        onRowActivate={(record) => open({ name: 'edit', record, fromMenu: false })}
         selection={{
           value: existing,
           onChange: setSelection,
@@ -201,10 +259,7 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
         <Fragment key={key}>
           {props.form(shown.record, {
             ...dialogProps,
-            // Any new name can take the row out of sight: out of the search, or to a place in the
-            // list that is not drawn.
-            onSaved: (name) =>
-              takeFocus(...(foldText(name).includes(wanted) ? [] : [shown.record.id])),
+            onSaved: () => handleSaved(shown.record.id, shown.fromMenu),
             onMerged: () => handleMerged([shown.record.id]),
           })}
         </Fragment>

@@ -26,14 +26,14 @@ export function PayeeForm({
   ...dialog
 }: RecordFormProps & { payee: PayeeItem }) {
   const { id, name, defaultCategoryId } = payee;
-  const { control, formState, getValues, handleSubmit } = useForm<z.infer<typeof schema>>({
+  const { control, formState, handleSubmit } = useForm<z.infer<typeof schema>>({
     defaultValues: { name, defaultCategoryId },
     resolver: zodResolver(schema),
   });
   const close = () => dialog.onOpenChange(false);
   const change = useRecordChange('payees', () => {
     close();
-    onSaved?.(getValues('name'));
+    onSaved?.();
   });
   return (
     <FormDialog

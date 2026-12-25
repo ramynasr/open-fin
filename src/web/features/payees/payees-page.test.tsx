@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PayeeItem } from '@/shared/payees';
 import type { Usage } from '@/shared/records';
 import { testId } from '@/web/lib/testing';
@@ -61,22 +61,98 @@ it('draws only the rows in view of thousands', async () => {
   expect(names()).toEqual(['Shop 4999']);
 });
 
-it('keeps the focus in the list when a new name sorts the row out of sight', async () => {
-  let rows = Array.from({ length: 5000 }, (_, index) => payee(100 + index, `Shop ${index}`));
-  openPage('/settings/payees', ({ method, body }) => {
-    if (method === 'GET') return rows;
-    rows = rows.map((row) => (row.name === 'Shop 0' ? { ...row, ...(body as object) } : row));
-    return null;
+describe('after a save', () => {
+  /** 5,000 payees, scrolled to the middle after the first one was active. */
+  async function openInTheMiddle() {
+    let rows = Array.from({ length: 5000 }, (_, index) => payee(100 + index, `Shop ${index}`));
+    openPage('/settings/payees', ({ method, path, body }) => {
+      if (method === 'GET') return rows;
+      rows = rows.map((row) => (path.endsWith(row.id) ? { ...row, ...(body as object) } : row));
+      return null;
+    });
+    await screen.findByText('Shop 0');
+    grid().focus();
+    scroll(90_000);
+    await screen.findByText('Shop 2260');
+  }
+  const grid = () => screen.getByRole('grid', { name: 'Payees' });
+  const frame = () => grid().parentElement as HTMLElement;
+  function scroll(top: number) {
+    frame().scrollTop = top;
+    fireEvent.scroll(frame());
+  }
+  const active = () =>
+    document
+      .getElementById(grid().getAttribute('aria-activedescendant') ?? '')
+      ?.querySelector('button[aria-label]')
+      ?.getAttribute('aria-label');
+  async function rename(from: string, to: string) {
+    await act(from, 'Edit…');
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), {
+      target: { value: to },
+    });
+    press('Save');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  }
+
+  it('leaves the focus on a row that is still there, and the arrow keys go on from it', async () => {
+    await openInTheMiddle();
+    await rename('Shop 2260', 'Shop 2260 b');
+    const button = await screen.findByRole('button', { name: 'Actions for Shop 2260 b' });
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    expect(active()).toBe('Actions for Shop 2260 b');
+    grid().focus();
+    fireEvent.keyDown(grid(), { key: 'ArrowDown' });
+    expect(active()).toBe('Actions for Shop 2261');
+    expect(frame().scrollTop).toBe(90_000);
   });
-  await act('Shop 0', 'Edit…');
-  fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), {
-    target: { value: 'Zebra' },
+
+  it('follows a row that its new name sorts out of sight', async () => {
+    await openInTheMiddle();
+    const scrollTo = vi.spyOn(frame(), 'scrollTo');
+    await rename('Shop 2260', 'Zebra');
+    await waitFor(() => expect(document.activeElement).toBe(grid()));
+    expect(scrollTo).toHaveBeenCalled();
+    // Without a layout the frame does not scroll by itself.
+    scroll(5000 * 40);
+    await screen.findByText('Zebra');
+    expect(active()).toBe('Actions for Zebra');
   });
-  press('Save');
-  await waitFor(() => expect(names()[0]).toBe('Shop 1'));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  expect(names()).not.toContain('Zebra');
-  expect(document.activeElement).toBe(screen.getByRole('grid', { name: 'Payees' }));
+
+  it('goes to the next row when the new name is out of the search', async () => {
+    await openInTheMiddle();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'shop 226' } });
+    await waitFor(() => expect(names()).toHaveLength(11));
+    await rename('Shop 2262', 'Quay');
+    await waitFor(() => expect(document.activeElement).toBe(grid()));
+    expect(active()).toBe('Actions for Shop 2263');
+  });
+
+  it('leaves the focus where the owner has gone since', async () => {
+    await openInTheMiddle();
+    let release = () => {};
+    const { fetch } = globalThis;
+    await act('Shop 2260', 'Edit…');
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), {
+      target: { value: 'Zebra' },
+    });
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      if (!init?.method || init.method === 'GET') {
+        await new Promise<void>((resolve) => {
+          const before = release;
+          release = () => [before(), resolve()];
+        });
+      }
+      return fetch(input, init);
+    });
+    press('Save');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    screen.getByRole('searchbox').focus();
+    release();
+    await waitFor(() => expect(screen.queryByText('Shop 2260')).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole('searchbox'));
+    expect(frame().scrollTop).toBe(90_000);
+  });
 });
 
 it('renames a payee and gives it a default category', async () => {
