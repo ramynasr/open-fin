@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TransactionRow } from '@/shared/transactions';
 import { FormDialog } from '@/web/components/form-dialog';
 import { Money } from '@/web/components/money';
@@ -34,6 +34,8 @@ export function useLinkSeries(finalFocus: () => HTMLElement | null) {
   };
 }
 
+const firstChoiceIn = (box: HTMLElement | null) => box?.querySelector<HTMLElement>('input');
+
 /** Links a transaction of the register to something that repeats, or takes that link away. */
 function LinkTransactionDialog({ row, ...dialog }: DialogState & { row: TransactionRow }) {
   const [chosen, setChosen] = useState<string | null>(null);
@@ -42,12 +44,20 @@ function LinkTransactionDialog({ row, ...dialog }: DialogState & { row: Transact
   const { unlink } = useOccurrenceActions();
   const paid = links.data?.paid;
   const close = () => dialog.onOpenChange(false);
+  // Not on "Cancel", which is all there is to press while the list loads.
+  const box = useRef<HTMLDivElement>(null);
+  const hasChoices = !paid && (links.data?.open.length ?? 0) > 0;
+  useEffect(() => {
+    if (hasChoices && document.activeElement === box.current) firstChoiceIn(box.current)?.focus();
+  }, [hasChoices]);
+  const focus = { initialFocus: () => firstChoiceIn(box.current) ?? box.current };
   const payee = row.payeeName ?? row.originalDescription ?? 'This transaction';
 
   if (paid) {
     return (
       <FormDialog
         {...dialog}
+        {...focus}
         title={`Linked to ${paid.name}`}
         description={`${payee} of ${formatDate(row.date)} pays what is due on ${formatDate(paid.dueDate)}.`}
         submitLabel="Remove the link"
@@ -56,16 +66,17 @@ function LinkTransactionDialog({ row, ...dialog }: DialogState & { row: Transact
           close();
         }}
       >
-        <p>
+        <div ref={box} tabIndex={-1} className="outline-none">
           Without the link this date is open again, and the transaction will not be matched to it by
           itself.
-        </p>
+        </div>
       </FormDialog>
     );
   }
   return (
     <FormDialog
       {...dialog}
+      {...focus}
       title="Link to a recurring series"
       description={`Choose what ${payee} of ${formatDate(row.date)} pays. Of each series you see the open date that is nearest.`}
       submitLabel="Link"
@@ -76,22 +87,24 @@ function LinkTransactionDialog({ row, ...dialog }: DialogState & { row: Transact
         if (chosen) link.mutate({ id: chosen, transactionId: row.id }, { onSuccess: close });
       }}
     >
-      <FormFields locked={link.isPending}>
-        <Choices
-          label="Series"
-          source={links}
-          empty="No series in this currency and direction has an open date. Add one on the Recurring page."
-          value={chosen}
-          onChange={setChosen}
-          choices={(links.data?.open ?? []).map((each) => ({
-            value: each.id,
-            label: `${each.name}, due ${formatDate(each.dueDate)}`,
-            title: each.name,
-            detail: `Due ${formatDate(each.dueDate)}`,
-            amount: <Money amount={each.expected} currency={each.currency} tone="direction" />,
-          }))}
-        />
-      </FormFields>
+      <div ref={box} tabIndex={-1} className="outline-none">
+        <FormFields locked={link.isPending}>
+          <Choices
+            label="Series"
+            source={links}
+            empty="No series in this currency and direction has an open date. Add one on the Recurring page."
+            value={chosen}
+            onChange={setChosen}
+            choices={(links.data?.open ?? []).map((each) => ({
+              value: each.id,
+              label: `${each.name}, due ${formatDate(each.dueDate)}`,
+              title: each.name,
+              detail: `Due ${formatDate(each.dueDate)}`,
+              amount: <Money amount={each.expected} currency={each.currency} tone="direction" />,
+            }))}
+          />
+        </FormFields>
+      </div>
     </FormDialog>
   );
 }
