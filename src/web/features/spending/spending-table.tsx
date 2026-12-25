@@ -1,33 +1,10 @@
-import { changeFrom } from '@/shared/comparison';
-import type { Currency } from '@/shared/money';
-import { formatMoney } from '@/shared/money';
 import { shareOf } from '@/shared/rounding';
 import type { SpendingGroup, SpendingSection } from '@/shared/spending';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
-import { DeltaBadge, type DeltaBadgeProps } from '@/web/components/delta-badge';
-import { Money, useAmountsHidden } from '@/web/components/money';
+import { DeltaBadge } from '@/web/components/delta-badge';
+import { Money } from '@/web/components/money';
 import { shareOrder, shareText } from '@/web/features/reports/report-table';
-
-/**
- * What `DeltaBadge` needs for a figure and the one it is compared with. More spending is bad news. With
- * `isPartly`, records of the other period are not complete, and there is no percentage.
- */
-export function useChange(currency: Currency, isPartly: boolean) {
-  const isHidden = useAmountsHidden();
-  return (amount: number, before: number | null): DeltaBadgeProps => {
-    const change = changeFrom(amount, before, { isPartly });
-    const share =
-      change?.share != null
-        ? shareText(Math.abs(change.share))
-        : !isPartly && before === 0 && amount > 0 && 'new';
-    return {
-      change: change?.amount ?? null,
-      formatValue: (value) => (isHidden ? '••••' : formatMoney(value, currency)),
-      goodWhen: 'down',
-      context: share && change?.amount !== 0 ? `(${share})` : undefined,
-    };
-  };
-}
+import { useChange } from '@/web/features/reports/use-change';
 
 interface SpendingTableProps {
   section: SpendingSection;
@@ -56,7 +33,7 @@ export function SpendingTable({
   onOpenGroup,
 }: SpendingTableProps) {
   const { currency, groups, total, compared } = section;
-  const change = useChange(currency, isPartly);
+  const change = useChange(currency, isPartly, { marksNew: true });
   const money = (amount: number) => <Money amount={amount} currency={currency} />;
   const shareIn = ({ amount, share }: SpendingGroup) =>
     income === undefined ? share : income > 0 ? shareOf(amount, income) : null;

@@ -10,6 +10,7 @@ import {
   daysInRange,
   daysLeft,
   isoDate,
+  lastYearRange,
   periodOf,
   periodRange,
   periodsIn,
@@ -244,6 +245,31 @@ describe('priorRange', () => {
     expect(priorRange({ from: '2026-05-05', to: '2026-05-14' }, null, '2026-05-17')).toEqual({
       from: '2026-04-25',
       to: '2026-05-04',
+    });
+  });
+
+  it('takes only the first of those days while such a range is in progress', () => {
+    const range = { from: '2026-05-05', to: '2026-05-14' };
+    expect(priorRange(range, null, '2026-05-07')).toEqual({ from: '2026-04-25', to: '2026-04-27' });
+    expect(priorRange(range, null, '2026-05-14').to).toBe('2026-05-04');
+    expect(priorRange(range, null, '2026-05-04').to).toBe('2026-05-04');
+  });
+});
+
+describe('lastYearRange', () => {
+  it.each([
+    ['finished months, whole', '2026-02-01', '2026-03-31', 'month', '2025-02-01', '2025-03-31'],
+    ['up to the day it is', '2026-03-01', '2026-05-31', 'month', '2025-03-01', '2025-05-17'],
+    ['whole after a leap year', '2029-02-01', '2029-02-28', 'month', '2028-02-01', '2028-02-29'],
+    ['a quarter', '2026-01-01', '2026-03-31', 'quarter', '2025-01-01', '2025-03-31'],
+    ['two years', '2024-01-01', '2025-12-31', 'year', '2023-01-01', '2024-12-31'],
+    ['any days', '2026-04-10', '2026-04-20', null, '2025-04-10', '2025-04-20'],
+    ['any days, in progress', '2026-05-10', '2026-06-20', null, '2025-05-10', '2025-05-17'],
+    ['29 February', '2028-02-29', '2028-02-29', null, '2027-02-28', '2027-02-28'],
+  ] as const)('is one year earlier: %s', (_, from, to, unit, expectedFrom, expectedTo) => {
+    expect(lastYearRange({ from, to }, unit, '2026-05-17')).toEqual({
+      from: expectedFrom,
+      to: expectedTo,
     });
   });
 });
