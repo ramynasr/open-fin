@@ -3,7 +3,9 @@ import { once } from 'node:events';
 import { copyFileSync, mkdtempSync } from 'node:fs';
 import { type AddressInfo, createServer } from 'node:net';
 import { basename, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import SqliteDatabase from 'better-sqlite3';
 
 export const scratchVariable = 'OPENFIN_E2E_SCRATCH';
 
@@ -59,6 +61,25 @@ export async function stop(child: ChildProcess) {
   await exited;
 }
 
+/** The names of all listeners to `daily`. The server starts them right after it is listening. */
+const dailyWork = ['recurring.occurrences'];
+
+/** Waits for the daily work, which would otherwise write in the middle of what a test does. */
+async function dailyWorkDone(databasePath: string) {
+  const db = new SqliteDatabase(databasePath, { readonly: true });
+  const read = db.prepare("select value from settings where key = 'server.daily'").pluck();
+  try {
+    for (let waited = 0; waited < 30_000; waited += 20) {
+      const { done } = JSON.parse((read.get() as string | undefined) ?? '{"done":[]}');
+      if (dailyWork.every((name) => done.includes(name))) return;
+      await sleep(20);
+    }
+  } finally {
+    db.close();
+  }
+  throw new Error(`The daily work was not done within 30 s: ${dailyWork.join(', ')}`);
+}
+
 /** Starts the built app on a free port, with a fresh copy of the seeded database. */
 export async function startApp() {
   const databasePath = join(mkdtempSync(join(scratchFolder(), 'app-')), 'openfin.db');
@@ -70,5 +91,6 @@ export async function startApp() {
     child.stdout.on('data', () => output().includes('is listening on') && resolve());
     child.once('exit', () => reject(new Error(`pnpm start ended early:\n${output()}`)));
   });
+  await dailyWorkDone(databasePath);
   return { url: `http://127.0.0.1:${port}`, databasePath, stop: () => stop(child) };
 }
