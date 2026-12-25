@@ -100,7 +100,12 @@ export const isSameReport = (a: SavedReportConfig, b: SavedReportConfig) =>
   JSON.stringify(searchFor(a)) === JSON.stringify(searchFor(b));
 
 /** For example "Spending by category, per month". */
-export function describeReport({ type, by, bucket, view }: SavedReportConfig): string {
+export function describeReport({
+  type,
+  by,
+  bucket,
+  view,
+}: Pick<SavedReportConfig, 'type' | 'by' | 'bucket' | 'view'>): string {
   if (type === 'net') return `${typeLabels.net}, per ${bucket}`;
   const what = `${typeLabels[type]} by ${groupingLabels[by].toLowerCase()}`;
   return view === 'matrix' ? `${what}, per ${bucket}` : what;

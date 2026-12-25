@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { dateRangeSpec } from './dates.ts';
 import { filterSchema } from './filters.ts';
 import { recordName } from './records.ts';
 import { refundPolicies, reportBuckets, reportGroupings, reportTypes } from './reports.ts';
@@ -25,7 +26,8 @@ export const savedReportConfig = z.strictObject({
   view: z.enum(reportViews),
   /** Left out, the page picks the one that suits the dates. */
   chart: z.enum(chartKinds).optional(),
-  filter: filterSchema,
+  /** Its dates have to be said, `{ kind: 'all' }` for all time: without them the page picks some. */
+  filter: filterSchema.and(z.object({ dates: dateRangeSpec })),
 });
 export type SavedReportConfig = z.infer<typeof savedReportConfig>;
 

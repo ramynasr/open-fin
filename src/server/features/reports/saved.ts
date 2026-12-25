@@ -1,9 +1,10 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { savedReports } from '../../../db/schema/index.ts';
 import { foldName } from '../../../shared/names.ts';
 import {
   type SavedReport,
+  type SavedReportConfig,
   type SavedReportCreate,
   type SavedReportUpdate,
   savedReportConfig,
@@ -12,19 +13,29 @@ import { fail } from '../../lib/errors.ts';
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 
+/** Null when the text is no JSON, or says something this version does not know. */
+function readConfig(text: string): SavedReportConfig | null {
+  try {
+    return savedReportConfig.safeParse(JSON.parse(text)).data ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Pinned ones first, then by name. One that can no longer be read is listed without its settings. */
 export const listSavedReports = (db: Db): SavedReport[] =>
   db
-    .select()
+    .select({
+      id: savedReports.id,
+      name: savedReports.name,
+      pinned: savedReports.pinned,
+      updatedAt: savedReports.updatedAt,
+      // As text: reading it as JSON would fail the whole list for one broken row.
+      config: sql<string>`${savedReports.config}`,
+    })
     .from(savedReports)
     .all()
-    .map(({ id, name, pinned, updatedAt, config }) => ({
-      id,
-      name,
-      pinned,
-      updatedAt,
-      config: savedReportConfig.safeParse(config).data ?? null,
-    }))
+    .map((report) => ({ ...report, config: readConfig(report.config) }))
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || compare(a.name, b.name));
 
 /** Two saved reports with one name could not be told apart in the list. */

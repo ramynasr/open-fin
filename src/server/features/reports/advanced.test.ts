@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import Papa from 'papaparse';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../../../db/client.ts';
@@ -5,6 +6,7 @@ import { savedReports } from '../../../db/schema/index.ts';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import { today } from '../../../shared/dates.ts';
+import type { Filter } from '../../../shared/filters.ts';
 import { averageOfRow, fullPeriods } from '../../../shared/report-table.ts';
 import type { Report, ReportGroup, ReportLinesPage } from '../../../shared/reports.ts';
 import type { SavedReport, SavedReportConfig } from '../../../shared/saved-reports.ts';
@@ -349,14 +351,14 @@ describe('saved reports', () => {
     call = requester(sample.app, '/api/reports/saved');
   });
   const list = async () => (await call('GET', '')).body as SavedReport[];
-  const configWith = (filter: SavedReportConfig['filter'] = {}): SavedReportConfig => ({
+  const configWith = (filter: Filter = {}): SavedReportConfig => ({
     type: 'spending',
     by: 'category',
     level: 1,
     bucket: 'month',
     refunds: 'net',
     view: 'matrix',
-    filter: { dates: { kind: 'recent', count: 12, unit: 'month' }, ...filter },
+    filter: { ...filter, dates: { kind: 'recent', count: 12, unit: 'month' } },
   });
   const save = async (name: string, rest: object = {}): Promise<string> => {
     const { status, body } = await call('POST', '', { name, config: configWith(), ...rest });
@@ -410,21 +412,26 @@ describe('saved reports', () => {
     { name: 'A', config: { ...configWith(), type: 'profit' } },
     { name: 'A', config: { ...configWith(), colour: 'red' } },
     { name: 'A', config: configWith({ categoryIds: ['food'] }) },
+    // The page would fill in dates of its own.
+    { name: 'A', config: { ...configWith(), filter: { text: 'tea' } } },
   ])('refuses %j', async (json) => {
     expect((await call('POST', '', json)).status).toBe(400);
   });
 
-  it('lists one that can no longer be read, without its settings', async () => {
-    db.insert(savedReports)
-      .values({ name: 'Old', config: { type: 'profit' } })
-      .run();
-    const id = await save('Tea');
-    const [old] = await list();
-    expect(old).toMatchObject({ name: 'Old', config: null });
-    expect((await call('PATCH', `/${old?.id}`, { name: 'Older' })).status).toBe(204);
-    expect((await call('DELETE', `/${old?.id}`)).status).toBe(204);
-    expect((await list()).map((report) => report.id)).toEqual([id]);
-  });
+  it.each(['\'{"type":"profit"}\'', '\'{"type":\'', "''"])(
+    'lists one that is stored as %s, without its settings',
+    async (stored) => {
+      db.insert(savedReports)
+        .values({ name: 'Old', config: sql.raw(stored) })
+        .run();
+      const id = await save('Tea');
+      const [old] = await list();
+      expect(old).toMatchObject({ name: 'Old', config: null });
+      expect((await call('PATCH', `/${old?.id}`, { name: 'Older' })).status).toBe(204);
+      expect((await call('DELETE', `/${old?.id}`)).status).toBe(204);
+      expect((await list()).map((report) => report.id)).toEqual([id]);
+    },
+  );
 
   it('follows a category, payee and tag that are merged, and survives their deletion', async () => {
     const [food, dining] = ['Food', 'Dining'].map((name) => addCategory(db, name).id);
