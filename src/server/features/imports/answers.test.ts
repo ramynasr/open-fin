@@ -353,7 +353,7 @@ it('keeps the rows of a sync when someone tries to read them another way', async
     ...{ rows: [row], balances: [], periods: [], linesLeftOut: 0 },
     ...{ hasInvestments: false, balanceDisagrees: false },
   };
-  const routes = [{ key: 'K', currency: 'CAD', rows: 0, accountId }];
+  const routes = [{ key: 'K', name: null, currency: 'CAD', rows: 0, accountId }];
   const id = await createFromSource(db, parsed, { source: 'sync', idSource: 'demo', routes });
   const elsewhere = { routes: [{ key: 'K', currency: 'CAD', accountId: other }] };
   expect((await refused('PUT', `/${id}/setup`, elsewhere)).code).toBe('no_file');

@@ -7,15 +7,15 @@ import { foldText } from '@/shared/names';
  */
 export const columnRoles = [
   ...['none', 'date', 'payee', 'memo', 'amount', 'out', 'in', 'direction', 'CAD', 'USD'],
-  ...['balance', 'category', 'tags', 'notes', 'status', 'accountKey', 'currency'],
-  ...['checkNumber', 'externalId'],
+  ...['balance', 'category', 'tags', 'notes', 'status', 'accountKey', 'accountName'],
+  ...['currency', 'checkNumber', 'externalId'],
 ] as const;
 export type ColumnRole = (typeof columnRoles)[number];
 
 /** Fields of the mapping that name one column, and those that name several. */
 const singles = [
   ...['date', 'balance', 'category', 'tags', 'notes', 'status', 'currency'],
-  ...['checkNumber', 'externalId'],
+  ...['checkNumber', 'externalId', 'accountName'],
 ] as const;
 const lists = ['payee', 'memo', 'accountKey'] as const;
 type Amount = CsvMapping['amount'];

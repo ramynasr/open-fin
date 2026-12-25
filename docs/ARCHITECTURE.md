@@ -847,10 +847,11 @@ uploading the file again gives a new preview. Deleting a profile only means that
 that kind is asked about again.
 
 **An answer counts for one question, one reason and one reading** (`answers.ts`), and one about the sign
-for one account in the file and the account it goes to. Another payee column leaves an answer alone,
-and another amount column opens the question again. No answer is taken while a question that it
-depends on is open, which the blocker says in `waitsFor`. The next file finds the answers in the
-profile. Insisting against proof is never kept, or it would silence the proof in every file to come.
+or the bank for one account in the file and the account it goes to. Another payee column leaves an
+answer about the sign alone, and another amount column opens the question again. No answer is taken
+while a question that it depends on is open, which the blocker says in `waitsFor`. The next file finds
+the answers in the profile. Insisting against proof is never kept, or it would silence the proof in
+every file to come.
 [`import-profiles.md`](import-profiles.md) says what a profile keeps.
 
 An account that was deleted, or that has another currency by now, is no longer chosen. Its rows leave
