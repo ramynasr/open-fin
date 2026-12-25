@@ -1761,8 +1761,8 @@ transaction (`transactionId`), only to remember it by: a change to the transacti
   `currency` says so: mark it as in another currency, and do not use its amount.
 - A whole transaction can be linked, not a single part of a split.
 
-`GoalsCard` in `src/web/features/goals/goals-card.tsx` is the content of a card with the active goals, for the overview. It
-takes no props and loads its own data with one query; the frame, title and link are the overview's.
+The card `goals` on the overview (`GoalsCard`) shows the first four active goals, each in its own currency and never
+added up, with the figures of the goals page. It uses the query of that page.
 
 ## Plan
 
