@@ -71,6 +71,8 @@ describe('the chart', () => {
         .map(({ textContent }) => textContent);
     expect(texts('Came from')).toEqual(['Pay $900 90%', 'Gifts $100 10%']);
     expect(texts('Went to').at(-1)).toBe('Left over $99 9.9%');
+    // Names are cut where there is little room.
+    expect(screen.getByText('Pay').getAttribute('title')).toBe('Pay');
   });
 
   it('opens an end, but not what is only the rest', () => {

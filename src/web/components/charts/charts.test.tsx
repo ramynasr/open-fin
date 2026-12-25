@@ -317,6 +317,103 @@ describe('Heatgrid extras', () => {
     expect(onSelectGroup).toHaveBeenCalledWith(groups[1]);
   });
 
+  it('gives a cut name in full, and opens nothing for a group without any figure', () => {
+    const gone = { key: 'gone', label: 'Boats and other things that float', values: [null, null] };
+    const props = {
+      formatValue,
+      periods,
+      groups: [...groups, gone],
+      totals,
+      onSelectGroup: vi.fn(),
+    };
+    render(<Heatgrid label="Grid" {...props} />);
+    expect(screen.queryByRole('button', { name: gone.label })).toBeNull();
+    const titles = screen.getAllByRole('rowheader').map((name) => name.getAttribute('title'));
+    expect(titles).toEqual(['Food', 'Home', 'Fun', gone.label, 'All']);
+  });
+
+  describe('where it starts', () => {
+    /** A frame of `width` around 100 px of names and columns of 80 px, which is all this DOM knows. */
+    const giveWidths = (width: number) => {
+      const define = (name: string, get: (this: HTMLElement) => number) =>
+        vi.spyOn(HTMLElement.prototype, name as 'offsetLeft', 'get').mockImplementation(get);
+      const indexOf = (cell: HTMLElement) => (cell as HTMLTableCellElement).cellIndex;
+      define('clientWidth', () => width);
+      define('offsetWidth', function () {
+        return indexOf(this) === 0 ? 100 : 80;
+      });
+      define('offsetLeft', function () {
+        return indexOf(this) === 0 ? 0 : 100 + (indexOf(this) - 1) * 80;
+      });
+      vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(
+        () => 100 + (screen.queryAllByRole('columnheader').length - 1) * 80,
+      );
+    };
+    const many = Array.from({ length: 12 }, (_, index) => ({
+      key: `${index}`,
+      label: `P${index}`,
+    }));
+    const wide = [{ key: 'food', label: 'Food', values: many.map(() => 1) }];
+    const columns = ['Total', 'Trend', 'Change'].map((heading) => ({
+      key: heading,
+      heading,
+      cell: () => heading,
+    }));
+    const grid = (extra: number) => (
+      <Heatgrid
+        label="Grid"
+        {...{ formatValue, periods: many, groups: wide }}
+        extraColumns={columns.slice(0, extra)}
+      />
+    );
+    const scrolled = () => screen.getByRole('table').parentElement?.scrollLeft;
+
+    it('is its end, also after a column is added, and not again when nothing changes', () => {
+      giveWidths(600);
+      const view = render(grid(1));
+      expect(scrolled()).toBe(1140 - 600);
+      view.rerender(grid(3));
+      expect(scrolled()).toBe(1300 - 600);
+      const frame = screen.getByRole('table').parentElement as HTMLElement;
+      frame.scrollLeft = 20;
+      view.rerender(grid(3));
+      expect(scrolled()).toBe(20);
+    });
+
+    it('is the latest period beside the names where the end would leave no period in view', () => {
+      giveWidths(300);
+      render(grid(3));
+      // 11 periods to the left of the last one.
+      expect(scrolled()).toBe(11 * 80);
+    });
+
+    it('stays right when the sizes change, as when a font arrives, until someone scrolls', () => {
+      let resize = () => {};
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(callback: () => void) {
+            resize = callback;
+          }
+          observe() {}
+          disconnect() {}
+        },
+      );
+      giveWidths(600);
+      render(grid(3));
+      expect(scrolled()).toBe(1300 - 600);
+      giveWidths(300);
+      resize();
+      expect(scrolled()).toBe(11 * 80);
+      const frame = screen.getByRole('table').parentElement as HTMLElement;
+      frame.scrollLeft = 20;
+      giveWidths(600);
+      resize();
+      expect(scrolled()).toBe(20);
+      vi.unstubAllGlobals();
+    });
+  });
+
   it('has the same states as the other charts', () => {
     const props = { label: 'Grid', formatValue, periods, groups: [] };
     const view = render(<Heatgrid {...props} emptyText="No spending yet." />);

@@ -126,7 +126,9 @@ export function Flow({
         const { top, room } = layout[side][index] as PlacedEnd;
         const text = (
           <>
-            <span className="block truncate font-medium">{end.label}</span>{' '}
+            <span title={end.label} className="block truncate font-medium">
+              {end.label}
+            </span>{' '}
             <span className="block text-xs whitespace-nowrap">
               {formatValue(end.value)}
               {note?.(end) && <span className="text-muted-foreground"> {note(end)}</span>}

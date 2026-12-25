@@ -25,7 +25,7 @@ interface HeatgridProps extends Omit<ChartProps, 'formatTick'> {
   extraColumns?: readonly HeatgridColumn[];
   /** Opens one cell. For a cell of the totals row, `isTotal` is set: open all groups then. */
   onSelect?: (selection: ChartSelection) => void;
-  /** Opens one group over all periods. */
+  /** Opens one group over all periods. One without a figure in any of them has nothing to open. */
   onSelectGroup?: (group: ChartGroup) => void;
 }
 
@@ -39,6 +39,7 @@ const heatColor = (value: number | null, largest: number) =>
   `color-mix(in oklab, var(${(value ?? 0) < 0 ? '--chart-3' : '--chart-1'}) ${Math.round(heatLevel(value, largest) * 45)}%, transparent)`;
 
 const headingLook = 'border-b px-2.5 py-2 text-xs font-medium text-muted-foreground';
+const nameLook = 'block max-sm:line-clamp-2 max-sm:leading-tight max-sm:wrap-anywhere sm:truncate';
 const buttonLook =
   'rounded-sm outline-none hover:ring-1 hover:ring-input focus-visible:ring-2 focus-visible:ring-ring';
 
@@ -61,10 +62,29 @@ export function Heatgrid({
   const frame = useRef<HTMLDivElement>(null);
   const isEmpty = groups.length === 0 || periods.length === 0;
   const last = isEmpty ? undefined : periods.at(-1)?.key;
+  const columns = periods.length + extraColumns.length;
   useEffect(() => {
-    // The latest period and what is added up come first to the eye; older ones are a scroll away.
-    if (last && frame.current) frame.current.scrollLeft = frame.current.scrollWidth;
-  }, [last]);
+    const { current: box } = frame;
+    if (!last || !box) return;
+    const end = () => box.scrollWidth - box.clientWidth;
+    // The end of the grid, with older periods a scroll away. Where that would leave no period in
+    // view, as on a phone, the latest one stands beside the names.
+    const place = () => {
+      const [names, ...others] = box.querySelectorAll<HTMLElement>('thead th');
+      const latest = others[others.length - 1 - (columns - periods.length)];
+      if (names && latest) {
+        box.scrollLeft = Math.min(end(), latest.offsetLeft - names.offsetWidth);
+      }
+      return box.scrollLeft;
+    };
+    let placed = place();
+    // The columns change width when the font arrives. Someone who has scrolled is left alone.
+    const observer = new ResizeObserver(() => {
+      if (Math.abs(box.scrollLeft - Math.min(placed, end())) <= 1) placed = place();
+    });
+    for (const element of [box, ...box.children]) observer.observe(element);
+    return () => observer.disconnect();
+  }, [last, columns, periods.length]);
   const state = { label, status, onRetry, emptyText, className: cn('h-56', className), isEmpty };
   const placeholder = chartPlaceholder(state);
   if (placeholder) return placeholder;
@@ -78,18 +98,22 @@ export function Heatgrid({
     <tr key={group.key} className={cn(isTotal && 'font-semibold *:border-t')}>
       <th
         scope="row"
-        className="sticky left-0 z-10 max-w-36 min-w-28 truncate sm:max-w-44 sm:min-w-40 bg-card px-2.5 text-left font-medium"
+        title={group.label}
+        className="sticky left-0 z-10 max-w-36 min-w-36 bg-card px-2.5 text-left font-medium max-sm:py-1 sm:max-w-44 sm:min-w-40"
       >
-        {onSelectGroup && !isTotal ? (
+        {onSelectGroup && !isTotal && group.values.some((value) => value !== null) ? (
           <button
             type="button"
-            className={cn(buttonLook, '-mx-1 max-w-full truncate px-1 focus-visible:ring-inset')}
+            className={cn(
+              buttonLook,
+              '-mx-1 block max-w-full px-1 text-left focus-visible:ring-inset',
+            )}
             onClick={() => onSelectGroup(group)}
           >
-            {group.label}
+            <span className={nameLook}>{group.label}</span>
           </button>
         ) : (
-          group.label
+          <span className={nameLook}>{group.label}</span>
         )}
       </th>
       {periods.map((period, index) => {
