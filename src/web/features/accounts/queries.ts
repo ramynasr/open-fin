@@ -25,7 +25,7 @@ import { focusPage } from './use-kept-focus';
 export const accountsQuery = (showHidden: boolean) =>
   featureQuery({
     queryKey: ['accounts', 'list', showHidden],
-    dependsOn: ['transactions'],
+    dependsOn: ['transactions', 'goals'],
     queryFn: () => send(api.accounts.$get({ query: showHidden ? { include: 'hidden' } : {} })),
     placeholderData: keepPreviousData,
   });
@@ -33,7 +33,7 @@ export const accountsQuery = (showHidden: boolean) =>
 export const accountQuery = (accountId: string, range: Partial<DateRange>) =>
   featureQuery({
     queryKey: ['accounts', 'detail', accountId, range],
-    dependsOn: ['transactions'],
+    dependsOn: ['transactions', 'goals'],
     queryFn: () => send(api.accounts[':accountId'].$get({ param: { accountId }, query: range })),
   });
 

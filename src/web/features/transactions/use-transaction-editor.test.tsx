@@ -16,6 +16,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const hasNoDialog = () => !document.querySelector('[role$=dialog]');
+
 function Page({ finalFocus }: NonNullable<Parameters<typeof useTransactionEditor>[0]>) {
   const editor = useTransactionEditor({ finalFocus });
   const list = useInfiniteQuery(transactionsQuery({}, { id: 'date', desc: true }));
@@ -27,6 +29,9 @@ function Page({ finalFocus }: NonNullable<Parameters<typeof useTransactionEditor
       </button>
       <button type="button" onClick={() => editor.open(testId(100))}>
         Open by id
+      </button>
+      <button type="button" onClick={() => editor.open(testId(100), hasNoDialog)}>
+        Open if free
       </button>
       <button type="button" onClick={editor.forget}>
         Forget
@@ -344,4 +349,20 @@ it('takes a deleted row away before the list is back', async () => {
   expect(screen.queryByText('Harbour Bakery')).toBeNull();
   await act(async () => {});
   expect(screen.getByText('Northside Fuel')).toBeTruthy();
+});
+
+it('opens a transaction by its id only while the page says that it may', async () => {
+  const answers: ((row: object) => void)[] = [];
+  await show([testRow(100)], () => new Promise<object>((resolve) => answers.push(resolve)));
+  const answer = () => act(async () => answers.shift()?.(testRow(100, { notes: 'New' })));
+
+  press('Open if free');
+  const { unmount } = render(<div role="dialog">Of the page itself</div>);
+  await answer();
+  expect(screen.getByRole('dialog').textContent).toBe('Of the page itself');
+  unmount();
+
+  press('Open if free');
+  await answer();
+  expect(field('Notes').value).toBe('New');
 });

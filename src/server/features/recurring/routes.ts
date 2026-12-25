@@ -7,13 +7,16 @@ import {
   occurrenceLink,
   occurrencePayment,
   occurrenceQuery,
+  occurrenceUnlink,
   occurrenceUpdate,
+  paymentQuery,
   seriesCreate,
   seriesUpdate,
 } from '../../../shared/recurring.ts';
 import { emit, emitChanged, registerListener } from '../../lib/hooks.ts';
 import { registerNoticeKind } from '../../lib/notices.ts';
 import { validate } from '../../lib/validate.ts';
+import { findPayments } from './candidates.ts';
 import { billDue } from './notices.ts';
 import {
   dismissOccurrence,
@@ -75,6 +78,9 @@ export const recurringRoutes = new Hono()
     await announce(c.var.db, updateOccurrence(c.var.db, id, c.req.valid('json')));
     return c.json(readOccurrence(c.var.db, id, today()));
   })
+  .get('/occurrences/:id/payments', param, validate('query', paymentQuery), (c) =>
+    c.json(findPayments(c.var.db, c.req.valid('param').id, c.req.valid('query').text)),
+  )
   .post('/occurrences/:id/pay', param, validate('json', occurrencePayment), async (c) => {
     const { id } = c.req.valid('param');
     const { transactionId } = payOccurrence(c.var.db, id, c.req.valid('json'));
@@ -87,9 +93,10 @@ export const recurringRoutes = new Hono()
     await announce(c.var.db, linkTransaction(c.var.db, id, transactionId));
     return c.json(readOccurrence(c.var.db, id, today()));
   })
-  .post('/occurrences/:id/unlink', param, async (c) => {
+  .post('/occurrences/:id/unlink', param, validate('query', occurrenceUnlink), async (c) => {
     const { id } = c.req.valid('param');
-    await announce(c.var.db, unlinkTransaction(c.var.db, id));
+    const { transactionId } = c.req.valid('query');
+    await announce(c.var.db, unlinkTransaction(c.var.db, id, transactionId));
     return c.json(readOccurrence(c.var.db, id, today()));
   })
   .post('/occurrences/:id/dismiss', param, (c) => {

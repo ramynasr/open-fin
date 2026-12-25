@@ -12,7 +12,7 @@ import {
   type SQLWrapper,
   sql,
 } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
+import { alias, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../db/client.ts';
 import {
   accounts,
@@ -259,70 +259,92 @@ export interface BalancePoint {
   balance: number | null;
 }
 
-/**
- * The balance at the end of each day given. It is the latest anchor on or before the day plus the
- * transactions after that anchor. Before the first anchor it is worked out backwards from it;
- * without any anchor it starts from zero. Pending transactions count, so an anchor that leaves
- * them out gets those that were still pending when its day ended. Exclusions do not matter.
- */
-export const balanceSeries = (db: Db, account: string, dates: string[]): BalancePoint[] =>
-  balancesOf(db, [account], dates).get(account) ?? [];
+/** What one account held, whichever day is asked for. */
+export interface AccountBalances {
+  /** The day of the account's first balance or transaction. Null without either. */
+  since: string | null;
+  /** The balance at the end of a day. Null for days before the first record. */
+  on: (day: string) => number | null;
+}
 
-/** `balanceSeries` for several accounts, with one read for all of them. */
-export function balancesOf(
-  db: Db,
-  accountIds: string[],
-  dates: string[],
-): Map<string, BalancePoint[]> {
-  const isKnown = inIds(anchors.accountId, accountIds);
-  const known = db.select().from(anchors).where(isKnown).orderBy(asc(anchors.date)).all();
+/**
+ * The balances of several accounts, from one read of all of them. A balance is the latest anchor on or
+ * before the day plus the transactions after that anchor. Before the first anchor it is worked out
+ * backwards from it; without any anchor it starts from zero. Pending transactions count, so an anchor
+ * that leaves them out gets those that were still pending when its day ended. Exclusions do not matter.
+ */
+export function readBalances(db: Db, accountIds: string[]): Map<string, AccountBalances> {
+  const [only, ...others] = accountIds;
+  // For one account SQLite then reads its own transactions by index, and not those of all.
+  const isAsked = (column: SQLiteColumn) =>
+    only && others.length === 0 ? eq(column, only) : inIds(column, accountIds);
+  const anchorsOf = Map.groupBy(
+    db.select().from(anchors).where(isAsked(anchors.accountId)).orderBy(asc(anchors.date)).all(),
+    ({ accountId }) => accountId,
+  );
   const isOwn = and(
-    inIds(transactions.accountId, accountIds),
+    isAsked(transactions.accountId),
     isNull(transactions.parentId),
     isNull(transactions.deletedAt),
   );
-  const { accountId, date } = transactions;
-  const moved = db
-    .select({ accountId, date, amount: sql<number>`sum(${transactions.amount})` })
-    .from(transactions)
-    .where(isOwn)
-    .groupBy(accountId, date)
-    .all();
-  const pending = known.some((anchor) => !anchor.includesPending) ? pendingChanges(db, isOwn) : [];
+  const movedOf = Map.groupBy(
+    db
+      .select({
+        accountId: transactions.accountId,
+        date: transactions.date,
+        amount: sql<number>`sum(${transactions.amount})`,
+      })
+      .from(transactions)
+      .where(isOwn)
+      .groupBy(transactions.accountId, transactions.date)
+      .all(),
+    ({ accountId }) => accountId,
+  );
+  const leavesOutPending = [...anchorsOf]
+    .filter(([, known]) => known.some((anchor) => !anchor.includesPending))
+    .map(([id]) => id);
+  const pendingOf = Map.groupBy(
+    leavesOutPending.length > 0
+      ? pendingChanges(db, and(isOwn, inIds(transactions.accountId, leavesOutPending)))
+      : [],
+    ({ accountId }) => accountId,
+  );
 
-  const [knownBy, movedBy, pendingBy] = [
-    Map.groupBy(known, (each) => each.accountId),
-    Map.groupBy(moved, (each) => each.accountId),
-    Map.groupBy(pending, (each) => each.accountId),
-  ];
+  const totalOn = (totals: DayAmount[], day: string) => latest(totals, day)?.amount ?? 0;
   return new Map(
-    accountIds.map((id) => {
-      const [anchored, changes, waiting] = [knownBy.get(id), movedBy.get(id), pendingBy.get(id)];
-      return [
-        id,
-        seriesFrom(anchored ?? [], runningTotal(changes ?? []), runningTotal(waiting ?? []), dates),
-      ];
+    accountIds.map((id): [string, AccountBalances] => {
+      const known = anchorsOf.get(id) ?? [];
+      const moved = runningTotal(movedOf.get(id) ?? []);
+      const pending = runningTotal(pendingOf.get(id) ?? []);
+      const [since = null] = [known[0]?.date, moved[0]?.date].filter((day) => day != null).sort();
+      const on = (day: string) => {
+        if (since && day < since) return null;
+        const anchor = latest(known, day) ?? known[0];
+        if (!anchor) return totalOn(moved, day);
+        const start = anchor.includesPending ? 0 : totalOn(pending, anchor.date);
+        return anchor.balance + start + totalOn(moved, day) - totalOn(moved, anchor.date);
+      };
+      return [id, { since, on }];
     }),
   );
 }
 
-function seriesFrom(
-  known: (typeof anchors.$inferSelect)[],
-  moved: DayAmount[],
-  pending: DayAmount[],
+/** The balance of one account at the end of each day given; see `readBalances`. */
+export const balanceSeries = (db: Db, account: string, dates: string[]): BalancePoint[] =>
+  balancesOf(db, [account], dates).get(account) ?? [];
+
+/** `balanceSeries` for several accounts, with one read for all of them. */
+export const balancesOf = (
+  db: Db,
+  accountIds: string[],
   dates: string[],
-): BalancePoint[] {
-  const totalOn = (totals: DayAmount[], on: string) => latest(totals, on)?.amount ?? 0;
-  const firstDay = [known[0]?.date, moved[0]?.date].filter((day) => day !== undefined).sort()[0];
-  return dates.map((on) => {
-    if (firstDay && on < firstDay) return { date: on, balance: null };
-    const anchor = latest(known, on) ?? known[0];
-    if (!anchor) return { date: on, balance: totalOn(moved, on) };
-    const start = anchor.includesPending ? 0 : totalOn(pending, anchor.date);
-    const since = totalOn(moved, on) - totalOn(moved, anchor.date);
-    return { date: on, balance: anchor.balance + start + since };
-  });
-}
+): Map<string, BalancePoint[]> =>
+  new Map(
+    [...readBalances(db, accountIds)].map(([id, { on }]) => [
+      id,
+      dates.map((date) => ({ date, balance: on(date) })),
+    ]),
+  );
 
 interface DayAmount {
   date: string;

@@ -32,7 +32,9 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   reference.ts         the lists of accounts, categories, tags and payees behind the pickers
   reports.ts           report data from ledger lines; see "Reports"
   comparison.ts        what a period is compared with; see "Comparing periods"
+  goals.ts             the arithmetic of goals; see "Goals"
   search/              the text of the search box, to and from a filter; see "Search"
+  csv.ts               writes CSV files that a spreadsheet reads safely
   names.ts             the keys that keep names unique, and accent-free text for searching
   rules.ts             what a rule is, and the engine that runs rules; see "Rules"
   text-pattern.ts      regular expressions that somebody typed, matched in linear time
@@ -103,7 +105,9 @@ Requests for any other host name are refused, and so are changes sent by another
   reviewed state, flag and recurring link are the parent's; tags and exclusions of the parent
   apply to every row as well.
 - **Category kind**: `income`, `expense` or `transfer`; children inherit from the root.
-  Uncategorized lines take their kind from their sign, and one of zero is spending.
+  Uncategorized lines take their kind from their sign, and one of zero is spending. The category
+  decides first, and the sign only where there is no category to decide: a line of zero in an income
+  category still counts as income.
 - **Inclusion flags**: accounts and lines each carry `exclude_from_plan` and
   `exclude_from_reports`. A line counts in reports when neither its own nor its account's
   reports flag is set; same for the plan. A line gets both flags with a transfer category, whether
@@ -201,7 +205,9 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
 - `text` finds accents and capitals either way: "epicerie" finds "ÉPICERIE". Other searches do the
   same with the SQL function `fold(column)` and `foldText(text)`.
 - Compare a column with a list of ids through `inIds`, not `inArray`, which fails on long lists.
-- Balances come from `accountBalance` and `balanceSeries`, which ignore exclusions.
+- Balances come from `accountBalance` and `balanceSeries`, which ignore exclusions. For several
+  accounts, `readBalances(db, accountIds)` reads all of them at once and then gives the balance of any
+  day, and the day the records of each account begin. `balancesOf` is the same for a list of days.
 - The register lists transactions, not lines: `parent_id is null and deleted_at is null`. A filter
   finds lines, so it may find only some parts of a split: the row then shows what those parts add up
   to (`matchedAmount`). `matchedTransactions(db, filter)` is that list as a subquery, to sort and page
@@ -212,9 +218,10 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   the net at the foot is the net of a report with the same filter only when no excluded line matches.
 
 **Writing transactions.** Never insert or update `transactions` directly. Use
-`createTransaction`, `updateTransactions` and `setParts` from `src/server/lib/transactions.ts`, and
-say who makes the change: `manual`, `rule` or `import`. For many rows that each change differently,
-`updateEach` does in one go what `updateTransactions` does for one change. They keep these rules:
+`createTransaction` (`createTransactions` for many), `updateTransactions` and `setParts` from
+`src/server/lib/transactions.ts`, and say who makes the change: `manual`, `rule` or `import`. For
+many rows that each change differently, `updateEach` does in one go what `updateTransactions` does
+for one change. They keep these rules:
 
 - `manual_fields` lists what the owner set by hand: payee, category, tags, notes, reviewed and each
   of the two exclusions. Changes by a rule or an import skip those fields, unless `overwriteManual`
@@ -614,11 +621,107 @@ stays in the rules for it: such a rule finds nothing there, and the owner is tol
 `emitChanged(db, ids)`. Ids inside longer text, such as a `dedupe_key`,
 are not replaced.
 
+*Two transactions that become one*, as when an import finds that a row is there twice: what points to the one that
+goes has to move to the one that stays before it is deleted. That includes the link of a goal's entry
+(`goal_entries.transaction_id`), which the database would otherwise only empty. **This is not done yet:**
+nothing merges transactions so far. The import is to do it where it merges them, with a test.
+
 **Seed modules.** Add `src/db/seed/<feature>.ts` exporting `(context: SeedContext) => void` and list it
 in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.random`, never the clock
 or `Math.random()`, and look up earlier records by name. A module may link the base transactions to
 its own records through `updateTransactions`, for example to a recurring occurrence, but may not
 change their amounts, dates or categories, because the other modules rely on them.
+
+## Reading bank files
+
+`src/server/features/imports/` turns a file into rows and says what each row is. These parts write
+nothing to the database:
+
+- `decode` finds the encoding and the format, and refuses what is not a bank file.
+- `detectCsv` proposes which column holds what, and `examine` lists as `questions` what the file does
+  not prove about that, or about any other mapping.
+- `parseCsv` and `parseOfx` both give a `ParsedSource`, so nothing after them depends on the format.
+- `compareRows` says of each row whether it is new, seen before, deleted by the owner, or the same
+  as a transaction that is already here in another form.
+
+**Detection proposes. Only proof or the owner decides.** A wrong sign turns spending into income, so
+whatever is not proven is a question, with a reason, the number of rows it is about and some of their
+lines. The sign is examined for each account in the file, with that account's own kind, and proof for
+one account says nothing about another. It is proven in three cases and no others:
+
+- A column that is called a balance goes up with money in, in an account that holds money. A card or a
+  loan can show what is owed or what is left, so no balance proves it there. Neither does a column
+  with another name: a total of what was spent moves with the amounts too, the other way. A balance
+  checks the rows whose steps it follows, once the dates and the order of the rows are certain. It
+  proves nothing while it could as well be the balance *before* each row, or that of the start or the
+  end of the day, with other signs than the file seems to have.
+- A profile states it: a built-in one, or the owner's answer for this account.
+- The file is OFX, where the specification defines the sign. A type such as `DEBIT` on a positive
+  amount is a question, and so is every amount when the mapping turns the signs around.
+
+**A row that the balance did not check** (the oldest one, a pending one, one without a balance) is
+proven only by a witness: a checked row of the same account, with the amount in the same column, the
+same words and the same marks, where that column, word or mark is what says the direction. An amount
+that is only a number, with a minus or without, is never proven this way. A pending purchase without
+a minus looks exactly like a deposit, so such a row is always asked about, which means that the oldest
+row of most files with one amount column is. The answer is kept for the account, so this costs one
+question per account.
+
+Names of columns, words such as "Debit", the share of minus signs and the kind of account shape the
+proposal. They never prove a sign and never take a question away. What else can be wrong:
+
+- `amount`: another column holds money too, whatever it is called, and no balance moves by the chosen
+  one. Rows with more or fewer cells than the others are a question of their own. A balance settles
+  the rows it checked. It settles the others only if no other column, or pair of columns, says the
+  same as the chosen one in every row it checked: an amount in another currency can be the same for
+  years, and differ in the one row that no balance reaches. A column that is called a balance is
+  never taken for the amount without this question.
+- `date`: another column has other dates, and the chosen one is not the only one called posted.
+- `dateOrder`, `decimal`: another way reads the column just as well.
+- `words`: a type column has a word that nobody placed. Its rows cannot be read until then.
+- `rows`: rows that hold money and cannot be read, such as one that is shifted by a cell, and every
+  row with a day and no amount, unless it says that it is a balance or a total. An amount that cannot
+  be read is never taken from another column. **Every row of a file is read, or is named by a question,
+  or has no money in it and is counted.**
+
+The reasons are `missing` and `several` for columns, `unproven` when nothing in the file can check it,
+`contradicted` when the file also says otherwise, `reversal` for single rows that go against their
+column, and `unread`.
+
+`generator.ts` writes files of which the truth is known, and `detect.test.ts` fails when one is read
+wrongly without a question about that very row, or when a wrong row counts as proven. A new layout
+belongs in there.
+
+**What makes two rows the same,** in the order in which it is tried. Each transaction is claimed by
+one row at most, and the order of the rows in the file does not matter:
+
+1. The bank's id. It is not trusted when a file has it twice, when both the amount and the text
+   differ, when the amount differs and the days are more than 7 apart, or when the mapping says that
+   the ids are not stable.
+2. The content: account, date, amount and text, counting repeats. This also recognises rows that
+   were deleted for good.
+3. The same amount in the same account, the same payee first and then the nearest day: within 7 days
+   for a transaction entered by hand or still pending, and within 3 days for one that came from
+   another kind of file, if this file covers its day and their ids do not say otherwise.
+4. A pending transaction of the same payee within 7 days whose amount changed when it posted, such
+   as by a tip.
+
+**A row whose content is recorded never claims a transaction entered by hand.** Content is therefore
+compared before amounts, although such a match would otherwise come first. If not, importing a file
+again could take a hand-entered purchase of the same amount in the same week for a row that is
+already there, and the purchase would disappear into it.
+
+**OFX is read by our own code** (`ofx.ts`), not a library. Banks write files that break the standard,
+and the library we tried, `ofx-js`, rejects the whole file over one empty element. It also makes the
+names of elements into the keys of objects, which is not safe with files from elsewhere. Ours reads
+the few elements we need, in one pass, and skips the rest. A file without its closing tag is refused,
+because the last amount could be cut short, or an account could be missing.
+
+**A transaction in OFX can be in another currency than its statement.** Section 5.2 of the OFX
+specification (2.3) has two elements for that: `CURRENCY` means that the amount was not converted,
+so the row is in the currency it names, and `ORIGCURRENCY` that it was, so the row stays in the
+currency of the statement. A row in another currency is never added to an account as if it were in
+its own: it needs an account of its currency, or is left out.
 
 ## Web conventions
 
@@ -651,7 +754,9 @@ change their amounts, dates or categories, because the other modules rely on the
   show, a `code`, the `details` if there are any, and the `status`, which is 0 (`unreachable`) when
   the server did not answer. Queries try again by themselves, except after a 4xx. Requests are also
   sent while the browser is offline, because the server is often the same machine. A download is a
-  plain link to the endpoint, `<a href="/api/…" download>`, not a `send()`.
+  plain link to the endpoint, `<a href="/api/…" download>`, not a `send()`. Only one that has to say
+  more than a URL holds, such as the selected rows, is a POST: see `useExport` in the queries of the
+  register.
 - Accounts, categories, tags and payees for pickers and names come from `useReference()`, one query
   for the whole app; never fetch these lists again. It includes closed and hidden records, so that
   an old transaction can name them: leave those out wherever something new is chosen.
@@ -807,8 +912,8 @@ validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 're
 - No `date` means every date, also future ones; `all` ends today.
 - A filter in a query names at most 300 records and has 300 characters of text, so that it fits in a
   URL. Over that, `filterQuery` answers 400 with the reason, and `tooMuchFor(filter)` gives it to a form
-  beforehand. A body does not have this limit: `filterSchema` takes a longer filter, so a saved report
-  can hold one, but a request for its figures is refused.
+  beforehand. A schema for a filter to store has the same limit, with `.superRefine(refuseTooMuch)`. What
+  is stored is read whatever its length: deleting a category puts the ones under it in its place.
   Longer lists of ids, for example the rows of a bulk action, go in the body of a request. The server
   takes headers up to 64 KB, or Node would drop such a request without a word.
 - On the page of an account, `inAccount(filter, id)` puts the account in every request, whatever the
@@ -876,6 +981,20 @@ one `Filter`. `src/shared/search/` has no state and no requests:
 
 A new field of `Filter` needs a term here too, or `printSearch` would lose it. Add it to `randomFilter` in
 `search.test.ts`, which then fails until the parser and the printer agree.
+
+**Saved filters** are kept in `saved_filters` as `registerFilterSchema` has them: dates as a rule, and with
+the view of what is left to review. One that can no longer be read is listed with `filter: null`, to be
+replaced or deleted. `storedIds` in `src/server/lib/reassign.ts` keeps their ids up to date; a deleted
+account goes from them with `forgetAccount`. A merge can make a filter ask for what it leaves out, as in
+"Food but not Food", which finds nothing. `withoutConflicts` in `src/server/lib/filter-conflicts.ts` then
+takes one of the two out, also where a category above or below is the cause. It is what the filter leaves
+out, unless the filter asks for all around that as well: then it would find more than it should. The answer
+to the merge names these filters and reports in `adjusted`, and the app tells the owner to look at them.
+The page of one account does not offer them, because they are for all
+accounts. `NameDialog` in `src/web/components/` asks for the name of a filter or a report.
+
+**The export** is described in `docs/transaction-export.md`. `exportTransactions` takes a filter and
+`exportTarget` the target of a bulk action. `src/shared/csv.ts` writes every CSV file of the app.
 
 ## Reports
 
@@ -956,9 +1075,10 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   `nested` a row per group and sub-category with a column per period. Files are UTF-8 with a byte order
   mark, so that spreadsheets read accents, with CRLF line ends (RFC 4180), ISO dates, plain decimals and
   the currency in a column. `src/shared/csv.ts` puts an apostrophe before text that a spreadsheet would
-  run as a formula; amounts are written as numbers and never get one. The apostrophe stays in the file:
-  a payee called "-Fees" comes back as "'-Fees" when the file is imported again. Use `toCsv` from there
-  for any other CSV file the app writes, or `csvStart` and `csvLine` for one written bit by bit.
+  run as a formula; amounts are written as numbers and never get one. A spreadsheet shows the apostrophe:
+  a payee called "-Fees" is "'-Fees" there. `readCsvText` takes it off again when the app reads such a
+  file. Use `toCsv` from there for any other CSV file the app writes, or `csvStart` and `csvLine` for one
+  written bit by bit.
 - Two sub-categories can have one name, so both layouts have a `Parent` and a `Group id` beside `Group`.
   Net income has no groups, so there both are empty on every row, as they are on `Refunds` and `Total`.
   Refunds shown apart are a row of their own in `nested`, of the kind `Refunds`, and a column in `flat`.
@@ -1048,6 +1168,17 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   Ending a series removes every open occurrence that is due after the end; the due date counts, and not
   the scheduled one. A payment for a date after the end can still be unlinked or deleted: that date is
   then dismissed instead of open.
+- **Nothing is due on a closed account**, on either side of a transfer, from the day it was closed. Lists,
+  `next` and totals leave those dates out, and the `problem` is `account_closed`. A closed account's
+  dates from before the closing stay open and count in their month until they are linked or dismissed.
+  Later ones are kept and only left out when they are read (`closed-accounts.ts`), so opening the account
+  again brings them back with what the owner changed about them. The ones whose day passed meanwhile are
+  dropped then, and also when the series moves to another account or gets another schedule, so that no new
+  date gives way to them. A bill that fell due once meanwhile is dismissed, and the owner can restore it;
+  a day chosen in the same save as an open account is due, even when it has passed.
+  A date from the closing day on cannot be restored (409 `account_closed`, and `accountClosed` says so
+  beforehand). Unlinking its payment dismisses it. A series cannot be given a closed account that it did
+  not have (422 `account_closed`).
 - **Kind and exclusions are not kept per date.** An occurrence reads them from its series, so changing them
   there also changes how the past ones read, paid ones included. Only an `excludeFromPlan` of its own stays.
 - **A date moved by hand past the end** of its series stays until the schedule, the start or the end of the
@@ -1066,7 +1197,8 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   all open occurrences, so it needs no list of what changed and may run at any time. Rules are in
   `matching.ts` and in `amountFits` of `src/shared/recurring.ts`: same payee, same account, 10 days, the
   amount of the occurrence. A split is matched by its total. The closest date goes first, then the closest
-  amount, the oldest occurrence and the oldest payment. What is still equal goes by id, older first.
+  amount, the oldest occurrence and the oldest payment. What is still equal goes by id, older first. What is
+  left out because an account is closed only gets a payment that nothing else can have.
 - The link is `transactions.recurring_occurrence_id`, written with `linkOccurrences`. `status` is `paid`
   exactly when a live transaction has the link. The owner takes a link away, which the whole series
   remembers, and so does deleting the transaction. **Matching itself only adds links**, with one exception:
@@ -1075,16 +1207,22 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
 - A linked transaction changes in nothing else: its category and exclusions stay what they were.
 - Totals per month and year count occurrences by due date, with the real amount once paid.
   `totalRanges` says which: this month, and the 12 full months after it.
-- Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&status&seriesId`. The
-  answer is `{ horizon, occurrences }`. No dates are made after `horizon`, so a list for a later range is
+- Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&settledFrom&status&seriesId`.
+  The answer is `{ horizon, occurrences }`. No dates are made after `horizon`, so a list for a later range is
   incomplete: work those dates out with `occurrencesBetween`. Ask for what is overdue without `from`,
   because it can be from any time before.
+  `settledFrom` limits only what is settled: paid ones by the day they were paid, whatever day they were
+  due, also after `to`, and dismissed ones by the day they were due.
+- `POST /api/recurring/occurrences/:id/unlink?transactionId` refuses with `other_payment` when another
+  transaction pays it by now. Send it from an Undo, which can come late.
 - `amount` is what to count, and `overdue` is worked out from the day it is read. `excludeFromPlan` and
   `excludeFromReports` are what the occurrence and its series say. Whoever counts them, such as the plan,
   also applies the exclusions of the account and of the transaction that paid it.
 - **Deleting an account** deletes the series from and into it for good, with their dates. There is no way to
-  restore an account. The transactions on other accounts stay and lose their link. Closing an account
-  changes nothing about its series except `problem`, so opening it again leaves them as they were.
+  restore an account. The transactions on other accounts stay and lose their link. Closing
+  one deletes nothing: see "Nothing is due on a closed account".
+- In the web app, `describeSeries` says in words when a series falls due, also when its schedule cannot
+  be read, and `useRecurringDialogs` draws every dialog about a series or a date. Everything that changes a link invalidates `recurring` and `transactions`.
 
 ## Projected balances
 
@@ -1107,8 +1245,9 @@ and the web app never works one out.
 - **A transaction dated after today** counts on its date, a split once with its total, a deleted one not.
 - **A transfer** that repeats gives an event on both sides. In a group with both they cancel, and the list
   shows the pair. When either account is closed it counts on neither side, like any series of a closed
-  account: the series then has the `problem` `account_closed`, which means that nothing should fall due
-  any more. Its dates are kept, so they count again once the account is open. When the accounts no
+  account: the series then has the `problem` `account_closed`, which means that nothing falls due
+  any more. That includes what was overdue before the closing: it stays open in the lists, but is no
+  money to come. The dates still to come count again once the account is open. When the accounts no
   longer have the same currency, only the side that the amount belongs to counts: what arrives is not
   known. Once a transfer is marked as paid ahead, only the side that was recorded counts until the other
   is entered, because marking creates no other. The page says so.
@@ -1228,6 +1367,139 @@ when the row is unreadable.
 
 `TrackersCard` in `src/web/features/trackers/trackers-card.tsx` is for the overview. It loads its own
 data.
+
+## Net worth
+
+`GET /api/net-worth?range=1y` (`1m`, `3m`, `6m`, `1y`, `5y`, `ytd`, `all`) gives, for each currency, what
+the accounts held and owed at the end of each day to draw, and each account at both ends of the range.
+Two currencies are never added together. `buildNetWorth` in `src/shared/net-worth.ts` makes the whole
+answer from one read of the balances.
+
+- It covers cash, cards, lines of credit and loans. Investments, property and other valued assets are
+  not part of the app yet.
+- An account is an asset or a debt by its kind, not by the sign of its balance, so an overdrawn account
+  lowers the assets, below zero if need be. Debts leave `buildNetWorth` as what is owed, so a card with
+  300 to pay is 300, and one that was paid ahead is below zero. Nothing changes sign after.
+- `exclude_from_net_worth` of the account decides what counts. The flags for reports and the plan, and
+  hiding an account, do not matter here.
+- A range starts at the end of a day: "past month" on 17 May compares with the end of 17 April, and
+  "year to date" with the end of 31 December. So the change holds every transaction since.
+- History begins for each currency on its own, on the day of the first balance or transaction of an
+  account that counts. That is not `recordsBegin`, which looks only at transactions, and only in accounts
+  that reports include. An account whose records begin later counts from that day, and the page names it
+  with that day. For an opening balance this is the day the owner entered, although the balance is known
+  from the end of the day before.
+- `partlySince` of a currency says that its records cover only part of the range: they begin after the
+  day that was asked for, or an account that counts begins later than the range. That holds also when it
+  was closed since, because its money can be in another account by now. It is the day from which they are
+  complete. The page, the table and the card then show both amounts and the
+  difference, no percentage, and a note.
+- A closed account counts up to the day before it was closed, whatever balance it was closed with.
+- Points are a day apart for up to 3 months, a week for up to a year, the ends of months for up to 20
+  years, and a year beyond, always with the first and the last day.
+
+`NetWorthCard` in `src/web/features/net-worth/net-worth-card.tsx` shows the past year on the
+overview, or since the records begin. It takes no props and loads its own figures in one request. The frame, the title and the link
+to the page belong to the card it is put in.
+
+## Goals
+
+A goal is an amount to save in one currency, that of its accounts. Its entries set money aside in an
+account or free it again. Nothing here moves money: no entry creates or changes a transaction, and
+balances, reports and spending do not know about goals. `src/shared/goals.ts` has the arithmetic, all of
+it pure and given today by the caller.
+
+| Entry | Set aside | Saved |
+|---|---|---|
+| `opening` (already saved), `contribute` | more | more |
+| `withdraw_spent`: spent on the goal | less | same |
+| `withdraw_released`: back for something else | less | less |
+
+**Available.** `available` = balance − what all goals have set aside in the account. `/api/accounts` gives
+`setAside`, `available` and the names of the `goals` for each account.
+
+- Money goes only into an active goal, an open account of the kind `cash` in the goal's currency, and never
+  more than the account has available. What comes out needs neither an active goal nor an open account.
+- Every change that sets more aside in an account follows the rules of a new entry. So does undoing a
+  withdrawal: to lower, move or delete one of a completed goal or from a closed account, the owner first
+  reopens the goal or the account, and the refusal says so.
+- A withdrawal can change into the other kind, for money that was taken back and then spent on the goal after
+  all, or grow, whatever the state of either. No other kind changes.
+- An account that goals use keeps its currency and kind, until another usual account or none (null) is
+  chosen and no entry is left there. An archived goal blocks nothing.
+- When the balance later falls below what is set aside, no entry changes. `available` is negative, the goal
+  says how much is missing, and more can go in only when there is money again. Taking out always works.
+- An entry is not in the future nor before the goal starts, and on no day does a goal have less than
+  nothing in an account. `opening` entries are always on the day the goal starts, and move with it.
+
+**The amount a month** is the owner's own (`manual`), or is worked out (`auto`): what was missing as the month
+began, shared over the months up to that of the target date, both included, and rounded up. So
+it stays the same during a month, however much goes in, and is worked out again for the next.
+
+**Ahead, on track or behind** (`goalPace`) compares two months: that of the target date, and the one in which the
+goal gets there at an even amount a month, from what is still missing this month. For `auto` the even amount is
+the target without the opening amount, shared over all months from the start to the target date.
+
+- The same month is on track, an earlier one ahead and a later one behind, by the months between.
+- It is worked out from the terms as they are now. A target that doubles halfway asks more of the months before
+  too, so the goal may be months behind at once, and that is right.
+- Past its target date a goal is behind by at least one month. At or over its target it is `reached`, also
+  without a target date. Otherwise it is null without one, and always null once the goal has ended.
+- A withdrawal for the goal itself changes nothing, and one for something else puts it back.
+
+**When it gets there** (`goalFinish`) takes it that the owner puts in what is due from now on. For `auto` that
+always is the month of the target date, until it has passed, also for a goal that is behind. The two do not
+disagree: `goalPace` says how the past went, and `goalFinish` where the amount that is due now leads. A goal that
+missed a month stays behind while the owner pays what is due, until the last payment, because it never has what the
+even amount would have saved by then. Where both are shown, the page has to say so: "from now on" with the
+amount of a goal that is behind.
+
+**In the plan.** `goalMonth(goal, entries, month, on)` gives one month of one goal:
+`{ due, contributed, released, counted }`. `counted` is what the plan takes off.
+
+| Month | `counted`, never below zero |
+|---|---|
+| over | `contributed` − `released`, what really went in |
+| this one and later | the larger of `due` and `contributed`, − `released` |
+
+- **A month that is over is a fact.** No change to the target, a date, the monthly amount or the state of a goal
+  changes it, and nothing is due in it any more. What a missed month left out is part of what is due later.
+- Only its entries are the facts, so a month that is over still changes in two ways: when one of its entries is
+  corrected, deleted or added with an earlier date, and when an account is deleted, which takes the entries
+  there along: six months of 100.00 are then 0.00.
+- **Releases** come off in full, not only up to the amount of the month: with 200.00 due, 500.00 in and 350.00 out,
+  150.00 counts. They do not have to go in again in the same month; the months after it make up for them.
+- For months to come, those before are taken to go as planned. The opening amount is in no month.
+
+`goalsInPlan(db, month, on)` in `src/server/lib/goals.ts` gives that of every goal with `includeInPlan`, and its
+`purchases` in the month.
+
+- **Spending from a goal.** The plan took the money off when it was set aside, so a purchase paid from it must
+  not count as spending again. `purchases` has the transactions that `withdraw_spent` entries are linked to, by
+  the date of the transaction, each with the amount to leave out of other spending. A purchase without a link
+  counts twice; nothing else can tell. Neither a deleted transaction nor one in another currency is in it.
+- **Never more than was spent.** All amounts of one transaction together, over all goals in the plan, are at
+  most what it counts as spending in the plan: 30.00 for a purchase of 30.00 with 100.00 linked to it, and
+  50.00 for one of 50.00 linked to two entries of 50.00, of which the first has it all. A transfer, income
+  and what is left out of the plan are not in it at all.
+- **A split** is named as a whole, with at most what its spending parts add up to. The plan has to choose
+  which of those parts, and so which categories, to reduce by the amount. That is for F23 to decide.
+- **Only the switch of the goal decides** whether it is part of the plan, for past months too. The switch only
+  changes what is shown: off and on again gives the same figures. That the account of a goal is left out of
+  the plan (`excludeFromPlan`) changes nothing in what the goal takes.
+
+**The end of a goal.** A completed goal keeps what is set aside until it is withdrawn, and takes no more.
+Archiving needs nothing set aside, and closes the entries. Reopening undoes either.
+
+**What goals refer to.** Deleting an account deletes its entries, after a question that names the goals with
+entries there; a goal that only took its money from there stays, without a usual account. An entry may point to a
+transaction (`transactionId`), only to remember it by: a change to the transaction never changes the entry.
+
+- `transaction` has `deleted` while it is in the bin. The link stays and is good again once it is restored, so a
+  form sends `transactionId` only when the owner chose another.
+- A link starts in the goal's currency. When the transaction later moves to an account in another one, its
+  `currency` says so: mark it as in another currency, and do not use its amount.
+- A whole transaction can be linked, not a single part of a split.
 
 ## Testing and gates
 

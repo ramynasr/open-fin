@@ -1,4 +1,4 @@
-import { and, asc, eq, getTableColumns, gte, isNull, lte, type SQL } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, gte, isNull, lte, or, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../../db/client.ts';
 import {
@@ -21,6 +21,7 @@ import {
   totalRanges,
 } from '../../../shared/recurring.ts';
 import { fail } from '../../lib/errors.ts';
+import { readClosings } from './closed-accounts.ts';
 import { isOver, readHorizon, recurrenceOf, type SeriesRow } from './generate.ts';
 import { expectedAmount } from './settle.ts';
 
@@ -36,6 +37,7 @@ function readOccurrences(db: Db, where: SQL | undefined, on: string): ListedOccu
   const own = getTableColumns(occurrences);
   // Without the schedule, which would be read and checked again for each date.
   const { schedule: _, ...of } = getTableColumns(series);
+  const closedFrom = readClosings(db);
   return db
     .select({
       own,
@@ -71,6 +73,7 @@ function readOccurrences(db: Db, where: SQL | undefined, on: string): ListedOccu
           notes !== null ||
           dueDate !== scheduledDate,
         afterEnd: isOver(own, of),
+        accountClosed: dueDate >= (closedFrom(of) ?? '9999-99-99'),
         excludeFromPlan: own.excludeFromPlan ?? of.excludeFromPlan,
         excludeFromReports: of.excludeFromReports,
         transaction: payment && {
@@ -83,24 +86,42 @@ function readOccurrences(db: Db, where: SQL | undefined, on: string): ListedOccu
     });
 }
 
-/** Ask for what is overdue without `from`, because it can be from any time before. */
-export const listOccurrences = (
+/**
+ * Ask for what is overdue without `from`, because it can be from any time before. Nothing is open from
+ * the day an account of its series was closed; see `closed-accounts.ts`.
+ */
+export function listOccurrences(
   db: Db,
-  { from, to, status, seriesId }: OccurrenceQuery,
+  { from, to, settledFrom, status, seriesId }: OccurrenceQuery,
   on: string,
-): Omit<OccurrenceList, 'occurrences'> & { occurrences: ListedOccurrence[] } => ({
-  horizon: readHorizon(db, on),
-  occurrences: readOccurrences(
-    db,
-    and(
-      from ? gte(occurrences.dueDate, from) : undefined,
-      to ? lte(occurrences.dueDate, to) : undefined,
-      status && eq(occurrences.status, status),
-      seriesId ? eq(occurrences.seriesId, seriesId) : undefined,
-    ),
-    on,
-  ),
-});
+): Omit<OccurrenceList, 'occurrences'> & { occurrences: ListedOccurrence[] } {
+  const isDue = and(
+    from ? gte(occurrences.dueDate, from) : undefined,
+    to ? lte(occurrences.dueDate, to) : undefined,
+  );
+  const isPaid = eq(occurrences.status, 'paid');
+  const isShown = settledFrom
+    ? or(
+        and(isDue, eq(occurrences.status, 'open')),
+        and(isDue, eq(occurrences.status, 'dismissed'), gte(occurrences.dueDate, settledFrom)),
+        and(isPaid, gte(transactions.date, settledFrom)),
+      )
+    : isDue;
+  const where = and(
+    isShown,
+    status && eq(occurrences.status, status),
+    seriesId ? eq(occurrences.seriesId, seriesId) : undefined,
+  );
+  const found = readOccurrences(db, where, on).filter(
+    ({ status, accountClosed }) => status !== 'open' || !accountClosed,
+  );
+  // A series has dates until it is deleted, so mostly there is nothing to look up.
+  if (seriesId && found.length === 0) {
+    const row = db.select({ id: series.id }).from(series).where(eq(series.id, seriesId)).get();
+    if (!row) fail(404, 'No such recurring series');
+  }
+  return { horizon: readHorizon(db, on), occurrences: found };
+}
 
 export const readOccurrence = (db: Db, id: string, on: string): Occurrence =>
   readOccurrences(db, eq(occurrences.id, id), on)[0] ?? fail(404, 'No such occurrence');
