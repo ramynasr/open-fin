@@ -72,6 +72,7 @@ function Lines({ title, config, filter, drill }: LinesProps) {
       filter,
       config,
       drill,
+      kinds: first.kinds,
       range: first.range,
       categories: reference.categories,
       accounts: reference.accounts,

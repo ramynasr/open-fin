@@ -580,7 +580,9 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   out of reports, transfers among them. A transfer counts as spending when money goes out and as income
   when it comes in. Only then does a figure have `leftOut`, the number of such lines among those of its
   `amount`, and `leftOutRefunds`, the same for refunds shown apart. The page says so above the figures
-  and beside each group.
+  and beside each group. `registerFilter` then finds what is left out too: by the `kinds` of the lines, so
+  give it those of `ReportLinesPage`. With transfers on one side of a report it is only exact when the
+  filter also says which way the money went.
 - Averages come from `src/shared/report-table.ts`, for the screen, the file and paper alike.
   `fullPeriods` gives the periods that are over and that the dates cover from the first day to the last:
   a month in progress, or cut short by the dates, is not in an average. A period without lines counts as

@@ -162,6 +162,10 @@ describe('the seeded records, against separate SQL', () => {
     'by=tag&kind=expense',
     'by=category&kind=income.expense&refunds=separate',
     'type=income&by=account',
+    // Both ways a filter can say it all, transfers included.
+    'type=net&reports=no',
+    'by=category&direction=out',
+    'type=income&direction=in',
   ])('links to every line behind a figure, left out or not: %s', async (text) => {
     const query = `${dates}&${text}&excluded=show`;
     const params = Object.fromEntries(new URLSearchParams(query));
@@ -176,11 +180,12 @@ describe('the seeded records, against separate SQL', () => {
       ...groups.slice(0, 2).map(({ key }) => ({ currency, group: { keys: [key] } })),
     ]);
     let leftOut = 0;
+    const inexact: Drill[] = [];
     for (const drill of drills) {
       const figure = new URLSearchParams(clean(drillToParams(drill)));
       const page = await get<ReportLinesPage>(app, `/lines?${query}&limit=200&${figure}`);
       const link = registerFilter({ ...about, drill, kinds: page.kinds, range: page.range });
-      // The register lists what is left out of reports as well.
+      if (!link) throw new Error(`There is no link for ${JSON.stringify(drill)}`);
       const found = ledgerLines(db, toLedgerFilter(link.filter, 'all', today()));
       const ids = new Set(found.map(({ id }) => id));
       const why = JSON.stringify([drill, link]);
@@ -188,9 +193,13 @@ describe('the seeded records, against separate SQL', () => {
       expect(missing, why).toEqual([]);
       // Otherwise the panel says that the list has more.
       if (link.isExact) expect(ids.size, why).toBe(page.total.count);
+      else inexact.push(drill);
       leftOut += page.items.filter(({ inReports }) => !inReports).length;
     }
     expect(leftOut).toBeGreaterThan(0);
+    // Only a side with transfers in it cannot be told apart, and only when both ways are asked for.
+    if (/net|direction|kind=/.test(text)) expect(inexact).toEqual([]);
+    else expect(inexact).not.toEqual([]);
   });
 
   it.each([

@@ -499,6 +499,26 @@ it('says so when it counts what is normally left out, and marks where', async ()
   expect(marked?.textContent).toMatch(/^Car/);
 });
 
+it('links to what is normally left out as well, once the report counts it', async () => {
+  const hidden = { inReports: false, countsAs: null };
+  serve([...base, line(140, -4000, [car], hidden)]);
+  const linkIn = async (search: string) => {
+    open(`?${search}&date=2026-01-01..2026-12-31&currency=CAD&group=${car}`);
+    const panel = await screen.findByRole('dialog');
+    const link = await within(panel).findByRole('link', { name: 'Open in Transactions' });
+    return new URL((link as HTMLAnchorElement).href).searchParams;
+  };
+  const usual = await linkIn('type=spending');
+  expect([usual.get('counts'), usual.get('kind')]).toEqual(['expense', null]);
+  cleanup();
+  const shown = await linkIn('excluded=show');
+  expect([shown.get('counts'), shown.get('reports'), shown.get('kind')]).toEqual([
+    null,
+    null,
+    'expense',
+  ]);
+});
+
 it('counts a refund that is normally left out where refunds are shown apart', async () => {
   serve([line(142, 533, [food], { inReports: false, countsAs: null })]);
   open('?excluded=show&refunds=separate&view=matrix&date=recent-3-month');

@@ -481,16 +481,15 @@ describe('a drill-down over several periods', () => {
   });
 
   it('opens the same dates in the register, within those of the report', () => {
-    const { filter } = registerFilter({
+    const link = registerFilter({
       filter: {},
       config: defaults,
       drill: { currency: 'CAD', period: '2026-01..2026-03' },
-      kinds: ['expense'],
       categories: [],
       accounts: [],
       range: { from: '2026-01-15', to: '2026-04-30' },
     });
-    expect(filter.dates).toEqual({ kind: 'fixed', from: '2026-01-15', to: '2026-03-31' });
+    expect(link?.filter.dates).toEqual({ kind: 'fixed', from: '2026-01-15', to: '2026-03-31' });
   });
 });
 
@@ -643,6 +642,50 @@ describe('the filter for the same lines in the register', () => {
     const spent = linkFor({}, { part: 'spending' }, { type: 'net', refunds: 'separate' }).filter;
     expect(spent).toEqual({ countsAs: 'expense', direction: 'out' });
     expect(linkFor({}, {}, { type: 'net' }).filter).toEqual({ inReports: true });
+  });
+
+  it('finds what is left out as well when the report shows it, by the kinds of the lines', () => {
+    const { categories, tags } = records;
+    const shown = (
+      type: ReportConfig['type'],
+      more: Partial<Parameters<typeof registerFilter>[0]>,
+    ) =>
+      registerFilter({
+        filter: {},
+        config: { ...defaults, type, excluded: 'show' },
+        drill: { currency: 'CAD' },
+        ...{ categories, tags, accounts: [] },
+        ...more,
+      });
+    const separate: ReportConfig = { ...defaults, excluded: 'show', refunds: 'separate' };
+    expect(shown('net', { kinds: ['income', 'transfer'] })).toEqual({ filter: {}, isExact: true });
+    expect(shown('spending', { kinds: ['expense'] })).toEqual({
+      filter: { kinds: ['expense'] },
+      isExact: true,
+    });
+    // Money that came in with a transfer counts as income, and there is no filter for that.
+    expect(shown('spending', { kinds: ['expense', 'transfer'] })).toEqual({
+      filter: { kinds: ['expense', 'transfer'] },
+      isExact: false,
+    });
+    expect(shown('spending', { kinds: ['expense', 'transfer'], config: separate })).toEqual({
+      filter: { kinds: ['expense', 'transfer'], direction: 'out' },
+      isExact: true,
+    });
+    const refunds: Drill = { currency: 'CAD', part: 'refunds' };
+    expect(shown('spending', { kinds: ['expense'], drill: refunds })).toEqual({
+      filter: { kinds: ['expense'], direction: 'in' },
+      isExact: true,
+    });
+    // Without the kinds it is every line, and says so.
+    for (const kinds of [undefined, []]) {
+      expect(shown('income', { kinds })).toEqual({ filter: {}, isExact: false });
+    }
+    // A filter that leaves out what is not in reports keeps doing so.
+    expect(shown('spending', { kinds: ['expense'], filter: { inReports: true } })?.filter).toEqual({
+      kinds: ['expense'],
+      inReports: true,
+    });
   });
 
   it('adds the group', () => {

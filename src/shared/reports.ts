@@ -457,8 +457,9 @@ export function reportLines(
 export interface RegisterFilter {
   filter: Filter;
   /**
-   * False when it can find other lines as well, because a filter has one place for tags and two
-   * conditions on them do not always fit. Apart from this, the register always shows splits whole.
+   * False when it can find other lines as well: a filter has one place for tags, where two conditions
+   * do not always fit, and cannot tell what a transfer counts as that is left out of reports. Apart
+   * from this, the register always shows splits whole.
    */
   isExact: boolean;
 }
@@ -469,8 +470,9 @@ export interface RegisterFilter {
  */
 export function registerFilter({
   filter,
-  config: { type, by, refunds },
+  config: { type, by, refunds, excluded },
   drill: { currency, period, part, group },
+  kinds = [],
   categories,
   accounts,
   tags,
@@ -479,6 +481,8 @@ export function registerFilter({
   filter: Filter;
   config: ReportConfig;
   drill: Drill;
+  /** Those of the lines, for a report that shows what is left out. Without them it is not exact. */
+  kinds?: CategoryKind[];
   categories: readonly Pick<ReportCategory, 'id' | 'parentId'>[];
   accounts: readonly { id: string; currency: Currency }[];
   /** Every tag, to say "any other tag than these". */
@@ -487,15 +491,22 @@ export function registerFilter({
 }): RegisterFilter | null {
   let next: Filter = { ...filter };
   const side = part ?? type;
-  // What counts as either is not excluded from reports.
-  if (side === 'net') next.inReports = true;
-  else next.countsAs = side === 'income' ? 'income' : 'expense';
+  if (excluded !== 'show') {
+    // What counts as either is not excluded from reports.
+    if (side === 'net') next.inReports = true;
+    else next.countsAs = side === 'income' ? 'income' : 'expense';
+  } else if (side !== 'net' && kinds.length > 0) next.kinds = kinds;
   if (side === 'refunds') next.direction = 'in';
   if (side === 'spending' && refunds === 'separate') next.direction = 'out';
   // A report about what the filter leaves out has no lines, and there is no filter for that.
   let isExact = (['inReports', 'countsAs', 'direction'] as const).every(
     (key) => filter[key] === undefined || filter[key] === next[key],
   );
+  if (excluded === 'show' && side !== 'net') {
+    // What is left out counts by its kind, but a transfer by the way the money went.
+    const way = side === 'income' ? 'in' : 'out';
+    isExact &&= kinds.length > 0 && (!kinds.includes('transfer') || next.direction === way);
+  }
 
   if (period) {
     const dates = datesWithin(period, range);
