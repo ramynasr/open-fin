@@ -214,7 +214,7 @@ test('filters narrow a report, and leave its dates alone', async ({ page, app })
   const lines = inCurrency(readLines(app.databasePath, periodRange(lastMonth)), 'CAD');
   const uncategorised = lines.filter(({ categoryId }) => categoryId === null);
   await page.goto('/reports?category=none');
-  await expect(page.getByText('Category: Uncategorised')).toBeVisible();
+  await expect(page.getByText('Category: Uncategorised', { exact: true })).toBeVisible();
   await expect(total(page, 'CAD')).toContainText(formatMoney(spent(uncategorised), 'CAD'));
   await page.goto('/reports?category=not.none');
   await expect(total(page, 'CAD')).toContainText(

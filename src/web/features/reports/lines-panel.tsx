@@ -4,6 +4,7 @@ import {
   useInfiniteQuery,
 } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import { cn } from 'cn';
 import { ArrowUpRight, EyeOff } from 'lucide-react';
 import { useMemo, useRef } from 'react';
 import { countPeriods, periodRange } from '@/shared/dates';
@@ -45,7 +46,8 @@ export function LinesPanel({ drill, onClose, ...props }: LinesPanelProps) {
   if (drill) last.current = { ...props, drill };
   return (
     <Sheet open={drill !== null} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
+      {/* It only draws the lines in sight, which on paper would pass for all of them. */}
+      <SheetContent className="gap-0 print:hidden data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
         {last.current && <Lines {...last.current} />}
       </SheetContent>
     </Sheet>
@@ -116,7 +118,7 @@ function Lines({ title, config, filter, drill }: LinesProps) {
             to="/transactions"
             // The register keeps its filter under the same names.
             search={filterToParams(inRegister.filter) as never}
-            className={buttonVariants({ variant: 'outline' })}
+            className={cn(buttonVariants({ variant: 'outline' }))}
           >
             Open in Transactions <ArrowUpRight aria-hidden />
           </Link>

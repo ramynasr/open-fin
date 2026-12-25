@@ -12,7 +12,6 @@ import { Money } from '@/web/components/money';
 import { ErrorState, LoadingState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { describeRange, formatDate } from '@/web/lib/date-text';
-import { filterChips, withoutFilter } from '@/web/lib/filter-chips';
 import { referenceQueryOptions } from '@/web/lib/reference';
 import { LeftOutMark, LeftOutNotice, leftOutIn } from './left-out';
 import { useReport } from './queries';
@@ -20,6 +19,8 @@ import { ReportChart } from './report-chart';
 import { MatrixNotes } from './report-matrix';
 import {
   currencyNames,
+  datesOf,
+  describeFilter,
   describeReport,
   groupingLabels,
   periodLabel,
@@ -37,7 +38,6 @@ export function PrintPage() {
   const reference = useQuery(referenceQueryOptions);
   const report = useReport(config, filter);
   const title = saved?.name ?? describeReport(settings);
-  const chips = filterChips(withoutFilter(filter, 'date'), reference.data);
   return (
     <div className="px-4 py-5 md:px-8 print:p-0">
       <title>{`${title} – Open Fin`}</title>
@@ -65,8 +65,7 @@ export function PrintPage() {
               {report.data && <>: {datesOf(report.data)}</>}
             </p>
             <p className="text-muted-foreground">
-              {chips.length > 0 ? chips.map(({ label }) => label).join('. ') : 'No filters'}
-              {`. Printed ${formatDate(today())}.`}
+              {`${describeFilter(filter, reference.data)}. Printed ${formatDate(today())}.`}
             </p>
           </header>
           {report.data ? (
@@ -104,9 +103,6 @@ export function PrintPage() {
     </div>
   );
 }
-
-const datesOf = ({ range: { from, to } }: Report) =>
-  `${from ? formatDate(from) : 'the first line'} to ${formatDate(to ?? today())}`;
 
 interface PaperProps {
   report: Report;

@@ -512,11 +512,29 @@ it('has a way past the chart, and is not a table with rows missing on paper', as
   fireEvent.click(screen.getByRole('button', { name: 'Skip to the table' }));
   expect(document.activeElement).toBe(within(grid).getByRole('button', { name: 'Food' }));
   expect(grid.closest('.print\\:hidden')).toBeTruthy();
-  expect(screen.getByText(/choose Export, then Print view/)).toBeTruthy();
+  expect(
+    screen.getByText(/months: .* to .*\. No filters\. .* choose Export, then Print view/),
+  ).toBeTruthy();
   choose('Totals');
   const totals = await table('Spending by category, CAD');
   fireEvent.click(screen.getByRole('button', { name: 'Skip to the table' }));
   expect(document.activeElement).toBe(totals);
+});
+
+it('says on paper what it is narrowed to, and prints no panel and no note on the chart', async () => {
+  serve([...base, line(107, 6000, [car])]);
+  open(`?category=${food}&q=line&chart=donut&currency=CAD`);
+  const panel = await screen.findByRole('dialog', { name: 'Spending' });
+  expect(panel.className).toContain('print:hidden');
+  const overlay = document.querySelector('[data-slot=sheet-overlay]');
+  expect(overlay?.className).toContain('print:hidden');
+  const link = await within(panel).findByRole('link', { name: 'Open in Transactions' });
+  // Two classes for one border: the later one in the style sheet would win, and hide it.
+  expect(link.className).not.toContain('border-transparent');
+  const scope = await screen.findByText(/^Spending by category\./);
+  await waitFor(() => expect(scope.textContent).toMatch(/month: .+ to .+\. Text: “line”/));
+  expect(scope.textContent).toContain('“line”. Category: Food. This page has totals only');
+  expect(screen.getByText(/^No donut here:/).className).toContain('print:hidden');
 });
 
 it('prints the whole table, with every sub-category open', async () => {

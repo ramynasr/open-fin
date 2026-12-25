@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import { closeDatabase, openDatabase } from '../src/db/client';
 import { ledgerLines } from '../src/server/lib/ledger';
 import { addPeriods, periodOf, periodRange, today } from '../src/shared/dates';
+import { filterFromParams, toLedgerFilter } from '../src/shared/filters';
 import type { LedgerLine } from '../src/shared/ledger';
 import { formatMoney } from '../src/shared/money';
 import { expect, test } from './test';
@@ -158,16 +159,48 @@ test('what is left out of reports can be counted, clearly marked', async ({ page
   await expect(page.getByText(/^Has \d+ lines? normally left out$/).first()).toBeAttached();
 });
 
+test('the link to Transactions has the lines that are normally left out', async ({ page, app }) => {
+  for (const params of ['&kind=expense', '&kind=expense&type=net', '']) {
+    // The panel is open from the start, on the total.
+    await page.goto(`/reports?date=recent-12-month&excluded=show&currency=CAD${params}`);
+    const panel = page.getByRole('dialog');
+    const link = panel.getByRole('link', { name: 'Open in Transactions' });
+    const { searchParams } = new URL((await link.getAttribute('href')) ?? '', app.url);
+    const filter = filterFromParams(Object.fromEntries(searchParams));
+    const db = openDatabase(app.databasePath);
+    const lines = ledgerLines(db, toLedgerFilter(filter, 'all', today()));
+    closeDatabase(db);
+    const text = await panel.getByText(/^[\d,]+ lines$/).textContent();
+    const count = Number(text?.replace(/\D/g, ''));
+    expect(lines.some(({ inReports }) => !inReports)).toBe(true);
+    // It lists the same lines, or says that it has more.
+    const isWider = await panel.getByText('cannot be narrowed to exactly these lines').isVisible();
+    if (isWider) expect(lines.length).toBeGreaterThanOrEqual(count);
+    else expect(lines.length).toBe(count);
+    if (params) expect(isWider).toBe(false);
+  }
+});
+
 test('the page itself prints no table with rows missing', async ({ page }) => {
-  await page.goto('/reports?view=matrix&by=payee');
+  await page.goto('/reports?view=matrix&by=payee&amount=1000..');
   await settled(page);
   await page.getByRole('button', { name: 'Skip to the table' }).first().press('Enter');
   await expect(matrix(page).locator('[data-column="0"]').first()).toBeFocused();
+  await matrixRow(page, 'total-row').locator('[data-column="1"] button').press('Enter');
+  await expect(page.getByRole('dialog').getByRole('grid')).toBeVisible();
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.locator('[data-slot=sheet-content]')).toBeHidden();
+  await expect(page.locator('[data-slot=sheet-overlay]')).toBeHidden();
+  await page.emulateMedia({ media: null });
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.emulateMedia({ media: 'print' });
   await expect(matrix(page)).toBeHidden();
   await expect(page.getByRole('figure')).toHaveCount(0);
   await expect(
-    page.getByText(/^Spending by payee, per month\. Recent 12 months\. .* then Print view/),
+    page.getByText(
+      /^Spending by payee, per month\. Recent 12 months: .* to .*\. Amount: 10\.00 or more\. .* then Print view/,
+    ),
   ).toBeVisible();
   await expect(page.getByText('Total spending').first()).toBeVisible();
 });

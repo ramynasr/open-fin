@@ -29,8 +29,15 @@ const empty = {
 } satisfies Report;
 
 /** The app on a list of saved reports that changes as the server's would. */
-function openOn(path: string, list: SavedReport[], summary: () => unknown = () => empty) {
-  return openPage(path, ({ method, path, body }) => {
+function openOn(
+  path: string,
+  list: SavedReport[],
+  summary: () => unknown = () => empty,
+  /** What a change waits for. */
+  held?: Promise<void>,
+) {
+  return openPage(path, async ({ method, path, body }) => {
+    if (method !== 'GET') await held;
     if (path === '/api/reports') return summary();
     const sent = body as { name: string; config: SavedReportConfig; pinned: boolean };
     const index = list.findIndex(({ id }) => path.endsWith(id));
@@ -111,6 +118,39 @@ it('deletes the open report without waiting for its figures, and keeps the page'
   watcher.disconnect();
   expect(seen.filter((text) => text.includes('of this link was deleted'))).toEqual([]);
 }, 20_000);
+
+it.each([
+  ['deleted', 'Delete…', 'Delete report', 'DELETE', []],
+  ['saved', 'Save as new…', 'Save', 'POST', ['Tea', 'Tea copy']],
+])(
+  'leaves the owner where they went while a report is being %s',
+  async (...wanted) => {
+    const [, item, button, method, left] = wanted;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const changes = openOn(`/reports?saved=${testId(1)}`, [saved(1, 'Tea')], undefined, held);
+    await heading('Tea');
+    fireEvent.click(screen.getByRole('button', { name: 'This report' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+    fireEvent.click(await screen.findByRole('button', { name: button }));
+    await waitFor(() => expect(changes.at(-1)?.method).toBe(method));
+    fireEvent.click(screen.getByRole('link', { name: 'Saved reports', hidden: true }));
+    const list = await screen.findByRole('heading', { name: 'Your reports' });
+    await screen.findByRole('link', { name: 'Tea' });
+    release();
+    // The list is up to date there, and the page stays.
+    await waitFor(() =>
+      expect(screen.queryAllByRole('link', { name: /^Tea/ }).map((a) => a.textContent)).toEqual(
+        left,
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(list.isConnected).toBe(true);
+  },
+  20_000,
+);
 
 it('renames, pins, duplicates and deletes from the list', async () => {
   const changes = openOn('/reports/saved', [saved(1, 'Tea')]);

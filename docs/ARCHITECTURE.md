@@ -541,8 +541,9 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   the currency in a column. `src/shared/csv.ts` puts an apostrophe before text that a spreadsheet would
   run as a formula; amounts are written as numbers and never get one. The apostrophe stays in the file:
   a payee called "-Fees" comes back as "'-Fees" when the file is imported again. Use `toCsv` from there
-  for any other CSV file the app writes.
+  for any other CSV file the app writes, or `csvStart` and `csvLine` for one written bit by bit.
 - Two sub-categories can have one name, so both layouts have a `Parent` and a `Group id` beside `Group`.
+  Net income has no groups, so there both are empty on every row, as they are on `Refunds` and `Total`.
   Refunds shown apart are a row of their own in `nested`, of the kind `Refunds`, and a column in `flat`.
 - A saved report (`/api/reports/saved`) holds the settings of a report with its dates as a rule, so
   "recent 12 months" moves along. `src/shared/saved-reports.ts` has its schema, checked when it is read:
@@ -552,7 +553,7 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   matches nothing.
 - `/reports/saved` is the home of reports, `/reports/print` a sheet for paper with the same search params
   as `/reports`. Anything in a `.paper` is light whatever the theme, and prints on landscape pages.
-  `/reports` itself prints its totals and a line that points there, because its tables only draw the
+  `/reports` itself prints its totals, what they cover and a line that points there, because its tables only draw the
   rows in sight.
 - `/reports` keeps all of this in its URL under the same names, with `chart` for the drawing,
   `view=matrix` for a table with a column per period and `saved` for the saved report it came from.

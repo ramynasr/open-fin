@@ -9,6 +9,7 @@ import { PageShell } from '@/web/components/page-shell';
 import { StatCard } from '@/web/components/stat-card';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { describeRange } from '@/web/lib/date-text';
+import { useReference } from '@/web/lib/reference';
 import { useUrlFilter } from '@/web/lib/url-filter';
 import { LeftOutNotice } from './left-out';
 import { LinesPanel } from './lines-panel';
@@ -19,6 +20,8 @@ import { ReportMatrix } from './report-matrix';
 import {
   canBeDonut,
   currencyNames,
+  datesOf,
+  describeFilter,
   describeReport,
   drillTitle,
   noDrill,
@@ -35,6 +38,7 @@ export function ReportsPage() {
   const [, change] = useUrlFilter();
   const { config, filter, drill } = state;
   const report = useReport(config, filter);
+  const { data: reference } = useReference();
   // Only the figures tell whether there is a donut to offer.
   const hasDonut = !report.data || canBeDonut(report.data);
   const charts = state.charts.filter((kind) => kind !== 'donut' || hasDonut);
@@ -72,8 +76,10 @@ export function ReportsPage() {
       )}
       {/* The tables only draw the rows in sight, which on paper would pass for all of them. */}
       <p className="mb-5 hidden print:block">
-        {describeReport(state.saved)}. {describeRange(filter.dates)}. This page has totals only on
-        paper. For the chart and every row, choose Export, then Print view.
+        {describeReport(state.saved)}. {describeRange(filter.dates)}
+        {report.data && !report.isPlaceholderData && `: ${datesOf(report.data)}`}.{' '}
+        {describeFilter(filter, reference)}. This page has totals only on paper. For the chart and
+        every row, choose Export, then Print view.
       </p>
       <div className="print:hidden">
         <ReportControls
@@ -82,7 +88,7 @@ export function ReportsPage() {
         />
       </div>
       {config.type !== 'net' && state.charts.includes('donut') && !hasDonut && (
-        <p className="mb-3 text-xs text-muted-foreground">
+        <p className="mb-3 text-xs text-muted-foreground print:hidden">
           No donut here: a group below zero has no share of the whole.
         </p>
       )}

@@ -2,6 +2,7 @@ import { type DateRangeSpec, periodOf, resolveRange, today } from '@/shared/date
 import { type Filter, filterFromParams, filterSearch, filterToParams } from '@/shared/filters';
 import { idSchema } from '@/shared/ids';
 import { type Currency, currencies } from '@/shared/money';
+import type { Reference } from '@/shared/reference';
 import {
   type CurrencyReport,
   type Drill,
@@ -22,7 +23,8 @@ import {
   reportViews,
   type SavedReportConfig,
 } from '@/shared/saved-reports';
-import { formatMonth } from '@/web/lib/date-text';
+import { formatDate, formatMonth } from '@/web/lib/date-text';
+import { filterChips, withoutFilter } from '@/web/lib/filter-chips';
 import { ownSearch } from '@/web/lib/search-params';
 
 const { level } = reportQuery.shape;
@@ -109,6 +111,16 @@ export function describeReport({
   if (type === 'net') return `${typeLabels.net}, per ${bucket}`;
   const what = `${typeLabels[type]} by ${groupingLabels[by].toLowerCase()}`;
   return view === 'matrix' ? `${what}, per ${bucket}` : what;
+}
+
+/** The first and last day a report covers. */
+export const datesOf = ({ range: { from, to } }: Pick<Report, 'range'>) =>
+  `${from ? formatDate(from) : 'the first line'} to ${formatDate(to ?? today())}`;
+
+/** What a report is narrowed to besides its dates, for paper, where the filter bar is not. */
+export function describeFilter(filter: Filter, reference: Reference | undefined): string {
+  const chips = filterChips(withoutFilter(filter, 'date'), reference);
+  return chips.length > 0 ? chips.map(({ label }) => label).join('. ') : 'No filters';
 }
 
 /**

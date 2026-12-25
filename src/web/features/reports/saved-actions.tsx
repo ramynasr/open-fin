@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { Bookmark, ChevronDown, Download } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -40,6 +40,18 @@ function useSavedChange() {
   return { change, refresh };
 }
 const showError = ({ message }: Error) => void toast.error(message);
+
+/**
+ * Whether the page still shows this report, or a new one without an id. The owner may have gone
+ * elsewhere while a request was under way, and must not be taken back.
+ */
+function useIsStillOpen() {
+  const router = useRouter();
+  return (id: string | undefined) => {
+    const { pathname, search } = router.latestLocation;
+    return pathname === '/reports' && (search as ReportSearch).saved === id;
+  };
+}
 
 /** The saved report a page was opened from, once the list is there. */
 export function useOpenReport(id: string | undefined) {
@@ -138,18 +150,25 @@ export function useSavedReportMenu(
   const { change, refresh } = useSavedChange();
   const { data: list = [] } = useQuery(savedReportsQuery);
   const navigate = useNavigate();
+  const isStillOpen = useIsStillOpen();
   const names = list.map(({ name }) => name);
 
   const open = (name: Shown) =>
     setShown((current) => ({ name, report, isOpen: true, key: (current?.key ?? 0) + 1 }));
+  /** Says how it went wherever the owner is by then. `onDone` is only for a page that is still there. */
   const run = (request: () => Promise<unknown>, done: string, onDone?: () => void) =>
-    change.mutate(request, {
-      onSuccess: () => {
+    change.mutate(
+      async () => {
+        try {
+          await request();
+        } catch (error) {
+          showError(error as Error);
+          throw error;
+        }
         toast.success(done);
-        onDone?.();
       },
-      onError: showError,
-    });
+      { onSuccess: onDone },
+    );
   const patch = async (id: string, json: SavedReportUpdate) => {
     await send(api.reports.saved[':id'].$patch({ ...param(id), json }));
     await refresh();
@@ -212,6 +231,7 @@ export function useSavedReportMenu(
             pinned={false}
             save={async (values) => {
               const id = await create({ ...values, config });
+              if (!isStillOpen(shown.report?.id)) return;
               await navigate({
                 to: '/reports',
                 search: searchFor(config, id),
@@ -246,13 +266,11 @@ export function useSavedReportMenu(
                 async () => {
                   await send(api.reports.saved[':id'].$delete(param(id)));
                   await onDeleted?.();
-                },
-                `${name} is deleted`,
-                () => {
                   isDeleted.current = true;
-                  props.onOpenChange(false);
                   void refresh();
                 },
+                `${name} is deleted`,
+                () => props.onOpenChange(false),
               );
             }}
           />
@@ -272,13 +290,16 @@ interface ReportActionsProps {
 export function ReportActions({ search, state, saved }: ReportActionsProps) {
   const navigate = useNavigate();
   const go = (search: ReportSearch) => navigate({ to: '/reports', search, resetScroll: false });
+  const isStillOpen = useIsStillOpen();
   // Saving and deleting change which of these buttons there are. One of the two always is.
   const menuButton = useRef<HTMLButtonElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const changesButton = useRef<HTMLButtonElement>(null);
   const menu = useSavedReportMenu(saved, {
     finalFocus: () => menuButton.current ?? saveButton.current,
-    onDeleted: () => go({ ...search, saved: undefined }),
+    onDeleted: async () => {
+      if (isStillOpen(saved?.id)) await go({ ...search, saved: undefined });
+    },
   });
   /** "Save changes" goes away once they are saved. The owner may have gone on to something else. */
   function keepFocus() {
