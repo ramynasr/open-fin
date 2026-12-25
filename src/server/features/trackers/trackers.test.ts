@@ -330,6 +330,44 @@ describe('one or more items', () => {
     expect(byTag?.figures).toMatchObject({ spent: 100, count: 1 });
   });
 
+  it('follow a run of the rules', async () => {
+    const { db, app, add } = test;
+    const [food, fun] = [addCategory(db, 'Food').id, addCategory(db, 'Fun').id];
+    spend(100, { categoryId: fun, originalDescription: 'CEDAR OVEN 12' });
+    spend(40, { originalDescription: 'CEDAR OVEN 31' });
+    spend(5, { categoryId: fun });
+    for (const id of [food, fun]) await add({ name: id, itemIds: [id] });
+    const spent = async () => (await test.list()).map(({ figures }) => figures?.spent);
+    expect(await spent()).toEqual([0, 105]);
+
+    const rules = requester(app, '/api/rules');
+    const payee = { field: 'original', match: 'contains', groups: [['cedar', 'oven']] };
+    await rules('POST', '', { conditions: { payee }, actions: { categoryId: food } });
+    const { token } = (await rules('POST', '/preview', {})).body;
+    expect((await rules('POST', '/apply', { token })).body).toMatchObject({ changed: 2 });
+    expect(await spent()).toEqual([140, 5]);
+  });
+
+  it('leave out what was linked as a transfer, unless the owner counts it in reports', async () => {
+    const { db, app, add } = test;
+    const payeeId = addPayee(db, 'Quay Card').id;
+    const out = spend(100, { payeeId, date: '2026-06-02' });
+    const card = addAccount(db, { type: 'credit_card', name: 'Card' }).id;
+    const back = spend(-100, { date: '2026-06-02', accountId: card });
+    addCategory(db, 'Transfers', { kind: 'transfer', systemKey: 'transfer' });
+    addCategory(db, 'Card payment', { kind: 'transfer', systemKey: 'card_payment' });
+    await add({ kind: 'payee', itemIds: [payeeId] });
+    expect((await only()).figures).toMatchObject({ spent: 100, count: 1 });
+
+    const link = { lineIds: [out.id, back.id] };
+    expect((await requester(app, '/api/transfers')('POST', '', link)).status).toBe(200);
+    expect((await only()).figures).toMatchObject({ spent: 0, count: 0 });
+
+    const edit = { excludeFromReports: false };
+    await requester(app, '/api/transactions')('PATCH', `/${out.id}`, edit);
+    expect((await only()).figures).toMatchObject({ spent: 100, count: 1 });
+  });
+
   it('are refused when they are unknown, or are income', async () => {
     const { db, call } = test;
     const pay = addCategory(db, 'Pay', { kind: 'income' }).id;
