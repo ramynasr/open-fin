@@ -94,7 +94,10 @@ export function SeriesTable({ onAsk, onOpen, ...rest }: SeriesTableProps) {
           <div className="min-w-0 flex-1 space-y-0.5">
             {nameCell(series)}
             <div className="text-xs text-muted-foreground">{describeSeries(series)}</div>
-            <div className="truncate text-xs text-muted-foreground">Next: {nextText(series)}</div>
+            <div className="truncate text-xs text-muted-foreground">
+              {series.next && 'Next: '}
+              {nextText(series)}
+            </div>
           </div>
           <div className="shrink-0">{amountCell(series)}</div>
           <SeriesMenu series={series} onAsk={onAsk} />
