@@ -4,8 +4,10 @@ import { recordName } from './records.ts';
 import { refundPolicies, reportBuckets, reportGroupings, reportTypes } from './reports.ts';
 
 export const chartKinds = ['bars', 'donut', 'time'] as const;
+export type ChartKind = (typeof chartKinds)[number];
 /** The table of a report: one total per group, or every group against every period. */
 export const reportViews = ['totals', 'matrix'] as const;
+export type ReportView = (typeof reportViews)[number];
 
 /**
  * Everything about a report, as it is stored. The filter is kept as `filterSchema` has it, dates as a

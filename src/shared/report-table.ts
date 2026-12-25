@@ -29,9 +29,17 @@ export function fullPeriods(
   return { key: first === last ? first : `${first}..${last}`, count: full.length };
 }
 
+/** An amount shared out over periods, to the nearest cent, halves away from zero. */
+export function perPeriod(amount: number, count: number): number {
+  const size = Math.abs(amount);
+  const rest = size % count;
+  const rounded = (size - rest) / count + (rest * 2 >= count ? 1 : 0);
+  return amount < 0 && rounded > 0 ? -rounded : rounded;
+}
+
 /**
  * The average of a row per full period, and how many lines are behind it. A period without lines
- * counts as zero. Rounded to the nearest cent, halves away from zero.
+ * counts as zero.
  */
 export function averageOf(
   figures: readonly (Figure | null)[],
@@ -42,11 +50,8 @@ export function averageOf(
   const start = periods.indexOf(span.key.split('..')[0] ?? '');
   const inSpan = figures.slice(start, start + span.count).filter((figure) => figure !== null);
   const sum = inSpan.reduce((total, figure) => total + amountOf(figure), 0);
-  const size = Math.abs(sum);
-  const rest = size % span.count;
-  const rounded = (size - rest) / span.count + (rest * 2 >= span.count ? 1 : 0);
   return {
-    amount: sum < 0 && rounded > 0 ? -rounded : rounded,
+    amount: perPeriod(sum, span.count),
     count: inSpan.reduce((total, { count }) => total + count, 0),
   };
 }
@@ -54,7 +59,8 @@ export function averageOf(
 export const exportLayouts = ['flat', 'nested'] as const;
 export type ExportLayout = (typeof exportLayouts)[number];
 
-interface ExportRow {
+/** A row of the whole table, as the file and the printed page have it. */
+export interface ReportRow {
   kind: 'Group' | 'Total';
   level: number;
   name: string;
@@ -68,7 +74,7 @@ interface ExportRow {
 
 const amountIn = ({ amount }: Figure) => amount;
 
-function* groupRows(groups: readonly ReportGroup[], level = 1, parent = ''): Generator<ExportRow> {
+function* groupRows(groups: readonly ReportGroup[], level = 1, parent = ''): Generator<ReportRow> {
   for (const group of groups) {
     const { name, periods } = group;
     const look = { kind: 'Group', amountOf: amountIn, hasCount: true } as const;
@@ -78,7 +84,7 @@ function* groupRows(groups: readonly ReportGroup[], level = 1, parent = ''): Gen
 }
 
 /** What the table on screen has: the groups and their total, or for net income the sides of it. */
-function rowsOf({ type, by, refunds }: Report, section: CurrencyReport): ExportRow[] {
+export function reportRows({ type, by, refunds }: Report, section: CurrencyReport): ReportRow[] {
   const { total, periods, groups } = section;
   const row = { level: 1, parent: null, total, periods };
   if (type !== 'net') {
@@ -110,13 +116,13 @@ export function reportCsv(report: Report, layout: ExportLayout, on: string): str
     'Lines',
     ...(isShowingAll ? ['Lines normally left out'] : []),
   ];
-  const extras = (figure: Figure | null, { hasCount }: ExportRow): CsvCell[] => [
+  const extras = (figure: Figure | null, { hasCount }: ReportRow): CsvCell[] => [
     ...(isApart ? [{ amount: figure?.refunds ?? 0 }] : []),
     hasCount ? (figure?.count ?? 0) : null,
     ...(isShowingAll ? [hasCount ? (figure?.leftOut ?? 0) : null] : []),
   ];
   const sections = report.currencies.flatMap((section) =>
-    rowsOf(report, section).map((row) => ({ currency: section.currency, row })),
+    reportRows(report, section).map((row) => ({ currency: section.currency, row })),
   );
 
   if (layout === 'flat') {
