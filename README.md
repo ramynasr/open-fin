@@ -41,8 +41,8 @@ there are two side files next to it, `-wal` and `-shm`, which belong to it. File
 are in the folder `openfin.db.files` beside it.
 
 - **Nothing is encrypted.** Whoever can read these files can read all your records.
-- **Only your own user account can read them.** The app sees to that each time it starts (mode 600), and warns in
-  its log when it cannot, as on some external disks.
+- **Only your own user account can read them.** The app sees to that each time it starts, also for the files
+  you attached (mode 600), and warns in its log when it cannot, as on some external disks.
 - **A connected bank** adds the access secret from your provider, as plain text. Whoever reads the file can then
   also read the bank data that the provider gives.
 - **Backups** hold all of that too, so give them the same care. Settings → Data downloads one while the app runs,

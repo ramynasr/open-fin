@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, mkdirSync, statSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -157,7 +158,7 @@ async function readAttached(bytes: Bytes, size: number, name: string, folder: st
         yield part;
       }
     },
-    createWriteStream(join(folder, name), { flags: 'wx', mode: 0o600, flush: true }),
+    createWriteStream(join(folder, name), { flags: 'wx', mode: 0o600 }),
   );
   if (hash.digest('hex') !== name) {
     fail(422, 'A file in this backup is damaged, so it was not restored', {
@@ -165,6 +166,22 @@ async function readAttached(bytes: Bytes, size: number, name: string, folder: st
     });
   }
   await bytes.all(padding(size));
+}
+
+/** Sees to it that files are on the disk. After writing them all, as in between it takes far longer. */
+async function flush(files: string[]) {
+  const left = files.values();
+  const flushNext = async () => {
+    for (const path of left) {
+      const file = await open(path, 'r+');
+      try {
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 16 }, flushNext));
 }
 
 /** Unpacks a backup, with the attached files in a folder of their own. Returns when it was made. */
@@ -205,6 +222,7 @@ export async function readArchive(
       if (part.some((byte) => byte !== 0))
         notABackup('The backup holds a file that is unknown here');
     }
+    await flush([...names].map((name) => join(to.filesFolder, name)));
     return manifest.createdAt;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code?.startsWith('Z_')) {
