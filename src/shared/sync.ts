@@ -1,0 +1,157 @@
+import { z } from 'zod';
+import { idSchema } from './ids.ts';
+import { accountTypes } from './lists.ts';
+import type { Currency } from './money.ts';
+import { recordName } from './records.ts';
+
+/** `mock` is a bank that does not exist, for tests, the demo data and development. */
+export const syncProviderIds = ['simplefin', 'mock'] as const;
+export type SyncProviderId = (typeof syncProviderIds)[number];
+
+/** What the owner pastes. It never comes back in an answer or a message. */
+const credential = z
+  .string()
+  .trim()
+  .min(1, 'Paste the token first')
+  .max(4000, 'This is too long to be a token');
+
+export const connectionCreate = z.strictObject({ provider: z.enum(syncProviderIds), credential });
+export const connectionRelink = z.strictObject({ credential });
+
+/** Where the rows of an account at the bank go. */
+export const linkMapping = z.discriminatedUnion('to', [
+  z.strictObject({ to: z.literal('none') }),
+  z.strictObject({ to: z.literal('account'), accountId: idSchema }),
+  z.strictObject({ to: z.literal('new'), name: recordName, type: z.enum(accountTypes) }),
+]);
+export type LinkMapping = z.infer<typeof linkMapping>;
+
+export const linkUpdate = z
+  .strictObject({
+    /** The bank reports what is owed as a positive balance. */
+    invertBalance: z.boolean(),
+    /** The owner agrees with the first rows and the balance, seen for this account of theirs. */
+    checkedFor: idSchema,
+  })
+  .partial();
+export type LinkUpdate = z.infer<typeof linkUpdate>;
+
+/** What can be wrong. The web app shows the message, and acts on some of the codes. */
+export const syncErrorCodes = [
+  /** What was pasted is no token. */
+  'credential',
+  /** The token was used before. */
+  'claimed',
+  /** Access was taken away: a new token is needed. */
+  'auth',
+  /** The bank wants the owner to sign in again at the provider. The access itself still works. */
+  'reauth',
+  'payment',
+  /** The address is not one that Open Fin will call. */
+  'address',
+  'redirected',
+  'unreachable',
+  'timeout',
+  'unavailable',
+  'too_large',
+  'unreadable',
+  'budget',
+  'demo_only',
+  'interrupted',
+  'unexpected',
+  /** Those below come with an answer, and are about some of it. */
+  'missing',
+  'incomplete',
+  'bank',
+  'notice',
+] as const;
+export type SyncErrorCode = (typeof syncErrorCodes)[number];
+
+export interface SyncProblem {
+  code: SyncErrorCode;
+  message: string;
+  /** The account at the bank it is about, when it is about one. */
+  remoteId?: string;
+}
+
+/** A row as the bank has it, waiting to be imported. */
+export interface SyncRow {
+  /** The provider's id. Unique within its account only. */
+  externalId: string;
+  /** The day the bank posted it; for a pending row, the day it was made. */
+  date: string;
+  /** Minor units, negative for money out. */
+  amount: number;
+  /** The bank's text. */
+  description: string;
+  /** Who it was, when the provider says so apart from the text. */
+  payee: string | null;
+  pending: boolean;
+}
+
+export interface SyncRun {
+  id: string;
+  trigger: 'manual' | 'daily';
+  status: 'running' | 'succeeded' | 'partial' | 'failed';
+  startedAt: string;
+  finishedAt: string | null;
+  requests: number;
+  /** New or changed rows it brought. Null once they no longer wait. */
+  rows: number | null;
+  errors: SyncProblem[];
+}
+
+/** An account at the bank, and the account here that it belongs to. */
+export interface SyncLink {
+  id: string;
+  name: string;
+  institution: string | null;
+  /** As the provider writes it, which may be one that Open Fin does not have. */
+  currency: string | null;
+  account: { id: string; name: string } | null;
+  /** Rows that wait to be imported. */
+  waiting: number;
+  /** The owner has not yet agreed with what came for this account. */
+  needsCheck: boolean;
+  lastSyncedAt: string | null;
+}
+
+export interface SyncBudget {
+  /** Requests that syncs by hand may use in 24 hours. */
+  limit: number;
+  left: number;
+  /** When there is one again. Null while there is. */
+  freeAt: string | null;
+}
+
+export interface SyncConnection {
+  id: string;
+  provider: SyncProviderId;
+  /** All that is ever told about the provider's address. */
+  host: string;
+  status: 'active' | 'needs_relink' | 'paused';
+  /** Of the last attempt. Null when that went well. */
+  lastError: string | null;
+  lastSyncedAt: string | null;
+  budget: SyncBudget;
+  links: SyncLink[];
+  /** The latest ones, newest first. */
+  runs: SyncRun[];
+}
+
+export interface SyncOverview {
+  /** Where a new connection can be made. */
+  offers: SyncProviderId[];
+  connections: SyncConnection[];
+}
+
+/** What waits for one account, to look through before it is imported. */
+export interface WaitingRows {
+  currency: Currency;
+  /** The latest day first. */
+  rows: SyncRow[];
+  /** The latest one the bank gave, next to what Open Fin has for that day. */
+  balance: { date: string; bank: number; local: number | null } | null;
+  invertBalance: boolean;
+  needsCheck: boolean;
+}
