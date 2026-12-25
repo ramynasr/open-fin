@@ -1,54 +1,46 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
-import { Scale } from 'lucide-react';
 import { type NetWorthSection, netOf } from '@/shared/net-worth';
 import { Sparkline } from '@/web/components/charts/sparkline';
 import { DeltaBadge } from '@/web/components/delta-badge';
 import { Money } from '@/web/components/money';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { LoadingState } from '@/web/components/states';
+import { Button } from '@/web/components/ui/button';
 import { currencyNames } from '@/web/features/reports/report-search';
 import { formatDate } from '@/web/lib/date-text';
 import { useChange } from './net-worth-change';
 import { netWorthQueryOptions } from './queries';
 
 /**
- * Net worth on one card, a line per currency, over the past year. For the overview: it loads its own
- * figures and takes the width it is given.
+ * The past year's net worth, a line per currency, for a card on the overview. It loads its own figures
+ * in one request; the frame, the title and the link to the page belong to what it is put in.
  */
 export function NetWorthCard() {
   const { data, isError, refetch } = useQuery(netWorthQueryOptions('1y'));
-  const sections = data?.currencies.filter(({ points }) => points.length > 0);
   if (isError && !data) {
-    return <ErrorState title="Your net worth could not load" onRetry={() => void refetch()} />;
-  }
-  if (sections?.length === 0) {
     return (
-      <EmptyState
-        icon={Scale}
-        title="No net worth yet"
-        description="It shows here once an account that counts has records."
-      />
+      <div role="alert" className="flex flex-wrap items-center gap-2">
+        Your net worth could not load.
+        <Button variant="outline" size="sm" onClick={() => void refetch()}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+  if (!data) return <LoadingState label="Loading your net worth" />;
+  const sections = data.currencies.filter(({ points }) => points.length > 0);
+  if (sections.length === 0) {
+    return (
+      <p className="text-muted-foreground">
+        Your net worth shows here once an account that counts has records.
+      </p>
     );
   }
   return (
-    <section
-      aria-label="Net worth"
-      className="relative space-y-3 rounded-xl border bg-card px-4 py-3.5 has-[a:hover]:border-input"
-    >
-      <h2 className="text-sm font-normal text-muted-foreground">
-        <Link
-          to="/net-worth"
-          className="outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
-        >
-          Net worth
-        </Link>
-      </h2>
-      {sections ? (
-        sections.map((section) => <CardLine key={section.currency} section={section} />)
-      ) : (
-        <LoadingState label="Loading your net worth" />
-      )}
-    </section>
+    <div className="space-y-3">
+      {sections.map((section) => (
+        <CardLine key={section.currency} section={section} />
+      ))}
+    </div>
   );
 }
 

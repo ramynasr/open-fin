@@ -284,24 +284,31 @@ function openCard() {
   );
 }
 
-it('fits on a card, with a line for each currency', async () => {
+it('gives the overview a card without a frame or title, with a line for each currency', async () => {
   const sent = serve([...household, held(5, 'Old', [1, 1], { counted: false })]);
   openCard();
   await screen.findByText('$1,450.00');
-  const shown = screen.getByRole('region', { name: 'Net worth' });
-  expect(shown.textContent).toMatch(
-    /Canadian dollars\$1,450\.00Up \$250\.00 \(20\.8%\) since May 17, 2025/,
-  );
-  expect(shown.textContent).toMatch(/US dollarsUS\$77\.00Up US\$7\.00/);
-  expect(within(shown).getAllByRole('img')).toHaveLength(2);
-  expect(within(shown).getByRole('link', { name: 'Net worth' }).getAttribute('href')).toBe(
-    '/net-worth',
-  );
+  const shown = document.body.textContent;
+  expect(shown).toMatch(/^Canadian dollars\$1,450\.00Up \$250\.00 \(20\.8%\) since May 17, 2025/);
+  expect(shown).toMatch(/US dollarsUS\$77\.00Up US\$7\.00/);
+  expect(screen.getAllByRole('img')).toHaveLength(2);
+  // Those come from what it is put in.
+  for (const role of ['heading', 'link', 'region']) expect(screen.queryByRole(role)).toBeNull();
   expect(sent.map(({ path }) => path)).toEqual(['/api/net-worth?range=1y']);
 });
 
-it('says on the card that there is nothing yet', async () => {
+it('says on the card that there is nothing yet, or that it could not load', async () => {
   serve([]);
   openCard();
-  expect(await screen.findByText('No net worth yet')).toBeTruthy();
+  expect(await screen.findByText(/once an account that counts has records/)).toBeTruthy();
+  cleanup();
+  let isDown = true;
+  const refusal = () => Response.json({ error: { code: 'x', message: 'x' } }, { status: 400 });
+  serve(household, () => (isDown ? refusal() : undefined));
+  openCard();
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('Your net worth could not load');
+  isDown = false;
+  fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByText('$1,450.00')).toBeTruthy();
 });

@@ -633,8 +633,9 @@ answer from one read of the balances.
 - Points are a day apart for up to 3 months, a week for up to a year, and the ends of months beyond,
   always with the first and the last day.
 
-`NetWorthCard` in `src/web/features/net-worth/net-worth-card.tsx` shows the past year on one card. It
-loads its own figures.
+`NetWorthCard` in `src/web/features/net-worth/net-worth-card.tsx` shows the past year on the
+overview. It takes no props and loads its own figures in one request. The frame, the title and the link
+to the page belong to the card it is put in.
 
 ## Testing and gates
 
