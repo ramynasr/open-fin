@@ -109,7 +109,7 @@ export function ReportChart({
       />
     );
   }
-  if (chart === 'donut' && canBeDonut(report)) {
+  if (chart === 'donut' && canBeDonut({ ...report, currencies: [section] })) {
     return (
       <Donut
         {...look}

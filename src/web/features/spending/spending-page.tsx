@@ -179,7 +179,7 @@ function GroupChart({ state, spending, section, show }: SectionProps) {
   const { history } = spending;
   // Without the groups that only the comparison has.
   const now = { ...section, groups: section.groups.filter(({ count }) => count > 0) };
-  const report: Report = isShares ? { ...spending.current, currencies: [now] } : history;
+  const report: Report = isShares ? spending.current : history;
   const drawn = isShares ? now : history.currencies.find((other) => other.currency === currency);
   const onDrill = (drill: Drill) => {
     const [key, ...others] = drill.group?.keys ?? [];
@@ -188,7 +188,7 @@ function GroupChart({ state, spending, section, show }: SectionProps) {
   };
   return (
     <div className="space-y-3 rounded-xl border bg-card p-4">
-      {isShares && !canBeDonut(report) && (
+      {isShares && !canBeDonut({ ...report, currencies: [now] }) && (
         <p className="text-xs text-muted-foreground">
           {state.query.by === 'tag'
             ? 'Drawn as bars: a line with several tags is part of more than one group.'

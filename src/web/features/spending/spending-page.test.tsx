@@ -328,6 +328,18 @@ it('keeps currencies apart', async () => {
   expect(cad.textContent).not.toContain('US$');
   expect(usd.textContent).toContain('US$7.00');
   expect(usd.textContent).not.toMatch(/(?<!US)\$\d/);
+  expect(within(cad).getByRole('figure', { name: 'Spending by category, CAD' })).toBeTruthy();
+  expect(within(usd).getByRole('figure', { name: 'Spending by category, USD' })).toBeTruthy();
+});
+
+it('draws the donut of one currency when another has a group below zero', async () => {
+  serve([...base, spent('2026-05-05', -700, [car], { currency: 'USD', accountId: testId(3) })]);
+  open('?view=shares');
+  const usd = await screen.findByRole('region', { name: 'US dollars' });
+  const cad = screen.getByRole('region', { name: 'Canadian dollars' });
+  expect(within(usd).getByText(/^Drawn as bars/)).toBeTruthy();
+  expect(within(cad).queryByText(/^Drawn as bars/)).toBeNull();
+  expect(within(cad).getByRole('columnheader', { name: 'Share' })).toBeTruthy();
 });
 
 it('ignores search params it cannot read, and a period that has not begun', async () => {
