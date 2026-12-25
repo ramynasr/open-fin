@@ -20,6 +20,7 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -191,6 +192,14 @@ function isRowClick(event: MouseEvent<HTMLElement>): boolean {
   return event.currentTarget.contains(target) && !target.closest(controls);
 }
 
+/** Whether the page has scrolled an element away. The bar at the top covers its scroll margin. */
+function isOutsideWindow(element: HTMLElement | null): boolean {
+  if (!element) return true;
+  const { top, bottom, height } = element.getBoundingClientRect();
+  const covered = Number.parseFloat(getComputedStyle(element).scrollMarginTop) || 0;
+  return height > 0 && (bottom <= covered || top >= window.innerHeight);
+}
+
 /**
  * The table for every list of records. It draws only the rows in view and scrolls inside its own
  * frame. The table is one Tab stop: arrow keys move the active row, Space selects, Enter opens.
@@ -225,6 +234,7 @@ export function DataTable<T extends object>({
   const gridRef = useRef<HTMLTableElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const rangeStart = useRef<string | null>(null);
+  const notDrawnYet = useRef<string | null>(null);
   const [ownSort, setOwnSort] = useState<SortState | null>(defaultSort ?? null);
   const [expanded, setExpanded] = useState<ExpandedState>({});
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -335,28 +345,47 @@ export function DataTable<T extends object>({
     const top = scrollTop();
     const covered = HEADER_HEIGHT + (hasTotals ? FOOTER_HEIGHT : 0);
     const bottom = top + (scrollRef.current?.clientHeight ?? 0) - covered;
-    return virtualItems.some(({ key, start, end }) => key === id && end > top && start < bottom);
+    const inFrame = virtualItems.some(
+      ({ key, start, end }) => key === id && end > top && start < bottom,
+    );
+    return inFrame && !isOutsideWindow(rowElement(id));
   }
 
-  /** Makes sure that the table has an active row, without moving what is on screen. */
-  function ensureActive() {
+  /** The first row in view. */
+  function topRowId(): string | null {
     const top = scrollTop();
     const atTop = virtualizer.getVirtualItemForOffset(top);
     const from = atTop ? atTop.index + Number(atTop.start < top) : 0;
     const first = items.slice(from).find((item) => item.kind === 'row') ?? rowItems.at(-1);
-    // A click sets the active row just before it moves the focus here.
-    setActiveId((current) =>
-      rowItems.some(({ key }) => key === current) ? current : (first?.key ?? null),
-    );
+    return first?.key ?? null;
   }
+
+  /** Makes sure that the table has an active row, without moving what is on screen. */
+  function ensureActive() {
+    const first = topRowId();
+    // A click sets the active row just before it moves the focus here.
+    setActiveId((current) => (rowItems.some(({ key }) => key === current) ? current : first));
+  }
+
+  const rowElement = (id: string) => document.getElementById(`${gridId}${id}`);
+
+  /** Scrolls the page to a row, which a frame without a height of its own leaves to it. */
+  function showInWindow(id: string) {
+    const element = rowElement(id);
+    element?.scrollIntoView({ block: 'nearest' });
+    // A row further away is drawn once the frame has scrolled.
+    notDrawnYet.current = element ? null : id;
+  }
+  useLayoutEffect(() => {
+    if (notDrawnYet.current && rowElement(notDrawnYet.current)) showInWindow(notDrawnYet.current);
+  });
 
   function moveTo(position: number) {
     const target = rowItems[Math.min(Math.max(position, 0), rowItems.length - 1)];
     if (!target) return;
     setActiveId(target.key);
     virtualizer.scrollToIndex(items.indexOf(target));
-    // A frame without a height of its own leaves the scrolling to the page.
-    document.getElementById(`${gridId}${target.key}`)?.scrollIntoView({ block: 'nearest' });
+    showInWindow(target.key);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTableElement>) {
@@ -378,8 +407,11 @@ export function DataTable<T extends object>({
     const acts = [' ', 'Enter', 'ArrowLeft', 'ArrowRight'].includes(event.key);
     if (destination === undefined && !acts) return;
     // The active row has left the list, so start again from the rows in view.
-    if (!row && event.key !== 'Home' && event.key !== 'End') ensureActive();
-    else if (destination !== undefined) moveTo(destination);
+    if (!row && event.key !== 'Home' && event.key !== 'End') {
+      const first = topRowId();
+      setActiveId(first);
+      if (first) showInWindow(first);
+    } else if (destination !== undefined) moveTo(destination);
     else if (!row) return;
     // Show the row first, so that nobody changes one they cannot see.
     else if (!inView(row.id)) moveTo(position);

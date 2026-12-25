@@ -258,6 +258,41 @@ describe('keyboard', () => {
     expect(shown).toHaveBeenCalledWith({ block: 'nearest' });
   });
 
+  it('scrolls the page to a row that was not drawn yet', async () => {
+    const shown = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+    show({ rows: many });
+    fireEvent.focus(grid());
+    press('End');
+    expect(shown, 'there is no such row yet').not.toHaveBeenCalled();
+    // Without a layout the frame has nowhere to scroll by itself.
+    frame().scrollTop = many.length * 40;
+    fireEvent.scroll(frame());
+    const last = (await screen.findByText(`P${many.length - 1}`)).closest('tr');
+    expect(shown.mock.contexts).toEqual([last]);
+  });
+
+  it('does not act on a row outside the window', () => {
+    const shown = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+    const selection = showSelectable();
+    fireEvent.click(screen.getByText('Alder Rent'));
+    const row = screen.getByText('Alder Rent').closest('tr') as HTMLElement;
+    const place = vi.spyOn(row, 'getBoundingClientRect');
+    for (const top of [-40, window.innerHeight]) {
+      place.mockReturnValue(new DOMRect(0, top, 300, 40));
+      press(' ');
+      expect(selection()).toEqual(noRows);
+      expect(shown.mock.contexts.at(-1)).toBe(row);
+    }
+    // Under the bar at the top, whose height the row gives as its scroll margin.
+    row.style.scrollMarginTop = '56px';
+    place.mockReturnValue(new DOMRect(0, 10, 300, 40));
+    press(' ');
+    expect(selection()).toEqual(noRows);
+    place.mockReturnValue(new DOMRect(0, 60, 300, 40));
+    press(' ');
+    expect(selection()).toEqual({ kind: 'rows', ids: new Set(['b']) });
+  });
+
   it('does not act on a row that has just been scrolled out of view', () => {
     const selection = showSelectable({ rows: many });
     fireEvent.click(screen.getByText('P0'));
