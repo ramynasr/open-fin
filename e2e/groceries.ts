@@ -9,6 +9,9 @@ export function addGroceries(databasePath: string) {
     db.$client.prepare(`select id from ${table} where name = ?`).pluck().get(name) as string;
   const accountId = idOf('accounts', 'Everyday Chequing');
   const categoryId = idOf('categories', 'Groceries');
-  createTransaction(db, { accountId, categoryId, amount: -6_125, date: today() }, 'manual');
+  const purchase = { accountId, categoryId, amount: -6_125, date: today() };
+  // It reads before it writes. Unless it has the database from the start, SQLite refuses it when the
+  // server writes in between, instead of waiting.
+  db.transaction((tx) => createTransaction(tx, purchase, 'manual'), { behavior: 'immediate' });
   closeDatabase(db);
 }
