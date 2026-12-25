@@ -23,6 +23,8 @@ export interface DraftTransaction {
   /** The bank's id for the row. The batch it came in says which source it belongs to. */
   externalId?: string | null;
   checkNumber?: string | null;
+  /** The rules that decided something about the row. Pass them on in `transactions.changed`. */
+  ruleIds?: string[];
 }
 
 export interface HookEvents {
@@ -34,6 +36,10 @@ export interface HookEvents {
     transactionIds: string[];
     /** What made the change, so that a listener can tell its own work from the owner's. */
     source: 'manual' | 'import' | 'sync' | 'rule' | 'recurring';
+    /** The owner has just entered them. Rules for entries by hand run now, and never on an edit. */
+    isNew?: boolean;
+    /** The `ruleIds` of all drafts that were saved, one after another, to count them. */
+    ruleIds?: string[];
   };
   /** Once a day. `date` is today. */
   daily: { db: Db; date: string };
