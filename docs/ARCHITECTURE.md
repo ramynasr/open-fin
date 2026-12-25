@@ -28,6 +28,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   money.ts dates.ts    integer minor units, ISO date helpers and date ranges
   ledger.ts            the line and filter types, and the totals over lines
   lists.ts             fixed choices (account types, flags, colours) for server and web
+  filters.ts           the filter of a page: its schema, URL format and `toLedgerFilter`
   reference.ts         the lists of accounts, categories, tags and payees behind the pickers
   names.ts             the keys that keep names unique, and accent-free text for searching
   <feature>.ts         request/response schemas and types for one feature
@@ -288,6 +289,11 @@ invented data in all its states.
 | `DatePicker` | One date, typed or taken from a calendar |
 | `MonthSwitcher` | The month a page is about, within `min` and `max` |
 | `DateRangePicker` | The dates a report or filter covers: presets, two dates, or a range that moves |
+| `AccountPicker`, `CategoryPicker`, `PayeePicker` | Choosing one record, or several with `multiple` |
+| `TagPicker` | Choosing tags, shown as chips; `onCreate` lets the owner add one |
+| `PayeeInput` | The payee of a transaction: completes known names, accepts new ones |
+| `FilterBar` | The filters of a page, with a chip for each active one. See "Filters" below |
+| `ChipRow` | Chosen things, each with a button to take it off |
 | `charts/`: `BarSeries`, `StackedBars`, `LineSeries`, `Donut` | One figure over time; its make-up over time; movement; shares of one total |
 | `charts/`: `Heatgrid`, `Sparkline` | Groups against periods; a trend inside a card or table row |
 
@@ -298,6 +304,10 @@ invented data in all its states.
   tree depth first, tags by name, payees by use. A category comes with the kind of its root, its
   inherited colour, and `hidden` when one above it is. Closed and hidden records need
   `?include=hidden`. The contract is `src/shared/reference.ts`.
+- The pickers load their own records. They leave out closed and hidden ones unless `includeHidden` is
+  set, but always show one that is already chosen. `CategoryPicker` adds transfer categories with
+  `includeTransfers`; with `withDescendants` a chosen category covers everything under it. `allowNone`
+  offers "Uncategorised" or "Untagged", whose value is `none` from `src/shared/filters.ts`.
 - `MoneyInput` and `DatePicker` give null for an empty field and for text they cannot read. In the
   second case the browser also refuses to submit the form around them, so do not set `noValidate`.
 - In a form they take everything a `Controller` gives, and its error state:
@@ -321,6 +331,48 @@ invented data in all its states.
   the ones the app can draw, which must include every icon of the default category tree.
 - A development-only route returns `notFound()` unless `import.meta.env.DEV`, and loads its page with
   a dynamic import behind the same check, which keeps the page out of the build.
+
+### Filters
+
+One model, `Filter` in `src/shared/filters.ts`, serves the register, reports, spending and trackers. Its
+fields are those of `LedgerFilter`, except that `dates` is a rule. Parts combine with AND, values
+inside a part with OR. `exclude` names the lists of ids that are turned around: everything but these.
+
+A page keeps its filter in the URL:
+
+```tsx
+// route: a page with its own search params adds them here
+validateSearch: (search) => ({ ...filterSearch(search), ...ownParams(search) }),
+// page
+const [filter, setFilter] = useUrlFilter();
+<FilterBar value={filter} onChange={setFilter} types={['account', 'category', 'date']} />;
+useQuery({
+  queryKey: ['transactions', filter],
+  queryFn: () => send(api.transactions.$get({ query: filterToParams(filter) })),
+});
+// server
+validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 'reports', today())
+```
+
+| Param | Example | Meaning |
+|---|---|---|
+| `q` | `coffee` | Text in the payee, notes or bank text |
+| `account`, `category`, `tag`, `payee` | `<id>.<id>` | Any of these; a category includes all under it |
+| | `<id>.none` | Also what has no category or tag. `category` and `tag` only |
+| | `not.<id>` | Everything but these |
+| `date` | `2026-01-01..2026-03-31`, `2026-01-01..` | Between two dates; since a date |
+| | `last-3-month`, `recent-2-quarter`, `all` | Full periods; the current one and those before it; up to today |
+| `amount` | `1000..5000`, `1000..`, `..5000` | Size in minor units, whichever way the money went |
+| `status`, `kind` | `pending`, `income.transfer` | |
+| `reviewed`, `flagged` | `yes`, `no` | |
+
+- A page must not use these names for anything else. The same filter always gives the same text.
+- The page leaves out a part it cannot read. The API refuses it with a 400, because without it the
+  request would match more records than were asked for. Use `filterQuery` for a query and
+  `filterSchema` for a body or a stored filter; never `filterFromParams` on the server.
+- `types` chooses what the panel offers. A chip shows every active part all the same, so nothing
+  filters a page unseen.
+- No `date` means every date, also future ones; `all` ends today.
 
 ## Testing and gates
 
