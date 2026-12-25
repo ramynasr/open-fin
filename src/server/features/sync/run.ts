@@ -24,6 +24,7 @@ import {
   hasBudget,
   inOneStep,
   isCutShort,
+  KEPT_DAYS,
   nextSince,
   readConnections,
   readSecret,
@@ -149,8 +150,9 @@ function saveResult(
     const connection = findConnection(tx, connectionId);
     const { name: host } = connection;
     const now = mappedLinks(tx, connectionId);
-    const { handedOver, waiting: before, sentFrom: sentBefore } = stateOf(connection);
-    const sentFrom = { ...sentBefore };
+    const { handedOver, waiting: before, ...state } = stateOf(connection);
+    const sentFrom = { ...state.sentFrom };
+    const rowsAt = { ...state.rowsAt };
     let earlier = before;
     const waiting: WaitingAccount[] = [];
     let isComplete = true;
@@ -197,6 +199,7 @@ function saveResult(
       const days = sent.map(({ date }) => date).filter((date) => date >= since);
       const [from] = [...days, sentFrom[linkId] ?? []].flat().sort();
       if (from) sentFrom[linkId] = from;
+      if (fetched.rows.length > 0) rowsAt[linkId] = startedAt;
       tx.update(syncAccountLinks)
         .set({ lastSyncedAt: startedAt })
         .where(eq(syncAccountLinks.id, linkId))
@@ -208,6 +211,7 @@ function saveResult(
       changeState(tx, connectionId, () => ({
         waiting: [...earlier, { runId, accounts: waiting }],
         sentFrom,
+        rowsAt,
       }));
     }
     // For an account that the owner agreed with while some of its days were still missing.
@@ -256,9 +260,6 @@ function changedRows(rows: SyncRow[], known: Map<string, string>): SyncRow[] {
   const changed = rows.filter(({ externalId }) => isNew.has(externalId));
   return [...new Map(changed.map((row) => [row.externalId + keyOf(row), row])).values()];
 }
-
-/** A bank may keep no more than a month, and some are short. Its silence about older rows proves nothing. */
-const KEPT_DAYS = 27;
 
 /**
  * What waits without the rows that a complete answer shows to be out of date: those the bank has in

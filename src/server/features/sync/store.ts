@@ -10,9 +10,13 @@ import { providerOf, sendRequest } from './setup.ts';
 /** Banks change and add rows some days after the fact, so each sync looks this far back again. */
 const OVERLAP_DAYS = 7;
 
+/** A bank may keep no more than a month, and some are short. Its silence about older rows proves nothing. */
+export const KEPT_DAYS = 27;
+
 /**
  * The first day that the next sync needs for an account at the bank. That is all of them until a
  * complete answer had rows: a provider that has only just linked the account can answer with none.
+ * Later on, answers without rows do not count either: the days they were for are asked for again.
  */
 export const nextSince = (
   connection: Pick<Connection, 'provider' | 'state'>,
@@ -20,8 +24,12 @@ export const nextSince = (
 ): string => {
   const all = addDays(today(), -providerOf(connection).firstSyncDays);
   if (lastSyncedAt === null) return all;
-  const next = addDays(toIsoDate(new Date(lastSyncedAt)), -OVERLAP_DAYS);
-  return stateOf(connection).sentFrom[id] === undefined && all < next ? all : next;
+  const { sentFrom, rowsAt } = stateOf(connection);
+  const before = (time: string) => addDays(toIsoDate(new Date(time)), -OVERLAP_DAYS);
+  const seen = sentFrom[id] === undefined ? all : before(rowsAt[id] ?? lastSyncedAt);
+  // An account can be without rows for years, and a longer time takes more requests.
+  const again = [seen, all].sort()[1] as string;
+  return [again, before(lastSyncedAt)].sort()[0] as string;
 };
 
 const LONGEST_RUN_MS = 5 * 60_000;
@@ -64,6 +72,13 @@ type ConnectionState = {
    * provider and to its account here. From then on nothing is missing.
    */
   sentFrom: Record<string, string>;
+  /** For each link, when the last complete answer with rows was asked for. */
+  rowsAt: Record<string, string>;
+  /**
+   * For each link, the ids of rows of an earlier provider with that of the row that took their place
+   * for its day and amount. Each may do so only once, or the next sync drops one that looks the same.
+   */
+  replacedBy: Record<string, Record<string, string>>;
   /** The results that wait, oldest first. */
   waiting: WaitingResult[];
   /** For each link, the rows that went to the import and that the next sync can bring again. */
@@ -196,7 +211,10 @@ export const inOneStep = <T>(db: Db, change: (tx: Db) => T): T =>
   db.transaction(change, { behavior: 'immediate' });
 
 export function stateOf({ state }: Pick<Connection, 'state'>): ConnectionState {
-  const empty = { requests: [], checked: {}, moved: [], sentFrom: {}, waiting: [], handedOver: {} };
+  const empty = {
+    ...{ requests: [], checked: {}, moved: [], waiting: [] },
+    ...{ sentFrom: {}, rowsAt: {}, replacedBy: {}, handedOver: {} },
+  };
   return { ...empty, ...(state as Partial<ConnectionState> | null) };
 }
 

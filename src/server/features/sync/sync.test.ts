@@ -783,6 +783,40 @@ describe('a connection that is linked again', () => {
     );
   });
 
+  it('replaces an old row once, and not one more with each sync', async () => {
+    const { connection } = await connected();
+    chequingHas(bought('X1', 60));
+    await sync(connection);
+    await relink(connection, elsewhere);
+    chequingHas(bought('X1', 60), bought('X2', 60));
+    await sync(connection);
+    await relink(connection, accessUrl);
+    chequingHas(bought('NOW', 1));
+    await sync(connection);
+    await agree(connection, 'Chequing');
+    const left = [idOf('NOW'), idOf('X1'), ofNew('X2')].sort();
+    expect((await idsWaiting(connection)).sort()).toEqual(left);
+    await sync(connection);
+    expect((await idsWaiting(connection)).sort()).toEqual(left);
+  });
+
+  it('drops an old pending row that posted since, and not one of long ago', async () => {
+    const { connection } = await connected();
+    const pending = (id: string, daysAgo: number) => {
+      const { posted, ...row } = bought(id, daysAgo);
+      return { ...row, posted: 0, pending: true, transacted_at: posted };
+    };
+    chequingHas(pending('NEW', 1), pending('OLD', 40));
+    await sync(connection);
+    later(48);
+    await relink(connection, elsewhere);
+    chequingHas(bought('POSTED', 1));
+    await sync(connection);
+    expect((await waitingFor(await now(), 'Chequing')).replaced).toBe(1);
+    await agree(connection, 'Chequing');
+    expect(await idsWaiting(connection)).toEqual([ofNew('POSTED'), idOf('OLD')]);
+  });
+
   it('gives another account here nothing of the old provider', async () => {
     const { connection } = await connected();
     await sync(connection);
@@ -991,6 +1025,21 @@ describe('rows of a sync', () => {
       chequingHas();
       await sync(connection);
       expect(await waits(connection)).toEqual(['POSTED OLD', 'POSTED T5']);
+    });
+
+    it('come also for the days when the bank had lost sight of the account', async () => {
+      const { connection } = await connected();
+      const T5 = posted('T5', '08');
+      chequingHas(T5);
+      await sync(connection);
+      chequingHas();
+      for (let day = 0; day < 12; day += 1) {
+        later(24);
+        await sync(connection);
+      }
+      chequingHas(T5, posted('AWAY', '11'));
+      await sync(connection);
+      expect(await waits(connection)).toEqual(['POSTED AWAY', 'POSTED T5']);
     });
 
     it('stay when they are as old as the shortest month is long', async () => {

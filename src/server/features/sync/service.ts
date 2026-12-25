@@ -7,7 +7,7 @@ import {
   syncRuns,
   transactionExternalIds,
 } from '../../../db/schema/index.ts';
-import { addDays } from '../../../shared/dates.ts';
+import { addDays, toIsoDate } from '../../../shared/dates.ts';
 import { currencySchema } from '../../../shared/money.ts';
 import type {
   LinkMapping,
@@ -35,6 +35,7 @@ import {
   inOneStep,
   isCurrentSecret,
   isCutShort,
+  KEPT_DAYS,
   readConnections,
   readSecret,
   saveSecret,
@@ -311,8 +312,9 @@ const forgetRows = (db: Db, link: Link, isWaitingToo: boolean) => {
   changeState(
     db,
     link.connectionId,
-    ({ waiting, handedOver, sentFrom: { [link.id]: _, ...sentFrom } }) => ({
+    ({ waiting, handedOver, replacedBy, sentFrom: { [link.id]: _, ...sentFrom } }) => ({
       sentFrom,
+      replacedBy: { ...replacedBy, [link.id]: {} },
       handedOver: { ...handedOver, [link.id]: [] },
       waiting: waiting.map(({ runId, accounts }) => ({
         runId,
@@ -331,6 +333,7 @@ const forgetRows = (db: Db, link: Link, isWaitingToo: boolean) => {
  */
 export const fullId = (host: string, remoteId: string, id: string) =>
   `${host}/${encodeURIComponent(remoteId)}/${id}`;
+const hostOf = (externalId: string) => externalId.slice(0, externalId.indexOf('/'));
 
 /**
  * The bank's ids of transactions go along to the account that will report them from now on: those of
@@ -394,12 +397,18 @@ const replacesFrom = (connection: Connection, { id, lastSyncedAt }: Link): strin
 /**
  * What waits without the rows of an earlier provider that the present one has sent too: those of the
  * days that its complete answers cover, and before them those with the same day and amount as a row
- * of its own. All else stays, because a provider can go back a month only. Nothing goes before the
- * first complete answer.
+ * of its own. A pending one of the last weeks goes too: it posted since, on a day that was sent, or is
+ * gone. All else stays, because a provider can go back a month only. Nothing goes before the first
+ * complete answer.
  */
-function withoutReplaced(connection: Connection, link: Link): WaitingResult[] {
-  const { waiting, handedOver } = stateOf(connection);
-  if (link.lastSyncedAt === null) return waiting;
+function withoutReplaced(
+  connection: Connection,
+  link: Link,
+): { waiting: WaitingResult[]; replacedBy: Record<string, string> } {
+  const { waiting, handedOver, replacedBy: before } = stateOf(connection);
+  const replacedBy = { ...before[link.id] };
+  if (link.lastSyncedAt === null) return { waiting, replacedBy };
+  const recently = addDays(toIsoDate(new Date(link.lastSyncedAt)), -KEPT_DAYS);
   const from = replacesFrom(connection, link);
   const isOld = ({ linkId, host }: WaitingAccount) =>
     linkId === link.id && host !== connection.name;
@@ -408,22 +417,22 @@ function withoutReplaced(connection: Connection, link: Link): WaitingResult[] {
     ...waitingFor(connection, link).flatMap((account) => (isOld(account) ? [] : account.rows)),
     ...(handedOver[link.id] ?? []),
   ].filter(({ externalId }) => externalId.startsWith(fullId(connection.name, link.remoteId, '')));
+  const ownForms = new Map(own.map((row) => [row.externalId, formOf(row)]));
   // Each takes the place of one row of a provider: two that look the same can both be real.
-  const ownForms = Map.groupBy(
-    new Map(own.map((row) => [row.externalId, formOf(row)])).values(),
-    (form) => form,
-  );
-  const used = new Map<string, number>();
+  const used = new Set(Object.entries(replacedBy).map(([old, id]) => `${hostOf(old)} ${id}`));
   const isReplaced = (row: SyncRow, host: string) => {
-    if (from !== null && row.date >= from) return true;
+    if (from !== null && (row.date >= from || (row.pending && row.date >= recently))) return true;
     const form = formOf(row);
-    const key = `${host} ${form}`;
-    const count = used.get(key) ?? 0;
-    if (count >= (ownForms.get(form)?.length ?? 0)) return false;
-    used.set(key, count + 1);
+    const known = replacedBy[row.externalId];
+    if (known !== undefined && ownForms.get(known) === form) return true;
+    const [id] =
+      [...ownForms].find(([id, one]) => one === form && !used.has(`${host} ${id}`)) ?? [];
+    if (id === undefined) return false;
+    used.add(`${host} ${id}`);
+    replacedBy[row.externalId] = id;
     return true;
   };
-  return waiting.map(({ runId, accounts }) => ({
+  const left = waiting.map(({ runId, accounts }) => ({
     runId,
     accounts: accounts.flatMap((account) => {
       if (!isOld(account)) return [account];
@@ -433,6 +442,7 @@ function withoutReplaced(connection: Connection, link: Link): WaitingResult[] {
       return rows.length > 0 ? [{ ...account, until, balance: null, rows }] : [];
     }),
   }));
+  return { waiting: left, replacedBy };
 }
 
 /**
@@ -443,7 +453,11 @@ export function dropReplaced(db: Db, linkId: string) {
   const link = findLink(db, linkId);
   const connection = findConnection(db, link.connectionId);
   if (!isChecked(connection, link)) return;
-  changeState(db, connection.id, () => ({ waiting: withoutReplaced(connection, link) }));
+  const { waiting, replacedBy } = withoutReplaced(connection, link);
+  changeState(db, connection.id, (state) => ({
+    waiting,
+    replacedBy: { ...state.replacedBy, [linkId]: replacedBy },
+  }));
 }
 
 /** What waits for one account, with the balance of the bank beside the one here. */
@@ -458,7 +472,7 @@ export function readWaiting(db: Db, linkId: string): WaitingRows {
   const waiting = waitingFor(connection, link);
   const own = waiting.filter(({ host }) => host === connection.name);
   const balance = (own.length > 0 ? own : waiting).findLast((result) => result.balance)?.balance;
-  const left = resultsOf(withoutReplaced(connection, link), link);
+  const left = resultsOf(withoutReplaced(connection, link).waiting, link);
   return {
     // What waits was in this currency when it came, whatever the bank says now.
     currency: account.currency,

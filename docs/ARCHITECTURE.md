@@ -570,9 +570,13 @@ app never asks for a bank password and never signs in to a bank by itself.
   What waits from the old host stays, marked with its host, and is not handed over until the owner has
   agreed with what the new one sends and that has been complete once. Then the new host's rows take the place of the old ones
   from the first day on that its complete answers had (`sentFrom`), and before it those of the same day and
-  amount as one of its own (`dropReplaced`). Older ones stay. Until a complete answer had rows, each sync
-  asks for all the days again. When the owner sends the account at
-  the bank to another account here, rows and ids of the old host do not go along.
+  amount as one of its own (`dropReplaced`). Each of its rows replaces one, once (`replacedBy`), because two
+  that look the same can both be real. A pending row of the old host goes too when it is no older than 27
+  days. Older ones stay. When the owner sends the account at the bank to another account here, rows and ids
+  of the old host do not go along.
+- **Answers without rows** prove nothing. Until a complete answer had rows, each sync asks for all the days
+  again, and later on for those since a week before the last one that had some (`rowsAt`), but for no more
+  than a first sync does.
 - **The owner's check** is for one reading (`readingOf`): host, account at the bank, account here,
   currency and switches. Whatever changes any of them calls `dropCheck`, and the owner is asked again.
   An account whose currency at the bank differs from the one here gets nothing until it is mapped
