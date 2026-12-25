@@ -261,7 +261,7 @@ describe('a split and transfers', () => {
     expect(answer).toMatchObject({ error: { code: 'split_changed' } });
   });
 
-  it('keeps the part that is linked as it is, and lets the others and the total change', async () => {
+  it('keeps the part that is linked, and lets the others and the total change', async () => {
     const savings = addAccount(db, { name: 'Savings' }).id;
     const id = add({ parts: [{ amount: -400, categoryId: move }, { amount: -600 }] });
     const [a, b] = (await read(id)).parts as [TransactionPart, TransactionPart];
@@ -270,13 +270,6 @@ describe('a split and transfers', () => {
     const answer = await change(id, { amount: -900, parts: [kept, { id: b.id, amount: -500 }] });
     expect(answer.parts[0]?.transfer).toMatchObject({ accountId: savings });
     for (const [amount, parts] of [
-      [
-        -900,
-        [
-          { ...kept, amount: -300 },
-          { id: b.id, amount: -600 },
-        ],
-      ],
       [-900, [{ id: b.id, amount: -500 }, { amount: -400 }]],
       [-900, []],
     ] as const) {

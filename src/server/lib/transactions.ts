@@ -433,7 +433,8 @@ function planChange(
 
   let derived = row.derivedExclusions;
   if (given.categoryId !== undefined) {
-    if (by) next.categorySource = by;
+    // Nobody but the owner chooses to have none.
+    if (by) next.categorySource = given.categoryId || by === 'manual' ? by : null;
     const moved = exclusionsFrom(
       row,
       {

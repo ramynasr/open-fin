@@ -6,6 +6,7 @@ import { type ExclusionField, exclusionFields, type ManualField } from '../../..
 import type {
   BulkChanges,
   BulkDeletion,
+  BulkDeletionCheck,
   BulkResult,
   BulkTarget,
 } from '../../../shared/transactions.ts';
@@ -16,7 +17,7 @@ import {
   type TransactionChanges,
   updateTransactions,
 } from '../../lib/transactions.ts';
-import { rememberLinks } from './links.ts';
+import { countLinkedElsewhere, rememberLinks } from './links.ts';
 import { ledgerFilterOf } from './read.ts';
 import { resolve } from './write.ts';
 
@@ -258,7 +259,14 @@ export function removeInBulk(db: Db, target: BulkTarget): BulkDeletion {
   return db.transaction((tx) => {
     const { transactionIds, missing } = readTarget(tx, target);
     const changes = { deletedAt: new Date().toISOString() };
+    const transferSides = countLinkedElsewhere(tx, transactionIds);
     rememberLinks(tx, transactionIds);
-    return { ids: updateTransactions(tx, transactionIds, changes, 'manual'), missing };
+    const ids = updateTransactions(tx, transactionIds, changes, 'manual');
+    return { ids, missing, transferSides };
   });
 }
+
+/** What `removeInBulk` would leave behind. */
+export const checkRemoval = (db: Db, target: BulkTarget): BulkDeletionCheck => ({
+  transferSides: countLinkedElsewhere(db, readTarget(db, target).transactionIds),
+});

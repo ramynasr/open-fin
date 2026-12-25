@@ -1,30 +1,32 @@
 import { and, eq, isNull, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../../db/client.ts';
-import { transactions, transfers } from '../../../db/schema/index.ts';
+import { accounts, transactions, transfers } from '../../../db/schema/index.ts';
+import type { Currency } from '../../../shared/money.ts';
 import type { TransferLink } from '../../../shared/transactions.ts';
 import { inIds } from '../../lib/in-ids.ts';
 
 /*
  * The two sides of a transfer are transactions or parts of splits. Deleting one side leaves the row
  * in `transfers`, so that Undo can link them again, but until then the link does not count: the
- * other side is as free as any transaction. The row keeps the amounts there were, because in two
- * currencies they do not tell by themselves whether they still belong together.
+ * other side is as free as any transaction. The row keeps the amounts and currencies there were,
+ * because in two currencies they do not tell by themselves whether they still belong together.
  */
 
-/** Each link of these transactions or parts, seen from them, with the amounts it remembers. */
+/** Each link of these transactions or parts, seen from them, with the worth it remembers. */
 function linksOf(db: Db, ids: string[]) {
   const { id, outTransactionId, inTransactionId, outAmount, inAmount } = transfers;
-  const out = { sideId: outTransactionId, amount: outAmount };
-  const into = { sideId: inTransactionId, amount: inAmount };
+  const { outCurrency, inCurrency } = transfers;
+  const out = { sideId: outTransactionId, amount: outAmount, currency: outCurrency };
+  const into = { sideId: inTransactionId, amount: inAmount, currency: inCurrency };
   const seenFrom = (own: typeof out | typeof into, other: typeof out | typeof into) =>
     db
       .select({
         id,
         ownId: own.sideId,
-        ownAmount: own.amount,
+        ownWorth: { amount: own.amount, currency: own.currency },
         otherId: other.sideId,
-        otherAmount: other.amount,
+        otherWorth: { amount: other.amount, currency: other.currency },
       })
       .from(transfers)
       .where(inIds(own.sideId, ids))
@@ -33,7 +35,7 @@ function linksOf(db: Db, ids: string[]) {
 }
 
 /** Transactions or parts by their id. A part is deleted when its split is. */
-function readSides(db: Db, ids: string[]) {
+export function readSides(db: Db, ids: string[]) {
   const splits = db
     .select({ id: transactions.parentId })
     .from(transactions)
@@ -42,18 +44,20 @@ function readSides(db: Db, ids: string[]) {
   const splitIds = new Set(splits.map(({ id }) => id));
   const parent = alias(transactions, 'parent');
   const rows = db
-    .select({ row: transactions, parent })
+    .select({ row: transactions, parent, currency: accounts.currency })
     .from(transactions)
+    .innerJoin(accounts, eq(accounts.id, transactions.accountId))
     .leftJoin(parent, eq(parent.id, transactions.parentId))
     .where(inIds(transactions.id, ids))
     .all();
   return new Map(
-    rows.map(({ row: { id, amount, accountId, deletedAt }, parent }) => [
+    rows.map(({ row: { id, amount, accountId, deletedAt }, parent, currency }) => [
       id,
       {
         transactionId: parent?.id ?? id,
         partId: parent ? id : null,
         amount,
+        currency,
         accountId,
         isSplit: splitIds.has(id),
         isDeleted: !!(deletedAt ?? parent?.deletedAt),
@@ -63,7 +67,7 @@ function readSides(db: Db, ids: string[]) {
 }
 
 /** These transactions and the parts of those that are split. */
-function withParts(db: Db, ids: string[]): string[] {
+export function withParts(db: Db, ids: string[]): string[] {
   const parts = db
     .select({ id: transactions.id })
     .from(transactions)
@@ -77,26 +81,36 @@ export function readTransfers(db: Db, ids: string[]): Map<string, TransferLink> 
   const links = linksOf(db, ids);
   const sides = readSides(
     db,
-    links.map(({ otherId }) => otherId),
+    links.flatMap(({ ownId, otherId }) => [ownId, otherId]),
   );
   return new Map(
     links.flatMap(({ id, ownId, otherId }) => {
-      const other = sides.get(otherId);
-      if (!other || other.isDeleted) return [];
+      const [own, other] = [sides.get(ownId), sides.get(otherId)];
+      if (!own || !other || other.isDeleted) return [];
       const { transactionId, partId, accountId } = other;
-      return [[ownId, { id, transactionId, partId, accountId }]];
+      // An account can get another currency while its transactions are linked.
+      const mirrorsAmount = own.currency === other.currency && own.amount === -other.amount;
+      return [[ownId, { id, transactionId, partId, accountId, mirrorsAmount }]];
     }),
   );
 }
 
-/** Keeps the amounts of both sides. Call it before these transactions are deleted. */
+/** Keeps what both sides are worth. Call it before these transactions are deleted. */
 export function rememberLinks(db: Db, ids: string[]) {
   const all = withParts(db, ids);
   const { outTransactionId, inTransactionId, outAmount } = transfers;
-  const amountOf = (sideId: typeof outTransactionId | typeof inTransactionId) =>
+  type SideId = typeof outTransactionId | typeof inTransactionId;
+  const amountOf = (sideId: SideId) =>
     sql<number>`(select side.amount from ${transactions} as side where side.id = ${sideId})`;
+  const currencyOf = (sideId: SideId) =>
+    sql<Currency>`(select a.currency from ${transactions} as side join ${accounts} as a on a.id = side.account_id where side.id = ${sideId})`;
   db.update(transfers)
-    .set({ outAmount: amountOf(outTransactionId), inAmount: amountOf(inTransactionId) })
+    .set({
+      outAmount: amountOf(outTransactionId),
+      inAmount: amountOf(inTransactionId),
+      outCurrency: currencyOf(outTransactionId),
+      inCurrency: currencyOf(inTransactionId),
+    })
     .where(
       and(
         or(inIds(outTransactionId, all), inIds(inTransactionId, all)),
@@ -107,10 +121,30 @@ export function rememberLinks(db: Db, ids: string[]) {
     .run();
 }
 
+/** How many of these transactions are linked to one that is not among them. */
+export function countLinkedElsewhere(db: Db, ids: string[]): number {
+  const among = new Set(ids);
+  const links = [...readTransfers(db, withParts(db, ids))];
+  const own = readSides(
+    db,
+    links.map(([id]) => id),
+  );
+  const linked = links.filter(([, { transactionId }]) => !among.has(transactionId));
+  return new Set(linked.map(([id]) => own.get(id)?.transactionId)).size;
+}
+
+interface Worth {
+  amount: number;
+  currency: Currency;
+}
+/** A link from before the amounts or the currencies were kept does not say what they were. */
+const isWorth = (now: Worth, then: { [key in keyof Worth]: Worth[key] | null }) =>
+  now.amount === (then.amount ?? now.amount) && now.currency === (then.currency ?? now.currency);
+
 /**
  * Removes the links that no longer hold when these transactions come back, because the other side
- * has another amount by now, is split or is in the same account. Call it before they are restored.
- * Gives the ids of those that lost one.
+ * has another amount or currency by now, is split or is in the same account. Call it before they are
+ * restored. Gives the ids of those that lost one.
  */
 export function dropStaleLinks(db: Db, ids: string[]): Set<string> {
   const comingBack = new Set(ids);
@@ -122,7 +156,7 @@ export function dropStaleLinks(db: Db, ids: string[]): Set<string> {
 
   const stale: { id: string; transactionId: string }[] = [];
   const kept: string[] = [];
-  for (const { id, ownId, ownAmount, otherId, otherAmount } of links) {
+  for (const { id, ownId, ownWorth, otherId, otherWorth } of links) {
     const [own, other] = [sides.get(ownId), sides.get(otherId)];
     if (!own?.isDeleted || !other) continue;
     // While the other side stays deleted, the link is judged when that one comes back.
@@ -131,14 +165,14 @@ export function dropStaleLinks(db: Db, ids: string[]): Set<string> {
       own.accountId !== other.accountId &&
       !own.isSplit &&
       !other.isSplit &&
-      own.amount === (ownAmount ?? own.amount) &&
-      other.amount === (otherAmount ?? other.amount);
+      isWorth(own, ownWorth) &&
+      isWorth(other, otherWorth);
     if (isSame) kept.push(id);
     else stale.push({ id, transactionId: own.transactionId });
   }
   const staleIds = stale.map(({ id }) => id);
   db.delete(transfers).where(inIds(transfers.id, staleIds)).run();
-  const forgotten = { outAmount: null, inAmount: null };
+  const forgotten = { outAmount: null, inAmount: null, outCurrency: null, inCurrency: null };
   db.update(transfers).set(forgotten).where(inIds(transfers.id, kept)).run();
   return new Set(stale.map(({ transactionId }) => transactionId));
 }

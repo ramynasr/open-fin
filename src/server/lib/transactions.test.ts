@@ -321,6 +321,16 @@ describe('fields set by hand', () => {
     });
   });
 
+  it('do not name a rule that leaves a transaction without a category', () => {
+    const { id } = createTransaction(db, { ...base(), categoryId: food }, 'import');
+    updateTransactions(db, [id], { categoryId: null }, 'rule');
+    expect(read(id)).toMatchObject({ categoryId: null, categorySource: null, manualFields: [] });
+    // The owner can choose to have none.
+    updateTransactions(db, [id], { categoryId: food }, 'rule');
+    updateTransactions(db, [id], { categoryId: null }, 'manual');
+    expect(read(id)).toMatchObject({ categorySource: 'manual', manualFields: ['category'] });
+  });
+
   it('are left alone by rules, unless the owner says otherwise', () => {
     const tag = addTag(db, 'Trip').id;
     const { id } = createTransaction(db, { ...base(), categoryId: food }, 'manual');
