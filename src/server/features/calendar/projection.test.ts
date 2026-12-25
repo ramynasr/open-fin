@@ -170,6 +170,65 @@ describe('accounts', () => {
     ]);
   });
 
+  it('counts a transfer on the side of its amount only, once the currencies differ', async () => {
+    const from = opened({}, 50_000);
+    const savings = opened({ name: 'Savings', type: 'savings' }, 100_000);
+    await addSeries(from.id, {
+      ...{ kind: 'transfer', toAccountId: savings.id, amount: -15_000, startDate: inDays(4) },
+    });
+    const changed = await call('PATCH', `/accounts/${savings.id}`, { currency: 'USD' });
+    expect(changed.status).toBe(200);
+    const { currencies } = await read();
+    expect(currencies.map(({ currency, closing }) => [currency, closing])).toEqual([
+      ['CAD', 35_000],
+      ['USD', 100_000],
+    ]);
+    expect(only(await read({ account: savings.id })).events).toEqual([]);
+  });
+
+  it('agrees with a plain count for transfers between any two accounts', async () => {
+    const kinds = [
+      { currency: 'CAD' },
+      { currency: 'USD' },
+      { currency: 'CAD' },
+      { currency: 'USD' },
+      { currency: 'CAD', closedAt: `${on}T12:00:00.000Z` },
+    ] as const;
+    // All alike at first, because a transfer cannot be made between two currencies.
+    const made = kinds.map((kind, index) => ({
+      ...{ id: opened({ name: `Account ${index}` }, 1000 * index).id, balance: 1000 * index },
+      ...{ closedAt: null, ...kind },
+    }));
+    const transfers = made.flatMap((from, a) =>
+      made.flatMap((to, b) =>
+        from === to ? [] : [{ from, to, amount: 3 ** a * 7 ** b, day: inDays(1 + a * 5 + b) }],
+      ),
+    );
+    for (const { from, to, amount, day } of transfers) {
+      const values = { kind: 'transfer', toAccountId: to.id, amount: -amount } as const;
+      await addSeries(from.id, { ...values, startDate: day });
+    }
+    for (const { id, currency, closedAt } of made) {
+      db.update(accounts).set({ currency, closedAt }).where(eq(accounts.id, id)).run();
+    }
+    const groups = made.flatMap((one, index) => [[one], made.slice(index)]);
+    for (const group of groups) {
+      const { currencies } = await read({ account: group.map(({ id }) => id).join('.') });
+      for (const { currency, days } of currencies) {
+        const own = group.filter((account) => account.currency === currency);
+        for (const { date, balance } of days) {
+          let expected = own.reduce((sum, account) => sum + account.balance, 0);
+          for (const { from, to, amount, day } of transfers) {
+            if (day > date || from.closedAt || to.closedAt) continue;
+            if (own.includes(from)) expected -= amount;
+            if (own.includes(to) && from.currency === to.currency) expected += amount;
+          }
+          expect(balance, `${currency} on ${date}`).toBe(expected);
+        }
+      }
+    }
+  });
+
   it('has nothing recurring from a closed account, on either side of a transfer', async () => {
     const from = opened({}, 50_000);
     const card = opened({ name: 'Card', type: 'credit_card' }, 0);
