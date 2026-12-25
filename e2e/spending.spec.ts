@@ -9,7 +9,7 @@ import {
 } from '../src/shared/dates';
 import type { LedgerLine } from '../src/shared/ledger';
 import { formatMoney } from '../src/shared/money';
-import { inCurrency, readLines, spent, spentBy } from './ledger';
+import { inCurrency, readLines, rowCount, spent, spentBy } from './ledger';
 import { expect, test } from './test';
 
 const thisMonth = periodOf(today(), 'month');
@@ -89,9 +89,7 @@ for (const [by, { label, keysOf }] of Object.entries(groupings)) {
     const expectLines = async () => {
       await expect(panel(page)).toContainText(`${amount}${own.length} line`);
       const grid = panel(page).getByRole('grid');
-      // The end of a long list is not known until it is reached.
-      const rows = own.length > 100 ? '-1' : String(own.length + 1);
-      await expect(grid).toHaveAttribute('aria-rowcount', rows);
+      await expect(grid).toHaveAttribute('aria-rowcount', rowCount(own.length));
       for (const { id } of own.toReversed().slice(0, 3)) {
         await expect(panel(page).locator(`tr[data-row="${id}"]`)).toBeVisible();
       }
@@ -112,8 +110,9 @@ for (const [by, { label, keysOf }] of Object.entries(groupings)) {
 
     await choose(page, 'Shares');
     const shares = page.getByRole('figure', { name: `Spending by ${by}, CAD` });
-    // Tags overlap, so theirs are bars.
-    await expect(shares.locator('.recharts-pie')).toHaveCount(by === 'tag' ? 0 : 1);
+    // Bars instead of a ring for tags, which overlap, and when more came back than was spent.
+    const isRing = by !== 'tag' && spentBy(lines, keysOf).every(({ amount }) => amount >= 0);
+    await expect(shares.locator('.recharts-pie')).toHaveCount(isRing ? 1 : 0);
     const mark = shares.locator('.recharts-pie-sector path, .recharts-bar-rectangle path').first();
     await mark.scrollIntoViewIfNeeded();
     // The middle of a large slice is in the hole of the ring.
@@ -246,23 +245,44 @@ test('a view is the same again from its URL, after a reload and with Back', asyn
   await expect.poll(() => content(page)).toBe(start);
 });
 
-test('what needs a category or a look leads to the register', async ({ page, app }) => {
-  const { from, to } = periodRange(lastMonth);
-  const lines = expenses(readLines(app.databasePath, { from, to }));
-  const uncategorised = lines.filter(({ categoryId }) => categoryId === null).length;
-  const unreviewed = lines.filter(({ reviewed }) => !reviewed).length;
-  expect(uncategorised).toBeGreaterThan(0);
-  await page.goto(`/spending?period=${lastMonth}`);
-  const review = section(page).getByRole('link', { name: / to review$/ });
-  if (unreviewed > 0) await expect(review).toHaveText(new RegExp(`^${unreviewed} line`));
-  else await expect(review).toHaveCount(0);
-  await section(page)
-    .getByRole('link', { name: new RegExp(`^${uncategorised} uncategorised line`) })
-    .press('Enter');
-  await expect(page).toHaveURL(/\/transactions\?/);
-  const params = new URL(page.url()).searchParams;
-  expect(params.get('category')).toBe('none');
-  expect(params.get('date')).toBe(`${from}..${to}`);
+test('what needs a category or a look leads to its lines in the register', async ({
+  page,
+  app,
+}) => {
+  const linesOf = (period: string) =>
+    expenses(readLines(app.databasePath, periodRange(period))).filter(
+      ({ categoryId, reviewed }) => categoryId === null || !reviewed,
+    );
+  // The latest month with both, as the seeded records do not promise them for each month.
+  const period = Array.from({ length: 12 }, (_, i) => addPeriods(lastMonth, -i)).find((key) => {
+    const lines = linesOf(key);
+    return lines.some((line) => !line.categoryId) && lines.some((line) => !line.reviewed);
+  });
+  if (!period) throw new Error('No month has uncategorised lines and lines to review');
+  const { from, to } = periodRange(period);
+  const uncategorised = linesOf(period).filter(({ categoryId }) => categoryId === null);
+  const unreviewed = linesOf(period).filter(({ reviewed }) => !reviewed);
+  const cases = [
+    { lines: uncategorised, text: /^\d+ uncategorised lines?$/, name: 'category', value: 'none' },
+    { lines: unreviewed, text: /^\d+ lines? to review$/, name: 'reviewed', value: 'no' },
+  ];
+  for (const { lines, text, name, value } of cases) {
+    await page.goto(`/spending?period=${period}`);
+    const link = section(page).getByRole('link', { name: text });
+    await expect(link).toHaveText(new RegExp(`^${lines.length} `));
+    await link.press('Enter');
+    await expect(page).toHaveURL(/\/transactions\?/);
+    const params = new URL(page.url()).searchParams;
+    expect(params.get(name)).toBe(value);
+    expect(params.get('date')).toBe(`${from}..${to}`);
+    const totals = page.getByRole('group', { name: 'Totals' });
+    await expect(totals).toContainText(`${lines.length} transaction`);
+    await expect(totals.getByText('Net').locator('..')).toContainText(cad(-spent(lines)));
+    const rows = page.locator('tr[data-row]');
+    await expect(rows.first()).toBeVisible();
+    const shown = await rows.evaluateAll((all) => all.map((row) => row.getAttribute('data-row')));
+    expect(lines.map(({ id }) => id)).toEqual(expect.arrayContaining(shown));
+  }
 });
 
 test('quarters and years fit the screen in every view', async ({ page }) => {

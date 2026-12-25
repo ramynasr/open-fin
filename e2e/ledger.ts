@@ -25,3 +25,9 @@ export function spentBy(lines: LedgerLine[], keysOf: (line: LedgerLine) => strin
     .map((key) => ({ key, amount: spent(lines.filter((line) => keysOf(line).includes(key))) }))
     .sort((a, b) => b.amount - a.amount);
 }
+/**
+ * What `aria-rowcount` may be for so many lines, with the heading of the columns. Lines load 50 at a
+ * time, and how many there are is not known (-1) until the end is near on the screen.
+ */
+export const rowCount = (lines: number) =>
+  new RegExp(lines > 50 ? `^(-1|${lines + 1})$` : `^${lines + 1}$`);

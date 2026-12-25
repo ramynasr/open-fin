@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { addPeriods, periodOf, periodRange, today } from '../src/shared/dates';
 import { type Currency, formatMoney } from '../src/shared/money';
-import { earned, inCurrency, readLines, spent, spentBy } from './ledger';
+import { earned, inCurrency, readLines, rowCount, spent, spentBy } from './ledger';
 import { expect, test } from './test';
 
 const thisMonth = periodOf(today(), 'month');
@@ -72,9 +72,8 @@ test('a figure opens exactly its lines, from the chart and from the table', asyn
     for (const { id } of lines.toReversed().slice(0, 5)) {
       await expect(panel(page).locator(`tr[data-row="${id}"]`)).toBeVisible();
     }
-    // The heading of the columns is a row as well.
     const grid = panel(page).getByRole('grid');
-    await expect(grid).toHaveAttribute('aria-rowcount', String(lines.length + 1));
+    await expect(grid).toHaveAttribute('aria-rowcount', rowCount(lines.length));
   };
 
   await page.goto('/reports');
