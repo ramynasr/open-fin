@@ -21,7 +21,13 @@ import {
 /** The page has controls of its own for the dates, and is about spending only. */
 const offeredFilters = filterTypes.filter((type) => type !== 'date' && type !== 'kind');
 const unitLabels = { month: 'Month', quarter: 'Quarter', year: 'Year' } as const;
-const viewLabels = { bars: 'Over time', shares: 'Shares', list: 'List' } as const;
+const viewLabels = {
+  bars: 'Over time',
+  shares: 'Shares',
+  flow: 'Flow',
+  grid: 'Grid',
+  list: 'List',
+} as const;
 
 interface SpendingControlsProps {
   state: ReturnType<typeof readSearch>;

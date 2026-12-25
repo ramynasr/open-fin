@@ -136,7 +136,11 @@ export function ReportChart({
   );
 }
 
-const toSeries = ({ key, name, colour }: ReportGroup, values: ChartGroup['values']) => ({
+/** A group of a report as a chart draws it. */
+export const toSeries = (
+  { key, name, colour }: ReportGroup,
+  values: ChartGroup['values'],
+): ChartGroup => ({
   key,
   label: name,
   color: colour ?? undefined,

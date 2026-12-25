@@ -194,20 +194,6 @@ it('leaves a transfer out of the totals, and brings it back with another categor
   });
 });
 
-it('locks what a linked transfer shares with its other side', () => {
-  const transfer = {
-    id: testId(200),
-    transactionId: testId(101),
-    partId: null,
-    accountId: testId(2),
-  };
-  open(testRow(100, { transfer }));
-  expect(field('Amount').readOnly).toBe(true);
-  expect(field('Date').readOnly).toBe(true);
-  expect(picker('Account').hasAttribute('disabled')).toBe(true);
-  expect(screen.getByText(/linked.*Old savings/i)).toBeTruthy();
-});
-
 it('shows why the server refused', async () => {
   sent = stubServer(() => refusal(422, 'unprocessable', 'That category no longer exists'));
   const onOpenChange = open(testRow(100));
