@@ -4,17 +4,21 @@ import { toDecimal } from './money.ts';
 export type CsvCell = string | number | { amount: number } | null;
 
 /**
- * A spreadsheet runs a cell that starts like this as a formula, and a payee's name can come from
- * anywhere. An apostrophe in front keeps it text. The cost: a spreadsheet or program that reads the file
- * keeps the apostrophe, so a payee called "-Fees" comes back as "'-Fees".
+ * A spreadsheet runs a cell that starts with one of these signs as a formula, and a payee's name can
+ * come from anywhere. An apostrophe in front keeps it text. Text that starts like that with apostrophes
+ * before it gets one more, so that `readCsvText` can always give back what there was.
  */
-const startsLikeFormula = /^[=+\-@\t\r\n]/;
+const needsApostrophe = /^'*[=+\-@\t\r\n]/;
+
+/** The text of a cell as it was before it was written: without the apostrophe that was put in front. */
+export const readCsvText = (cell: string): string =>
+  cell.startsWith("'") && needsApostrophe.test(cell) ? cell.slice(1) : cell;
 
 function write(cell: CsvCell): string {
   if (cell === null) return '';
   if (typeof cell === 'number') return String(cell);
   if (typeof cell === 'object') return toDecimal(cell.amount);
-  const text = startsLikeFormula.test(cell) ? `'${cell}` : cell;
+  const text = needsApostrophe.test(cell) ? `'${cell}` : cell;
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 

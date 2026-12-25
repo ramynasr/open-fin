@@ -610,9 +610,10 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   `nested` a row per group and sub-category with a column per period. Files are UTF-8 with a byte order
   mark, so that spreadsheets read accents, with CRLF line ends (RFC 4180), ISO dates, plain decimals and
   the currency in a column. `src/shared/csv.ts` puts an apostrophe before text that a spreadsheet would
-  run as a formula; amounts are written as numbers and never get one. The apostrophe stays in the file:
-  a payee called "-Fees" comes back as "'-Fees" when the file is imported again. Use `toCsv` from there
-  for any other CSV file the app writes, or `csvStart` and `csvLine` for one written bit by bit.
+  run as a formula; amounts are written as numbers and never get one. A spreadsheet shows the apostrophe:
+  a payee called "-Fees" is "'-Fees" there. `readCsvText` takes it off again when the app reads such a
+  file. Use `toCsv` from there for any other CSV file the app writes, or `csvStart` and `csvLine` for one
+  written bit by bit.
 - Two sub-categories can have one name, so both layouts have a `Parent` and a `Group id` beside `Group`.
   Net income has no groups, so there both are empty on every row, as they are on `Refunds` and `Total`.
   Refunds shown apart are a row of their own in `nested`, of the kind `Refunds`, and a column in `flat`.
