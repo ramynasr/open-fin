@@ -91,6 +91,7 @@ test('no page shows an amount while amounts are hidden', async ({ page, freshApp
     '/transactions/transfers',
     '/accounts',
     '/trackers',
+    '/calendar',
     '/spending',
     '/reports',
     ...views,

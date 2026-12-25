@@ -273,6 +273,10 @@ describe('accounts', () => {
       ['CAD', 5],
       ['USD', 70],
     ]);
+    // The owner's own comes first.
+    await call('PATCH', '/data/preferences', { currency: 'USD' });
+    const after = (await read()).currencies;
+    expect(after.map(({ currency }) => currency)).toEqual(['USD', 'CAD']);
   });
 
   it('says when cash goes below zero and a card past its limit', async () => {
