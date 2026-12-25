@@ -82,6 +82,22 @@ it('shows what is left of a limit, where one is set', async () => {
   expect((await row('Store card')).textContent).not.toContain(' of ');
 });
 
+it('shows what goals leave of a balance, where they set some aside', async () => {
+  const saving = testAccount(1, 'Everyday', {
+    ...{ balance: 120_000, setAside: 45_000, available: 75_000, goals: ['Bike', 'Canoe'] },
+  });
+  const [cash] = list.groups;
+  const answer = { ...list, groups: [{ ...cash, accounts: [saving, testAccount(2, 'Dollars')] }] };
+  open(() => answer as AccountList);
+  expect((await row('Everyday')).textContent).toContain('$750.00 available');
+  expect((await row('Dollars')).textContent).not.toContain('available');
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Everyday' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }));
+  expect((await screen.findByRole('alertdialog')).textContent).toContain(
+    'These goals lose what they saved and spent here: Bike and Canoe.',
+  );
+});
+
 it('asks for closed and hidden accounts only when told to', async () => {
   const sent = open(() => list);
   fireEvent.click(await screen.findByRole('switch', { name: 'Show closed and hidden (1)' }));
@@ -223,6 +239,31 @@ it('puts a dragged account back when the browser takes the pointer away', async 
   expect(puts(sent)).toEqual([]);
 });
 
+it('does not send an order again that was refused during a drag that is cancelled', async () => {
+  let refuse = () => {};
+  const sent = open((request) => {
+    if (request.method === 'GET') return list;
+    return new Promise((resolve) => {
+      refuse = () => resolve(refusal(500, 'unexpected', 'Not today'));
+    });
+  });
+  fireEvent.keyDown(await screen.findByRole('button', { name: 'Move Dollars' }), {
+    key: 'ArrowUp',
+  });
+  await waitFor(() => expect(puts(sent)).toHaveLength(1));
+  expect(names()[0]).toBe('Dollars');
+  document.elementFromPoint = () => screen.getByRole('link', { name: 'Everyday' });
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'Move Dollars' }), { button: 0 });
+  document.elementFromPoint = () => screen.getByRole('link', { name: 'Everyday' });
+  fireEvent.pointerMove(window);
+  refuse();
+  expect(await screen.findByText('Not today')).toBeTruthy();
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  await waitFor(() => expect(names()[0]).toBe('Everyday'));
+  fireEvent.pointerUp(window);
+  expect(puts(sent)).toHaveLength(1);
+});
+
 it('saves the order of the accounts that are left when one was deleted during the drag', async () => {
   let { groups } = list;
   const sent = open(({ method }) => {
@@ -261,6 +302,17 @@ it('keeps a saved order even when the list cannot load again', async () => {
   await waitFor(() => expect(sent.length).toBe(3));
   await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
   expect(names()).toEqual(['Dollars', 'Everyday', 'Card', 'Store card']);
+});
+
+it.each([
+  [false, true],
+  [true, false],
+])('says that closing changes net worth, left out of it: %s', async (excludeFromNetWorth, says) => {
+  open(serverWith(testAccount(1, 'Everyday', { balance: 120_000, excludeFromNetWorth })));
+  await choose('Everyday', 'Close…');
+  const question = await screen.findByRole('alertdialog');
+  expect(question.textContent).toContain('It still has a balance of $1,200.00. Closing keeps');
+  expect(/your net worth leaves it out/.test(question.textContent)).toBe(says);
 });
 
 it.each([

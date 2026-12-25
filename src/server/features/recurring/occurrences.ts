@@ -13,7 +13,9 @@ import {
 } from '../../../shared/recurring.ts';
 import { fail } from '../../lib/errors.ts';
 import { createTransaction } from '../../lib/transactions.ts';
-import { isAfterEnd, isOver } from './generate.ts';
+import { isWhileClosed } from './closed-accounts.ts';
+import { isAfterEnd, isOver, type SeriesRow } from './generate.ts';
+import { type Paid, payOtherSide } from './other-side.ts';
 import { findAccount, transferCategory } from './series.ts';
 import { forgetPayments, payOccurrences, refuse, settle, unrefuse } from './settle.ts';
 
@@ -89,17 +91,18 @@ export function restoreOccurrence(db: Db, id: string): string[] {
     if (isOver(occurrence, of)) {
       fail(409, 'The series ends before this date', { code: 'after_end' });
     }
+    if (isWhileClosed(tx, occurrence.dueDate, of)) {
+      fail(409, 'An account of the series is closed', { code: 'account_closed' });
+    }
     setStatus(tx, id, 'open');
     return settle(tx);
   });
 }
 
-/** Adds the transaction that pays it, as if the owner had entered it by hand. */
-export function payOccurrence(
-  db: Db,
-  id: string,
-  { date, amount }: OccurrencePayment,
-): { transactionId: string } {
+/**
+ * Adds the transaction that pays it, as if the owner had entered it by hand. A transfer also arrives.
+ */
+export function payOccurrence(db: Db, id: string, { date, amount }: OccurrencePayment): Paid {
   return db.transaction((tx) => {
     const { occurrence, of } = find(tx, id, 'open');
     checkDirection(of.kind, amount);
@@ -119,18 +122,24 @@ export function payOccurrence(
       'manual',
     );
     payOccurrences(tx, [{ transactionId: transaction.id, occurrenceId: id }]);
-    return { transactionId: transaction.id };
+    return payOtherSide(tx, transaction, of);
   });
 }
 
+/** Its series ends before that day, or an account of it is closed by then. */
+const isNeverDue = (db: Db, dueDate: string, of: SeriesRow) =>
+  isAfterEnd(dueDate, of) || isWhileClosed(db, dueDate, of);
+
 /**
- * Links a transaction by hand, whatever its payee, date, amount and account. A date after the end of
- * its series can get its payment back too, although it is dismissed and cannot be restored.
+ * Links a transaction by hand, whatever its payee, date, amount and account. A date on which nothing is
+ * due any more can get its payment back too, although it is dismissed and cannot be restored.
  */
 export function linkTransaction(db: Db, id: string, transactionId: string): string[] {
   return db.transaction((tx) => {
     const { occurrence, of } = read(tx, id);
-    if (!isAfterEnd(occurrence.dueDate, of) || occurrence.status === 'paid') find(tx, id, 'open');
+    if (!isNeverDue(tx, occurrence.dueDate, of) || occurrence.status === 'paid') {
+      find(tx, id, 'open');
+    }
     const row =
       tx
         .select()
@@ -152,15 +161,32 @@ export function linkTransaction(db: Db, id: string, transactionId: string): stri
 }
 
 /**
- * Takes the payment away and remembers that it is not one of this series. After the end of the series
- * nothing is due, so there it does not ask for another payment.
+ * Takes the payment away and remembers that it is not one of this series. After the end of the series,
+ * or once an account is closed, nothing is due, so there it does not ask for another payment. With
+ * `transactionId` it refuses when something else pays it by now.
  */
-export function unlinkTransaction(db: Db, id: string): string[] {
+export function unlinkTransaction(db: Db, id: string, transactionId?: string): string[] {
   return db.transaction((tx) => {
     const { occurrence, of } = find(tx, id, 'paid');
+    if (transactionId && !isPaidBy(tx, id, transactionId)) {
+      fail(409, 'Another transaction pays this by now', { code: 'other_payment' });
+    }
     const released = forgetPayments(tx, [id]);
     for (const transactionId of released) refuse(tx, transactionId, id);
-    setStatus(tx, id, isAfterEnd(occurrence.dueDate, of) ? 'dismissed' : 'open');
+    setStatus(tx, id, isNeverDue(tx, occurrence.dueDate, of) ? 'dismissed' : 'open');
     return [...new Set([...released, ...settle(tx)])];
   });
 }
+
+const isPaidBy = (db: Db, id: string, transactionId: string) =>
+  !!db
+    .select({ id: transactions.id })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.id, transactionId),
+        eq(transactions.recurringOccurrenceId, id),
+        isNull(transactions.deletedAt),
+      ),
+    )
+    .get();

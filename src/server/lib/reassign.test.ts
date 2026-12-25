@@ -7,6 +7,7 @@ import {
   payeeAliases,
   payees,
   plannedItems,
+  recurringDismissals,
   recurringOccurrences,
   recurringSeries,
   rules,
@@ -17,7 +18,13 @@ import {
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
-import { reassignCategory, reassignPayee, reassignTag, renamePayeeInRules } from './reassign.ts';
+import {
+  forgetAccount,
+  reassignCategory,
+  reassignPayee,
+  reassignTag,
+  renamePayeeInRules,
+} from './reassign.ts';
 import {
   addAccount,
   addCategory,
@@ -256,6 +263,27 @@ it('follows a payee in rules, which know it by its name', () => {
   expect(actionsOf(other)).toEqual({ payeeName: 'Bakery', reviewed: true });
 });
 
+it('keeps the name of a merged payee as another spelling of the one that stays', () => {
+  const [old, next, last] = ['Grocer 042', 'Grocer', 'The Grocer'].map((name) =>
+    addPayee(db, name),
+  );
+  const aliases = () =>
+    db
+      .select()
+      .from(payeeAliases)
+      .all()
+      .map(({ match, pattern, payeeId }) => [match, pattern, payeeId]);
+  if (!old || !next || !last) throw new Error('No payees');
+  reassignPayee(db, old.id, next.id);
+  expect(aliases()).toEqual([['exact', 'grocer 042', next.id]]);
+  reassignPayee(db, next.id, last.id);
+  reassignPayee(db, last.id, null);
+  expect(aliases()).toEqual([
+    ['exact', 'grocer 042', last.id],
+    ['exact', 'grocer', last.id],
+  ]);
+});
+
 it.each([
   ['category', addCategory, reassignCategory],
   ['payee', addPayee, reassignPayee],
@@ -377,6 +405,103 @@ it('moves a tag, also where both were present', () => {
   db.delete(tags).run();
 });
 
+describe('an account', () => {
+  it('goes from stored filters, and one about no other account finds nothing', () => {
+    const other = addAccount(db).id;
+    const save = (name: string, filter: Record<string, unknown>, position: number) =>
+      db.insert(savedFilters).values({ name, filter, position }).run();
+    save('Both', { accountIds: [accountId, other] }, 0);
+    save('Only', { accountIds: [accountId], flagged: true }, 1);
+    save('Not', { accountIds: [accountId, other], exclude: ['accounts'] }, 2);
+    forgetAccount(db, accountId);
+    const saved = db.select().from(savedFilters).orderBy(savedFilters.position).all();
+    expect(saved.map((row) => row.filter)).toEqual([
+      { accountIds: [other] },
+      { accountIds: [accountId], flagged: true },
+      { accountIds: [other], exclude: ['accounts'] },
+    ]);
+  });
+});
+
+describe('a merge of what a filter leaves out into what it wants', () => {
+  /** Merges `from` into `to` and gives the filter as it is stored after, in either table. */
+  function afterMerge(
+    list: 'categories' | 'payees' | 'tags',
+    filter: (from: string, to: string) => Record<string, unknown>,
+  ) {
+    const add = { categories: addCategory, payees: addPayee, tags: addTag }[list];
+    const merge = { categories: reassignCategory, payees: reassignPayee, tags: reassignTag }[list];
+    const [from, to] = [add(db, 'From').id, add(db, 'To').id];
+    db.delete(savedFilters).run();
+    db.delete(savedReports).run();
+    const stored = filter(from, to);
+    db.insert(savedFilters).values({ name: 'F', filter: stored }).run();
+    db.insert(savedReports)
+      .values({ name: 'R', config: { type: 'net', filter: stored } })
+      .run();
+    merge(db, from, to);
+    const found = db.select().from(savedFilters).get()?.filter;
+    expect(db.select().from(savedReports).get()?.config).toEqual({ type: 'net', filter: found });
+    db.delete({ categories, payees, tags }[list]).where(sql`id in (${from}, ${to})`).run();
+    return { found, to };
+  }
+
+  it.each([
+    ['categories', 'categoryIds'],
+    ['payees', 'payeeIds'],
+    ['tags', 'tagIds'],
+  ] as const)('goes on finding what it wants: %s', (list, field) => {
+    const simple = afterMerge(list, (from, to) => ({
+      [field]: [to],
+      except: { [field]: [from] },
+    }));
+    expect(simple.found).toEqual({ [field]: [simple.to] });
+    // Whichever of the two goes, and with what else is left out in its place.
+    const other = afterMerge(list, (from, to) => ({
+      text: 'x',
+      [field]: [from, 'a'],
+      except: { [field]: [to, 'b'], accountIds: ['c'] },
+    }));
+    expect(other.found).toEqual({
+      text: 'x',
+      [field]: [other.to, 'a'],
+      except: { [field]: ['b'], accountIds: ['c'] },
+    });
+    // Both leave out here, so there is nothing to choose between.
+    const turned = afterMerge(list, (from, to) => ({
+      [field]: [to],
+      exclude: [list],
+      except: { [field]: [from] },
+    }));
+    expect(turned.found).toEqual({
+      [field]: [turned.to],
+      exclude: [list],
+      except: { [field]: [turned.to] },
+    });
+  });
+
+  it('goes for a category without what is under it as well', () => {
+    const own = afterMerge('categories', (from, to) => ({
+      categoryIds: [to],
+      except: { ownCategoryIds: [from] },
+    }));
+    expect(own.found).toEqual({ categoryIds: [own.to] });
+    const whole = afterMerge('categories', (from, to) => ({
+      ownCategoryIds: [to],
+      except: { categoryIds: [from] },
+    }));
+    expect(whole.found).toEqual({ ownCategoryIds: [whole.to] });
+  });
+
+  it('keeps what the filter said before: only what is under a category', () => {
+    const { found, to } = afterMerge('categories', (from, to) => ({
+      categoryIds: [from, to],
+      except: { ownCategoryIds: [to] },
+    }));
+    expect(found).toEqual({ categoryIds: [to], except: { ownCategoryIds: [to] } });
+  });
+});
+
 it('names what can now pay the series that came to a payee, and nothing else of it', () => {
   const [from, to] = [addPayee(db, 'Brick Parsnip').id, addPayee(db, 'Brick Parsnip Inc').id];
   const series = db
@@ -400,4 +525,30 @@ it('names what can now pay the series that came to a payee, and nothing else of 
   add('2026-03-10', { deletedAt: '2026-03-10T00:00:00Z' });
   expect(reassignPayee(db, from, to).toSorted()).toEqual(near.toSorted());
   expect(reassignPayee(db, to, null)).toHaveLength(5);
+});
+
+it('keeps dismissed for a payee what was dismissed for the one it had', () => {
+  const [from, to] = [addPayee(db, 'Toasty Badger').id, addPayee(db, 'Toasty Badger Gas').id];
+  const add = (...signatures: string[]) =>
+    db
+      .insert(recurringDismissals)
+      .values(signatures.map((signature) => ({ signature })))
+      .run();
+  const stored = () =>
+    db
+      .select()
+      .from(recurringDismissals)
+      .all()
+      .map(({ signature }) => signature)
+      .toSorted();
+  // The second one is there for both.
+  add(
+    `${from}:${accountId}:out:any`,
+    `${from}:${accountId}:out:-900`,
+    `${to}:${accountId}:out:-900`,
+  );
+  reassignPayee(db, from, to);
+  expect(stored()).toEqual([`${to}:${accountId}:out:-900`, `${to}:${accountId}:out:any`]);
+  reassignPayee(db, to, null);
+  expect(stored()).toEqual([]);
 });

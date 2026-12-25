@@ -113,13 +113,35 @@ describe('the offer of a rule', () => {
   });
 
   it('names a rule for some amounts or accounts that will no longer decide', async () => {
-    const rule = { name: 'Catering', actions: { categoryId: testId(14) } };
+    const rule = {
+      name: 'Catering',
+      actions: { categoryId: testId(14) },
+      isLimited: true,
+      isUnsure: false,
+    };
     await offer(testRow(100), [{ ...onText, over: [rule] }]);
     await screen.findByText(/It wins over “Catering”, whatever the amount or account\.$/);
     await offerRule(client, testRow(100), pages);
     cleanup();
     await offer(testRow(100), [{ ...onText, over: [rule, rule, rule] }]);
     await screen.findByText(/It wins over “Catering” and 2 more, whatever/);
+    await offerRule(client, testRow(100), pages);
+    cleanup();
+    const unsure = { ...rule, name: 'Bakers', isUnsure: true };
+    await offer(testRow(100), [{ ...onText, over: [unsure, rule, unsure] }]);
+    await screen.findByText(
+      /It wins over “Catering”, whatever the amount or account\. It may also win over “Bakers” and 1 more, which look for a pattern in the payee\.$/,
+    );
+    await offerRule(client, testRow(100), pages);
+    cleanup();
+    await offer(testRow(100), [{ ...onText, over: [rule, { ...rule, isLimited: false }] }]);
+    await screen.findByText(/your rules\. It wins over “Catering” and 1 more\.$/);
+    await offerRule(client, testRow(100), pages);
+    cleanup();
+    await offer(testRow(100), [{ ...onText, over: [unsure] }]);
+    await screen.findByText(
+      /your rules\. It may win over “Bakers”, which looks for a pattern in the payee\.$/,
+    );
   });
 
   it('changes a rule and nothing else about it, and opens it', async () => {
@@ -129,7 +151,7 @@ describe('the offer of a rule', () => {
     });
     const actions = { payeeName: 'Harbour Bakery', categoryId: testId(11) };
     const { sent } = await offer(testRow(100), [
-      { kind: 'change', rule, actions, givesPayee: true },
+      { kind: 'change', rule, actions, givesPayee: true, filesImports: false },
     ]);
     await screen.findByText(like);
     expect(screen.getByText(/changes your rule “Bread”, which gives this payee/)).toBeTruthy();
@@ -139,6 +161,23 @@ describe('the offer of a rule', () => {
     expect(sent).toEqual([{ method: 'PATCH', path: `/api/rules/${testId(60)}`, body }]);
     press('Open rule');
     expect(pages.openRule).toHaveBeenCalledWith(testId(60));
+  });
+
+  it('says that a changed rule for entries by hand files imports too, when it does', async () => {
+    const conditions = looksFor('payee', 'exact', 'Harbour Bakery');
+    const rule = stored({ conditions, applyToManual: true });
+    const change = (filesImports: boolean): RuleOffer => ({
+      ...{ kind: 'change', rule, givesPayee: false, filesImports },
+      actions: { categoryId: testId(11) },
+    });
+    const { sent } = await offer(testRow(100), [change(true), change(false)]);
+    await screen.findByText(byHand);
+    const changes = 'This changes your rule for this payee.';
+    screen.getByText(`${changes} It also files imports that come with this name.`);
+    // Another rule files those by now, so this asks once more.
+    press('Always');
+    await screen.findByText(changes);
+    expect(sent).toEqual([]);
   });
 
   it('promises nothing without a rule that does it, and leads to the form', async () => {
@@ -152,7 +191,10 @@ describe('the offer of a rule', () => {
 
   it('asks again when it would be another rule by now', async () => {
     const actions = { categoryId: testId(11) };
-    const change = { kind: 'change', rule: stored(), actions, givesPayee: false } as const;
+    const change: RuleOffer = {
+      ...{ kind: 'change', rule: stored(), givesPayee: false, filesImports: false },
+      actions,
+    };
     const { sent } = await offer(testRow(100), [onText, change]);
     await screen.findByText(
       'This makes a rule for bank texts with “HB QUAY”, at the top of your rules.',
@@ -302,6 +344,11 @@ describe('in the register', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(table));
 
-    expect(screen.queryByRole('button', { name: 'Actions for Market Hall' })).toBeNull();
+    // Rules pass over a split, so its menu has only the rest.
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Market Hall' }));
+    await screen.findByRole('menu', { name: 'Actions for Market Hall' });
+    expect(screen.getAllByRole('menuitem').map(({ textContent }) => textContent)).toEqual([
+      'Link to a recurring series…',
+    ]);
   });
 });

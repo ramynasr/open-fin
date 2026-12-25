@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { Plus, Wallet } from 'lucide-react';
+import { FileInput, Plus, Wallet } from 'lucide-react';
 import { useId, useMemo, useRef, useState } from 'react';
 import {
   type Account,
@@ -11,17 +11,17 @@ import {
 import { Sparkline } from '@/web/components/charts/sparkline';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { Money } from '@/web/components/money';
+import { MoveHandle } from '@/web/components/move-handle';
 import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState } from '@/web/components/states';
 import { Badge } from '@/web/components/ui/badge';
-import { Button } from '@/web/components/ui/button';
+import { Button, buttonVariants } from '@/web/components/ui/button';
 import { Label } from '@/web/components/ui/label';
 import { Switch } from '@/web/components/ui/switch';
 import { useAccountDialogs } from './account-dialogs';
 import { AccountFormDialog } from './account-form';
 import { AccountMenu } from './account-menu';
 import { describeAccount, kindLabels } from './labels';
-import { MoveHandle } from './move-handle';
 import { accountsQuery, useReorder } from './queries';
 import { useKeptFocus } from './use-kept-focus';
 
@@ -103,6 +103,7 @@ export function AccountsPage() {
           <>
             <Money amount={account.balance} currency={account.currency} className="font-semibold" />
             <CreditLeft account={account} />
+            <LeftByGoals account={account} />
           </>
         ),
       },
@@ -122,7 +123,17 @@ export function AccountsPage() {
     <PageShell
       title="Accounts"
       description="What you hold and what you owe, account by account."
-      actions={rows.length > 0 && add}
+      actions={
+        rows.length > 0 && (
+          <>
+            <Link to="/settings/import" className={buttonVariants({ variant: 'outline' })}>
+              <FileInput />
+              Import
+            </Link>
+            {add}
+          </>
+        )
+      }
     >
       <section
         ref={box}
@@ -247,6 +258,15 @@ function CreditLeft({ account }: { account: Account }) {
   );
 }
 
+function LeftByGoals({ account: { setAside, available, currency } }: { account: Account }) {
+  if (setAside === 0) return null;
+  return (
+    <span className="block whitespace-normal text-xs text-muted-foreground">
+      <Money amount={available} currency={currency} className="text-foreground" /> available
+    </span>
+  );
+}
+
 function Trend({ values }: { values: readonly (number | null)[] }) {
   return (
     <span className="block h-7">
@@ -267,6 +287,7 @@ function AccountCard({ account, actions }: { account: ListedAccount; actions: Re
         <div className="min-w-0 flex-1 text-xs text-muted-foreground">
           <p className="truncate">{describeAccount(account)}</p>
           <CreditLeft account={account} />
+          <LeftByGoals account={account} />
         </div>
         <span className="w-16 shrink-0">
           <Trend values={trend} />

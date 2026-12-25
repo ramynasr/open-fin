@@ -14,7 +14,8 @@ export const examples: [search: string, meaning: string][] = [
   ['category:groceries', 'A category and what is under it'],
   ['category:=food', 'Only what is directly in it'],
   ['payee:"Harbour Bakery"', 'A name with spaces'],
-  ['tag:cottage,work', 'Either of two. Also account:'],
+  ['tag:cottage,work', 'Either of two'],
+  ['account:everyday', 'An account'],
   ['payee:none', 'Without a payee. Also category: and tag:'],
   ['-category:fuel', 'All but this'],
   ['amount:>50', 'More than 50, in or out. Also <=20 and 50..100'],
@@ -25,7 +26,8 @@ export const examples: [search: string, meaning: string][] = [
   ['not:reviewed', 'The opposite'],
 ];
 
-export function SearchHelp() {
+/** On the page of one account, a search cannot name another. */
+export function SearchHelp({ isOneAccount }: { isOneAccount: boolean }) {
   return (
     <Popover>
       <PopoverTrigger render={<InputGroupButton size="icon-xs" aria-label="How to search" />}>
@@ -41,16 +43,18 @@ export function SearchHelp() {
           search, so use whichever is quicker.
         </PopoverDescription>
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
-          {examples.map(([search, meaning]) => (
-            <div key={search} className="contents">
-              <dt>
-                <code className="rounded bg-muted px-1.5 py-0.5 text-xs whitespace-nowrap">
-                  {search}
-                </code>
-              </dt>
-              <dd className="text-xs/5 text-muted-foreground">{meaning}</dd>
-            </div>
-          ))}
+          {examples
+            .filter(([search]) => !(isOneAccount && search.startsWith('account:')))
+            .map(([search, meaning]) => (
+              <div key={search} className="contents">
+                <dt>
+                  <code className="rounded bg-muted px-1.5 py-0.5 text-xs whitespace-nowrap">
+                    {search}
+                  </code>
+                </dt>
+                <dd className="text-xs/5 text-muted-foreground">{meaning}</dd>
+              </div>
+            ))}
         </dl>
       </PopoverContent>
     </Popover>

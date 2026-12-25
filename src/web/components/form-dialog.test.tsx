@@ -356,6 +356,18 @@ it.each(['form', 'question'] as const)(
   },
 );
 
+it('dims the form behind the question that it asks', () => {
+  const dimmed = () => document.querySelectorAll('[data-slot="dialog-overlay"]').length;
+  render(
+    <FormDialog open dirty title="Edit tag" onOpenChange={vi.fn()} onSubmit={vi.fn()}>
+      <input aria-label="Name" />
+    </FormDialog>,
+  );
+  expect(dimmed()).toBe(1);
+  press('Cancel');
+  expect(dimmed()).toBe(2);
+});
+
 it('locks a typed confirmation until the exact name is entered', () => {
   const onConfirm = vi.fn();
   render(
@@ -379,4 +391,24 @@ it('locks a typed confirmation until the exact name is entered', () => {
   expect(confirm.disabled).toBe(false);
   submit();
   expect(onConfirm).toHaveBeenCalledOnce();
+});
+
+it('has room for a choice below the question, outside its description', () => {
+  render(
+    <ConfirmDialog
+      open
+      onOpenChange={vi.fn()}
+      title="Undo import"
+      description="Seven will go."
+      confirmLabel="Undo"
+      onConfirm={vi.fn()}
+    >
+      <fieldset>
+        <legend>Changed ones</legend>
+      </fieldset>
+    </ConfirmDialog>,
+  );
+  const choice = screen.getByRole('group', { name: 'Changed ones' });
+  expect(choice.closest('p')).toBeNull();
+  expect(screen.getByText('Seven will go.').contains(choice)).toBe(false);
 });

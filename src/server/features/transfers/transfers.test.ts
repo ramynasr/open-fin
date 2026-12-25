@@ -1,8 +1,13 @@
 import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../../../db/client.ts';
-import { transactions as table, transferRejections, transfers } from '../../../db/schema/index.ts';
-import { addDays } from '../../../shared/dates.ts';
+import {
+  payees,
+  transactions as table,
+  transferRejections,
+  transfers,
+} from '../../../db/schema/index.ts';
+import { addDays, today } from '../../../shared/dates.ts';
 import { newId } from '../../../shared/ids.ts';
 import type { Transaction } from '../../../shared/transactions.ts';
 import type {
@@ -22,6 +27,7 @@ import {
   testApp,
 } from '../../lib/testing.ts';
 import { createTransaction, updateEach, updateTransactions } from '../../lib/transactions.ts';
+import { readLinked } from '../transactions/links.ts';
 import { linkLines } from './link.ts';
 
 let db: Db;
@@ -315,6 +321,25 @@ describe('taking back a link', () => {
   });
 });
 
+it('tells which transactions are linked, as a whole or by a part', () => {
+  const link = (outTransactionId: string, inTransactionId: string) =>
+    db.insert(transfers).values({ outTransactionId, inTransactionId }).run();
+  const [whole, side, alone] = [add(everyday, -100), add(savings, 100), add(everyday, -100)];
+  link(whole, side);
+  const day = { accountId: everyday, date: '2026-03-10' };
+  const parts = [{ amount: -200 }, { amount: -300 }];
+  const split = createTransaction(db, { ...day, amount: -500, parts }, 'manual').id;
+  const part = db.select().from(table).where(eq(table.parentId, split)).get()?.id ?? '';
+  link(part, add(savings, 200));
+  // A link does not count while the other side is deleted.
+  const [left, deleted] = [add(everyday, -700), add(savings, 700)];
+  link(left, deleted);
+  updateTransactions(db, [deleted], { deletedAt: '2026-03-30T00:00:00Z' }, 'manual');
+  const ids = [whole, side, alone, split, left];
+  expect([...readLinked(db, ids)].sort()).toEqual([whole, side, split].sort());
+  expect(readLinked(db, [])).toEqual(new Set());
+});
+
 describe('linking for an import or a rule', () => {
   const codeOf = (run: () => unknown) => {
     try {
@@ -506,6 +531,24 @@ describe('rules on a side of a transfer', () => {
       expect(stored(out)?.derivedExclusions).toEqual(['excludeFromReports']);
     });
 
+    it('get back the exclusion that a rule names as off, right after the link', async () => {
+      await addRule({ categoryId: food, excludeFromReports: false });
+      const [draft, into] = [await incoming(), add(savings, 5000)];
+      const out = save(draft);
+      const ids = linkLines(db, [out, into], 'import');
+      expect(stored(out)).toMatchObject(leftOut);
+      const { ruleExclusions: exclusions } = draft;
+      updateEach(db, [{ id: out, changes: {}, exclusions }], 'rule');
+      expect(stored(out)).toMatchObject({
+        ...{ categoryId: move, excludeFromPlan: true, excludeFromReports: false },
+      });
+      const before = [stored(out), stored(into), links()];
+      const heard = await heardDuring(() => announce(ids, draft.ruleIds));
+      expect(heard).toEqual([[out, into].toSorted()]);
+      await runAll(false);
+      expect([stored(out), stored(into), links()], 'nothing waits for a run').toEqual(before);
+    });
+
     it('leave a side that is linked by the time the bank posts it', async () => {
       const [out, into] = [add(everyday, -5000, { status: 'pending' }), add(savings, 5000)];
       linkLines(db, [out, into], 'import');
@@ -545,7 +588,28 @@ describe('rules on a side of a transfer', () => {
     });
     for (const entered of made) expect(entered).toMatchObject(sideOfRule);
     expect(await read(there)).toMatchObject({ categoryId: move, ...leftOut, tagIds: [] });
-    expect(heard).toEqual([[made[0]?.id], [there], [made[1]?.id], [part]]);
+    // One event for each entry, with both sides.
+    const idsOf = (index: number, other: string) => [made[index]?.id ?? '', other].toSorted();
+    expect(heard).toEqual([idsOf(0, there), idsOf(1, part)]);
+  });
+
+  it('is told once about a side that also turns out to pay a bill', async () => {
+    const date = today();
+    const pay = {
+      ...{ kind: 'income', payeeName: 'Quay Office', amount: 5000, accountId: savings },
+      ...{ schedule: { every: 'day', interval: 60 }, startDate: date },
+    };
+    await call('POST', 'recurring', pay, 201);
+    const payeeId = db.select().from(payees).where(eq(payees.name, 'Quay Office')).get()?.id;
+    // Nobody was told about it, so it is matched when the next thing happens.
+    const there = add(savings, 5000, { date, payeeId });
+    let entered: Transaction | undefined;
+    const heard = await heardDuring(async () => {
+      const entry = { date, accountId: everyday, amount: -5000, transfer: { lineId: there } };
+      entered = await call('POST', 'transactions', entry, 201);
+    });
+    expect(stored(there)?.recurringOccurrenceId).toBeTruthy();
+    expect(heard).toEqual([[entered?.id, there].toSorted()]);
   });
 });
 

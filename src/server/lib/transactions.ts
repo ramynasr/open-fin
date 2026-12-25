@@ -3,6 +3,7 @@ import type { Db } from '../../db/client.ts';
 import { transactionExternalIds, transactions, transactionTags } from '../../db/schema/index.ts';
 import { today } from '../../shared/dates.ts';
 import { exclusionsFrom } from '../../shared/exclusions.ts';
+import { newId } from '../../shared/ids.ts';
 import {
   type ExclusionField,
   exclusionFields,
@@ -94,16 +95,44 @@ const manualFieldOf: { [key in keyof TransactionChanges]?: ManualField } = {
  * an exclusion that is given, even `false`, takes the place of the one a transfer gets.
  */
 export function createTransaction(db: Db, values: NewTransaction, by: ChangedBy): Row {
-  const { parts = [], externalIds = [], ...own } = values;
+  return createTransactions(db, [values], by)[0] as Row;
+}
+
+/** So many rows go into one statement. SQLite allows some 32,000 values. */
+const groupSize = 500;
+
+/** `createTransaction` for many, such as those of a file, in the order given. Adds all or none. */
+export function createTransactions(db: Db, list: NewTransaction[], by: ChangedBy): Row[] {
   return db.transaction((tx) => {
-    const row = insertRow(tx, own, by, readCategoryTree(tx));
-    const { id: transactionId, accountId } = row;
-    for (const known of externalIds) {
-      tx.insert(transactionExternalIds)
-        .values({ ...known, accountId, transactionId })
-        .run();
+    const tree = readCategoryTree(tx);
+    const added: Row[] = [];
+    for (let start = 0; start < list.length; start += groupSize) {
+      const group = list.slice(start, start + groupSize);
+      const values = group.map(({ parts, externalIds, tagIds, ...own }) => ({
+        ...newRow({ ...own, tagIds }, by, tree),
+        id: newId(),
+      }));
+      const rows = tx.insert(transactions).values(values).returning().all();
+      // SQLite does not promise to return them in order.
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      const ordered = values.map(({ id }) => byId.get(id) as Row);
+
+      const ids = group.flatMap(({ externalIds = [] }, index) => {
+        const { id: transactionId, accountId } = ordered[index] as Row;
+        return externalIds.map((known) => ({ ...known, accountId, transactionId }));
+      });
+      const tags = group.flatMap(({ tagIds = [] }, index) => tagsOf(ordered[index] as Row, tagIds));
+      for (let from = 0; from < ids.length; from += groupSize) {
+        const some = ids.slice(from, from + groupSize);
+        tx.insert(transactionExternalIds).values(some).run();
+      }
+      addTags(tx, tags);
+      for (const [index, { parts = [] }] of group.entries()) {
+        const row = ordered[index] as Row;
+        added.push(parts.length > 0 ? setParts(tx, row.id, parts, by) : row);
+      }
     }
-    return parts.length > 0 ? setParts(tx, transactionId, parts, by) : row;
+    return added;
   });
 }
 
@@ -139,6 +168,9 @@ export function refuseOutdated(db: Db, transactionId: string, { amount, parts }:
     fail(409, 'This transaction was changed elsewhere meanwhile', { code: 'split_changed' });
   }
 }
+
+const tagsOf = ({ id }: Row, tagIds: string[]) =>
+  [...new Set(tagIds)].map((tagId): TagPair => [id, tagId]);
 
 /**
  * Splits a transaction into parts and returns it. Parts with an `id` are changed, the others added,
@@ -219,12 +251,24 @@ function addsUp(amount: number, parts: NewPart[]): boolean {
   return parts.reduce((sum, part) => sum + BigInt(part.amount), 0n) === BigInt(amount);
 }
 
-function insertRow(
-  db: Db,
-  { tagIds = [], categorySource, manualFields: chosen = [], ...values }: NewRow & OnlyWhenNew,
+type Values = NewRow & OnlyWhenNew;
+
+function insertRow(db: Db, values: Values, by: ChangedBy, tree: CategoryTree): Row {
+  const row = db
+    .insert(transactions)
+    .values(newRow(values, by, tree))
+    .returning()
+    .get();
+  addTags(db, tagsOf(row, values.tagIds ?? []));
+  return row;
+}
+
+/** All that follows from what was given: exclusions, who chose the category, what is by hand. */
+function newRow(
+  { tagIds = [], categorySource, manualFields: chosen = [], ...values }: Values,
   by: ChangedBy,
   tree: CategoryTree,
-): Row {
+): NewRow {
   const { derivedExclusions, ...exclusions } = defaultExclusions(tree, values.categoryId);
   const blank = { payeeId: null, categoryId: null, notes: null, reviewed: false, ...exclusions };
   const given = withoutUndefined(values);
@@ -234,25 +278,15 @@ function insertRow(
   if (tagIds.length > 0) touched.push('tagIds');
   const isChosen = (field: ManualField) => chosen.includes(field);
   const source = isChosen('category') ? 'manual' : (categorySource ?? by);
-
-  const row = db
-    .insert(transactions)
-    .values({
-      ...blank,
-      ...given,
-      categorySource: values.categoryId ? source : null,
-      manualFields: markedBy(by === 'manual' ? touched : [], chosen),
-      derivedExclusions: derivedExclusions.filter(
-        (field) => !touched.includes(field) && !isChosen(field),
-      ),
-    })
-    .returning()
-    .get();
-  addTags(
-    db,
-    [...new Set(tagIds)].map((tagId) => [row.id, tagId]),
-  );
-  return row;
+  return {
+    ...blank,
+    ...given,
+    categorySource: values.categoryId ? source : null,
+    manualFields: markedBy(by === 'manual' ? touched : [], chosen),
+    derivedExclusions: derivedExclusions.filter(
+      (field) => !touched.includes(field) && !isChosen(field),
+    ),
+  };
 }
 
 /**

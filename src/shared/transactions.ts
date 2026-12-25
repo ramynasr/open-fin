@@ -3,6 +3,7 @@ import { type Filter, filterSchema, noRecords, withPicked } from './filters.ts';
 import { idSchema } from './ids.ts';
 import { type ExclusionField, transactionFlags, transactionStatuses } from './lists.ts';
 import type { Currency } from './money.ts';
+import type { Reference } from './reference.ts';
 import { transferInput } from './transfers.ts';
 
 export const sortKeys = ['date', 'amount', 'payee'] as const;
@@ -13,6 +14,7 @@ export const registerViews = ['review'] as const;
 const view = z.enum(registerViews).optional();
 /** What the register filters by: the filter every page has, and its own view. */
 export type RegisterFilter = Filter & { view?: (typeof registerViews)[number] };
+export const registerFilterSchema = filterSchema.safeExtend({ view });
 
 /** The filter within one account, whatever it says about accounts itself. */
 export const inAccount = ({ view, ...filter }: RegisterFilter, id: string): RegisterFilter => ({
@@ -169,6 +171,10 @@ export interface BulkDeletionCheck {
   /** How many are linked, or have a part that is, to a transaction that is not deleted with them. */
   transferSides: number;
 }
+/** `POST /api/transactions/export`, for the selected rows. With GET it takes the filter instead. */
+export const exportSelected = z.strictObject({ target: bulkTarget });
+/** What the file of an export is called. */
+export const exportName = (today: string) => `transactions-${today}.csv`;
 /** `POST /api/transactions/bulk/restore`, with the ids that the deletion gave. */
 export const bulkRestore = z.strictObject({ ids: z.array(idSchema).min(1) });
 
@@ -232,6 +238,8 @@ export interface TransferLink {
 /** One movement on one account, with the parts it is split into, if any. */
 export interface Transaction extends TransactionPart {
   accountId: string;
+  /** That of its account, for its own amount, those of its parts and the balance. */
+  currency: Currency;
   date: string;
   payeeId: string | null;
   payeeName: string | null;
@@ -270,6 +278,14 @@ export interface TransactionPage {
   items: TransactionRow[];
   /** Null on the last page. */
   nextCursor: string | null;
+}
+
+/**
+ * `GET /api/transactions/recent`: the first rows of the register, with the accounts and categories
+ * that they name, so that they can be drawn without a second request.
+ */
+export interface RecentTransactions extends Pick<Reference, 'accounts' | 'categories'> {
+  items: TransactionRow[];
 }
 
 /**

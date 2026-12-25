@@ -3,7 +3,7 @@ import type { Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { ZodError } from 'zod';
 
-type FailureStatus = 400 | 404 | 409 | 422;
+type FailureStatus = 400 | 404 | 409 | 413 | 422;
 
 class Failure extends HTTPException {
   readonly code: string | undefined;

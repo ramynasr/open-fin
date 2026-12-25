@@ -11,6 +11,7 @@ import {
   type LedgerFilter,
   ledgerLines,
   matchedTransactions,
+  readBalances,
   recordsBegin,
   sumByAccount,
   sumByCategory,
@@ -44,6 +45,57 @@ const spend = (amount: number, values: Partial<Parameters<typeof addTransaction>
   addTransaction(db, { accountId: chequing, amount, ...values });
 const amounts = (filter: Partial<LedgerFilter> = {}) =>
   ledgerLines(db, { scope: 'all', ...filter }).map((line) => line.amount);
+
+describe('a line', () => {
+  const both = { from: '2026-04-05', to: '2026-04-05' };
+
+  it('has every field in its own type, with what a part takes from its split', () => {
+    const food = addCategory(db, 'Food').id;
+    const out = addCategory(db, 'Eating out', { parentId: food }).id;
+    const [trip, work] = [addTag(db, 'Trip').id, addTag(db, 'Work').id];
+    const { id: payeeId } = addPayee(db, 'Corner Shop');
+    const split = spend(-1000, {
+      ...{ date: '2026-04-05', payeeId, notes: 'Whole', originalDescription: 'CORNER 12' },
+      ...{ status: 'pending', reviewed: true, flag: 'red', planSection: 'bill', tagIds: [trip] },
+      parts: [
+        { amount: -700, categoryId: out, notes: 'Lunch', tagIds: [work], excludeFromPlan: true },
+        { amount: -300 },
+      ],
+    });
+    const lines = ledgerLines(db, { scope: 'all', ...both });
+    const lunch = lines.find(({ amount }) => amount === -700);
+    const rest = lines.find(({ amount }) => amount === -300);
+    const shared = {
+      ...{ transactionId: split.id, parentId: split.id, accountId: chequing, currency: 'CAD' },
+      ...{ date: '2026-04-05', payeeId, payeeName: 'Corner Shop', kind: 'expense' },
+      ...{ originalDescription: 'CORNER 12', status: 'pending', reviewed: true, flag: 'red' },
+      ...{ recurringOccurrenceId: null, planSection: 'bill', countsAs: 'expense', inReports: true },
+    };
+    expect({ ...lunch, tagIds: lunch?.tagIds.toSorted() }).toEqual({
+      ...{ ...shared, id: lunch?.id, amount: -700, notes: 'Lunch', inPlan: false },
+      ...{ categoryId: out, rootCategoryId: food, categoryPath: [food, out] },
+      tagIds: [trip, work].toSorted(),
+    });
+    expect(rest).toEqual({
+      ...{ ...shared, id: rest?.id, amount: -300, notes: null, inPlan: true, tagIds: [trip] },
+      ...{ categoryId: null, rootCategoryId: null, categoryPath: [] },
+    });
+  });
+
+  it('has nothing where nothing was given', () => {
+    const { id } = spend(250, { date: '2026-04-05', excludeFromReports: true });
+    expect(ledgerLines(db, { scope: 'all', ...both })).toEqual([
+      {
+        ...{ id, transactionId: id, parentId: null, accountId: chequing, currency: 'CAD' },
+        ...{ date: '2026-04-05', amount: 250, payeeId: null, payeeName: null, tagIds: [] },
+        ...{ categoryId: null, rootCategoryId: null, categoryPath: [], kind: 'income' },
+        ...{ countsAs: null, notes: null, originalDescription: null, status: 'cleared' },
+        ...{ reviewed: false, flag: null, recurringOccurrenceId: null, planSection: null },
+        ...{ inPlan: true, inReports: false },
+      },
+    ]);
+  });
+});
 
 describe('matched transactions', () => {
   it('are found once, with what their matching lines add up to', () => {
@@ -161,6 +213,15 @@ describe('the day the records begin', () => {
     // The parts of a deleted split stay, but are no records.
     spend(-3, { date: '2024-06-01', deletedAt: '2026-01-01', parts: [{ amount: -3 }] });
     expect(recordsBegin(db)).toBe('2025-03-01');
+  });
+
+  it('is for the plan that of an account in the plan', () => {
+    const unplanned = addAccount(db, { name: 'Old', excludeFromPlan: true }).id;
+    spend(-1, { date: '2023-01-01', accountId: unplanned });
+    expect(recordsBegin(db, 'plan')).toBeNull();
+    const shared = addAccount(db, { name: 'Shared', excludeFromReports: true }).id;
+    spend(-1, { date: '2024-01-01', accountId: shared });
+    expect([recordsBegin(db, 'plan'), recordsBegin(db)]).toEqual(['2024-01-01', '2023-01-01']);
   });
 });
 
@@ -676,6 +737,36 @@ describe('balances', () => {
     expect(accountBalance(db, chequing, '2026-03-09')).toBe(5);
     setOpeningBalance(db, chequing, '2026-03-10', 6);
     expect(accountBalance(db, chequing, '2026-03-09'), 'an opening balance is its own').toBe(6);
+  });
+
+  it('of several accounts come from one read, each from its own records', () => {
+    const [bank, empty, unasked] = ['Bank', 'Empty', 'Unasked'].map(
+      (name) => addAccount(db, { name }).id,
+    ) as [string, string, string];
+    anchor('2026-03-02', 1000);
+    spend(-100, { status: 'pending' });
+    spend(-30, { date: '2026-02-01' });
+    // A balance from a bank leaves out what is pending.
+    saveAnchor(db, { accountId: bank, date: '2026-03-10', balance: 500, source: 'sync' });
+    spend(-7, { accountId: bank, status: 'pending' });
+    spend(-9, { accountId: unasked });
+
+    const balances = readBalances(db, [bank, chequing, empty]);
+    expect([...balances.keys()]).toEqual([bank, chequing, empty]);
+    const on = (id: string, day: string) => balances.get(id)?.on(day);
+    expect(['2026-01-31', '2026-02-01', '2026-03-10'].map((day) => on(chequing, day))).toEqual([
+      null,
+      1000,
+      900,
+    ]);
+    expect(on(bank, '2026-03-10')).toBe(493);
+    expect(on(empty, '2026-03-10')).toBe(0);
+    expect([...balances.values()].map(({ since }) => since)).toEqual([
+      '2026-03-10',
+      '2026-02-01',
+      null,
+    ]);
+    expect(readBalances(db, []).size).toBe(0);
   });
 
   it('can be asked for in any order', () => {

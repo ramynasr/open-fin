@@ -1,0 +1,389 @@
+import { createHash } from 'node:crypto';
+import type { AccountKind } from '../../../shared/accounts.ts';
+import { type CsvMapping, type Delimiter, delimiters } from '../../../shared/imports.ts';
+import {
+  amountColumns,
+  amountNames,
+  balanceNames,
+  type Column,
+  clean,
+  creditNames,
+  currencyNames,
+  dayNames,
+  debitNames,
+  findDirections,
+  layOut,
+  nameWay,
+  postedNames,
+  readsAsDate,
+  sampleSize,
+  type Way,
+  wordWay,
+} from './columns.ts';
+import {
+  type CsvReading,
+  followBalance,
+  hasManyColumns,
+  isBlank,
+  looksLikeRow,
+  markOf,
+  readCsv,
+  readTable,
+  textOf,
+} from './csv.ts';
+import { refuseFile } from './decode.ts';
+import { type Examined, examine, isOneWay, type Kinds } from './examine.ts';
+import { detectDateOrder, detectDecimal, parseAmount, parseDate, readsAsNumber } from './values.ts';
+
+export interface Detection extends Examined {
+  /** The best guess at how to read the file. What it takes for granted is in `questions`. */
+  mapping: CsvMapping;
+  /** The same for files with the same layout, to find the mapping that was saved for it. */
+  signature: string;
+}
+
+export function detectCsv(text: string, today: string, kinds?: Kinds): Detection {
+  const kind = typeof kinds === 'function' ? undefined : kinds;
+  const delimiter = detectDelimiter(text);
+  const table = readTable(text, delimiter);
+  const layout = findStart(table, today);
+  const { body, columns } = layOut(table, layout, today);
+  const roles = findRoles(columns, body, today);
+  const days = cellsIn(body, roles.date).filter((cell) => /\d/.test(cell));
+  const guess: CsvMapping = {
+    ...{ format: 'csv', delimiter, ...layout, ...roles },
+    dateOrder: detectDateOrder(days, today)?.order ?? 'YMD',
+    decimal: detectDecimal(
+      [...amountColumns(roles.amount), roles.balance].flatMap((index) => cellsIn(body, index)),
+    ).decimal,
+    ...{ negate: false, idsUnstable: false, memoAsPayee: false },
+  };
+
+  // The balance is the best guide to the direction, except where it can be what is owed. A file can
+  // have several, such as what is there and what is available.
+  const directions = guessDirections(guess, columns, body, kind);
+  const balances = new Set([guess.balance, ...balancesOf(columns).map(({ index }) => index)]);
+  const canTurn = kind !== 'credit' && kind !== 'loan';
+  const guesses = [...balances].flatMap((balance) =>
+    (canTurn ? directions : directions.slice(0, 1)).map((mapping) => ({ ...mapping, balance })),
+  );
+  const [first] = guesses as [CsvMapping];
+  const read = (mapping: CsvMapping) => ({ mapping, reading: readCsv(table, mapping) });
+  let best = read(first);
+  for (const other of guess.balance === null ? [] : guesses.slice(1)) {
+    if (goes(best.reading, canTurn)) break;
+    const next = read(other);
+    if (goes(next.reading, canTurn)) best = next;
+  }
+  const { mapping, reading } = best;
+  return {
+    mapping,
+    ...examine(table, mapping, today, kinds, reading),
+    signature: signatureOf(mapping, columns),
+  };
+}
+
+/** Whether every balance moves by the amounts, and up with money in when `isUp`. */
+const goes = ({ accounts }: CsvReading, isUp: boolean) => {
+  const compared = accounts.flatMap(({ run }) => (run && run.compared > 0 ? run : []));
+  return (
+    compared.length > 0 &&
+    compared.every(({ fits }) => fits.length > 0 && (!isUp || fits.every(({ sign }) => sign === 1)))
+  );
+};
+
+const balancesOf = (columns: Column[]) =>
+  columns.filter(({ header, hasNumbers }) => hasNumbers && balanceNames.test(header));
+
+/** The ways to tell money in from money out in the columns that hold it, the likeliest first. */
+function guessDirections(
+  mapping: CsvMapping,
+  columns: Column[],
+  body: string[][],
+  kind?: AccountKind,
+): CsvMapping[] {
+  const { amount, decimal } = mapping;
+  const turned = turnRound(mapping);
+  if (!amount) return [mapping];
+  if (amount.kind === 'debitCredit') {
+    const isNamed = nameWay(columns[amount.debit]?.header ?? '') !== null;
+    return isNamed ? [mapping] : [mapping, turned];
+  }
+  const cells = amountColumns(amount).flatMap((index) => cellsIn(body, index));
+  const sizes = cells.flatMap((cell) => parseAmount(cell, decimal) || []);
+  const isMostlyPlus = sizes.filter((size) => size > 0).length * 2 >= sizes.length;
+
+  if (amount.kind === 'signed') {
+    const [type] = findDirections(columns, body, amount.column);
+    if (type?.isTold) {
+      // Signs that go with the words also give one to the words that are not known.
+      const signs = (way: Way | null) =>
+        new Set(
+          body.flatMap((row) =>
+            way === null || wordWay(row[type.index] ?? '') === way
+              ? Math.sign(parseAmount(row[amount.column] ?? '', decimal) ?? 0) || []
+              : [],
+          ),
+        );
+      const [out, into] = [signs('out'), signs('in')];
+      if (signs(null).size > 1) {
+        if (!out.has(1) && !into.has(-1)) return [mapping];
+        if (!out.has(-1) && !into.has(1)) return [turned];
+      }
+      const typed: CsvMapping = {
+        ...mapping,
+        amount: {
+          ...{ kind: 'typed', column: amount.column, type: type.index },
+          ...{ out: type.out, in: type.in },
+        },
+      };
+      const isOnlyIn = type.out.length === 0 && !into.has(1);
+      return isOnlyIn ? [mapping, typed, turned] : [typed, mapping, turned];
+    }
+    const way = nameWay(columns[amount.column]?.header ?? '');
+    if (way) return (way === 'out') === isMostlyPlus ? [turned, mapping] : [mapping, turned];
+  }
+  // Only what differs from the usual way gets a mark, such as payments on a card.
+  const marks = new Set(cells.map(markOf));
+  if (marks.has('cr') && !marks.has('dr')) return [turned, mapping];
+  // Purchases are usually the bulk of a card's rows.
+  const isCard = kind === 'credit' || kind === 'loan';
+  return isCard && isMostlyPlus ? [turned, mapping] : [mapping, turned];
+}
+
+/** The mark that gives the most lines with a date and an amount, and then the most cells. */
+function detectDelimiter(text: string): Delimiter {
+  // A long text can have thousands of commas in a file with other marks between its cells.
+  const usable = delimiters.filter((delimiter) => !hasManyColumns(text, delimiter));
+  const scores = usable.map((delimiter) => {
+    const lines = readTable(text, delimiter, 60).filter((cells) => cells.length > 1);
+    const rows = lines.filter(looksLikeRow).length;
+    return { delimiter, rows, cells: lines.reduce((sum, cells) => sum + cells.length, 0) };
+  });
+  // A comma also stands in days and amounts, so it needs more rows than another mark.
+  const isComma = ({ delimiter }: { delimiter: Delimiter }) => Number(delimiter === ',');
+  scores.sort(
+    (a, b) => b.rows - a.rows || (a.rows && isComma(a) - isComma(b)) || b.cells - a.cells,
+  );
+  const isRefused = usable.length < delimiters.length && !scores[0]?.rows;
+  if (isRefused) refuseFile('This file has too many columns');
+  return scores[0]?.delimiter ?? ',';
+}
+
+/**
+ * Where the rows start, and the names above them. The first rows may be unreadable, so what lies
+ * between the names and the first readable row belongs to the rows. A line with a date never holds
+ * the names.
+ */
+function findStart(table: string[][], today: string) {
+  const isDate = (cell: string) => readsAsDate(cell, today);
+  const isFilled = (cells: string[]) => cells.filter((cell) => cell.trim() !== '').length > 1;
+  const top = table.slice(0, 1000);
+  const first = top.findIndex(looksLikeRow);
+  if (first < 0) refuseFile('There are no transactions in this file');
+  const width = table[first]?.length ?? 0;
+  const dateColumn = table[first]?.findIndex(isDate) ?? 0;
+  const above = top.slice(0, first).map((cells, index) => ({ cells, index }));
+  const names = above.filter(
+    ({ cells }) =>
+      isFilled(cells) &&
+      cells.length >= width - 1 &&
+      !cells.some((cell) => isDate(cell) || readsAsNumber(cell)),
+  );
+  const header =
+    names.findLast(({ cells }) => dayNames.test(clean(cells[dateColumn] ?? ''))) ?? names.at(-1);
+  if (header) return { skipRows: header.index, hasHeader: true };
+  // Without names, a remark above the rows is a line with fewer cells.
+  const started =
+    above.findLastIndex(
+      ({ cells }) => !isBlank(cells) && (cells.length !== width || !isFilled(cells)),
+    ) + 1;
+  return { skipRows: started, hasHeader: false };
+}
+
+type Roles = Omit<
+  CsvMapping,
+  | 'format'
+  | 'delimiter'
+  | 'skipRows'
+  | 'hasHeader'
+  | 'dateOrder'
+  | 'decimal'
+  | 'negate'
+  | 'idsUnstable'
+  | 'memoAsPayee'
+>;
+
+function findRoles(columns: Column[], body: string[][], today: string): Roles {
+  const taken = new Set<number>();
+  /** The first free column whose name fits, and that passes the test. */
+  const take = (pattern: RegExp, test: (column: Column) => boolean = () => true) => {
+    const found = columns.find(
+      (column) => !taken.has(column.index) && pattern.test(column.header) && test(column),
+    );
+    if (found) taken.add(found.index);
+    return found?.index ?? null;
+  };
+  const isDate = ({ isDate }: Column) => isDate;
+  /** An empty column can still be the one for deposits. */
+  const isAmount = ({ filled, hasNumbers }: Column) => hasNumbers || filled.length === 0;
+  const isDistinct = ({ filled }: Column) =>
+    filled.length >= Math.min(sampleSize, body.length) * 0.9 &&
+    new Set(filled).size === filled.length;
+
+  const date = take(postedNames, isDate) ?? take(dayNames, isDate);
+  const anyDate = date ?? take(/(?:)/, isDate);
+  // What is available can have credit or money on hold in it.
+  const isOwn = (column: Column) => isAmount(column) && !/available|disponible/.test(column.header);
+  const balance = take(balanceNames, isOwn) ?? take(balanceNames, isAmount);
+  const named = findAmount(take, isAmount, body);
+  const guess = named
+    ? { amount: named, balance }
+    : guessAmount(columns, body, { date: anyDate, balance }, today);
+  for (const index of amountColumns(guess.amount)) taken.add(index);
+  if (guess.balance !== null) taken.add(guess.balance);
+
+  const accountKey =
+    take(
+      /^(?:account|acct|compte)$|(?:account|acct) (?:number|no|id)$|(?:numero|no) (?:du |de )?compte/,
+    ) ?? take(/^card$|card (?:number|no|id)$|(?:numero|no) (?:du |de |de la )?carte/);
+  const roles = {
+    currency: take(/currency|devise/),
+    checkNumber: take(/cheque|check/, ({ isCode }) => isCode),
+    externalId: take(/transaction (?:id|number)|reference|^id$|fitid/, isDistinct),
+    category: take(/categor/),
+    tags: take(/^(?:tags?|labels?|etiquettes?)$/),
+    status: take(/^(?:status|state|statut|etat)$/),
+    notes: take(/^notes?$|comment/),
+  };
+  const isText = ({ filled, isDate, hasNumbers }: Column) =>
+    filled.length > 0 && !isDate && !hasNumbers;
+  const payee =
+    take(/payee|merchant|beneficiaire|marchand/, isText) ??
+    take(/description|libelle|details?|^name$|^nom$|text/, isText) ??
+    longestText(columns.filter((column) => !taken.has(column.index) && isText(column)));
+  if (payee !== null) taken.add(payee);
+  const memo = columns.flatMap(({ index, header }) =>
+    !taken.has(index) && /memo|description|details?|libelle/.test(header) ? [index] : [],
+  );
+  return {
+    // A mapping has room for ten.
+    ...{ date: anyDate, ...guess, memo: memo.slice(0, 10), ...roles },
+    payee: payee === null ? [] : [payee],
+    accountKey: accountKey === null ? [] : [accountKey],
+  };
+}
+
+function findAmount(
+  take: (pattern: RegExp, test?: (column: Column) => boolean) => number | null,
+  isAmount: (column: Column) => boolean,
+  body: string[][],
+): CsvMapping['amount'] {
+  const [CAD, USD] = (['CAD', 'USD'] as const).map(
+    (one) => take(new RegExp(`^${one}?$`, 'i'), isAmount) ?? take(currencyNames[one], isAmount),
+  ) as [number | null, number | null];
+  if (CAD !== null && USD !== null) {
+    const isFilled = (cells: string[], index: number) => /[1-9]/.test(textOf(cells, index) ?? '');
+    const both = body.filter((cells) => isFilled(cells, CAD) && isFilled(cells, USD));
+    // With both in most rows, one is what the other comes to.
+    return both.length * 2 > body.length
+      ? { kind: 'signed', column: CAD }
+      : { kind: 'perCurrency', columns: { CAD, USD } };
+  }
+  const debit = take(debitNames, isAmount);
+  const credit = take(creditNames, isAmount);
+  if (debit !== null && credit !== null) return { kind: 'debitCredit', debit, credit };
+  const named =
+    take(/^(?:amount|montant)$/, isAmount) ?? take(amountNames, isAmount) ?? CAD ?? USD ?? debit;
+  return named === null && credit === null
+    ? null
+    : { kind: 'signed', column: (named ?? credit) as number };
+}
+
+/**
+ * Without a name that tells: the columns that a balance goes with. Otherwise two columns of which
+ * each row fills one, or the first that holds money.
+ */
+function guessAmount(
+  columns: Column[],
+  body: string[][],
+  known: { date: number | null; balance: number | null },
+  today: string,
+): Pick<CsvMapping, 'amount' | 'balance'> {
+  const money = columns.filter((column) => column.isMoney && column.hasAmounts).slice(0, 8);
+  const { decimal } = detectDecimal(money.flatMap(({ filled }) => filled));
+  const rows = body.filter((cells) => /\d/.test(cells[known.date ?? -1] ?? ''));
+  const read = (cells: string[], index: number) => parseAmount(cells[index] ?? '', decimal);
+  /** Never both. A row with neither cannot be read, and there are few of those. */
+  const isEither = (a: number, b: number) => {
+    let empty = 0;
+    for (const cells of rows) {
+      if (read(cells, a) && read(cells, b)) return false;
+      if (textOf(cells, a) === null && textOf(cells, b) === null) empty++;
+    }
+    return empty <= Math.max(1, rows.length * 0.1);
+  };
+  const free = money.flatMap(({ index }) =>
+    index === known.balance || !rows.some((cells) => read(cells, index)) ? [] : index,
+  );
+  const guesses: NonNullable<CsvMapping['amount']>[] = [
+    ...free.flatMap((debit, i) =>
+      free.slice(i + 1).flatMap((credit) => {
+        return isEither(debit, credit) ? [{ kind: 'debitCredit' as const, debit, credit }] : [];
+      }),
+    ),
+    ...free.map((column) => ({ kind: 'signed' as const, column })),
+  ];
+
+  const readGuess = (cells: string[], amount: (typeof guesses)[number]) => {
+    if (amount.kind !== 'debitCredit') return read(cells, amountColumns(amount)[0] ?? -1);
+    const [debit, credit] = [amount.debit, amount.credit].map((index) =>
+      textOf(cells, index) === null ? 0 : read(cells, index),
+    ) as [number | null, number | null];
+    return debit === null || credit === null ? null : Math.abs(credit) - Math.abs(debit);
+  };
+
+  const sample = rows.slice(0, sampleSize);
+  const order = detectDateOrder(cellsIn(sample, known.date), today)?.order ?? 'YMD';
+  const follows = (amount: (typeof guesses)[number], balance: number) => {
+    const lines = sample.map((cells) => ({
+      date: parseDate(cells[known.date ?? -1]?.trim() ?? '', order),
+      amount: readGuess(cells, amount),
+      balance: read(cells, balance),
+    }));
+    const { fits, compared } = followBalance(lines.filter(({ date }) => date !== null));
+    // Two columns without a name can add up in a few rows by chance. Three seldom do.
+    const isChance = known.balance === null && amount.kind === 'signed' && compared < 3;
+    return isOneWay(fits) && !isChance;
+  };
+  const balances = known.balance === null ? free : [known.balance];
+  for (const amount of guesses) {
+    const others = balances.filter((index) => !amountColumns(amount).includes(index));
+    const balance = others.find((index) => follows(amount, index));
+    if (balance !== undefined) return { amount, balance };
+  }
+  return { amount: guesses[0] ?? null, balance: known.balance };
+}
+
+const cellsIn = (rows: string[][], index: number | null) =>
+  index === null ? [] : rows.flatMap((cells) => textOf(cells, index) ?? []);
+
+function longestText(columns: Column[]): number | null {
+  const variety = ({ filled }: Column) => [...new Set(filled)].join('').length;
+  return columns.toSorted((a, b) => variety(b) - variety(a))[0]?.index ?? null;
+}
+
+function turnRound(mapping: CsvMapping): CsvMapping {
+  const { amount } = mapping;
+  if (amount?.kind !== 'debitCredit') return { ...mapping, negate: !mapping.negate };
+  return { ...mapping, amount: { ...amount, debit: amount.credit, credit: amount.debit } };
+}
+
+/** The lines above the names are part of it, since a mapping counts them. */
+function signatureOf({ delimiter, skipRows, hasHeader }: CsvMapping, columns: Column[]): string {
+  const shape = columns.map(({ header, isDate, isMoney }) =>
+    hasHeader ? header : isDate ? 'date' : isMoney ? 'money' : 'text',
+  );
+  const layout = JSON.stringify([delimiter, skipRows, hasHeader, ...shape]);
+  return createHash('sha256').update(layout).digest('hex');
+}

@@ -12,7 +12,7 @@ import {
 import type { RuleActions } from '../../shared/rules.ts';
 import { applyRules, previewRules, runOnDrafts } from '../features/rules/run.ts';
 import { createRule } from '../features/rules/service.ts';
-import { fillFromDraft } from './drafts.ts';
+import { fillFromDraft, fillFromDrafts } from './drafts.ts';
 import type { DraftTransaction } from './hooks.ts';
 import { payeeIdFor } from './payees.ts';
 import { addAccount, addCategory, addTag, addTransaction, createTestDb } from './testing.ts';
@@ -75,6 +75,18 @@ it('fills in what the file said as the file’s, and lets an exclusion that a ru
   expect(read(moved)).toMatchObject({
     ...{ categoryId: moves, excludeFromPlan: false, excludeFromReports: true },
     derivedExclusions: ['excludeFromReports'],
+  });
+});
+
+it('gives an exclusion that a rule names to one that has a category already', () => {
+  const [spent, moved] = [pending({ categoryId: fun }), pending({ categoryId: moves })];
+  fillFromDraft(db, spent, draft({ ruleExclusions: { excludeFromReports: true } }));
+  expect(read(spent)).toMatchObject({
+    ...{ categoryId: fun, excludeFromPlan: false, excludeFromReports: true, derivedExclusions: [] },
+  });
+  fillFromDraft(db, moved, draft({ ruleExclusions: { excludeFromPlan: false } }));
+  expect(read(moved)).toMatchObject({
+    ...{ categoryId: moves, excludeFromPlan: false, excludeFromReports: true },
   });
 });
 
@@ -279,4 +291,38 @@ it('ends the same for a new row as for an empty one that it matches', async () =
     };
     expect(shown(matched), JSON.stringify({ round, incoming })).toEqual(shown(added));
   }
+});
+
+it('fills in many at once as one after another would', () => {
+  const other = addAccount(db).id;
+  const make = () => {
+    const linked = pending();
+    const side = addTransaction(db, { accountId: other, amount: 450 }).id;
+    db.insert(transfers).values({ outTransactionId: linked, inTransactionId: side }).run();
+    const byHand = pending();
+    updateTransactions(db, [byHand], { tagIds: [trip], reviewed: true }, 'manual');
+    updateTransactions(db, [byHand], { tagIds: [], reviewed: false }, 'manual');
+    const parts = [{ amount: -300, categoryId: food }, { amount: -150 }];
+    const base = { accountId, date: '2026-03-10', amount: -450 };
+    const split = createTransaction(db, { ...base, parts }, 'manual').id;
+    return [pending(), pending({ categoryId: fun }), linked, byHand, split, pending()];
+  };
+  const drafts = [
+    draft({ ruleIds: ['a'] }),
+    draft({ categoryId: moves, ruleIds: ['b', 'b'] }),
+    draft({ ruleIds: ['c'], ruleExclusions: { excludeFromPlan: true } }),
+    draft({ ruleIds: ['d'], categorySource: 'import' }),
+    draft({ ruleIds: ['e'] }),
+    draft({ ruleIds: ['f'], categoryId: null, tagIds: [], reviewed: undefined }),
+  ];
+  const [together, single] = [make(), make()];
+  const of = (id: string, index: number) => ({ id, draft: drafts[index] as DraftTransaction });
+  const counted = fillFromDrafts(db, [...together.map(of), { id: 'gone', draft: draft() }]);
+  expect(counted).toEqual(single.flatMap((id, i) => fillFromDraft(db, id, of(id, i).draft)));
+  expect(counted, 'the fourth only got what the file said').toEqual(['a', 'b', 'b', 'c']);
+  const plain = (id: string) => {
+    const { id: _, createdAt: __, updatedAt: ___, ...row } = read(id);
+    return row;
+  };
+  expect(together.map(plain)).toEqual(single.map(plain));
 });
