@@ -5,7 +5,7 @@ import type { SpendingGroup, SpendingSection } from '@/shared/spending';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { DeltaBadge, type DeltaBadgeProps } from '@/web/components/delta-badge';
 import { Money, useAmountsHidden } from '@/web/components/money';
-import { shareText } from '@/web/features/reports/report-table';
+import { shareOrder, shareText } from '@/web/features/reports/report-table';
 
 /**
  * What `DeltaBadge` needs for a figure and the one it is compared with. More spending is bad news. With
@@ -68,7 +68,7 @@ export function SpendingTable({
       id: 'share',
       header: 'Share of total',
       numeric: true,
-      value: ({ share }) => share,
+      value: shareOrder,
       cell: ({ share }) => shareText(share),
     },
   ];

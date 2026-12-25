@@ -336,6 +336,28 @@ it('opens the page of a group from the table, with something in the period or no
   expect(path()).toBe(`/reports/category/${groceries}`);
 });
 
+it('sorts shares that look the same by what is behind them', async () => {
+  // 47.15%, 26.44% and 26.41%.
+  serve([
+    spent('2026-05-02', 4715, []),
+    spent('2026-05-02', 2644, [food]),
+    spent('2026-05-02', 2641, [car]),
+  ]);
+  open();
+  const grid = await table('Spending by category, CAD');
+  const inOrder = (direction: string) => {
+    fireEvent.click(within(grid).getByRole('button', { name: 'Share of total' }));
+    const head = within(grid).getByRole('columnheader', { name: 'Share of total' });
+    expect(head.getAttribute('aria-sort')).toBe(direction);
+    return texts(grid)
+      .slice(0, 3)
+      .map((row) => row.split(' | ').slice(0, 3).join(' '));
+  };
+  const largestFirst = ['Uncategorised $47.15 47.2%', 'Food $26.44 26.4%', 'Car $26.41 26.4%'];
+  expect(inOrder('descending')).toEqual(largestFirst);
+  expect(inOrder('ascending')).toEqual(largestFirst.toReversed());
+});
+
 it('opens what is directly in a category that has parts only in the other period', async () => {
   // A year ago is before the twelve months of the chart.
   serve([spent('2025-05-03', 700, [food, groceries]), spent('2026-05-02', 1000, [food])]);

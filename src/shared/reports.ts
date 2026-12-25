@@ -14,6 +14,7 @@ import { type Filter, none } from './filters.ts';
 import { countsIn, type LedgerLine } from './ledger.ts';
 import type { CategoryKind, colourNames } from './lists.ts';
 import { type Currency, currencies, currencySchema, defaultCurrency } from './money.ts';
+import { shareOf } from './rounding.ts';
 
 export const reportTypes = ['spending', 'income', 'net'] as const;
 export const reportGroupings = ['category', 'payee', 'tag', 'account'] as const;
@@ -143,7 +144,7 @@ export interface ReportGroup extends Figure {
   name: string;
   /** The record's own colour. A category that takes it from the one above has none. */
   colour: Colour | null;
-  /** Hundredths of a percent of the total. Null when the total is zero or less. */
+  /** What it is of the total, as `shareOf` gives it. Null when the total is zero or less. */
   share: number | null;
   /** One for each of the report's periods. Null when the group has no lines in it. */
   periods: (Figure | null)[];
@@ -358,8 +359,7 @@ export function buildReport<Bucket extends ReportBucket>(
               key,
               ...label(key),
               ...child.figure,
-              share:
-                total.amount > 0 ? Math.round((child.figure.amount * 10_000) / total.amount) : null,
+              share: total.amount > 0 ? shareOf(child.figure.amount, total.amount) : null,
               periods: periods.map((period) => child.periods.get(period) ?? null),
               // Lines directly in a category are only worth a row beside its sub-categories.
               children: [...child.children.keys()].every((id) => id.startsWith(ownPrefix))
