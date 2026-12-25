@@ -36,7 +36,7 @@ test.beforeEach(async ({ page, devUrl }) => {
 });
 
 test('the gallery shows every component within the width of the page', async ({ page }) => {
-  await expect(page.getByRole('figure')).toHaveCount(8);
+  await expect(page.getByRole('figure')).toHaveCount(9);
   await expect(page.getByRole('progressbar')).toHaveCount(4);
   await expect(page.getByRole('table', { name: 'Spending by category and month' })).toBeVisible();
   const overflow = await page.evaluate(
