@@ -1,5 +1,8 @@
+import { readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
+import { addDays, today } from '../src/shared/dates';
+import { formatDate } from '../src/web/lib/date-text';
 import { expect, test } from './test';
 
 const overflowOf = (page: Page) =>
@@ -17,8 +20,8 @@ async function addAccount(page: Page, url: string, name: string) {
 }
 
 /** Chooses a fixture for the account that is open on the import page. */
-async function choose(page: Page, file: string) {
-  await page.getByLabel('Statement file').setInputFiles(`fixtures/imports/${file}`);
+async function choose(page: Page, file: string, path = `fixtures/imports/${file}`) {
+  await page.getByLabel('Statement file').setInputFiles(path);
   const name = basename(file);
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
 }
@@ -50,12 +53,12 @@ async function openAccount(page: Page, name: string) {
 }
 
 /** Opens the import from the account's page, as an owner would. */
-async function importInto(page: Page, url: string, name: string, file: string) {
+async function importInto(page: Page, url: string, name: string, file: string, path?: string) {
   await page.goto(`${url}/accounts`);
   await openAccount(page, name);
   await page.getByRole('link', { name: 'Import' }).last().click();
   await expect(page.getByRole('combobox', { name: 'Account' })).toContainText(name);
-  await choose(page, file);
+  await choose(page, file, path);
 }
 
 async function balanceIs(page: Page, url: string, name: string, balance: string) {
@@ -201,26 +204,41 @@ test('one file of RBC fills accounts in two currencies, and its QFX file adds no
 test('a file of another bank is known by its account, which then says how far it is imported', async ({
   page,
   freshApp: { url },
-}) => {
+}, testInfo) => {
   const response = await page.request.post(`${url}/api/accounts`, {
     data: { name: 'Puffin', type: 'chequing', institution: 'TD Canada Trust' },
   });
   expect(response.ok()).toBe(true);
 
-  await importInto(page, url, 'Puffin', 'ca/td.csv');
+  // Its days are so long ago that the bank would not have those after them any more, on any date.
+  const last = addDays(today(), -200);
+  const text = await readFile('fixtures/imports/ca/td.csv', 'utf8');
+  const file = testInfo.outputPath('td.csv');
+  const moved = text.replaceAll(/^04\/(\d\d)\/2026/gm, (_, day) =>
+    addDays(last, Number(day) - 15).replace(/^(\d+)-(\d+)-(\d+)$/, '$2/$3/$1'),
+  );
+  await writeFile(file, moved);
+  await importInto(page, url, 'Puffin', 'td.csv', file);
   await expect(page.getByText('It looks like a file from TD')).toBeVisible();
   await agreeToAll(page);
   await page.getByRole('button', { name: /^Import 5/ }).click();
   await expect(page.getByRole('heading', { name: 'td.csv', level: 1 })).toBeVisible();
 
   await page.goto(`${url}/accounts`);
-  await expect(page.getByText('Not imported since Apr 15, 2026')).toBeVisible();
+  const reminder = page.getByText(`Not imported since ${formatDate(last)}`);
+  await expect(reminder).toBeVisible();
   expect(await overflowOf(page)).toBe(0);
   await openAccount(page, 'Puffin');
   const details = page.getByRole('region', { name: 'Details' });
   await expect(details).toContainText('Imported through');
   await expect(details.getByRole('note')).toContainText('the last 120 days');
   expect(await overflowOf(page)).toBe(0);
+
+  await details.getByRole('button', { name: 'Dismiss the import reminder of Puffin' }).click();
+  await expect(details.getByRole('note')).toHaveCount(0);
+  await page.goto(`${url}/accounts`);
+  await expect(page.getByRole('link', { name: 'Puffin' }).first()).toBeVisible();
+  await expect(reminder).toHaveCount(0);
 });
 
 test('what a file does not say is asked, and nothing is saved before', async ({
