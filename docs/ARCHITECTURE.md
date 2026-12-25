@@ -214,7 +214,9 @@ say who makes the change: `manual`, `rule` or `import`. They keep these rules:
   came from the category, so that the owner's and the rules' own stay when it changes.
 - A split has no category: `setParts` clears it, the owner gets a 422 for setting one, and rules and
   imports skip it. Give `setParts` the ids of the parts that stay, so they keep their transfer
-  links and attachments.
+  links and attachments. Parts it is not given are deleted for good.
+- The amount of a split only changes together with its parts: give `setParts` the new `amount`.
+  Work out what is left for the parts with `src/shared/splits.ts`, which is exact to the cent.
 - The parts of a split add up to it, and share its account and date. A trigger copies those two, so
   a migration that rebuilds `transactions` must create the triggers again.
 
