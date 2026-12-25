@@ -3,6 +3,7 @@ import { type Filter, filterSchema } from './filters.ts';
 import { idSchema } from './ids.ts';
 import { type ExclusionField, transactionFlags, transactionStatuses } from './lists.ts';
 import type { Currency } from './money.ts';
+import type { Reference } from './reference.ts';
 import { transferInput } from './transfers.ts';
 
 export const sortKeys = ['date', 'amount', 'payee'] as const;
@@ -266,6 +267,14 @@ export interface TransactionPage {
   items: TransactionRow[];
   /** Null on the last page. */
   nextCursor: string | null;
+}
+
+/**
+ * `GET /api/transactions/recent`: the first rows of the register, with the accounts and categories
+ * that they name, so that they can be drawn without a second request.
+ */
+export interface RecentTransactions extends Pick<Reference, 'accounts' | 'categories'> {
+  items: TransactionRow[];
 }
 
 /**

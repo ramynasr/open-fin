@@ -6,6 +6,7 @@ import { toLedgerFilter } from '../../../shared/filters.ts';
 import { defaultCurrency } from '../../../shared/money.ts';
 import {
   onlyAccount,
+  type RecentTransactions,
   type RegisterFilter,
   type Transaction,
   type TransactionListQuery,
@@ -16,6 +17,7 @@ import {
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { type LedgerFilter, matchedTransactions } from '../../lib/ledger.ts';
+import { readAccounts, readCategories } from '../reference/service.ts';
 import { balancesAfter } from './balances.ts';
 import { readTransfers } from './links.ts';
 
@@ -128,6 +130,25 @@ export function listTransactions(
       return { ...row, matchedAmount, matchedPartIds, balance: balances?.get(id) ?? null };
     }),
     nextCursor: last ? writeCursor(order, JSON.parse(last.keys)) : null,
+  };
+}
+
+const recentRows = 5;
+
+/** The rows the register begins with when it is opened. */
+export function recentTransactions(db: Db): RecentTransactions {
+  const { items } = listTransactions(db, {}, { sort: 'date', order: 'desc', limit: recentRows });
+  const named = new Set(
+    items.flatMap(({ accountId, transfer, categoryId, parts }) => [
+      ...[accountId, transfer?.accountId, categoryId],
+      ...parts.map((part) => part.categoryId),
+    ]),
+  );
+  const isNamed = ({ id }: { id: string }) => named.has(id);
+  return {
+    items,
+    accounts: readAccounts(db).filter(isNamed),
+    categories: readCategories(db).filter(isNamed),
   };
 }
 

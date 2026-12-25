@@ -18,7 +18,12 @@ import { emit, emitChanged } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
 import { changeInBulk, checkRemoval, removeInBulk } from './bulk.ts';
 import { readSides } from './links.ts';
-import { listTransactions, readTransaction, totalTransactions } from './read.ts';
+import {
+  listTransactions,
+  readTransaction,
+  recentTransactions,
+  totalTransactions,
+} from './read.ts';
 import {
   addTransaction,
   changeTransaction,
@@ -37,6 +42,7 @@ export const transactionsRoutes = new Hono()
   .get('/totals', validate('query', transactionTotalsQuery.and(filterQuery)), (c) =>
     c.json(totalTransactions(c.var.db, c.req.valid('query'))),
   )
+  .get('/recent', (c) => c.json(recentTransactions(c.var.db)))
   .post('/', validate('json', transactionCreate), async (c) => {
     const { db } = c.var;
     const values = c.req.valid('json');
