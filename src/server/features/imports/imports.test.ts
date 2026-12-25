@@ -489,6 +489,18 @@ describe('the list and the pages', () => {
     expect(last).toMatchObject({ items: [{ line: 7 }, { line: 8 }], nextCursor: null });
   });
 
+  it('names the plan that a page of rows is of, whichever rows it has', async () => {
+    const { id, plan } = await upload('signed.csv');
+    const planFor = async (query: string) =>
+      (await call<{ plan: string }>('GET', `/${id}/rows${query}`)).plan;
+    expect([await planFor(''), await planFor('?proposal=match&limit=1')]).toEqual([plan, plan]);
+    const { plan: next } = await call<ImportPreview>('PATCH', `/${id}/rows`, {
+      ...{ action: 'skip', rows: { lines: [2] } },
+    });
+    expect(next).not.toBe(plan);
+    expect(await planFor('?cursor=3')).toBe(next);
+  });
+
   it('saves all or nothing', async () => {
     const { id } = await upload('signed.csv');
     const silent = vi.spyOn(console, 'error').mockImplementation(() => {});

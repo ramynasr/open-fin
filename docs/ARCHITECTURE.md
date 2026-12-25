@@ -376,6 +376,12 @@ the transaction it is matched with. A commit names the plan the owner agreed to.
 anything else by now, it answers 409 `preview_changed` with the preview as it is. In the same way, a
 decision about a row counts only while the row is what it was when the owner decided.
 
+Each page of rows names the plan it is of. The import page offers the button only when `blockers` is
+empty and all rows on screen are of the plan it would send, so what the page adds can only hold an
+import back: a change that is half made or on its way, and rows that did not come. A question it
+does not know is shown and cannot be agreed to. Each change is made from the latest preview when its
+turn comes, so two quick ones never undo each other.
+
 **An answer counts for one question, one reason and one reading** (`answers.ts`). It is kept with the
 part of the mapping it is about, so another payee column leaves it alone and another amount column
 opens the question again. An answer about the sign also names the accounts and their kinds, because

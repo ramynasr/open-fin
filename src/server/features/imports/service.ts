@@ -41,6 +41,7 @@ import { parseOfx } from './ofx.ts';
 import type { ParsedSource } from './parsed.ts';
 import {
   type PreviewState,
+  planOf,
   prepare,
   type ReviewedRow,
   review,
@@ -465,15 +466,17 @@ export function viewPreview(db: Db, batch: Batch): ImportPreview {
   };
 }
 
+/** A page of rows, with the plan of all of them: it tells whether they go with the preview shown. */
 export function viewRows(
   db: Db,
   id: string,
   { proposal, cursor = 0, limit }: { proposal?: Proposal; cursor?: number; limit: number },
 ) {
   const { state } = findPreview(db, id);
-  const isWanted = ({ row, ...reviewed }: ReviewedRow) =>
-    row.line > cursor && (!proposal || reviewed.proposal === proposal);
-  const wanted = review(db, state).filter(isWanted);
+  const isWanted = ({ row, proposal: own }: ReviewedRow) =>
+    row.line > cursor && (!proposal || own === proposal);
+  const reviewed = review(db, state);
+  const wanted = reviewed.filter(isWanted);
   const tagNames = new Map(
     db
       .select()
@@ -483,7 +486,7 @@ export function viewRows(
   );
   const items = wanted.slice(0, limit).map((row) => viewRow(row, tagNames));
   const nextCursor = wanted.length > limit ? (items.at(-1)?.line ?? null) : null;
-  return { items, nextCursor };
+  return { items, nextCursor, plan: planOf(db, state, reviewed) };
 }
 
 /** Latest first. Ids sort by the time they were made. */
