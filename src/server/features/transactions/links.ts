@@ -118,5 +118,5 @@ export function dropStaleLinks(db: Db, ids: string[]): Set<string> {
 function stillMatch(own: Side, other: Side): boolean {
   if (own.accountId === other.accountId) return false;
   if (own.currency === other.currency) return own.amount === -other.amount;
-  return !!other.deletedAt || other.updatedAt <= (own.deletedAt ?? '');
+  return !!other.deletedAt || other.updatedAt < (own.deletedAt ?? '');
 }

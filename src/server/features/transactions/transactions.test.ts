@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Db } from '../../../db/client.ts';
 import {
   payees,
@@ -655,6 +655,9 @@ describe('a transfer of which one side is deleted', () => {
   });
 
   it('stays unlinked when the other side has moved to an account in another currency', async () => {
+    // All within one millisecond, which must not look like nothing changed.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => void vi.useRealTimers());
     const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
     await drop(out);
     await call('PATCH', `/${into}`, { accountId: dollars });
