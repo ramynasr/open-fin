@@ -33,6 +33,7 @@ const everything: Required<Filter> = {
   kinds: ['expense', 'transfer'],
   countsAs: 'expense',
   inReports: true,
+  direction: 'in',
 };
 
 /** What reaches the other side of a real URL. */
@@ -64,6 +65,7 @@ describe('a filter in the URL', () => {
     ['reviewed=yes&flagged=no', { reviewed: true, flagged: false }],
     ['kind=income', { kinds: ['income'] }],
     ['counts=income', { countsAs: 'income' }],
+    ['direction=out', { direction: 'out' }],
     ['reports=no', { inReports: false }],
   ])('reads as %s', (url, filter) => {
     expect(throughUrl(filter)).toEqual({ url, filter });
@@ -87,6 +89,7 @@ describe('a filter in the URL', () => {
     'status=maybe',
     'kind=income.other',
     'counts=transfer',
+    'direction=up',
     'reviewed=1',
   ])('leaves out %s, and the server refuses it', (url) => {
     const params = Object.fromEntries(new URLSearchParams(`${url}&q=tea`));

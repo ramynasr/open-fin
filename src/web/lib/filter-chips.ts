@@ -21,6 +21,7 @@ const typeOf = {
   dates: 'date',
   minAmount: 'amount',
   maxAmount: 'amount',
+  direction: 'direction',
   kinds: 'kind',
   status: 'status',
   reviewed: 'reviewed',
@@ -34,7 +35,7 @@ export type FilterType = (typeof typeOf)[Field];
 /** Every type, also those that only make sense in a list of transactions. */
 export const allFilterTypes: readonly FilterType[] = [...new Set(Object.values(typeOf))];
 /** What a page about totals sorts out by itself: which lines count, and as what. */
-const listTypes: readonly FilterType[] = ['counted', 'reports'];
+const listTypes: readonly FilterType[] = ['direction', 'counted', 'reports'];
 export const filterTypes = allFilterTypes.filter((type) => !listTypes.includes(type));
 
 /** What the types that can be turned around are called in `Filter.exclude`. */
@@ -117,6 +118,7 @@ export function filterChips(
     flagged,
     countsAs,
     inReports,
+    direction,
   } = filter;
 
   const texts: Record<FilterType, string | false | undefined> = {
@@ -137,6 +139,7 @@ export function filterChips(
           ? `${plain(min)} or more`
           : `${plain(min)} to ${plain(max)}`,
     ),
+    direction: direction && (direction === 'in' ? 'Money in' : 'Money out'),
     kind: prefixed('Kind', !!kinds?.length && listOf(kinds.map((kind) => kindLabels[kind]))),
     status: status && `Status: ${status === 'pending' ? 'Pending' : 'Cleared'}`,
     reviewed: reviewed === undefined ? undefined : reviewed ? 'Reviewed' : 'Not reviewed',

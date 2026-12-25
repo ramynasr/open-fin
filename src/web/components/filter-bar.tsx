@@ -304,6 +304,20 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
         onChange={(dates) => set({ dates: dates ?? undefined })}
       />,
     ],
+    direction: [
+      'Direction',
+      <SegmentedControl
+        key="direction"
+        label="Direction"
+        options={[
+          { value: 'any', label: 'Any' },
+          { value: 'in', label: 'Money in' },
+          { value: 'out', label: 'Money out' },
+        ]}
+        value={draft.direction ?? 'any'}
+        onChange={(way) => set({ direction: way === 'any' ? undefined : way })}
+      />,
+    ],
     amount: [
       'Amount, in or out',
       <div key="amount" className="flex items-center gap-2">

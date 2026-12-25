@@ -25,6 +25,8 @@ describe('filter chips', () => {
     ['Flagged', { flagged: true }],
     ['Kind: Income or Transfer', { kinds: ['income', 'transfer'] }],
     ['Counts as spending', { countsAs: 'expense' }],
+    ['Money in', { direction: 'in' }],
+    ['Money out', { direction: 'out' }],
     ['In reports', { inReports: true }],
     ['Left out of reports', { inReports: false }],
   ])('says %s', (label, filter) => {

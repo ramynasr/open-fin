@@ -1,5 +1,5 @@
 import { type PeriodUnit, periodOf } from './dates.ts';
-import type { CategoryKind, transactionFlags, transactionStatuses } from './lists.ts';
+import type { CategoryKind, directions, transactionFlags, transactionStatuses } from './lists.ts';
 import { type Currency, defaultCurrency } from './money.ts';
 
 /** The unit every total is made of: an unsplit transaction, or one part of a split. */
@@ -77,6 +77,8 @@ export interface LedgerFilter {
   /** Sizes in minor units, whichever way the money went. */
   minAmount?: number;
   maxAmount?: number;
+  /** Above zero, or not. A refund is `in` that counts as `expense`. */
+  direction?: (typeof directions)[number];
   status?: LedgerLine['status'];
   /** Kinds of category. Included transfers are `transfer` here, whatever they count as. */
   kinds?: CategoryKind[];

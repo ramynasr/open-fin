@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { type DateRangeSpec, dateRangeSpec, resolveRange } from './dates.ts';
 import { idSchema } from './ids.ts';
 import type { LedgerFilter } from './ledger.ts';
-import { categoryKinds, countedSides, transactionStatuses } from './lists.ts';
+import { categoryKinds, countedSides, directions, transactionStatuses } from './lists.ts';
 
 const ids = z.array(idSchema).optional();
 const size = z.int().min(0).optional();
@@ -31,6 +31,7 @@ export const filterSchema = z
     dates: dateRangeSpec.optional(),
     minAmount: size,
     maxAmount: size,
+    direction: z.enum(directions).optional(),
     status: z.enum(transactionStatuses).optional(),
     reviewed: z.boolean().optional(),
     flagged: z.boolean().optional(),
@@ -150,6 +151,11 @@ const params = {
       if (!min && !max) return null;
       return { ...(min && { minAmount: Number(min) }), ...(max && { maxAmount: Number(max) }) };
     },
+  },
+  direction: {
+    fields: ['direction'],
+    write: ({ direction }) => direction,
+    read: (text) => ({ direction: text as Filter['direction'] }),
   },
   status: {
     fields: ['status'],

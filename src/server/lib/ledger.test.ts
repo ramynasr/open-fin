@@ -359,6 +359,17 @@ describe('filters', () => {
     expect(amounts({ toReview: false })).toEqual([-1, -2, -3, -4, -5]);
   });
 
+  it('find refunds, and spending without them', () => {
+    const clothing = addCategory(db, 'Clothing').id;
+    spend(-900, { categoryId: clothing });
+    spend(400, { categoryId: clothing });
+    spend(0, { categoryId: clothing });
+    spend(500);
+    expect(amounts({ direction: 'in' })).toEqual([400, 500]);
+    expect(amounts({ countsAs: 'expense', direction: 'in' })).toEqual([400]);
+    expect(amounts({ countsAs: 'expense', direction: 'out' })).toEqual([-900, 0]);
+  });
+
   it('match nothing for an unknown id', () => {
     spend(-1);
     spend(-2, { categoryId: addCategory(db, 'Food').id });

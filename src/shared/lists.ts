@@ -15,6 +15,8 @@ export const accountKinds = ['cash', 'credit', 'loan'] as const;
 
 export const categoryKinds = ['income', 'expense', 'transfer'] as const;
 export type CategoryKind = (typeof categoryKinds)[number];
+/** Which way money went. An amount of zero is `out`, so that `in` is all that a refund can be. */
+export const directions = ['in', 'out'] as const;
 /** The two totals a line can add to. */
 export const countedSides = ['income', 'expense'] as const satisfies CategoryKind[];
 
