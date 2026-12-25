@@ -5,7 +5,7 @@ local-first: there is no account to make and no cloud service behind it. Your re
 file on your machine.
 
 Status: early development. Nothing has been released, and the format of the database can still change.
-[`docs/plans/roadmap.md`](docs/plans/roadmap.md) says what is built, what is in review and what is next.
+[`docs/plans/roadmap.md`](docs/plans/roadmap.md) says what is built and what is left open.
 
 ## What it does
 
@@ -27,7 +27,8 @@ On `main` today:
 - **Net worth** of cash and debt accounts.
 - **Import** of CSV, OFX and QFX files, with a preview, a check for duplicates and undo. The files of 15 banks in
   Canada are recognised. None of that was checked with a real file yet, so the first import for each account asks
-  whether the rows are right. New files can also be read from a folder you choose.
+  whether the rows are right. New files can also be read from a folder you choose. The app's own CSV export can be
+  imported too, with its splits and transfers ([`docs/transaction-export.md`](docs/transaction-export.md)).
 - **Bank connections** through a provider you sign up for, which works with the SimpleFIN protocol. You check the
   first rows of each account and say how your bank writes money out, and from then on a daily sync adds what is new.
   A pending transaction that the bank drops is removed, or you are asked when you have worked on it. None of this was

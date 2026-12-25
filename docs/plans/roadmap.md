@@ -32,6 +32,7 @@ independent review. Size budget: about 1,500 changed lines per PR, not counting 
 | Accounts | Account list, balances, account detail | `/accounts` |
 | Net worth | What the accounts hold less what is owed, over time | `/net-worth` |
 | Recurring | Bills, subscriptions and income that repeat; upcoming; projection | `/recurring` |
+| Calendar | The month day by day, projected balances and expected refunds | `/calendar` |
 | Plan | Monthly plan: income, bills, goals, planned spending, the rest | `/plan` |
 | Goals | Savings goals with a contribution ledger | `/goals` |
 | Settings | Categories, tags, payees, rules, import, connections, data, preferences | `/settings/*` |
@@ -68,49 +69,61 @@ Dev ports: feature `Fnn` uses web port `52nn` and API port `53nn` (`PORT`/`API_P
 
 ## Status
 
-As of 25 December 2026, `main` at `a4bfa86`. Update it when a feature merges.
-All six gates passed on `main` at `stable-2026-12-25-3` (`e88f281`) and `stable-2026-12-25-4` (`35df87f`).
+As of 2026-12-25, `main` at `34e5858b`. Update it when a feature merges.
+All six gates last passed on `main` at `stable-2026-12-25-7` (`26d3c6d`), before #108 and #117.
 
 | id | slug | wave | deps | status | PR | merge sha |
 |----|------|------|------|--------|----|-----------|
-| F00 | docs | 0 | — | merged | #1, #3 | `663489d`, `2b84a9a` |
-| F01 | scaffold | 0 | F00 | merged | #2 | `33fd378` |
-| F02 | data-foundation | 0 | F01 | merged | #5, #6 | `c29e3a0`, `c361e2e` |
-| F03 | shared-ui | 0 | F02 | merged | #4, #7, #8 | `0aa53ff`, `4af5180`, `040dedc` |
-| F04 | accounts | 1 | F03 | merged | #9 | `b7320d5` |
-| F05 | categories-tags-payees | 1 | F03 | merged | #11, #12 | `21c1c6c`, `ac488ce` |
-| F06 | register | 1 | F03 | merged | #10, #14 | `68bda8c`, `1f6c71c` |
-| F07 | rules | 2 | F06 | merged | #27, #30, #49, #63 | `4f060df`, `9b4cce3`, `f9b16cf`, `4dbd7e3` |
-| F08 | import | 2 | F06 | merged | #16, #17, #18, #68 | `19c92ac`, `ca6570b`, `8ac3689`, `c1e74e6` |
-| F09 | reports-core | 2 | F06 | merged | #15 | `cea6da0` |
-| F10 | splits-transfers | 2 | F06 | merged | #23, #26, #45 | `6354638`, `bcacc16`, `be8b4cf` |
-| F11 | search-export | 2 | F06 | merged | #24, #25 | `f0cb1d7`, `24979c4` |
-| F12 | reports-advanced | 3 | F09 | merged | #20, #31 | `2d0b5c8`, `8b1f474` |
-| F13 | reports-insights | 3 | F09 | merged | #35, #51 | `0255ade`, `a4bfa86` |
-| F14 | spending | 3 | F09 | merged | #19, #21 | `8cd9843`, `c54cb82` |
-| F15 | trackers | 3 | F06 | merged | #34, #74 | `04e139f`, `18913d1` |
-| F16 | overview | 3 | F09, F14, F15 | merged | #48 | `e34b0a5` |
-| F17 | import-profiles-ca | 4 | F08 | merged; no profile is verified with a real file yet | #58, #96, #90, #95 | `1bdb7ea`, `b275f3b`, `4d1fc1e`, `26fb83d` |
-| F18 | bank-sync | 4 | F08 | merged; not tried with a real bank yet, and what is left is under "Not done yet" in "Bank connections" of `docs/ARCHITECTURE.md` | #37 (connect and fetch), #103 (import), #108 (vanished pending rows), #117 (sign per account) | `9b07c0f`, `965b755`, `3ce7c9b` |
-| F19 | bank-sync-provider-2 | 4 | F18 | dropped for this run: neither candidate provider can be tested without the owner's own account; the `SyncProvider` interface is where one is added | | |
-| F20 | recurring | 5 | F06 | merged | #28, #32, #53, #66, #70, #77 | `37f40c2`, `dee4b94`, `c3f7d12`, `9402cc3`, `752c94e`, `93091da` |
-| F21 | calendar-projection | 5 | F20 | merged | #40, #43 | `3d8d28c`, `7b9c380` |
-| F22 | goals | 5 | F04 | merged | #38, #39, #64, #73 | `fecf2f8`, `799c0dc`, `54ae4a9`, `21aaa5c` |
-| F23 | plan | 5 | F20, F22 | merged | #60, #76, #72, #80, #86, #91 | `a0c0c77`, `c45d48d`, `637da01`, `1df475d`, `decc2c8`, `1b2cfe6` |
-| F24 | notifications | 5 | F15 | merged | #47, #59, #64 | `5e00ea2`, `5ba272c`, `54ae4a9` |
-| F25 | data-preferences | 5 | F08 | part 1 open | #55 | |
-| F26 | refunds | 5 | F10 | merged | #81, #89 | `a4204d1`, `13c2f70` |
-| F27 | net-worth | 5 | F04 | merged | #42 | `e88f281` |
-| — | investments | — | — | noted, not built | | |
-| — | asset management | — | — | noted, not built | | |
-| — | tax | — | — | noted, not built | | |
+| F00 | docs | 0 | — | done | #1, #3 | `663489d`, `2b84a9a` |
+| F01 | scaffold | 0 | F00 | done | #2 | `33fd378` |
+| F02 | data-foundation | 0 | F01 | done | #5, #6 | `c29e3a0`, `c361e2e` |
+| F03 | shared-ui | 0 | F02 | done | #4, #7, #8 | `0aa53ff`, `4af5180`, `040dedc` |
+| F04 | accounts | 1 | F03 | done | #9 | `b7320d5` |
+| F05 | categories-tags-payees | 1 | F03 | done | #11, #12 | `21c1c6c`, `ac488ce` |
+| F06 | register | 1 | F03 | done | #10, #14 | `68bda8c`, `1f6c71c` |
+| F07 | rules | 2 | F06 | done | #27, #30, #49, #63, #100, #102 | `4f060df`, `9b4cce3`, `f9b16cf`, `4dbd7e3`, `6b16ce2`, `6bc8527` |
+| F08 | import | 2 | F06 | done | #16, #17, #18, #68, #71, #87, #99, #106 | `19c92ac`, `ca6570b`, `8ac3689`, `c1e74e6`, `cbd1988`, `d387702`, `4e71fb9`, `f7133ea` |
+| F09 | reports-core | 2 | F06 | done | #15, #88 | `cea6da0`, `128f836` |
+| F10 | splits-transfers | 2 | F06 | done | #23, #26, #45 | `6354638`, `bcacc16`, `be8b4cf` |
+| F11 | search-export | 2 | F06 | done, with reading the app's own export back | #24, #25, #107, #114, #115, #116 | `f0cb1d7`, `24979c4`, `602bd35`, `748516b`, `e82a6ba`, `26d3c6d` |
+| F12 | reports-advanced | 3 | F09 | done | #20, #31 | `2d0b5c8`, `8b1f474` |
+| F13 | reports-insights | 3 | F09 | done | #35, #51 | `0255ade`, `a4bfa86` |
+| F14 | spending | 3 | F09 | done | #19, #21, #83 | `8cd9843`, `c54cb82`, `c50276a` |
+| F15 | trackers | 3 | F06 | done | #34, #74 | `04e139f`, `18913d1` |
+| F16 | overview | 3 | F09, F14, F15 | done | #48 | `e34b0a5` |
+| F17 | import-profiles-ca | 4 | F08 | done, with the watched folder; no profile is verified with a real file yet | #58, #96, #90, #95, #111, #113 | `1bdb7ea`, `b275f3b`, `4d1fc1e`, `26fb83d`, `89c4673`, `2a6b024` |
+| F18 | bank-sync | 4 | F08 | done, with one provider; not tried with a real bank yet. See "Left open" | #37, #103, #108, #117 | `9b07c0f`, `965b755`, `3ce7c9b`, `34e5858` |
+| F19 | bank-sync-provider-2 | 4 | F18 | not built: dropped for this run. The first provider has not been tried with a real bank yet either | | |
+| F20 | recurring | 5 | F06 | done | #28, #32, #53, #66, #70, #77 | `37f40c2`, `dee4b94`, `c3f7d12`, `9402cc3`, `752c94e`, `93091da` |
+| F21 | calendar-projection | 5 | F20 | done | #40, #43 | `3d8d28c`, `7b9c380` |
+| F22 | goals | 5 | F04 | done | #38, #39, #64, #73 | `fecf2f8`, `799c0dc`, `54ae4a9`, `21aaa5c` |
+| F23 | plan | 5 | F20, F22 | done | #60, #76, #72, #80, #86, #91, #98 | `a0c0c77`, `c45d48d`, `637da01`, `1df475d`, `decc2c8`, `1b2cfe6`, `f9e24ab` |
+| F24 | notifications | 5 | F15 | partly: nothing tells of a failed import or a low projected balance | #47, #59, #64, #103 | `5e00ea2`, `5ba272c`, `54ae4a9`, `965b755` |
+| F25 | data-preferences | 5 | F08 | done, with attached files and the password for use from other devices | #55, #93, #110, #104, #112 | `b97f791`, `702a1e5`, `4c0b5b2`, `098e602`, `c6a5a01` |
+| F26 | refunds | 5 | F10 | done | #81, #89, #105 | `a4204d1`, `13c2f70`, `0be1111` |
+| F27 | net-worth | 5 | F04 | done | #42, #84 | `e88f281`, `5b2da21` |
+| — | investments | — | — | not built: out of scope by the owner's decision | | |
+| — | asset management | — | — | not built: out of scope by the owner's decision | | |
+| — | tax | — | — | not built: out of scope by the owner's decision | | |
 
-"Open" is a pull request in review. The last three are described under "Deferred" below.
+At that commit every pull request was merged and none was open. One that belongs to two features is in both rows.
+The last three rows are described under "Deferred" below.
 
-Merged outside a feature: #13 (`44c031a`), #29 (`670ce1c`), #33 (`a396a94`), #36 (`6604e55`), #41
-(`7f67ea6`), #46 (`9f2908b`), #50 (`b403983`), #54 (`306f52c`), #56 (`a18d32c`), #57 (`36ef094`), #61 (`cb81555`),
-#62 (`35df87f`), #65 (`3d6770f`), #67 (`55eab9f`),
-#69 (`2c8dd03`), #75 (`d8267ed`). They are repairs, a faster ledger, test limits, the time limit of a CI run and docs.
+Merged outside a feature: #13 (`44c031a`), #29 (`670ce1c`), #33 (`a396a94`), #36 (`6604e55`), #41 (`7f67ea6`),
+#46 (`9f2908b`), #50 (`b403983`), #54 (`306f52c`), #56 (`a18d32c`), #57 (`36ef094`), #61 (`cb81555`), #62
+(`35df87f`), #65 (`3d6770f`), #67 (`55eab9f`), #69 (`2c8dd03`), #75 (`d8267ed`), #78 (`57e83ad`), #79
+(`cd6d8ce`), #82 (`d15676c`), #85 (`4dc88b8`), #92 (`14bf4a5`), #94 (`32436a2`), #97 (`954e5b1`), #101
+(`ce89b7b`). They are repairs across features, a faster ledger, tests and their limits, the time limit of a CI
+run, demo data and docs.
+
+### Left open
+
+- **Bank connections**: "Not done yet" at the end of "Bank connections" in `docs/ARCHITECTURE.md` lists what cannot
+  be read or can go wrong.
+- **Not tried with real data**: no import profile was checked with a real file of its bank, and no bank connection
+  with a real bank.
+- **A second provider (F19)**, for which the `SyncProvider` interface is there.
+- **Notices (F24)** for a failed import and for a low projected balance.
 
 ---
 
@@ -404,9 +417,8 @@ deduplicated on a second sync and against an earlier file import of the same per
 sync shows a clear error and retry.
 
 ### F19 bank-sync-provider-2
-A second adapter behind the same interface, decided when F18 merges: the Plaid API (free trial
-tier, documented RBC coverage) or the Lunch Flow API (cheaper, RBC coverage unconfirmed). Drop
-with a recorded reason if neither is worth building without the owner's account to test.
+A second adapter behind the same interface. Dropped for this run, so it is not built: neither candidate in `08` can be
+tested without the owner's own account. The first provider has not been tried with a real bank yet either.
 
 ---
 
