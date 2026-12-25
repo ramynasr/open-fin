@@ -8,8 +8,9 @@ import { readTransfers } from '../transactions/links.ts';
 
 /**
  * Stands for all that the owner can have worked on in each of these transactions: its fields, tags,
- * parts, files and links, also from the entries of goals. Two that are the same say that nothing was changed in between. Marking one
- * as reviewed is no work that would be lost, and an occurrence is found again.
+ * parts, files and links, also those from entries of goals. Two that are the same say that nothing was
+ * changed in between. Marking one as reviewed is no work that would be lost, and an occurrence is found
+ * again.
  */
 export function readWork(db: Db, ids: string[]): Map<string, string> {
   const rows = db
