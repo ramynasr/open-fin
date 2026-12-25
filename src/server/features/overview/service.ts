@@ -21,10 +21,11 @@ export const saveLayout = (db: Db, { version, cards }: OverviewLayoutUpdate): Ov
   db.transaction((tx) => {
     const stored = readLayout(tx);
     if (stored.version !== version) {
-      fail(409, 'The cards were changed in another tab or window, so your change was not saved', {
-        code: 'layout_changed',
-        details: stored,
-      });
+      fail(
+        409,
+        'The cards were changed in another tab or window, so what you changed here since was not saved',
+        { code: 'layout_changed', details: stored },
+      );
     }
     tx.delete(overviewLayout).run();
     if (cards.length > 0) {

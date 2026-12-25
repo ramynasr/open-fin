@@ -737,9 +737,8 @@ its own: it needs an account of its currency, or is left out.
   ```ts
   export const recentQuery = featureQuery({
     queryKey: ['transactions', 'recent'],
-    dependsOn: ['accounts', 'categories', 'payees', 'tags'],
-    queryFn: () =>
-      send(api.transactions.$get({ query: { sort: 'date', order: 'desc', limit: '5' } })),
+    dependsOn: ['accounts', 'categories', 'tags', 'payees', 'transfers'],
+    queryFn: () => send(api.transactions.recent.$get()),
   });
   ```
 
