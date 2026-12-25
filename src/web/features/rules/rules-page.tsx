@@ -1,0 +1,277 @@
+import { useQuery } from '@tanstack/react-query';
+import { ListChecks, Play, Plus, TriangleAlert } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { toIsoDate } from '@/shared/dates';
+import type { RuleItem } from '@/shared/rules';
+import { ConfirmDialog } from '@/web/components/confirm-dialog';
+import { type DataColumn, DataTable } from '@/web/components/data-table';
+import { PageShell } from '@/web/components/page-shell';
+import { EmptyState, ErrorState } from '@/web/components/states';
+import { Button } from '@/web/components/ui/button';
+import { Switch } from '@/web/components/ui/switch';
+import { formatDate } from '@/web/lib/date-text';
+import { MoveHandle } from '../accounts/move-handle';
+import { useKeptFocus } from '../accounts/use-kept-focus';
+import { useDialogs } from '../records/changes';
+import { RowAction, RowMenu } from '../records/parts';
+import { type Lookup, useLookup } from '../transactions/lookup';
+import { rulesQuery, useChangeRule, useDeleteRule, useRuleOrder } from './queries';
+import { RuleDialog } from './rule-dialog';
+import { RunDialog } from './run-dialog';
+import { describeActions, problemTexts, ruleTitle, sayConditions } from './words';
+
+type Dialog = { kind: 'form' | 'run'; rule?: RuleItem } | { kind: 'delete'; rule: RuleItem };
+
+const noRules: RuleItem[] = [];
+
+export function RulesPage() {
+  const { data, error, isPending, refetch } = useQuery(rulesQuery);
+  const { rules, place, save, hold } = useRuleOrder(data ?? noRules);
+  const lookup = useLookup();
+  const change = useChangeRule();
+  const { shown, key, open, props } = useDialogs<Dialog>();
+  const remove = useDeleteRule(() => props.onOpenChange(false));
+  const [announcement, setAnnouncement] = useState('');
+
+  const box = useRef<HTMLElement>(null);
+  // The table goes with the last rule.
+  const restingPlace = () => box.current?.querySelector<HTMLElement>('[role=grid]') ?? box.current;
+  const keepsFocus = useKeptFocus(rules, restingPlace);
+  const addButton = useRef<HTMLButtonElement>(null);
+
+  function renderActions(rule: RuleItem) {
+    const name = ruleTitle(rule, lookup);
+    const position = rules.indexOf(rule);
+    const placeAt = (to: number) => {
+      if (to === -1 || to === position) return;
+      place(rule.id, to);
+      setAnnouncement(`${name} is now ${to + 1} of ${rules.length}`);
+    };
+    return (
+      <span className="flex justify-end">
+        {rules.length > 1 && (
+          <MoveHandle
+            name={name}
+            position={position}
+            count={rules.length}
+            onPlace={placeAt}
+            onPlaceAt={(rowId) => placeAt(rules.findIndex(({ id }) => id === rowId))}
+            onSave={() => save(rule.id)}
+            onGrab={() => {
+              const putBack = hold();
+              return () => {
+                putBack();
+                setAnnouncement(`${name} is back in its place`);
+              };
+            }}
+          />
+        )}
+        <RowMenu name={name}>
+          <RowAction onClick={() => open({ kind: 'form', rule })}>Edit…</RowAction>
+          <RowAction disabled={!rule.conditions} onClick={() => open({ kind: 'run', rule })}>
+            Run on transactions so far…
+          </RowAction>
+          <RowAction variant="destructive" onClick={() => open({ kind: 'delete', rule })}>
+            Delete…
+          </RowAction>
+        </RowMenu>
+      </span>
+    );
+  }
+
+  const renderSwitch = (rule: RuleItem) => (
+    <Switch
+      aria-label={`${ruleTitle(rule, lookup)} is on`}
+      // Shown at once, before the server has it.
+      checked={
+        change.isPending && change.variables.id === rule.id
+          ? (change.variables.changes.enabled ?? rule.enabled)
+          : rule.enabled
+      }
+      disabled={!rule.conditions}
+      onCheckedChange={(enabled) => change.mutate({ id: rule.id, changes: { enabled } })}
+    />
+  );
+
+  // The actions know the place of each rule, so the columns change with the rules.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  const columns = useMemo(
+    (): DataColumn<RuleItem>[] => [
+      { id: 'rule', header: 'Rule', cell: (rule) => <RuleCell rule={rule} lookup={lookup} /> },
+      {
+        id: 'does',
+        header: 'What it does',
+        cell: (rule) => <Does rule={rule} lookup={lookup} />,
+      },
+      { id: 'used', header: 'Used', width: 120, cell: (rule) => <Used rule={rule} /> },
+      { id: 'enabled', header: 'On', width: 60, cell: renderSwitch },
+      { id: 'actions', header: 'Actions', width: 84, align: 'end', cell: renderActions },
+    ],
+    [rules, lookup, change.isPending],
+  );
+
+  const add = (
+    <Button ref={addButton} onClick={() => open({ kind: 'form' })}>
+      <Plus />
+      Add rule
+    </Button>
+  );
+
+  return (
+    <PageShell
+      title="Rules"
+      description="They file what you import, from the top down. For each thing to change, the first rule that fits decides."
+      actions={
+        rules.length > 0 && (
+          <>
+            <Button
+              variant="outline"
+              disabled={!rules.some(({ enabled, conditions }) => enabled && conditions)}
+              onClick={() => open({ kind: 'run' })}
+            >
+              <Play />
+              Run all rules…
+            </Button>
+            {add}
+          </>
+        )
+      }
+    >
+      <section
+        ref={box}
+        tabIndex={-1}
+        aria-label="Your rules"
+        className="outline-none"
+        {...keepsFocus}
+      >
+        <DataTable
+          label="Rules"
+          rows={rules}
+          columns={columns}
+          getRowId={({ id }) => id}
+          getRowLabel={(rule) => ruleTitle(rule, lookup)}
+          density="comfortable"
+          // Every rule shows at once, so the page scrolls and not the table.
+          className="max-h-none overscroll-auto"
+          loading={isPending}
+          error={
+            error &&
+            !data && (
+              <ErrorState
+                title="Your rules could not load"
+                description={error.message}
+                onRetry={() => void refetch()}
+              />
+            )
+          }
+          empty={
+            <EmptyState
+              icon={ListChecks}
+              title="No rules yet"
+              description="A rule gives transactions their category, payee or tags as you import them. Start here, or with “Create rule” in the menu of a transaction."
+              action={add}
+            />
+          }
+          onRowActivate={(rule) => open({ kind: 'form', rule })}
+          renderCard={(rule) => (
+            <div className="space-y-1.5">
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <RuleCell rule={rule} lookup={lookup} />
+                </div>
+                {renderSwitch(rule)}
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1 text-xs">
+                  <Does rule={rule} lookup={lookup} />
+                  <Used rule={rule} />
+                </div>
+                {renderActions(rule)}
+              </div>
+            </div>
+          )}
+        />
+      </section>
+      <output className="sr-only">{announcement}</output>
+      {shown?.kind === 'form' && (
+        <RuleDialog
+          key={key}
+          rule={shown.rule}
+          {...props}
+          // Another button by then, when this was the first rule.
+          finalFocus={shown.rule ? undefined : () => addButton.current}
+        />
+      )}
+      {shown?.kind === 'run' && <RunDialog key={key} rule={shown.rule} rules={rules} {...props} />}
+      {shown?.kind === 'delete' && (
+        <ConfirmDialog
+          key={key}
+          {...props}
+          title={`Delete “${ruleTitle(shown.rule, lookup)}”?`}
+          description="What it has changed so far stays as it is."
+          confirmLabel="Delete rule"
+          destructive
+          pending={remove.isPending}
+          finalFocus={restingPlace}
+          onConfirm={() => remove.mutate(shown.rule.id)}
+        />
+      )}
+    </PageShell>
+  );
+}
+
+interface PartProps {
+  rule: RuleItem;
+  lookup: Lookup;
+}
+
+function RuleCell({ rule, lookup }: PartProps) {
+  const { conditions, problems } = rule;
+  const when = conditions && sayConditions(conditions, lookup);
+  const problem = problems.map((name) => problemTexts[name]).join(' ');
+  return (
+    <>
+      <span className="block truncate font-medium">{ruleTitle(rule, lookup)}</span>
+      {problem ? (
+        <span className="flex items-center gap-1.5 text-xs text-destructive" title={problem}>
+          <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
+          <span className="whitespace-normal">{problem}</span>
+        </span>
+      ) : (
+        <span
+          className="line-clamp-2 text-xs whitespace-normal text-muted-foreground max-md:line-clamp-none"
+          title={when ?? undefined}
+        >
+          {when}
+        </span>
+      )}
+    </>
+  );
+}
+
+function Does({ rule: { actions, stopProcessing }, lookup }: PartProps) {
+  if (!actions) return null;
+  const texts = [
+    ...describeActions(actions, lookup),
+    ...(stopProcessing ? ['Stop here for the rules below'] : []),
+  ].join(' · ');
+  return (
+    <span className="line-clamp-2 whitespace-normal max-md:line-clamp-none" title={texts}>
+      {texts}
+    </span>
+  );
+}
+
+function Used({ rule: { matchCount, lastMatchedAt } }: { rule: RuleItem }) {
+  if (matchCount === 0 || !lastMatchedAt) {
+    return <span className="text-muted-foreground">Not yet</span>;
+  }
+  return (
+    <span className="md:block">
+      {matchCount.toLocaleString('en-CA')} {matchCount === 1 ? 'time' : 'times'}
+      <span className="text-muted-foreground max-md:before:content-[',_last_'] md:block md:text-xs">
+        {formatDate(toIsoDate(new Date(lastMatchedAt)))}
+      </span>
+    </span>
+  );
+}

@@ -1,6 +1,4 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { PlaceholderPage } from '@/web/components/placeholder-page';
+import { RulesPage } from '@/web/features/rules/rules-page';
 
-export const Route = createFileRoute('/settings/rules')({
-  component: () => <PlaceholderPage section="/settings/rules" />,
-});
+export const Route = createFileRoute('/settings/rules')({ component: RulesPage });

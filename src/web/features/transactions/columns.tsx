@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { TransactionRow } from '@/shared/transactions';
 import type { DataColumn } from '@/web/components/data-table';
 import { Money } from '@/web/components/money';
@@ -30,6 +31,8 @@ interface ColumnOptions {
   isGrouped: boolean;
   /** All rows are of one account, which the filter or the page already names. */
   isOneAccount: boolean;
+  /** The menu at the end of a row. */
+  renderMenu: (row: TransactionRow) => ReactNode;
 }
 
 export const registerColumns = ({
@@ -37,6 +40,7 @@ export const registerColumns = ({
   onEdit,
   isGrouped,
   isOneAccount,
+  renderMenu,
 }: ColumnOptions): DataColumn<TransactionRow>[] => [
   {
     id: 'date',
@@ -104,6 +108,7 @@ export const registerColumns = ({
     defaultHidden: true,
     width: 60,
   },
+  { id: 'more', header: 'More', cell: renderMenu, align: 'end', hideable: false, width: 52 },
 ];
 
 interface TransactionCardProps {
@@ -111,12 +116,13 @@ interface TransactionCardProps {
   lookup: Lookup;
   /** All rows are of one account, so its name says nothing. */
   isOneAccount: boolean;
+  menu: ReactNode;
 }
 
-export function TransactionCard({ row, lookup, isOneAccount }: TransactionCardProps) {
+export function TransactionCard({ row, lookup, isOneAccount, menu }: TransactionCardProps) {
   return (
-    <div className="flex justify-between gap-3">
-      <div className="min-w-0 space-y-0.5">
+    <div className="flex items-center gap-3">
+      <div className="min-w-0 flex-1 space-y-0.5">
         <div className="truncate font-medium">{payeeText(row)}</div>
         <div className="truncate text-xs">
           <CategoryCell row={row} lookup={lookup} />
@@ -128,7 +134,7 @@ export function TransactionCard({ row, lookup, isOneAccount }: TransactionCardPr
           {!row.reviewed && <ReviewedMark reviewed={false} />}
         </div>
       </div>
-      <div className="flex max-w-[45%] shrink-0 flex-col items-end gap-0.5">
+      <div className="flex max-w-[45%] shrink-0 flex-col items-end gap-0.5 self-start">
         <AmountCell row={row} lookup={lookup} />
         {!isOneAccount && (
           <span className="max-w-full truncate text-xs text-muted-foreground">
@@ -136,6 +142,7 @@ export function TransactionCard({ row, lookup, isOneAccount }: TransactionCardPr
           </span>
         )}
       </div>
+      <div className="-ml-2">{menu}</div>
     </div>
   );
 }

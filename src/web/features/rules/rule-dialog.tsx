@@ -1,0 +1,571 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Plus, X } from 'lucide-react';
+import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { toast } from 'sonner';
+import { exclusionFields } from '@/shared/lists';
+import type { RuleItem } from '@/shared/rules';
+import { AccountPicker } from '@/web/components/account-picker';
+import { CategoryPicker } from '@/web/components/category-picker';
+import { Field } from '@/web/components/field';
+import { FormDialog } from '@/web/components/form-dialog';
+import { MoneyInput } from '@/web/components/money-input';
+import { PayeeInput } from '@/web/components/payee-input';
+import { TagPicker } from '@/web/components/tag-picker';
+import { Button } from '@/web/components/ui/button';
+import { Input } from '@/web/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/web/components/ui/select';
+import { Switch } from '@/web/components/ui/switch';
+import { Textarea } from '@/web/components/ui/textarea';
+import { api, send } from '@/web/lib/api';
+import type { DialogProps } from '../records/changes';
+import { useCreateTag } from '../tags/api';
+import { type Lookup, useLookup } from '../transactions/lookup';
+import { OverwriteSwitch, PreviewPanel, useRulePreview } from './preview';
+import { countTransactions, refreshAfterRun, sayResult } from './queries';
+import { emptyValues, type FieldName, type RuleValues, readValues, valuesOf } from './values';
+import { exclusionWords, fieldLabels, matchLabels, problemTexts, sizeLabels } from './words';
+
+const directionLabels = { any: 'Any amount', out: 'Money out', in: 'Money in' };
+const compareLabels = { any: 'of any size', ...sizeLabels };
+const textHints: Record<RuleValues['match'], string> = {
+  contains:
+    'The words must all be there, in this order. Put quotes around words that belong together.',
+  exact: 'The whole text, from start to end.',
+  starts_with: 'The text begins like this.',
+  regex:
+    'A regular expression, found anywhere in the text. ^ stands for its start and $ for its end.',
+};
+
+/** Records that are gone cannot be chosen again, so they would only be in the way. */
+function withoutGone(values: RuleValues, { problems }: RuleItem, lookup: Lookup): RuleValues {
+  const { accountIds, addTagIds } = values;
+  return {
+    ...values,
+    ...(problems.includes('account_gone') && {
+      accountIds: accountIds.filter((id) => lookup.accounts.has(id)),
+    }),
+    ...(problems.includes('category_gone') && { categoryId: null }),
+    ...(problems.includes('tag_gone') && {
+      addTagIds: addTagIds.filter((id) => lookup.tags.has(id)),
+    }),
+  };
+}
+
+export interface RuleDialogProps extends DialogProps {
+  /** The rule to edit. Without one the form adds a new one. */
+  rule?: RuleItem;
+  /** What a new rule starts with. */
+  start?: Partial<RuleValues>;
+  finalFocus?: () => HTMLElement | null;
+}
+
+/**
+ * Adds or edits a rule, and shows what it does to the transactions there are before anything is
+ * saved. Give it another `key` each time it opens.
+ */
+export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: RuleDialogProps) {
+  const lookup = useLookup();
+  const [initial] = useState<RuleValues>(() =>
+    rule ? withoutGone(valuesOf(rule), rule, lookup) : { ...emptyValues, ...start },
+  );
+  const [values, setValues] = useState(initial);
+  const [appliesNow, setAppliesNow] = useState(false);
+  const [overwriteManual, setOverwriteManual] = useState(false);
+  const [showsErrors, setShowsErrors] = useState(false);
+  /** Also set once a new rule is saved but could not be run. */
+  const [ruleId, setRuleId] = useState(rule?.id);
+  const body = useRef<HTMLDivElement>(null);
+  const client = useQueryClient();
+
+  const read = readValues(values);
+  const errors = showsErrors ? read.errors : {};
+  const draft = read.rule && { ...read.rule, enabled: rule?.enabled ?? true };
+  const run = { overwriteManual: appliesNow && overwriteManual };
+  const preview = useRulePreview(open && draft ? { ...run, ruleId, draft } : null);
+  const { current } = preview;
+  const changed = current?.changed ?? 0;
+
+  const save = useMutation({
+    async mutationFn(token: string | undefined) {
+      if (!draft) return;
+      const saved = await (ruleId
+        ? send(api.rules[':id'].$patch({ param: { id: ruleId }, json: draft }))
+        : send(api.rules.$post({ json: draft })));
+      setRuleId(saved.id);
+      if (!token) return;
+      return send(api.rules.apply.$post({ json: { ...run, ruleId: saved.id, token } }));
+    },
+    onSuccess(counts) {
+      if (counts) sayResult(counts);
+      else toast.success('The rule is saved');
+      onOpenChange(false);
+    },
+    onSettled: () => void refreshAfterRun(client),
+  });
+  const isOnlySaved = save.isError && ruleId !== undefined && !rule;
+
+  const set = (changes: Partial<RuleValues>) => setValues((before) => ({ ...before, ...changes }));
+
+  function submit(_: FormEvent) {
+    if (!draft) {
+      flushSync(() => setShowsErrors(true));
+      body.current?.querySelector<HTMLElement>('[aria-invalid=true]')?.focus();
+      return;
+    }
+    save.mutate(appliesNow && changed > 0 ? current?.token : undefined);
+  }
+
+  const problems = rule?.problems.filter((problem) => problem !== 'no_action') ?? [];
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      finalFocus={finalFocus}
+      variant="sheet"
+      size="lg"
+      title={rule ? 'Edit rule' : 'Add a rule'}
+      description="A rule files what you import. It leaves alone what you set by hand, and every split."
+      onSubmit={submit}
+      submitLabel={
+        appliesNow && changed > 0 ? `Save and change ${countTransactions(changed)}` : 'Save'
+      }
+      pending={save.isPending}
+      // It has to be known what it changes before it is agreed to.
+      submitDisabled={appliesNow && !!draft && !current}
+      dirty={JSON.stringify(values) !== JSON.stringify(initial)}
+      extraActions={
+        current && (
+          <span className="self-center text-muted-foreground">
+            Finds {countTransactions(current.matched)}
+          </span>
+        )
+      }
+      errors={[
+        ...(isOnlySaved ? ['The rule is saved, but it has not changed any transaction yet.'] : []),
+        ...(save.error ? [save.error.message] : []),
+      ]}
+    >
+      <div ref={body} className="space-y-6">
+        {problems.length > 0 && (
+          <ul className="space-y-1 rounded-lg bg-muted px-3 py-2">
+            {problems.map((problem) => (
+              <li key={problem}>{problemTexts[problem]}</li>
+            ))}
+          </ul>
+        )}
+        <Field
+          label="Name"
+          hint="Optional. Without one, the list says what the rule does."
+          error={errors.name}
+        >
+          {(props) => (
+            <Input
+              {...props}
+              autoComplete="off"
+              value={values.name}
+              onChange={(event) => set({ name: event.target.value })}
+            />
+          )}
+        </Field>
+
+        <Section title="Look for" note="Everything you fill in here must fit.">
+          <TextFields {...{ values, set, errors }} />
+          <Field
+            label="Accounts"
+            hint="Leave it empty for every account."
+            error={errors.accountIds}
+          >
+            <AccountPicker
+              multiple
+              includeHidden
+              label="Accounts"
+              placeholder="Every account"
+              value={values.accountIds}
+              onChange={(accountIds) => set({ accountIds })}
+            />
+          </Field>
+          <AmountFields {...{ values, set, errors }} />
+        </Section>
+
+        <Section title="Then" note="What you leave empty stays as it is.">
+          <ActionFields {...{ values, set, errors }} />
+        </Section>
+
+        <Section title="How it runs">
+          <Toggle
+            label="Stop here"
+            hint="The rules below this one skip what it finds."
+            checked={values.stopProcessing}
+            onChange={(stopProcessing) => set({ stopProcessing })}
+          />
+          <Toggle
+            label="Also run on what I enter by hand"
+            hint="Without this it only looks at what comes from a bank. What you fill in yourself stays."
+            checked={values.applyToManual}
+            onChange={(applyToManual) => set({ applyToManual })}
+          />
+        </Section>
+
+        <Section
+          title="Transactions so far"
+          note="Saving changes none of them, unless you turn this on."
+        >
+          <Toggle
+            label="Also change the transactions so far"
+            checked={appliesNow}
+            onChange={setAppliesNow}
+          />
+          {appliesNow && (
+            <OverwriteSwitch checked={overwriteManual} onChange={setOverwriteManual} />
+          )}
+          {draft ? (
+            <PreviewPanel preview={preview} isOneRule />
+          ) : (
+            <p className="text-muted-foreground">
+              Once the rule is filled in, you see here what it finds.
+            </p>
+          )}
+        </Section>
+      </div>
+    </FormDialog>
+  );
+}
+
+function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="min-w-0 space-y-4 border-t pt-4">
+      <div>
+        <h3 id={id} className="text-base font-semibold">
+          {title}
+        </h3>
+        {note && <p className="text-muted-foreground">{note}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Toggle({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string;
+  hint?: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="flex items-start gap-3">
+      <Switch
+        id={id}
+        className="mt-0.5"
+        checked={checked}
+        onCheckedChange={onChange}
+        aria-describedby={hint && `${id}note`}
+      />
+      <div>
+        <label htmlFor={id}>{label}</label>
+        {hint && (
+          <p id={`${id}note`} className="text-xs text-muted-foreground">
+            {hint}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** One of a few. `labels` gives them in their order. */
+function Choice<V extends string>({
+  labels,
+  value,
+  onChange,
+  ...props
+}: {
+  id?: string;
+  'aria-label'?: string;
+  'aria-describedby'?: string;
+  'aria-invalid'?: boolean;
+  labels: Record<V, string>;
+  value: V;
+  onChange: (value: V) => void;
+}) {
+  return (
+    <Select<V>
+      items={labels}
+      value={value}
+      onValueChange={(next) => next !== null && onChange(next)}
+    >
+      <SelectTrigger className="w-full" {...props}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent alignItemWithTrigger={false}>
+        {(Object.keys(labels) as V[]).map((option) => (
+          <SelectItem key={option} value={option}>
+            {labels[option]}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+interface PartProps {
+  values: RuleValues;
+  set: (changes: Partial<RuleValues>) => void;
+  errors: Partial<Record<FieldName, string>>;
+}
+
+function TextFields({ values, set, errors }: PartProps) {
+  const { field, match, texts } = values;
+  const list = useRef<HTMLDivElement>(null);
+  const focusOn = (index: number) => list.current?.querySelectorAll('input')[index]?.focus();
+  const change = (index: number, text: string) => set({ texts: texts.with(index, text) });
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field
+          label="Look in"
+          hint={
+            field === 'original' &&
+            'What you entered by hand has no bank text, so its payee counts.'
+          }
+        >
+          {(props) => (
+            <Choice
+              {...props}
+              labels={fieldLabels}
+              value={field}
+              onChange={(field) => set({ field })}
+            />
+          )}
+        </Field>
+        <Field label="How it fits">
+          {(props) => (
+            <Choice
+              {...props}
+              labels={matchLabels}
+              value={match}
+              onChange={(match) => set({ match })}
+            />
+          )}
+        </Field>
+      </div>
+      <div ref={list} className="space-y-2">
+        {texts.map((text, index) => (
+          <Field
+            // biome-ignore lint/suspicious/noArrayIndexKey: the texts have no other name
+            key={index}
+            label={index === 0 ? 'Text' : `Or this text (${index + 1})`}
+            error={errors[`texts.${index}`]}
+            hint={
+              index === texts.length - 1 &&
+              `${textHints[match]} Capitals, accents and extra spaces make no difference.`
+            }
+          >
+            {(props) => (
+              <div className="flex gap-2">
+                <Input
+                  {...props}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={text}
+                  onChange={(event) => change(index, event.target.value)}
+                />
+                {texts.length > 1 && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Remove text ${index + 1}`}
+                    onClick={() => {
+                      flushSync(() => set({ texts: texts.toSpliced(index, 1) }));
+                      focusOn(Math.max(index - 1, 0));
+                    }}
+                  >
+                    <X />
+                  </Button>
+                )}
+              </div>
+            )}
+          </Field>
+        ))}
+        {texts.length < 50 && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              flushSync(() => set({ texts: [...texts, ''] }));
+              focusOn(texts.length);
+            }}
+          >
+            <Plus />
+            Or another text
+          </Button>
+        )}
+      </div>
+    </>
+  );
+}
+
+function AmountFields({ values, set, errors }: PartProps) {
+  const { direction, compare, value, max } = values;
+  const hasSize = direction !== 'any' && compare !== 'any';
+  return (
+    <div className="grid gap-4 sm:grid-cols-2">
+      <Field
+        label="Amount"
+        hint="Money out is what you pay, money in is what you receive. Zero is neither."
+      >
+        {(props) => (
+          <Choice
+            {...props}
+            labels={directionLabels}
+            value={direction}
+            onChange={(direction) => set({ direction })}
+          />
+        )}
+      </Field>
+      {direction !== 'any' && (
+        <Field label="Size" hint="Without a minus, in the currency of the account.">
+          {(props) => (
+            <Choice
+              {...props}
+              labels={compareLabels}
+              value={compare}
+              onChange={(compare) => set({ compare })}
+            />
+          )}
+        </Field>
+      )}
+      {hasSize && (
+        <Field label={compare === 'between' ? 'From' : 'This amount'} error={errors.value}>
+          {(props) => (
+            <MoneyInput
+              {...props}
+              signed={false}
+              value={value}
+              onChange={(value) => set({ value })}
+            />
+          )}
+        </Field>
+      )}
+      {hasSize && compare === 'between' && (
+        <Field label="To" hint="Both amounts are included." error={errors.max}>
+          {(props) => (
+            <MoneyInput {...props} signed={false} value={max} onChange={(max) => set({ max })} />
+          )}
+        </Field>
+      )}
+    </div>
+  );
+}
+
+const exclusionNames = {
+  excludeFromPlan: 'In the plan',
+  excludeFromReports: 'In reports',
+} as const;
+const reviewedLabels = {
+  leave: 'Leave as it is',
+  yes: 'Mark as reviewed',
+  no: 'Mark as not reviewed',
+};
+
+function ActionFields({ values, set, errors }: PartProps) {
+  const createTag = useCreateTag();
+  const { payeeName, categoryId, addTagIds, addNote, reviewed } = values;
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Category" error={errors.categoryId}>
+          <div className="flex gap-2 *:first:min-w-0 *:first:flex-1">
+            <CategoryPicker
+              label="Category"
+              placeholder="Leave as it is"
+              includeTransfers
+              value={categoryId}
+              onChange={(categoryId) => set({ categoryId })}
+              aria-invalid={!!errors.categoryId}
+            />
+            {categoryId && (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Set no category"
+                onClick={() => set({ categoryId: null })}
+              >
+                <X />
+              </Button>
+            )}
+          </div>
+        </Field>
+        <Field label="Rename the payee to" error={errors.payeeName}>
+          {(props) => (
+            <PayeeInput
+              {...props}
+              placeholder="Leave as it is"
+              value={payeeName}
+              onChange={(payeeName) => set({ payeeName })}
+            />
+          )}
+        </Field>
+      </div>
+      <Field label="Add tags" error={errors.addTagIds}>
+        <TagPicker
+          label="Add tags"
+          value={addTagIds}
+          onChange={(addTagIds) => set({ addTagIds })}
+          onCreate={createTag}
+        />
+      </Field>
+      <Field label="Add a note" hint="Only where there is no note yet." error={errors.addNote}>
+        {(props) => (
+          <Textarea
+            {...props}
+            rows={2}
+            value={addNote}
+            onChange={(event) => set({ addNote: event.target.value })}
+          />
+        )}
+      </Field>
+      <div className="grid gap-4 sm:grid-cols-3">
+        {exclusionFields.map((name) => (
+          <Field key={name} label={exclusionNames[name]}>
+            {(props) => (
+              <Choice
+                {...props}
+                labels={{
+                  leave: 'Leave as it is',
+                  yes: exclusionWords[name].on,
+                  no: exclusionWords[name].off,
+                }}
+                value={values[name]}
+                onChange={(value) => set({ [name]: value })}
+              />
+            )}
+          </Field>
+        ))}
+        <Field label="Review">
+          {(props) => (
+            <Choice
+              {...props}
+              labels={reviewedLabels}
+              value={reviewed}
+              onChange={(reviewed) => set({ reviewed })}
+            />
+          )}
+        </Field>
+      </div>
+    </>
+  );
+}

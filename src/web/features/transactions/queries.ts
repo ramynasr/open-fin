@@ -22,6 +22,7 @@ import type {
 } from '@/shared/transactions';
 import { api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
+import { offerRule } from '../rules/offer';
 
 export interface RegisterSort {
   id: (typeof sortKeys)[number];
@@ -96,10 +97,11 @@ export function useSaveTransaction(id: string | undefined) {
       id
         ? send(api.transactions[':id'].$patch({ param: { id }, json }))
         : send(api.transactions.$post({ json: json as TransactionCreate })),
-    onSuccess: (saved) => {
+    onSuccess: (saved, json) => {
       updateRows(client, (rows) =>
         rows.map((row) => (row.id === saved.id ? merge(row, saved) : row)),
       );
+      if (id && json.categoryId) void offerRule(client, saved);
       void refresh(client);
     },
   });
@@ -158,6 +160,9 @@ export function useEditRow() {
       // A list that is on its way would bring the old values back.
       await client.cancelQueries({ queryKey: allLists });
       show(row.id, changes);
+    },
+    onSuccess: (saved, { changes }) => {
+      if (changes.categoryId) void offerRule(client, saved);
     },
     onError(error, { row, changes }) {
       show(row.id, reverse(row, changes));
