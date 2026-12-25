@@ -333,6 +333,23 @@ const baskets: [string, AccountKey, number, number, [string, number][]][] = [
   ],
 ];
 
+/**
+ * Purchases that nobody gave a sub-category: days before today, category, account, amount and payee.
+ * Some categories have nothing else in those weeks, so that a period can have only such lines. These
+ * payees sell several things anyway, so none of them loses its usual category.
+ */
+const unsorted: [number, string, AccountKey, number, string][] = [
+  [3, 'Giving', 'cashback', 2_500, 'Inky Turnip Books'],
+  [6, 'Food and drink', 'cashback', 3_150, 'Burly Parsnip Wholesale'],
+  [38, 'Giving', 'cashback', 4_000, 'Inky Turnip Books'],
+  [45, 'Kids and pets', 'travel', 2_875, 'Burly Parsnip Wholesale'],
+  [97, 'Food and drink', 'cashback', 2_640, 'Burly Parsnip Wholesale'],
+  [130, 'Trips', 'travel', 5_200, 'Dapper Marmot Cafe'],
+  [161, 'Trips', 'travel', 3_900, 'Dapper Marmot Cafe'],
+  [372, 'Giving', 'cashback', 3_500, 'Inky Turnip Books'],
+  [402, 'Outdoors', 'cashback', 6_400, 'Useful Walnut Home Goods'],
+];
+
 /** Days before today, nights, account and tag. */
 const trips: [number, number, AccountKey, string][] = [
   [41, 6, 'travel', 'Trip: Halifax'],
@@ -647,6 +664,10 @@ export function seedBase({ db, today, random }: SeedContext) {
 
   for (let date = addDays(start, 4); date <= today; date = addDays(date, 14)) {
     add('everyday', date, raised('Pay', 268_400, date), 'Quiet Trombone Design Studio', 'Pay');
+  }
+
+  for (const [daysAgo, category, account, amount, payee] of unsorted) {
+    add(account, addDays(today, -daysAgo), -amount, payee, category);
   }
 
   // SQLite limits the number of values in one statement.
