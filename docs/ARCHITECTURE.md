@@ -564,8 +564,8 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - `/reports` keeps all of this in its URL under the same names, with `chart` for the drawing,
   `view=matrix` for a table with a column per period and `saved` for the saved report it came from.
   `src/web/features/reports/` has `useReport` and `reportLinesOptions` in `queries.ts`, `LinesPanel` in
-  `lines-panel.tsx` with the `RegisterLink` from a figure to the register, and `ReportChart`, `GroupTable`, `ReportMatrix` and `NetTable`, which draw one
-  currency of a report.
+  `lines-panel.tsx` with the `RegisterLink` from a figure to the register, and `ReportChart`,
+  `GroupTable`, `ReportMatrix` and `NetTable`, which draw one currency of a report.
 
 ### One category, payee or tag
 
