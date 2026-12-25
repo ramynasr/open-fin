@@ -1,5 +1,6 @@
 import type { LinkProps } from '@tanstack/react-router';
 import {
+  Bell,
   CalendarSync,
   ChartColumn,
   ClipboardList,
@@ -128,6 +129,12 @@ export const settingsNav = [
     label: 'Connections',
     icon: Link2,
     summary: 'Links that fetch transactions from your bank for you.',
+  },
+  {
+    to: '/settings/notifications',
+    label: 'Notifications',
+    icon: Bell,
+    summary: 'What Open Fin tells you about, and from which amount.',
   },
   {
     to: '/settings/data',
