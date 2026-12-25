@@ -331,8 +331,18 @@ export function DataTable<T extends object>({
 
   // The caller can clear the selection too, for example after an action on it.
   const nothingSelected = selection?.value.kind === 'rows' && selection.value.ids.size === 0;
+  const hadBar = useRef(false);
   useEffect(() => {
-    if (nothingSelected) rangeStart.current = null;
+    if (!nothingSelected) {
+      hadBar.current = true;
+      return;
+    }
+    rangeStart.current = null;
+    // The bar took the button that was pressed along, and the focus with it.
+    if (hadBar.current && document.activeElement === document.body) {
+      gridRef.current?.focus({ preventScroll: true });
+    }
+    hadBar.current = false;
   }, [nothingSelected]);
 
   /** For the header box and the bar, which leave no single row to start a range from. */
@@ -484,7 +494,8 @@ export function DataTable<T extends object>({
   return (
     <div className="space-y-3">
       {toolbarRow}
-      <div className="overflow-hidden rounded-xl border bg-card">
+      {/* Clipped, not hidden: then the bar with the selection can stick to the screen. */}
+      <div className="overflow-clip rounded-xl border bg-card">
         <div ref={scrollRef} className={cn('relative overflow-auto overscroll-contain', className)}>
           {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: both of its roles support these */}
           <table
@@ -885,7 +896,7 @@ function SelectionBar({
   const allLoaded = total === undefined ? !hasMore : total <= loadedIds.length;
   const noneLeft = allLoaded && !loadedIds.some((id) => isSelected(value, id));
   return (
-    <div className="flex flex-wrap items-center gap-2 border-t bg-secondary px-3 py-2 text-secondary-foreground">
+    <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t bg-secondary px-3 py-2 text-secondary-foreground">
       <span role="status" className="font-medium">
         {describeSelection(value, loadedIds, total)}
       </span>

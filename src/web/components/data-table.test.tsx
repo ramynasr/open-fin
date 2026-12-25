@@ -139,6 +139,20 @@ describe('selection', () => {
     expect(selection()).toEqual(noRows);
   });
 
+  it('takes the focus back when the bar that had it goes, but not from elsewhere', () => {
+    showSelectable({ toolbar: <input aria-label="Search" /> });
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.click(box('Select Alder Rent'));
+    const clear = screen.getByRole('button', { name: 'Clear selection' });
+    clear.focus();
+    fireEvent.click(clear);
+    expect(document.activeElement).toBe(grid());
+    fireEvent.click(box('Select Alder Rent'));
+    screen.getByLabelText('Search').focus();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+    expect(document.activeElement).toBe(screen.getByLabelText('Search'));
+  });
+
   it('starts a new range after the selection was cleared', () => {
     const selection = showSelectable();
     fireEvent.click(box('Select Corner Bakery'));
