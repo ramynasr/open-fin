@@ -67,6 +67,8 @@ export interface DraftRow {
   tags: string[];
   /** Only in the app's own export. */
   flag?: OwnDetails['flag'];
+  /** Only some parts of a split are in the file. */
+  isPartial?: true;
   /** Of a split in the app's own export. */
   parts?: DraftPart[];
 }
@@ -255,6 +257,7 @@ export async function prepare(
         tags: row.tags,
         ...(own?.flag && { flag: own.flag }),
         ...(parts?.length && { parts }),
+        ...(own?.isPartial && { isPartial: true as const }),
         draft:
           date === null || amount === null
             ? null
@@ -325,6 +328,22 @@ function findRoutes(
 ): ImportRoute[] {
   const known = db.select().from(accounts).all();
   const isOne = found.size === 1;
+  const inFile = [...found].map(([text, { name }]) => {
+    const [key, currency] = JSON.parse(text) as [string, string | null];
+    return { key, currency, name: nameKey(name ?? '') };
+  });
+  /**
+   * The app's own export from another database: there the accounts have other ids, and one with the
+   * same name and currency is the same one. Two in the file with one name are not, nor is one here
+   * that the file has by its id.
+   */
+  const twinOf = (name: string | null, currency: string | null) => {
+    const isIt = (one: { name: string; currency: string | null }) =>
+      nameKey(one.name) === nameKey(name ?? '') && one.currency === currency;
+    const free = known.filter(({ id }) => !inFile.some(({ key }) => key === id));
+    const [twin, ...others] = free.filter(isIt);
+    return inFile.filter(isIt).length === 1 && others.length === 0 ? twin : undefined;
+  };
   return [...found].map(([id, { name, rows }]) => {
     const [key, currency] = JSON.parse(id) as [string, string | null];
     const route = { key, name, currency, rows };
@@ -348,15 +367,9 @@ function findRoutes(
     const account =
       (own.length === 1 ? own[0] : undefined) ??
       known.find((account) => fits(account) && isOne && account.id === startAccountId) ??
-      (isOwn ? onlyNamed(known.filter(fits), name) : undefined);
+      (isOwn ? twinOf(name, currency) : undefined);
     return account ? { ...route, accountId: account.id } : route;
   });
-}
-
-/** In another database the accounts have other ids. There, one with the same name is the same one. */
-function onlyNamed<T extends { name: string }>(known: T[], name: string | null): T | undefined {
-  const [one, ...others] = known.filter((account) => nameKey(account.name) === nameKey(name ?? ''));
-  return others.length === 0 ? one : undefined;
 }
 
 /**
@@ -395,7 +408,8 @@ export function review(db: Db, state: PreviewState): ReviewedRow[] {
   const incoming = state.rows.flatMap((row): Incoming[] => {
     const { line, accountId, date, amount, externalId, pending, description: text, key } = row;
     if (!key || date === null || amount === null) return [];
-    return [{ line, accountId, date, amount, externalId, pending, text, key }];
+    const { isPartial } = row;
+    return [{ line, accountId, date, amount, externalId, pending, text, key, isPartial }];
   });
   const periods = new Map(
     [...Map.groupBy(state.periods, ({ accountId }) => accountId)].map(([accountId, own]) => {
@@ -498,6 +512,9 @@ export function summarise(db: Db, state: PreviewState, rows: ReviewedRow[]) {
     balancesLeftOut: state.balancesLeftOut ?? [],
     reusedIds: rows.filter(
       ({ action, verdict }) => action === 'skip' && verdict?.notes.includes('id_reused'),
+    ).length,
+    splitParts: rows.filter(
+      ({ action, verdict }) => action === 'add' && verdict?.notes.includes('split_part'),
     ).length,
     notedRows: rows.filter(({ verdict }) => verdict?.notes.length).length,
   };

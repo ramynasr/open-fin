@@ -45,7 +45,14 @@ const column = (index: number, name: string, sample: string, words: string[] = [
 const preview: ImportPreview = {
   ...{ ...batch, status: 'preview', committedAt: null, mapping, blockers: [], plan: 'plan 0' },
   ...{ mappingFrom: 'detected', profileName: null, profileAccountId: null, lapsed: 0 },
-  ...{ categories: [], newTags: [], balancesLeftOut: [], reusedIds: 0, notedRows: 0 },
+  ...{
+    categories: [],
+    newTags: [],
+    balancesLeftOut: [],
+    reusedIds: 0,
+    splitParts: 0,
+    notedRows: 0,
+  },
   bank: null,
   columns: [
     column(0, 'Date', '2026-03-02'),
@@ -342,6 +349,15 @@ describe('a waiting import', () => {
     expect(await screen.findByText(/can be what is left to spend/)).toBeTruthy();
     expect(screen.getByText(/^1 row has the bank id of a transaction that differs/)).toBeTruthy();
     expect(await screen.findByText(/^It has the id of a transaction/)).toBeTruthy();
+  });
+
+  it('says which splits are not whole', async () => {
+    const items = [{ ...row(4, 'Big Shop'), rowNotes: ['split_part'] }];
+    open({ ...preview, splitParts: 2 }, (request) =>
+      isRows(request) ? { items, nextCursor: null, plan: preview.plan } : undefined,
+    );
+    expect(await screen.findByText(/^The file has only some parts of 2 splits/)).toBeTruthy();
+    expect(await screen.findByText(/^The file has only a part of this split/)).toBeTruthy();
   });
 
   it('is worked out again, once, when somebody comes back to it, as rules can be new', async () => {

@@ -76,6 +76,7 @@ it('writes every column, with names as text that no spreadsheet runs', async () 
       'Split ID': '',
       'Account ID': account.id,
       'Transfer ID': '',
+      'Split amount': '',
     },
   ]);
 });

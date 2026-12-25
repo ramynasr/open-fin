@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   accounts,
   categories,
+  importBatches,
   importTombstones,
   payees,
   tags,
@@ -141,6 +142,23 @@ describe('in the database it came from', () => {
   });
 });
 
+it('brings back a deleted transaction only for a row that is about it', async () => {
+  const file = textOf(await download(here, `?account=${ids.chequing}`));
+  await here.app.request(`/api/transactions/${ids.plain}`, { method: 'DELETE' });
+  const { id, counts } = await send(
+    here,
+    new TextEncoder().encode(file.replace('-1234.50', '-7.00')),
+  );
+  expect(counts).toEqual({ ...nothing, duplicate: 4, deleted: 1 });
+  const rows = await here.calls.rowsOf(id);
+  expect(rows.flatMap(({ rowNotes }) => rowNotes)).toEqual(['differs']);
+  await here.calls.decide(id, { action: 'add', rows: { proposal: 'deleted', except: [] } });
+  expect(await here.calls.commit(id)).toMatchObject({ counts: { restored: 0, added: 1 } });
+  const saved = here.db.select().from(transactions).all();
+  expect(saved.find((row) => row.id === ids.plain)?.deletedAt).not.toBeNull();
+  expect(saved.filter(({ amount }) => amount === -700)).toHaveLength(2);
+});
+
 describe('in another database', () => {
   let there: Server;
   beforeEach(() => {
@@ -227,6 +245,47 @@ describe('in another database', () => {
     expect(next).toMatchObject({ blockers: [], counts: { added: 1, duplicate: 7 } });
   });
 
+  it('asks when two accounts in the file have one name, or no currency is given', async () => {
+    const card = addAccount(there.db, { name: 'Dollars', currency: 'USD' }).id;
+    const second = addAccount(here.db, { name: 'dollars', currency: 'USD' }).id;
+    addTransaction(here.db, { accountId: second, amount: -900 });
+    const chosen = async (file: Uint8Array<ArrayBuffer>) =>
+      (await send(there, file)).routes.flatMap(({ accountId }) => accountId ?? []);
+    expect(await chosen(await download(here, `?account=${second}`))).toEqual([card]);
+    expect(await chosen(await download(here))).toEqual([]);
+    const blank = textOf(await download(here, `?account=${second}`)).replace(',USD,', ',,');
+    expect(await chosen(new TextEncoder().encode(blank))).toEqual([]);
+    // One here that the file has by its id, under an older name, is not the other one of that name.
+    const both = textOf(await download(here)).replaceAll(ids.dollars, card);
+    const older = new TextEncoder().encode(both.replace(/Dollars(?=.*\r\n)/g, 'Older'));
+    expect(await chosen(older)).toEqual([card]);
+  });
+
+  it('says so when the file has only some parts of a split', async () => {
+    twins();
+    const all = await download(here);
+    const [names, ...lines] = textOf(all).split('\r\n');
+    const some = (count: number) => {
+      const parts = lines.filter((line) => line.includes(ids.split)).slice(-count);
+      return new TextEncoder().encode([names, ...parts].join('\r\n'));
+    };
+    for (const [count, splitParts] of [
+      [1, 1],
+      [2, 1],
+      [3, 0],
+    ] as const) {
+      const preview = await send(there, some(count));
+      expect(preview).toMatchObject({ splitParts, counts: { added: 1 } });
+    }
+    const { id } = await send(there, some(2));
+    await there.calls.commit(id);
+    // The whole one is not here, so it does not pass for a row that is.
+    const whole = await send(there, all);
+    expect(whole.counts).toMatchObject({ duplicate: 1, added: 6 });
+    const rows = await there.calls.rowsOf(whole.id);
+    expect(rows.flatMap(({ rowNotes }) => rowNotes)).toEqual(['differs']);
+  });
+
   it('makes a plain transaction of one part, and keeps both notes', async () => {
     twins();
     const file = await download(here, `?category=${ids.category.colon}`);
@@ -263,12 +322,51 @@ describe('the file', () => {
     expect(isOwnExport(`${names}\r\n`)).toBe(true);
     expect(isOwnExport(`${names},More\n`)).toBe(true);
     expect(isOwnExport(names.replace('Payee', 'Name'))).toBe(false);
-    expect(isOwnExport(`${names}s\n`)).toBe(false);
+    const older = names.replace(',Split amount', '');
+    expect(isOwnExport(`${older}\n`)).toBe(true);
+    expect(isOwnExport(`${older}s\n`)).toBe(false);
+  });
+
+  it('is refused when a spreadsheet has saved it with other separators or columns', async () => {
+    const names = await header();
+    const [, ...cells] = names.split(',');
+    const changed = [names.replaceAll(',', ';'), names.replaceAll(',', '\t'), cells.join(',')];
+    for (const text of [...changed, `"${names.replaceAll(',', '","')}"`]) {
+      const response = await here.calls.send(new TextEncoder().encode(`${text}\n`), 'a.csv', null);
+      expect(response.status, text).toBe(422);
+      expect(await response.text()).toContain('saved in another way');
+    }
+  });
+
+  it('never shows the number of an account that somebody put into it', async () => {
+    const number = '4000123412341234';
+    const file = textOf(await download(here))
+      .replaceAll(ids.dollars, number)
+      .replaceAll('Dollars', number);
+    const preview = await send(here, new TextEncoder().encode(file));
+    expect(preview.routes).toHaveLength(2);
+    // Only the file itself has it, until the import is saved or discarded.
+    const [stored] = here.db.select().from(importBatches).all();
+    const { content: _, ...state } = (stored?.preview ?? {}) as { content?: string };
+    expect(JSON.stringify([preview, state])).not.toContain(number);
+  });
+
+  it('gives a split no day when its parts do not agree on one, and skips empty rows', async () => {
+    const [names = '', ...lines] = textOf(await download(here)).split('\r\n');
+    const parts = lines.filter((line) => line.includes(ids.split));
+    const read = (text: string[]) =>
+      parseOwn([names, ...text].join('\r\n')).rows.map(({ date, amount }) => [date, amount]);
+    const day = parts[0]?.slice(0, 10) as string;
+    const empty = ','.repeat(names.split(',').length - 1);
+    expect(read([...parts, empty])).toEqual([[day, -10_010]]);
+    expect(read(parts.map((line, at) => (at === 1 ? line.replace(day, '4/1/26') : line)))).toEqual([
+      [null, -10_010],
+    ]);
   });
 
   it('leaves out what a spreadsheet has written another way, and guesses nothing', async () => {
     const line = (date: string, amount: string) =>
-      `${date},Shop,,${amount},CAD,A,,,,cleared,no,,yes,yes,,,${date},,a,`;
+      `${date},Shop,,${amount},CAD,A,,,,cleared,no,,yes,yes,,,${date},,a,,`;
     const { rows } = parseOwn(
       [
         await header(),

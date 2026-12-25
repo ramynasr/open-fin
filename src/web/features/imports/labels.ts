@@ -54,6 +54,10 @@ export const noteLabels: Record<Exclude<RowNote, 'amount_changed'>, string> = {
   id_repeated: 'The bank gave its id to another row too, so the id is not used.',
   id_reused:
     'It has the id of a transaction that is already here, but not all else is the same. Add it if it is another one.',
+  differs:
+    'The transaction it was exported from has another day, amount or account here now. Adding this row makes a new one of it.',
+  split_part:
+    'The file has only a part of this split, so the amount is not all of it. The rest does not come in.',
 };
 
 /** What the owner is asked about the file, by subject and reason. */

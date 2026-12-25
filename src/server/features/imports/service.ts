@@ -53,7 +53,7 @@ import { detectCsv } from './detect.ts';
 import { type Examined, examine, type Kinds } from './examine.ts';
 import { hideNumbers, routeKey } from './keys.ts';
 import { parseOfx } from './ofx.ts';
-import { isOwnExport, ownSource, parseOwn } from './own.ts';
+import { isOwnExport, ownSource, parseOwn, refuseChangedExport } from './own.ts';
 import type { ParsedSource } from './parsed.ts';
 import {
   type PreviewState,
@@ -97,6 +97,7 @@ export async function createFromFile(
   const isOwn = isOwnExport(new TextDecoder().decode(bytes.subarray(0, 1000)));
   if (bytes.length > (isOwn ? maxOwnFileBytes : maxFileBytes)) tooLarge();
   const { text, format: found } = decode(bytes);
+  if (!isOwn) refuseChangedExport(text);
   const format = isOwn ? 'open-fin' : found;
   const detected = detectMapping(db, text, format, accountId ? [accountId] : [], kind);
   const startAccountId = accountId ?? detected.profileAccountId;

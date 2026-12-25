@@ -161,7 +161,7 @@ function useSlowRules({ slowRuleIds }: { slowRuleIds: string[] }): string | null
 /** What the owner should know about the file as a whole. */
 function Remarks({ preview }: { preview: ImportPreview }) {
   const { importedBefore, linesLeftOut, hasInvestments, balanceDisagrees, newTags } = preview;
-  const { balancesLeftOut, reusedIds } = preview;
+  const { balancesLeftOut, reusedIds, splitParts } = preview;
   const accounts = useReference().data?.accounts;
   const { duplicate, deleted, match } = preview.proposed;
   const known = duplicate + deleted + match;
@@ -190,6 +190,8 @@ function Remarks({ preview }: { preview: ImportPreview }) {
     }),
     reusedIds > 0 &&
       `${plural(reusedIds, 'row')} ${reusedIds === 1 ? 'has' : 'have'} the bank id of a transaction that differs, and ${reusedIds === 1 ? 'is' : 'are'} left out. Look at ${reusedIds === 1 ? 'it' : 'them'} below.`,
+    splitParts > 0 &&
+      `The file has only some parts of ${plural(splitParts, 'split')}, so ${splitParts === 1 ? 'its amount is' : 'their amounts are'} not all of what was paid. Export the days without a filter to get them whole.`,
     slow,
     newTags.length > 0 && `These tags will be added: ${newTags.join(', ')}.`,
   ].filter((remark) => typeof remark === 'string');

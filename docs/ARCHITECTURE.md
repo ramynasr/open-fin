@@ -1029,8 +1029,12 @@ bank in this:
 - The lines of a split are one row with `parts`, whose id is the `Split ID`.
 - `compareOwn` goes by the ids first: the row is the transaction with that id, or the one that an import made
   of it (`transaction_external_ids`, source `open-fin`), whatever was changed since and in any account. All
-  others go through `compareRows`.
-- An account is found by its id, then by an earlier import, then as the only one with that name and currency.
+  others go through `compareRows`. A row with another day, amount or account has the note `differs`, and
+  adding it makes a new transaction, so no file can bring back a deleted one that it does not describe.
+- A split of which the file has only some parts has the note `split_part`, and `splitParts` counts those that
+  come in.
+- An account is found by its id, then by an earlier import, then as the only one with that name and
+  currency, here and in the file.
 - Categories that are missing are added unless the owner says otherwise. Rules (`import.normalise`), the
   usual category of a payee and `cleanPayee` are left out, because the file has what became of each
   transaction.

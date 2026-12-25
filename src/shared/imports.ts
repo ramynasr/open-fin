@@ -180,8 +180,11 @@ export type RowProblem = 'date' | 'amount' | 'currency';
  * but is not changed, because it is split or mirrored in another account; the owner has to.
  * `id_repeated`: the bank's id also belongs to another transaction, so it was not used. `id_reused`:
  * it was used and the row is skipped, but its day, text or amount could be of another transaction.
+ * Only in the app's own export: `differs`, the transaction with its id has another day, amount or
+ * account now, and `split_part`, the file has only some parts of the split.
  */
-export type RowNote = 'amount_changed' | 'split' | 'transfer' | 'id_repeated' | 'id_reused';
+export type RowNote =
+  'amount_changed' | 'split' | 'transfer' | 'id_repeated' | 'id_reused' | 'differs' | 'split_part';
 
 export interface ImportRow {
   /** Its line in the file, or its place in an OFX file, counted from 1. Names the row. */
@@ -319,6 +322,8 @@ export interface ImportPreview extends ImportBatch {
   balancesLeftOut: BalanceLeftOut[];
   /** Rows that are skipped because of a bank's id that may since be of another transaction. */
   reusedIds: number;
+  /** Splits that come in with only some of their parts, because the file has no more of them. */
+  splitParts: number;
   /** Rows that the page says something about, such as that the bank gave their id to others too. */
   notedRows: number;
   sums: ImportSums[];

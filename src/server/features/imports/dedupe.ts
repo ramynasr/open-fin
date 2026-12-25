@@ -15,6 +15,8 @@ export interface Incoming {
   text: string | null;
   /** See `contentKey`. */
   key: string;
+  /** Only some parts of a split, in the app's own export. */
+  isPartial?: true | undefined;
 }
 
 /** A transaction that a row could be the same as. */
@@ -284,16 +286,24 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
 
 /**
  * The same for the app's own export. Its ids name one transaction for ever, so a row with the id of
- * one that is here is that one, whatever was changed since and whichever account it is in now. All
- * other rows go the usual way.
+ * one that is here is that one, whatever was changed since and whichever account it is in now. A row
+ * says so when it differs, and then brings back nothing that was deleted: whoever adds it gets what
+ * the row says. All other rows go the usual way.
  */
 export function compareOwn(rows: Incoming[], known: Known): Verdict[] {
   const plain = (id: string) => id.slice(id.indexOf('|') + 1);
   const byId = <T extends Stored | Tombstone>(items: T[]) =>
-    new Map([
-      ...items.flatMap((item) => item.externalIds.map((id): [string, T] => [plain(id), item])),
-      ...items.map((item): [string, T] => [item.id, item]),
-    ]);
+    Map.groupBy(
+      items.flatMap((item) =>
+        [item.id, ...item.externalIds.map(plain)].map((id) => ({ id, item })),
+      ),
+      ({ id }) => id,
+    );
+  const isSame = (row: Incoming, item: Stored) =>
+    item.accountId === row.accountId &&
+    item.date === row.date &&
+    // Of a part, only the split has the amount.
+    (row.isPartial || item.amount === row.amount);
   const [stored, tombstones] = [byId(known.stored), byId(known.tombstones)];
   // Rows that somebody copied in the file have the same id and are not the same.
   const times = Map.groupBy(rows, ({ externalId }) => externalId);
@@ -301,15 +311,26 @@ export function compareOwn(rows: Incoming[], known: Known): Verdict[] {
   const settled = new Set<Stored | Tombstone>();
   for (const row of rows) {
     if (row.externalId === null || times.get(row.externalId)?.length !== 1) continue;
-    const existing = stored.get(row.externalId);
-    const tombstone = tombstones.get(row.externalId);
+    // One that was added for a row that differed has the id too.
+    const found = (stored.get(row.externalId) ?? []).map(({ item }) => item);
+    const existing =
+      found.find((item) => isSame(row, item)) ?? found.find((item) => !item.deleted) ?? found[0];
+    const gone = (tombstones.get(row.externalId) ?? []).map(({ item }) => item);
+    const tombstone = gone.find((item) => hasPrint(row, item)) ?? gone[0];
     if (existing) {
       settled.add(existing);
-      const proposal = existing.deleted ? 'deleted' : 'duplicate';
-      verdicts.set(row, { proposal, existing, notes: [] });
+      const isOther = !isSame(row, existing);
+      const notes: RowNote[] = isOther ? ['differs'] : [];
+      verdicts.set(
+        row,
+        existing.deleted
+          ? { proposal: 'deleted', existing, notes, ...(isOther && { isOther }) }
+          : { proposal: 'duplicate', existing, notes },
+      );
     } else if (tombstone) {
       settled.add(tombstone);
-      verdicts.set(row, { proposal: 'deleted', existing: null, notes: [], tombstone });
+      const notes: RowNote[] = hasPrint(row, tombstone) ? [] : ['id_reused'];
+      verdicts.set(row, { proposal: 'deleted', existing: null, notes, tombstone });
     }
   }
   const open = rows.filter((row) => !verdicts.has(row));
@@ -319,7 +340,14 @@ export function compareOwn(rows: Incoming[], known: Known): Verdict[] {
     tombstones: known.tombstones.filter((item) => !settled.has(item)),
   });
   for (const [index, row] of open.entries()) verdicts.set(row, others[index] as Verdict);
-  return rows.map((row) => verdicts.get(row) as Verdict);
+  return rows.map((row) => {
+    const verdict = verdicts.get(row) as Verdict;
+    // One that is here stays as it is, and one that was deleted comes back whole.
+    const isTaken = verdict.existing && verdict.proposal !== 'match' && !verdict.isOther;
+    return row.isPartial && !isTaken
+      ? { ...verdict, notes: [...verdict.notes, 'split_part'] }
+      : verdict;
+  });
 }
 
 /** The days of the source by account: those it says, and those of all its rows. */
