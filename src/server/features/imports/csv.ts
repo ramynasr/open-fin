@@ -1,5 +1,12 @@
 import Papa from 'papaparse';
-import { type CsvMapping, type Delimiter, maxFileRows } from '../../../shared/imports.ts';
+import {
+  type CsvMapping,
+  type Delimiter,
+  dateOrders,
+  delimiters,
+  type FileAccount,
+  maxFileRows,
+} from '../../../shared/imports.ts';
 import { foldText } from '../../../shared/names.ts';
 import { refuseFile } from './decode.ts';
 import type { ParsedBalance, ParsedRow, ParsedSource } from './parsed.ts';
@@ -7,8 +14,25 @@ import { parseAmount, parseDate } from './values.ts';
 
 type Cells = string[];
 
+/** A mapping has room for 200 columns, and a file with a cell of text can have more commas. */
+const maxMarksInLine = 5000;
+
+/** Files that would take a lot of time or memory before anybody could tell what is in them. */
+function refuseHuge(text: string) {
+  const [end, ...marks] = ['\n', ...delimiters].map((one) => one.charCodeAt(0));
+  let [lines, count] = [0, 0];
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === end) [lines, count] = [lines + 1, 0];
+    else if (marks.includes(code)) count++;
+    if (count > maxMarksInLine) refuseFile('This file has too many columns');
+  }
+  if (lines > 10 * maxFileRows) refuseFile('This file has too many lines');
+}
+
 /** The cells of each line. `preview` reads that many lines only. */
 export function readTable(text: string, delimiter: Delimiter, preview = 0): Cells[] {
+  refuseHuge(text);
   // Papa Parse expects the same line end everywhere, also after a last cell in quotes.
   const { data, errors } = Papa.parse<Cells>(text.replaceAll(/\r\n?/g, '\n'), {
     ...{ delimiter, preview, newline: '\n' },
@@ -30,12 +54,21 @@ export function readTable(text: string, delimiter: Delimiter, preview = 0): Cell
   return data;
 }
 
-/** Whether a line within a cell looks like a row of its own. */
-const holdsRow = (cell: string, delimiter: Delimiter) =>
-  cell
+/** Whether a cell of several lines has the end of a row in it, or the start of another. */
+function holdsRow(cell: string, delimiter: Delimiter): boolean {
+  const [first = [], ...others] = cell
     .split(/\n+/)
-    .slice(1)
-    .some((line) => line.includes(delimiter) && /\d[-/.]\d{1,2}[-/.]\d|\d{8}/.test(line));
+    .map((line) => line.split(delimiter).map((text) => text.replaceAll('"', '').trim()));
+  const isNumber = (text: string) => /\d/.test(text) && parseAmount(text, '.') !== null;
+  const isDay = (text: string) => dateOrders.some((order) => parseDate(text, order));
+  return (
+    others.length > 0 &&
+    (first.slice(1).some(isNumber) ||
+      others.some(
+        (cells) => cells.length > 1 && cells.some((text) => isDay(text) || isNumber(text)),
+      ))
+  );
+}
 
 export const isBlank = (cells: Cells) => cells.every((cell) => cell.trim() === '');
 
@@ -49,46 +82,64 @@ export interface CsvReading {
   source: ParsedSource;
   /** One for each row. */
   traces: Trace[];
-  /** How the balance column runs in each account. None without such a column. */
-  runs: Run[];
+  accounts: AccountReading[];
+  /** The lines that are no rows, because they have no day or stand above the first row. */
+  leftOut: number[];
 }
 
 type Way = 'out' | 'in';
 
-/** Where the direction of an amount comes from. */
+/** Where the amount of a row and its direction come from. */
 export interface Trace {
+  /** The column that holds the amount. Null when it cannot be read. */
+  column: number | null;
   /** What its column or its word means in the mapping. Null when only the sign says it. */
   way: Way | null;
   /** The size with the sign it is written with. */
   written: number;
-  /** Rows that say the direction in the same way. Null when only the sign does. */
-  notation: string | null;
+  /**
+   * `wide`: more cells than the columns, so none of them can be trusted. `uneven`: more or fewer
+   * than the other rows, but nothing beyond the columns.
+   */
+  shape: 'wide' | 'uneven' | null;
+}
+
+/** The rows of one account in the file, and how its balance runs. */
+export interface AccountReading extends FileAccount {
+  /** By their place in the list, also those that are pending. */
+  places: number[];
+  /** Null without a column for the balance. */
+  run: Run | null;
 }
 
 export function readCsv(table: Cells[], mapping: CsvMapping): CsvReading {
-  const { amount, currency, status, category, tags, notes, externalId, checkNumber } = mapping;
+  const { currency, status, category, tags, notes, externalId, checkNumber } = mapping;
   const rows: ParsedRow[] = [];
   const traces: Trace[] = [];
   const running: (number | null)[] = [];
-  let linesLeftOut = 0;
+  const leftOut: number[] = [];
   const first = mapping.skipRows + (mapping.hasHeader ? 1 : 0);
-  const usual = usualSigns(table.slice(first), mapping);
+  const body = table.slice(first).filter((cells) => !isBlank(cells));
+  const shapeOf = findShapes(mapping.hasHeader ? (table[first - 1] ?? []) : null, body);
+  const usual = usualSigns(body, mapping);
   for (const [index, cells] of table.entries()) {
-    if (index < first || isBlank(cells)) continue;
+    if (isBlank(cells)) continue;
     const cell = (column: number | null) =>
       column === null ? null : (cells[column] ?? '').trim() || null;
     const texts = (columns: number[]) => columns.flatMap((column) => cell(column) ?? []);
     const day = cell(mapping.date) ?? '';
     // Totals and remarks have words or nothing where the date should be.
-    if (!/\d/.test(day)) {
-      linesLeftOut++;
+    if (index < first || !/\d/.test(day)) {
+      // The names of the columns and the titles above them are no rows either.
+      if (index >= first || couldBeRow(cells)) leftOut.push(index + 1);
       continue;
     }
     const bankText = [...new Set([...texts(mapping.payee), ...texts(mapping.memo)])];
     const names = mapping.memoAsPayee
       ? [...texts(mapping.memo), ...bankText]
       : texts(mapping.payee);
-    const read = readAmount(cells, mapping, usual);
+    const shape = shapeOf(cells);
+    const read = shape === 'wide' ? null : readAmount(cells, mapping, usual);
     rows.push({
       line: index + 1,
       accountKey: texts(mapping.accountKey).join(' '),
@@ -104,22 +155,61 @@ export function readCsv(table: Cells[], mapping: CsvMapping): CsvReading {
       tags: (cell(tags) ?? '').split(/[,;]/).flatMap((tag) => tag.trim() || []),
       notes: cell(notes),
     });
-    traces.push(read?.trace ?? { way: null, written: 0, notation: null });
-    running.push(parseAmount(cell(mapping.balance) ?? '', mapping.decimal));
+    traces.push({ ...(read?.trace ?? { column: null, way: null, written: 0 }), shape });
+    const balance = shape === 'wide' ? null : cell(mapping.balance);
+    running.push(parseAmount(balance ?? '', mapping.decimal));
   }
-  const accounts = mapping.balance === null ? [] : followAccounts(rows, running, amount);
+  const followed = followAccounts(rows, running, mapping);
   return {
     source: {
       rows,
-      balances: accounts.flatMap(({ closing }) => closing ?? []),
+      balances: followed.flatMap(({ closing }) => closing ?? []),
       periods: [],
-      linesLeftOut,
+      linesLeftOut: leftOut.length,
       hasInvestments: false,
-      balanceDisagrees: accounts.some(({ run }) => run.compared > 0 && run.fits.length === 0),
+      balanceDisagrees: followed.some(({ run }) => run && run.compared > 0 && !run.fits.length),
     },
-    traces,
-    runs: accounts.map(({ run }) => run),
+    ...{ traces, leftOut },
+    accounts: followed.map(({ closing: _, ...account }) => account),
   };
+}
+
+/** Whether a line has a date and a number, in cells of their own. */
+export const looksLikeRow = (cells: Cells) => {
+  const date = cells.findIndex((text) => dateOrders.some((order) => parseDate(text, order)));
+  return (
+    date >= 0 &&
+    cells.some(
+      (text, i) => i !== date && (parseAmount(text, '.') ?? parseAmount(text, ',')) !== null,
+    )
+  );
+};
+
+/** The same, also with a day that does not exist or is still to come, and a number that is torn. */
+const couldBeRow = (cells: Cells) => {
+  const isDay = (text: string) =>
+    /^(?:\d{8}|\d{1,4}([-/. ])[^\s\d]*\d*\1\d{1,4})$/.test(text.trim()) ||
+    pendingWords.test(foldText(text));
+  return cells.some(isDay) && cells.some((text) => /\d/.test(text) && !isDay(text));
+};
+
+/**
+ * A mark that belongs in quotes and has none moves all that follows one column on. Rows are as wide
+ * as the names above them, or as most of them are.
+ */
+export function findShapes(header: Cells | null, body: Cells[]): (cells: Cells) => Trace['shape'] {
+  const width = header?.length ?? usualWidth(body).width;
+  return (cells) => {
+    if (cells.slice(width).some((text) => text.trim() !== '')) return 'wide';
+    return cells.length === width ? null : 'uneven';
+  };
+}
+
+/** The number of cells that most lines have. */
+export function usualWidth(table: Cells[]) {
+  const widths = [...Map.groupBy(table, (cells) => cells.length)];
+  const [usual] = widths.sort(([a, x], [b, y]) => y.length - x.length || b - a);
+  return { width: usual?.[0] ?? 0, count: usual?.[1].length ?? 0 };
 }
 
 /** Never minus zero, which is not equal to zero everywhere. */
@@ -146,7 +236,9 @@ function usualSigns(body: Cells[], { amount, date, decimal }: CsvMapping): Recor
   if (amount?.kind === 'debitCredit' || amount?.kind === 'typed') {
     for (const cells of body) {
       if (!/\d/.test(cells[date ?? -1] ?? '')) continue;
-      const read = (column: number) => parseAmount(cells[column] ?? '', decimal);
+      // A mark says the direction, and nothing about the other amounts.
+      const read = (column: number) =>
+        markOf(cells[column] ?? '') ? null : parseAmount(cells[column] ?? '', decimal);
       if (amount.kind === 'typed') count(wayOf(cells, amount), read(amount.column));
       else {
         count('out', read(amount.debit));
@@ -164,7 +256,7 @@ function readAmount(
   cells: Cells,
   { amount: source, decimal, negate }: CsvMapping,
   usual: Record<Way, 1 | -1>,
-): { amount: number; currency?: string; trace: Trace } | null {
+): { amount: number; currency?: string; trace: Omit<Trace, 'shape'> } | null {
   const read = (column: number) => parseAmount(cells[column] ?? '', decimal);
   const plain = (column: number, currency?: string) => {
     const written = read(column);
@@ -172,17 +264,19 @@ function readAmount(
     const isTurned = negate && !markOf(cells[column] ?? '');
     return {
       ...{ amount: isTurned ? negative(written) : written, ...(currency && { currency }) },
-      trace: { way: null, written, notation: null },
+      trace: { column, way: null, written },
     };
   };
-  const sized = (placed: Way, written: number | null, name: string = placed) => {
+  const sized = (placed: Way, column: number) => {
+    const written = read(column);
     if (written === null) return null;
+    if (markOf(cells[column] ?? '')) {
+      const way: Way = written < 0 ? 'out' : 'in';
+      return { amount: written, trace: { column, way, written } };
+    }
     const way: Way = negate ? (placed === 'out' ? 'in' : 'out') : placed;
     const size = usual[placed] * written;
-    return {
-      amount: way === 'out' ? negative(size) : size,
-      trace: { way, written, notation: `${name}|${Math.sign(written)}` },
-    };
+    return { amount: way === 'out' ? negative(size) : size, trace: { column, way, written } };
   };
   switch (source?.kind) {
     case undefined:
@@ -192,18 +286,18 @@ function readAmount(
     case 'debitCredit': {
       const found = (['out', 'in'] as const).flatMap((way) => {
         const column = way === 'out' ? source.debit : source.credit;
-        return textOf(cells, column) === null ? [] : [{ way, size: read(column) }];
+        return textOf(cells, column) === null ? [] : [{ way, column, size: read(column) }];
       });
       // Next to a zero, what cannot be read is still an amount that is missing.
       if (found.some(({ size }) => size === null)) return null;
       const [only, ...others] = found.length > 1 ? found.filter(({ size }) => size) : found;
       if (others.length > 0) return null;
       const one = only ?? found[0];
-      return one ? sized(one.way, one.size) : null;
+      return one ? sized(one.way, one.column) : null;
     }
     case 'typed': {
       const way = wayOf(cells, source);
-      return way ? sized(way, read(source.column), foldText(cells[source.type] ?? '')) : null;
+      return way ? sized(way, source.column) : null;
     }
     case 'perCurrency': {
       const found = Object.entries(source.columns).flatMap(([currency, column]) =>
@@ -222,86 +316,119 @@ export interface Run {
   fits: { sign: 1 | -1; newest: 'first' | 'last' }[];
   /** How many times money moved between two balances. */
   compared: number;
-  /** The rows that it proves in every one of those ways, by their place in the list. */
+  /** The rows whose amount is all that a balance moved by, by their place in the list. */
+  followed: number[];
+  /** Those of which it also proves the direction, in every way that it fits. */
   checked: number[];
   /** The rows where it does not go with them, when it never does all along. */
   failed: number[];
 }
 
+interface Step {
+  amount: number | null;
+  balance: number | null;
+  date: string | null;
+}
+
 /**
  * Follows a balance from the oldest row to the newest: `sign` is 1 when it goes up with money in,
- * and -1 when it goes down. The days of the file say which end is the oldest, unless they are all the
- * same.
+ * and -1 when it goes down. The days say which end is the oldest, unless they are all the same or go
+ * up and down.
  * Nothing comes before the oldest row, so that one is never proven. Neither is one of several rows
  * under one balance, nor a row after one that cannot be read and has no balance.
  */
-export function followBalance(
-  rows: { amount: number | null; balance: number | null; date: string | null }[],
-  days: string[] = rows.flatMap(({ date }) => date ?? []),
-): Run {
+export function followBalance(rows: Step[]): Run {
+  const days = rows.flatMap(({ date }) => date ?? []);
   const rises = days.some((day, i) => day > (days[i - 1] ?? day));
   const falls = days.some((day, i) => day < (days[i - 1] ?? day));
-  const places = rows.map((_, index) => index);
-  const walks = (['last', 'first'] as const).flatMap((newest) => {
-    if (newest === 'last' ? falls && !rises : rises && !falls) return [];
-    const inOrder = newest === 'last' ? places : places.toReversed();
-    return ([1, -1] as const).map((sign) => {
-      const walk = { sign, newest, compared: 0, checked: [] as number[], failed: [] as number[] };
-      let before: number | null = null;
-      let since: number[] = [];
-      let sum: number | null = 0;
-      for (const place of inOrder) {
-        const { amount, balance } = rows[place] as (typeof rows)[number];
-        since.push(place);
-        sum = sum === null || amount === null ? null : sum + amount;
-        if (balance === null) continue;
-        if (before !== null && sum !== null) {
-          if (sum !== 0 || balance !== before) walk.compared++;
-          if (balance !== before + sign * sum) walk.failed.push(...since);
-          else if (since.length === 1) walk.checked.push(place);
-        }
-        [before, since, sum] = [balance, [], 0];
-      }
-      return walk;
-    });
-  });
+  const walks = (['last', 'first'] as const).flatMap((newest) =>
+    (newest === 'last' ? falls && !rises : rises && !falls)
+      ? []
+      : ([1, -1] as const).map((sign) => ({ sign, newest, ...walk(rows, sign, newest) })),
+  );
   const compared = Math.max(...walks.map((walk) => walk.compared));
   const fits = walks.filter(({ failed }) => compared > 0 && failed.length === 0);
-  const [first, ...others] = fits.map(({ checked }) => new Set(checked));
+  const [first, ...others] = fits;
+  const elsewhere = others.map(({ checked }) => new Set(checked));
   const [nearest] = walks.toSorted((a, b) => a.failed.length - b.failed.length);
   return {
     ...{ fits: fits.map(({ sign, newest }) => ({ sign, newest })), compared },
-    checked: [...(first ?? [])].filter((place) => others.every((other) => other.has(place))),
+    followed: first?.followed ?? [],
+    checked:
+      rises === falls
+        ? []
+        : (first?.checked.filter((place) => elsewhere.every((other) => other.has(place))) ?? []),
     failed: fits.length > 0 ? [] : (nearest?.failed ?? []),
   };
 }
 
-/** How the balance of each account runs, with the latest one where that is certain. */
+/**
+ * One way to go through the rows. A row counts as checked in an unbroken run of balances that spans
+ * at least two days: within one day, rows can be in any order. The run may not be one of balances
+ * *before* each row either, which goes the other way when equal amounts take turns.
+ */
+function walk(rows: Step[], sign: 1 | -1, newest: 'first' | 'last') {
+  const places = rows.map((_, index) => index);
+  const found = { compared: 0, followed: [] as number[], checked: [] as number[] };
+  const failed: number[] = [];
+  let before: Step | null = null;
+  let since: number[] = [];
+  let sum: number | null = 0;
+  let run = { checked: [] as number[], isDated: false, isEarlier: true };
+  const close = () => {
+    if (run.isDated && !run.isEarlier) found.checked.push(...run.checked);
+    run = { checked: [], isDated: false, isEarlier: true };
+  };
+  for (const place of newest === 'last' ? places : places.toReversed()) {
+    const row = rows[place] as Step;
+    since.push(place);
+    sum = sum === null || row.amount === null ? null : sum + row.amount;
+    if (row.balance === null) continue;
+    if (sum === null) close();
+    else if (before !== null && before.balance !== null) {
+      const moved = row.balance - before.balance;
+      if (sum !== 0 || moved !== 0) found.compared++;
+      if (moved !== sign * sum) failed.push(...since);
+      else if (since.length === 1) {
+        found.followed.push(place);
+        run.checked.push(place);
+      }
+      if (before.date !== null && row.date !== null && before.date !== row.date) run.isDated = true;
+      const earlier = before.amount !== null && sum - (row.amount ?? 0) + before.amount;
+      if (earlier !== false && moved !== -sign * earlier) run.isEarlier = false;
+    }
+    [before, since, sum] = [row, [], 0];
+  }
+  close();
+  return { ...found, failed };
+}
+
+/** The rows of each account, how its balance runs, and the latest one where that is certain. */
 function followAccounts(
   rows: ParsedRow[],
   running: (number | null)[],
-  amount: CsvMapping['amount'],
-): { run: Run; closing: ParsedBalance | undefined }[] {
+  { amount, balance }: CsvMapping,
+): (AccountReading & { closing: ParsedBalance | undefined })[] {
   const currencies = amount?.kind === 'perCurrency' ? Object.keys(amount.columns) : [];
-  const accounts = new Map<string, number[]>();
-  for (const [place, row] of rows.entries()) {
-    if (row.pending) continue;
+  const accounts = new Map<string, FileAccount & { places: number[]; posted: number[] }>();
+  for (const [place, { accountKey, currency: own, pending }] of rows.entries()) {
     // An amount that cannot be read has no currency here, and could be in any of the columns.
-    const isStray = row.currency === null && currencies.length > 0;
-    for (const currency of isStray ? currencies : [row.currency]) {
-      const key = `${row.accountKey}|${currency}`;
-      const own = accounts.get(key);
-      if (own) own.push(place);
-      else accounts.set(key, [place]);
+    const isStray = own === null && currencies.length > 0;
+    for (const currency of isStray ? currencies : [own]) {
+      const key = JSON.stringify([accountKey, currency]);
+      const account = accounts.get(key) ?? { accountKey, currency, places: [], posted: [] };
+      accounts.set(key, account);
+      account.places.push(place);
+      if (!pending) account.posted.push(place);
     }
   }
-  const days = rows.flatMap(({ date }) => date ?? []);
-  return [...accounts.values()].map((places) => {
-    const own = places.map((place) => ({
+  return [...accounts.values()].map(({ posted, ...account }) => {
+    if (balance === null) return { ...account, run: null, closing: undefined };
+    const own = posted.map((place) => ({
       ...(rows[place] as ParsedRow),
       balance: running[place] ?? null,
     }));
-    const run = followBalance(own, days);
+    const run = followBalance(own);
     const closings = run.fits.map(({ sign, newest }): ParsedBalance | null => {
       const row = newest === 'last' ? own.at(-1) : own[0];
       // The balance of an older row is not the latest one when the newest row cannot be read.
@@ -314,9 +441,14 @@ function followAccounts(
     const isCertain = closings.every(
       (one) => one && one.date === closing?.date && one.balance === closing.balance,
     );
-    const inFile = (some: number[]) => some.map((place) => places[place] as number);
+    const inFile = (some: number[]) => some.map((place) => posted[place] as number);
+    const { followed, checked, failed } = run;
     return {
-      run: { ...run, checked: inFile(run.checked), failed: inFile(run.failed) },
+      ...account,
+      run: {
+        ...{ ...run, followed: inFile(followed) },
+        ...{ checked: inFile(checked), failed: inFile(failed) },
+      },
       closing: (isCertain && closing) || undefined,
     };
   });

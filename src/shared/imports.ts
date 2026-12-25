@@ -85,7 +85,17 @@ export const ofxMapping = z.strictObject({ format: z.literal('ofx'), ...quirks }
 export const importMapping = z.discriminatedUnion('format', [csvMapping, ofxMapping]);
 export type ImportMapping = z.infer<typeof importMapping>;
 
-/** What can be wrong about the way a file is read. `words`: what a word in the type column means. */
+/** An account as the file names it. */
+export interface FileAccount {
+  /** Empty when the file does not say. */
+  accountKey: string;
+  currency: string | null;
+}
+
+/**
+ * What can be wrong about the way a file is read. `words`: what a word in the type column means.
+ * `rows`: single rows that the rest is fine without.
+ */
 export const questionSubjects = [
   'date',
   'dateOrder',
@@ -93,11 +103,13 @@ export const questionSubjects = [
   'decimal',
   'sign',
   'words',
+  'rows',
 ] as const;
 /**
  * Why the owner has to say it. `missing`: no column looks like it. `several`: more than one does.
  * `unproven`: nothing in the file can check it. `contradicted`: the file also says otherwise.
- * `reversal`: single rows go against the rest of their column.
+ * `reversal`: single rows go against the rest of their column. `unread`: rows with money in them have
+ * no day or no amount that can be read, so they are left out.
  */
 export const questionReasons = [
   'missing',
@@ -105,11 +117,14 @@ export const questionReasons = [
   'unproven',
   'contradicted',
   'reversal',
+  'unread',
 ] as const;
 export interface ImportQuestion {
   about: (typeof questionSubjects)[number];
   reason: (typeof questionReasons)[number];
-  /** One or two rows that show it. */
+  /** The account it is about. Only a question about the sign has one, as each account needs its own. */
+  account?: FileAccount;
+  /** One or two rows that show it, and the first fifty of those that cannot be read. */
   lines: number[];
   /** How many rows it is about. The file proves the others. */
   rows: number;
