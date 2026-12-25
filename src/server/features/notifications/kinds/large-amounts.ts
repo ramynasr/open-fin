@@ -101,6 +101,7 @@ const sumUpWith =
         dates: { kind: 'fixed', from, to },
         minAmount: amount,
         direction,
+        inReports: true,
       };
       const shown = matchedTransactions(db, toLedgerFilter(filter, 'all', today));
       const total = db.select({ count: count() }).from(shown).get()?.count ?? 0;

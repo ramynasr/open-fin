@@ -7,7 +7,8 @@ import {
 } from '@tanstack/react-router';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Filter } from '@/shared/filters';
+import { type Filter, mostRecords } from '@/shared/filters';
+import { allFilterTypes } from '@/web/lib/filter-chips';
 import { searchParams } from '@/web/lib/search-params';
 import { Held, renderWithReference, testId } from '@/web/lib/testing';
 import { useUrlFilter } from '@/web/lib/url-filter';
@@ -69,6 +70,39 @@ describe.each([
     await closed();
   });
 
+  it('filters by which way the money went, and by how reports count it', async () => {
+    const onChange = setUp({ text: 'tea' }, { types: allFilterTypes });
+    press(/^Filters/);
+    await panel();
+    const choose = (group: string, name: string) => {
+      const choices = screen.getByRole('group', { name: group });
+      fireEvent.click(within(choices).getByRole('radio', { name }));
+    };
+    choose('Direction', 'Money in');
+    choose('In reports', 'Left out');
+    choose('Counts in reports as', 'Spending');
+    press('Apply');
+    expect(onChange).toHaveBeenLastCalledWith({
+      text: 'tea',
+      direction: 'in',
+      inReports: false,
+      countsAs: 'expense',
+    });
+    await closed();
+
+    press(/^Filters/);
+    await panel();
+    choose('Direction', 'Any');
+    choose('In reports', 'In reports');
+    choose('Counts in reports as', 'Income');
+    press('Apply');
+    expect(onChange).toHaveBeenLastCalledWith({
+      text: 'tea',
+      inReports: true,
+      countsAs: 'income',
+    });
+  });
+
   it('forgets the edits on Cancel', async () => {
     const onChange = setUp();
     press(/^Filters/);
@@ -98,19 +132,24 @@ describe.each([
 });
 
 describe('FilterBar', () => {
-  it('asks for money in or out alone, and for both again', async () => {
-    const onChange = setUp({ direction: 'in' });
+  it('leaves out the types that only the register needs, unless a page asks for them', async () => {
+    setUp();
+    press(/^Filters/);
+    const dialog = within(await panel());
+    for (const name of ['Direction', 'In reports', 'Counts in reports as']) {
+      expect(dialog.queryByRole('group', { name })).toBeNull();
+    }
+    expect(dialog.getByRole('radio', { name: 'Pending' })).toBeTruthy();
+  });
+
+  it('does not apply more than fits in a URL', async () => {
+    const payeeIds = Array.from({ length: mostRecords + 1 }, (_, index) => testId(100 + index));
+    const onChange = setUp({ payeeIds });
     press(/^Filters/);
     await panel();
-    expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Money in' }).checked).toBe(true);
-    fireEvent.click(screen.getByRole('radio', { name: 'Money out' }));
     press('Apply');
-    expect(onChange).toHaveBeenLastCalledWith({ direction: 'out' });
-    press(/^Filters/);
-    const choice = within(await panel()).getByRole('group', { name: 'In or out' });
-    fireEvent.click(within(choice).getByRole('radio', { name: 'Any' }));
-    press('Apply');
-    expect(onChange).toHaveBeenLastCalledWith({});
+    expect((await screen.findByRole('alert')).textContent).toMatch(/too many records/);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('keeps an amount it cannot read, and does not apply without it', async () => {
@@ -127,6 +166,26 @@ describe('FilterBar', () => {
     press('Apply');
     expect(onChange).not.toHaveBeenCalled();
     expect(field.value).toBe('5x');
+  });
+
+  it('shows a category without those under it beside the picker, and takes it off', async () => {
+    const onChange = setUp({ categoryIds: [testId(14)], ownCategoryIds: [testId(10)] });
+    press(/^Filters/);
+    await panel();
+    expect(screen.getByText('Also Food itself')).toBeTruthy();
+    press('Take off: Also Food itself');
+    press('Apply');
+    expect(onChange).toHaveBeenCalledWith({ categoryIds: [testId(14)] });
+  });
+
+  it('shows what is left out of a choice, and takes it off', async () => {
+    const except = { categoryIds: [testId(11)] };
+    const onChange = setUp({ categoryIds: [testId(10)], except: { ...except, noPayee: true } });
+    press(/^Filters/);
+    await panel();
+    press('Take off: But not No payee');
+    press('Apply');
+    expect(onChange).toHaveBeenCalledWith({ categoryIds: [testId(10)], except });
   });
 
   it('picks categories with those under them, or none at all, and can turn that around', async () => {

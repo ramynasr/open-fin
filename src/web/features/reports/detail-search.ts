@@ -15,16 +15,11 @@ import {
   filterSearch,
   filterToParams,
   none,
+  ownPrefix,
 } from '@/shared/filters';
 import { currencies } from '@/shared/money';
 import type { CategoryRef, Reference } from '@/shared/reference';
-import {
-  type Drill,
-  ownName,
-  ownPrefix,
-  type ReportConfig,
-  registerFilter,
-} from '@/shared/reports';
+import { type Drill, ownName, type ReportConfig, registerFilter } from '@/shared/reports';
 import { focusPage } from '@/web/features/accounts/use-kept-focus';
 import type { SwatchKey } from '@/web/lib/chart-colors';
 import { ownSearch, searchParams } from '@/web/lib/search-params';
@@ -172,7 +167,7 @@ export function narrowTo(
   key: string,
   { categories }: Reference,
 ): Filter | null {
-  const { filter: narrowed, isExact } = registerFilter({
+  const found = registerFilter({
     filter,
     config,
     drill: { currency: 'CAD', group: { keys: [key] } },
@@ -181,5 +176,8 @@ export function narrowTo(
     accounts: [],
     categories,
   });
-  return isExact ? { ...narrowed, kinds: filter.kinds } : null;
+  if (!found?.isExact) return null;
+  // The page says by itself what counts there. A condition of the owner's own stays.
+  const { kinds, countsAs, inReports, direction } = filter;
+  return { ...found.filter, kinds, countsAs, inReports, direction };
 }

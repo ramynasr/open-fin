@@ -270,7 +270,7 @@ describe('large amounts', () => {
     }
   });
 
-  it('counts and shows the twenty that were told as well, and no money that went the other way', async () => {
+  it('counts and shows the twenty that were told as well, and none that went the other way or that reports leave out', async () => {
     const income = addCategory(db, 'Pay', { kind: 'income' }).id;
     const row = (amount: number, more: object = {}) => ({
       ...{ accountId, date: day, amount, ...more },
@@ -283,6 +283,7 @@ describe('large amounts', () => {
     // Money that had to be paid back has the category of the income it was.
     const out = await importRows([...rows, row(-600_00, { categoryId: income })]);
     await importRows([row(700_00, { categoryId: income })]);
+    await importRows([row(-800_00, { excludeFromReports: true })]);
     const sum = (await list('large_expense')).at(-1) as Notice;
     expect(sum.title).toBe('31 large expenses in CAD');
     expect(await shownBy(sum)).toEqual(out.toSorted());
