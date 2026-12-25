@@ -55,7 +55,17 @@ interface Cadence {
 
 const dayOf = (date: string) => Number(date.slice(8));
 const unique = <T>(items: T[]) => [...new Set(items)];
-const daysBetween = (from: string, to: string) => daysInRange({ from, to }) - 1;
+/** The same few dates are looked at for every guess, and reading one takes longer than all the rest. */
+const known = new Map<string, number>();
+function dayNumber(date: string): number {
+  let day = known.get(date);
+  if (day === undefined) {
+    day = daysInRange({ from: '2000-01-01', to: date });
+    known.set(date, day);
+  }
+  return day;
+}
+const daysBetween = (from: string, to: string) => dayNumber(to) - dayNumber(from);
 const middle = (sorted: number[]) => sorted[Math.floor(sorted.length / 2)] ?? 0;
 const ascending = (a: number, b: number) => a - b;
 
