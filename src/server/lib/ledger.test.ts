@@ -156,6 +156,9 @@ describe('the day the records begin', () => {
     expect(recordsBegin(db)).toBe('2025-02-01');
     db.update(transactions).set({ deletedAt: '2026-01-01' }).where(eq(transactions.id, id)).run();
     expect(recordsBegin(db)).toBe('2025-03-01');
+    // The parts of a deleted split stay, but are no records.
+    spend(-3, { date: '2024-06-01', deletedAt: '2026-01-01', parts: [{ amount: -3 }] });
+    expect(recordsBegin(db)).toBe('2025-03-01');
   });
 });
 

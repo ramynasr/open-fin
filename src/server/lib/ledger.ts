@@ -326,5 +326,12 @@ export const recordsBegin = (db: Db): string | null =>
     .select({ day: sql<string | null>`min(${transactions.date})` })
     .from(transactions)
     .innerJoin(accounts, eq(accounts.id, transactions.accountId))
-    .where(and(isNull(transactions.deletedAt), eq(accounts.excludeFromReports, false)))
+    .where(
+      and(
+        // Parts have the date of their split, and stay behind when that is deleted.
+        isNull(transactions.parentId),
+        isNull(transactions.deletedAt),
+        eq(accounts.excludeFromReports, false),
+      ),
+    )
     .get()?.day ?? null;
