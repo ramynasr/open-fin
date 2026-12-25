@@ -875,11 +875,14 @@ and the web app never works one out.
 - **A transfer** that repeats gives an event on both sides. In a group with both they cancel, and the list
   shows the pair. When either account is closed it counts on neither side, like any series of a closed
   account: the series then has the `problem` `account_closed`, which means that nothing should fall due
-  any more. Its dates are kept, so they count again once the account is open. Once one is marked as paid ahead, only the side that was recorded counts, because marking
-  creates no other.
-- **A known balance** for a day to come, such as the opening of an account next month, is an event with
-  the source `balance` when it differs from what leads up to it. So each day is what the accounts pages
-  will show, plus what is only expected.
+  any more. Its dates are kept, so they count again once the account is open. When the accounts no
+  longer have the same currency, only the side that the amount belongs to counts: what arrives is not
+  known. Once a transfer is marked as paid ahead, only the side that was recorded counts until the other
+  is entered, because marking creates no other. The page says so.
+- **A known balance** for a day to come is an event with the source `balance` when it differs from what
+  leads up to it. The owner cannot give one (`future_date`), but a bank can report one ahead of its day.
+  So each day is what the accounts pages will show, plus what is only expected: an amount expected by
+  then still counts on top of that balance.
 - **Which accounts**: the open cash accounts, or all open ones when there is none. Hidden and closed ones
   count only when asked for by id. Being left out of the plan or reports makes no difference here.
 - **Running short** (`shortfall`) is the first day an account ends below zero, or a credit account past

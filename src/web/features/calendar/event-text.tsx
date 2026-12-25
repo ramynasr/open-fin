@@ -34,7 +34,7 @@ export function describeEvent(event: ExpectedEvent, nameOf: NameOf): string {
     case 'transaction':
       return 'Entered ahead';
     case 'balance':
-      return 'You gave the balance of this day';
+      return 'Balance reported for this day';
   }
 }
 const kindNames = {

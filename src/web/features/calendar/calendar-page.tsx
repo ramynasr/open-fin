@@ -1,6 +1,7 @@
 import { Link, useSearch } from '@tanstack/react-router';
+import { cn } from 'cn';
 import { SearchX, TriangleAlert, Wallet } from 'lucide-react';
-import { useId, useMemo } from 'react';
+import { useId, useMemo, useRef } from 'react';
 import { accountIdsText, defaultSpan, type Projection, spans } from '@/shared/calendar';
 import type { Currency } from '@/shared/money';
 import { AccountPicker } from '@/web/components/account-picker';
@@ -9,41 +10,56 @@ import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { Switch } from '@/web/components/ui/switch';
 import { LabelledSelect } from '@/web/features/spending/labelled-select';
-import { ApiError } from '@/web/lib/api';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { type CalendarSearch, spanLabels, spanParam, useCalendarSearch } from './calendar-search';
 import { DayPanel } from './day-panel';
-import { ProjectionView } from './projection-view';
+import { findChartCaption, ProjectionView } from './projection-view';
 import { useProjection } from './queries';
 
 const spanOptions = spans.map((value) => ({ value, label: spanLabels[value] }));
 
+const noDay = { day: undefined, currency: undefined };
+
 export function CalendarPage() {
   const search = useSearch({ from: '/calendar' });
   const change = useCalendarSearch();
-  const { data, error, refetch, isPlaceholderData } = useProjection(search);
-  // Before the data: what was shown of an account must not stay when the account is gone.
-  const isMissing = error instanceof ApiError && error.status === 404;
+  const { data, error, refetch, isPlaceholderData, isMissing } = useProjection(search);
+  // The day in the URL was chosen among the days from before.
+  const choose: OnChange = (changes) => change({ ...noDay, ...changes });
   return (
     <PageShell
       title="Calendar"
       description="What is known to come, and what it leaves in your accounts."
     >
       <div className="space-y-6">
-        <Controls search={search} overdue={data?.overdue ?? 0} onChange={change} />
+        <Controls
+          search={search}
+          overdue={isMissing || isPlaceholderData ? 0 : (data?.overdue ?? 0)}
+          onChange={choose}
+        />
+        {/* Before the data: what was shown of an account must not stay when the account is gone. */}
         {isMissing ? (
           <EmptyState
             icon={SearchX}
             title="No such account"
             description="One of the accounts in this link may have been deleted."
             action={
-              <Button onClick={() => change({ account: undefined })}>Look at the others</Button>
+              <Button onClick={() => choose({ account: undefined })}>Look at the others</Button>
             }
           />
         ) : data ? (
-          <div aria-busy={isPlaceholderData}>
-            <Projections data={data} search={search} onChange={change} />
+          <div
+            // What is still shown belongs to the choice from before.
+            inert={isPlaceholderData}
+            aria-busy={isPlaceholderData}
+            className={cn(isPlaceholderData && 'opacity-60')}
+          >
+            <Projections
+              data={data}
+              search={isPlaceholderData ? { ...search, ...noDay } : search}
+              onChange={change}
+            />
           </div>
         ) : error ? (
           <ErrorState description={error.message} onRetry={() => void refetch()} />
@@ -118,6 +134,8 @@ function Projections({
     () => new Map(reference?.accounts.map((account) => [account.id, account])),
     [reference],
   );
+  const whole = useRef<HTMLDivElement>(null);
+  const opener = useRef<Element | null>(null);
   if (currencies.length === 0) {
     return (
       <EmptyState
@@ -135,9 +153,17 @@ function Projections({
   // An old link can name a day that has passed since, or a currency that none of the accounts has.
   const isShown = day !== undefined && day >= range.from && day <= range.to;
   const projection = currencies.find((each) => each.currency === currency);
-  const openDay = (own: Currency) => (date: string) => onChange({ day: date, currency: own });
+  const openDay = (own: Currency) => (date: string) => {
+    opener.current = document.activeElement;
+    onChange({ day: date, currency: own });
+  };
+  /** Back to what opened the day, unless a link did, or it went with the last event of the day. */
+  const finalFocus = () => {
+    const from = opener.current;
+    return from instanceof HTMLElement && from.isConnected ? from : findChartCaption(whole.current);
+  };
   return (
-    <div className="space-y-8">
+    <div ref={whole} className="space-y-8">
       {horizon < range.to && (
         <p className="flex items-start gap-2.5 rounded-lg border px-3 py-2">
           <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
@@ -157,7 +183,8 @@ function Projections({
       <DayPanel
         open={isShown && projection ? { date: day, projection } : null}
         nameOf={(id) => accounts.get(id)?.name ?? 'Another account'}
-        onClose={() => onChange({ day: undefined, currency: undefined })}
+        onClose={() => onChange(noDay)}
+        finalFocus={finalFocus}
       />
     </div>
   );
