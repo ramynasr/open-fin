@@ -1,9 +1,10 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { addPeriods, periodOf, today } from '@/shared/dates';
+import { addPeriods, periodOf } from '@/shared/dates';
 import { Button } from '@/web/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/web/components/ui/popover';
 import { formatMonth, monthNames } from '@/web/lib/date-text';
+import { useToday } from '@/web/lib/today';
 
 interface MonthSwitcherProps {
   /** `YYYY-MM`, like the limits. */
@@ -11,7 +12,7 @@ interface MonthSwitcherProps {
   onChange: (month: string) => void;
   min?: string;
   max?: string;
-  /** Where "This month" leads: the month of the server, when the page knows it. */
+  /** Where "This month" leads: the month of the server, unless the page has another. */
   thisMonth?: string;
 }
 
@@ -21,8 +22,10 @@ export function MonthSwitcher({
   onChange,
   min = '',
   max = '9999',
-  thisMonth = periodOf(today(), 'month'),
+  thisMonth: givenMonth,
 }: MonthSwitcherProps) {
+  const serverMonth = periodOf(useToday(), 'month');
+  const thisMonth = givenMonth ?? serverMonth;
   const [open, setOpen] = useState(false);
   const [year, setYear] = useState('');
   const current = useRef<HTMLButtonElement>(null);
