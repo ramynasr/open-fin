@@ -237,24 +237,31 @@ it('takes back the exclusions of a transfer when that is split', async () => {
   });
 });
 
-it('leaves a part that is linked to a transfer as it is, and lets the others change', async () => {
+it('keeps a part whose other side is in a split too, and lets the others change', async () => {
   const transfer = {
     id: testId(200),
     transactionId: testId(103),
-    partId: null,
+    partId: testId(104),
     accountId: testId(2),
+    mirrorsAmount: true,
   };
   const row = split();
   const [first, second] = row.parts;
   if (!first || !second) throw new Error('It is not split');
   open({ ...row, parts: [{ ...first, transfer }, second] });
   expect(field('Amount of part 1').readOnly).toBe(true);
-  expect(screen.getByText(/^Linked to a transfer in Old savings/)).toBeTruthy();
-  expect(field('Date').readOnly).toBe(true);
+  expect(screen.getByText(/^Linked to the transfer in Old savings/)).toBeTruthy();
+  expect(button('Remove part 1').disabled).toBe(true);
   type('Amount', '10');
   expect(button('Add the rest to part 1').disabled).toBe(true);
   press('Add the rest to part 2');
   expect(amounts()).toEqual(['6.00', '4.00']);
+  cleanup();
+  // An amount that the other side does not follow is free.
+  const free = { ...transfer, mirrorsAmount: false };
+  open({ ...row, parts: [{ ...first, transfer: free }, second] });
+  expect(field('Amount of part 1').readOnly).toBe(false);
+  expect(screen.getByText(/so each keeps its own/)).toBeTruthy();
 });
 
 it('cannot split one side of a transfer', () => {
@@ -263,6 +270,7 @@ it('cannot split one side of a transfer', () => {
     transactionId: testId(101),
     partId: null,
     accountId: testId(2),
+    mirrorsAmount: true,
   };
   open(testRow(100, { transfer }));
   expect(screen.queryByRole('button', { name: 'Split into parts' })).toBeNull();
@@ -431,6 +439,7 @@ describe('money in that is split', () => {
       transactionId: testId(103),
       partId: null,
       accountId: testId(2),
+      mirrorsAmount: true,
     };
     open(split({ parts: [{ ...first, transfer }, second] }));
     turn('Amount');
@@ -446,12 +455,15 @@ it('cannot be removed while a part is linked to a transfer, and says why', () =>
     transactionId: testId(103),
     partId: null,
     accountId: testId(2),
+    mirrorsAmount: true,
   };
   open(split({ parts: [first, { ...second, transfer }] }));
   const remove = button('Remove the split');
   expect(remove.disabled).toBe(true);
   const reason = document.getElementById(remove.getAttribute('aria-describedby') ?? '');
-  expect(reason?.textContent).toBe('A part is linked to a transfer, so the split has to stay.');
+  expect(reason?.textContent).toBe(
+    'A part is linked to a transfer. Unlink that first to remove the split.',
+  );
 });
 
 it('stops at the most parts that can be saved', { timeout: 30_000 }, () => {
