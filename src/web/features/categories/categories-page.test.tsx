@@ -338,6 +338,21 @@ describe('the focus', () => {
     await expectFocusOn('Winter');
     expect(within(await rowOf('Groceries')).getByText('Winter')).toBeTruthy();
   });
+
+  it('is not taken again when the row is unfolded later', async () => {
+    openThen(without('Fuel'));
+    await act('Fuel', 'Delete…');
+    await screen.findByText('Nothing uses it.');
+    press('Delete category');
+    await expectFocusOn('Winter');
+    // Some browsers do not focus a button that is clicked, and neither does this stand-in.
+    (document.activeElement as HTMLElement).blur();
+    press('What is under Car');
+    expect(screen.queryByText('Winter')).toBeNull();
+    press('What is under Car');
+    await rowOf('Winter');
+    expect(document.activeElement).toBe(document.body);
+  });
 });
 
 it('merges into a category that has room for what comes along', async () => {

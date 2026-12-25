@@ -76,6 +76,7 @@ const IsBusy = createContext(false);
 export function RowMenu({
   name,
   autoFocus = false,
+  onAutoFocus,
   isBusy = false,
   children,
 }: {
@@ -85,6 +86,8 @@ export function RowMenu({
    * a record that was put elsewhere, or that others were merged into.
    */
   autoFocus?: boolean;
+  /** `autoFocus` has done its work. Make it false, or the row takes the focus when it is back later. */
+  onAutoFocus?: () => void;
   /** While the rows are out of date after a change, nothing can be done to them. */
   isBusy?: boolean;
   children: ReactNode;
@@ -97,6 +100,7 @@ export function RowMenu({
     if (activeElement === document.body || activeElement?.closest('[role$=dialog]')) {
       button.current?.focus();
     }
+    onAutoFocus?.();
   });
   useEffect(() => {
     if (autoFocus) takeFocus();
