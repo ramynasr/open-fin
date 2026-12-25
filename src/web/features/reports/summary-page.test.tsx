@@ -223,6 +223,28 @@ describe('a month', () => {
     expect(page.search().type).toBe('income');
   });
 
+  it('opens the lines of everything else in the flow, on its own side', async () => {
+    const many = Array.from({ length: 12 }, (_, index) =>
+      line('2026-04-10', -1000 - index, [testId(500 + index)]),
+    );
+    const asked = serve([...many, line('2026-04-30', 100000, [pay])]);
+    const page = open();
+    await settled();
+    const flow = screen.getByRole('figure', { name: 'From income to spending' });
+    fireEvent.click(within(flow).getByRole('button', { name: /^Everything else/ }));
+    const panel = await screen.findByRole('dialog', { name: 'Spending: everything else' });
+    expect(await within(panel).findByText('3 lines')).toBeTruthy();
+    expect(page.search().part).toBe('spending');
+    expect(asked.at(-1)?.query).toMatchObject({ type: 'spending', part: 'spending' });
+  });
+
+  it('goes to the current month in place of one to come', async () => {
+    const asked = serve(base);
+    open('?period=2026-08');
+    await settled();
+    expect(asked.find(({ path }) => path === '/api/reports/summary')?.query.period).toBe('2026-05');
+  });
+
   it('goes to another month, and keeps no name for the last full one', async () => {
     serve(base);
     const page = open();
@@ -318,6 +340,20 @@ describe('a year', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Year in review' })).toBeTruthy();
     expect(card('Spending')).toBe('Spending$500.00Up $440.00 (733.3%)');
     expect(screen.queryByText(/than the average/)).toBeNull();
+  });
+
+  it('goes to the last full month from this year, and to December from another', async () => {
+    serve(base);
+    const page = open('?per=year');
+    await settled();
+    fireEvent.click(screen.getByRole('radio', { name: 'Month' }));
+    await screen.findByText(/^Apr 1, 2026 to Apr 30, 2026, compared with/);
+    expect([page.search().per, page.search().period]).toEqual([undefined, undefined]);
+    cleanup();
+    const other = open('?period=2025');
+    await settled();
+    fireEvent.click(screen.getByRole('radio', { name: 'Month' }));
+    await waitFor(() => expect(other.search().period).toBe('2025-12'));
   });
 
   it('has its months, and opens the lines of one', async () => {

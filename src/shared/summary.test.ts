@@ -143,6 +143,13 @@ describe('the period', () => {
     ]);
   });
 
+  it('has no payee that only the month before has, nor one with more back than spent', () => {
+    const at = (name: string, amount: number, date: string) =>
+      spent(date, amount, ['food'], { payeeId: name, payeeName: name });
+    const found = [at('a', 10, '2026-04-03'), at('b', -5, '2026-04-03'), at('z', 9, '2026-03-03')];
+    expect(cad(build(found)).payees.map(({ name }) => name)).toEqual(['a']);
+  });
+
   it('has the largest lines of spending', () => {
     expect(cad(build(lines)).largest.map(({ date, amount }) => [date, amount])).toEqual([
       ['2026-04-02', -1100],
@@ -275,7 +282,10 @@ describe('the currencies', () => {
     ]);
     expect(summary.currencies.map(({ currency }) => currency)).toEqual(['USD', 'CAD']);
     // Nothing now nor in March, and still less than on average.
-    expect(amounts(summary.currencies[1]?.changes.average?.less)).toEqual([['home', 0, 100]]);
+    const [, last] = summary.currencies;
+    expect(amounts(last?.changes.average?.less)).toEqual([['home', 0, 100]]);
+    // So its figures are zeros on both sides, and not without a comparison.
+    expect(last?.net).toMatchObject({ total: { amount: 0 }, other: { amount: 0 } });
   });
 });
 
