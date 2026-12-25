@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
 import { and, desc, eq, getTableColumns, inArray, isNull, lt, type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
+  categories,
   importBatches,
   importProfiles,
   tags,
@@ -12,18 +12,23 @@ import {
 import { type AccountKind, kindOf } from '../../../shared/accounts.ts';
 import { today } from '../../../shared/dates.ts';
 import {
+  type FileAccount,
   type ImportBatch,
   type ImportBlocker,
   type ImportDecision,
   type ImportMapping,
   type ImportPreview,
   type ImportProfile,
+  type ImportQuestion,
+  type ImportRoute,
   type ImportSetup,
   type ImportStatus,
   importMapping,
   type Proposal,
+  type SavedImport,
 } from '../../../shared/imports.ts';
 import { fail } from '../../lib/errors.ts';
+import { inIds } from '../../lib/in-ids.ts';
 import {
   type AccountKinds,
   type Answer,
@@ -31,12 +36,16 @@ import {
   answersToKeep,
   joinAnswers,
   openQuestions,
+  type Reading,
+  settledBy,
+  waitsFor,
 } from './answers.ts';
 import { columnsOf } from './columns.ts';
+import type { BatchChanges } from './commit.ts';
 import { readCsv, readTable } from './csv.ts';
 import { decode } from './decode.ts';
 import { detectCsv } from './detect.ts';
-import { type Examined, examine } from './examine.ts';
+import { type Examined, examine, type Kinds } from './examine.ts';
 import { parseOfx } from './ofx.ts';
 import type { ParsedSource } from './parsed.ts';
 import {
@@ -45,6 +54,8 @@ import {
   prepare,
   type ReviewedRow,
   review,
+  routeKey,
+  routeOf,
   summarise,
   viewRow,
 } from './pipeline.ts';
@@ -78,7 +89,8 @@ export async function createFromFile(
   const startAccountId = accountId ?? detected.profileAccountId;
   const state = { ...emptyState('file'), content: text, startAccountId, ...detected };
   let filled = await fill(db, state);
-  if (onlyAccount(filled) !== startAccountId) filled = await followAccount(db, filled);
+  const isAsRead = accountId !== null && onlyAccount(filled) === accountId;
+  if (!isAsRead) filled = await followAccounts(db, filled);
   const fileHash = createHash('sha256').update(bytes).digest('hex');
   return saveNew(db, source, filled, { fileName: plainName(name), fileHash });
 }
@@ -99,10 +111,11 @@ export async function createFromSource(
 
 const emptyState = (idSource: string): PreviewState => ({
   ...{ content: null, idSource, mapping: null, mappingFrom: 'detected', profileName: null },
-  ...{ profileAccountId: null, signature: null, questions: [], answers: [], isOpposed: false },
+  ...{ profileAccountId: null, signature: null, questions: [], answers: [], known: [] },
+  ...{ proven: [], signs: [] },
   ...{ columns: [], accounts: {}, startAccountId: null, routes: [] },
   ...{ choices: [], decisions: [], rows: [], categories: [], balances: [], periods: [] },
-  ...{ linesLeftOut: 0, hasInvestments: false, balanceDisagrees: false },
+  ...{ linesLeftOut: 0, hasInvestments: false, balanceDisagrees: false, slowRuleIds: [] },
 });
 
 const facts = ({ linesLeftOut, hasInvestments, balanceDisagrees }: ParsedSource) => ({
@@ -111,7 +124,7 @@ const facts = ({ linesLeftOut, hasInvestments, balanceDisagrees }: ParsedSource)
 
 type Detected = Pick<
   PreviewState,
-  'mapping' | 'mappingFrom' | 'profileName' | 'profileAccountId' | 'signature' | 'answers'
+  'mapping' | 'mappingFrom' | 'profileName' | 'profileAccountId' | 'signature' | 'known'
 >;
 
 /** The mapping saved for files like this one, or else what the columns look like. */
@@ -120,22 +133,22 @@ function detectMapping(
   text: string,
   format: 'csv' | 'ofx',
   accountId: string | null,
-  kind?: AccountKind,
+  kinds: Kinds,
 ): Detected {
   const { mapping, signature }: { mapping: ImportMapping; signature: string } =
     format === 'csv'
-      ? detectCsv(text, today(), kind)
+      ? detectCsv(text, today(), kinds)
       : {
           mapping: { format, negate: false, idsUnstable: false, memoAsPayee: false },
           signature: ofxSignature(text),
         };
   const profile = findProfile(db, signature, accountId);
   if (!profile || profile.mapping.format !== format || !hasColumns(text, profile.mapping)) {
-    const none = { profileName: null, profileAccountId: null, answers: [] };
+    const none = { profileName: null, profileAccountId: null, known: [] };
     return { mapping, signature, mappingFrom: 'detected', ...none };
   }
   return {
-    ...{ mapping: profile.mapping, signature, mappingFrom: 'profile', answers: profile.answers },
+    ...{ mapping: profile.mapping, signature, mappingFrom: 'profile', known: profile.answers },
     ...{ profileName: profile.name, profileAccountId: profile.accountId },
   };
 }
@@ -158,20 +171,30 @@ function hasColumns(text: string, mapping: ImportMapping) {
   return columnsOf(mapping).every((column) => column < width);
 }
 
-/** The rows of a file, and what they leave open once the kind of account is known. */
+/**
+ * The rows of a file, and what they leave open once the kinds of the accounts are known and what the
+ * owner has settled about the dates.
+ */
 function readFile(
   content: string,
   mapping: ImportMapping,
-): { source: ParsedSource; look: (kind?: AccountKind) => Examined } {
+): {
+  source: ParsedSource;
+  look: (kinds: Kinds, isSettled: Parameters<typeof examine>[5]) => Examined;
+} {
   if (mapping.format === 'ofx') {
     const { questions, ...source } = parseOfx(content, mapping);
-    return { source, look: () => ({ questions, columns: [], isOpposed: false }) };
+    // There is no balance after each row, so nothing in the file proves a sign or goes against it.
+    const signs = questions.flatMap(({ account }) =>
+      account ? [{ account, isProven: false, isOpposed: false }] : [],
+    );
+    return { source, look: () => ({ questions, columns: [], proven: [], signs }) };
   }
   const table = readTable(content, mapping.delimiter);
   const reading = readCsv(table, mapping);
   return {
     source: reading.source,
-    look: (kind) => examine(table, mapping, today(), kind, reading),
+    look: (kinds, isSettled) => examine(table, mapping, today(), kinds, reading, isSettled),
   };
 }
 
@@ -186,11 +209,40 @@ async function fill(
   const { source, look } = readFile(content, mapping);
   const next = { ...state, ...facts(source), ...(await prepare(db, source, state)) };
   const accounts = readAccounts(db, next);
-  const { questions: asked, columns, isOpposed } = look(readKind(next.routes, accounts));
-  const reading = { mapping, columns, isOpposed, accounts };
-  const answers = addAnswers(state.answers, answered, asked, reading);
-  const questions = openQuestions(asked, answers, reading);
-  return { ...next, columns, isOpposed, accounts, answers, questions };
+  const isWanted = ({ account }: ImportQuestion) =>
+    !account || routeOf(next.routes, account)?.accountId !== null;
+  const before = [...state.known, ...state.answers];
+  // What is known about the dates does not depend on the columns or the signs.
+  const dates = { ...readingOf({ ...next, mapping, accounts }), columns: [], signs: [] };
+  const seen = look(kindsOf(next.routes, accounts), settledBy(before, answered, dates));
+  const { questions, columns, proven, signs } = seen;
+  const asked = questions.filter(isWanted);
+  const reading = readingOf({ ...next, mapping, accounts, columns, signs });
+  const { known } = state;
+  const answers = addAnswers(state.answers, answered, { asked, known, reading });
+  const open = openQuestions(asked, [...known, ...answers], reading);
+  return { ...next, columns, proven, signs, accounts, answers, questions: open };
+}
+
+/** How the file is read, as answers go by it. */
+function readingOf({
+  mapping,
+  columns,
+  signs,
+  routes,
+  accounts,
+}: Pick<PreviewState, 'columns' | 'signs' | 'routes' | 'accounts'> & {
+  mapping: ImportMapping;
+}): Reading {
+  return {
+    ...{ mapping, columns, signs },
+    routed: (account) => {
+      const route = routeOf(routes, account);
+      const [id, kind] = [route?.accountId, accounts[route?.accountId ?? '']];
+      if (!route || !id || !kind) return null;
+      return { key: routeKey(route.key), currency: route.currency, id, kind };
+    },
+  };
 }
 
 function readAccounts(db: Db, { routes }: Pick<PreviewState, 'routes'>): AccountKinds {
@@ -198,24 +250,26 @@ function readAccounts(db: Db, { routes }: Pick<PreviewState, 'routes'>): Account
   return Object.fromEntries([...ids].map((id) => [id, findAccount(db, id).kind]));
 }
 
-/** The kind of account that the rows go to, when all go to one kind. */
-const readKind = (routes: PreviewState['routes'], accounts: AccountKinds) =>
-  routes.some(({ accountId }) => accountId === undefined)
-    ? undefined
-    : (only(Object.values(accounts)) ?? undefined);
+/** The kind of each account in the file, as far as the owner has said where its rows go. */
+const kindsOf =
+  (routes: PreviewState['routes'], accounts: AccountKinds) =>
+  (account: FileAccount): AccountKind | undefined =>
+    accounts[routeOf(routes, account)?.accountId ?? ''];
 
 /**
- * How a file is read depends on its account: on its kind, and on what the owner said about its files
- * before. So when the rows turn out to belong to another account, the file is read again for that
- * one, unless the owner has changed the mapping of this very file.
+ * How a file is read depends on its accounts: on their kinds, and on what the owner said about their
+ * files before. So when the rows turn out to belong to others than was thought, the file is read
+ * again for those, unless the owner has changed the mapping of this very file.
  */
-async function followAccount(db: Db, state: PreviewState): Promise<PreviewState> {
+async function followAccounts(db: Db, state: PreviewState): Promise<PreviewState> {
   const { content, mapping, mappingFrom, routes, accounts } = state;
-  const [accountId, kind] = [onlyAccount(state), readKind(routes, accounts)];
-  if (content === null || !mapping || mappingFrom === 'owner' || !kind) return state;
-  const detected = detectMapping(db, content, mapping.format, accountId, kind);
-  const answers = joinAnswers(state.answers, detected.answers);
-  return fill(db, { ...state, ...detected, answers });
+  if (content === null || !mapping || mappingFrom === 'owner') return state;
+  if (routes.every(({ accountId }) => !accountId)) return state;
+  const kinds = kindsOf(routes, accounts);
+  return fill(db, {
+    ...state,
+    ...detectMapping(db, content, mapping.format, onlyAccount(state), kinds),
+  });
 }
 
 const onlyAccount = ({ routes }: Pick<PreviewState, 'routes'>) =>
@@ -227,9 +281,9 @@ const only = <T>(values: T[]): NonNullable<T> | null =>
 /** Columns of the batch that follow from its rows. */
 function describe({ rows, routes }: PreviewState) {
   const days = rows.flatMap(({ date }) => date ?? []).sort();
-  const accountIds = routes.flatMap(({ accountId }) => accountId ?? []);
+  const accountIds = [...new Set(routes.flatMap(({ accountId }) => accountId ?? []))];
   return {
-    accountId: only(accountIds),
+    ...{ accountId: only(accountIds), accountIds },
     firstDate: days[0] ?? null,
     lastDate: days.at(-1) ?? null,
   };
@@ -277,60 +331,111 @@ export function findPreview(db: Db, id: string): { batch: Batch; state: PreviewS
 }
 
 /**
- * What waits, as the accounts are now. The rows of one that was deleted need another one. When the
- * kind of one has changed, the owner has to look at the signs again.
+ * What waits, as the accounts and categories are now. The rows of an account that was deleted, or has
+ * another currency by now, need another one. When the kind of one has changed, the owner has to look
+ * at its signs again.
  */
 function readState(db: Db, batch: Batch): PreviewState {
-  const state = batch.preview as PreviewState;
+  const state = withoutCategories(db, batch.preview as PreviewState);
   const known = new Map(
     db
       .select()
       .from(accounts)
       .all()
-      .map(({ id, type }) => [id, kindOf(type)]),
+      .map((account) => [account.id, account]),
   );
-  const { questions, rows } = state;
-  const isChanged = Object.entries(state.accounts).some(
-    ([id, kind]) => known.has(id) && known.get(id) !== kind,
-  );
-  if (isChanged && !questions.some(({ about }) => about === 'sign')) {
-    const lines = rows.slice(0, 2).map(({ line }) => line);
-    const again = { about: 'sign', reason: 'unproven', lines, rows: rows.length } as const;
-    return { ...withoutDeleted(state, known), questions: [...questions, again] };
-  }
-  return withoutDeleted(state, known);
-}
+  const isFit = ({ accountId, currency }: ImportRoute) => {
+    const account = known.get(accountId ?? '');
+    return !accountId || (account && (!currency || account.currency === currency));
+  };
+  const unfit = new Set(state.routes.flatMap((route) => (isFit(route) ? [] : route.accountId)));
+  const isHere = ({ accountId }: { accountId: string }) => !unfit.has(accountId);
+  const routes = state.routes.map((route): ImportRoute => {
+    const { accountId: _, ...open } = route;
+    return isFit(route) ? route : open;
+  });
+  const rows = unfit.size > 0 ? state.rows.filter(isHere) : state.rows;
 
-function withoutDeleted(state: PreviewState, known: Map<string, AccountKind>): PreviewState {
-  const isHere = ({ accountId }: { accountId?: string | null }) =>
-    !accountId || known.has(accountId);
-  if (state.routes.every(isHere)) return state;
+  // Only the signs in a file depend on the kind. Whoever syncs gives them as they are.
+  const changed = routes.filter(({ accountId }) => {
+    const account = known.get(accountId ?? '');
+    return state.content !== null && account && kindOf(account.type) !== state.accounts[account.id];
+  });
+  const again = changed.flatMap((route): ImportQuestion[] => {
+    const isIt = ({ account }: ImportQuestion) => account && routeOf(routes, account) === route;
+    const own = rows.filter((row) => row.accountId === route.accountId && row.amount);
+    if (own.length === 0 || state.questions.some(isIt)) return [];
+    const account = { accountKey: route.key, currency: route.currency };
+    const lines = own.slice(0, 2).map(({ line }) => line);
+    return [{ about: 'sign', reason: 'unproven', account, lines, rows: own.length }];
+  });
   return {
-    ...state,
-    routes: state.routes.map(({ accountId, ...route }) =>
-      accountId === undefined || !isHere({ accountId }) ? route : { ...route, accountId },
-    ),
-    rows: state.rows.filter(isHere),
+    ...{ ...state, routes, rows, questions: [...state.questions, ...again] },
     balances: state.balances.filter(isHere),
     periods: state.periods.filter(isHere),
   };
 }
 
+/** Without the categories that were deleted since. */
+function withoutCategories(db: Db, state: PreviewState): PreviewState {
+  const known = new Set(
+    db
+      .select({ id: categories.id })
+      .from(categories)
+      .all()
+      .map(({ id }) => id),
+  );
+  // Whoever deletes a category drops its id from here too, and then the key is gone altogether.
+  const isGone = (id: string | null | undefined) => id === undefined || (!!id && !known.has(id));
+  if (
+    !state.categories.some(({ categoryId }) => isGone(categoryId)) &&
+    !state.rows.some(({ draft }) => draft && isGone(draft.categoryId))
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    categories: state.categories.map((category) =>
+      isGone(category.categoryId) ? { ...category, categoryId: null } : category,
+    ),
+    rows: state.rows.map((row) =>
+      row.draft && isGone(row.draft.categoryId)
+        ? { ...row, draft: { ...row.draft, categoryId: null, categorySource: null } }
+        : row,
+    ),
+  };
+}
+
+/** Refuses a change by someone who saw something else than what would be done now. */
+export function checkSeen(db: Db, id: string, plan: string, expected: string) {
+  if (plan === expected) return;
+  fail(409, 'This import has changed since. Look at it again.', {
+    ...{ code: 'preview_changed', details: viewPreview(db, findBatch(db, id)) },
+  });
+}
+
 export async function setUp(
   db: Db,
   id: string,
-  { mapping, answers, routes, categories }: ImportSetup,
+  { expect, mapping, answers, routes, categories }: ImportSetup,
 ) {
   const { batch, state } = findPreview(db, id);
+  checkSeen(db, id, planOf(db, state, review(db, state)), expect);
+  if (state.content === null) {
+    fail(422, 'These rows did not come from a file, so there is no other way to read them', {
+      code: 'no_file',
+    });
+  }
   let next: PreviewState = { ...state };
   if (mapping) {
-    if (state.content === null || mapping.format !== state.mapping?.format) {
+    if (mapping.format !== state.mapping?.format) {
       fail(422, 'This mapping is for another kind of file', { code: 'other_format' });
     }
     if (!hasColumns(state.content, mapping)) {
       fail(422, 'The file has no such column', { code: 'no_such_column' });
     }
-    if (JSON.stringify(mapping) !== JSON.stringify(importMapping.parse(state.mapping))) {
+    const now = importMapping.safeParse(state.mapping);
+    if (JSON.stringify(mapping) !== JSON.stringify(now.data)) {
       next = { ...next, mapping, mappingFrom: 'owner', profileName: null, profileAccountId: null };
     }
   }
@@ -347,14 +452,16 @@ export async function setUp(
   }
   if (categories) next.choices = categories;
   next = await fill(db, next, answers);
-  if (routes) next = await followAccount(db, next);
+  if (routes) next = await followAccounts(db, next);
   savePreview(db, batch, next);
 }
 
-export function decide(db: Db, id: string, { action, rows: wanted }: ImportDecision) {
+export function decide(db: Db, id: string, { expect, action, rows: wanted }: ImportDecision) {
   const { batch, state } = findPreview(db, id);
   const lines = new Set('lines' in wanted ? wanted.lines : wanted.except);
-  const chosen = review(db, state).filter(({ row, proposal }) =>
+  const rows = review(db, state);
+  checkSeen(db, id, planOf(db, state, rows), expect);
+  const chosen = rows.filter(({ row, proposal }) =>
     'lines' in wanted
       ? lines.has(row.line)
       : !lines.has(row.line) && (!wanted.proposal || wanted.proposal === proposal),
@@ -381,11 +488,19 @@ export function discard(db: Db, id: string) {
 }
 
 /** All that keeps a preview from being saved. The web app goes by this list and by nothing else. */
-function blockersOf({ content, questions, routes, rows, balances }: PreviewState): ImportBlocker[] {
+function blockersOf(state: PreviewState): ImportBlocker[] {
+  const { content, questions: asked, routes, rows, balances } = state;
+  const questions = asked.map((question): ImportBlocker => {
+    const isChosen = !question.account || routeOf(routes, question.account)?.accountId;
+    return {
+      ...question,
+      waitsFor: [...(isChosen ? [] : ['account' as const]), ...waitsFor(question, asked)],
+    };
+  });
   const open = routes.filter(({ accountId }) => accountId === undefined);
   const isEmpty = rows.every(({ key }) => key === null) && balances.length === 0;
   const missing = (about: ImportBlocker['about'], waiting: number): ImportBlocker => ({
-    ...{ about, reason: 'missing', lines: [], rows: waiting },
+    ...{ about, reason: 'missing', lines: [], rows: waiting, waitsFor: [] },
   });
   if (open.length > 0) {
     return [
@@ -412,8 +527,9 @@ export function checkReady(state: PreviewState) {
   const details = blockersOf(state);
   const [first] = details;
   if (!first) return;
-  const about = first.about === 'account' || first.about === 'rows' ? first.about : 'question';
-  const [code, message] = refusals[about];
+  const isRows = first.about === 'rows' && first.reason === 'missing';
+  const [code, message] =
+    refusals[isRows ? 'rows' : first.about === 'account' ? 'account' : 'question'];
   fail(422, message, { code, details });
 }
 
@@ -425,12 +541,10 @@ export function viewBatch(db: Db, batch: Listed): ImportBatch {
   const { id, status, source, fileName, accountId, firstDate, lastDate, counts } = batch;
   const { createdAt, committedAt, undoneAt } = batch;
   const isWaiting = status === 'preview';
-  const routed = () => {
-    const routes = sql`json_extract(${importBatches.preview}, '$.routes')`.mapWith(
-      (text: string): PreviewState['routes'] => JSON.parse(text),
-    );
-    const found = db.select({ routes }).from(importBatches).where(eq(importBatches.id, id)).get();
-    return (found?.routes ?? []).flatMap((route) => route.accountId ?? []);
+  const waiting = () => {
+    const isIt = inIds(accounts.id, batch.accountIds ?? []);
+    const found = db.select({ id: accounts.id }).from(accounts).where(isIt).all();
+    return found.map((account) => account.id);
   };
   const imported = () =>
     db
@@ -441,15 +555,21 @@ export function viewBatch(db: Db, batch: Listed): ImportBatch {
       .map((row) => row.id);
   return {
     ...{ id, status: status as ImportStatus, source, fileName, firstDate, lastDate, counts },
-    accountIds: accountId ? [accountId] : [...new Set(isWaiting ? routed() : imported())],
+    accountIds: accountId ? [accountId] : isWaiting ? waiting() : imported(),
     ...{ createdAt, committedAt, undoneAt },
   };
+}
+
+/** An import that is saved, with what is only of interest when looking at that one. */
+export function viewSaved(db: Db, batch: Batch): SavedImport {
+  const { slowRuleIds = [] } = (batch.changes ?? {}) as Partial<BatchChanges>;
+  return { ...viewBatch(db, batch), slowRuleIds };
 }
 
 export function viewPreview(db: Db, batch: Batch): ImportPreview {
   const state = readState(db, batch);
   const { mapping, mappingFrom, profileName, profileAccountId, routes, categories } = state;
-  const { linesLeftOut, hasInvestments, balanceDisagrees } = state;
+  const { linesLeftOut, hasInvestments, balanceDisagrees, slowRuleIds } = state;
   const isSameFile = and(
     eq(importBatches.fileHash, batch.fileHash ?? ''),
     eq(importBatches.status, 'committed'),
@@ -460,7 +580,7 @@ export function viewPreview(db: Db, batch: Batch): ImportPreview {
     accountIds: [...new Set(routes.flatMap(({ accountId }) => accountId ?? []))],
     ...{ mapping, mappingFrom, profileName, profileAccountId, routes, categories },
     ...{ columns: state.columns, blockers: blockersOf(state) },
-    ...{ linesLeftOut, hasInvestments, balanceDisagrees },
+    ...{ linesLeftOut, hasInvestments, balanceDisagrees, slowRuleIds },
     ...summarise(db, state, review(db, state)),
     importedBefore: before?.committedAt ?? null,
   };
@@ -535,46 +655,83 @@ function readProfiles(db: Db, where: SQL): (ImportProfile & { answers: Answer[] 
     });
 }
 
-export type SavedProfile = Pick<typeof importProfiles.$inferSelect, 'name' | 'mapping' | 'answers'>;
+/** What one import teaches about the files to come. A profile is what all of them taught, in order. */
+export interface Lesson {
+  /** The name that the owner gave the profile with this import. */
+  name: string | null;
+  /** What it is called until the owner names it. */
+  usualName: string;
+  mapping: ImportMapping;
+  answers: Answer[];
+}
+
+/** The profile that these imports taught, the latest last. */
+function learn(lessons: Lesson[]) {
+  const [first, last] = [lessons[0], lessons.at(-1)];
+  if (!first || !last) return null;
+  return {
+    name: lessons.findLast(({ name }) => name !== null)?.name ?? first.usualName,
+    mapping: last.mapping,
+    answers: lessons.reduce((all, { answers }) => joinAnswers(all, answers), [] as Answer[]),
+  };
+}
+
+/** Works out a profile again from the imports that are still in place, or forgets it with the last. */
+export function relearnProfile(db: Db, id: string, lessons: Lesson[]) {
+  const learnt = learn(lessons);
+  const isIt = eq(importProfiles.id, id);
+  if (learnt) db.update(importProfiles).set(learnt).where(isIt).run();
+  else db.delete(importProfiles).where(isIt).run();
+}
+
+/** What the imports in place taught a profile, in the order they were saved in. */
+export function readLessons(db: Db, profileId: string): Lesson[] {
+  const profile = sql`json_extract(${importBatches.changes}, '$.profile')`;
+  return db
+    .select({ lesson: sql`${profile} -> '$.lesson'`.mapWith((text): Lesson => JSON.parse(text)) })
+    .from(importBatches)
+    .where(and(eq(importBatches.status, 'committed'), eq(sql`${profile} ->> '$.id'`, profileId)))
+    .orderBy(importBatches.committedAt)
+    .all()
+    .map(({ lesson }) => lesson);
+}
 
 /**
  * Remembers the mapping of a preview, and what is settled about it, for the account and for files
  * with the same header, when the owner gives it a name or has checked it. So a question about a
- * bank's files is asked once. Says what was saved, for undo.
+ * bank's files is asked once. Says what was learnt, so that it goes when the import is undone.
  */
 export function saveProfile(
   db: Db,
   state: PreviewState,
   { name, fileName }: { name: string | undefined; fileName: string | null },
 ) {
-  const { mapping, mappingFrom, signature, columns, isOpposed } = state;
-  const isChecked = mappingFrom === 'owner' || state.answers.length > 0;
+  const { mapping, mappingFrom, signature, answers, proven } = state;
+  const isChecked = mappingFrom === 'owner' || answers.length > 0;
   if (!mapping || !signature || !(name || isChecked)) return null;
-  const answers = answersToKeep(state.answers, {
-    ...{ mapping, columns, isOpposed, accounts: state.accounts },
-  });
   const accountId = onlyAccount({ routes: state.routes.filter((route) => route.accountId) });
+  const lesson: Lesson = {
+    name: name ?? null,
+    usualName: accountId ? findAccount(db, accountId).name : (fileName ?? 'Several accounts'),
+    mapping,
+    answers: answersToKeep(answers, proven, readingOf({ ...state, mapping })),
+  };
   const isSame = and(
     eq(importProfiles.headerHash, signature),
     accountId ? eq(importProfiles.accountId, accountId) : isNull(importProfiles.accountId),
   );
   const known = db.select().from(importProfiles).where(isSame).get();
-  const saved = {
-    ...{ mapping, answers },
-    name:
-      name ??
-      known?.name ??
-      (accountId ? findAccount(db, accountId).name : (fileName ?? 'Several accounts')),
-  };
-  if (!known) {
-    const values = { ...saved, accountId, headerHash: signature, confirmed: true };
-    const { id } = db.insert(importProfiles).values(values).returning().get();
-    return { id, saved, before: null };
+  if (known) {
+    relearnProfile(db, known.id, [...readLessons(db, known.id), lesson]);
+    return { id: known.id, lesson };
   }
-  const before: SavedProfile = { name: known.name, mapping: known.mapping, answers: known.answers };
-  if (isDeepStrictEqual(before, saved)) return null;
-  db.update(importProfiles).set(saved).where(eq(importProfiles.id, known.id)).run();
-  return { id: known.id, saved, before };
+  const values = { ...learn([lesson]), accountId, headerHash: signature, confirmed: true };
+  const { id } = db
+    .insert(importProfiles)
+    .values({ ...values, name: values.name ?? lesson.usualName })
+    .returning()
+    .get();
+  return { id, lesson };
 }
 
 export function deleteProfile(db: Db, id: string) {

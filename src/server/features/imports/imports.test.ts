@@ -31,8 +31,20 @@ beforeEach(() => {
   accountId = addAccount(db, { name: 'Everyday' }).id;
 });
 
-const { call, send, upload, rowsOf, planOf, commit, undo, confirm, importFile, refused } =
-  importCalls(() => ({ app, accountId }));
+const {
+  call,
+  send,
+  upload,
+  rowsOf,
+  planOf,
+  commit,
+  undo,
+  confirm,
+  importFile,
+  refused,
+  setUp,
+  decide,
+} = importCalls(() => ({ app, accountId }));
 
 const all = () => db.select().from(transactions).orderBy(transactions.date).all();
 const read = (id: string) =>
@@ -47,7 +59,9 @@ describe('a file with a header', () => {
     expect(preview).toMatchObject({
       ...{ status: 'preview', fileName: 'signed.csv', accountIds: [accountId] },
       ...{ firstDate: '2026-03-02', lastDate: '2026-03-16', mappingFrom: 'detected' },
-      ...{ blockers: [], importedBefore: null, newTags: [], linesLeftOut: 0 },
+      ...{ importedBefore: null, newTags: [], linesLeftOut: 0, slowRuleIds: [] },
+      // No balance says which way the oldest row went.
+      blockers: [{ about: 'sign', reason: 'unproven', lines: [2], rows: 1, waitsFor: [] }],
       counts: { ...nothing, added: 7 },
       proposed: { new: 7, duplicate: 0, match: 0, deleted: 0, invalid: 0 },
       sums: [{ currency: 'CAD', moneyIn: 430_000, moneyOut: -22_127 }],
@@ -104,7 +118,7 @@ describe('a file with a header', () => {
     const [row] = await rowsOf(id, '?proposal=deleted');
     expect(row).toMatchObject({ action: 'skip', actions: ['skip', 'add'], existing: { id: cafe } });
 
-    await call('PATCH', `/${id}/rows`, { action: 'add', rows: { lines: [row?.line] } });
+    await decide(id, { action: 'add', rows: { lines: [row?.line] } });
     expect((await commit(id)).counts).toMatchObject({ restored: 1, added: 0, duplicate: 6 });
     expect(read(cafe)).toMatchObject({ deletedAt: null, notes: 'Mine' });
     await undo(id);
@@ -141,7 +155,7 @@ describe('statements with ids', () => {
     );
     const [route] = routes;
     const chosen = { key: route?.key, currency: route?.currency, accountId: card };
-    await call('PUT', `/${id}/setup`, { routes: [chosen] });
+    await setUp(id, { routes: [chosen] });
     await commit(id);
     expect(accountBalance(db, card, '2026-04-30')).toBe(-31_209);
 
@@ -257,12 +271,12 @@ describe('rows entered by hand', () => {
     add({});
     const { id } = await upload('signed.csv');
     const proposal = { proposal: 'match', except: [] };
-    const skip = await call<ImportPreview>('PATCH', `/${id}/rows`, {
+    const skip = await decide(id, {
       action: 'skip',
       rows: proposal,
     });
     expect(skip.counts).toEqual({ ...nothing, added: 6, skipped: 1 });
-    await call('PATCH', `/${id}/rows`, { action: 'add', rows: proposal });
+    await decide(id, { action: 'add', rows: proposal });
     const refusal = await refused('PATCH', `/${id}/rows`, {
       action: 'match',
       rows: { lines: [2] },
@@ -323,7 +337,7 @@ describe('categories, tags and payees', () => {
       { ...missing, rows: 1 },
     ]);
     const choice = { path: missing.path, categoryId: null, create: true };
-    await call('PUT', `/${id}/setup`, { categories: [choice] });
+    await setUp(id, { categories: [choice] });
     expect((await rowsOf(id))[2]).toMatchObject({ newCategory: 'Sorties > Cafés' });
     await commit(id);
     const cafes = db.select().from(categories).where(eq(categories.name, 'Cafés')).get();
@@ -416,7 +430,7 @@ describe('the mapping', () => {
   it('is remembered for files like it', async () => {
     const mapping = simpleMapping({ balance: 3, memoAsPayee: true, memo: [1], payee: [] });
     const { id } = await upload('signed.csv');
-    await call('PUT', `/${id}/setup`, { mapping });
+    await setUp(id, { mapping });
     await commit(id, { profileName: 'My bank' });
     // The account comes with it.
     const next = await upload('signed-later.csv', null);
@@ -494,15 +508,14 @@ describe('the list and the pages', () => {
     const planFor = async (query: string) =>
       (await call<{ plan: string }>('GET', `/${id}/rows${query}`)).plan;
     expect([await planFor(''), await planFor('?proposal=match&limit=1')]).toEqual([plan, plan]);
-    const { plan: next } = await call<ImportPreview>('PATCH', `/${id}/rows`, {
-      ...{ action: 'skip', rows: { lines: [2] } },
-    });
+    const { plan: next } = await decide(id, { action: 'skip', rows: { lines: [2] } });
     expect(next).not.toBe(plan);
     expect(await planFor('?cursor=3')).toBe(next);
   });
 
   it('saves all or nothing', async () => {
     const { id } = await upload('signed.csv');
+    await confirm(id);
     const silent = vi.spyOn(console, 'error').mockImplementation(() => {});
     db.run(
       "create trigger stop before insert on transactions when new.amount = -9640 begin select raise(abort, 'no'); end",

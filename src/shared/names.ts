@@ -18,6 +18,9 @@ export const foldName = (name: string): string =>
     .replaceAll(/(\p{Script=Latin})\p{M}+/gu, '$1')
     .toLowerCase();
 
-/** Text to search in, or for: without case or accents, so that "epicerie" finds "ÉPICERIE". */
+/**
+ * Text to search in, or for: without case or accents, so that "epicerie" finds "ÉPICERIE". A Greek
+ * sigma becomes another small letter at the end of a word, which part of a word does not show.
+ */
 export const foldText = (text: string): string =>
-  text.normalize('NFD').replaceAll(/\p{M}/gu, '').toLowerCase();
+  text.normalize('NFD').replaceAll(/\p{M}/gu, '').toLowerCase().replaceAll('ς', 'σ');

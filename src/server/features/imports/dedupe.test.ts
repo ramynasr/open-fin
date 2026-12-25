@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { compareRows, contentKey, type Incoming, type Stored } from './dedupe.ts';
+import { compareRows, contentKey, type Incoming, type Stored, type Tombstone } from './dedupe.ts';
+import { withinTime } from './testing.ts';
 
 const base = { accountId: 'a', date: '2026-03-10', amount: -500, description: 'TINY KETTLE CAFE' };
 let line = 0;
@@ -31,6 +32,12 @@ const byHand = (id: string, values: Partial<Stored> = {}) =>
     ...values,
   });
 
+/** What is known of a transaction that was deleted for good. */
+const gone = (values: Partial<Tombstone>): Tombstone => ({
+  ...{ id: 'gone', externalIds: [], fingerprints: [] },
+  ...values,
+});
+
 const compare = (rows: Incoming[], known: Stored[] = [], more = {}) =>
   compareRows(rows, {
     stored: known,
@@ -52,7 +59,7 @@ describe('ids of the bank', () => {
     const changed = known('x', '1', { date: '2026-01-01', fingerprints: [] });
     expect(compare([id('1')], [changed])).toEqual(['duplicate x']);
     expect(compare([id('1')], [known('x', '1', { deleted: true })])).toEqual(['deleted x']);
-    expect(compare([id('1')], [], { tombstones: [{ accountId: 'a', externalId: '1' }] })).toEqual([
+    expect(compare([id('1')], [], { tombstones: [gone({ externalIds: ['a|1'] })] })).toEqual([
       'deleted',
     ]);
   });
@@ -91,7 +98,7 @@ describe('ids of the bank', () => {
   });
 
   it('are not found in what has none', () => {
-    const tombstones = [{ accountId: 'a', externalId: null, fingerprint: 'other:0' }];
+    const tombstones = [gone({ fingerprints: ['other:0'] })];
     expect(compare([id('null')], [], { tombstones })).toEqual(['new']);
   });
 
@@ -158,10 +165,11 @@ describe('the content of a row', () => {
   });
 
   it('remembers what was removed for good', () => {
-    const tombstones = [{ accountId: 'a', fingerprint: `${contentKey(base)}:0` }];
+    const tombstones = [gone({ fingerprints: [`${contentKey(base)}:0`] })];
     expect(compare([row(), row()], [], { tombstones })).toEqual(['deleted', 'new']);
     // One removed row, remembered by its id and its content, is still one row.
-    const both = [{ accountId: 'a', externalId: '1', fingerprint: `${contentKey(base)}:0` }];
+    const print = `${contentKey(base)}:0`;
+    const both = [gone({ externalIds: ['a|1'], fingerprints: [print] })];
     const rows = [row({ externalId: '1' }), row({ externalId: '2' })];
     expect(compare(rows, [], { tombstones: both })).toEqual(['deleted', 'new']);
     expect(compare(rows.toReversed(), [], { tombstones: both })).toEqual(['new', 'deleted']);
@@ -268,9 +276,7 @@ it.each([
 ])('matches %i equal rows, each with its own', (length, description) => {
   const many = Array.from({ length }, () => row({ description }));
   const known = many.map((_, index) => byHand(String(index)));
-  const start = performance.now();
-  const found = compare(many, known);
-  expect(performance.now() - start).toBeLessThan(2000);
+  const found = withinTime(2000, () => compare(many, known));
   expect(new Set(found).size).toBe(length);
   expect(found.every((text) => text.startsWith('match'))).toBe(true);
 });
@@ -284,9 +290,7 @@ it('compares many rows of one amount and day with texts of their own quickly', (
     row({ description: `shop ${word(i + 9e5)}` }),
   );
   const known = many.map((_, i) => byHand(String(i), { payeeName: `store ${word(i + 5e6)}` }));
-  const start = performance.now();
-  const found = compare(many, known);
-  expect(performance.now() - start).toBeLessThan(5000);
+  const found = withinTime(5000, () => compare(many, known));
   expect(new Set(found).size).toBe(20_000);
 });
 
@@ -306,19 +310,17 @@ it('compares many pending rows whose amounts changed quickly', () => {
       amount: -9e5 - i,
     }),
   );
-  const start = performance.now();
-  const found = compare(many, known.toReversed());
-  expect(performance.now() - start).toBeLessThan(1000);
+  const found = withinTime(1000, () => compare(many, known.toReversed()));
   expect(found).toEqual(names.map((_, i) => `match ${i} amount_changed`));
 });
 
 it('takes the removed row with the same content when several had the same id', () => {
   const texts = ['TINY KETTLE CAFE', 'OTHER'];
-  const gone = texts.map((description, i) => ({
-    ...{ id: String(i), accountId: 'a', externalId: 'X' },
-    fingerprint: `${row({ description }).key}:0`,
+  const both = texts.map((description, i) => ({
+    ...{ id: String(i), externalIds: ['a|X'] },
+    fingerprints: [`${row({ description }).key}:0`],
   }));
-  for (const tombstones of [gone, gone.toReversed()]) {
+  for (const tombstones of [both, both.toReversed()]) {
     for (const withId of [0, 1]) {
       // The other row has no id, and is known by its content.
       const rows = texts.map((description, i) =>

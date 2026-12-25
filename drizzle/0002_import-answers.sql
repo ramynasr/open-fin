@@ -1,1 +1,0 @@
-ALTER TABLE `import_profiles` ADD `answers` text;

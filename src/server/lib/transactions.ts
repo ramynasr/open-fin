@@ -1,9 +1,15 @@
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.ts';
 import { transactionExternalIds, transactions, transactionTags } from '../../db/schema/index.ts';
 import { today } from '../../shared/dates.ts';
+import { exclusionsFrom } from '../../shared/exclusions.ts';
 import { newId } from '../../shared/ids.ts';
-import { exclusionFields, type ManualField, manualFields } from '../../shared/lists.ts';
+import {
+  type ExclusionField,
+  exclusionFields,
+  type ManualField,
+  manualFields,
+} from '../../shared/lists.ts';
 import {
   type CategoryTree,
   defaultExclusions,
@@ -45,6 +51,11 @@ interface OnlyWhenNew {
   tagIds?: string[];
   /** Who chose the category, when it was not who adds the transaction: a rule during an import. */
   categorySource?: Row['categorySource'];
+  /**
+   * What the owner chose before it was saved, such as in the preview of an import. It counts as set
+   * by hand whoever adds the transaction, also where the choice was to leave something empty.
+   */
+  manualFields?: ManualField[];
 }
 export type NewPart = Partial<Omit<Editable, (typeof onlyOnParent)[number] | 'deletedAt'>> &
   OnlyWhenNew & {
@@ -201,14 +212,14 @@ export function setParts(
     const options = { by, tree, respectsManual: by !== 'manual' };
     const tags = readTags(tx, kept);
     const planned: RowChange[] = [];
-    for (const { id, categorySource, ...values } of parts) {
+    for (const { id, categorySource, manualFields, ...values } of parts) {
       const row = id && live.get(id);
       if (row) planned.push(planChange(row, tags.get(row.id), values, options));
       else {
         const { addTagIds = [], removeTagIds: _, ...own } = values;
         const place = { accountId, date, parentId: transactionId };
         const tagIds = [...(own.tagIds ?? []), ...addTagIds];
-        insertRow(tx, { ...own, tagIds, categorySource, ...place }, by, tree);
+        insertRow(tx, { ...own, tagIds, categorySource, manualFields, ...place }, by, tree);
       }
     }
     writeChanges(tx, planned);
@@ -240,7 +251,7 @@ function addsUp(amount: number, parts: NewPart[]): boolean {
   return parts.reduce((sum, part) => sum + BigInt(part.amount), 0n) === BigInt(amount);
 }
 
-type Values = NewRow & { tagIds?: string[] | undefined };
+type Values = NewRow & OnlyWhenNew;
 
 function insertRow(db: Db, values: Values, by: ChangedBy, tree: CategoryTree): Row {
   const row = db
@@ -254,7 +265,7 @@ function insertRow(db: Db, values: Values, by: ChangedBy, tree: CategoryTree): R
 
 /** All that follows from what was given: exclusions, who chose the category, what is by hand. */
 function newRow(
-  { tagIds = [], categorySource, ...values }: Values,
+  { tagIds = [], categorySource, manualFields: chosen = [], ...values }: Values,
   by: ChangedBy,
   tree: CategoryTree,
 ): NewRow {
@@ -265,12 +276,16 @@ function newRow(
     .filter(([key, value]) => key in given && given[key as keyof typeof given] !== value)
     .map(([key]) => key);
   if (tagIds.length > 0) touched.push('tagIds');
+  const isChosen = (field: ManualField) => chosen.includes(field);
+  const source = isChosen('category') ? 'manual' : (categorySource ?? by);
   return {
     ...blank,
     ...given,
-    categorySource: values.categoryId ? (categorySource ?? by) : null,
-    manualFields: by === 'manual' ? markedBy(touched) : [],
-    derivedExclusions: derivedExclusions.filter((field) => !touched.includes(field)),
+    categorySource: values.categoryId ? source : null,
+    manualFields: markedBy(by === 'manual' ? touched : [], chosen),
+    derivedExclusions: derivedExclusions.filter(
+      (field) => !touched.includes(field) && !isChosen(field),
+    ),
   };
 }
 
@@ -304,7 +319,12 @@ export function updateTransactions(
   by: ChangedBy,
   options?: UpdateOptions,
 ): string[] {
-  return updateEach(db, new Map(ids.map((id) => [id, changes])), by, options);
+  return updateEach(
+    db,
+    ids.map((id) => ({ id, changes })),
+    by,
+    options,
+  );
 }
 
 interface UpdateOptions {
@@ -312,13 +332,27 @@ interface UpdateOptions {
   keepProvenance?: boolean;
 }
 
-/** `updateTransactions` with changes of its own for each id, such as those of a file. */
+export interface OwnChanges {
+  id: string;
+  changes: TransactionChanges;
+  /** Win over what a category in `changes` brings, as a second change would. */
+  exclusions?: Partial<Record<ExclusionField, boolean>>;
+  /**
+   * For a change by hand: what the owner chose, which counts as set by hand also where it is what the
+   * transaction has already.
+   */
+  manualFields?: ManualField[];
+}
+
+/** `updateTransactions` where each has changes of its own, in about as few statements. */
 export function updateEach(
   db: Db,
-  changes: Map<string, TransactionChanges>,
+  list: OwnChanges[],
   by: ChangedBy,
   { overwriteManual = false, keepProvenance = false }: UpdateOptions = {},
 ): string[] {
+  const changesOf = new Map(list.map((own) => [own.id, own]));
+  const ids = [...changesOf.keys()];
   return db.transaction((tx) => {
     const options: ChangeOptions = {
       by: keepProvenance ? null : by,
@@ -332,25 +366,30 @@ export function updateEach(
         .where(
           and(
             isNotNull(transactions.parentId),
-            inIds(transactions.parentId, changes.keys()),
+            inIds(transactions.parentId, ids),
             isNull(transactions.deletedAt),
           ),
         )
         .all()
         .map((row) => row.id),
     );
-    const ids = [...changes.keys()];
     const rows = tx.select().from(transactions).where(inIds(transactions.id, ids)).all();
-    const changesTags = [...changes.values()].some(
-      ({ tagIds, addTagIds, removeTagIds }) => tagIds || addTagIds || removeTagIds,
+    const tags = readTags(
+      tx,
+      list
+        .filter(({ changes }) => changes.tagIds || changes.addTagIds || changes.removeTagIds)
+        .map(({ id }) => id),
     );
-    const tags = changesTags ? readTags(tx, ids) : undefined;
     const changed = new Set<string>();
     const planned = rows.map((row) => {
       const isSplit = splits.has(row.id);
-      const { categoryId, ...others } = changes.get(row.id) ?? {};
+      const { changes = {}, exclusions, manualFields = [] } = changesOf.get(row.id) ?? {};
+      // The category of a split is that of its parts.
+      const chosen = manualFields.filter((field) => !isSplit || field !== 'category');
+      const { categoryId, ...others } = changes;
       const wanted = isSplit && by !== 'manual' ? others : { ...others, categoryId };
-      const change = planChange(row, tags?.get(row.id), wanted, options);
+      let change = planChange(row, tags.get(row.id), wanted, options, chosen);
+      if (exclusions) change = planAfter(row, change, exclusions, options);
       if (!keepProvenance) checkSplit(row, isSplit, change.touched);
       if (change.touched.length > 0) changed.add(row.parentId ?? row.id);
       return change;
@@ -358,6 +397,29 @@ export function updateEach(
     writeChanges(tx, planned);
     return [...changed];
   });
+}
+
+export interface OccurrenceLink {
+  transactionId: string;
+  /** Null takes the link away. */
+  occurrenceId: string | null;
+}
+
+/**
+ * Says which recurring occurrence each transaction pays. It is one statement for all of them, where
+ * `updateTransactions` needs one for every different value. A link is nothing the owner fills in, so
+ * it leaves `manual_fields` alone. A part of a split never has one and is skipped.
+ *
+ * The `+` keeps SQLite from the index on the parent, which is null for nearly every row: it would then
+ * go through all links for each of them instead of finding each transaction by its id.
+ */
+export function linkOccurrences(db: Db, links: OccurrenceLink[]) {
+  if (links.length === 0) return;
+  const { id, parentId } = transactions;
+  const pairs = sql`(select value ->> 'transactionId' as id, value ->> 'occurrenceId' as occurrence_id from json_each(${JSON.stringify(links)}))`;
+  db.run(
+    sql`update ${transactions} set recurring_occurrence_id = link.occurrence_id, updated_at = ${new Date().toISOString()} from ${pairs} as link where ${id} = link.id and +${parentId} is null`,
+  );
 }
 
 interface ChangeOptions {
@@ -382,6 +444,7 @@ function planChange(
   currentTags: string[] = [],
   changes: TransactionChanges,
   { by, tree, respectsManual }: ChangeOptions,
+  chosen: ManualField[] = [],
 ): RowChange {
   const isLocked = (key: keyof TransactionChanges) => {
     const field = manualFieldOf[key];
@@ -404,17 +467,22 @@ function planChange(
 
   let derived = row.derivedExclusions;
   if (given.categoryId !== undefined) {
-    if (by) next.categorySource = by;
-    const wasTransfer = isTransfer(tree, row.categoryId);
-    if (!wasTransfer && isTransfer(tree, given.categoryId)) {
-      derived = exclusionFields.filter((field) => !row[field] && !isLocked(field));
-      for (const field of derived) next[field] ??= true;
-    } else if (wasTransfer && !isTransfer(tree, given.categoryId)) {
-      for (const field of derived) next[field] ??= false;
-      derived = [];
-    }
+    // Nobody but the owner chooses to have none.
+    if (by) next.categorySource = given.categoryId || by === 'manual' ? by : null;
+    const moved = exclusionsFrom(
+      row,
+      {
+        wasTransfer: isTransfer(tree, row.categoryId),
+        isTransfer: isTransfer(tree, given.categoryId),
+      },
+      isLocked,
+    );
+    derived = moved.derived;
+    for (const field of exclusionFields) next[field] ??= moved.values[field];
   }
-  next.derivedExclusions = derived.filter((field) => !touched.includes(field));
+  next.derivedExclusions = derived.filter(
+    (field) => !touched.includes(field) && !chosen.includes(field),
+  );
 
   const wantedTags = new Set([...(tagIds ?? currentTags), ...(addTagIds ?? [])]);
   for (const id of removeTagIds ?? []) wantedTags.delete(id);
@@ -424,24 +492,59 @@ function planChange(
     touched.push(tagIds || removeTagIds ? 'tagIds' : 'addTagIds');
   }
 
-  if (by === 'manual') next.manualFields = markedBy(touched, row.manualFields);
-  else if (by && !respectsManual) {
+  if (by === 'manual') {
+    next.manualFields = markedBy(touched, [...row.manualFields, ...chosen]);
+    if (chosen.includes('category') && !touched.includes('categoryId')) {
+      next.categorySource = row.categoryId ? 'manual' : null;
+    }
+    if (chosen.some((field) => !row.manualFields.includes(field))) touched.push('manualFields');
+  }
+  if (by && by !== 'manual' && !respectsManual) {
     const replaced = markedBy(touched.filter((key) => key !== 'addTagIds'));
     next.manualFields = row.manualFields.filter((field) => !replaced.includes(field));
   }
   return { id: row.id, touched, next, addedTags, removedTags };
 }
 
+/** A change and another one after it, to write as one. The second is not for tags. */
+function planAfter(
+  row: Row,
+  first: RowChange,
+  changes: Omit<TransactionChanges, 'tagIds' | 'addTagIds' | 'removeTagIds'>,
+  options: ChangeOptions,
+): RowChange {
+  const next = withoutUndefined(first.next);
+  const second = planChange({ ...row, ...next }, [], changes, options);
+  return {
+    ...first,
+    touched: [...new Set([...first.touched, ...second.touched])],
+    next: { ...next, ...withoutUndefined(second.next) },
+  };
+}
+
 /**
- * Writes many changes with few statements: one for all rows that get the same values, and one each
- * for the tags that come and go. Row by row, a change of the whole register takes seconds.
+ * Writes many changes with few statements: one for all rows in which the same columns change, and one
+ * each for the tags that come and go. Row by row, a change of the whole register takes seconds.
  */
 function writeChanges(db: Db, changes: RowChange[]) {
   const real = changes.filter(({ touched }) => touched.length > 0);
-  for (const alike of Map.groupBy(real, ({ next }) => JSON.stringify(next)).values()) {
-    const [{ next }] = alike as [RowChange];
-    const ids = alike.map(({ id }) => id);
-    db.update(transactions).set(next).where(inIds(transactions.id, ids)).run();
+  const columns = getTableColumns(transactions);
+  type Key = keyof typeof columns;
+  const keysOf = ({ next }: RowChange) =>
+    (Object.keys(next) as Key[]).filter((key) => next[key] !== undefined).sort();
+  for (const alike of Map.groupBy(real, (change) => keysOf(change).join()).values()) {
+    const keys = keysOf(alike[0] as RowChange);
+    const rows = alike.map(({ id, next }) => [
+      id,
+      ...keys.map((key) => next[key] && columns[key].mapToDriverValue(next[key])),
+    ]);
+    const given = sql`json_each(${JSON.stringify(rows)}) as given`;
+    const at = (index: number) => sql`given.value ->> ${sql.raw(String(index))}`;
+    db.update(transactions)
+      .set(Object.fromEntries(keys.map((key, index) => [key, at(index + 1)])))
+      .from(given)
+      .where(sql`${transactions.id} = ${at(0)}`)
+      .run();
   }
   const pairs = (key: 'addedTags' | 'removedTags') =>
     real.flatMap((change) => change[key].map((tagId): TagPair => [change.id, tagId]));
@@ -488,8 +591,12 @@ type TagPair = [string, string];
 const asRows = (pairs: TagPair[]) =>
   sql`select value ->> 0, value ->> 1 from json_each(${JSON.stringify(pairs)})`;
 
+/** Tag by tag and in the order of the index, which takes half as long as one after another. */
 function addTags(db: Db, pairs: TagPair[]) {
-  if (pairs.length > 0) db.insert(transactionTags).select(asRows(pairs)).run();
+  for (const [tagId, same] of Map.groupBy(pairs, ([, tagId]) => tagId)) {
+    const ids = JSON.stringify(same.map(([id]) => id).sort());
+    db.insert(transactionTags).select(sql`select value, ${tagId} from json_each(${ids})`).run();
+  }
 }
 
 function removeTags(db: Db, pairs: TagPair[]) {

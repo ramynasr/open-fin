@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, type SQL, sql } from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../db/client.ts';
 import {
@@ -8,6 +8,7 @@ import {
   payeeAliases,
   payees,
   plannedItems,
+  recurringOccurrences,
   recurringSeries,
   rules,
   savedFilters,
@@ -20,6 +21,7 @@ import {
 import type { ManualField } from '../../shared/lists.ts';
 import { nameKey } from '../../shared/names.ts';
 import type { Usage } from '../../shared/records.ts';
+import { matchText, mostGroups, type RuleConditions, ruleConditions } from '../../shared/rules.ts';
 import { fail } from './errors.ts';
 import { inIds } from './in-ids.ts';
 import { updateTransactions } from './transactions.ts';
@@ -104,9 +106,23 @@ export function reassignPayee(db: Db, from: string, to: string | null): string[]
           .run();
       }
     }
-    for (const table of [recurringSeries, expectedRefunds]) {
-      tx.update(table).set({ payeeId }).where(eq(table.payeeId, from)).run();
-    }
+    tx.update(expectedRefunds).set({ payeeId }).where(eq(expectedRefunds.payeeId, from)).run();
+    const moved = tx
+      .update(recurringSeries)
+      .set({ payeeId })
+      .where(eq(recurringSeries.payeeId, from))
+      .returning({ id: recurringSeries.id })
+      .all();
+    const payable = to
+      ? withOpenDates(
+          tx,
+          to,
+          inIds(
+            recurringSeries.id,
+            moved.map(({ id }) => id),
+          ),
+        )
+      : [];
     replaceStoredId(tx, from, to);
     const nameOf = (id: string) =>
       tx.select({ name: payees.name }).from(payees).where(eq(payees.id, id)).get()?.name ?? null;
@@ -118,27 +134,83 @@ export function reassignPayee(db: Db, from: string, to: string | null): string[]
       .where(eq(transactions.payeeId, from))
       .returning()
       .all();
-    return [...new Set(rows.map((row) => row.parentId ?? row.id))];
+    return [...new Set([...rows.map((row) => row.parentId ?? row.id), ...payable])];
   });
+}
+
+/**
+ * The transactions a payee already had that can pay an open date of the series that came to it. Nothing
+ * about them has changed, but they have to be looked at again.
+ */
+function withOpenDates(db: Db, payeeId: string, isMoved: SQL): string[] {
+  const { dueDate } = recurringOccurrences;
+  const days = recurringSeries.matchWindowDays;
+  const near = sql`${transactions.date} between date(${dueDate}, '-' || ${days} || ' days')
+    and date(${dueDate}, '+' || ${days} || ' days')`;
+  return db
+    .selectDistinct({ id: transactions.id })
+    .from(recurringSeries)
+    .innerJoin(recurringOccurrences, eq(recurringOccurrences.seriesId, recurringSeries.id))
+    .innerJoin(transactions, and(eq(transactions.payeeId, payeeId), near))
+    .where(
+      and(
+        isMoved,
+        eq(recurringOccurrences.status, 'open'),
+        isNull(transactions.recurringOccurrenceId),
+        isNull(transactions.parentId),
+        isNull(transactions.deletedAt),
+      ),
+    )
+    .all()
+    .map(({ id }) => id);
 }
 
 /** The rules that give this payee. A rule keeps the name of a payee, not its id. */
 export function rulesForPayee(db: Db, name: string) {
   const key = nameKey(name);
-  return db
-    .select({ id: rules.id, actions: rules.actions })
-    .from(rules)
-    .all()
-    .filter(({ actions: { payeeName } }) => payeeName !== undefined && nameKey(payeeName) === key);
+  return readableRules(db).filter(
+    ({ actions }) => typeof actions?.payeeName === 'string' && nameKey(actions.payeeName) === key,
+  );
 }
 
-/** Call it for a new name too, or a rule would bring the payee back under the old one. */
+/** Without those whose text is no JSON, which the owner sees on the page of the rules. */
+const readableRules = (db: Db) =>
+  db
+    .select({ id: rules.id, actions: rules.actions, conditions: rules.conditions })
+    .from(rules)
+    .where(sql`json_valid(${rules.actions}) and json_valid(${rules.conditions})`)
+    .all();
+
+/**
+ * Call it for a new name too, or a rule would bring the payee back under the old one. A rule that
+ * looks for exactly this payee looks for both names from then on: the bank goes on sending the old
+ * one, and what is there already has the new one.
+ */
 export function renamePayeeInRules(db: Db, from: string, to: string | null) {
   for (const { id, actions } of rulesForPayee(db, from)) {
     const { payeeName: _, ...others } = actions;
     const next = to === null ? others : { ...others, payeeName: to };
     db.update(rules).set({ actions: next }).where(eq(rules.id, id)).run();
   }
+  if (to === null) return;
+  for (const { id, conditions } of readableRules(db)) {
+    const next = withPayee(conditions, from, to);
+    if (next) db.update(rules).set({ conditions: next }).where(eq(rules.id, id)).run();
+  }
+}
+
+/** The conditions with a second name for a payee, or null when they stay as they are. */
+function withPayee(stored: unknown, from: string, to: string): RuleConditions | null {
+  const { data } = ruleConditions.safeParse(stored);
+  if (data?.payee?.field !== 'payee' || data.payee.match !== 'exact') return null;
+  const { groups } = data.payee;
+  const isFor = (name: string) => (group: string[]) =>
+    matchText(group[0] ?? '') === matchText(name);
+  if (!groups.some(isFor(from)) || groups.some(isFor(to))) return null;
+  // When there is no room for another, the new name takes the place of the old one.
+  const kept = groups.length < mostGroups ? groups : groups.filter((group) => !isFor(from)(group));
+  const next = { ...data, payee: { ...data.payee, groups: [...kept, [to]] } };
+  return ruleConditions.safeParse(next).data ?? null;
 }
 
 export function reassignTag(db: Db, from: string, to: string | null): string[] {
@@ -203,7 +275,8 @@ function replaceStoredId(db: Db, from: string, to: string | null, released: stri
     const rows = db
       .select({ rowid: sql<number>`rowid`, value: sql<string>`${column}` })
       .from(table)
-      .where(holdsId(column, from))
+      // One that is cut short holds no id that anything could still read.
+      .where(and(holdsId(column, from), sql`json_valid(${column})`))
       .all();
     for (const { rowid, value } of rows) {
       const next = JSON.stringify(replaceId(JSON.parse(value), { from, to, inList, isFilter }));

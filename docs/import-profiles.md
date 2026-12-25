@@ -1,8 +1,9 @@
 # Import profiles
 
 A profile says how to read the files of one bank. It is kept in `import_profiles`, with its
-`mapping` in the format below and the `answers` described at the end. `importMapping` in `src/shared/imports.ts` checks that format and is
-the final word on it: unknown fields and wrong values are refused.
+`mapping` in the format below and the `answers` described at the end. `importMapping` in
+`src/shared/imports.ts` checks that format and is the final word on it: unknown fields and wrong
+values are refused.
 
 ## Example
 
@@ -77,28 +78,41 @@ off by default.
 
 The profile of the chosen account comes first, then one without an account. When the owner chose no
 account and exactly one profile fits, it is used and brings its account along. Without a profile the
-columns are detected, and the owner is asked about what the file does not prove. Saving a profile
-for the same account and signature again replaces it.
+columns are detected, and the owner is asked about what the file does not prove. There is one profile
+for each account and signature.
 
 ## What a profile settles
 
-A profile is saved with an import when the owner names it, changes the mapping or answers a question.
-Undoing that import takes it back. `answers` holds what is settled, so that one bank's files are
-asked about once. Each has:
+An import teaches something when the owner names the profile, changes the mapping or answers a
+question. That is its *lesson*, kept with the import: a name if one was given, the mapping, and the
+answers. **A profile is what the imports still in place have taught, in the order they were saved:** the
+mapping of the last, the last name that was given, and all their answers. So undoing an import takes
+back what it taught and nothing else, in whatever order, and the profile goes with the last of them.
+
+`answers` holds what is settled, so that one bank's files are asked about once. Each has:
 
 | Field | Meaning |
 |---|---|
 | `about`, `reason` | The question, as in `ImportQuestion` |
 | `reading` | The part of the mapping it is about. With another one, the question is open again |
-| `accounts` | The accounts and their kinds. An answer about the sign counts for these only |
+| `account` | Only for the sign: the number and currency in the file, the account its rows go to, and the kind of that account. With another one, the question is open again |
 
-The order of dates, the decimal mark and the sign are settled by every profile, also when no question
-came up because the file proved them. These are asked about again:
+The sign is asked, answered and kept for each account in the file. A profile keeps it when the owner
+answered for that account, or when the file proved it for that account. The answer is about a reading
+that includes the date and its order, because these say which row is the oldest.
 
-- a type word that is new, and any other question with a reason that was not answered before;
-- the sign, for another account, when the kind of the account changes, or when a balance proves the
-  opposite;
-- dates or decimals, when a file proves another order or mark.
+A question can wait for others: the sign for the date, its order, the amount, the decimal mark and the
+type words. `waitsFor` names those that are still open, and until they are settled no answer is taken.
+
+These are never kept, so the next file asks again:
+
+- an answer against proof: a sign that a balance contradicts, or an order of dates or a decimal mark
+  that the file proves wrong;
+- agreeing to leave out rows that cannot be read;
+- the sign of an account that the owner was not asked about and the file did not prove.
+
+An OFX file defines its signs, so a mapping that turns them around (`negate`) is always asked about,
+once for each account.
 
 ## Accounts
 
