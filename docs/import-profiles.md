@@ -79,8 +79,8 @@ off by default.
 - **OFX:** the bank and what is kept of the account number, or the id of the built-in profile.
 
 The profile of the chosen account comes first, then one without an account. When the owner chose no
-account and exactly one profile fits, it is used and brings its account along. Without a saved profile
-a built-in one is used, and without that the columns are detected. The owner is asked about what the
+account and exactly one profile fits, it is used. Its account is then only a suggestion: see
+"Accounts". Without a saved profile a built-in one is used, and without that the columns are detected. The owner is asked about what the
 file does not prove. There is one profile for each account and signature.
 
 What was settled for one account of a file counts in every file with the same signature, whichever
@@ -119,7 +119,9 @@ the file is read like any other, and without names it does not go to an account 
 is recognised by the name of the bank in it, or by the institution of the account it goes to.
 
 What a file proves goes before what the profile says: the order of its dates, its decimal mark, and
-the words for money in and out when no amount has a sign.
+the words for money in and out when no amount has a sign. When another order of dates reads more of the
+days than the one in the profile, the file is probably of another bank with the same names. Then the
+best guess at the order is used and asked about, and the profile proves nothing.
 
 To add a bank, put its profile in `bank-profiles.ts`, an invented file in `fixtures/imports/ca` and what
 the file should become in `bank-profiles.test.ts`. A test fails for a profile without a file.
@@ -181,6 +183,16 @@ A row's account is found by its key: the `accountKey` columns, or the `ACCTID` o
 Spaces and dashes do not count, so a CSV and an OFX file of one account go to the same place. A key
 is remembered in `accounts.import_keys` when an import is saved. An account only takes rows in its own
 currency, and one number can stand for an account in each currency.
+
+When the owner did not start from an account, only a number that is known decides where rows go:
+
+- **A key that is new here** is another account until the owner says otherwise. The import asks, and
+  suggests nothing, although the columns are those of an earlier file.
+- **A file without a key** says nothing about whose it is, as many files have the same columns. The
+  account of the last one like it is in `suggestedId` of the route, and the owner agrees to it with one
+  press. For any other account the file is read afresh, and its signs are asked about again.
+
+The watched folder saves neither by itself.
 
 **The number itself is not kept.** Of a key with more than four digits, only the last four and twelve
 bits of a hash are, such as `4242#NCL` (`keys.ts`). That tells the accounts of one owner apart, and is

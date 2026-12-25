@@ -67,6 +67,8 @@ export interface DraftRow {
   tags: string[];
   /** Only in the app's own export. */
   flag?: OwnDetails['flag'];
+  /** The same on both sides of a transfer. */
+  transferId?: string;
   /** Only some parts of a split are in the file. */
   isPartial?: true;
   /** Of a split in the app's own export. */
@@ -81,6 +83,7 @@ export interface DraftPart {
   tags: string[];
   excludeFromPlan?: boolean;
   excludeFromReports?: boolean;
+  transferId?: string;
 }
 
 /**
@@ -123,6 +126,8 @@ export interface PreviewState {
   accounts: AccountKinds;
   /** The account the owner started from. */
   startAccountId: string | null;
+  /** The account of the last file like this one. Missing in a preview from before it was kept. */
+  suggestedAccountId?: string | null;
   routes: ImportRoute[];
   choices: { path: string; categoryId: string | null; create: boolean }[];
   decisions: Decision[];
@@ -157,7 +162,8 @@ export async function prepare(
     routes: chosen,
     choices,
     startAccountId,
-  }: Pick<PreviewState, 'routes' | 'choices' | 'startAccountId'>,
+    suggestedAccountId,
+  }: Pick<PreviewState, 'routes' | 'choices' | 'startAccountId' | 'suggestedAccountId'>,
 ): Promise<Prepared> {
   const currencyOf = mainCurrencies(source);
   const isOwn = source.rows.some(({ own }) => own);
@@ -173,14 +179,14 @@ export async function prepare(
     if (!found.has(nameOf(balance))) found.set(nameOf(balance), { name: null, rows: 0 });
   }
   const routes = new Map(
-    findRoutes(db, found, chosen, startAccountId, isOwn).map((route) => [
+    findRoutes(db, found, chosen, { startAccountId, suggestedAccountId }, isOwn).map((route) => [
       JSON.stringify([route.key, route.currency]),
       route,
     ]),
   );
   const accountOf = (row: Parameters<typeof nameOf>[0]) => routes.get(nameOf(row))?.accountId;
 
-  const findPayee = payeeFinder(db);
+  const findPayee = payeeFinder(db, { isExact: isOwn });
   const suggestions = new Map<string, string | null>();
   const suggest = (name: string | null, text: string | null) => {
     const id = JSON.stringify([name, text]);
@@ -191,8 +197,6 @@ export async function prepare(
     suggestions.set(id, suggestion);
     return suggestion;
   };
-  /** A name that the owner gave, unless that payee was merged into another one since. */
-  const ownPayee = (name: string | null) => findPayee(name, null)?.name ?? name;
   const paths = new Map<string, ImportCategory>();
   const findCategory = categoryFinder(db);
   const exists = new Set(
@@ -244,8 +248,9 @@ export async function prepare(
     const problem = date === null ? 'date' : amount === null ? 'amount' : null;
     const { categoryId, newCategory } = categorise(row.category);
     const parts = own?.parts.map(
-      ({ amount, notes, tags, category, ...counted }): DraftPart => ({
+      ({ amount, notes, tags, category, transferId, ...counted }): DraftPart => ({
         ...{ amount, notes, tags, ...categorise(category), ...exclusionsOf(counted) },
+        ...(transferId && { transferId }),
       }),
     );
     return [
@@ -256,6 +261,7 @@ export async function prepare(
         newCategory,
         tags: row.tags,
         ...(own?.flag && { flag: own.flag }),
+        ...(own?.transferId && { transferId: own.transferId }),
         ...(parts?.length && { parts }),
         ...(own?.isPartial && { isPartial: true as const }),
         draft:
@@ -264,7 +270,7 @@ export async function prepare(
             : {
                 ...{ accountId, date, amount, externalId, checkNumber, notes, tagIds: [] },
                 originalDescription: description,
-                payeeName: own ? ownPayee(row.name) : suggest(row.name, description),
+                payeeName: own ? row.name : suggest(row.name, description),
                 status: pending ? 'pending' : 'cleared',
                 categoryId,
                 categorySource: categoryId ? 'import' : null,
@@ -317,13 +323,17 @@ function mainCurrencies({ rows }: ParsedSource): Map<string, string> {
 
 /**
  * The account of each number: the one that the owner chose, or else the one that had it before. When
- * two had it, only the owner can say which one it is.
+ * two had it, only the owner can say which one it is. A number that is new here is another account
+ * until the owner says otherwise. Where the file names none, the last one like it is a suggestion.
  */
 function findRoutes(
   db: Db,
   found: Map<string, Pick<ImportRoute, 'name' | 'rows'>>,
   chosen: ImportRoute[],
-  startAccountId: string | null,
+  {
+    startAccountId,
+    suggestedAccountId,
+  }: Pick<PreviewState, 'startAccountId' | 'suggestedAccountId'>,
   isOwn: boolean,
 ): ImportRoute[] {
   const known = db.select().from(accounts).all();
@@ -368,7 +378,9 @@ function findRoutes(
       (own.length === 1 ? own[0] : undefined) ??
       known.find((account) => fits(account) && isOne && account.id === startAccountId) ??
       (isOwn ? twinOf(name, currency) : undefined);
-    return account ? { ...route, accountId: account.id } : route;
+    if (account) return { ...route, accountId: account.id };
+    const last = known.find(({ id }) => id === suggestedAccountId);
+    return last && fits(last) && isOne && !key ? { ...route, suggestedId: last.id } : route;
   });
 }
 

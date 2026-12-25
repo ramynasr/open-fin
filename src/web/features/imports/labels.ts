@@ -210,7 +210,7 @@ export const statusLabels: Record<ImportBatch['status'], string> = {
   preview: 'Waiting for you',
   committed: 'Imported',
   undone: 'Undone',
-  failed: 'Failed',
+  failed: 'Upload it again',
   discarded: 'Thrown away',
 };
 

@@ -24,6 +24,10 @@ restore those. In the table `attachments`, `storage_key` begins with the name of
 `file_name` is the name it had. Two attachments with the same contents share one file. A file that was missing on
 the server is missing in the backup too, and the restore says how many are.
 
+**The text of a file whose import still waits for you is in neither the backup nor the JSON file**, because it has
+whole account and card numbers. After a restore the import says "Upload it again". A file that is still in the
+watched folder is read again by itself, and then waits for you. What a sync brought and waits is in both.
+
 A reader refuses a `version` above the ones it knows, and any file it does not know. The backup is not
 encrypted. **The secret of each bank connection is in it as plain text**, and whoever has that can read
 those accounts too. Keep the file where only you can read it. Your browser decides who may

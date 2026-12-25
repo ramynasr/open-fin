@@ -100,11 +100,11 @@ export async function createFromFile(
   if (!isOwn) refuseChangedExport(text);
   const format = isOwn ? 'open-fin' : found;
   const detected = detectMapping(db, text, format, accountId ? [accountId] : [], kind);
-  const startAccountId = accountId ?? detected.profileAccountId;
   const state = {
     ...emptyState(isOwn ? ownSource : 'file'),
     content: text,
-    startAccountId,
+    startAccountId: accountId,
+    suggestedAccountId: detected.profileAccountId,
     ...detected,
   };
   let filled = await fill(db, state);
@@ -112,6 +112,9 @@ export async function createFromFile(
   if (!isAsRead) filled = await followAccounts(db, filled);
   const fileHash = createHash('sha256').update(bytes).digest('hex');
   const keys = filled.routes.map(({ key }) => key);
+  // The import that a restore could not bring back, for want of this file.
+  const isLost = and(eq(importBatches.fileHash, fileHash), eq(importBatches.status, 'failed'));
+  db.delete(importBatches).where(isLost).run();
   return saveNew(db, source, filled, { fileName: hideNumbers(plainName(name), keys), fileHash });
 }
 
@@ -443,7 +446,8 @@ function readState(db: Db, batch: Batch): PreviewState {
   const unfit = new Set(state.routes.flatMap((route) => (isFit(route) ? [] : route.accountId)));
   const isHere = ({ accountId }: { accountId: string }) => !unfit.has(accountId);
   const routes = state.routes.map((route): ImportRoute => {
-    const { accountId: _, ...open } = route;
+    const { accountId: _, suggestedId, ...open } = route;
+    if (!isFit({ ...route, accountId: suggestedId })) return open;
     return isFit(route) ? route : open;
   });
   const rows = unfit.size > 0 ? state.rows.filter(isHere) : state.rows;
@@ -554,6 +558,9 @@ export async function setUp(
       });
     }
     next.routes = routes.map((route) => ({ ...route, name: null, rows: 0 }));
+    // Read again for that account, the file may name it in another way, or not at all.
+    const chosen = state.routes.length === 1 ? onlyAccount({ routes: next.routes }) : null;
+    if (chosen) next.startAccountId = chosen;
   }
   if (categories) next.choices = categories;
   next = await fill(db, next, answers);

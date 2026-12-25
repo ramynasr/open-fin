@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { AccountKind } from '../../../shared/accounts.ts';
-import { type CsvMapping, type Delimiter, delimiters } from '../../../shared/imports.ts';
+import {
+  type CsvMapping,
+  type DateOrder,
+  type Delimiter,
+  delimiters,
+} from '../../../shared/imports.ts';
 import type { CsvProfile } from './bank-profiles.ts';
 import { type BankReading, readAsBank } from './banks.ts';
 import {
@@ -76,7 +81,13 @@ export function detectCsv(
   if (bank) {
     // What the file proves goes before what the profile says.
     const dates = readDates(bank.mapping.date);
-    if (dates?.sure) bank.mapping.dateOrder = dates.order;
+    const { date, dateOrder } = bank.mapping;
+    const count = (order: DateOrder) =>
+      cellsIn(body, date).filter((cell) => parseDate(cell, order)).length;
+    // Files of other banks can have the same names, with days that this bank never writes.
+    const isOther = dates !== null && count(dates.order) > count(dateOrder);
+    if (isOther) bank.provenKinds = [];
+    if (dates && (dates.sure || isOther)) bank.mapping.dateOrder = dates.order;
     bank.mapping.decimal = readDecimal(bank.mapping);
     const { amount, negate, decimal } = bank.mapping;
     const isBelow = (cell: string) => (parseAmount(cell, decimal) ?? 0) < 0;

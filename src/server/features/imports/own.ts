@@ -70,15 +70,72 @@ export function parseOwn(text: string): ParsedSource {
     return [readLine(cells, index + 2, keyOf)];
   });
   if (lines.length > maxOwnFileRows) refuseLong();
-  // Parts that somebody gave another account or currency in the file are no longer of one split.
-  const groups = Map.groupBy(lines, ({ line, splitId, accountKey, currency }) =>
-    splitId ? JSON.stringify([splitId, accountKey, currency]) : line,
-  );
+  const once = withoutRepeats(lines, (line) => data[line - 1] ?? []);
+  const groups = Map.groupBy(once, ({ line, splitId }) => splitId ?? line);
   return {
     rows: [...groups.values()].map(join),
     ...{ balances: [], periods: [], linesLeftOut: 0 },
     ...{ hasInvestments: false, balanceDisagrees: false },
   };
+}
+
+/**
+ * Each line once, as two exports that were put together can both have it. When they do not say the
+ * same of a transaction, nothing tells which of them is right, so the file is refused.
+ */
+function withoutRepeats(lines: Line[], cellsOf: (line: number) => string[]): Line[] {
+  const contentOf = ({ line }: Line) => JSON.stringify(cellsOf(line).map((cell) => cell.trim()));
+  const once: Line[] = [];
+  const unclear: Line[][] = [];
+  for (const [id, same] of Map.groupBy(lines, ({ id, line }) => id ?? line)) {
+    const [first, ...others] = same as [Line, ...Line[]];
+    once.push(...(typeof id === 'string' ? [first] : same));
+    if (others.length > 0 && new Set(same.map(contentOf)).size > 1) unclear.push(same);
+  }
+  const placeOf = new Map(once.map((line, place) => [line, place]));
+  const known = new Set(unclear.flat());
+  for (const [id, own] of Map.groupBy(once, ({ externalId }) => externalId)) {
+    if (id === null || own.length === 1 || own.some((line) => known.has(line))) continue;
+    if (!isOneSplit(own, placeOf)) unclear.push(own);
+  }
+  if (unclear.length > 0) refuseUnclear(unclear);
+  return once;
+}
+
+/** Whether lines with different ids are parts of the same split, as it was at one time. */
+function isOneSplit(lines: Line[], placeOf: Map<Line, number>): boolean {
+  const [{ splitId, accountKey, currency, splitAmount }] = lines as [Line];
+  const isAlike = lines.every(
+    (line) =>
+      line.splitId === splitId &&
+      line.accountKey === accountKey &&
+      line.currency === currency &&
+      line.splitAmount === splitAmount,
+  );
+  if (!splitId || !isAlike) return false;
+  // Such a split cannot be read anyway, and says so.
+  if (lines.some(({ amount }) => amount === null)) return true;
+  let sum = 0;
+  const sums = lines.map(({ amount }) => (sum += amount ?? 0));
+  if (sum === splitAmount) return true;
+  // A filter leaves some parts, one after another. More of them after the whole amount, or in
+  // another place, are those of a time when it was split in another way.
+  const [start = 0] = lines.map((line) => placeOf.get(line) ?? 0);
+  const isTogether = lines.every((line, index) => placeOf.get(line) === start + index);
+  return isTogether && (splitAmount === null || !sums.includes(splitAmount));
+}
+
+function refuseUnclear(unclear: Line[][]): never {
+  const most = 5;
+  const rows = unclear
+    .map((lines) => lines.map(({ line }) => line).sort((a, b) => a - b))
+    .sort(([a = 0], [b = 0]) => a - b)
+    .slice(0, most)
+    .map((lines) => `rows ${lines.slice(0, -1).join(', ')} and ${lines.at(-1)}`);
+  const more = unclear.length > most ? `; and ${unclear.length - most} more` : '';
+  return refuseFile(
+    `This export has a transaction more than once, and not the same each time: ${rows.join('; ')}${more}. Remove the rows that are out of date, or export those days again.`,
+  );
 }
 
 function refuseLong(): never {
@@ -87,6 +144,8 @@ function refuseLong(): never {
 }
 
 interface Line extends Omit<ParsedRow, 'own'>, Omit<OwnDetails, 'parts' | 'isPartial'> {
+  /** Of the line itself, which can be a part. */
+  id: string | null;
   splitId: string | null;
   /** Of the whole split. Null in an export from before it was there. */
   splitAmount: number | null;
@@ -108,8 +167,10 @@ function readLine(cells: string[], line: number, keyOf: (key: string) => string)
   const splitId = text('Split ID');
   const accountId = text('Account ID') ?? '';
   const accountName = text('Account');
+  const transferId = idSchema.safeParse(text('Transfer ID'));
   return {
     line,
+    id: text('ID'),
     splitId,
     splitAmount: amountIn('Split amount'),
     // The app writes an id there. Anything else can be the number of an account.
@@ -129,6 +190,7 @@ function readLine(cells: string[], line: number, keyOf: (key: string) => string)
     splitNotes: text('Split notes'),
     reviewed: is('Reviewed', 'yes'),
     flag: transactionFlags.find((flag) => is('Flag', flag)) ?? null,
+    transferId: transferId.success ? transferId.data : null,
     inPlan: !is('In plan', 'no'),
     inReports: !is('In reports', 'no'),
   };
@@ -141,15 +203,26 @@ const pathOf = (cell: string | null) =>
 /** The transaction of one line, or of all the lines of a split. */
 function join(lines: Line[]): ParsedRow {
   const [first] = lines as [Line];
-  const { splitId, splitAmount, splitNotes, reviewed, flag, inPlan, inReports, ...row } = first;
+  const {
+    id: _,
+    splitId,
+    splitAmount,
+    splitNotes,
+    reviewed,
+    flag,
+    transferId,
+    inPlan,
+    inReports,
+    ...row
+  } = first;
   const own = { reviewed, flag, inPlan, inReports };
   if (lines.length === 1) {
     // A filter can leave one part of a split, which is a transaction like any other here.
     const notes = [row.notes, splitNotes].filter(Boolean).join('\n') || null;
-    return { ...row, notes, own: { ...own, parts: [], isPartial: splitId !== null } };
+    return { ...row, notes, own: { ...own, transferId, parts: [], isPartial: splitId !== null } };
   }
-  const parts = lines.flatMap(({ amount, category, tags, notes, inPlan, inReports }) =>
-    amount === null ? [] : [{ amount, category, tags, notes, inPlan, inReports }],
+  const parts = lines.flatMap(({ amount, category, tags, notes, transferId, inPlan, inReports }) =>
+    amount === null ? [] : [{ amount, category, tags, notes, transferId, inPlan, inReports }],
   );
   const isRead = parts.length === lines.length;
   const amount = parts.reduce((sum, { amount }) => sum + amount, 0);
@@ -158,6 +231,11 @@ function join(lines: Line[]): ParsedRow {
     amount: isRead ? amount : null,
     // All parts have the day of the split, unless somebody changed some of them in the file.
     date: lines.every(({ date }) => date === row.date) ? row.date : null,
-    own: { ...own, parts, isPartial: splitAmount !== null && splitAmount !== amount },
+    own: {
+      ...own,
+      transferId: null,
+      parts,
+      isPartial: splitAmount !== null && splitAmount !== amount,
+    },
   };
 }

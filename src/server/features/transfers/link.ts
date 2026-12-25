@@ -72,6 +72,25 @@ export function linkLines(db: Db, lineIds: Pair, by: ChangedBy): string[] {
   });
 }
 
+/** So many rows go into one statement. */
+const groupSize = 500;
+
+/**
+ * Links lines that were only just added, in the same database transaction, and that the caller knows to
+ * be two sides as `linkLines` asks for. Nothing can know such a line yet: no other link, no refund and
+ * no pair that was turned down. Their categories stay as they are.
+ */
+export function linkAdded(db: Db, pairs: TransferRejection[]) {
+  const rows = pairs.map(({ outLineId, inLineId }) => ({
+    ...{ outTransactionId: outLineId, inTransactionId: inLineId },
+  }));
+  for (let start = 0; start < rows.length; start += groupSize) {
+    db.insert(transfers)
+      .values(rows.slice(start, start + groupSize))
+      .run();
+  }
+}
+
 /** Adds the other side of a line to an account, on the same day, and links the two. */
 function addOtherSide(db: Db, lineId: string, accountId: string, amount?: number): string[] {
   const line = readLine(db, lineId);

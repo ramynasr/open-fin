@@ -90,7 +90,7 @@ All six gates passed on `main` at `stable-2026-12-25-3` (`e88f281`) and `stable-
 | F14 | spending | 3 | F09 | merged | #19, #21 | `8cd9843`, `c54cb82` |
 | F15 | trackers | 3 | F06 | merged | #34, #74 | `04e139f`, `18913d1` |
 | F16 | overview | 3 | F09, F14, F15 | merged | #48 | `e34b0a5` |
-| F17 | import-profiles-ca | 4 | F08 | part 1 merged | #58 | `1bdb7ea` |
+| F17 | import-profiles-ca | 4 | F08 | merged; no profile is verified with a real file yet | #58, #96, #90, #95 | `1bdb7ea`, `b275f3b`, `4d1fc1e`, `26fb83d` |
 | F18 | bank-sync | 4 | F08 | part 1 merged | #37 | `9b07c0f` |
 | F19 | bank-sync-provider-2 | 4 | F18 | dropped for this run: neither candidate provider can be tested without the owner's own account; the `SyncProvider` interface is where one is added | | |
 | F20 | recurring | 5 | F06 | merged | #28, #32, #53, #66, #70, #77 | `37f40c2`, `dee4b94`, `c3f7d12`, `9402cc3`, `752c94e`, `93091da` |

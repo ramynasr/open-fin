@@ -62,9 +62,24 @@ Settings → Import reads this file as what it is, without questions.
   Payees, categories and tags that are missing are added. The parts of a split become one split again.
   Importing the file a second time adds nothing.
 
-What the file does not hold cannot come back:
+**The ID says which transaction a row is, and nothing else does:**
 
-- Links between transfers. The page for transfers suggests them again.
+- Two transactions that are alike are two, also when each comes in a file of its own. Only a transaction that did
+  not come from an export, such as one from a bank file, is matched by its day, amount and text.
+- Rows that are the same in every column count once, so two exports with some of the same days can be put
+  together. When the rows of one transaction differ, the file is refused and the message names them. That
+  includes a split whose parts are from two different times.
+- The name of a payee is taken as it is written, whatever other names the payees here go by. So a payee that
+  was merged into another one since the export is added again.
+
+**Transfers are linked again** when both sides are in the file and both come in with the same import. They
+have the same `Transfer ID`, no third line has it, and they are opposite amounts in one currency on two
+accounts. Each side keeps the category it has in the file.
+
+What the file does not hold cannot come back, or not for certain:
+
+- Any other link between transfers, such as when one side was here already. The page for transfers suggests
+  it again, unless it is between two currencies.
 - Which part of a split a filter left out. The split then has only the parts in the file, and a single one
   becomes a plain transaction with both notes. The import says so before it saves; in a file without
   `Split amount` it can only tell that of a single part.

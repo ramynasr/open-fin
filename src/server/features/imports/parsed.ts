@@ -42,10 +42,14 @@ export interface Counted {
 export interface OwnDetails extends Counted {
   reviewed: boolean;
   flag: (typeof transactionFlags)[number] | null;
+  /** The same on both sides of a transfer. That of a split is in its parts. */
+  transferId: string | null;
   /** Whether the file has only some of the parts of a split, or one alone. */
   isPartial: boolean;
   /** Of a split, whose categories and tags are in them. Otherwise empty. */
-  parts: (Counted & Pick<ParsedRow, 'category' | 'tags' | 'notes'> & { amount: number })[];
+  parts: (Counted &
+    Pick<ParsedRow, 'category' | 'tags' | 'notes'> &
+    Pick<OwnDetails, 'transferId'> & { amount: number })[];
 }
 
 /** What an account held at the end of a day, without what was pending. */

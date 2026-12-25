@@ -18,6 +18,7 @@ import {
   deleteUnused,
   gatherFiles,
 } from '../attachments/storage.ts';
+import { leaveOutWaiting } from '../imports/leave-out.ts';
 import { readArchive, writeArchive } from './archive.ts';
 import { kindOf, prepareDatabase } from './check.ts';
 import { writeJson } from './export.ts';
@@ -45,7 +46,8 @@ const filesIn = (folder: string) => join(folder, 'files');
 
 /**
  * Copies the database as it is at one moment, while it stays in use, to a file that nobody else
- * has. SQLite does the copying: the main file alone lacks what is still in its `-wal`.
+ * has. SQLite does the copying: the main file alone lacks what is still in its `-wal`. The files of
+ * waiting imports are not in it.
  */
 async function takeSnapshot(databasePath: string, db: Database) {
   const folder = newWorkFolder(databasePath);
@@ -56,8 +58,12 @@ async function takeSnapshot(databasePath: string, db: Database) {
     writeFileSync(file, '', { flag: 'wx', mode: 0o600 });
     await db.$client.backup(file);
     const copy = new SqliteDatabase(file);
-    copy.pragma('journal_mode = DELETE');
-    copy.close();
+    try {
+      copy.pragma('journal_mode = DELETE');
+      leaveOutWaiting(copy);
+    } finally {
+      copy.close();
+    }
     return { folder, file, remove };
   } catch (error) {
     remove();

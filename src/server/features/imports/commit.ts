@@ -34,6 +34,7 @@ import { routeKey } from './keys.ts';
 import { contentSource, hasContent, removedRow } from './known.ts';
 import { payeeFinder, splitPath } from './names.ts';
 import { ownSource } from './own.ts';
+import { linkSides } from './own-transfers.ts';
 import {
   countRows,
   type DraftPart,
@@ -67,8 +68,8 @@ export interface BatchChanges {
   /** What the bank said of added rows, where it is not the usual, to tell the owner's changes. */
   given: (typeof usual & { id: string })[];
   /**
-   * Added rows that came with parts or a flag, as in the app's own export, as `readWork` had them
-   * then. Missing in an import from before that was possible.
+   * Added rows that came with parts, a flag or a transfer, as in the app's own export, as `readWork`
+   * had them then. Missing in an import from before that was possible.
    */
   made?: { id: string; work: string }[];
   /** What was known of rows that were gone for good, with the ones that were added for them. */
@@ -161,7 +162,7 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
       ...matches.filter((match) => canFill(match, 'category')).map(({ row }) => row),
     ],
     rows,
-    committedAt,
+    { createdAt: committedAt, isOwn: state.idSource === ownSource },
   );
 
   const changes: BatchChanges = {
@@ -221,6 +222,8 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
 
   const back = new Set<string>();
   const added: NewTransaction[] = [];
+  /** By the place in `added`, the row it is for. */
+  const addedFor: DraftRow[] = [];
   /** By the place in `added`, the row that was gone. */
   const goneRows = new Map<number, string>();
   for (const reviewed of rows) {
@@ -243,11 +246,12 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
       ...values
     } = draft;
     ruleIds.push(...own);
+    addedFor.push(row);
     added.push({
       ...values,
       ...{ payeeId: payeeIdOf(row), categoryId: categoryOf(row) },
       flag: row.flag ?? null,
-      parts: row.parts?.map(({ newCategory, categoryId, tags, ...part }) => ({
+      parts: row.parts?.map(({ newCategory, categoryId, tags, transferId: _, ...part }) => ({
         ...part,
         categoryId: categoryIdOf({ newCategory, categoryId }),
         tagIds: tagIdsOf({ tags }),
@@ -273,7 +277,14 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
   );
 
   const addedRows = createTransactions(db, added, 'import');
-  const made = addedRows.filter((row, place) => row.flag || added[place]?.parts);
+  const linked = linkSides(
+    db,
+    rows.map(({ row }) => row),
+    new Map(addedFor.map((row, place) => [row, addedRows[place] as Row])),
+  );
+  const made = addedRows.filter(
+    (row, place) => row.flag || added[place]?.parts || linked.has(row.id),
+  );
   const madeWork = readWork(
     db,
     made.map(({ id }) => id),
@@ -448,11 +459,11 @@ function addRecords(
   db: Db,
   categorised: { newCategory: string | null; amount: number | null }[],
   rows: ReviewedRow[],
-  createdAt: string,
+  { createdAt, isOwn }: { createdAt: string; isOwn: boolean },
 ) {
   const created: BatchChanges['created'] = { payees: [], categories: [], tags: [] };
 
-  const find = payeeFinder(db);
+  const find = payeeFinder(db, { isExact: isOwn });
   const payeeIds = new Map<string, string>();
   const payeeIdOf = ({ draft }: DraftRow): string | null => {
     const name = draft?.payeeName?.trim();

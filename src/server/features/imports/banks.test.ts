@@ -573,4 +573,14 @@ describe('a verified profile', () => {
     expect(bank).toMatchObject({ isVerified: true, provenKinds: [] });
     expect(readOfxAsBank(['RBC'])?.provenKinds).toEqual([]);
   });
+
+  it('proves nothing for a file with days that the bank does not write', () => {
+    const read = (day: string) =>
+      detectCsv(
+        `Date,Transaction,Description,Amount,Balance\n${day},SPEND,CAFE,-1.00,9.00\n`,
+        ...[today, 'cash' as const, { profiles: verified }],
+      ).bank;
+    expect(read('2026-03-05')).toMatchObject({ id: 'ca.wealthsimple.csv', provenKinds: ['cash'] });
+    expect(read('03/05/2026')).toMatchObject({ id: 'ca.wealthsimple.csv', provenKinds: [] });
+  });
 });

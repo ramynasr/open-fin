@@ -9,6 +9,7 @@ export const importBatches = sqliteTable(
   {
     id: id(),
     source: text({ enum: ['file', 'folder', 'sync'] }).notNull(),
+    /** Failed is one that waited when a backup was made, which has no text of its file. */
     status: text({ enum: ['preview', 'committed', 'undone', 'failed', 'discarded'] }).notNull(),
     /** Null when the rows go to several accounts. */
     accountId: text().references(() => accounts.id, { onDelete: 'cascade' }),

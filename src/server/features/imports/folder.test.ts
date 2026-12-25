@@ -28,6 +28,7 @@ import { registerListener } from '../../lib/hooks.ts';
 import { addAccount, addTransaction, testApp } from '../../lib/testing.ts';
 import { isClear, maxFolderFiles, scanFolder, startFolderWatch } from './folder.ts';
 import { routeKey } from './keys.ts';
+import { leaveOutWaiting } from './leave-out.ts';
 import { tooLargeText } from './service.ts';
 import { fixture, importCalls, simpleMapping, statement } from './testing.ts';
 
@@ -589,6 +590,22 @@ describe('saving by itself', () => {
     drop('export.csv', `${await response.text()}${' '.repeat(maxFileBytes)}`);
     await settle();
     expect(await imports()).toMatchObject([{ status: 'preview', fileName: 'export.csv' }]);
+  });
+
+  it('does not happen to what waited when the backup was made, which is read again', async () => {
+    await teach();
+    await watch();
+    drop('next.ofx', next);
+    await settle();
+    await watch({ autoSave: true });
+    const [before] = await imports();
+    leaveOutWaiting(db.$client);
+    expect(await imports()).toMatchObject([{ status: 'failed' }, { status: 'committed' }]);
+    await settle();
+    const [after, ...others] = await imports();
+    expect(after).toMatchObject({ status: 'preview', fileName: 'next.ofx' });
+    expect(after?.id).not.toBe(before?.id);
+    expect(others).toMatchObject([{ status: 'committed' }]);
   });
 
   it('never does so again with what the owner undid', async () => {
