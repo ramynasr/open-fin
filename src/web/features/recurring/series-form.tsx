@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { type FormEvent, useRef } from 'react';
 import { Controller, type Resolver, useForm } from 'react-hook-form';
-import { isoDate, today } from '@/shared/dates';
+import { isoDate } from '@/shared/dates';
 import { none } from '@/shared/filters';
 import { type ExclusionField, exclusionFields } from '@/shared/lists';
 import {
@@ -35,6 +35,7 @@ import {
 import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
 import { useReference } from '@/web/lib/reference';
+import { today, useToday } from '@/web/lib/today';
 import { FormFields } from '../accounts/form-field';
 import { kindLabels, matchLabels } from './labels';
 import { useSaveSeries } from './queries';
@@ -168,6 +169,7 @@ export interface SeriesFormProps {
 /** Give it another `key` each time it opens, so that it starts from the series as it is then. */
 export function SeriesForm({ series, found, ...dialog }: SeriesFormProps) {
   const reference = useReference().data;
+  const currentDay = useToday();
   /** The category that was filled in because of the payee, and not chosen. */
   const suggested = useRef<string | null>(null);
   /** The schedule as it was before the first date was changed. */
@@ -204,7 +206,7 @@ export function SeriesForm({ series, found, ...dialog }: SeriesFormProps) {
     isClosed(series.accountId, series.toAccountId) &&
     !isAnyClosed &&
     startDate === series.startDate &&
-    startDate < today();
+    startDate < currentDay;
   const change = <Key extends keyof Values>(key: Key, value: Values[Key]) =>
     // The types of the library do not follow a key that is a parameter.
     setValue(key, value as never, { shouldDirty: true, shouldValidate: isSubmitted });
@@ -398,7 +400,7 @@ export function SeriesForm({ series, found, ...dialog }: SeriesFormProps) {
             draft={schedule}
             startDate={startDate}
             endDate={showsEnd ? endDate : null}
-            today={today()}
+            today={currentDay}
             isClosed={isAnyClosed}
           />
           <div className="grid items-start gap-4 sm:grid-cols-2">

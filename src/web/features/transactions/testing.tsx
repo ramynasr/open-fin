@@ -83,6 +83,7 @@ export function stubServer(
     if (pathname === '/api/reference') return Response.json(testReference);
     if (pathname === '/api/transactions/saved' && !init.body) return Response.json(saved);
     if (pathname === '/api/rules/offer') return Response.json(null);
+    if (pathname === '/api/attachments' && !init.body) return Response.json([]);
     const request = {
       method: init.method ?? 'GET',
       path: pathname.replace('/api/', ''),

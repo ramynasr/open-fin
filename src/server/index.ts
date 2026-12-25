@@ -4,6 +4,7 @@ import { openDatabase } from '../db/client.ts';
 import { addDefaultCategories } from '../db/default-categories.ts';
 import { createApp } from './app.ts';
 import { apiUrl, readEnv } from './env.ts';
+import { cleanUp } from './features/attachments/storage.ts';
 import { removeLeftovers } from './features/data/files.ts';
 import { createHttpClient } from './features/sync/http.ts';
 import { configureSync } from './features/sync/setup.ts';
@@ -51,6 +52,7 @@ function open(path: string) {
     clearLeftovers(db);
     const live = new LiveDatabase(db);
     removeLeftovers(live.path);
+    cleanUp(db);
     return live;
   } catch (error) {
     return stopWith(error as Error);

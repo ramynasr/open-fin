@@ -10,6 +10,7 @@ export const features = [
   'payees',
   'transactions',
   'transfers',
+  'attachments',
   'imports',
   'rules',
   'reports',

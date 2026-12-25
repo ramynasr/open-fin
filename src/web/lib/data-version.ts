@@ -2,20 +2,27 @@ import type { QueryClient } from '@tanstack/react-query';
 import { useEffect, useReducer } from 'react';
 import { toast } from 'sonner';
 import { dataVersionHeader } from '@/shared/data';
+import { todayHeader } from '@/shared/dates';
+import { knownDay, learnToday } from './today';
 
 /** Which set of records this page shows. Null until the server has answered once. */
 let version: string | null = null;
 const listeners = new Set<() => void>();
 
 /**
- * `fetch` for the API. It notices an answer from another set of records, and sends along with each
- * change which one it is meant for, so that the server can refuse one meant for the records of before.
+ * `fetch` for the API. It notes what day it is to the server. It also notices an answer from another
+ * set of records, and sends along with each change which one it is meant for, so that the server can
+ * refuse one meant for the records of before.
  */
 export async function fetchData(input: RequestInfo | URL, init: RequestInit = {}) {
   const shown = version;
+  const known = knownDay();
   const headers = new Headers(init.headers);
   if (shown && (init.method ?? 'GET') !== 'GET') headers.set(dataVersionHeader, shown);
   const response = await fetch(input, { ...init, headers });
+  const day = response.headers.get(todayHeader);
+  // One that took over midnight still says the day before.
+  if (day && known === knownDay()) learnToday(day);
   const found = response.headers.get(dataVersionHeader);
   // An answer that took long may be from before a change that is known by now.
   if (found && found !== version && shown === version) {

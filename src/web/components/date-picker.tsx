@@ -1,6 +1,6 @@
 import { CalendarDays } from 'lucide-react';
 import { useState } from 'react';
-import { today, toIsoDate } from '@/shared/dates';
+import { toIsoDate } from '@/shared/dates';
 import { Calendar } from '@/web/components/ui/calendar';
 import {
   InputGroup,
@@ -10,6 +10,7 @@ import {
 } from '@/web/components/ui/input-group';
 import { Popover, PopoverContent, PopoverTrigger } from '@/web/components/ui/popover';
 import { formatDate, parseDate } from '@/web/lib/date-text';
+import { useToday } from '@/web/lib/today';
 import { type TypedFieldProps, useTypedValue } from '@/web/lib/use-typed-value';
 
 interface DatePickerProps extends Omit<TypedFieldProps, 'min' | 'max'> {
@@ -34,6 +35,7 @@ function hintFor(min?: string, max?: string) {
 
 /** A date, typed in several ways ("2026-03-09", "9 mar", "today") or taken from a calendar. */
 export function DatePicker({ value, onChange, min, max, ...props }: DatePickerProps) {
+  const today = useToday();
   const [open, setOpen] = useState(false);
   // What was there before typing may lie outside the limits, and can be typed again.
   const [original, setOriginal] = useState(value);
@@ -45,7 +47,7 @@ export function DatePicker({ value, onChange, min, max, ...props }: DatePickerPr
       onChange,
       format: (date) => date,
       parse(text) {
-        const date = parseDate(text, today());
+        const date = parseDate(text, today);
         return date && isAllowed(date) ? date : null;
       },
       rule: `${min} ${max}`,
@@ -55,7 +57,7 @@ export function DatePicker({ value, onChange, min, max, ...props }: DatePickerPr
     props,
   );
   const [selected, first, last] = [toDay(field.current), toDay(min), toDay(max)];
-  const nearest = min && min > today() ? min : today();
+  const nearest = min && min > today ? min : today;
 
   return (
     <InputGroup>
