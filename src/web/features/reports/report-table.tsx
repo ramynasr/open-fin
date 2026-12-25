@@ -124,11 +124,11 @@ export function NetTable({ report, section, onDrill }: FigureProps) {
   const parts: ReportPart[] =
     report.refunds === 'separate' ? ['income', 'spending', 'refunds'] : ['income', 'spending'];
 
-  const cell = ({ key, ...row }: PeriodRow, part: ReportPart) => (
-    <DrillCell onClick={() => onDrill({ currency, period: key, part })}>
-      <Money amount={row[part]} currency={currency} />
-    </DrillCell>
-  );
+  const cell = ({ key, ...row }: PeriodRow, part: ReportPart) => {
+    const money = <Money amount={row[part]} currency={currency} />;
+    if (row[part] === 0) return money;
+    return <DrillCell onClick={() => onDrill({ currency, period: key, part })}>{money}</DrillCell>;
+  };
   const columns: DataColumn<PeriodRow>[] = [
     {
       id: 'period',

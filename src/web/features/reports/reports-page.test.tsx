@@ -173,6 +173,10 @@ it('shows income, spending and net for each period, for the last 12 months at fi
   expect(rows[12]).toBe('Total | $900.00 | $90.00 | $810.00');
   expect(screen.getByRole('figure', { name: 'Income, spending and net income' })).toBeTruthy();
   expect(screen.queryByRole('radio', { name: 'Payee' })).toBeNull();
+  // A month without lines has nothing to open.
+  expect(within(grid).queryByRole('button', { name: '$0.00' })).toBeNull();
+  fireEvent.click(within(grid).getByRole('button', { name: '$90.00' }));
+  expect(await screen.findByRole('dialog', { name: 'Spending' })).toBeTruthy();
 });
 
 it('opens the lines behind a row, and links to the same ones in the register', async () => {
