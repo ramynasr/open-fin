@@ -27,6 +27,7 @@ import {
   testApp,
 } from '../../lib/testing.ts';
 import { createTransaction, updateEach, updateTransactions } from '../../lib/transactions.ts';
+import { readLinked } from '../transactions/links.ts';
 import { linkLines } from './link.ts';
 
 let db: Db;
@@ -318,6 +319,25 @@ describe('taking back a link', () => {
     expect(await read(out)).toMatchObject({ categoryId: own, transfer: null, ...leftOut });
     expect(await read(into)).toMatchObject({ categoryId: move, transfer: null });
   });
+});
+
+it('tells which transactions are linked, as a whole or by a part', () => {
+  const link = (outTransactionId: string, inTransactionId: string) =>
+    db.insert(transfers).values({ outTransactionId, inTransactionId }).run();
+  const [whole, side, alone] = [add(everyday, -100), add(savings, 100), add(everyday, -100)];
+  link(whole, side);
+  const day = { accountId: everyday, date: '2026-03-10' };
+  const parts = [{ amount: -200 }, { amount: -300 }];
+  const split = createTransaction(db, { ...day, amount: -500, parts }, 'manual').id;
+  const part = db.select().from(table).where(eq(table.parentId, split)).get()?.id ?? '';
+  link(part, add(savings, 200));
+  // A link does not count while the other side is deleted.
+  const [left, deleted] = [add(everyday, -700), add(savings, 700)];
+  link(left, deleted);
+  updateTransactions(db, [deleted], { deletedAt: '2026-03-30T00:00:00Z' }, 'manual');
+  const ids = [whole, side, alone, split, left];
+  expect([...readLinked(db, ids)].sort()).toEqual([whole, side, split].sort());
+  expect(readLinked(db, [])).toEqual(new Set());
 });
 
 describe('linking for an import or a rule', () => {

@@ -121,13 +121,14 @@ describe('a sign is proven by the balance of an account that holds money', () =>
   });
 
   it('and not by one balance a day, of its start or beside any row, that others make up for', () => {
-    const [head, asked] = ['Date,Description,Amount,Balance', ['sign unproven: 2 of 4']];
+    const head = 'Date,Description,Amount,Balance';
     // The start of the day beside its last row. The second day was money out: 5 in, 20 in, 20 out.
     const start = ['2026-01-02,A,5.00,', '2026-01-02,B,20.00,', '2026-01-02,CAFE,20.00,100.00'];
-    expect(signOf(read(file(head, ...start, '2026-01-03,DELI,5.00,105.00'), 'cash'))).toEqual(
-      asked,
-    );
-    // The end of the day beside its first row, which was money out: 5 out and 10 in.
+    const opening = file(head, ...start, '2026-01-03,DELI,5.00,105.00');
+    expect(signOf(read(opening, 'cash'))).toEqual(['sign unproven: 2 of 4']);
+    // The end of the day beside its first row, which was money out: 5 out and 10 in. The last row
+    // comes after the last balance, so it is shown too.
+    const asked = ['sign unproven: 2, 5 of 4'];
     const end = ['2026-01-01,A,30.00,', '2026-01-02,B,8.00,100.00', '2026-01-03,CAFE,5.00,105.00'];
     expect(signOf(read(file(head, ...end, '2026-01-03,DELI,10.00,'), 'cash'))).toEqual(asked);
     // Nor when a row whose day is lost can belong to the same one.
@@ -135,7 +136,7 @@ describe('a sign is proven by the balance of an account that holds money', () =>
     expect(signOf(read(lost, 'cash'))).toEqual(asked);
     // Other rows of the day that do not add up to that leave it proven.
     const other = file(head, ...end, '2026-01-03,DELI,7.00,');
-    expect(signOf(read(other, 'cash'))).toEqual(['sign unproven: 2 of 3']);
+    expect(signOf(read(other, 'cash'))).toEqual(['sign unproven: 2, 5 of 3']);
   });
 
   it('and never a wrong one, whichever balance is printed beside which row', () => {
@@ -274,7 +275,7 @@ describe('a row that the balance did not check', () => {
       ...['2026-01-02,B,Levy,-20.00,70.00', '2026-01-03,CAFE,Gift,5.00,75.00'],
       '2026-01-04,DELI,Gift,6.00,',
     );
-    expect(read(kinds, 'cash').asked).toEqual(['sign unproven: 2 of 2']);
+    expect(read(kinds, 'cash').asked).toEqual(['sign unproven: 2, 5 of 2']);
   });
 
   it('does not move the balance while it is pending', () => {

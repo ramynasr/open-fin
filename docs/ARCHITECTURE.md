@@ -33,6 +33,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   reports.ts           report data from ledger lines; see "Reports"
   comparison.ts        what a period is compared with; see "Comparing periods"
   goals.ts             the arithmetic of goals; see "Goals"
+  plan.ts plan-api.ts  the arithmetic of a month's plan, and what its API takes; see "Plan"
   search/              the text of the search box, to and from a filter; see "Search"
   csv.ts               writes CSV files that a spreadsheet reads safely
   names.ts             the keys that keep names unique, and accent-free text for searching
@@ -144,8 +145,8 @@ Requests for any other host name are refused, and so are changes sent by another
 - A body is sent as `application/json`; `validate('json', …)` answers 400 to any other.
 - Validate with `validate(target, schema)` from `src/server/lib/validate.ts`, a `zValidator` whose
   failures use the error shape below. A thrown `HTTPException` is converted to it as well.
-- Errors: `{ error: { code, message, details? } }` with 400 (validation), 404, 409 (conflict),
-  422 (business rule). Use the `fail()` helper.
+- Errors: `{ error: { code, message, details? } }` with 400 (validation), 404, 409 (conflict), 413
+  (too large), 422 (business rule). Use the `fail()` helper.
   `fail(404, 'No such account')` ends the request; pass `{ code, details }` when the web app must
   tell the error from others with that status.
 - Handlers read the database from `c.var.db`. There is no global connection.
@@ -217,11 +218,11 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   These are plain sums and not the `countsAs` totals. Transfers and excluded lines are in them, so
   the net at the foot is the net of a report with the same filter only when no excluded line matches.
 
-**Writing transactions.** Never insert or update `transactions` directly. Use
-`createTransaction` (`createTransactions` for many), `updateTransactions` and `setParts` from
-`src/server/lib/transactions.ts`, and say who makes the change: `manual`, `rule` or `import`. For
-many rows that each change differently, `updateEach` does in one go what `updateTransactions` does
-for one change. They keep these rules:
+**Writing transactions.** Never insert or update `transactions` directly; undoing an import is the one
+exception, explained under "Importing". Use `createTransaction` (`createTransactions` for many),
+`updateTransactions` and `setParts` from `src/server/lib/transactions.ts`, and say who makes the
+change: `manual`, `rule` or `import`. For many rows that each change differently, `updateEach` does in
+one go what `updateTransactions` does for one change. They keep these rules:
 
 - `manual_fields` lists what the owner set by hand: payee, category, tags, notes, reviewed and each
   of the two exclusions. Changes by a rule or an import skip those fields, unless `overwriteManual`
@@ -340,7 +341,8 @@ runs again within the hour, so it must be safe to repeat.
 
 **Notices.** `src/server/lib/notices.ts` tells the owner what is new, in the app only. A feature that has
 something to tell adds a *kind* in a file of its own and registers it in its `routes.ts`. The list, the
-count, the settings page and the housekeeping then work without another line:
+count, the settings page and the housekeeping then work without another line. The steps are in "Adding a
+kind of notice":
 
 ```ts
 // src/server/features/recurring/notices.ts, without what it leaves out
@@ -369,9 +371,9 @@ registerNoticeKind(billDue);
 
 - `look` only reads, and returns everything that is so now, the most important first. It does not have to
   know what was told before: `notification_marks` keeps that, also after a notice is cleared away.
-- `tells: 'each'` tells every subject once and for good: a transaction, a due date, a goal that is reached.
+- `tells: 'each'` tells every subject once and for good: a transaction, a due date.
   `tells: 'change'` tells that something became so, and again only after it was not so in between: a low
-  balance, a tracker over its target. It must return the subjects where it is not so as well, with
+  balance, a tracker over its target, a goal that is reached. It must return the subjects where it is not so as well, with
   `holds: false`, and a subject that it sees for the first time is only remembered.
 - `period` is for what starts afresh, such as `period: '2026-12'` for a tracker with a monthly target. A
   subject that was seen in an earlier period is told from the first day of the next one.
@@ -413,6 +415,7 @@ What is told, and when:
 | `uncategorised` | Each time there come to be more than 25 (a setting), and once a day at most | Transactions without a category that are not reviewed, as many as the register shows |
 | `bill_due` | The series and the due date | Open occurrences of the next 3 days (a setting), and those of the last 7 days (a setting) that were never told, because the server was off. Not what was due before the series was entered, nor from the day one of its accounts was closed |
 | `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
+| `goal_reached` | Each time what is saved comes to the target | Active goals, also right after a change to a goal or its entries. One that is completed or archived, or has money set aside in a closed account, is remembered without a word, so reopening it is no news |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
@@ -640,6 +643,70 @@ or `Math.random()`, and look up earlier records by name. A module may link the b
 its own records through `updateTransactions`, for example to a recurring occurrence, but may not
 change their amounts, dates or categories, because the other modules rely on them.
 
+## Adding a kind of notice
+
+For a feature that has something to tell the owner. "Notices" above says how it all works and has a whole
+kind as an example. The steps:
+
+1. **Write the kind** with `defineKind` in `src/server/features/<feature>/notices.ts`. `look` reads what is so
+   today and returns it; it never writes, and does not ask whether it was told before. Take the figures from
+   the function that the feature's own page uses, so that the two agree.
+2. **Choose what makes it the same news**, by `tells`, `subject` and `period`:
+
+   | It is | `tells` | `subject` | `period` |
+   | --- | --- | --- | --- |
+   | news once and for good: a large expense | `each` | the transaction's id | none |
+   | news for each date: a bill is due | `each` | the series' id | the due date |
+   | news for each time it begins, and what went before is stored: a sync fails | `each` | the connection's id | when these failures began |
+   | news each time it becomes so: a goal is reached | `change` | the goal's id | none |
+   | news when it becomes so within a month: the plan runs low | `change` | what runs low, with `:near` or `:over` for two levels | the month |
+
+   With `change`, also return what is not so, with `holds: false`, and add `oncePer` when it can go back and
+   forth. A subject seen for the first time is only remembered then, so a connection that fails from its
+   first sync on would never be told: use `each` for that.
+3. **Say it**: the title without amounts, amounts and dates in `text` as `{ amount, currency }` and `{ date }`,
+   and a `link` to a page in `linkedPages` that shows the cause.
+4. **Register it** once in the feature's `routes.ts` with `registerNoticeKind`. The settings page, with the form
+   for its `fields`, needs nothing more.
+5. **Make it look** when its cause is saved. A change to transactions and the daily work do that by themselves.
+   After anything else, call `checkNotices(db, { only: ['goal_reached'] })` in the route or the job, outside
+   the database transaction. It never throws.
+6. **Add it to the table** "What is told, and when" above, and test it as below.
+
+What goes wrong most easily:
+
+- **The first look of a kind says nothing.** It only learns how things are, so that an update of the app does
+  not tell what is old. A test therefore calls `checkNotices(db)` before it makes the news.
+- **A day can be missed**, because the server was off. Look at the last days, not at today alone. The marks see
+  to it that nothing is told twice.
+- **New transactions** come from `newLines(look, { scope: 'reports', from })`, never from `ledgerLines`, which
+  does not know what is new.
+- **A closed account** gives no news from the day it was closed on, `toIsoDate(new Date(closedAt))`. Leave it out
+  in `look`; `listOccurrences` does so already. A subject that is left out keeps what was remembered.
+- **At most 20 notices** come out of one look, the first ones that `look` returns, and one more says how many
+  are left. Return the most important first. Give `sumUp` when that last one should have a link or say more.
+
+The test is `src/server/features/<feature>/notices.test.ts`, and goes through the API:
+
+```ts
+const { db, app } = testApp();
+const call = requester(app, '/api');
+const told = async () => {
+  const { items } = (await call('GET', '/notifications')).body as NoticeList;
+  return items.filter(({ kind }) => kind === 'goal_reached');
+};
+
+checkNotices(db); // the first look says nothing
+// … reach the goal through the API
+expect(await told()).toHaveLength(1);
+checkNotices(db, { isDaily: true });
+expect(await told()).toHaveLength(1); // told once
+```
+
+Test also what must not be told: what was so before the first look, the day an account was closed, and the
+same news after a day without a look, with `checkNotices(db, { now })`. The tests of all kinds together
+only name those they know, so a new one changes nothing there. The demo data need not show it.
+
 ## Reading bank files
 
 `src/server/features/imports/` turns a file into rows and says what each row is. These parts write
@@ -730,6 +797,112 @@ specification (2.3) has two elements for that: `CURRENCY` means that the amount 
 so the row is in the currency it names, and `ORIGCURRENCY` that it was, so the row stays in the
 currency of the statement. A row in another currency is never added to an account as if it were in
 its own: it needs an account of its currency, or is left out.
+
+## Importing
+
+Whatever rows come from, they take the same way through `src/server/features/imports/`:
+
+1. `createFromFile` reads a file, and `createFromSource` takes rows that a sync has read already.
+   Both keep a preview in `import_batches` and change nothing else. The text of a file is kept there
+   too, to read it again with another mapping, and goes when the import is saved or thrown away.
+2. `setUp` and `decide` change the preview. What each row is gets worked out again every time it is
+   shown or saved, because the records change in between.
+3. `commitBatch` saves it, all or nothing, and then emits `transactions.changed`.
+4. `undoBatch` takes it back.
+
+Mappings and saved profiles are described in [`import-profiles.md`](import-profiles.md).
+
+**An import is saved only when nothing is open, and only as the owner saw it.** `blockers` in the
+preview lists all that is open: questions about the reading, an account to choose, or no rows. A
+commit is refused with 422 while it has anything in it, and a page goes by that list and decides
+nothing itself. `plan` stands for how the file is read, for which kinds of account, and for what will
+happen to each row: its values, what is done with it and the transaction it is matched with. **Every
+change to a preview names the plan that the owner had in view, in `expect`:** the setup with its
+answers, the decisions on rows, and the commit. If the plan is another by now, the answer is 409
+`preview_changed` with the preview as it is, and nothing is stored. Otherwise someone could agree to
+the sign of a bank account that has just become a card. In the same way, a decision about a row counts
+only while the row is what it was when the owner decided.
+
+Each page of rows names the plan it is of. The import page offers the button only when `blockers` is
+empty and all rows on screen are of the plan it would send, so what the page adds can only hold an
+import back: a change that is half made or on its way, and rows that did not come. A question it
+does not know is shown and cannot be agreed to. Each change is made from the latest preview when its
+turn comes, so two quick ones never undo each other. It names the plan that was on screen when it was
+made, moved on only by the owner's own changes in between. A choice for a row goes by the plan of the
+rows, and a change to how the file is read ends that: the rows are others then.
+
+The rules run when a file is read. So when somebody comes back to a waiting import, the page sends its
+setup again with nothing changed, and a rule that was added since counts too.
+
+Two calls take no `expect`, because neither can change the ledger, whatever the owner overlooked.
+Throwing away a preview is refused once the import is saved; it loses the choices made in it, and
+uploading the file again gives a new preview. Deleting a profile only means that the next file of
+that kind is asked about again.
+
+**An answer counts for one question, one reason and one reading** (`answers.ts`), and one about the sign
+for one account in the file and the account it goes to. Another payee column leaves an answer alone,
+and another amount column opens the question again. No answer is taken while a question that it
+depends on is open, which the blocker says in `waitsFor`. The next file finds the answers in the
+profile. Insisting against proof is never kept, or it would silence the proof in every file to come.
+[`import-profiles.md`](import-profiles.md) says what a profile keeps.
+
+An account that was deleted, or that has another currency by now, is no longer chosen. Its rows leave
+the preview until someone chooses another one.
+
+- A match fills in what is empty and never replaces what the owner entered. A pending row gets the
+  posted amount, unless it is split or linked to a transfer: then the owner decides.
+- `transactions.fingerprint` holds the content key and how many equal rows came before it. A
+  transaction that was seen with another content too has that key in `transaction_external_ids`,
+  under the source `content`.
+- The name of a payee that was merged stays as an alias, so the next file finds the one that is left.
+- A balance from a file never replaces one the owner gave for the same day. It is the one after all
+  rows, so it gets the latest day among them, whichever row is last.
+- A balance after the rows of a CSV file that can be something else than what the account holds is not
+  kept, and `balancesLeftOut` says why. `left`: a card or a loan with one above zero, as what is left
+  to spend is. A card that was overpaid looks the same. `available`: the only balance is called that,
+  so it can leave out what is on hold or add a credit limit.
+- Some banks use an id again. A row that is skipped for its id, although its day, text or amount is
+  not that of the transaction it is taken for, has the note `id_reused`, and `reusedIds` counts them.
+  When the owner adds one of them, it comes in as a row of its own, and later files find it by its
+  content before its id.
+- Whether the id of a deleted transaction came back for the same purchase goes by what the bank sent,
+  which the content key says, and not by what the owner made of it. The same content restores the
+  transaction with all that the owner changed. Other content only does so when it differs by a few days
+  or some words and nobody changed the day or the amount since; without a content key it has to be the
+  same in all. Any other row that the owner adds is a new one, and the deleted one stays deleted.
+- A match also gets what the rules decided and the category and tags of the file, by `fillFromDrafts`,
+  as under "A draft that matches a transaction" above. For a single row, the owner only chooses
+  whether it is saved, so no draft has `manualFields`.
+- A row that the owner deleted stays deleted. One that is gone for good leaves tombstones with the
+  bank's ids and its content, one for each time the bank reported it. `import_tombstones.row_id` says
+  which are of one transaction, because together they hide one row of a file and no more.
+- An import links no transfers. No file names both sides of one, and two amounts that fit are a
+  suggestion for the owner, which the page for transfers makes.
+- Restoring and deleting one side of a transfer go through
+  `src/server/features/transactions/links.ts`, as everywhere else.
+
+**Undo asks before it removes edited rows, and refuses when a later import builds on this one.** An
+import can be undone long after it was made. By then the owner may have split, linked or annotated
+what it added, and deleting that without asking would lose work that no file can bring back. A later
+import may have posted a pending row that this one added, so the earlier values are only right once
+that one is undone. The answers are 409 `edited_since` and 409 `later_import`, with details. Whoever
+says what happens to the edited ones names them as they were shown (`editedPlan`), so nobody removes
+work that was done after the question. Rows that this import had brought back count too. What the
+owner changed since on a matched row stays, and so does a payee, category or tag they have worked on.
+
+Everything else that an import leaves follows from the imports that are still in place: the profile
+(a wrong mapping is a good reason to undo), how far an account is imported, and its numbers. When all
+are undone, the ledger is as it was. `ledger.test.ts` checks that for every table an import touches.
+
+**Undo writes to `transactions` directly in three places**, in `restoreRows`. They are the only exception
+to the rule about writing transactions, and there because the helper keeps from happening what undo
+needs:
+
+| Columns | The helper | Undo needs |
+|---|---|---|
+| `status`, `cleared_at` | keeps the day a row cleared when it goes back to pending | that day as it was before |
+| the exclusions and `derived_exclusions` | takes a given exclusion for a choice | an exclusion that came with the category to do so again |
+| `category_source` | lets nobody say who chose no category | no source, as the import had filled in an empty one |
 
 ## Web conventions
 
@@ -1507,8 +1680,8 @@ amount of a goal that is behind.
   50.00 for one of 50.00 linked to two entries of 50.00, of which the first has it all. Income, a
   transfer that the plan leaves out and anything else it leaves out are not in it at all. A transfer that the
   owner counts in the plan is spending there, so it is.
-- **A split** is named as a whole, with at most what its spending parts add up to. The plan has to choose
-  which of those parts, and so which categories, to reduce by the amount. That is for F23 to decide.
+- **A split** is named as a whole, with at most what its spending parts add up to. Which parts the plan
+  takes it off is under "What was paid from a goal" in "Plan".
 - **Only the switch of the goal decides** whether it is part of the plan, for past months too. The switch only
   changes what is shown: off and on again gives the same figures. That the account of a goal is left out of
   the plan (`excludeFromPlan`) changes nothing in what the goal takes.
@@ -1528,6 +1701,115 @@ transaction (`transactionId`), only to remember it by: a change to the transacti
 
 `GoalsCard` in `src/web/features/goals/goals-card.tsx` is the content of a card with the active goals, for the overview. It
 takes no props and loads its own data with one query; the frame, title and link are the overview's.
+
+## Plan
+
+`GET /api/plan?month` gives the plan of one month, from 12 months back to 12 ahead (422 `out_of_reach`):
+
+    available = income - bills - goals - planned - other
+
+`src/shared/plan.ts` does the arithmetic. It is pure: `buildPlan(source, { month, on })` gets the records and
+the day. `src/server/features/plan/read.ts` reads them, with one read of the ledger over `planRange`. Each rule
+below has a worked example in `plan.test.ts`, which also checks a few thousand made-up plans against a second
+way of working them out. Every currency has a plan of its own. The server puts the default one first when it
+has anything to show, then the other. With nothing at all it is an empty plan in the currency of the first
+account.
+
+**Each line has one place** (`placeOf`), so nothing counts twice. The first that fits decides:
+
+1. A line that is out of the plan, itself or by its account, is not in it.
+2. One that pays an occurrence counts with that series, whatever its category: `income` as income, the others
+   as bills. All parts of a split go there. When the owner left the occurrence or its series out, the line is
+   listed under `leftOut` and does not count.
+3. One that the owner counts in (`plan_section`) is income or a bill, on its own.
+4. A transfer is out of the plan by its category. Once the owner counts one in, it is a bill when money goes out
+   and income when it comes in.
+5. Other income is listed under `leftOut` as `one-off` and does not count until the owner counts it in.
+6. The rest is spending. It belongs to a planned item, or else to other spending. Money that came back for it
+   comes off, also below zero.
+
+**Income and bills**
+
+| Occurrence | Counts |
+|---|---|
+| paid | with the amount and in the month of its transaction, however early or late that was |
+| open | with its expected amount, in the month it is due |
+| open and overdue | the same, also in a month that is over, until it is linked or dismissed |
+| dismissed | not at all |
+
+- So a bill for 1 June that is paid on 30 May is a bill of May, and June has none.
+- `earlier`, only in the current month, says what is still open from the months before. It does not count here,
+  because it counts in its own month.
+- **The projection is another view.** It asks what accounts will hold, so it takes everything overdue as due today,
+  has both sides of a transfer, and drops what was overdue on an account that was closed since. The plan asks what a
+  month costs. What is open in the current month is the same in both, but for those three and for what the owner
+  left out of the plan.
+- An open transfer never counts, because the transaction that pays it would not. It is listed as left out.
+- A custom amount (`PATCH /api/plan/months/:month`) takes the place of all income of one month and currency.
+  `calculated` still says what it would be.
+
+**Goals** come from `goalsInPlan`; see "Goals".
+
+**What was paid from a goal** was taken off when it was set aside. It comes off the spending of its transaction,
+in planned items, other spending and bills alike. Of a split, it comes off the parts with money going out, in the
+order they are stored, each to nothing before the next. Income and refunds among the parts stay as they are:
+with 50.00 linked to a split of -50.00 for food and +20.00 of income, food counts nothing and the income is
+still 20.00. `fromGoals` says how much it was.
+
+**A planned item** covers its category and everything under it, for one currency, from its first month to its last.
+
+- Only categories of spending (422 `not_spending`). Another item in the same months cannot have the same category,
+  one above it or one under it (409 `category_planned`). So a line never fits two items.
+- A category with an item cannot be deleted without a replacement (409 `category_in_plan`), so an item never
+  loses its category and never becomes one for everything. A merge moves the item along: it is then about the
+  category that the owner merged into, with all of its spending. `usage` counts the items beforehand. Two items
+  can overlap after that, or after a category was moved. Nothing is added up: a line goes to the nearest category,
+  and to the first of two items for the same one. `overlaps` names the other item, and the page says so
+  until the owner takes one out or changes it. The answer to a merge names in `planned` every item that covers
+  more by then, also one that was planned for the category above, and whether it overlaps another.
+- **It counts** with its target, or with what was spent when that is more. `targets` is the plain sum of the
+  targets, and `total` = `targets` + `overCounted` - `givenBack`. What is not spent stays reserved, also once the
+  month is over.
+- **Release** gives back what is not spent: the item counts with what was spent. Not in a month that has
+  not begun (422 `not_begun`), and not with rollover (422 `rolls_over`).
+- **Rollover**: what goes on to the next month is target + what was brought along - spent, above or below zero. The
+  item always counts with its plain target. What it is over shows in the next month as already spent, and is not
+  taken off twice. The current month passes on what is left by now. Months to come are taken to go as planned and
+  pass on only what they are over. The owner can give the amount brought into a month. A month that is left
+  out passes it on.
+- **A change from a month on** ends the item in the month before, and a new row goes on (`updateItem`). The
+  months before keep what they had. The new row takes over what is left when it has rollover too, the same category and
+  the same currency (`carriesOnFrom`). For another category it starts afresh. The answer has the `id` of the
+  row from then on. Only a new name changes it in place.
+- `PATCH /api/plan/items/:id/months/:month` changes one month alone: another target, what it brings along,
+  released, or left out. Removing an item from a month on also removes what later changes made of it.
+
+**Other spending** is what no item covers, less what came back.
+
+- For a month to come it can be nothing, an amount, or the average of the last months with a percentage on
+  top. What is entered there already counts when it is more.
+- **An average** takes the last completed months, up to the number asked for, and only those that the records cover
+  from their first day. `recordsBegin(db, 'plan')` says when they begin. `months` says which they are. Without any,
+  `amount` is null and nothing is estimated.
+- It leaves out what has an item in the month it is for, so nothing is estimated on top of its target. It is
+  rounded once from the sum, with and without the percentage; `buffer` is the difference. It is never below zero.
+
+**Per day** is `available` over the days that are left with today, over all days of a month to come, and null
+for a month that is over. It is below zero when `available` is.
+
+**A month that is over is a fact.** Neither the day it is seen on, nor the settings, nor a change from a later
+month on changes it. What still does is a change to its own records: a transaction, a link, an entry of a goal.
+Before the records begin a month has no lines; `records.covers` says `none` or `partly`, and the page has to
+say so.
+
+**Changes** carry the `version` of what they were made from, and get a 409 `plan_changed` when that is outdated:
+that of the row for an item, of the plan for its custom income, and of `settings`. The versions are made from the
+contents (`src/server/lib/version.ts`). `PUT /api/plan/transactions/:id` sends `before` instead.
+
+**Opening a figure.** `GET /api/plan/lines?month&currency&section&key` has the lines behind it, with what each
+counts for, and they add up to it. Rows of planned items and groups of other spending also have a `register` link.
+It is `isExact` when the register shows just those lines with those amounts. It is not when the category also has
+a line that is out of the plan, counts as a bill, or was paid from a goal: show the lines in a panel then.
 
 ## Testing and gates
 

@@ -5,6 +5,7 @@ import { closeDatabase, type Db, openDatabase } from '../client.ts';
 import { seedBase } from './base.ts';
 import { seedGoals } from './goals.ts';
 import { seedNotifications } from './notifications.ts';
+import { seedPlan } from './plan.ts';
 import { seedRecurring } from './recurring.ts';
 import { seedRules } from './rules.ts';
 import { seedTrackers } from './trackers.ts';
@@ -29,6 +30,7 @@ const seedModules: SeedModule[] = [
   { name: 'recurring', run: seedRecurring },
   { name: 'trackers', run: seedTrackers },
   { name: 'goals', run: seedGoals },
+  { name: 'plan', run: seedPlan },
   // Last, because it looks at everything the others made.
   { name: 'notifications', run: seedNotifications },
 ];

@@ -21,6 +21,8 @@ interface ConfirmDialogProps extends ConfirmFormProps {
 interface ConfirmFormProps {
   title: string;
   description?: ReactNode;
+  /** Goes below the description, for a choice that is part of the question. */
+  children?: ReactNode;
   /** Says what will happen, for example "Delete account". */
   confirmLabel: string;
   cancelLabel?: string;
@@ -57,6 +59,7 @@ function ConfirmForm({
   open,
   title,
   description,
+  children,
   confirmLabel,
   cancelLabel = 'Cancel',
   destructive = false,
@@ -82,6 +85,7 @@ function ConfirmForm({
         <DialogTitle>{title}</DialogTitle>
         {description && <DialogDescription>{description}</DialogDescription>}
       </DialogHeader>
+      {children}
       {typeToConfirm !== undefined && (
         <div className="space-y-1.5">
           <label htmlFor={fieldId}>

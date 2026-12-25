@@ -19,9 +19,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/web/components/ui/dropdown-menu';
-
-export const plural = (count: number, one: string, many = `${one}s`) =>
-  `${count.toLocaleString('en-CA')} ${count === 1 ? one : many}`;
+import { plural } from '@/web/lib/plural';
 
 /** How often a record is used, as a link to the transactions that use it. */
 export function UsageLink({
