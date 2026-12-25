@@ -20,10 +20,11 @@ On `main` today:
 - **Trackers**: watch chosen categories, payees or tags against a monthly target.
 - **Recurring bills and income**, and the balance they lead to.
 - **Net worth** of cash and debt accounts.
+- **Backups** that can be restored from inside the app, an export of everything, and a switch that hides amounts.
 
 Still to come in v1: import of CSV, OFX and QFX files with profiles for Canadian banks, optional live
 sync through a provider you sign up for, the pages for savings goals, a monthly plan, an overview, notices,
-expected refunds and backups from inside the app.
+and expected refunds.
 
 Not in v1: investments, valued assets such as property and vehicles, and tax reports.
 
@@ -38,7 +39,8 @@ there are two side files next to it, `-wal` and `-shm`, which belong to it.
   the app does this itself: only you can read and write the file (mode 600).
 - **Bank connections** (#37, not on `main` yet) keep the access secret of your provider in this file as plain
   text. It is then in every copy and backup of the file too, so give those the same care.
-- **Backup.** Stop the app, then copy the file.
+- **Backup.** Settings → Data downloads one while the app runs, and restores it. A copy of the file alone is
+  only good when the app is stopped. [`docs/data-export.md`](docs/data-export.md) has the details.
 - **No login.** The app answers only on this machine by default. Keep it that way.
 
 ## Run it

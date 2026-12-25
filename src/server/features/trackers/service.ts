@@ -1,6 +1,6 @@
 import { asc, eq, max, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
-import { trackers } from '../../../db/schema/index.ts';
+import { accounts, categories, payees, tags, trackers } from '../../../db/schema/index.ts';
 import { currentSpan } from '../../../shared/comparison.ts';
 import { periodOf, today } from '../../../shared/dates.ts';
 import type { LedgerLine } from '../../../shared/ledger.ts';
@@ -20,6 +20,7 @@ import {
   trackerItems,
   trackerLines,
   trackersRange,
+  trackerTotal,
 } from '../../../shared/trackers.ts';
 import { fail } from '../../lib/errors.ts';
 import { ledgerLines, recordsBegin } from '../../lib/ledger.ts';
@@ -64,28 +65,36 @@ function readSettings({ id: _, nearPercent: __, ...row }: Row): TrackerSettings 
 const listOf = { category: 'categories', payee: 'payees', tag: 'tags' } as const;
 const idsOf = (records: readonly { id: string }[]) => new Set(records.map(({ id }) => id));
 
-/** What the figures of every tracker are made from, with one read of the ledger. */
-function readAll(db: Db) {
-  const on = today();
+/**
+ * What the figures of every tracker are made from, with one read of the ledger: of all the months
+ * they need, or of this one alone.
+ */
+function readAll(db: Db, on: string, { isThisMonth = false } = {}) {
   const since = recordsBegin(db);
-  const records = readReference(db, true);
+  const month = periodOf(on, 'month');
+  const range = currentSpan(month, on);
   // Not before a tracker needs them: reading them is most of the work.
   let ledger: LedgerLine[] | undefined;
   const readLines = () => {
-    ledger ??= ledgerLines(db, { scope: 'reports', ...trackersRange(on, since) });
+    ledger ??= ledgerLines(db, {
+      scope: 'reports',
+      ...(isThisMonth ? range : trackersRange(on, since)),
+    });
     return ledger;
   };
-  const month = periodOf(on, 'month');
+  // Not from the reference data, which counts how often each payee is used.
+  const idsIn = (table: typeof categories | typeof payees | typeof tags | typeof accounts) =>
+    idsOf(db.select({ id: table.id }).from(table).all());
   const known = {
-    category: idsOf(records.categories),
-    payee: idsOf(records.payees),
-    tag: idsOf(records.tags),
-    account: idsOf(records.accounts),
+    category: idsIn(categories),
+    payee: idsIn(payees),
+    tag: idsIn(tags),
+    account: idsIn(accounts),
   };
 
-  /** A tracker, and what is behind its figures unless it has a problem. */
-  function read(row: Row) {
-    const { id, name, nearPercent } = row;
+  /** What is left of what a tracker watches, or the problem it has. */
+  function find(row: Row) {
+    const { id, name } = row;
     const settings = readSettings(row);
     if (!settings) return { tracker: withProblem({ id, name, settings }, 'unreadable') };
     const left = {
@@ -100,18 +109,37 @@ function readAll(db: Db) {
     if (left.itemIds.length === 0) return { tracker: withProblem(base, 'no_items') };
     // Without this it would seem to watch every account.
     if (left.accountIds?.length === 0) return { tracker: withProblem(base, 'no_accounts') };
-    const watched = { ...settings, ...left };
-    const reading = { categories: records.categories, on, since };
+    return { base, watched: { ...settings, ...left } };
+  }
+
+  /** A tracker, and what is behind its figures unless it has a problem. */
+  function read(row: Row) {
+    const found = find(row);
+    if (!found.watched) return { tracker: found.tracker };
+    const { base, watched } = found;
+    const reading = { on, since };
     const own = trackerLines(readLines(), watched);
-    const { figures, spending } = trackerFigures(own, watched, nearPercent, reading);
+    const { figures, spending } = trackerFigures(own, watched, row.nearPercent, reading);
     const tracker: Tracker = { ...base, problem: null, figures };
     return {
       tracker,
       spending,
-      items: () => trackerItems(own, watched, reading),
+      items: () => {
+        const { categories } = readReference(db, true);
+        return trackerItems(own, watched, { ...reading, categories });
+      },
     };
   }
-  return { about: { month, range: currentSpan(month, on), since }, read };
+
+  /** Only what was spent this month: the `spent` of its figures. Null without a target. */
+  function readSpent(row: Row) {
+    const { watched } = find(row);
+    if (!watched?.monthlyTarget) return null;
+    const { currency, monthlyTarget: target } = watched;
+    const { amount: spent } = trackerTotal(trackerLines(readLines(), watched), watched, range);
+    return { id: row.id, name: row.name, currency, target, spent };
+  }
+  return { about: { month, range, since }, read, readSpent };
 }
 
 const withProblem = (
@@ -120,13 +148,21 @@ const withProblem = (
 ): Tracker => ({ gone: { items: 0, accounts: 0 }, ...tracker, problem, figures: null });
 
 export function listTrackers(db: Db): TrackerList {
-  const { about, read } = readAll(db);
+  const { about, read } = readAll(db, today());
   return { ...about, trackers: rowsOf(db).map((row) => read(row).tracker) };
+}
+
+/** What the trackers with a target have spent this month, for looking often: it reads one month. */
+export function listSpent(db: Db, on: string) {
+  const rows = rowsOf(db).filter(({ monthlyTarget }) => monthlyTarget !== null);
+  if (rows.length === 0) return [];
+  const { readSpent } = readAll(db, on, { isThisMonth: true });
+  return rows.flatMap((row) => readSpent(row) ?? []);
 }
 
 export function readTracker(db: Db, id: string): TrackerDetail {
   const row = rowOf(db, id);
-  const { about, read } = readAll(db);
+  const { about, read } = readAll(db, today());
   const { tracker, spending, items } = read(row);
   const running = spending?.current.currencies.find(
     ({ currency }) => currency === tracker.settings?.currency,

@@ -12,7 +12,7 @@ import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { FormFields } from '../accounts/form-field';
 import type { DialogState } from './dialogs';
-import { paymentsQuery, useLink, useSendOnce } from './queries';
+import { paymentsQuery, useLink } from './queries';
 
 function useAccountName() {
   const { data } = useReference();
@@ -90,7 +90,7 @@ export function LinkPaymentDialog({
     return () => clearTimeout(timer);
   }, [typed]);
   const payments = useQuery({ ...paymentsQuery(id, text), enabled: dialog.open });
-  const link = useSendOnce(useLink(name));
+  const link = useLink(name);
   // What was chosen may not be among what a new search finds.
   const transactionId = payments.data?.some((each) => each.id === chosen) ? chosen : null;
 
@@ -101,14 +101,14 @@ export function LinkPaymentDialog({
       description={`For what is due on ${formatDate(dueDate)}. Its own category and amount stay as they are.`}
       submitLabel="Link"
       submitDisabled={transactionId === null}
-      pending={link.isSending}
+      pending={link.isPending}
       errors={link.error ? [link.error.message] : []}
       onSubmit={() => {
         if (!transactionId) return;
-        link.send({ id, transactionId }, { onSuccess: () => dialog.onOpenChange(false) });
+        link.mutate({ id, transactionId }, { onSuccess: () => dialog.onOpenChange(false) });
       }}
     >
-      <FormFields locked={link.isSending}>
+      <FormFields locked={link.isPending}>
         <Field label="Search" hint="Every account in the same currency">
           {(props) => (
             <InputGroup>

@@ -2,6 +2,7 @@ import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing'
 import { addMonths, today } from '../src/shared/dates';
 import { formatMoney } from '../src/shared/money';
 import {
+  changeDatabase,
   editor,
   expectNoSidewaysScroll,
   pick,
@@ -31,7 +32,7 @@ test('a purchase is split three ways with the keyboard, and reports count each p
   app,
 }) => {
   const payee = `Quayside Stores ${test.info().project.name}`;
-  const account = withDatabase(app.databasePath, (db) => {
+  const account = changeDatabase(app.databasePath, (db) => {
     const { id } = addAccount(db, { name: `Quayside ${test.info().project.name}` });
     const date = `${addMonths(today(), -1).slice(0, 7)}-10`;
     addTransaction(db, {
@@ -114,7 +115,7 @@ test('a purchase is split three ways with the keyboard, and reports count each p
 
 test('a split gets another total, and is made whole again', async ({ page, app }) => {
   const payee = `Tidewater Supply ${test.info().project.name}`;
-  const account = withDatabase(app.databasePath, (db) => {
+  const account = changeDatabase(app.databasePath, (db) => {
     const accountId = addAccount(db, { name: `Tidewater ${test.info().project.name}` }).id;
     addTransaction(db, { accountId, amount: -9000, payeeId: addPayee(db, payee).id });
     return accountId;

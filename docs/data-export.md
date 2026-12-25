@@ -62,7 +62,7 @@ Every table is there, also when it is empty. The fields of a table are those in 
 | `importBatches` | Files that were imported |
 | `importProfiles` | How the columns of a bank's files are read |
 | `importTombstones` | Imported rows that were deleted, so that they stay away |
-| `notifications`, `notificationRules` | Notices, and when to give them |
+| `notifications`, `notificationRules`, `notificationMarks` | Notices, when to give them, and what each check has told already |
 | `overviewLayout` | The cards of the overview |
 | `payees`, `payeeAliases` | Payees, and other names they go by |
 | `planMonths`, `planSettings` | The plan per month, and its settings |

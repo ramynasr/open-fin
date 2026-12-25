@@ -33,6 +33,7 @@ import { ApiError } from '@/web/lib/api';
 import { useDefaultCurrency } from '@/web/lib/preferences';
 import { useReference } from '@/web/lib/reference';
 import { useIsHere } from '@/web/lib/use-is-here';
+import { useOnePress } from '@/web/lib/use-one-press';
 import { useCreateTag, useIsCreatingTag } from '../tags/api';
 import { DeleteTransferDialog } from '../transfers/delete-dialog';
 import { LinkedNote } from '../transfers/linked-note';
@@ -175,6 +176,7 @@ export function TransactionDialog({
   }
   const save = useSaveTransaction(row?.id, ({ message }) => tellIfGone(message));
   const remove = useDeleteTransaction();
+  const removal = useOnePress();
   const isTransfer = (categoryId: string | null) =>
     reference?.categories.find(({ id }) => id === categoryId)?.kind === 'transfer';
   const crossesTransfer = (from: string | null, to: string | null) =>
@@ -461,7 +463,12 @@ export function TransactionDialog({
           <Button
             variant="destructive"
             disabled={isBusy}
-            onClick={() => (isLinked && canDeleteAll ? setDeleting(true) : deleteRow(false))}
+            // It has the focus when it was pressed, and keeps it for when deleting fails.
+            focusableWhenDisabled={isBusy}
+            className="data-disabled:opacity-50"
+            onClick={() =>
+              isLinked && canDeleteAll ? setDeleting(true) : removal.press(() => deleteRow(false))
+            }
           >
             Delete
           </Button>
