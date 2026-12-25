@@ -1945,9 +1945,9 @@ added up, with the figures of the goals page. It uses the query of that page.
 `src/shared/plan.ts` does the arithmetic. It is pure: `buildPlan(source, { month, on })` gets the records and
 the day. `src/server/features/plan/read.ts` reads them, with one read of the ledger over `planRange`. Each rule
 below has a worked example in `plan.test.ts`, which also checks a few thousand made-up plans against a second
-way of working them out. Every currency has a plan of its own. The server puts the default one first when it
-has anything to show, then the other. With nothing at all it is an empty plan in the currency of the first
-account.
+way of working them out. Every currency has a plan of its own. One with figures comes first, and
+among equals the owner's default (`leadingFirst`). With nothing at all it is an empty plan in the default
+currency, or in that of the first account when the owner has none in the default one.
 
 **Each line has one place** (`placeOf`), so nothing counts twice. The first that fits decides:
 
@@ -2043,6 +2043,8 @@ say so.
 **Changes** carry the `version` of what they were made from, and get a 409 `plan_changed` when that is outdated:
 that of the row for an item, of the plan for its custom income, and of `settings`. The versions are made from the
 contents (`src/server/lib/version.ts`). `PUT /api/plan/transactions/:id` sends `before` instead.
+Such a mark is for a whole split, so whether money came in or went out is judged by all its parts together:
+`canCount` of a one-off and `canBeBill` of a line say whether the owner can be offered it.
 
 **Opening a figure.** `GET /api/plan/lines?month&currency&section&key` has the lines behind it, with what each
 counts for, and they add up to it. Rows of planned items and groups of other spending also have a `register` link.
@@ -2052,8 +2054,9 @@ a line that is out of the plan, counts as a bill, or was paid from a goal: show 
 **The page** is `src/web/features/plan/plan-page.tsx`. The URL holds the month, the currency and the figure that is
 open (`plan-search.ts`), so each of them can be linked to. `Summary` shows the sum with the totals of the server and
 adds nothing up itself. Every change goes through `usePlanChange` in `queries.ts`, which refreshes the plan also
-when something was refused, because the page is usually out of date then. The dialogs keep the month they were opened
-in. The figures wait for the names of the categories.
+when something was refused, because the page is usually out of date then. A dialog keeps the month and
+the figures it was opened with. When those are outdated (`plan_changed`) it says to open it again. The figures
+wait for the names of the categories.
 
 **On the overview**, `PlanCard` shows `available` and `perDay` of this month, with the query of the page
 (`plan-query.ts`). Spending alone is no plan: without income, bills, goals and planned items it says that there is

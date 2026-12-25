@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { randomFor } from '../db/seed/index.ts';
 import { addPeriods, daysInRange, periodRange } from './dates.ts';
 import type { LedgerLine } from './ledger.ts';
+import type { Currency } from './money.ts';
 import {
   buildPlan,
   type CurrencyPlan,
@@ -151,6 +152,22 @@ describe('a whole month', () => {
     ]);
     const nothing = buildPlan(source(), { month: '2026-06', on }, 'USD');
     expect(nothing).toMatchObject([{ currency: 'USD', isEmpty: true, available: 0 }]);
+  });
+
+  it('leads with the default currency only among equals', () => {
+    const dollars = { currency: 'USD', accountId: 'dollars' } as const;
+    const both = [line('2026-06-02', -500, 'fun', dollars), line('2026-06-03', -100, 'fun')];
+    const leads = (first: Currency, lines: LedgerLine[]) =>
+      buildPlan(source({ lines }), { month: '2026-06', on }, first).map(({ currency }) => currency);
+    expect(leads('USD', both)).toEqual(['USD', 'CAD']);
+    expect(leads('CAD', both)).toEqual(['CAD', 'USD']);
+    // Income that is only listed is nothing to lead with.
+    const listed = [line('2026-06-02', 900, null), ...both.slice(0, 1)];
+    expect(leads('CAD', listed)).toEqual(['USD', 'CAD']);
+    // Nobody can have a plan in a currency that no account has.
+    const accounts = [{ id: 'dollars', currency: 'USD' as const }];
+    const none = buildPlan(source({ accounts }), { month: '2026-06', on }, 'CAD');
+    expect(none.map(({ currency }) => currency)).toEqual(['USD']);
   });
 });
 
