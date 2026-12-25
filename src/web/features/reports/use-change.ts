@@ -1,7 +1,7 @@
 import { changeFrom } from '@/shared/comparison';
 import { type Currency, formatMoney } from '@/shared/money';
 import type { DeltaBadgeProps } from '@/web/components/delta-badge';
-import { useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, useAmountsHidden } from '@/web/components/money';
 import { shareText } from './report-table';
 
 /**
@@ -24,7 +24,7 @@ export function useChange(currency: Currency, isPartly: boolean, { marksNew = fa
         : marksNew && !isPartly && before === 0 && amount > 0 && 'new';
     return {
       change: change?.amount ?? null,
-      formatValue: (value) => (isHidden ? '••••' : formatMoney(value, currency)),
+      formatValue: (value) => (isHidden ? hiddenAmount : formatMoney(value, currency)),
       goodWhen,
       context: share && change?.amount !== 0 ? `(${share})` : undefined,
     };

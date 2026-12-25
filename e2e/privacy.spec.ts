@@ -75,6 +75,9 @@ const views = [
   '/reports/category/none',
   '/reports?date=recent-6-month&view=matrix',
   '/reports?date=recent-6-month&type=net',
+  '/reports?date=recent-1-month&compare=prior',
+  '/reports?date=recent-1-month&compare=last-year&view=matrix',
+  '/reports/print?date=recent-1-month&compare=prior',
   '/reports?date=recent-6-month&by=payee&refunds=separate&amount=1000..500000',
   '/reports/print?date=recent-6-month&view=matrix&amount=1000..500000',
 ];

@@ -5,7 +5,7 @@ import type { Drill, Figure, Report, ReportGroup, ReportPart } from '@/shared/re
 import { StackedBars } from '@/web/components/charts/charts';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { DeltaBadge, type DeltaBadgeProps } from '@/web/components/delta-badge';
-import { Money, useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { StatCard } from '@/web/components/stat-card';
 import { type ChartGroup, foldGroups } from '@/web/lib/chart-groups';
 import { describeRange, formatDate } from '@/web/lib/date-text';
@@ -163,7 +163,7 @@ export function ComparisonChart({ report, section, onDrill }: FigureProps) {
         label: compareLabel(report.comparison.compare),
         values: valuesAt(1),
       }}
-      formatValue={(amount) => (isHidden ? '••••' : formatMoney(amount, currency))}
+      formatValue={(amount) => (isHidden ? hiddenAmount : formatMoney(amount, currency))}
       formatTick={(amount) => (isHidden ? '••' : formatMoney(amount, currency, { cents: false }))}
       className="h-64"
       onSelect={({ period, group }) => onDrill(drillOf(period.key), group.key === otherKey)}
