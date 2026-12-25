@@ -500,6 +500,18 @@ describe('money set aside for goals', () => {
     expect(group?.subtotals).toEqual([{ currency: 'CAD', balance: 20_500 }]);
   });
 
+  it('names no goal that only takes its contributions from it, as it would lose nothing', async () => {
+    const [id, other] = [await create(), await create({ name: 'Other' })];
+    addGoal(id, 6_000);
+    db.update(goals).set({ accountId: other }).run();
+    expect((await detail(other)).account.goals).toEqual([]);
+    expect((await detail(id)).account.goals).toEqual(['Bike']);
+    // Both keep their currency for it all the same.
+    for (const account of [id, other]) {
+      expect((await call('PATCH', `/${account}`, { currency: 'USD' })).status).toBe(422);
+    }
+  });
+
   it('keeps the currency and the kind of the account, until it is deleted', async () => {
     const id = await create();
     addGoal(id, 6_000);

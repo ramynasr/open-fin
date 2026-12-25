@@ -89,8 +89,9 @@ export const monthlyShare = (amount: number, from: string, to: string): number =
   Math.ceil(Math.max(0, amount) / (monthsBetween(from, to) + 1));
 
 /**
- * The amount a month that the goal began with. For `auto` it shares out what was missing at the start
- * over all months from the first to that of the target date, both included.
+ * The even amount a month. For `auto` it shares out the target without the opening amount over all
+ * months from the first to that of the target date, both included. It goes by the terms of the goal as
+ * they are now, so a target that doubles halfway makes it larger for the months before as well.
  */
 export function steadyAmount(goal: GoalTerms, entries: readonly EntryAmount[]): number {
   const { targetDate, startDate, targetAmount, monthlyAmount } = goal;
@@ -110,22 +111,26 @@ function dueIn(month: string, saved: number, goal: GoalTerms, steady: number): n
 }
 
 export interface GoalMonth {
-  /** What the goal asks for in this month: never more than what is left. */
+  /** What the goal asks for in this month: never more than what is left, and nothing once it is over. */
   due: number;
   contributed: number;
   /** Taken back for something else. */
   released: number;
-  /** What the plan takes off: the larger of `due` and `contributed`, less what was released. */
+  /**
+   * What the plan takes off. For a month that is over, what really went in: `contributed` less
+   * `released`. Before that, the larger of `due` and `contributed`, less `released`. Never below zero.
+   */
   counted: number;
 }
 
 /**
  * One month of a goal, past, present or to come, seen on the day `on`.
  *
+ * - A month that is over is a fact. It goes by its entries alone, so no change to the goal changes it.
  * - `due` goes by what was saved as the month began, so it stays the same while the owner contributes.
  *   What was there when the goal was made counts from the start of its first month.
  * - For a month to come, the ones before it are taken to go as planned.
- * - Nothing is due before the goal starts, nor from the month in which it ends.
+ * - Nothing is due before the goal starts, nor once it has ended.
  */
 export function goalMonth(
   goal: GoalTerms,
@@ -136,7 +141,8 @@ export function goalMonth(
   const within = entries.filter(({ date }) => monthOf(date) === month);
   const contributed = sumOf(within, 'contribute');
   const released = sumOf(within, 'withdraw_released');
-  const due = isDueIn(goal, month) ? dueOf(goal, entries, month, on) : 0;
+  const isOpen = month >= monthOf(on) && month >= monthOf(goal.startDate) && !goal.endedOn;
+  const due = isOpen ? dueOf(goal, entries, month, on) : 0;
   return {
     due,
     contributed,
@@ -145,9 +151,7 @@ export function goalMonth(
   };
 }
 
-const isDueIn = ({ startDate, endedOn }: GoalTerms, month: string) =>
-  month >= monthOf(startDate) && (!endedOn || month < monthOf(endedOn));
-
+/** For the month of `on` and later ones. */
 function dueOf(goal: GoalTerms, entries: readonly EntryAmount[], month: string, on: string) {
   const steady = steadyAmount(goal, entries);
   const current = monthOf(on);
@@ -157,9 +161,9 @@ function dueOf(goal: GoalTerms, entries: readonly EntryAmount[], month: string, 
         ({ date, kind }) => monthOf(date) < key || (monthOf(date) === key && kind === 'opening'),
       ),
     ).saved;
-  if (month <= current) return dueIn(month, savedBefore(month), goal, steady);
-  let { saved } = goalTotals(entries);
-  saved += stillDue(dueIn(current, savedBefore(current), goal, steady), entries, current);
+  const dueNow = dueIn(current, savedBefore(current), goal, steady);
+  if (month === current) return dueNow;
+  let saved = goalTotals(entries).saved + stillDue(dueNow, entries, current);
   for (let key = addPeriods(current, 1); key < month; key = addPeriods(key, 1)) {
     const due = dueIn(key, saved, goal, steady);
     // Reached: nothing is due from here on.
@@ -169,11 +173,13 @@ function dueOf(goal: GoalTerms, entries: readonly EntryAmount[], month: string, 
   return dueIn(month, saved, goal, steady);
 }
 
-/** What is still to come of an amount in the month, after what went in without being released. */
+/**
+ * What is still to come of an amount in the month. As in `counted`, what was released does not have to
+ * go in again this month: the months after it make up for that.
+ */
 function stillDue(due: number, entries: readonly EntryAmount[], month: string): number {
   const within = entries.filter(({ date }) => monthOf(date) === month);
-  const net = sumOf(within, 'contribute') - sumOf(within, 'withdraw_released');
-  return Math.max(0, due - Math.max(0, net));
+  return Math.max(0, due - sumOf(within, 'contribute'));
 }
 
 /** No goal is worked out further ahead than this. */
@@ -198,13 +204,16 @@ export interface Pace {
 
 /**
  * How a goal stands against its target date. It asks in which month the target would be reached by
- * putting in the amount a month that the goal began with (`steadyAmount`), starting with what is still
- * missing of it this month, and compares that month with the month of the target date.
+ * putting in the even amount a month (`steadyAmount`), starting with what is still missing of it this
+ * month, and compares that month with the month of the target date.
  *
  * - An earlier month is ahead, the same month on track, a later one behind, by the months between them.
+ * - It looks at the past, and `goalFinish` ahead. After a missed month a goal is behind, also while the
+ *   owner puts in what is `due`, which is more than the even amount and gets there in time.
  * - Once the target date itself has passed, it is behind by at least one month.
  * - With the target saved it is `reached`, whatever the date and however much more is there.
- * - Null without a target date, because then nothing can be late, and once the goal has ended.
+ * - Otherwise null without a target date, because then nothing can be late. Always null once the goal
+ *   has ended.
  */
 export function goalPace(
   goal: GoalTerms,
@@ -224,8 +233,10 @@ export function goalPace(
 }
 
 /**
- * The month in which the target is reached when the goal goes on as planned. Null when it is reached or
- * has ended. An `auto` goal gets there by its target date, because what is due makes up for the past.
+ * The month in which the target is reached when the owner puts in what is due from now on. Null when it
+ * is reached or has ended. For `auto` that is the month of the target date until it has passed, also
+ * for a goal that is behind, because what is due makes up for the past. For the owner's own amount, and
+ * for `auto` after its date, it is the month that the same amount every month leads to.
  */
 export function goalFinish(
   goal: GoalTerms,
@@ -256,7 +267,7 @@ const fields = {
   targetAmount: amount,
   startDate: day,
   targetDate: day.nullable(),
-  /** Where contributions come from unless another account is chosen. Its currency is the goal's. */
+  /** Where contributions come from unless another account is chosen. */
   accountId: z.uuid('Choose an account'),
   contributionMode: z.enum(contributionModes),
   monthlyAmount: amount.nullable(),
@@ -304,7 +315,14 @@ export const goalCreate = z
 export type GoalCreate = z.infer<typeof goalCreate>;
 
 /** `PATCH /api/goals/:goalId`: only what changes. */
-export const goalUpdate = z.strictObject({ ...fields, status: z.enum(goalStatuses) }).partial();
+export const goalUpdate = z
+  .strictObject({
+    ...fields,
+    /** Null for no usual account. The goal keeps its currency. */
+    accountId: fields.accountId.nullable(),
+    status: z.enum(goalStatuses),
+  })
+  .partial();
 export type GoalUpdate = z.infer<typeof goalUpdate>;
 
 const entryFields = {
@@ -322,8 +340,13 @@ export const entryCreate = z
   .partial({ transactionId: true, notes: true });
 export type EntryCreate = z.infer<typeof entryCreate>;
 
-/** `PATCH /api/goals/:goalId/entries/:entryId`: only what changes. */
-export const entryUpdate = z.strictObject(entryFields).partial();
+/**
+ * `PATCH /api/goals/:goalId/entries/:entryId`: only what changes. Only the two kinds of withdrawal can
+ * change into each other.
+ */
+export const entryUpdate = z
+  .strictObject({ ...entryFields, kind: z.enum(['opening', ...newEntryKinds]) })
+  .partial();
 export type EntryUpdate = z.infer<typeof entryUpdate>;
 
 export interface GoalAccount {
@@ -339,7 +362,7 @@ export interface Goal extends Omit<GoalTerms, 'endedOn'>, GoalTotals {
   id: string;
   name: string;
   currency: Currency;
-  /** Null once that account is deleted. */
+  /** Null when the owner chose none, and once that account is deleted. */
   accountId: string | null;
   includeInPlan: boolean;
   status: GoalStatus;
@@ -349,7 +372,7 @@ export interface Goal extends Omit<GoalTerms, 'endedOn'>, GoalTotals {
   left: number;
   thisMonth: GoalMonth;
   pace: Pace | null;
-  /** The month in which the target is reached as things go. */
+  /** The month in which the target is reached by putting in what is due from now on. */
   finish: string | null;
   /** The accounts it uses: the usual one first, then others with entries. */
   accounts: GoalAccount[];
@@ -358,8 +381,22 @@ export interface Goal extends Omit<GoalTerms, 'endedOn'>, GoalTotals {
 export interface GoalEntry extends EntryAmount {
   id: string;
   notes: string | null;
-  /** Null as well while the linked transaction is deleted. It comes back with it. */
-  transaction: { id: string; date: string; amount: number; payee: string | null } | null;
+  transactionId: string | null;
+  transaction: LinkedTransaction | null;
+}
+
+export interface LinkedTransaction {
+  id: string;
+  date: string;
+  amount: number;
+  /**
+   * That of its account. A link starts out in the goal's currency, and is in another one once the
+   * transaction moves or its account changes. Its amount then says nothing about the goal.
+   */
+  currency: Currency;
+  payee: string | null;
+  /** The link stays, and is good again once the transaction is restored. */
+  deleted: boolean;
 }
 
 export interface GoalList {

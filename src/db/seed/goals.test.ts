@@ -1,42 +1,61 @@
 import { eq } from 'drizzle-orm';
-import { expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { listGoals } from '../../server/features/goals/service.ts';
 import { createTestDb } from '../../server/lib/testing.ts';
-import { addDays, today } from '../../shared/dates.ts';
-import { overdrawn } from '../../shared/goals.ts';
-import { goalEntries } from '../schema/index.ts';
+import { addDays } from '../../shared/dates.ts';
+import { overdrawn, setAsideBy } from '../../shared/goals.ts';
+import { goalEntries, transactions } from '../schema/index.ts';
 import { seedBase } from './base.ts';
 import { seedGoals } from './goals.ts';
 import { randomFor } from './index.ts';
 
-it('has goals that keep the rules: no more set aside than there is, and nothing before its day', () => {
+beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'] }));
+afterEach(() => void vi.useRealTimers());
+
+function seedOn(day: string) {
+  vi.setSystemTime(new Date(`${day}T12:00:00`));
   const db = createTestDb();
-  seedBase({ db, today: today(), random: randomFor('base') });
-  seedGoals({ db, today: today(), random: randomFor('goals') });
-  const { goals } = listGoals(db);
-  expect(goals.map(({ name, status, setAside }) => [name, status, setAside])).toEqual([
-    ['Cottage roof', 'active', 480_000],
-    ['Second-hand canoe', 'active', 60_000],
-    ['Winter tires', 'completed', 0],
+  seedBase({ db, today: day, random: randomFor('base') });
+  seedGoals({ db, today: day, random: randomFor('goals') });
+  return db;
+}
+const days: string[] = [];
+for (let day = '2027-01-01'; day <= '2027-03-01'; day = addDays(day, 6)) days.push(day);
+days.push('2027-01-31', '2027-02-28', '2027-03-31', '2028-02-29');
+
+it.each(days)('shows each way a goal can stand once, on %s', (day) => {
+  const { goals } = listGoals(seedOn(day));
+  const standing = goals.map(({ name, status, pace }) => [
+    ...[name, status, pace && `${pace.state} ${pace.months}`],
   ]);
-  for (const goal of goals) {
-    expect(goal.accounts[0]?.available).toBeGreaterThan(0);
-  }
+  expect(standing).toEqual([
+    ['Cottage roof', 'active', 'on-track 0'],
+    ['Second-hand canoe', 'active', 'behind 3'],
+    ['Kitchen table', 'active', 'ahead 2'],
+    ['Tent for four', 'active', 'reached 0'],
+    ['Piano, one day', 'active', null],
+    ['Winter tires', 'completed', null],
+    ['Festival weekend', 'archived', null],
+  ]);
+  for (const goal of goals) expect(goal.accounts[0]?.available).toBeGreaterThan(0);
+  expect(goals.find(({ status }) => status === 'archived')?.setAside).toBe(0);
+});
+
+it('keeps the rules of entries, and gives every contribution a transfer of its own', () => {
+  const db = seedOn('2027-01-10');
   const entries = db.select().from(goalEntries).all();
   for (const own of Map.groupBy(entries, ({ goalId }) => goalId).values()) {
     expect(overdrawn(own)).toBeNull();
   }
-});
-
-it('has a transfer to go with every contribution, on whichever day of the month it is made', () => {
-  for (let day = '2027-01-01'; day <= '2027-02-01'; day = addDays(day, 5)) {
-    const db = createTestDb();
-    seedBase({ db, today: day, random: randomFor('base') });
-    seedGoals({ db, today: day, random: randomFor('goals') });
-    const put = db.select().from(goalEntries).where(eq(goalEntries.kind, 'contribute')).all();
-    expect(
-      put.filter(({ transactionId }) => !transactionId),
-      day,
-    ).toEqual([]);
+  const put = db
+    .select()
+    .from(goalEntries)
+    .innerJoin(transactions, eq(transactions.id, goalEntries.transactionId))
+    .all();
+  const contributions = entries.filter(({ kind }) => kind === 'contribute');
+  expect(put).toHaveLength(contributions.length);
+  expect(new Set(put.map((row) => row.transactions.id)).size).toBe(put.length);
+  for (const { goal_entries: entry, transactions: transfer } of put) {
+    expect([transfer.amount, transfer.date]).toEqual([setAsideBy(entry), entry.date]);
   }
 });

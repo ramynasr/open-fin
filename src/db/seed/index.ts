@@ -5,6 +5,7 @@ import { closeDatabase, type Db, openDatabase } from '../client.ts';
 import { seedBase } from './base.ts';
 import { seedGoals } from './goals.ts';
 import { seedRecurring } from './recurring.ts';
+import { seedRules } from './rules.ts';
 
 export interface SeedContext {
   db: Db;
@@ -22,6 +23,7 @@ export interface SeedModule {
 /** Run in this order. A later module can look up what the earlier ones made. */
 const seedModules: SeedModule[] = [
   { name: 'base', run: seedBase },
+  { name: 'rules', run: seedRules },
   { name: 'recurring', run: seedRecurring },
   { name: 'goals', run: seedGoals },
 ];
