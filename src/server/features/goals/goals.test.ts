@@ -334,6 +334,24 @@ describe('what goes in and what comes out', () => {
     expect((await call('PATCH', `/${goal.id}`, { status: 'archived' })).status).toBe(200);
   });
 
+  it('takes nothing out of an account that is unknown or in another currency', async () => {
+    const goal = await make({ opening: [{ accountId: savings, amount: 10_000 }] });
+    const { entries } = await added(goal.id, { kind: 'withdraw_spent' });
+    const out = `/${goal.id}/entries/${entries.find(({ kind }) => kind !== 'opening')?.id}`;
+    for (const [accountId, code] of [
+      [newId(), 'no_account'],
+      [dollars, 'other_currency'],
+    ]) {
+      const added = await enter(goal.id, { kind: 'withdraw_spent', accountId });
+      expect([added, await call('PATCH', out, { accountId })].map(refusal)).toEqual([
+        ...[
+          [422, code],
+          [422, code],
+        ],
+      ]);
+    }
+  });
+
   it('holds an edit to what a new entry of the same amount could do', async () => {
     const goal = await make({ opening: [{ accountId: savings, amount: 10_000 }] });
     const { entries } = await added(goal.id, { amount: 10_000 });
