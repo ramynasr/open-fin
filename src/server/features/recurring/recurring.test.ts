@@ -487,6 +487,15 @@ describe('one occurrence', () => {
     ]);
   });
 
+  it('is listed while it is open, and once it is settled only from a given date', async () => {
+    await create();
+    const settledFrom = '2026-04-01';
+    const early = ['2026-03-15', '2026-04-15'];
+    expect(await dates({ settledFrom, to: '2026-04-30' })).toEqual(early);
+    for (const date of early) await call('POST', `/occurrences/${(await at(date)).id}/dismiss`);
+    expect(await dates({ settledFrom, to: '2026-05-31' })).toEqual(['2026-04-15', '2026-05-15']);
+  });
+
   it('is dismissed and restored, and is then matched again', async () => {
     await create();
     const { id } = await at('2026-03-15');

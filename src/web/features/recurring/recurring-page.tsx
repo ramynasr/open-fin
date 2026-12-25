@@ -41,10 +41,11 @@ export function RecurringPage() {
   const series = useQuery(seriesQuery);
   const today = series.data?.today ?? currentDay();
   const until = addDays(today, Number(days));
-  const open = useQuery(occurrencesQuery({ status: 'open', to: until }));
-  // A payment can be up to some days before or after the date it was due.
-  const paid = useQuery(
-    occurrencesQuery({ status: 'paid', from: addDays(today, -2 * paidDays), to: until }),
+  // One answer for what is open and what is paid: with two, a date that changes from one to the
+  // other is in both for a moment, or in neither. A payment can be up to some days before or
+  // after the date it was due.
+  const occurrences = useQuery(
+    occurrencesQuery({ settledFrom: addDays(today, -2 * paidDays), to: until }),
   );
 
   const box = useRef<HTMLElement>(null);
@@ -53,15 +54,16 @@ export function RecurringPage() {
 
   const sections = useMemo(() => {
     const since = addDays(today, -paidDays);
-    const recent = (paid.data ?? [])
+    const byStatus = Map.groupBy(occurrences.data ?? [], ({ status }) => status);
+    const recent = (byStatus.get('paid') ?? [])
       .filter(({ transaction }) => transaction && transaction.date >= since)
       .sort((a, b) => ((a.transaction?.date ?? '') < (b.transaction?.date ?? '') ? 1 : -1));
-    const groups = Map.groupBy([...(open.data ?? []), ...recent], keyOf);
+    const groups = Map.groupBy([...(byStatus.get('open') ?? []), ...recent], keyOf);
     return sectionOrder.flatMap((key) => {
       const rows = groups.get(key);
       return rows ? [{ key, rows }] : [];
     });
-  }, [open.data, paid.data, today]);
+  }, [occurrences.data, today]);
   const upcoming = useMemo(() => sections.flatMap(({ rows }) => rows), [sections]);
   const all = useMemo(() => {
     const rows = series.data?.series ?? [];
@@ -76,13 +78,13 @@ export function RecurringPage() {
       <Plus aria-hidden /> Add recurring
     </Button>
   );
-  const failed = [series, open, paid].find(({ data, error }) => error && !data);
+  const failed = [series, occurrences].find(({ data, error }) => error && !data);
   const error = failed && (
     <ErrorState
       title="What repeats could not load"
       description={failed.error?.message}
       onRetry={() => {
-        for (const query of [series, open, paid]) if (query.isError) void query.refetch();
+        for (const query of [series, occurrences]) if (query.isError) void query.refetch();
       }}
     />
   );
@@ -169,7 +171,7 @@ export function RecurringPage() {
             }}
             onAsk={ask}
             onOpen={({ seriesId }) => toSeries(seriesId)}
-            loading={series.isPending || open.isPending || paid.isPending}
+            loading={series.isPending || occurrences.isPending}
             error={error}
             empty={
               isEmpty ? (

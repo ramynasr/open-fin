@@ -550,7 +550,7 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
 - A linked transaction changes in nothing else: its category and exclusions stay what they were.
 - Totals per month and year count occurrences by due date, with the real amount once paid.
   `totalRanges` says which: this month, and the 12 full months after it.
-- Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&status&seriesId`.
+- Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&settledFrom&status&seriesId`.
   `amount` is what to count, and `overdue` is worked out from the day it is read.
 - In the web app, `describeSchedule` says a schedule in words, and `useRecurringDialogs` draws every dialog
   about a series or a date. Everything that changes a link invalidates `recurring` and `transactions`.

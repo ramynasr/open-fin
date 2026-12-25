@@ -140,6 +140,8 @@ export type OccurrenceStatus = (typeof occurrenceStatuses)[number];
 export const occurrenceQuery = z.object({
   from: isoDate.optional(),
   to: isoDate.optional(),
+  /** Leaves out what was due before this date, unless it is still open. */
+  settledFrom: isoDate.optional(),
   status: z.enum(occurrenceStatuses).optional(),
   seriesId: idSchema.optional(),
 });

@@ -93,7 +93,7 @@ function open(
     return answer(request);
   });
   render(<App router={createAppRouter(createMemoryHistory({ initialEntries: [path] }))} />);
-  return { changes: () => sent.filter(({ method }) => method !== 'GET') };
+  return { sent, changes: () => sent.filter(({ method }) => method !== 'GET') };
 }
 
 const lines = () =>
@@ -135,6 +135,15 @@ it.each(['2026-03-01', '2027-01-31', '2028-02-29'])(
   },
   30_000,
 );
+
+it('reads what is open and paid in one answer, so no date is ever in two sections', async () => {
+  const { sent } = open();
+  await ready();
+  const asked = sent.filter(({ path }) => path.startsWith('/api/recurring/occurrences'));
+  expect(asked.map(({ path }) => path)).toEqual([
+    '/api/recurring/occurrences?settledFrom=2026-01-08&to=2026-04-08',
+  ]);
+});
 
 it('lists every series by kind, with what is wrong and what has ended', async () => {
   open();

@@ -1,4 +1,4 @@
-import { and, asc, eq, getTableColumns, gte, isNull, lte, type SQL } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, gte, isNull, lte, or, type SQL } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
@@ -70,7 +70,7 @@ function readOccurrences(db: Db, where: SQL | undefined, on: string): Occurrence
 
 export const listOccurrences = (
   db: Db,
-  { from, to, status, seriesId }: OccurrenceQuery,
+  { from, to, settledFrom, status, seriesId }: OccurrenceQuery,
   on: string,
 ): Occurrence[] =>
   readOccurrences(
@@ -78,6 +78,9 @@ export const listOccurrences = (
     and(
       from ? gte(occurrences.dueDate, from) : undefined,
       to ? lte(occurrences.dueDate, to) : undefined,
+      settledFrom
+        ? or(eq(occurrences.status, 'open'), gte(occurrences.dueDate, settledFrom))
+        : undefined,
       status && eq(occurrences.status, status),
       seriesId ? eq(occurrences.seriesId, seriesId) : undefined,
     ),
