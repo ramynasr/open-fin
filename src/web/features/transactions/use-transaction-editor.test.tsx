@@ -4,8 +4,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { TransactionRow } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
 import { renderWithReference, testId } from '@/web/lib/testing';
+import { useReport } from '../reports/queries';
 import { nameOf, transactionsQuery } from './queries';
-import { partlyFound, stubServer, testRow } from './testing';
+import { partlyFound, refusal, stubServer, testPart, testRow } from './testing';
 import { useTransactionEditor } from './use-transaction-editor';
 
 afterEach(() => {
@@ -37,11 +38,16 @@ function Page() {
   );
 }
 
+const Report = () => <p>{useReport({}, {}).isSuccess ? 'Report' : 'Loading'}</p>;
+
 /** Shows these rows. Every later request for the list is never answered, as on a slow network. */
-async function show(rows: TransactionRow[], answer: (body: unknown) => object | null = () => null) {
+async function show(
+  rows: TransactionRow[],
+  answer: (body: unknown, method: string) => object | null = () => null,
+) {
   let isListed = false;
-  const sent = stubServer(({ method, body }) => {
-    if (method !== 'GET') return answer(body);
+  const sent = stubServer(({ method, path, body }) => {
+    if (method !== 'GET' || path !== 'transactions') return answer(body, method);
     if (isListed) return new Promise<object>(() => {});
     isListed = true;
     return { items: rows, nextCursor: null };
@@ -78,6 +84,56 @@ it('starts each time from what it was opened for', async () => {
   expect(screen.getByRole('dialog', { name: 'Add a transaction' })).toBeTruthy();
   expect(['Payee', 'Amount', 'Notes'].map((name) => field(name).value)).toEqual(['', '', '']);
   expect(screen.getByLabelText(/^Account: /).textContent).not.toContain('Travel card');
+});
+
+it('offers to load a split again that was changed elsewhere, and saves nothing over it', async () => {
+  const parts = (amount: number) => [
+    testPart(101, { amount, notes: 'Bread' }),
+    testPart(102, { amount: -1250 - amount }),
+  ];
+  const changes = await show([testRow(100, { parts: parts(-600) })], (_, method) =>
+    method === 'GET'
+      ? testRow(100, { parts: parts(-500) })
+      : refusal(409, 'split_changed', 'The parts of this split were changed elsewhere'),
+  );
+  fireEvent.click(screen.getByText('Harbour Bakery'));
+  type('Notes of part 1', 'Milk');
+  press('Save');
+  const again = await screen.findByRole('button', { name: 'Load it again' });
+  expect(screen.getByRole('alert').textContent).toMatch(/changed elsewhere/);
+  expect(document.activeElement).toBe(again);
+  expect(field('Notes of part 1').value).toBe('Milk');
+  fireEvent.click(again);
+  await waitFor(() => expect(field('Amount of part 1').value).toBe('5.00'));
+  expect(field('Notes of part 1').value).toBe('Bread');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(changes()).toHaveLength(1);
+});
+
+it('makes an open report ask again after a split is saved', async () => {
+  const report = { currencies: [] };
+  let asked = 0;
+  stubServer(({ method, path }) => {
+    if (path === 'reports') asked += 1;
+    if (path === 'reports') return report;
+    return method === 'GET' ? { items: [testRow(100)], nextCursor: null } : testRow(100);
+  });
+  renderWithReference(
+    <>
+      <Page />
+      <Report />
+    </>,
+    createQueryClient(),
+  );
+  await screen.findByText('Report');
+  fireEvent.click(await screen.findByText('Harbour Bakery'));
+  press('Split into parts');
+  type('Amount of part 1', '5');
+  press('Put the rest in the empty part');
+  expect(asked).toBe(1);
+  press('Save');
+  await isClosed();
+  await waitFor(() => expect(asked).toBe(2));
 });
 
 it('shows what was just saved when the row is opened again before the list is back', async () => {

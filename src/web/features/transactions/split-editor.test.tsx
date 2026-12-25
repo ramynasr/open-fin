@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { TransactionRow } from '@/shared/transactions';
+import { mostParts, type TransactionRow } from '@/shared/transactions';
 import { renderWithReference, testId } from '@/web/lib/testing';
 import { type SentRequest, stubServer, testPart, testRow } from './testing';
 import { TransactionDialog } from './transaction-dialog';
@@ -34,6 +34,12 @@ const split = (rest: Partial<TransactionRow> = {}) =>
     ],
     ...rest,
   });
+
+/** What the parts of `split` were when the form opened, which goes along with a change to them. */
+const partsBefore = [
+  { id: testId(101), amount: -600 },
+  { id: testId(102), amount: -300 },
+];
 
 const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
 const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
@@ -96,6 +102,7 @@ it('is not saved until the parts add up, and says so beside them', async () => {
   expect(amounts()).toEqual(['2.00', '7.00']);
   press('Save');
   expect(await body()).toEqual({
+    partsBefore,
     parts: [
       { id: testId(101), amount: -200 },
       { id: testId(102), amount: -700 },
@@ -109,9 +116,12 @@ it('changes the amount together with the parts', async () => {
   type('Amount of part 1', '8');
   press(/^Make the amount -\$11\.00/);
   expect(field('Amount').value).toBe('11.00');
+  // The button has gone, and Enter in the field saves.
+  await waitFor(() => expect(document.activeElement).toBe(field('Amount')));
   press('Save');
   expect(await body()).toEqual({
     amount: -1100,
+    partsBefore,
     parts: [
       { id: testId(101), amount: -800 },
       { id: testId(102), amount: -300 },
@@ -175,6 +185,7 @@ it('gives a part its own notes and exclusions, and those of a transfer category'
   fireEvent.click(within(partRows()[1] as HTMLElement).getByText('Leave this part out of reports'));
   press('Save');
   expect(await body()).toEqual({
+    partsBefore,
     parts: [
       { id: testId(101), amount: -600 },
       {
@@ -195,7 +206,7 @@ it('makes a split whole again, with the category of its first part', async () =>
   expect(picker('Category').textContent).toContain('Groceries');
   await waitFor(() => expect(document.activeElement).toBe(picker('Category')));
   press('Save');
-  expect(await body()).toEqual({ categoryId: groceries, parts: [] });
+  expect(await body()).toEqual({ categoryId: groceries, parts: [], partsBefore });
 });
 
 it('takes back the exclusions of a transfer when that is split', async () => {
@@ -252,4 +263,107 @@ it('cannot split one side of a transfer', () => {
   };
   open(testRow(100, { transfer }));
   expect(screen.queryByRole('button', { name: 'Split into parts' })).toBeNull();
+});
+
+it('keeps a transfer that counts in the reports counting when it is split, and shows it', async () => {
+  open(testRow(100, { amount: -7000, categoryId: transfers, excludeFromPlan: true }));
+  press('Split into parts');
+  // Not both exclusions of a transfer are on, so they are in view.
+  expect(
+    screen
+      .getByRole('switch', { name: 'Leave this part out of reports: part 1' })
+      .getAttribute('aria-checked'),
+  ).toBe('false');
+  type('Amount of part 1', '40');
+  press('Put the rest in the empty part');
+  press('Save');
+  expect(await body()).toMatchObject({
+    categoryId: null,
+    parts: [
+      { amount: -4000, categoryId: transfers, excludeFromPlan: true, excludeFromReports: false },
+      { amount: -3000, excludeFromPlan: false, excludeFromReports: false },
+    ],
+  });
+});
+
+it('gives the whole the exclusions of its first part when that is a transfer', async () => {
+  const [first, second] = split().parts;
+  if (!first || !second) throw new Error('It is not split');
+  const counts = { ...first, categoryId: transfers, excludeFromPlan: true };
+  open(split({ parts: [counts, second] }));
+  press('Remove the split');
+  press('Save');
+  expect(await body()).toEqual({
+    categoryId: transfers,
+    excludeFromPlan: true,
+    excludeFromReports: false,
+    parts: [],
+    partsBefore,
+  });
+});
+
+it('says that a part goes for good with what it has, before that is saved', () => {
+  open(split());
+  press('Add a part');
+  expect(screen.queryByText(/for good/)).toBeNull();
+  press('Remove part 1');
+  expect(screen.getByText(/^Saving deletes 1 part for good/)).toBeTruthy();
+  press('Remove the split');
+  expect(screen.getByText(/^Saving deletes 2 parts for good/)).toBeTruthy();
+});
+
+it('takes the direction of an amount that is entered after the split', async () => {
+  open();
+  press('Split into parts');
+  type('Amount', '+100');
+  type('Amount of part 1', '60');
+  press('Put the rest in the empty part');
+  press('Add transaction');
+  expect(await body()).toMatchObject({
+    amount: 10_000,
+    parts: [{ amount: 6000 }, { amount: 4000 }],
+  });
+});
+
+it('cannot be removed while a part is linked to a transfer, and says why', () => {
+  const [first, second] = split().parts;
+  if (!first || !second) throw new Error('It is not split');
+  const transfer = {
+    id: testId(200),
+    transactionId: testId(103),
+    partId: null,
+    accountId: testId(2),
+  };
+  open(split({ parts: [first, { ...second, transfer }] }));
+  const remove = button('Remove the split');
+  expect(remove.disabled).toBe(true);
+  const reason = document.getElementById(remove.getAttribute('aria-describedby') ?? '');
+  expect(reason?.textContent).toBe('A part is linked to a transfer, so the split has to stay.');
+});
+
+it('stops at the most parts that can be saved', () => {
+  const parts = Array.from({ length: mostParts - 1 }, (_, index) =>
+    testPart(1000 + index, { amount: -1 }),
+  );
+  open(split({ amount: 1 - mostParts, parts }));
+  press('Add a part');
+  expect(button('Add a part').disabled).toBe(true);
+  expect(screen.getByText('A split has at most 200 parts.')).toBeTruthy();
+});
+
+it('opens what is wrong in a part that is closed', async () => {
+  open(split());
+  press('Tags, notes and exclusions of part 1');
+  press('Tags, notes and exclusions of part 2');
+  type('Notes of part 2', 'x'.repeat(2001));
+  press('Tags, notes and exclusions of part 2');
+  expect(screen.queryByLabelText('Notes of part 2')).toBeNull();
+  press('Save');
+  expect(await screen.findByText('Use at most 2000 characters')).toBeTruthy();
+  expect(document.activeElement).toBe(field('Notes of part 2'));
+  // Also when it was closed again without a change.
+  press('Tags, notes and exclusions of part 2');
+  press('Save');
+  expect(await screen.findByText('Use at most 2000 characters')).toBeTruthy();
+  expect(sent).toEqual([]);
 });

@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Split } from 'lucide-react';
+import { RotateCw, Split } from 'lucide-react';
 import { type FormEvent, Fragment, type MouseEvent, useEffect, useRef, useState } from 'react';
 import { Controller, type Resolver, type UseFormReturn, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -28,10 +28,11 @@ import { TagPicker } from '@/web/components/tag-picker';
 import { Button } from '@/web/components/ui/button';
 import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
+import { ApiError } from '@/web/lib/api';
 import { useReference } from '@/web/lib/reference';
 import { useCreateTag } from '../tags/api';
 import { useDeleteTransaction, useSaveTransaction } from './queries';
-import { SplitEditor } from './split-editor';
+import { SplitEditor, type SplitForm } from './split-editor';
 import {
   changedParts,
   emptyPart,
@@ -95,7 +96,7 @@ function changesTo(
     ),
     ...(addTagIds.length > 0 && { addTagIds }),
     ...(removeTagIds.length > 0 && { removeTagIds }),
-    ...(parts && { parts }),
+    ...(parts && { parts, partsBefore: row.parts.map(({ id, amount }) => ({ id, amount })) }),
   };
 }
 
@@ -115,13 +116,21 @@ export interface TransactionDialogProps {
   row?: Transaction;
   /** The account a new transaction starts with. */
   accountId?: string;
+  /** Opens a transaction as it is stored by now, in place of what is here. */
+  onOpen?: (id: string) => void;
 }
 
 /**
  * Adds or edits a transaction. Give it another `key` each time it opens, so that it starts from the
  * transaction as it is then. `useTransactionEditor` does that.
  */
-export function TransactionDialog({ open, onOpenChange, row, accountId }: TransactionDialogProps) {
+export function TransactionDialog({
+  open,
+  onOpenChange,
+  row,
+  accountId,
+  onOpen,
+}: TransactionDialogProps) {
   const reference = useReference().data;
   const createTag = useCreateTag();
   const save = useSaveTransaction(row?.id);
@@ -178,6 +187,14 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
   /** The transaction itself and not a part of it is linked, so its amount is that of the transfer. */
   const isSide = !!row?.transfer;
   const isBusy = save.isPending || remove.isPending;
+  /** Someone else changed the split since this was opened, so saving would undo that. */
+  const isOutdated = save.error instanceof ApiError && save.error.code === 'split_changed';
+  const reloadRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (isOutdated) reloadRef.current?.focus();
+  }, [isOutdated]);
+  const kept = new Set(watch('parts').map(({ partId }) => partId));
+  const goneCount = row?.parts.filter(({ id }) => !kept.has(id)).length ?? 0;
 
   function startAgain() {
     const { date, accountId } = getValues();
@@ -230,12 +247,11 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
   }
 
   function split() {
-    const categoryId = getValues('categoryId');
-    const isOut = isTransfer(categoryId);
+    const { categoryId, excludeFromPlan, excludeFromReports } = getValues();
     const first = {
       ...emptyPart(categoryId),
-      excludeFromPlan: isOut,
-      excludeFromReports: isOut,
+      // Those of a transfer go with its category. Any others stay with the whole.
+      ...(isTransfer(categoryId) && { excludeFromPlan, excludeFromReports }),
     };
     setValue('parts', [first, emptyPart()], { shouldDirty: true });
     changeCategory(null);
@@ -244,9 +260,16 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
 
   /** The whole gets the category of the first part, which is the one it had before it was split. */
   function removeSplit() {
-    const [first] = getValues('parts');
+    const { parts, ...whole } = getValues();
+    const [first] = parts;
     setValue('parts', [], { shouldDirty: true });
     changeCategory(first?.categoryId ?? null);
+    if (!first || !isTransfer(first.categoryId)) return;
+    // The owner may count this transfer, which `changeCategory` does not know.
+    for (const field of exclusionFields) {
+      own.current[field] ||= first.own[field];
+      setValue(field, whole[field] || first[field], { shouldDirty: true });
+    }
   }
 
   function changePayee(name: string, payee: PayeeRef | null) {
@@ -267,7 +290,9 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
       submitLabel={row ? 'Save' : 'Add transaction'}
       pending={isBusy}
       dirty={formState.isDirty}
-      errors={[save.error, remove.error].flatMap((error) => error?.message ?? [])}
+      errors={[isOutdated ? null : save.error, remove.error].flatMap(
+        (error) => error?.message ?? [],
+      )}
       extraActions={
         row ? (
           <Button
@@ -284,6 +309,22 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
         )
       }
     >
+      {isOutdated && row && (
+        <div
+          role="alert"
+          className="space-y-2 rounded-lg border border-destructive/50 px-3 py-2.5 text-destructive"
+        >
+          <p>
+            The parts of this split were changed elsewhere since you opened it, so nothing was
+            saved. Load it again to see them. What you changed here will be lost.
+          </p>
+          {onOpen && (
+            <Button ref={reloadRef} variant="outline" size="sm" onClick={() => onOpen(row.id)}>
+              <RotateCw aria-hidden /> Load it again
+            </Button>
+          )}
+        </div>
+      )}
       <Fragment key={formKey}>
         <Controller
           control={control}
@@ -367,7 +408,7 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
         </div>
         {isSplit ? (
           <SplitEditor
-            form={form as unknown as UseFormReturn<{ amount: number | null; parts: PartValues[] }>}
+            form={form as unknown as UseFormReturn<SplitForm>}
             currency={currency}
             linkOf={(partId) => row?.parts.find(({ id }) => id === partId)?.transfer}
             isRefused={isRefused}
@@ -380,6 +421,15 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
               Split into parts
             </Button>
           )
+        )}
+        {goneCount > 0 && (
+          <p role="status" className="text-muted-foreground">
+            Saving deletes{' '}
+            {goneCount === 1
+              ? '1 part for good, with its'
+              : `${goneCount} parts for good, with their`}{' '}
+            notes, tags and exclusions.
+          </p>
         )}
         <Controller
           control={control}

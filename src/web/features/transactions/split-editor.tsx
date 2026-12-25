@@ -1,12 +1,18 @@
 import { cn } from 'cn';
 import { Check, Equal, Plus, SlidersHorizontal, Trash2, Undo2 } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
-import { Controller, type UseFormReturn, useFieldArray, useWatch } from 'react-hook-form';
+import {
+  Controller,
+  type UseFormReturn,
+  useFieldArray,
+  useFormState,
+  useWatch,
+} from 'react-hook-form';
 import { none } from '@/shared/filters';
 import { type ExclusionField, exclusionFields } from '@/shared/lists';
 import type { Currency } from '@/shared/money';
 import { restOf, shareRest, withRest } from '@/shared/splits';
-import type { TransferLink } from '@/shared/transactions';
+import { mostParts, type TransferLink } from '@/shared/transactions';
 import { CategoryPicker } from '@/web/components/category-picker';
 import { Field } from '@/web/components/field';
 import { Money } from '@/web/components/money';
@@ -20,13 +26,13 @@ import { useLookup } from './lookup';
 import { emptyPart, type PartValues } from './split-values';
 
 /** The part of the form that the editor needs. */
-interface SplitForm {
+export interface SplitForm {
   amount: number | null;
   parts: PartValues[];
 }
 
 interface SplitEditorProps {
-  form: Pick<UseFormReturn<SplitForm>, 'control' | 'setValue' | 'getValues'>;
+  form: Pick<UseFormReturn<SplitForm>, 'control' | 'setValue' | 'getValues' | 'setFocus'>;
   currency: Currency;
   /** The other side of the transfer that a stored part belongs to. */
   linkOf: (partId: string) => TransferLink | null | undefined;
@@ -42,7 +48,7 @@ const exclusionLabels: Record<ExclusionField, string> = {
 
 /** The parts of a split, each with a category and an amount, and what is left to assign. */
 export function SplitEditor({
-  form: { control, setValue, getValues },
+  form: { control, setValue, getValues, setFocus },
   currency,
   linkOf,
   isRefused,
@@ -54,6 +60,8 @@ export function SplitEditor({
   const [amount, parts] = useWatch({ control, name: ['amount', 'parts'] });
   const amounts = parts.map((part) => part.amount);
   const isSmallest = fields.length <= 2;
+  const isLargest = fields.length >= mostParts;
+  const isLinked = parts.some(({ partId }) => partId && linkOf(partId));
 
   // The button that removed a part is gone with it, so the next one gets the focus.
   const focusAfter = useRef<number | null>(null);
@@ -87,11 +95,22 @@ export function SplitEditor({
         <span id={headingId} className="font-medium">
           Parts
         </span>
-        <Button variant="ghost" size="sm" onClick={onRemoveSplit}>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={isLinked}
+          aria-describedby={isLinked ? `${headingId}linked` : undefined}
+          onClick={onRemoveSplit}
+        >
           <Undo2 aria-hidden />
           Remove the split
         </Button>
       </div>
+      {isLinked && (
+        <p id={`${headingId}linked`} className="text-xs text-muted-foreground">
+          A part is linked to a transfer, so the split has to stay.
+        </p>
+      )}
       <div className="rounded-lg border">
         <ul ref={listRef} aria-label="Parts" className="divide-y">
           {fields.map(({ key, partId }, index) => (
@@ -125,6 +144,7 @@ export function SplitEditor({
             <Button
               variant="outline"
               size="sm"
+              disabled={isLargest}
               onClick={() =>
                 append(emptyPart(), { focusName: `parts.${fields.length}.categoryId` })
               }
@@ -137,11 +157,16 @@ export function SplitEditor({
               amounts={amounts}
               currency={currency}
               onShare={share}
-              onChangeAmount={(sum) =>
-                setValue('amount', sum, { shouldDirty: true, shouldValidate: true })
-              }
+              onChangeAmount={(sum) => {
+                setValue('amount', sum, { shouldDirty: true, shouldValidate: true });
+                // The button goes with the difference.
+                setFocus('amount');
+              }}
             />
           </div>
+          {isLargest && (
+            <p className="text-muted-foreground">A split has at most {mostParts} parts.</p>
+          )}
         </div>
       </div>
     </div>
@@ -258,15 +283,35 @@ function Part({
   const lookup = useLookup();
   const createTag = useCreateTag();
   const values = useWatch({ control, name: `parts.${index}` });
+  const isTransfer = (id: string | null) => lookup.categories.get(id ?? '')?.kind === 'transfer';
   const [isOpen, setIsOpen] = useState(
     () =>
       !!values.notes ||
       values.tagIds.length > 0 ||
       values.own.excludeFromPlan ||
-      values.own.excludeFromReports,
+      values.own.excludeFromReports ||
+      // A transfer that counts all the same.
+      (isTransfer(values.categoryId) && !(values.excludeFromPlan && values.excludeFromReports)),
   );
   const name = `part ${index + 1}`;
-  const isTransfer = (id: string | null) => lookup.categories.get(id ?? '')?.kind === 'transfer';
+
+  // What is wrong has to be in view after each attempt to save. The form gives the focus to the first
+  // such field, but knows only those that are there.
+  const isToFocus = useRef(false);
+  const { errors, submitCount } = useFormState({ control, name: `parts.${index}.notes` });
+  const hasBadNotes = !!errors.parts?.[index]?.notes;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: again each time it is submitted
+  useEffect(() => {
+    if (hasBadNotes) setIsOpen(true);
+    isToFocus.current = hasBadNotes;
+  }, [hasBadNotes, submitCount]);
+  useEffect(() => {
+    const details = isToFocus.current && document.getElementById(detailsId);
+    if (!details) return;
+    isToFocus.current = false;
+    if (document.activeElement?.matches('[aria-invalid=true]')) return;
+    details.querySelector<HTMLElement>('[aria-invalid=true]')?.focus();
+  });
 
   function changeCategory(categoryId: string | null) {
     const becomesTransfer = isTransfer(categoryId);
@@ -304,6 +349,8 @@ function Part({
             render={({ field, fieldState }) => (
               <>
                 <MoneyInput
+                  // It keeps the direction it started with.
+                  key={String(goesIn)}
                   {...field}
                   aria-label={`Amount of ${name}`}
                   aria-invalid={fieldState.invalid}
