@@ -1,0 +1,132 @@
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { OTHER_KEY } from '@/web/lib/chart-groups';
+import { BarSeries, Donut, LineSeries, StackedBars } from './charts';
+import { Heatgrid, heatLevel } from './heatgrid';
+import { Sparkline, sparklinePath } from './sparkline';
+
+afterEach(cleanup);
+
+const formatValue = (value: number) => `$${value}`;
+const periods = [
+  { key: '2025-01', label: 'Jan' },
+  { key: '2025-02', label: 'Feb' },
+];
+const groups = [
+  { key: 'food', label: 'Food', color: 'green', values: [30, 40] },
+  { key: 'home', label: 'Home', color: 'blue', values: [900, 900] },
+  { key: 'fun', label: 'Fun', values: [5, null] },
+];
+
+const rowTexts = () =>
+  screen
+    .getAllByRole('row')
+    .map((row) => [...row.querySelectorAll('th, td')].map((cell) => cell.textContent).join('|'));
+
+describe('every chart', () => {
+  it('has its figures in a table, for anyone who cannot use the drawing', () => {
+    render(
+      <BarSeries
+        label="Spending by month"
+        formatValue={formatValue}
+        data={[
+          { ...periods[0], key: '2025-01', label: 'Jan', value: 120 },
+          { key: '2025-02', label: 'Feb', value: 80 },
+        ]}
+      />,
+    );
+    expect(screen.getByRole('figure', { name: 'Spending by month' })).toBeTruthy();
+    expect(rowTexts()).toEqual(['Period|Value', 'Jan|$120', 'Feb|$80']);
+  });
+
+  it('says so when there is nothing to draw, is loading, or failed', () => {
+    const props = { label: 'Spending', formatValue, periods, groups: [] };
+    const view = render(<StackedBars {...props} />);
+    expect(screen.getByText('Nothing to chart for this period.')).toBeTruthy();
+    view.rerender(<StackedBars {...props} status="loading" />);
+    expect(screen.getByRole('status').textContent).toBe('Loading Spending');
+    const onRetry = vi.fn();
+    view.rerender(<StackedBars {...props} status="error" onRetry={onRetry} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
+});
+
+it('stacks the largest groups and opens the members behind "Everything else"', () => {
+  const onSelect = vi.fn();
+  render(
+    <StackedBars
+      label="Spending"
+      formatValue={formatValue}
+      periods={periods}
+      groups={groups}
+      topN={1}
+      onSelect={onSelect}
+    />,
+  );
+  expect(rowTexts()).toEqual(['Period|Home|Everything else', 'Jan|$900|$35', 'Feb|$900|$40']);
+  fireEvent.click(screen.getByRole('button', { name: '$35' }));
+  expect(onSelect).toHaveBeenCalledWith({
+    period: periods[0],
+    group: expect.objectContaining({ key: OTHER_KEY, members: ['food', 'fun'] }),
+  });
+});
+
+it('lists the comparison beside the lines, with gaps for missing data', () => {
+  render(
+    <LineSeries
+      label="Spending so far"
+      formatValue={formatValue}
+      periods={periods}
+      lines={groups.slice(2)}
+      comparison={{ key: 'before', label: 'Last year', values: [7, 9] }}
+    />,
+  );
+  expect(rowTexts()).toEqual(['Period|Fun|Last year', 'Jan|$5|$7', 'Feb|No data|$9']);
+});
+
+it('gives shares of the positive slices only, and still lists a net refund', () => {
+  render(
+    <Donut
+      label="Share of spending"
+      formatValue={formatValue}
+      slices={[
+        { key: 'a', label: 'Food', value: 25 },
+        { key: 'b', label: 'Home', value: 75 },
+        { key: 'c', label: 'Travel', value: -40 },
+      ]}
+      centerLabel="Total"
+      centerValue="$60"
+    />,
+  );
+  expect(rowTexts()).toEqual(['Name|Value|Share', 'Home|$75|75%', 'Food|$25|25%', 'Travel|$-40|–']);
+});
+
+describe('Heatgrid', () => {
+  it('shades by size against the largest cell, whatever its sign', () => {
+    expect(heatLevel(null, 100)).toBe(0);
+    expect(heatLevel(-100, 100)).toBe(1);
+    expect(heatLevel(25, 100)).toBe(0.25);
+    expect(heatLevel(0, 0)).toBe(0);
+  });
+
+  it('opens the lines behind a cell', () => {
+    const onSelect = vi.fn();
+    render(<Heatgrid label="Grid" {...{ formatValue, periods, groups, onSelect }} />);
+    const food = screen.getByRole('row', { name: /Food/ });
+    fireEvent.click(within(food).getByRole('button', { name: 'Food, Feb: $40' }));
+    expect(onSelect).toHaveBeenCalledWith({ period: periods[1], group: groups[0] });
+  });
+});
+
+describe('Sparkline', () => {
+  it('lifts the pen over missing values and centres a flat line', () => {
+    expect(sparklinePath([0, null, 10])).toBe('M0,30M100,2');
+    expect(sparklinePath([4, 4])).toBe('M0,16L100,16');
+  });
+
+  it('is an image with a name', () => {
+    render(<Sparkline label="Rising since January" values={[1, 2]} />);
+    expect(screen.getByRole('img', { name: 'Rising since January' })).toBeTruthy();
+  });
+});
