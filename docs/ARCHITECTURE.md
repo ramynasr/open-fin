@@ -2061,6 +2061,10 @@ counts for, and they add up to it. Rows of planned items and groups of other spe
 It is `isExact` when the register shows just those lines with those amounts. It is not when the category also has
 a line that is out of the plan, counts as a bill, or was paid from a goal: show the lines in a panel then.
 
+**On the overview**, `PlanCard` shows `available` and `perDay` of this month, with the query of the page
+(`plan-query.ts`). Spending alone is no plan: without income, bills, goals and planned items it says that there is
+none yet.
+
 ## Testing and gates
 
 The six gates:
