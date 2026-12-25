@@ -164,9 +164,25 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
 - Date filters scan the whole table. Read one range and group it in memory with `buildReport`; never
   send one query per month or per card.
 - `matchingLineIds(db, filter)` gives the lines a filter finds, and `matchingTransactionIds` the
-  transactions behind them. Bulk edits take lines for what each part of a split has of its own
-  (category, notes, tags, exclusions), and transactions for what it shares (account, date, payee,
-  status, reviewed, flag) and for deleting.
+  transactions behind them. Take lines for what each part of a split has of its own (category, notes,
+  tags, exclusions), and transactions for what it shares (account, date, payee, status, reviewed,
+  flag) and for deleting.
+- Tags and exclusions of a split count for all of its parts. So whoever takes one from some parts by
+  their line ids must also take it from the split, and give it to the parts that were not meant.
+  `changeInBulk` in `src/server/features/transactions/bulk.ts` does this. It gives what all parts get
+  to the split itself, and a part never gets what its split holds already.
+- **A bulk action on a row changes what the row shows.** A filter may find only some parts of a split;
+  `matchedPartIds` on the row names them, and is null when the row is the whole transaction. A target
+  names a whole transaction by its id and the parts of a split by theirs, so a row that shows two of
+  three parts sends the ids of those two. "All matching" means the same without naming rows: the
+  lines the filter finds. What parts share, and deleting, always reach the whole split. The answer
+  counts the splits that changed only partly (`partly`).
+- The categories of a whole split picked by hand stay as they are, because its parts were given
+  different ones on purpose; "all matching" and parts that are named do change them.
+- `changeInBulk(db, target, changes, 'rule')` runs a rule over transactions that are there already:
+  it leaves alone what the owner set by hand. Emit `transactions.changed` with its `changedIds`.
+- `toReview` finds the lines that are not reviewed or have no category. It is only in `LedgerFilter`;
+  the register offers it as its own view, `?view=review`.
 - `text` finds accents and capitals either way: "epicerie" finds "ÉPICERIE". Other searches do the
   same with the SQL function `fold(column)` and `foldText(text)`.
 - Compare a column with a list of ids through `inIds`, not `inArray`, which fails on long lists.
@@ -343,7 +359,9 @@ invented data in all its states.
   `includeTransfers`; with `withDescendants` a chosen category covers everything under it. `allowNone`
   offers "Uncategorised" or "Untagged", whose value is `none` from `src/shared/filters.ts`.
   `offers` leaves out more, for example the record that is being replaced.
-  They take all that a `Controller` gives, like the fields below.
+  They take all that a `Controller` gives, like the fields below. To let one take the place of a
+  text that was pressed, for example in a table cell, give it `defaultOpen` and `onClose`; a
+  `TagPicker` fits in there with `compact`.
 - `MoneyInput` and `DatePicker` give null for an empty field and for text they cannot read. In the
   second case the browser also refuses to submit the form around them, so do not set `noValidate`.
 - In a form they take everything a `Controller` gives, and its error state:
@@ -368,7 +386,8 @@ invented data in all its states.
   `tabIndex={-1}`, because the table is one Tab stop. Say what the keys do in `keyHelp`, which screen
   readers read out with the table, and in the control's `title`.
   Reset the selection when the query changes, and call `pruneSelection` when a complete list
-  refreshes without some of its rows. Give the query as `queryKey` too, so that the table goes back to
+  refreshes without some of its rows. A list with pages may do so too if a refresh loads as many pages
+  as before. Give the query as `queryKey` too, so that the table goes back to
   its top when it changes.
 - Category and tag icons are stored under their lucide name. `src/web/lib/category-icons.ts` lists
   the ones the app can draw, which must include every icon of the default category tree.
@@ -378,7 +397,7 @@ invented data in all its states.
 ### Filters
 
 One model, `Filter` in `src/shared/filters.ts`, serves the register, reports, spending and trackers. Its
-fields are those of `LedgerFilter`, except that `dates` is a rule. Parts combine with AND, values
+fields are those of `LedgerFilter`, except that `dates` is a rule and `toReview` is missing. Parts combine with AND, values
 inside a part with OR. `exclude` names the lists of ids that are turned around: everything but these.
 
 A page keeps its filter in the URL:

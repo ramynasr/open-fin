@@ -58,9 +58,21 @@ describe('matched transactions', () => {
     spend(-60, { categoryId: home });
     const matched = matchedTransactions(db, { scope: 'all', categoryIds: [food] });
     const rows = db.select().from(matched).all();
+    for (const row of rows) row.matchedPartIds.sort();
+    const [groceries, refund] = matchingLineIds(db, {
+      scope: 'all',
+      transactionIds: [split.id],
+      categoryIds: [food],
+    }) as [string, string];
     expect(rows.toSorted((a, b) => a.matchedAmount - b.matchedAmount)).toEqual([
-      { id: split.id, matchedAmount: -500, matchedIn: 200, matchedOut: -700 },
-      { id: plain.id, matchedAmount: -50, matchedIn: 0, matchedOut: -50 },
+      {
+        id: split.id,
+        matchedAmount: -500,
+        matchedIn: 200,
+        matchedOut: -700,
+        matchedPartIds: [groceries, refund].toSorted(),
+      },
+      { id: plain.id, matchedAmount: -50, matchedIn: 0, matchedOut: -50, matchedPartIds: [] },
     ]);
   });
 });

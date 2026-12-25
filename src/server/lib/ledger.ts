@@ -145,8 +145,9 @@ export const matchingTransactionIds = (db: Db, filter: LedgerFilter): string[] =
 /**
  * The transactions behind the matching lines as a subquery, to sort and page through in SQL without
  * reading every line. `matchedAmount` adds up the lines that match, so of a split it holds only the
- * parts that were asked for; `matchedIn` and `matchedOut` do so for the lines of money in and out. Not
- * for totals of spending or income: exclusions and kinds only count as far as the filter says so.
+ * parts that were asked for, which `matchedPartIds` names; it is empty for a transaction that is not
+ * split. `matchedIn` and `matchedOut` add up the lines of money in and out. Not for totals of spending
+ * or income: exclusions and kinds only count as far as the filter says so.
  */
 export const matchedTransactions = (db: Db, filter: Omit<LedgerFilter, 'countsAs'>) =>
   db
@@ -155,6 +156,10 @@ export const matchedTransactions = (db: Db, filter: Omit<LedgerFilter, 'countsAs
       matchedAmount: sql<number>`sum(${transactions.amount})`.as('matched_amount'),
       matchedIn: sql<number>`sum(max(${transactions.amount}, 0))`.as('matched_in'),
       matchedOut: sql<number>`sum(min(${transactions.amount}, 0))`.as('matched_out'),
+      matchedPartIds:
+        sql`json_group_array(${transactions.id}) filter (where ${parent.id} is not null)`
+          .mapWith((ids: string): string[] => JSON.parse(ids))
+          .as('matched_part_ids'),
     })
     .from(transactions)
     .leftJoin(parent, eq(parent.id, transactions.parentId))
