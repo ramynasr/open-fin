@@ -35,13 +35,14 @@ export function ConfirmDialog({ open, onOpenChange, ...form }: ConfirmDialogProp
     <Dialog open={open} onOpenChange={(next) => !form.pending && onOpenChange(next)}>
       <DialogContent role="alertdialog" showCloseButton={false}>
         {/* Unmounts with the dialog, so that a typed name never carries over to the next one. */}
-        <ConfirmForm {...form} onCancel={() => onOpenChange(false)} />
+        <ConfirmForm {...form} open={open} onCancel={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );
 }
 
 function ConfirmForm({
+  open,
   title,
   description,
   confirmLabel,
@@ -51,7 +52,7 @@ function ConfirmForm({
   pending = false,
   onConfirm,
   onCancel,
-}: ConfirmFormProps & { onCancel: () => void }) {
+}: ConfirmFormProps & { open: boolean; onCancel: () => void }) {
   const fieldId = useId();
   const [typed, setTyped] = useState('');
   const locked = pending || (typeToConfirm !== undefined && typed.trim() !== typeToConfirm.trim());
@@ -61,7 +62,8 @@ function ConfirmForm({
       onSubmit={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        if (!locked) onConfirm();
+        // The form can still be pressed while the dialog fades out.
+        if (open && !locked) onConfirm();
       }}
     >
       <DialogHeader>

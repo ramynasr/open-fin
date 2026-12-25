@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { InlineEdit } from './inline-edit';
 
@@ -43,5 +44,34 @@ it('does not save an unchanged value, or an empty one where a value is needed', 
   fireEvent.keyDown(edit('Corner Bakery '), { key: 'Enter' });
   cleanup();
   fireEvent.keyDown(edit('  ', { required: true }), { key: 'Enter' });
+  expect(onCommit).not.toHaveBeenCalled();
+});
+
+it('saves when the field disappears, for example with a row scrolled out of view', () => {
+  edit('Harbour Bakery');
+  cleanup();
+  expect(onCommit.mock.calls).toEqual([['Harbour Bakery']]);
+});
+
+it('is not saved by the extra unmount of strict mode, nor twice after Enter', () => {
+  render(
+    <StrictMode>
+      <InlineEdit label="Payee" value="Corner Bakery" onCommit={onCommit} />
+    </StrictMode>,
+  );
+  fireEvent.click(screen.getByRole('button'));
+  expect(onCommit).not.toHaveBeenCalled();
+  const field = screen.getByRole('textbox');
+  fireEvent.change(field, { target: { value: 'Harbour Bakery' } });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  cleanup();
+  expect(onCommit).toHaveBeenCalledOnce();
+});
+
+it('leaves a value that arrived meanwhile alone when nothing was typed', () => {
+  const view = render(<InlineEdit label="Payee" value="Old" onCommit={onCommit} />);
+  fireEvent.click(screen.getByRole('button'));
+  view.rerender(<InlineEdit label="Payee" value="New" onCommit={onCommit} />);
+  fireEvent.blur(screen.getByRole('textbox'));
   expect(onCommit).not.toHaveBeenCalled();
 });

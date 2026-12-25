@@ -21,10 +21,21 @@ export interface FormDialogProps {
   errors?: readonly string[];
   /** `sheet` opens a panel at the side, for long forms and for editing beside a list. */
   variant?: 'dialog' | 'sheet';
+  /** How wide it gets on screens with room for it. */
+  size?: 'sm' | 'md' | 'lg';
   /** Buttons at the start of the footer, for example "Delete". */
   extraActions?: ReactNode;
   children: ReactNode;
 }
+
+const widths = {
+  dialog: { sm: 'sm:max-w-sm', md: 'sm:max-w-md', lg: 'sm:max-w-2xl' },
+  sheet: {
+    sm: 'data-[side=right]:sm:max-w-md',
+    md: 'data-[side=right]:sm:max-w-lg',
+    lg: 'data-[side=right]:sm:max-w-3xl',
+  },
+};
 
 /** A form in a dialog or side panel. The body scrolls; the title and buttons stay in view. */
 export function FormDialog({
@@ -38,6 +49,7 @@ export function FormDialog({
   dirty = false,
   errors = [],
   variant = 'dialog',
+  size = 'md',
   extraActions,
   children,
 }: FormDialogProps) {
@@ -53,7 +65,8 @@ export function FormDialog({
     event.preventDefault();
     // React passes the event on to a form around the component that opened the dialog.
     event.stopPropagation();
-    if (!pending) onSubmit(event);
+    // The form can still be pressed while the dialog fades out.
+    if (open && !pending) onSubmit(event);
   }
 
   const form = (
@@ -90,11 +103,11 @@ export function FormDialog({
   // Both are the same Base UI dialog underneath, so one root and one title serve either look.
   const [Content, look] =
     variant === 'sheet'
-      ? [SheetContent, 'data-[side=right]:w-full data-[side=right]:sm:max-w-lg']
-      : [DialogContent, 'flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-md'];
+      ? [SheetContent, 'data-[side=right]:w-full']
+      : [DialogContent, 'flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden'];
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : requestClose())}>
-      <Content className={cn('gap-0 p-0', look)}>{form}</Content>
+      <Content className={cn('gap-0 p-0', look, widths[variant][size])}>{form}</Content>
       <ConfirmDialog
         open={open && confirming}
         onOpenChange={setConfirming}

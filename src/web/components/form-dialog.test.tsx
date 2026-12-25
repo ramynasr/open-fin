@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { type ReactNode, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmDialog } from './confirm-dialog';
 import { FormDialog, type FormDialogProps } from './form-dialog';
@@ -61,6 +62,80 @@ describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
     open({ errors: ['Enter a name.', 'Choose a colour.'] });
     expect(screen.getByRole('alert').textContent).toContain('Enter a name.Choose a colour.');
   });
+});
+
+/** Holds a dialog open until its action runs, like a page does. */
+function Closing({ children }: { children: (open: boolean, close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(true);
+  return children(open, () => setOpen(false));
+}
+
+it('sends the form once when the button is pressed again while the dialog closes', () => {
+  const onSubmit = vi.fn();
+  render(
+    <Closing>
+      {(open, close) => (
+        <FormDialog
+          open={open}
+          title="Edit tag"
+          onOpenChange={vi.fn()}
+          onSubmit={() => {
+            onSubmit();
+            close();
+          }}
+        >
+          <input aria-label="Name" />
+        </FormDialog>
+      )}
+    </Closing>,
+  );
+  const form = screen.getByRole('textbox').closest('form') as HTMLFormElement;
+  fireEvent.submit(form);
+  fireEvent.submit(form);
+  expect(onSubmit).toHaveBeenCalledOnce();
+});
+
+it('confirms once when the button is pressed again while the dialog closes', () => {
+  const onConfirm = vi.fn();
+  render(
+    <Closing>
+      {(open, close) => (
+        <ConfirmDialog
+          open={open}
+          title="Merge tags"
+          confirmLabel="Merge"
+          onOpenChange={vi.fn()}
+          onConfirm={() => {
+            onConfirm();
+            close();
+          }}
+        />
+      )}
+    </Closing>,
+  );
+  const form = screen.getByRole('alertdialog').querySelector('form') as HTMLFormElement;
+  fireEvent.submit(form);
+  fireEvent.submit(form);
+  expect(onConfirm).toHaveBeenCalledOnce();
+});
+
+it('neither confirms nor closes a confirmation that is under way', () => {
+  const [onConfirm, onOpenChange] = [vi.fn(), vi.fn()];
+  render(
+    <ConfirmDialog
+      open
+      pending
+      title="Merge tags"
+      confirmLabel="Merge"
+      {...{ onConfirm, onOpenChange }}
+    />,
+  );
+  const dialog = screen.getByRole('alertdialog');
+  fireEvent.submit(dialog.querySelector('form') as HTMLFormElement);
+  press('Cancel');
+  fireEvent.keyDown(dialog, { key: 'Escape' });
+  expect(onConfirm).not.toHaveBeenCalled();
+  expect(onOpenChange).not.toHaveBeenCalled();
 });
 
 it('keeps a form opened from another form from submitting both', () => {

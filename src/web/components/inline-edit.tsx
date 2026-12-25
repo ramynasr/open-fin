@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import { type KeyboardEvent, useRef, useState } from 'react';
+import { type KeyboardEvent, useEffect, useEffectEvent, useRef, useState } from 'react';
 
 interface InlineEditProps {
   /** What the value is, for example "Payee". */
@@ -14,12 +14,13 @@ interface InlineEditProps {
   className?: string;
 }
 
-function focusAndSelect(field: HTMLInputElement | null) {
-  field?.focus();
-  field?.select();
-}
+const look =
+  '-mx-1.5 h-7 w-[calc(100%+0.75rem)] min-w-0 rounded-md px-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset';
 
-/** Text that turns into a field when clicked. Enter or leaving the field saves; Escape cancels. */
+/**
+ * Text that turns into a field when clicked. Enter or leaving the field saves, and so does a field
+ * that disappears, for example because its table row scrolled away. Escape cancels.
+ */
 export function InlineEdit({
   label,
   value,
@@ -31,37 +32,18 @@ export function InlineEdit({
   const [editing, setEditing] = useState(false);
   const returnFocus = useRef(false);
 
-  function finish(next: string | null) {
-    setEditing(false);
-    const trimmed = next?.trim();
-    if (trimmed === undefined || trimmed === value || (required && trimmed === '')) return;
-    onCommit(trimmed);
-  }
-
-  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    // Enter while composing accepts the suggestion of an input method.
-    if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
-    event.preventDefault();
-    event.stopPropagation();
-    returnFocus.current = true;
-    finish(event.key === 'Enter' ? event.currentTarget.value : null);
-  }
-
-  const look = cn(
-    '-mx-1.5 h-7 w-[calc(100%+0.75rem)] min-w-0 rounded-md px-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
-    className,
-  );
   if (editing) {
     return (
-      <input
-        ref={focusAndSelect}
-        aria-label={label}
-        defaultValue={value}
-        className={cn(look, 'bg-background')}
-        onKeyDown={handleKeyDown}
-        onBlur={(event) => {
-          // Removing the field after a key press also takes focus away from it.
-          if (!returnFocus.current) finish(event.currentTarget.value);
+      <Field
+        label={label}
+        value={value}
+        className={cn(look, 'bg-background', className)}
+        onCommit={(next) => {
+          if (next !== '' || !required) onCommit(next);
+        }}
+        onClose={(byKey) => {
+          returnFocus.current = byKey;
+          setEditing(false);
         }}
       />
     );
@@ -75,10 +57,70 @@ export function InlineEdit({
         button.focus();
       }}
       aria-label={`Edit ${label}: ${value || 'empty'}`}
-      className={cn(look, 'cursor-text truncate hover:bg-muted', !value && 'text-muted-foreground')}
+      className={cn(
+        look,
+        'cursor-text truncate hover:bg-muted',
+        !value && 'text-muted-foreground',
+        className,
+      )}
       onClick={() => setEditing(true)}
     >
       {value || placeholder}
     </button>
+  );
+}
+
+function Field({
+  label,
+  value,
+  className,
+  onCommit,
+  onClose,
+}: Pick<InlineEditProps, 'label' | 'value' | 'className' | 'onCommit'> & {
+  onClose: (byKey: boolean) => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  // A new value may arrive while the field is open, and must not look like an edit.
+  const [start] = useState(value);
+  const finished = useRef(false);
+
+  function save(typed: string) {
+    if (finished.current) return;
+    const trimmed = typed.trim();
+    if (trimmed !== start) onCommit(trimmed);
+  }
+  const saveOnRemoval = useEffectEvent(save);
+
+  useEffect(() => {
+    const field = ref.current;
+    field?.focus();
+    field?.select();
+    return () => saveOnRemoval(field?.value ?? '');
+  }, []);
+
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    // Enter while composing accepts the suggestion of an input method.
+    if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === 'Enter') save(event.currentTarget.value);
+    finished.current = true;
+    onClose(true);
+  }
+
+  return (
+    <input
+      ref={ref}
+      aria-label={label}
+      defaultValue={start}
+      className={className}
+      onKeyDown={handleKeyDown}
+      onBlur={(event) => {
+        save(event.currentTarget.value);
+        // Removing the field after a key press also takes focus away from it.
+        if (!finished.current) onClose(false);
+        finished.current = true;
+      }}
+    />
   );
 }
