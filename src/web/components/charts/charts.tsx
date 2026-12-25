@@ -111,6 +111,8 @@ export interface BarSeriesProps extends ChartProps {
   /** A line to measure the bars against, for example a monthly target. */
   target?: { label: string; value: number };
   onSelect?: (period: ChartPeriod) => void;
+  /** Leave out to let every bar be pressed. */
+  canSelect?: (period: ChartPeriod) => boolean;
 }
 
 /** One figure over periods or categories, for example spending by month. */
@@ -120,11 +122,17 @@ export function BarSeries({
   heading = 'Period',
   target,
   onSelect,
+  canSelect = () => true,
   ...props
 }: BarSeriesProps) {
   const { label, formatValue, formatTick = formatValue } = props;
   const group = { key: 'value', label: 'Value', values: data.map(({ value }) => value) };
-  const select = onSelect && ((index: number) => data[index] && onSelect(data[index]));
+  const select =
+    onSelect &&
+    ((index: number) => {
+      const bar = data[index];
+      if (bar && canSelect(bar)) onSelect(bar);
+    });
   // Bars that stand for categories are told apart by colour, stored or not. They also get a legend,
   // because the axis drops names that do not fit.
   const ownColors = data.some((bar) => bar.color)
@@ -143,7 +151,13 @@ export function BarSeries({
       legend={legend}
       headings={[heading, 'Value']}
       rows={[
-        ...toTable(data, [group], formatValue, onSelect && (({ period }) => onSelect(period))),
+        ...toTable(
+          data,
+          [group],
+          formatValue,
+          onSelect && (({ period }) => onSelect(period)),
+          ({ period }) => canSelect(period),
+        ),
         ...(target
           ? [
               {

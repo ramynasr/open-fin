@@ -90,6 +90,27 @@ it('gives a bar its own colour, and lists the target line', () => {
   expect(container.querySelector('svg')?.textContent).toContain('Target $150');
 });
 
+it('has nothing to press for a bar that opens nothing', () => {
+  const onSelect = vi.fn();
+  render(
+    <BarSeries
+      label="Spending by month"
+      formatValue={formatValue}
+      data={[
+        { key: '2025-01', label: 'Jan', value: 120 },
+        { key: '2025-02', label: 'Feb', value: 0 },
+      ]}
+      onSelect={onSelect}
+      canSelect={({ key }) => key !== '2025-02'}
+    />,
+  );
+  const [january, ...others] = screen.getAllByRole('button');
+  expect(others).toEqual([]);
+  fireEvent.click(january as HTMLElement);
+  expect(onSelect.mock.calls[0]?.[0]).toMatchObject({ key: '2025-01' });
+  expect(rowTexts()).toContain('Feb|$0');
+});
+
 it('draws a bar for everything else in grey, like the other charts do', () => {
   giveSize();
   const { container } = render(
