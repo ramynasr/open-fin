@@ -153,7 +153,6 @@ export interface SeriesFormProps {
 /** Give it another `key` each time it opens, so that it starts from the series as it is then. */
 export function SeriesForm({ series, ...dialog }: SeriesFormProps) {
   const reference = useReference().data;
-  const save = useSendOnce(useSaveSeries(series?.id));
   /** The category that was filled in because of the payee, and not chosen. */
   const suggested = useRef<string | null>(null);
   /** The schedule as it was before the first date was changed. */
@@ -161,11 +160,21 @@ export function SeriesForm({ series, ...dialog }: SeriesFormProps) {
   const { control, formState, getValues, handleSubmit, register, setValue, watch } =
     useForm<Values>({ defaultValues: valuesOf(series), resolver });
   const { errors, isDirty, isSubmitted, isSubmitting } = formState;
-  const [kind, accountId, schedule, startDate, endDate, payeeName] = watch([
-    ...(['kind', 'accountId', 'schedule', 'startDate', 'endDate', 'payeeName'] as const),
+  const name = series?.name ?? (getValues('name').trim() || getValues('payeeName').trim());
+  const save = useSendOnce(useSaveSeries(series?.id, name));
+  const [kind, accountId, toAccountId, schedule, startDate, endDate, payeeName] = watch([
+    ...([
+      'kind',
+      'accountId',
+      'toAccountId',
+      'schedule',
+      'startDate',
+      'endDate',
+      'payeeName',
+    ] as const),
   ]);
-  const currencyOf = (id: string | null) =>
-    reference?.accounts.find((account) => account.id === id)?.currency;
+  const accountOf = (id: string | null) => reference?.accounts.find((each) => each.id === id);
+  const currencyOf = (id: string | null) => accountOf(id)?.currency;
   const isTransfer = kind === 'transfer';
   const change = <Key extends keyof Values>(key: Key, value: Values[Key]) =>
     // The types of the library do not follow a key that is a parameter.
@@ -236,7 +245,11 @@ export function SeriesForm({ series, ...dialog }: SeriesFormProps) {
                     if (series || isTransfer) return;
                     // One that was chosen stays. While a name is typed, others match on the way.
                     if (categoryId !== null && categoryId !== suggested.current) return;
-                    suggested.current = payee?.defaultCategoryId ?? null;
+                    // The category of a transfer is none that a bill or income can have.
+                    const usual = reference?.categories.find(
+                      ({ id }) => id === payee?.defaultCategoryId,
+                    );
+                    suggested.current = usual && usual.kind !== 'transfer' ? usual.id : null;
                     if (categoryId !== suggested.current) change('categoryId', suggested.current);
                   }}
                 />
@@ -355,6 +368,9 @@ export function SeriesForm({ series, ...dialog }: SeriesFormProps) {
             startDate={startDate}
             endDate={showsEnd ? endDate : null}
             today={today()}
+            isClosed={[accountId, isTransfer ? toAccountId : null].some(
+              (id) => accountOf(id)?.closed,
+            )}
           />
           <div className="grid items-start gap-4 sm:grid-cols-2">
             <Controller

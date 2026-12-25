@@ -42,6 +42,9 @@ export interface OccurrenceMenuProps {
 /** What can be done with one date. Marking it as paid has a button of its own beside it. */
 export function OccurrenceMenu({ occurrence, onAsk, ...on }: OccurrenceMenuProps) {
   const { id, name, dueDate, status, transaction } = occurrence;
+  const reason = occurrence.afterEnd
+    ? 'the series ends before this date'
+    : occurrence.accountClosed && 'an account of the series is closed';
   return (
     <RowMenu id={menuId(id)} name={`${name}, ${formatDate(dueDate)}`} isInTable>
       {status === 'open' && (
@@ -57,14 +60,12 @@ export function OccurrenceMenu({ occurrence, onAsk, ...on }: OccurrenceMenuProps
       )}
       {status === 'dismissed' && (
         <DropdownMenuItem
-          disabled={occurrence.afterEnd}
+          disabled={Boolean(reason)}
           onClick={() => on.onRestore(occurrence)}
           className="flex-col items-start gap-0 data-disabled:text-muted-foreground data-disabled:opacity-100"
         >
           Restore
-          {occurrence.afterEnd && (
-            <span className="text-xs">Not possible: the series ends before this date</span>
-          )}
+          {reason && <span className="text-xs">Not possible: {reason}</span>}
         </DropdownMenuItem>
       )}
       {transaction && (

@@ -836,11 +836,16 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   the scheduled one. A payment for a date after the end can still be unlinked or deleted: that date is
   then dismissed instead of open.
 - **Nothing is due on a closed account**, on either side of a transfer, from the day it was closed. Lists,
-  `next` and totals leave those dates out, and the `problem` is `account_closed`. What was due before that
-  day, paid or dismissed stays. The dates are kept and only left out when they are read
-  (`closed-accounts.ts`), so opening the account again brings them back with what the owner changed about
-  them. The ones whose day passed meanwhile are dropped then, and also when the series moves to another
-  account. A bill that fell due once meanwhile is dismissed.
+  `next` and totals leave those dates out, and the `problem` is `account_closed`. A closed account's
+  dates from before the closing stay open and count in their month until they are linked or dismissed.
+  Later ones are kept and only left out when they are read (`closed-accounts.ts`), so opening the account
+  again brings them back with what the owner changed about them. The ones whose day passed meanwhile are
+  dropped then, and also when the series moves to another account or gets another schedule, so that no new
+  date gives way to them. A bill that fell due once meanwhile is dismissed, and the owner can restore it;
+  a day chosen in the same save as an open account is due, even when it has passed.
+  A date from the closing day on cannot be restored (409 `account_closed`, and `accountClosed` says so
+  beforehand). Unlinking its payment dismisses it. A series cannot be given a closed account that it did
+  not have (422 `account_closed`).
 - **Kind and exclusions are not kept per date.** An occurrence reads them from its series, so changing them
   there also changes how the past ones read, paid ones included. Only an `excludeFromPlan` of its own stays.
 - **A date moved by hand past the end** of its series stays until the schedule, the start or the end of the
@@ -859,7 +864,8 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   all open occurrences, so it needs no list of what changed and may run at any time. Rules are in
   `matching.ts` and in `amountFits` of `src/shared/recurring.ts`: same payee, same account, 10 days, the
   amount of the occurrence. A split is matched by its total. The closest date goes first, then the closest
-  amount, the oldest occurrence and the oldest payment. What is still equal goes by id, older first.
+  amount, the oldest occurrence and the oldest payment. What is still equal goes by id, older first. What is
+  left out because an account is closed only gets a payment that nothing else can have.
 - The link is `transactions.recurring_occurrence_id`, written with `linkOccurrences`. `status` is `paid`
   exactly when a live transaction has the link. The owner takes a link away, which the whole series
   remembers, and so does deleting the transaction. **Matching itself only adds links**, with one exception:
@@ -880,8 +886,8 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   `excludeFromReports` are what the occurrence and its series say. Whoever counts them, such as the plan,
   also applies the exclusions of the account and of the transaction that paid it.
 - **Deleting an account** deletes the series from and into it for good, with their dates. There is no way to
-  restore an account. The transactions on other accounts stay and lose their link. Closing an account
-  changes nothing about its series except `problem`, so opening it again leaves them as they were.
+  restore an account. The transactions on other accounts stay and lose their link. Closing
+  one deletes nothing: see "Nothing is due on a closed account".
 - In the web app, `describeSeries` says in words when a series falls due, also when its schedule cannot
   be read, and `useRecurringDialogs` draws every dialog about a series or a date. Everything that changes a link invalidates `recurring` and `transactions`.
 

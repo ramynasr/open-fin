@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Series } from '@/shared/recurring';
 import { createQueryClient } from '@/web/lib/api';
@@ -201,6 +202,50 @@ it('takes the category of the payee that was typed, not of one on the way', asyn
   press('Add');
   await waitFor(() => expect(saved()).toHaveLength(1));
   expect(saved()[0]?.body).toMatchObject({ categoryId: testId(11) });
+});
+
+it('does not take the category of a transfer from the payee', async () => {
+  const [bakery] = testReference.payees;
+  if (!bakery) throw new Error('The test data has no payee');
+  const { saved, client } = open();
+  const payees = [{ ...bakery, name: 'Lantern Loft', defaultCategoryId: testId(17) }];
+  act(() => void client.setQueryData(referenceQueryOptions.queryKey, { ...reference, payees }));
+  type('Amount', '5');
+  await choose(/^Account: /, 'Everyday');
+  typeKeys('Payee', 'Lantern Loft');
+  press('Add');
+  await waitFor(() => expect(saved()).toHaveLength(1));
+  expect(saved()[0]?.body).toMatchObject({ categoryId: null });
+});
+
+it.each([
+  [testId(4), testSeries(200, { accountId: testId(4) })],
+  [testId(4), testSeries(200, { kind: 'transfer', toAccountId: testId(4), categoryId: null })],
+])('says that nothing is due while an account is closed', async (closedId, series) => {
+  const { client } = open(series);
+  expect(preview()).toMatch(/Next: /);
+  const accounts = reference.accounts.map((each) => ({ ...each, closed: each.id === closedId }));
+  act(() => void client.setQueryData(referenceQueryOptions.queryKey, { ...reference, accounts }));
+  await waitFor(() => expect(preview()).toMatch(/Nothing is due while its account is closed$/));
+  expect(preview()).not.toMatch(/Next: /);
+  if (series.kind === 'transfer') return;
+  await choose(/^Account: /, 'Everyday');
+  expect(preview()).toMatch(/Next: /);
+});
+
+it('says that it is not added to an owner who has left the page', async () => {
+  let answer = (_: object) => {};
+  const { saved } = open(undefined, () => new Promise((resolve) => (answer = resolve)));
+  type('Payee', 'Lantern Loft');
+  type('Amount', '5');
+  await choose(/^Account: /, 'Everyday');
+  press('Add');
+  await waitFor(() => expect(saved()).toHaveLength(1));
+  cleanup();
+  const told = vi.spyOn(toast, 'error');
+  answer(refusal(422, 'x', 'Not like that'));
+  await waitFor(() => expect(told).toHaveBeenCalled());
+  expect(told.mock.calls[0]?.[0]).toBe('Lantern Loft is not added. Not like that');
 });
 
 it('cannot be changed while it is saved, and can be once that failed', async () => {

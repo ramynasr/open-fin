@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-query';
 import { useCallback, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import type { Feature } from '@/shared/features';
 import type {
   Occurrence,
   OccurrenceList,
@@ -19,6 +20,7 @@ import type {
 } from '@/shared/recurring';
 import { api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
+import { useIsHere } from '@/web/lib/use-is-here';
 
 const dependsOn = ['transactions', 'accounts', 'payees', 'categories'] as const;
 
@@ -52,26 +54,42 @@ export const paymentsQuery = (id: string, text: string) =>
     placeholderData: keepPreviousData,
   });
 
-/** Links belong to the transactions as much as to the series. What they add up to follows. */
-const refresh = (client: QueryClient) => invalidate(client, 'recurring', 'transactions');
+/** A first answer that is still on its way was made before the change, and would bring that back. */
+const dropAnswersOnTheirWay = (client: QueryClient) =>
+  client.cancelQueries({ queryKey: ['recurring'] });
 
-/** What the server refuses is usually not what the page shows any more. */
-const useRefresh = () => {
-  const client = useQueryClient();
-  return () => void refresh(client);
-};
+/** Links belong to the transactions as much as to the series. What they add up to follows. */
+async function refresh(client: QueryClient, ...also: Feature[]) {
+  await dropAnswersOnTheirWay(client);
+  await invalidate(client, 'recurring', 'transactions', ...also);
+}
+
+// What the server refuses is usually not what the page shows any more, so a refusal refreshes it too.
 
 /** For a dialog that closes when it is sent, and so has no place for the message. */
 function useFailure() {
-  const refresh = useRefresh();
+  const client = useQueryClient();
   return (error: Error) => {
     toast.error(error.message);
-    refresh();
+    void refresh(client);
   };
 }
 
-/** How long a message with a way back stays, in milliseconds. */
+/** How long a message that the owner has to act on stays, in milliseconds. */
 const undoTime = 10_000;
+
+/**
+ * For a form that shows why it was refused. An owner who has left the page by then is told in a message
+ * that says what is not done.
+ */
+function useRefusal(whatIsNotDone: string) {
+  const client = useQueryClient();
+  const isHere = useIsHere();
+  return ({ message }: Error) => {
+    if (!isHere()) toast.error(`${whatIsNotDone}. ${message}`, { duration: undoTime });
+    void refresh(client);
+  };
+}
 
 function offerUndo(client: QueryClient, message: string, undo: () => Promise<unknown>) {
   // The button can still be pressed while the message fades out.
@@ -147,12 +165,12 @@ export function usePay({ id, name }: Occurrence) {
       });
       void refresh(client);
     },
-    onError: useRefresh(),
+    onError: useRefusal(`${name} is not marked as paid`),
   });
 }
 
 /** Links a transaction to an occurrence, whichever of the two the owner started from. */
-export function useLink() {
+export function useLink(to: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ id, transactionId }: { id: string; transactionId: string }) =>
@@ -161,7 +179,7 @@ export function useLink() {
       offerUndo(client, `The transaction is linked to ${name}`, () => unlink(id, transactionId));
       void refresh(client);
     },
-    onError: useRefresh(),
+    onError: useRefusal(`The transaction is not linked to ${to}`),
   });
 }
 
@@ -173,7 +191,7 @@ export function useChangeOccurrence({ id, name }: Occurrence) {
       toast(`${name} is changed for this date only`);
       void refresh(client);
     },
-    onError: useRefresh(),
+    onError: useRefusal(`${name} is not changed`),
   });
 }
 
@@ -201,8 +219,10 @@ export function useOccurrenceActions() {
   }).mutate;
   const release = useMutation({
     mutationFn: ({ id, transaction }: Occurrence) => unlink(id, transaction?.id),
-    onSuccess(_, { id, name, transaction }) {
-      offerUndo(client, `The transaction is no longer linked to ${name}`, async () => {
+    onSuccess({ status }, { id, name, transaction }) {
+      // Nothing is due after the end of the series, or while an account is closed.
+      const and = status === 'dismissed' ? ', and this date is dismissed' : '';
+      offerUndo(client, `The transaction is no longer linked to ${name}${and}`, async () => {
         if (transaction) await link(id, transaction.id);
       });
       return refresh(client);
@@ -222,8 +242,8 @@ export function useOccurrenceActions() {
   };
 }
 
-/** Adds a series, or changes the one with this id. */
-export function useSaveSeries(id: string | undefined) {
+/** Adds a series, or changes the one with this id. `name` is what the owner calls it by now. */
+export function useSaveSeries(id: string | undefined, name: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (json: SeriesCreate | SeriesUpdate) =>
@@ -233,9 +253,9 @@ export function useSaveSeries(id: string | undefined) {
     onSuccess(saved) {
       toast.success(`${saved.name} is ${id ? 'changed' : 'added'}`);
       // It may have added a payee, and linked transactions.
-      void invalidate(client, 'recurring', 'transactions', 'payees');
+      void refresh(client, 'payees');
     },
-    onError: useRefresh(),
+    onError: useRefusal(`${name} is not ${id ? 'changed' : 'added'}`),
   });
 }
 
@@ -259,6 +279,8 @@ export function useDeleteSeries({ id, name }: Series, onDeleted?: () => Promise<
       toast.success(`${name} is deleted`);
       // First away from its page, which would say that there is no such series.
       await onDeleted?.();
+      // Before the lists are changed, because stopping one puts back what it had when it began.
+      await dropAnswersOnTheirWay(client);
       // Whoever goes back to it before the lists are here again must not find it.
       client.setQueryData(
         seriesQuery.queryKey,

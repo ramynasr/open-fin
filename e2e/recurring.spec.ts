@@ -50,6 +50,9 @@ test('rent shows what comes up, is marked as paid, and is then in the register',
   await dialog.getByRole('button', { name: 'Mark as paid' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(row(page, '-$2,301.23')).toContainText(`paid ${formatDate(today())}`);
+  // The button that was pressed is gone, so the table has the keyboard, on the same row.
+  await expect(page.getByRole('grid')).toBeFocused();
+  await expect(row(page, '-$2,301.23')).toHaveAttribute('data-active');
 
   // The menu of the row leads to the transaction, and the register has it too.
   await act(page, new RegExp(`^Actions for Rent, ${due}`), 'Open the transaction…');

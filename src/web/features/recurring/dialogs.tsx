@@ -82,7 +82,15 @@ export function useRecurringDialogs({ restingPlace, onDeleted }: Options) {
       case 'delete':
         return <DeleteDialog key={count} {...dialog} series={asked.series} onDeleted={onDeleted} />;
       case 'pay':
-        return <PayDialog key={count} {...dialog} occurrence={asked.occurrence} />;
+        return (
+          <PayDialog
+            key={count}
+            {...dialog}
+            occurrence={asked.occurrence}
+            // The button that was pressed goes with that. In the table the row is the active one.
+            focusOncePaid={restingPlace}
+          />
+        );
       case 'link':
         return <LinkPaymentDialog key={count} {...dialog} occurrence={asked.occurrence} />;
       case 'change':
@@ -133,7 +141,12 @@ interface Values {
   amount: number | null;
 }
 
-function PayDialog({ occurrence, ...dialog }: OccurrenceDialogProps) {
+function PayDialog({
+  occurrence,
+  focusOncePaid,
+  ...dialog
+}: OccurrenceDialogProps & { focusOncePaid: () => HTMLElement | null }) {
+  const isPaid = useRef(false);
   const { name, kind, currency, dueDate, expected } = occurrence;
   const pay = useSendOnce(usePay(occurrence));
   const check = zodResolver(occurrencePayment) as unknown as Resolver<Values>;
@@ -148,12 +161,16 @@ function PayDialog({ occurrence, ...dialog }: OccurrenceDialogProps) {
   return (
     <FormDialog
       {...dialog}
+      finalFocus={() => (isPaid.current ? focusOncePaid() : (dialog.finalFocus?.() ?? null))}
       title={`Mark ${name} as paid`}
       description={`Adds the transaction for what is due on ${formatDate(dueDate)}. If your bank brings it in anyway, wait for it or link it instead.`}
       submitLabel="Mark as paid"
       onSubmit={handleSubmit((values) =>
         pay.send(values as { date: string; amount: number }, {
-          onSuccess: () => dialog.onOpenChange(false),
+          onSuccess() {
+            isPaid.current = true;
+            dialog.onOpenChange(false);
+          },
         }),
       )}
       pending={formState.isSubmitting || pay.isSending}
