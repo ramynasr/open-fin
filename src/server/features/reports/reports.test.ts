@@ -1,10 +1,17 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import type { Db } from '../../../db/client.ts';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import { today } from '../../../shared/dates.ts';
-import { type Filter, filterToParams, toLedgerFilter } from '../../../shared/filters.ts';
+import {
+  type Filter,
+  filterFromParams,
+  filterToParams,
+  toLedgerFilter,
+} from '../../../shared/filters.ts';
 import {
   type Drill,
+  drillQuery,
   drillToParams,
   type Figure,
   type Report,
@@ -12,6 +19,7 @@ import {
   type ReportLinesPage,
   registerFilter,
   reportGroupings,
+  reportQuery,
 } from '../../../shared/reports.ts';
 import { ledgerLines } from '../../lib/ledger.ts';
 import {
@@ -164,20 +172,36 @@ describe('the seeded records, against separate SQL', () => {
   });
 });
 
+/** The lines the register shows for a link, which gets there as text in a URL. */
+const idsBehind = (db: Db, filter: Filter) => {
+  const arrived = filterFromParams(filterToParams(filter));
+  return ledgerLines(db, toLedgerFilter(arrived, 'all', today())).map(({ id }) => id);
+};
+
 it('links to a filter that finds the same lines, whatever the figure', async () => {
   const reference = readReference(db, true);
-  const everyone = { categories: reference.categories, accounts: reference.accounts };
+  const { categories, accounts, tags } = reference;
+  const everyone = { categories, accounts, tags };
   const { id: groceries = '', parentId } =
     reference.categories.find(({ name }) => name === 'Groceries') ?? {};
   const food = parentId as string;
+  const within = `date between '${lastYear}-03-10' and '${lastYear}-05-20'`;
+  // Which tag has lines in these dates depends on the day the seed is made on.
+  const [tag] = query(`select tag_id as id from line
+    join transaction_tags on transaction_id in (line.id, line.parent_id)
+    where side = 'expense' and ${within} group by 1 order by count(*) desc, 1 limit 1`);
   const filters: Filter[] = [
     {},
     { categoryIds: [groceries] },
     { categoryIds: [food, groceries] },
     { categoryIds: [groceries], exclude: ['categories'] },
     { untagged: true },
+    { tagIds: [tag?.id as string] },
+    { direction: 'out' },
   ];
-  const seen = { exact: 0, wider: 0 };
+  /** A period that the URL can still name after the range was changed. */
+  const outside = `${lastYear}-08`;
+  let exact = 0;
   for (const by of reportGroupings) {
     for (const part of filters) {
       const filter: Filter = {
@@ -189,6 +213,7 @@ it('links to a filter that finds the same lines, whatever the figure', async () 
       const { currency, groups } = found.currencies[0] as Report['currencies'][number];
       const drills: Drill[] = [
         { currency, period: `${lastYear}-05` },
+        { currency, period: outside },
         { currency, group: { keys: [groups[0]?.key ?? ''] } },
         { currency, group: { keys: [groups[0]?.key ?? ''], except: true } },
         { currency, part: 'refunds' },
@@ -198,20 +223,31 @@ it('links to a filter that finds the same lines, whatever the figure', async () 
       ];
       for (const drill of drills) {
         const query = new URLSearchParams({ currency, ...clean(drillToParams(drill)) });
-        const { items, total, kinds, range } = await linesOf(`${params}&${query}`);
+        const { items, total, range } = await linesOf(`${params}&${query}`);
         const { type, by, level, bucket, refunds } = found;
         const config = { type, by, level, bucket, refunds };
-        const link = registerFilter({ filter, config, drill, kinds, range, ...everyone });
-        const lines = ledgerLines(db, toLedgerFilter(link.filter, 'reports', today()));
-        const ids = lines.map(({ id }) => id);
+        const link = registerFilter({ filter, config, drill, range, ...everyone });
+        if (drill.period === outside) {
+          expect([link, total.count]).toEqual([null, 0]);
+          continue;
+        }
+        if (!link) throw new Error(`There is no link for ${JSON.stringify(drill)}`);
+        const ids = idsBehind(db, link.filter);
         const about = JSON.stringify([by, filter, drill, link]);
         expect(ids, about).toEqual(expect.arrayContaining(items.map(({ id }) => id)));
-        if (link.isExact) expect(ids.length, about).toBe(total.count);
-        seen[link.isExact ? 'exact' : 'wider'] += 1;
+        // It is wider only where the filter and the figure have nothing in common, or for lines that
+        // have a tag of the filter and another one: a filter has one list of tags.
+        const isTwoTags = by === 'tag' && filter.tagIds !== undefined && drill.group?.except;
+        expect(link.isExact || total.count === 0 || isTwoTags, about).toBe(true);
+        if (link.isExact) {
+          expect(ids.length, about).toBe(total.count);
+          if (ids.length > 0) exact += 1;
+        }
       }
     }
   }
-  expect(Math.min(seen.exact, seen.wider)).toBeGreaterThan(20);
+  // Those with lines: two empty lists are always the same.
+  expect(exact).toBeGreaterThanOrEqual(70);
 }, 30_000);
 
 it('pages through a quarter in small steps, without losing or repeating a line', async () => {
@@ -354,6 +390,31 @@ describe('a small set of records', () => {
       const { currencies } = await get<Report>(app, `?by=${by}&${march}`);
       expect(currencies[0]?.groups).toMatchObject([{ name, amount: 900 }]);
     }
+  });
+
+  it.each([
+    ['by=category&group=own_FOOD', 1],
+    ['by=category&group=not.own_FOOD', 5],
+    ['by=payee&group=none', 1],
+    ['by=payee&group=not.none', 5],
+    ['by=payee&group=none&category=own_FOOD', 1],
+    ['by=category&group=own_FOOD&payee=none', 1],
+  ])('links to the lines behind %s', async (text, count) => {
+    const { app, db } = sample;
+    const query = `${march}&currency=CAD&${text.replaceAll('FOOD', ids.food as string)}`;
+    const { items, total, range } = await get<ReportLinesPage>(app, `/lines?${query}`);
+    expect(total.count).toBe(count);
+    const params = Object.fromEntries(new URLSearchParams(query));
+    const link = registerFilter({
+      filter: filterFromParams(params),
+      config: reportQuery.parse(params),
+      drill: drillQuery.parse(params),
+      range,
+      ...readReference(db, true),
+    });
+    expect(link?.isExact).toBe(true);
+    const behind = idsBehind(db, link?.filter as Filter);
+    expect(behind.toSorted()).toEqual(items.map(({ id }) => id).toSorted());
   });
 
   it('applies the filter and the group together', async () => {

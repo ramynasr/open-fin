@@ -1,5 +1,6 @@
 import { Autocomplete } from '@base-ui/react/autocomplete';
 import type { ComponentProps } from 'react';
+import { none } from '@/shared/filters';
 import { foldText, nameKey } from '@/shared/names';
 import type { PayeeRef } from '@/shared/reference';
 import { Input } from '@/web/components/ui/input';
@@ -59,14 +60,17 @@ export function PayeeInput({ value, onChange, ...props }: PayeeInputProps) {
 type PayeePickerProps = PickerProps & {
   /** Leaves out the payees it is false for, unless they are chosen already. */
   offers?: (payee: PayeeRef) => boolean;
+  /** Offers "No payee", whose value is `none`. */
+  allowNone?: boolean;
 };
 
 /** Known payees only, for example to filter by them. */
-export function PayeePicker({ offers = () => true, ...props }: PayeePickerProps) {
+export function PayeePicker({ offers = () => true, allowNone, ...props }: PayeePickerProps) {
   const reference = useReference();
   const chosen = chosenIn(props);
   const options = (reference.data?.payees ?? [])
     .filter((payee) => chosen.includes(payee.id) || offers(payee))
     .map(toOption);
+  if (allowNone) options.unshift({ value: none, label: 'No payee' });
   return <OptionPicker {...props} options={options} source={reference} limit={shownAtOnce} />;
 }
