@@ -227,8 +227,8 @@ change their amounts, dates or categories, because the other modules rely on the
 
 ## Web conventions
 
-- Data fetching through TanStack Query. A query key starts with the name of its feature, which is
-  plain text: `['transactions', 'list', filter]`. Queries are made with `featureQuery` from
+- Data fetching through TanStack Query. A query key starts with the name of its feature, one of
+  those in `src/shared/features.ts`: `['transactions', 'list', filter]`. Queries are made with `featureQuery` from
   `src/web/lib/invalidation.ts`, which is `queryOptions` plus `dependsOn`: the other features whose
   records the answer is made from.
 
@@ -243,16 +243,20 @@ change their amounts, dates or categories, because the other modules rely on the
 
   A change says what it changed: `onSuccess: () => invalidate(queryClient, 'transactions')`, or
   several at once with `invalidate(queryClient, 'transactions', 'payees')`. That marks the queries of
-  those features and every query that depends on them. There is no central list: a feature adds its
-  routes, queries and invalidations without touching a shared file. Name every feature the answer
+  those features and every query that depends on them. No list says what depends on what: a feature
+  adds its routes, queries and invalidations without touching a shared file. Name every feature the answer
   reads from, as `dependsOn` is not followed any further. A query made without the helper, such as an
   infinite one, gives the same list in `meta: { dependsOn: [...] }`.
+  - `featureQuery` refuses `skipToken`. A query that has to wait uses `enabled`.
+  - Define a query once and share its options. A second one with the same key but without `meta`
+    takes the dependencies away from the first.
 - Requests go through the typed client in `src/web/lib/api.ts`: `send(api.reference.$get({ query }))`
-  gives what a success holds: its JSON, its text, or null for a 204. An endpoint with several
+  gives what a success holds: its JSON, its text, or null when it is empty, as for a 204. An endpoint with several
   successful answers gives a union of them. Every failure is an `ApiError` with a `message` fit to
   show, a `code`, the `details` if there are any, and the `status`, which is 0 (`unreachable`) when
   the server did not answer. Queries try again by themselves, except after a 4xx. Requests are also
-  sent while the browser is offline, because the server is often the same machine.
+  sent while the browser is offline, because the server is often the same machine. A download is a
+  plain link to the endpoint, `<a href="/api/…" download>`, not a `send()`.
 - Accounts, categories, tags and payees for pickers and names come from `useReference()`, one query
   for the whole app; never fetch these lists again. It includes closed and hidden records, so that
   an old transaction can name them: leave those out wherever something new is chosen.
@@ -297,9 +301,13 @@ invented data in all its states.
 - `MoneyInput` and `DatePicker` give null for an empty field and for text they cannot read. In the
   second case the browser also refuses to submit the form around them, so do not set `noValidate`.
 - In a form they take everything a `Controller` gives, and its error state:
-  `<MoneyInput {...field} aria-invalid={fieldState.invalid} />`. A `reset()` of the form also clears
-  text they could not read. Whoever holds the value may store it later, but must store it.
-- `DatePicker` takes `min` and `max`. `MoneyInput` refuses an amount typed in another currency than
+  `<MoneyInput {...field} aria-invalid={fieldState.invalid} />`. Whoever holds the value may store it
+  later, but must store it.
+- To empty a form that stays open, call `reset(values)` and give its fields another `key`, as the
+  "Form" section of the gallery does. Text a field could not read is null to the form, so a reset
+  from null to null does not reach the field. Outside a form, another `key` on the field clears such
+  text too. A bare `reset()` is only enough in a form that also has a `register`ed input.
+- `DatePicker` takes `min` and `max`. A date from before that lies outside them is kept. `MoneyInput` refuses an amount typed in another currency than
   its `currency`.
 - The value of `DateRangePicker` is a rule (`DateRangeSpec`), such as "the last 3 full quarters". Store
   the rule, and call `resolveRange(rule, today())` each time it is used. `describeRange` names it.

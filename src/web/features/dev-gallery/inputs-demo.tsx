@@ -1,10 +1,12 @@
-import { type ReactNode, useId, useState } from 'react';
+import { Fragment, type ReactNode, useId, useState } from 'react';
+import { Controller, useForm } from 'react-hook-form';
 import { type DateRangeSpec, resolveRange, today } from '@/shared/dates';
 import { DatePicker } from '@/web/components/date-picker';
 import { DateRangePicker } from '@/web/components/date-range-picker';
 import { Money, PrivacyProvider } from '@/web/components/money';
 import { MoneyInput } from '@/web/components/money-input';
 import { MonthSwitcher } from '@/web/components/month-switcher';
+import { Button } from '@/web/components/ui/button';
 import { Label } from '@/web/components/ui/label';
 import { Switch } from '@/web/components/ui/switch';
 
@@ -99,6 +101,69 @@ export function DateDemo() {
         </output>
       </div>
     </div>
+  );
+}
+
+const emptyRecord = { amount: null as number | null, date: null as string | null };
+
+/** The fields in a form, and how to empty one that stays open. */
+export function FormDemo() {
+  const { control, handleSubmit, reset } = useForm({ defaultValues: emptyRecord });
+  const [saved, setSaved] = useState('');
+  const [formKey, setFormKey] = useState(0);
+  const needed = { validate: (value: unknown) => value !== null };
+
+  function startAgain() {
+    reset(emptyRecord);
+    // Fields made anew also forget text they could not read, which the form never heard of.
+    setFormKey(formKey + 1);
+  }
+
+  return (
+    <form
+      aria-label="Record"
+      className="grid gap-4 rounded-xl border bg-card p-4 sm:grid-cols-2 lg:grid-cols-3"
+      onSubmit={handleSubmit((record) => {
+        setSaved(JSON.stringify(record));
+        startAgain();
+      })}
+    >
+      <Fragment key={formKey}>
+        <Field label="Record amount">
+          {(id) => (
+            <Controller
+              control={control}
+              name="amount"
+              rules={needed}
+              render={({ field, fieldState }) => (
+                <MoneyInput id={id} currency="CAD" {...field} aria-invalid={fieldState.invalid} />
+              )}
+            />
+          )}
+        </Field>
+        <Field label="Record date">
+          {(id) => (
+            <Controller
+              control={control}
+              name="date"
+              rules={needed}
+              render={({ field, fieldState }) => (
+                <DatePicker id={id} {...field} aria-invalid={fieldState.invalid} />
+              )}
+            />
+          )}
+        </Field>
+      </Fragment>
+      <div className="flex flex-wrap items-end gap-2">
+        <Button type="submit">Save and add another</Button>
+        <Button variant="outline" onClick={startAgain}>
+          Start again
+        </Button>
+      </div>
+      <output aria-label="Last saved" className="text-muted-foreground">
+        {saved || 'nothing yet'}
+      </output>
+    </form>
   );
 }
 

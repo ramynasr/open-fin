@@ -82,6 +82,31 @@ test.describe('in the gallery', () => {
     await expect(stored(page, 'Date in spring 2026')).toHaveText('2026-03-21');
   });
 
+  test('a form that starts again forgets text it could not read', async ({ page }) => {
+    const form = page.getByRole('form', { name: 'Record' });
+    const amount = form.getByRole('textbox', { name: 'Record amount' });
+    const date = form.getByRole('textbox', { name: 'Record date' });
+    await form.getByRole('button', { name: /^Money out/ }).press('Space');
+    await amount.fill('12x');
+    await date.fill('soon');
+    await form.getByRole('button', { name: 'Start again' }).press('Enter');
+    await expect(form.getByRole('button', { name: 'Start again' })).toBeFocused();
+    await expect(amount).toHaveValue('');
+    await expect(date).toHaveValue('');
+    await expect(form.getByRole('button', { name: /^Money out/ })).toBeVisible();
+
+    await form.getByRole('button', { name: 'Save and add another' }).press('Enter');
+    await expect(amount).toBeFocused();
+    await expect(amount).toHaveAttribute('aria-invalid', 'true');
+    await amount.fill('12.50');
+    await date.fill('9 mar 2026');
+    await page.keyboard.press('Enter');
+    await expect(form.getByRole('status', { name: 'Last saved' })).toHaveText(
+      '{"amount":-1250,"date":"2026-03-09"}',
+    );
+    await expect(amount).toHaveValue('');
+  });
+
   test('months step and jump, up to the first and last one', async ({ page }) => {
     await button(page, 'Previous month').click();
     await expect(button(page, /^November 2025/)).toBeVisible();
