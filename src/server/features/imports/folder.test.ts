@@ -408,6 +408,38 @@ describe('saving by itself', () => {
     expect(await imports()).toMatchObject([{ status: 'committed' }, { status: 'committed' }]);
   });
 
+  // Many banks have files like these, so what the last one was says nothing about the next.
+  it.each(['TD Canada Trust', 'Puffin Credit Union', null])(
+    'never happens to a file without names and numbers, nor is it given an account (%s)',
+    async (institution) => {
+      const accountId = addAccount(db, { name: 'Puffin', institution }).id;
+      await watch({ autoSave: true });
+      const lines = (day: number) =>
+        [
+          `04/0${day}/2026,TINY KETTLE,4.75,,95.25`,
+          `04/0${day + 1}/2026,PAY,,20.00,115.25`,
+          '',
+        ].join('\n');
+      drop('first.csv', lines(1));
+      await settle();
+      const [first] = await imports();
+      const seen = await call<ImportPreview>('GET', `/${first?.id}`);
+      const routes = seen.routes.map(({ key, currency }) => ({ key, currency, accountId }));
+      await confirm(seen.id, { routes });
+      await commit(seen.id, { profileName: 'Mine' });
+      expect(saved()).toBe(2);
+
+      drop('second.csv', lines(5));
+      await settle();
+      const [second] = await imports();
+      expect(second).toMatchObject({ fileName: 'second.csv', status: 'preview' });
+      const next = await call<ImportPreview>('GET', `/${second?.id}`);
+      expect(next.routes[0]).not.toHaveProperty('accountId');
+      expect(next.blockers).toContainEqual(expect.objectContaining({ about: 'account' }));
+      expect(saved()).toBe(2);
+    },
+  );
+
   it('looks at everything that the page of an import would point out', async () => {
     await teach();
     const clear = await upload(next, null);
