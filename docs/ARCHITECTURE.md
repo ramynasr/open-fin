@@ -2142,6 +2142,9 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
   the `freshApp` fixture instead: its own server and database for that one test, opened with
   `page.goto(freshApp.url)`. It costs a server start, so use it only for those cases.
 - One e2e run per checkout: a second one at the same time would delete the first one's databases.
+- `e2e/crawl.spec.ts` opens every page of the router at both widths, and fails on an error, a failed request,
+  a missing record or heading, and sideways scroll. A new page is in it without being listed. One with a
+  parameter needs a line in `e2e/pages.ts` that says which record of the demo data to open.
 - `page.goto('/path')` opens the built app. Routes that exist only in development are opened
   through the `devUrl` fixture.
 - Unit, API and e2e tests all run in the time zone `America/Toronto` (`vite.config.ts` and
