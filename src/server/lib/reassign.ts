@@ -113,19 +113,40 @@ export function reassignPayee(db: Db, from: string, to: string | null): string[]
 /** The rules that give this payee. A rule keeps the name of a payee, not its id. */
 export function rulesForPayee(db: Db, name: string) {
   const key = nameKey(name);
-  return db
-    .select({ id: rules.id, actions: rules.actions })
-    .from(rules)
-    .all()
-    .filter(({ actions: { payeeName } }) => payeeName !== undefined && nameKey(payeeName) === key);
+  return readableRules(db).filter(
+    ({ actions }) => typeof actions?.payeeName === 'string' && nameKey(actions.payeeName) === key,
+  );
 }
 
-/** Call it for a new name too, or a rule would bring the payee back under the old one. */
+/** Without those whose text is no JSON, which the owner sees on the page of the rules. */
+const readableRules = (db: Db) =>
+  db
+    .select({ id: rules.id, actions: rules.actions, conditions: rules.conditions })
+    .from(rules)
+    .where(sql`json_valid(${rules.actions}) and json_valid(${rules.conditions})`)
+    .all();
+
+/**
+ * Call it for a new name too, or a rule would bring the payee back under the old one. A rule that
+ * looks for exactly this payee goes on finding it, and keeps the old name when there is no new one.
+ */
 export function renamePayeeInRules(db: Db, from: string, to: string | null) {
   for (const { id, actions } of rulesForPayee(db, from)) {
     const { payeeName: _, ...others } = actions;
     const next = to === null ? others : { ...others, payeeName: to };
     db.update(rules).set({ actions: next }).where(eq(rules.id, id)).run();
+  }
+  if (to === null) return;
+  const key = nameKey(from);
+  for (const { id, conditions } of readableRules(db)) {
+    const payee = conditions?.payee;
+    if (payee?.field !== 'payee' || payee.match !== 'exact') continue;
+    const groups = payee.groups.map((group) =>
+      group.map((name) => (nameKey(name) === key ? to : name)),
+    );
+    if (JSON.stringify(groups) === JSON.stringify(payee.groups)) continue;
+    const next = { ...conditions, payee: { ...payee, groups } };
+    db.update(rules).set({ conditions: next }).where(eq(rules.id, id)).run();
   }
 }
 

@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../../db/client.ts';
 import {
@@ -212,6 +212,34 @@ it('follows a payee in rules, which know it by its name', () => {
   reassignPayee(db, next, null);
   expect(actionsOf(mine), 'or the rule would bring the payee back').toEqual({ reviewed: true });
   expect(actionsOf(other)).toEqual({ payeeName: 'Bakery', reviewed: true });
+});
+
+it('follows a payee in rules that look for exactly that one', () => {
+  const [old, next] = [addPayee(db, 'Grocer 042').id, addPayee(db, 'Grocer').id];
+  const add = (field: 'payee' | 'original', match: 'exact' | 'contains') => {
+    const payee = { field, match, groups: [['grocer 042'], ['Bakery']] };
+    const values = { name: 'R', conditions: { payee }, actions: { reviewed: true } };
+    return db.insert(rules).values(values).returning().get().id;
+  };
+  const groupsOf = (id: string) =>
+    db.select().from(rules).where(eq(rules.id, id)).get()?.conditions.payee?.groups;
+  const [mine, words, bankText] = [
+    add('payee', 'exact'),
+    add('payee', 'contains'),
+    add('original', 'exact'),
+  ];
+  // A rule that nobody can read is in nobody's way.
+  db.run(sql`insert into rules (id, name, conditions, actions, created_at, updated_at)
+    values ('broken', 'R', '{', 'null', '', '')`);
+  reassignPayee(db, old, next);
+  expect(groupsOf(mine)).toEqual([['Grocer'], ['Bakery']]);
+  for (const id of [words, bankText]) expect(groupsOf(id)).toEqual([['grocer 042'], ['Bakery']]);
+  reassignPayee(db, next, null);
+  expect(groupsOf(mine), 'the next import may bring the name again').toEqual([
+    ['Grocer'],
+    ['Bakery'],
+  ]);
+  db.delete(rules).run();
 });
 
 it('moves a tag, also where both were present', () => {
