@@ -5,6 +5,9 @@ exactly the lines that filter finds. The columns are in `exportColumns` of
 `src/server/features/transactions/export.ts`. Other tools may read this file by the names of its columns, so
 keep those names and their meaning, and add new columns at the end.
 
+`POST` to the same address exports the selected rows. It takes `{ "target": … }` as the bulk actions do: ids,
+or a filter with exceptions. The id of a split gives all its parts, and the id of a part gives that part alone.
+
 ## Rows
 
 - One row for each line. A transaction that is split has a row for each part and none for itself, so the

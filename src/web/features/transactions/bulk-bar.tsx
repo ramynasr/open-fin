@@ -22,7 +22,7 @@ import {
 import { Textarea } from '@/web/components/ui/textarea';
 import { useCreateTag } from '../tags/api';
 import { FlagMark, flagColours } from './cells';
-import { countRows, useBulkChange, useBulkDelete } from './queries';
+import { countRows, useBulkChange, useBulkDelete, useExport } from './queries';
 import type { Selected } from './use-selection';
 
 type FormName = 'category' | 'tags' | 'payee' | 'notes';
@@ -63,6 +63,7 @@ export function BulkBar({ selected, onDone }: BulkBarProps) {
   const onSaved = isEverything ? onDone : undefined;
   const change = useBulkChange();
   const remove = useBulkDelete();
+  const save = useExport();
   const [form, setForm] = useState<FormName | null>(null);
   const [isConfirming, setConfirming] = useState(false);
   const isBusy = change.isPending || remove.isPending;
@@ -136,6 +137,10 @@ export function BulkBar({ selected, onDone }: BulkBarProps) {
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => apply({ excludeFromReports: false })}>
             Count in reports
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem disabled={save.isPending} onClick={() => save.mutate(target)}>
+            Export as CSV
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem

@@ -7,20 +7,22 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { today } from '@/shared/dates';
 import { filterToParams } from '@/shared/filters';
-import type {
-  BulkChanges,
-  BulkResult,
-  BulkTarget,
-  RegisterFilter,
-  sortKeys,
-  Transaction,
-  TransactionCreate,
-  TransactionPage,
-  TransactionRow,
-  TransactionUpdate,
+import {
+  type BulkChanges,
+  type BulkResult,
+  type BulkTarget,
+  exportName,
+  type RegisterFilter,
+  type sortKeys,
+  type Transaction,
+  type TransactionCreate,
+  type TransactionPage,
+  type TransactionRow,
+  type TransactionUpdate,
 } from '@/shared/transactions';
-import { api, send } from '@/web/lib/api';
+import { api, send, sendForFile } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 
 export interface RegisterSort {
@@ -285,6 +287,24 @@ export function useBulkChange() {
       await refresh(client);
     },
     onError: reportError,
+  });
+}
+
+/** Downloads the selected rows as a file. They can be too many for a URL, so no link does it. */
+export function useExport() {
+  return useMutation({
+    mutationFn: (target: BulkTarget) =>
+      sendForFile(api.transactions.export.$post({ json: { target } })),
+    onSuccess(file) {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(file);
+      link.download = exportName(today());
+      link.click();
+      // The browser may still have to start on it.
+      setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+      toast.success(`Exported to ${link.download}`);
+    },
+    onError: ({ message }) => void toast.error(message),
   });
 }
 

@@ -160,6 +160,10 @@ export type BulkChanges = z.infer<typeof bulkChanges>;
 export const bulkUpdate = z.strictObject({ target: bulkTarget, changes: bulkChanges });
 /** `POST /api/transactions/bulk/delete` */
 export const bulkDelete = z.strictObject({ target: bulkTarget });
+/** `POST /api/transactions/export`, for the selected rows. With GET it takes the filter instead. */
+export const exportSelected = z.strictObject({ target: bulkTarget });
+/** What the file of an export is called. */
+export const exportName = (today: string) => `transactions-${today}.csv`;
 /** `POST /api/transactions/bulk/restore`, with the ids that the deletion gave. */
 export const bulkRestore = z.strictObject({ ids: z.array(idSchema).min(1) });
 

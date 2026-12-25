@@ -1,8 +1,10 @@
 import type { Db } from '../../../db/client.ts';
 import { accounts, categories, tags, transactions } from '../../../db/schema/index.ts';
 import { type CsvCell, csvLine, csvStart } from '../../../shared/csv.ts';
+import type { BulkTarget } from '../../../shared/transactions.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { type LedgerFilter, type LedgerLine, ledgerLines } from '../../lib/ledger.ts';
+import { ledgerFilterOf } from './read.ts';
 
 /** What a cell can need besides the line itself. */
 interface Names {
@@ -53,11 +55,28 @@ const rowsAtOnce = 1000;
 /**
  * The lines a filter finds as a CSV file, oldest first, with the parts of a split together. All of
  * them are read before the first is sent, so that a change made meanwhile cannot leave half of
- * itself in the file; the text is only made as fast as it is taken. `transactionIds` in the filter
- * exports exactly those.
+ * itself in the file; the text is only made as fast as it is taken.
  */
-export function exportTransactions(db: Db, filter: LedgerFilter): ReadableStream<Uint8Array> {
-  const lines = ledgerLines(db, filter).sort(
+export const exportTransactions = (db: Db, filter: LedgerFilter): ReadableStream<Uint8Array> =>
+  writeLines(db, ledgerLines(db, filter));
+
+/** The same for selected rows. What was deleted since is left out. */
+export function exportTarget(db: Db, target: BulkTarget): ReadableStream<Uint8Array> {
+  // The id of a part finds that part alone, as for the other actions on a selection.
+  if (target.kind === 'rows') {
+    return exportTransactions(db, { scope: 'all', transactionIds: target.ids });
+  }
+  const { filter, view, except } = target;
+  const left = new Set(except);
+  const lines = ledgerLines(db, ledgerFilterOf({ ...filter, view }));
+  return writeLines(
+    db,
+    lines.filter((line) => !left.has(line.transactionId)),
+  );
+}
+
+function writeLines(db: Db, found: LedgerLine[]): ReadableStream<Uint8Array> {
+  const lines = found.sort(
     (a, b) =>
       compare(a.date, b.date) || compare(a.transactionId, b.transactionId) || compare(a.id, b.id),
   );

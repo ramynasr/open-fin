@@ -10,6 +10,8 @@ import {
   bulkDelete,
   bulkRestore,
   bulkUpdate,
+  exportName,
+  exportSelected,
   type RestoredTransaction,
   transactionCreate,
   transactionListQuery,
@@ -19,7 +21,7 @@ import {
 import { emitChanged } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
 import { changeInBulk, removeInBulk } from './bulk.ts';
-import { exportTransactions } from './export.ts';
+import { exportTarget, exportTransactions } from './export.ts';
 import { ledgerFilterOf, listTransactions, readTransaction, totalTransactions } from './read.ts';
 import {
   createSavedFilter,
@@ -36,6 +38,12 @@ import {
 
 const param = validate('param', z.object({ id: idSchema }));
 
+const fileHeaders = () => ({
+  'Content-Type': 'text/csv; charset=utf-8',
+  'Content-Disposition': `attachment; filename="${exportName(today())}"`,
+  'Cache-Control': 'no-store',
+});
+
 // Later features react to a change, for example to match a bill, so read the answer afterwards.
 export const transactionsRoutes = new Hono()
   .get('/', validate('query', transactionListQuery.and(filterQuery)), (c) => {
@@ -47,12 +55,11 @@ export const transactionsRoutes = new Hono()
   )
   .get('/export', validate('query', transactionTotalsQuery.and(filterQuery)), (c) => {
     const filter = ledgerFilterOf(c.req.valid('query'));
-    return c.body(exportTransactions(c.var.db, filter), 200, {
-      'Content-Type': 'text/csv; charset=utf-8',
-      'Content-Disposition': `attachment; filename="transactions-${today()}.csv"`,
-      'Cache-Control': 'no-store',
-    });
+    return c.body(exportTransactions(c.var.db, filter), 200, fileHeaders());
   })
+  .post('/export', validate('json', exportSelected), (c) =>
+    c.body(exportTarget(c.var.db, c.req.valid('json').target), 200, fileHeaders()),
+  )
   .get('/saved', (c) => c.json(listSavedFilters(c.var.db)))
   .post('/saved', validate('json', savedFilterCreate), (c) =>
     c.json(createSavedFilter(c.var.db, c.req.valid('json')), 201),

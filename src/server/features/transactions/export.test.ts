@@ -12,6 +12,7 @@ import {
   testApp,
 } from '../../lib/testing.ts';
 import { exportColumns, exportTransactions } from './export.ts';
+import { listTransactions } from './read.ts';
 
 let db: Db;
 let app: ReturnType<typeof testApp>['app'];
@@ -19,6 +20,7 @@ beforeEach(() => {
   ({ db, app } = testApp());
 });
 
+const firstPage = { sort: 'date', order: 'asc', limit: 10 } as const;
 const download = (query = '') => app.request(`/api/transactions/export${query}`);
 const read = (text: string) =>
   Papa.parse<Record<string, string>>(text.slice(1).trimEnd(), { header: true }).data;
@@ -121,11 +123,41 @@ it('sends a long file in pieces, all from the moment it was asked for', async ()
   expect(sizes).toEqual([1, 1000, 1000, 500]);
 });
 
-it('can export chosen transactions, for when rows are selected', async () => {
+it('exports the selected rows: whole transactions, parts, or all that match but some', async () => {
   const accountId = addAccount(db).id;
-  const [first] = [1, 2, 3].map((amount) => addTransaction(db, { accountId, amount }).id);
-  const chosen = (transactionIds: string[]) =>
-    new Response(exportTransactions(db, { scope: 'all', transactionIds })).text();
-  expect((await chosen([first as string])).split('\r\n')).toHaveLength(3);
-  expect((await chosen([])).split('\r\n')).toHaveLength(2);
+  const tea = addCategory(db, 'Tea').id;
+  const add = (amount: number, rest: object = {}) =>
+    addTransaction(db, { accountId, amount, ...rest });
+  const [first, second, deleted] = [add(-100), add(-200, { reviewed: true }), add(-300)];
+  const parts = [{ amount: -400, categoryId: tea }, { amount: -500 }];
+  const split = add(-900, { parts });
+  const found = listTransactions(db, { categoryIds: [tea] }, firstPage).items;
+  const part = found[0]?.matchedPartIds?.[0];
+  await app.request(`/api/transactions/${deleted.id}`, { method: 'DELETE' });
+
+  const amounts = async (target: object) => {
+    const response = await app.request('/api/transactions/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target }),
+    });
+    expect(response.status).toBe(200);
+    const text = Buffer.from(await response.arrayBuffer()).toString();
+    return read(text)
+      .map((row) => Number(row.Amount))
+      .sort((a, b) => b - a);
+  };
+  const rows = (...ids: (string | undefined)[]) => amounts({ kind: 'rows', ids });
+  const matching = (filter: object, ...except: string[]) =>
+    amounts({ kind: 'matching', filter, except });
+  expect(await rows(first.id, deleted.id)).toEqual([-1]);
+  expect(await rows(split.id)).toEqual([-4, -5]);
+  expect(await rows(part, second.id)).toEqual([-2, -4]);
+  expect(await rows(part, split.id)).toEqual([-4, -5]);
+  expect(await matching({})).toEqual([-1, -2, -4, -5]);
+  expect(await matching({}, split.id, first.id)).toEqual([-2]);
+  expect(await matching({ categoryIds: [tea] })).toEqual([-4]);
+  expect(await matching({ categoryIds: [tea] }, split.id)).toEqual([]);
+  const toReview = { kind: 'matching', filter: {}, view: 'review', except: [first.id] };
+  expect(await amounts(toReview)).toEqual([-2, -4, -5]);
 });

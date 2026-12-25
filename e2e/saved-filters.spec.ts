@@ -131,3 +131,36 @@ test('saved filters are unpinned, replaced and deleted, also one that cannot be 
   await expect(pin(page, 'From elsewhere')).toHaveAttribute('aria-current', 'true');
   await expect(pin(page, 'Not reviewed')).toHaveCount(0);
 });
+
+test('selected rows are exported, and all that match but one', async ({ page, freshApp }) => {
+  await page.goto(`${freshApp.url}/transactions`);
+  const first = page.getByRole('checkbox', { name: /^Select (?!all)/ }).first();
+  await first.click();
+  /** The transactions in the file, where a split has a row for each part. */
+  const save = async () => {
+    await page.getByRole('button', { name: 'More' }).press('Enter');
+    await expect(page.getByRole('menu')).toBeVisible();
+    await page.keyboard.type('export');
+    await expect(page.getByRole('menuitem', { name: 'Export as CSV' })).toBeFocused();
+    const waiting = page.waitForEvent('download');
+    await page.keyboard.press('Enter');
+    const download = await waiting;
+    expect(download.suggestedFilename()).toBe(`transactions-${today()}.csv`);
+    const text = readFileSync(await download.path(), 'utf8');
+    expect(text.startsWith('\uFEFFDate,Payee,')).toBe(true);
+    await expect(page.getByText(/^Exported to transactions-/).first()).toBeVisible();
+    const { data } = Papa.parse<Record<string, string>>(text.slice(1).trimEnd(), { header: true });
+    return [...new Set(data.map((row) => row['Split ID'] || row.ID))];
+  };
+  const picked = await save();
+  expect(picked).toHaveLength(1);
+
+  await page.getByRole('checkbox', { name: 'Select all loaded rows' }).click();
+  await page.getByRole('button', { name: /^Select all [\d,]+ matching rows$/ }).click();
+  await first.click();
+  const others = await save();
+  const [count = ''] = (await totals(page).innerText()).match(/^[\d,]+/) ?? [];
+  expect(others).toHaveLength(Number(count.replace(',', '')) - 1);
+  expect(others).not.toContain(picked[0]);
+  await expectNoSidewaysScroll(page);
+});
