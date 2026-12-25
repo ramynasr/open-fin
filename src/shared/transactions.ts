@@ -59,9 +59,34 @@ const fields = {
   excludeFromReports: z.boolean(),
 };
 
+const { amount, categoryId, tagIds, notes, excludeFromPlan, excludeFromReports } = fields;
+/**
+ * A part of a split. One that is there already comes with its `id`, and besides its amount only
+ * needs what changes.
+ */
+const partInput = z
+  .strictObject({
+    id: idSchema,
+    amount,
+    categoryId,
+    tagIds,
+    notes,
+    excludeFromPlan,
+    excludeFromReports,
+  })
+  .partial()
+  .required({ amount: true });
+export type PartInput = z.infer<typeof partInput>;
+
+/** All parts of a split, which add up to its amount. None makes the transaction whole again. */
+const parts = z
+  .array(partInput)
+  .max(200, 'Use at most 200 parts')
+  .refine(({ length }) => length !== 1, 'A split has at least two parts');
+
 /** `POST /api/transactions`. What the owner enters by hand counts as reviewed unless it says no. */
 export const transactionCreate = z
-  .strictObject(fields)
+  .strictObject({ ...fields, parts })
   .partial()
   .required({ date: true, accountId: true, amount: true });
 export type TransactionCreate = z.infer<typeof transactionCreate>;
@@ -69,8 +94,11 @@ export type TransactionCreate = z.infer<typeof transactionCreate>;
 /** Better than `tagIds` for a change to tags that may be out of date: it leaves the others alone. */
 const tagChanges = { addTagIds: z.array(idSchema), removeTagIds: z.array(idSchema) };
 
-/** `PATCH /api/transactions/:id`: only what changes. `tagIds` replaces every tag. */
-export const transactionUpdate = z.strictObject({ ...fields, ...tagChanges }).partial();
+/**
+ * `PATCH /api/transactions/:id`: only what changes. `tagIds` replaces every tag. `parts` replaces the
+ * split, and existing parts that are left out go. The amount of a split changes along with them.
+ */
+export const transactionUpdate = z.strictObject({ ...fields, ...tagChanges, parts }).partial();
 export type TransactionUpdate = z.infer<typeof transactionUpdate>;
 
 /**
@@ -150,6 +178,8 @@ export interface TransactionPart {
   tagIds: string[];
   excludeFromPlan: boolean;
   excludeFromReports: boolean;
+  /** The exclusions that came with a transfer category and go when it does. */
+  derivedExclusions: ExclusionField[];
   /** The other side, when this is one half of a move between two accounts and that is not deleted. */
   transfer: TransferLink | null;
 }
@@ -174,8 +204,6 @@ export interface Transaction extends TransactionPart {
   status: (typeof transactionStatuses)[number];
   reviewed: boolean;
   flag: (typeof transactionFlags)[number] | null;
-  /** The exclusions that came with a transfer category and go when it does. */
-  derivedExclusions: ExclusionField[];
   recurringOccurrenceId: string | null;
   /** Empty unless it is split. The category of a split is null, and each part has its own. */
   parts: TransactionPart[];

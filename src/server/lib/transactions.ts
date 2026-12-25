@@ -96,14 +96,22 @@ export function createTransaction(db: Db, values: NewTransaction, by: ChangedBy)
 /**
  * Splits a transaction into parts and returns it. Parts with an `id` are changed, the others added,
  * and those left out deleted; no parts makes the transaction whole again. A split has no category
- * of its own, so its category goes, with the exclusions that came from it.
+ * of its own, so its category goes, with the exclusions that came from it. `amount` changes what the
+ * transaction and its parts add up to.
  */
-export function setParts(db: Db, transactionId: string, parts: NewPart[], by: ChangedBy): Row {
+export function setParts(
+  db: Db,
+  transactionId: string,
+  parts: NewPart[],
+  by: ChangedBy,
+  { amount }: { amount?: number } = {},
+): Row {
   return db.transaction((tx) => {
     const isParent = eq(transactions.id, transactionId);
-    const parent = tx.select().from(transactions).where(isParent).get();
-    if (!parent) fail(404, 'No such transaction');
-    if (parent.parentId) fail(422, 'A part of a split cannot be split again');
+    const before = tx.select().from(transactions).where(isParent).get();
+    if (!before) fail(404, 'No such transaction');
+    if (before.parentId) fail(422, 'A part of a split cannot be split again');
+    const parent = { ...before, amount: amount ?? before.amount };
     const total = parts.reduce((sum, part) => sum + part.amount, 0);
     if (parts.length > 0 && total !== parent.amount) {
       fail(422, 'The parts of a split must add up to its amount', { code: 'unbalanced_split' });
@@ -137,6 +145,9 @@ export function setParts(db: Db, transactionId: string, parts: NewPart[], by: Ch
     }
     writeChanges(tx, planned);
 
+    if (parent.amount !== before.amount) {
+      tx.update(transactions).set({ amount: parent.amount }).where(isParent).run();
+    }
     if (parts.length === 0 || !parent.categoryId) return parent;
     return tx
       .update(transactions)
