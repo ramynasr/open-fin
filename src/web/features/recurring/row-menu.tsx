@@ -13,7 +13,7 @@ interface SeriesMenuProps {
 
 export function SeriesMenu({ series, onAsk, isInTable }: SeriesMenuProps) {
   return (
-    <RowMenu id={menuId(series.id)} name={series.name} isInTable={isInTable}>
+    <RowMenu id={menuId(series.id)} name={series.name} shortcut={isInTable ? 'M' : undefined}>
       <DropdownMenuItem onClick={() => onAsk({ name: 'edit', series })}>Edit…</DropdownMenuItem>
       {/* For what falls due once, dismissing its only date says the same. */}
       {!series.ended && series.schedule?.every !== 'once' && (
@@ -46,7 +46,7 @@ export function OccurrenceMenu({ occurrence, onAsk, ...on }: OccurrenceMenuProps
     ? 'the series ends before this date'
     : occurrence.accountClosed && 'an account of the series is closed';
   return (
-    <RowMenu id={menuId(id)} name={`${name}, ${formatDate(dueDate)}`} isInTable>
+    <RowMenu id={menuId(id)} name={`${name}, ${formatDate(dueDate)}`} shortcut="M">
       {status === 'open' && (
         <>
           <DropdownMenuItem onClick={() => onAsk({ name: 'link', occurrence })}>

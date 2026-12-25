@@ -22,6 +22,7 @@ import type {
 } from '@/shared/transactions';
 import { api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
+import { useOfferRule } from '../rules/offer';
 
 export interface RegisterSort {
   id: (typeof sortKeys)[number];
@@ -62,6 +63,14 @@ export const transactionsQuery = (filter: RegisterFilter, { id: sort, desc }: Re
   });
 };
 
+/** One transaction by its id, whether or not a list has it. */
+export const transactionQuery = (id: string) =>
+  featureQuery({
+    queryKey: ['transactions', 'one', id],
+    dependsOn,
+    queryFn: () => send(api.transactions[':id'].$get({ param: { id } })),
+  });
+
 /** How many rows a filter finds, and what they add up to. */
 export const totalsQuery = (filter: RegisterFilter) => {
   const query = paramsOf(filter);
@@ -94,15 +103,17 @@ function updateRows(client: QueryClient, update: (rows: TransactionRow[]) => Tra
  */
 export function useSaveTransaction(id: string | undefined, onError: (error: Error) => void) {
   const client = useQueryClient();
+  const offerRule = useOfferRule();
   return useMutation({
     mutationFn: (json: TransactionCreate | TransactionUpdate) =>
       id
         ? send(api.transactions[':id'].$patch({ param: { id }, json }))
         : send(api.transactions.$post({ json: json as TransactionCreate })),
-    onSuccess: (saved) => {
+    onSuccess: (saved, json) => {
       updateRows(client, (rows) =>
         rows.map((row) => (row.id === saved.id ? merge(row, saved) : row)),
       );
+      if (id && json.categoryId !== undefined) offerRule(saved);
       void refresh(client);
     },
     onError,
@@ -155,6 +166,7 @@ const reverse = (
 /** Changes a row in every list at once, and takes that back when the server refuses it. */
 export function useEditRow() {
   const client = useQueryClient();
+  const offerRule = useOfferRule();
   const mutationKey = ['transactions', 'edit'];
 
   const show = (id: string, changes: RowChanges) =>
@@ -172,6 +184,9 @@ export function useEditRow() {
       // A list that is on its way would bring the old values back.
       await client.cancelQueries({ queryKey: allLists });
       show(row.id, changes);
+    },
+    onSuccess: (saved, { changes }) => {
+      if (changes.categoryId !== undefined) offerRule(saved);
     },
     onError(error, { row, changes }) {
       show(row.id, reverse(row, changes));
