@@ -133,6 +133,14 @@ export function updateItem(
     const item = findItem(tx, id, month, version);
     const next = { ...item, ...changes };
     if (next.rollover && item.startMonth === item.endMonth && !item.rollover) {
+      const later = readItems(tx).some(
+        (each) => isSameLine(each, item) && each.startMonth > item.startMonth,
+      );
+      if (later) {
+        fail(422, 'This changes again in the next month. Turn on rollover there.', {
+          code: 'changes_next',
+        });
+      }
       fail(422, 'What is planned for one month has no next month to roll over to', {
         code: 'once_only',
       });

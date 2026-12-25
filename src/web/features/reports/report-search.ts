@@ -75,8 +75,12 @@ export const noDrill = {
 const lastMonth: DateRangeSpec = { kind: 'last-full', count: 1, unit: 'month' };
 const lastYear: DateRangeSpec = { kind: 'recent', count: 12, unit: 'month' };
 
-/** What the search params ask for, with the defaults filled in. */
-export function readSearch(search: ReportSearch) {
+/** The day it was to the server when it made a report. Until there is one, that of the browser. */
+export const dayOf = (report: Pick<Report, 'today'> | undefined): string =>
+  report?.today ?? today();
+
+/** What to ask the server for. */
+export function readRequest(search: ReportSearch) {
   const config = reportQuery.parse(search);
   const { compare } = compareQuery.parse(search);
   // Net income always is a table of periods, with a row for each.
@@ -86,7 +90,13 @@ export function readSearch(search: ReportSearch) {
     dates: isOverTime ? lastYear : lastMonth,
     ...filterFromParams(search),
   };
-  const { from, to } = resolveRange(filter.dates, today());
+  return { config, filter, view, compare };
+}
+
+/** What the search params ask for on the day `today`, with the defaults filled in. See `dayOf`. */
+export function readSearch(search: ReportSearch, today: string) {
+  const { config, filter, view, compare } = readRequest(search);
+  const { from, to } = resolveRange(filter.dates, today);
   const isOneMonth = from !== null && periodOf(from, 'month') === periodOf(to, 'month');
   const charts = chartKinds.filter(
     // Tags overlap, so they are no shares of a whole.
@@ -100,7 +110,7 @@ export function readSearch(search: ReportSearch) {
   const saved: SavedReportConfig = { ...config, view, chart: search.chart, compare, filter };
   return {
     ...{ config, filter, view, charts, chart, compare, isOneMonth, saved },
-    ...{ drill, isOther },
+    ...{ drill, isOther, today },
   };
 }
 
@@ -164,8 +174,8 @@ export function describeReport({
 }
 
 /** The first and last day a report covers. */
-export const datesOf = ({ range: { from, to } }: Pick<Report, 'range'>) =>
-  `${from ? formatDate(from) : 'the first line'} to ${formatDate(to ?? today())}`;
+export const datesOf = ({ range: { from, to }, ...report }: Pick<Report, 'range' | 'today'>) =>
+  `${from ? formatDate(from) : 'the first line'} to ${formatDate(to ?? dayOf(report))}`;
 
 /** What a report is narrowed to besides its dates, for paper, where the filter bar is not. */
 export function describeFilter(

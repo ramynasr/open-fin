@@ -317,7 +317,10 @@ describe('a small set of records', () => {
       range: { from: '2026-03-01', to: '2026-03-31' },
       periods: ['2026-Q1'],
     });
-    expect((await get<Report>(sample.app, '?date=all')).range).toEqual({ from: null, to: today() });
+    const all = await get<Report>(sample.app, '?date=all');
+    expect(all).toMatchObject({ range: { from: null, to: today() }, today: today() });
+    const compared = await get<Report>(sample.app, `?compare=prior&${march}`);
+    expect(compared.today).toBe(today());
   });
 
   it('gives groups with names, colours and sub-categories, per currency', async () => {

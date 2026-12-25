@@ -249,3 +249,13 @@ test('the settings keep the focus and the place on the page', async ({ page, fre
   await page.reload();
   await expect(toggle).not.toBeChecked();
 });
+
+test('Back from the settings has the focus on what led there', async ({ page }) => {
+  await page.goto('/notifications');
+  const opener = page.getByRole('link', { name: 'Notification settings' });
+  await tabTo(page, opener);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'What you hear about' })).toBeVisible();
+  await page.goBack();
+  await expect(opener).toBeFocused();
+});

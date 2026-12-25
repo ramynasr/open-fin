@@ -139,10 +139,9 @@ describe('the comparison', () => {
     expect(build(lines, {}, { since: '2026-04-02' }).comparison.partlySince).toBe('2026-04-02');
   });
 
-  it('is nothing for a period that has not begun', () => {
-    const { comparison } = build(lines, { period: '2026-06' });
-    expect(comparison).toEqual({ spans: [], partlySince: null, missing: 'not-begun' });
-    expect(compared({ period: '2026-06' })).toEqual([null, []]);
+  it('is that of the current period in place of one that has not begun', () => {
+    expect(build(lines, { period: '2026-06' })).toEqual(build(lines, { period: '2026-05' }));
+    expect(build(lines, { period: '2027' })).toEqual(build(lines, { period: '2026' }));
   });
 
   it('is there for each group and its parts, also for one with nothing now', () => {
