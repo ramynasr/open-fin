@@ -27,7 +27,8 @@ import { ledgerLines, recordsBegin } from '../../lib/ledger.ts';
 import { readReference } from '../reference/service.ts';
 
 /** The accounts whose lines a report counts. Its records begin with the first line of these. */
-const scopeOf = ({ excluded }: ReportConfig) => (excluded === 'show' ? 'all' : 'reports');
+const scopeOf = ({ excluded }: Pick<ReportConfig, 'excluded'>) =>
+  excluded === 'show' ? 'all' : 'reports';
 
 /** One read: every line of the dates that counts, whatever the report is about. */
 function readLines(db: Db, config: ReportConfig, filter: Filter) {
@@ -66,12 +67,13 @@ export function readReport(
 export function readDetail(db: Db, query: DetailQuery, { dates, ...filter }: Filter): Detail {
   const on = today();
   const range = resolveRange(dates ?? { kind: 'all' }, on);
-  const scope = query.excluded === 'show' ? 'all' : 'reports';
+  const scope = scopeOf(query);
+  const since = recordsBegin(db, scope);
   const lines = ledgerLines(db, {
     ...toLedgerFilter(filter, scope, on),
     ...historyRange(range, on),
   });
-  return buildDetail(lines, query, readReference(db, true), { range, on, since: recordsBegin(db) });
+  return buildDetail(lines, query, readReference(db, true), { range, on, since });
 }
 
 /** A report as a file, with the name to save it under. */
