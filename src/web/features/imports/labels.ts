@@ -6,6 +6,7 @@ import type {
   ImportBatch,
   ImportBlocker,
   ImportCounts,
+  ImportRoute,
   ImportRow,
   Proposal,
   RowNote,
@@ -55,7 +56,8 @@ const questions: Partial<Record<string, string>> = {
     'Other dates in the file only make sense with the day and the month the other way round. Are these days right?',
   'amount missing': 'No column looks like the amount. Which one is it?',
   'amount several': 'More than one column has amounts. Is this the money that moved?',
-  'amount contradicted': 'The column of the amount looks like dates. Is this the money that moved?',
+  'amount contradicted':
+    'The amounts of these rows look like dates, or the rows are laid out another way than the rest. Is this the money that moved?',
   'decimal unproven':
     'A comma or a point can mean cents or thousands here. Are these amounts right?',
   'decimal contradicted':
@@ -67,11 +69,35 @@ const questions: Partial<Record<string, string>> = {
   'sign reversal':
     'These rows go against the others of their kind, like a refund does. Did the money go the way they say?',
   'words unproven': 'Which way did the money go in rows with these words?',
+  'rows unread': 'These rows have money in them but cannot be read. Import the file without them?',
 };
 
+type Named = Pick<ImportBlocker, 'about' | 'reason' | 'account'>;
+
 /** Null for one that this page does not know. It cannot be settled here then. */
-export const questionText = ({ about, reason }: ImportBlocker) =>
-  questions[`${about} ${reason}`] ?? null;
+export const questionText = ({ about, reason }: Named) => questions[`${about} ${reason}`] ?? null;
+
+/** Which account in the file a question is about, when the file has more than one. */
+export function accountText({ account }: Named, routes: ImportRoute[]): string | null {
+  if (!account?.accountKey || routes.length < 2) return null;
+  const { accountKey: key, currency } = account;
+  const isAlone = routes.filter((route) => route.key === key).length < 2;
+  return isAlone || !currency ? `account ${key}` : `account ${key} in ${currency}`;
+}
+
+const settled: Partial<Record<ImportBlocker['about'], string>> = {
+  ...{ date: 'the column with the date', dateOrder: 'the days', decimal: 'the cents' },
+  ...{ amount: 'the column with the amount', words: 'the words' },
+};
+/** What has to be settled before a question can be answered. */
+export const waitText = ({ waitsFor }: ImportBlocker) =>
+  waitsFor.length === 0
+    ? null
+    : `Settle ${listOf(waitsFor.map((about) => settled[about] ?? 'the other questions'))} first. That can change these rows.`;
+
+/** "a", "a and b", "a, b and c" */
+export const listOf = (names: (string | number)[]) =>
+  names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
 const tasks: Partial<Record<string, string>> = {
   account: 'Choose an account',
@@ -85,10 +111,14 @@ const tasks: Partial<Record<string, string>> = {
 };
 
 /** What is left to do before the import can be saved. */
-export const taskText = ({ about, reason }: ImportBlocker) =>
-  (questionText({ about, reason, lines: [], rows: 0 }) || reason === 'missing'
-    ? tasks[about]
-    : null) ?? `Something this page does not know is open (${about}, ${reason})`;
+export function taskText(blocker: ImportBlocker, routes: ImportRoute[]) {
+  const { about, reason } = blocker;
+  if (about === 'rows' && reason === 'unread') return 'Look at the rows that cannot be read';
+  const task = questionText(blocker) || reason === 'missing' ? tasks[about] : null;
+  if (!task) return `Something this page does not know is open (${about}, ${reason})`;
+  const account = accountText(blocker, routes);
+  return account ? `${task} in ${account}` : task;
+}
 
 export const roleLabels: Record<ColumnRole, string> = {
   none: 'Not used',

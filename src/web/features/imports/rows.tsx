@@ -13,7 +13,7 @@ import { plural } from '@/web/lib/plural';
 import { useReference } from '@/web/lib/reference';
 import { Choice } from './choice';
 import { actionLabel, noteLabels, problemLabels, proposalLabels } from './labels';
-import type { useRows } from './queries';
+import type { Decision, useRows } from './queries';
 import type { Changes } from './use-changes';
 
 const labelOf = ({ payeeName, description, line }: ImportRow) =>
@@ -33,9 +33,10 @@ export function Rows({
   chosen: Shown;
   onChoose: (chosen: Shown) => void;
 }) {
-  const { shown: preview, isPending: isChanging, decide } = changes;
+  const { shown: preview, isPending: isChanging, decide: send } = changes;
   const { proposed, lapsed } = preview;
-  const { rows, data, error, isPending, isCurrent } = query;
+  const { rows, data, error, isPending, isCurrent, plan } = query;
+  const decide = useCallback((decision: Decision) => send(decision, plan), [send, plan]);
   const { hasNextPage, isFetching, isFetchNextPageError } = query;
   const isSettled = isCurrent && !isChanging;
   // No page is added to rows that are about to be replaced, or that should have been.
@@ -259,7 +260,13 @@ function Explanation({ row, currency }: { row: ImportRow; currency: Currency }) 
   );
 }
 
-function ActionChoice({ row, onChange }: { row: ImportRow; onChange: Changes['decide'] }) {
+function ActionChoice({
+  row,
+  onChange,
+}: {
+  row: ImportRow;
+  onChange: (decision: Decision) => void;
+}) {
   const labels = { add: '', match: '', skip: '' };
   for (const action of row.actions) labels[action] = actionLabel(action, row);
   if (row.actions.length < 2) {

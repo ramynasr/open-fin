@@ -2,11 +2,11 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   CsvMapping,
-  ImportBatch,
   ImportBlocker,
   ImportPreview,
   ImportRow,
   ImportSetup,
+  SavedImport,
   UndoPlan,
 } from '@/shared/imports';
 import { PrivacyProvider } from '@/web/components/money';
@@ -23,11 +23,11 @@ afterEach(() => {
 const counts = {
   ...{ added: 1, restored: 0, matched: 1, duplicate: 1, deleted: 0, skipped: 0, invalid: 0 },
 };
-const batch: ImportBatch = {
+const batch: SavedImport = {
   ...{ id: testId(90), status: 'committed', source: 'file', fileName: 'march.csv', counts },
   ...{ accountIds: [testId(1)], firstDate: '2026-03-02', lastDate: '2026-03-16' },
   ...{ createdAt: '2026-03-20T15:00:00.000Z', committedAt: '2026-03-20T15:01:00.000Z' },
-  undoneAt: null,
+  ...{ undoneAt: null, slowRuleIds: [], kept: 0 },
 };
 const mapping: CsvMapping = {
   ...{ format: 'csv', delimiter: ',', skipRows: 0, hasHeader: true, date: 0, dateOrder: 'YMD' },
@@ -60,7 +60,7 @@ const blocker = (
   about: ImportBlocker['about'],
   reason: ImportBlocker['reason'],
   lines = [2],
-): ImportBlocker => ({ about, reason, lines, rows: 3 });
+): ImportBlocker => ({ about, reason, lines, rows: 3, waitsFor: [] });
 
 const row = (line: number, payeeName: string, rest: Partial<ImportRow> = {}): ImportRow => ({
   ...{ line, payeeName, accountId: testId(1), date: '2026-03-05', amount: -475 },
@@ -81,7 +81,7 @@ const rows = [
   row(4, 'Grocer', { proposal: 'duplicate', action: 'skip', actions: ['skip', 'add'], existing }),
 ];
 
-type Shown = ImportPreview | ImportBatch;
+type Shown = ImportPreview | SavedImport;
 type Request = Parameters<Parameters<typeof openPage>[1]>[0];
 
 /**
@@ -96,7 +96,11 @@ function open(start: Shown, answer: (request: Request, now: Shown) => unknown = 
     if (method === 'GET') {
       if (own !== undefined || path.endsWith('/undo')) return own;
       if (!path.endsWith('/rows')) return now;
-      const after = rows.filter(({ line }) => line > Number(query.get('cursor') ?? 0));
+      const wanted = query.get('proposal');
+      const after = rows.filter(
+        ({ line, proposal }) =>
+          line > Number(query.get('cursor') ?? 0) && (!wanted || proposal === wanted),
+      );
       return { items: after, nextCursor: null, plan: 'plan' in now ? now.plan : '' };
     }
     if (own instanceof Response) return own;
@@ -624,7 +628,7 @@ describe('the settings of a file', () => {
 
 describe('undoing', () => {
   const plan: UndoPlan = {
-    ...{ removed: 5, edited: 2, restored: 1, deletedAgain: 0, balances: 1, blockedBy: [] },
+    ...{ editedPlan: 'edited 0', removed: 5, edited: 2, restored: 1, deletedAgain: 0, balances: 1, blockedBy: [] },
   };
 
   it('says what goes, and asks about what was changed since', async () => {

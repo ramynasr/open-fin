@@ -17,10 +17,14 @@ export function useUndo() {
   const [asked, setAsked] = useState<{ batch: ImportBatch; plan: UndoPlan }>();
   const [open, setOpen] = useState(false);
   const plan = useUndoPlan();
-  const { undo, isPending } = useUndoImport(() => {
-    setOpen(false);
-    // The button that opened the dialog is gone.
-    focusPage();
+  const { undo, isPending } = useUndoImport({
+    onDone: () => {
+      setOpen(false);
+      // The button that opened the dialog is gone.
+      focusPage();
+    },
+    // The dialog says what there is now, and asks again.
+    onEdited: () => asked && ask(asked.batch),
   });
 
   function ask(batch: ImportBatch) {
@@ -56,7 +60,8 @@ export function useUndo() {
           } as const;
           void navigate(page).then(focusPage);
         } else {
-          undo({ id: asked.batch.id, ...(asked.plan.edited > 0 && { edited }) });
+          const { edited: count, editedPlan: expect } = asked.plan;
+          undo({ id: asked.batch.id, json: count > 0 ? { edited, expect } : {} });
         }
       }}
     >
