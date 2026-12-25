@@ -32,7 +32,9 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   reference.ts         the lists of accounts, categories, tags and payees behind the pickers
   reports.ts           report data from ledger lines; see "Reports"
   comparison.ts        what a period is compared with; see "Comparing periods"
+  goals.ts             the arithmetic of goals; see "Goals"
   search/              the text of the search box, to and from a filter; see "Search"
+  csv.ts               writes CSV files that a spreadsheet reads safely
   names.ts             the keys that keep names unique, and accent-free text for searching
   rules.ts             what a rule is, and the engine that runs rules; see "Rules"
   text-pattern.ts      regular expressions that somebody typed, matched in linear time
@@ -103,7 +105,9 @@ Requests for any other host name are refused, and so are changes sent by another
   reviewed state, flag and recurring link are the parent's; tags and exclusions of the parent
   apply to every row as well.
 - **Category kind**: `income`, `expense` or `transfer`; children inherit from the root.
-  Uncategorized lines take their kind from their sign, and one of zero is spending.
+  Uncategorized lines take their kind from their sign, and one of zero is spending. The category
+  decides first, and the sign only where there is no category to decide: a line of zero in an income
+  category still counts as income.
 - **Inclusion flags**: accounts and lines each carry `exclude_from_plan` and
   `exclude_from_reports`. A line counts in reports when neither its own nor its account's
   reports flag is set; same for the plan. A line gets both flags with a transfer category, whether
@@ -521,6 +525,11 @@ stays in the rules for it: such a rule finds nothing there, and the owner is tol
 `emitChanged(db, ids)`. Ids inside longer text, such as a `dedupe_key`,
 are not replaced.
 
+*Two transactions that become one*, as when an import finds that a row is there twice: what points to the one that
+goes has to move to the one that stays before it is deleted. That includes the link of a goal's entry
+(`goal_entries.transaction_id`), which the database would otherwise only empty. **This is not done yet:**
+nothing merges transactions so far. The import is to do it where it merges them, with a test.
+
 **Seed modules.** Add `src/db/seed/<feature>.ts` exporting `(context: SeedContext) => void` and list it
 in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.random`, never the clock
 or `Math.random()`, and look up earlier records by name. A module may link the base transactions to
@@ -558,7 +567,9 @@ change their amounts, dates or categories, because the other modules rely on the
   show, a `code`, the `details` if there are any, and the `status`, which is 0 (`unreachable`) when
   the server did not answer. Queries try again by themselves, except after a 4xx. Requests are also
   sent while the browser is offline, because the server is often the same machine. A download is a
-  plain link to the endpoint, `<a href="/api/…" download>`, not a `send()`.
+  plain link to the endpoint, `<a href="/api/…" download>`, not a `send()`. Only one that has to say
+  more than a URL holds, such as the selected rows, is a POST: see `useExport` in the queries of the
+  register.
 - Accounts, categories, tags and payees for pickers and names come from `useReference()`, one query
   for the whole app; never fetch these lists again. It includes closed and hidden records, so that
   an old transaction can name them: leave those out wherever something new is chosen.
@@ -720,8 +731,8 @@ validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 're
 - No `date` means every date, also future ones; `all` ends today.
 - A filter in a query names at most 300 records and has 300 characters of text, so that it fits in a
   URL. Over that, `filterQuery` answers 400 with the reason, and `tooMuchFor(filter)` gives it to a form
-  beforehand. A body does not have this limit: `filterSchema` takes a longer filter, so a saved report
-  can hold one, but a request for its figures is refused.
+  beforehand. A schema for a filter to store has the same limit, with `.superRefine(refuseTooMuch)`. What
+  is stored is read whatever its length: deleting a category puts the ones under it in its place.
   Longer lists of ids, for example the rows of a bulk action, go in the body of a request. The server
   takes headers up to 64 KB, or Node would drop such a request without a word.
 - On the page of an account, `inAccount(filter, id)` puts the account in every request, whatever the
@@ -789,6 +800,20 @@ one `Filter`. `src/shared/search/` has no state and no requests:
 
 A new field of `Filter` needs a term here too, or `printSearch` would lose it. Add it to `randomFilter` in
 `search.test.ts`, which then fails until the parser and the printer agree.
+
+**Saved filters** are kept in `saved_filters` as `registerFilterSchema` has them: dates as a rule, and with
+the view of what is left to review. One that can no longer be read is listed with `filter: null`, to be
+replaced or deleted. `storedIds` in `src/server/lib/reassign.ts` keeps their ids up to date; a deleted
+account goes from them with `forgetAccount`. A merge can make a filter ask for what it leaves out, as in
+"Food but not Food", which finds nothing. `withoutConflicts` in `src/server/lib/filter-conflicts.ts` then
+takes one of the two out, also where a category above or below is the cause. It is what the filter leaves
+out, unless the filter asks for all around that as well: then it would find more than it should. The answer
+to the merge names these filters and reports in `adjusted`, and the app tells the owner to look at them.
+The page of one account does not offer them, because they are for all
+accounts. `NameDialog` in `src/web/components/` asks for the name of a filter or a report.
+
+**The export** is described in `docs/transaction-export.md`. `exportTransactions` takes a filter and
+`exportTarget` the target of a bulk action. `src/shared/csv.ts` writes every CSV file of the app.
 
 ## Reports
 
@@ -869,9 +894,10 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   `nested` a row per group and sub-category with a column per period. Files are UTF-8 with a byte order
   mark, so that spreadsheets read accents, with CRLF line ends (RFC 4180), ISO dates, plain decimals and
   the currency in a column. `src/shared/csv.ts` puts an apostrophe before text that a spreadsheet would
-  run as a formula; amounts are written as numbers and never get one. The apostrophe stays in the file:
-  a payee called "-Fees" comes back as "'-Fees" when the file is imported again. Use `toCsv` from there
-  for any other CSV file the app writes, or `csvStart` and `csvLine` for one written bit by bit.
+  run as a formula; amounts are written as numbers and never get one. A spreadsheet shows the apostrophe:
+  a payee called "-Fees" is "'-Fees" there. `readCsvText` takes it off again when the app reads such a
+  file. Use `toCsv` from there for any other CSV file the app writes, or `csvStart` and `csvLine` for one
+  written bit by bit.
 - Two sub-categories can have one name, so both layouts have a `Parent` and a `Group id` beside `Group`.
   Net income has no groups, so there both are empty on every row, as they are on `Refunds` and `Total`.
   Refunds shown apart are a row of their own in `nested`, of the kind `Refunds`, and a column in `flat`.
@@ -1164,6 +1190,105 @@ data.
   seen it yet is refused with a 409 and the code `data_replaced`.
 - **A new table** needs nothing for the backup. The JSON export has every table by itself; leave out what is secret in
   `export.ts`, and add the table to the list in `docs/data-export.md`.
+
+## Goals
+
+A goal is an amount to save in one currency, that of its accounts. Its entries set money aside in an
+account or free it again. Nothing here moves money: no entry creates or changes a transaction, and
+balances, reports and spending do not know about goals. `src/shared/goals.ts` has the arithmetic, all of
+it pure and given today by the caller.
+
+| Entry | Set aside | Saved |
+|---|---|---|
+| `opening` (already saved), `contribute` | more | more |
+| `withdraw_spent`: spent on the goal | less | same |
+| `withdraw_released`: back for something else | less | less |
+
+**Available.** `available` = balance − what all goals have set aside in the account. `/api/accounts` gives
+`setAside`, `available` and the names of the `goals` for each account.
+
+- Money goes only into an active goal, an open account of the kind `cash` in the goal's currency, and never
+  more than the account has available. What comes out needs neither an active goal nor an open account.
+- Every change that sets more aside in an account follows the rules of a new entry. So does undoing a
+  withdrawal: to lower, move or delete one of a completed goal or from a closed account, the owner first
+  reopens the goal or the account, and the refusal says so.
+- A withdrawal can change into the other kind, for money that was taken back and then spent on the goal after
+  all, or grow, whatever the state of either. No other kind changes.
+- An account that goals use keeps its currency and kind, until another usual account or none (null) is
+  chosen and no entry is left there. An archived goal blocks nothing.
+- When the balance later falls below what is set aside, no entry changes. `available` is negative, the goal
+  says how much is missing, and more can go in only when there is money again. Taking out always works.
+- An entry is not in the future nor before the goal starts, and on no day does a goal have less than
+  nothing in an account. `opening` entries are always on the day the goal starts, and move with it.
+
+**The amount a month** is the owner's own (`manual`), or is worked out (`auto`): what was missing as the month
+began, shared over the months up to that of the target date, both included, and rounded up. So
+it stays the same during a month, however much goes in, and is worked out again for the next.
+
+**Ahead, on track or behind** (`goalPace`) compares two months: that of the target date, and the one in which the
+goal gets there at an even amount a month, from what is still missing this month. For `auto` the even amount is
+the target without the opening amount, shared over all months from the start to the target date.
+
+- The same month is on track, an earlier one ahead and a later one behind, by the months between.
+- It is worked out from the terms as they are now. A target that doubles halfway asks more of the months before
+  too, so the goal may be months behind at once, and that is right.
+- Past its target date a goal is behind by at least one month. At or over its target it is `reached`, also
+  without a target date. Otherwise it is null without one, and always null once the goal has ended.
+- A withdrawal for the goal itself changes nothing, and one for something else puts it back.
+
+**When it gets there** (`goalFinish`) takes it that the owner puts in what is due from now on. For `auto` that
+always is the month of the target date, until it has passed, also for a goal that is behind. The two do not
+disagree: `goalPace` says how the past went, and `goalFinish` where the amount that is due now leads. A goal that
+missed a month stays behind while the owner pays what is due, until the last payment, because it never has what the
+even amount would have saved by then. Where both are shown, the page has to say so: "from now on" with the
+amount of a goal that is behind.
+
+**In the plan.** `goalMonth(goal, entries, month, on)` gives one month of one goal:
+`{ due, contributed, released, counted }`. `counted` is what the plan takes off.
+
+| Month | `counted`, never below zero |
+|---|---|
+| over | `contributed` − `released`, what really went in |
+| this one and later | the larger of `due` and `contributed`, − `released` |
+
+- **A month that is over is a fact.** No change to the target, a date, the monthly amount or the state of a goal
+  changes it, and nothing is due in it any more. What a missed month left out is part of what is due later.
+- Only its entries are the facts, so a month that is over still changes in two ways: when one of its entries is
+  corrected, deleted or added with an earlier date, and when an account is deleted, which takes the entries
+  there along: six months of 100.00 are then 0.00.
+- **Releases** come off in full, not only up to the amount of the month: with 200.00 due, 500.00 in and 350.00 out,
+  150.00 counts. They do not have to go in again in the same month; the months after it make up for them.
+- For months to come, those before are taken to go as planned. The opening amount is in no month.
+
+`goalsInPlan(db, month, on)` in `src/server/lib/goals.ts` gives that of every goal with `includeInPlan`, and its
+`purchases` in the month.
+
+- **Spending from a goal.** The plan took the money off when it was set aside, so a purchase paid from it must
+  not count as spending again. `purchases` has the transactions that `withdraw_spent` entries are linked to, by
+  the date of the transaction, each with the amount to leave out of other spending. A purchase without a link
+  counts twice; nothing else can tell. Neither a deleted transaction nor one in another currency is in it.
+- **Never more than was spent.** All amounts of one transaction together, over all goals in the plan, are at
+  most what it counts as spending in the plan: 30.00 for a purchase of 30.00 with 100.00 linked to it, and
+  50.00 for one of 50.00 linked to two entries of 50.00, of which the first has it all. A transfer, income
+  and what is left out of the plan are not in it at all.
+- **A split** is named as a whole, with at most what its spending parts add up to. The plan has to choose
+  which of those parts, and so which categories, to reduce by the amount. That is for F23 to decide.
+- **Only the switch of the goal decides** whether it is part of the plan, for past months too. The switch only
+  changes what is shown: off and on again gives the same figures. That the account of a goal is left out of
+  the plan (`excludeFromPlan`) changes nothing in what the goal takes.
+
+**The end of a goal.** A completed goal keeps what is set aside until it is withdrawn, and takes no more.
+Archiving needs nothing set aside, and closes the entries. Reopening undoes either.
+
+**What goals refer to.** Deleting an account deletes its entries, after a question that names the goals with
+entries there; a goal that only took its money from there stays, without a usual account. An entry may point to a
+transaction (`transactionId`), only to remember it by: a change to the transaction never changes the entry.
+
+- `transaction` has `deleted` while it is in the bin. The link stays and is good again once it is restored, so a
+  form sends `transactionId` only when the owner chose another.
+- A link starts in the goal's currency. When the transaction later moves to an account in another one, its
+  `currency` says so: mark it as in another currency, and do not use its amount.
+- A whole transaction can be linked, not a single part of a split.
 
 ## Testing and gates
 

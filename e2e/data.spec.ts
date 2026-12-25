@@ -99,7 +99,7 @@ test('a file that is no backup is refused with a reason', async ({
   expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('422')]);
 });
 
-test('the JSON export has the records', async ({ page, freshApp }) => {
+test('the exports have the records', async ({ page, freshApp }) => {
   await page.goto(`${freshApp.url}/settings/data`);
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -108,6 +108,12 @@ test('the JSON export has the records', async ({ page, freshApp }) => {
   const { format, tables } = JSON.parse(readFileSync(await download.path(), 'utf8'));
   expect(format).toBe('open-fin-export');
   expect(tables.transactions.length).toBeGreaterThan(100);
+  const [csv] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('link', { name: 'Transactions, as CSV' }).click(),
+  ]);
+  expect(csv.suggestedFilename()).toMatch(/^transactions-.*\.csv$/);
+  expect(readFileSync(await csv.path(), 'utf8').split('\n').length).toBeGreaterThan(100);
   const backup = await page.request.get(`${freshApp.url}/api/data/backup`);
   expect(gunzipSync(await backup.body()).includes('open-fin-backup')).toBe(true);
 });

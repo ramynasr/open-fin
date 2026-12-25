@@ -42,7 +42,8 @@ type Answer<R> =
 
 /**
  * The body a request was answered with: JSON, text, or null when the answer has none, as with a 204.
- * Throws an `ApiError` for anything but a success. Not for downloads: link to those with a plain `<a href download>`.
+ * Throws an `ApiError` for anything but a success. Not for downloads: link to those with a plain `<a href download>`,
+ * or use `sendForFile`.
  */
 export async function send<R extends AnyResponse>(request: Promise<R>): Promise<Answer<R>> {
   let response: R;
@@ -63,6 +64,15 @@ export async function send<R extends AnyResponse>(request: Promise<R>): Promise<
   }
   const { code, message, details } = data.error;
   throw new ApiError(response.status, code, message, details);
+}
+
+/** `send` for a request that is answered with a file. A link does for a file that GET gives. */
+export async function sendForFile(request: Promise<AnyResponse>): Promise<Blob> {
+  const response = await request.catch(() => undefined);
+  if (!response?.ok) return send(request) as Promise<never>;
+  return response.blob().catch(() => {
+    throw new ApiError(0, 'unreachable', 'The file did not arrive in full');
+  });
 }
 
 /** Undefined for what the API never sends: broken or empty JSON, or a page from something between. */

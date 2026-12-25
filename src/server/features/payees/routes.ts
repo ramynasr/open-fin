@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { idSchema } from '../../../shared/ids.ts';
 import { payeeUpdate } from '../../../shared/payees.ts';
-import { mergeRequest } from '../../../shared/records.ts';
+import { type AdjustedFilter, mergeRequest } from '../../../shared/records.ts';
 import { emitChanged } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
 import { listPayees, readPayeeUsage, replacePayees, updatePayee } from './service.ts';
@@ -14,8 +14,9 @@ export const payeesRoutes = new Hono()
   .post('/merge', validate('json', mergeRequest), async (c) => {
     const { db } = c.var;
     const { fromIds, toId } = c.req.valid('json');
-    await emitChanged(db, replacePayees(db, fromIds, toId));
-    return c.body(null, 204);
+    const adjusted: AdjustedFilter[] = [];
+    await emitChanged(db, replacePayees(db, fromIds, toId, adjusted));
+    return adjusted.length > 0 ? c.json({ adjusted }) : c.body(null, 204);
   })
   .patch('/:id', param, validate('json', payeeUpdate), (c) => {
     updatePayee(c.var.db, c.req.valid('param').id, c.req.valid('json'));

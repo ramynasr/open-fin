@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { tags } from '../../../db/schema/index.ts';
 import { named } from '../../../shared/names.ts';
-import type { MergeRequest, Usage } from '../../../shared/records.ts';
+import type { AdjustedFilter, MergeRequest, Usage } from '../../../shared/records.ts';
 import type { TagRef } from '../../../shared/reference.ts';
 import type { TagCreate, TagItem, TagUpdate } from '../../../shared/tags.ts';
 import { fail } from '../../lib/errors.ts';
@@ -50,12 +50,17 @@ export function readTagUsage(db: Db, id: string): Usage {
 }
 
 /** Without `toId` the tags are deleted. Returns the ids for `emit('transactions.changed')`. */
-export function replaceTags(db: Db, fromIds: MergeRequest['fromIds'], toId?: string): string[] {
+export function replaceTags(
+  db: Db,
+  fromIds: MergeRequest['fromIds'],
+  toId?: string,
+  adjusted: AdjustedFilter[] = [],
+): string[] {
   return db.transaction((tx) => {
     if (toId) find(tx, toId);
     const changed = fromIds.flatMap((id) => {
       find(tx, id);
-      const ids = reassignTag(tx, id, toId ?? null);
+      const ids = reassignTag(tx, id, toId ?? null, adjusted);
       tx.delete(tags).where(eq(tags.id, id)).run();
       return ids;
     });

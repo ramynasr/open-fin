@@ -138,6 +138,7 @@ export function DataPage() {
           text="Your records as text, to read or to take elsewhere. These files cannot be restored. They always have the amounts, also while amounts are hidden on the screen."
         >
           <FileLink href="/api/data/export">Everything, as JSON</FileLink>
+          <FileLink href="/api/transactions/export">Transactions, as CSV</FileLink>
         </Section>
       </div>
 
