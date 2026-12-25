@@ -87,8 +87,9 @@ To use the app from other devices on your network:
 1. Set the password while the app still answers only on this machine.
 2. Choose how they reach it. **HTTPS is the safe way:** put a proxy that has a certificate on this machine, let it pass
    on the `Host` header and set `X-Forwarded-Proto` to `https`, and add the name you open to
-   `OPENFIN_ALLOWED_HOSTS`. `OPENFIN_HOST` stays as it is. The other way is to set `OPENFIN_HOST` to this machine's address on the network. That is plain HTTP, so others on
-   the network can read the password and your records on their way.
+   `OPENFIN_ALLOWED_HOSTS`. `OPENFIN_HOST` stays as it is. The other way is to set `OPENFIN_HOST` to this
+   machine's address on the network. That is plain HTTP, so others on the network can read the password and your
+   records on their way.
 3. Restart the app, and sign in on each device. It stays signed in for 90 days at most, or until you
    sign out there, change the password, or leave it unused for 30 days.
 
