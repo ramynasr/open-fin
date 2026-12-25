@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { cn } from 'cn';
-import { Bookmark, ChevronDown, Download } from 'lucide-react';
+import { Bookmark, CalendarRange, ChevronDown, Download } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { foldName } from '@/shared/names';
@@ -260,6 +260,9 @@ export function ReportActions({ search, state, saved, isCompared }: ReportAction
   const { type, bucket } = state.config;
   return (
     <>
+      <Link to="/reports/summary" className={cn(buttonVariants({ variant: 'outline' }))}>
+        <CalendarRange aria-hidden /> Monthly summary
+      </Link>
       <Link to="/reports/saved" className={cn(buttonVariants({ variant: 'outline' }))}>
         <Bookmark aria-hidden /> Saved reports
       </Link>

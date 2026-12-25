@@ -44,6 +44,8 @@ export interface FormDialogProps {
   size?: 'sm' | 'md' | 'lg';
   /** Buttons at the start of the footer, for example "Delete". */
   extraActions?: ReactNode;
+  /** Where the focus goes on opening. Without it, or for null, to the first thing that takes it. */
+  initialFocus?: () => HTMLElement | null;
   /** Where the focus goes on closing, for when the opener may be gone. Null: back to the opener. */
   finalFocus?: () => HTMLElement | null;
   children: ReactNode;
@@ -81,6 +83,7 @@ export function FormDialog({
   variant = 'dialog',
   size = 'md',
   extraActions,
+  initialFocus,
   finalFocus,
   children,
 }: FormDialogProps) {
@@ -160,7 +163,11 @@ export function FormDialog({
         else requestClose();
       }}
     >
-      <Content finalFocus={finalFocus} className={cn('gap-0 p-0', look, widths[variant][size])}>
+      <Content
+        initialFocus={initialFocus && (() => initialFocus() ?? true)}
+        finalFocus={finalFocus}
+        className={cn('gap-0 p-0', look, widths[variant][size])}
+      >
         {form}
       </Content>
       <ConfirmDialog
