@@ -155,6 +155,26 @@ describe('MoneyInput', () => {
     expect(onChange).toHaveBeenLastCalledWith(-5000);
   });
 
+  it('reads refused text again when the currency changes', () => {
+    const onChange = vi.fn();
+    const page = (currency: 'CAD' | 'USD') => (
+      <Held initial={null as number | null} onChange={onChange}>
+        {(value, change) => (
+          <MoneyInput aria-label="Amount" currency={currency} value={value} onChange={change} />
+        )}
+      </Held>
+    );
+    const { rerender } = render(page('CAD'));
+    const input = screen.getByRole<HTMLInputElement>('textbox');
+    fireEvent.change(input, { target: { value: 'US$50' } });
+    fireEvent.blur(input);
+    expect(onChange).not.toHaveBeenCalled();
+    rerender(page('USD'));
+    expect(onChange).toHaveBeenLastCalledWith(-5000);
+    expect(input.value).toBe('50.00');
+    expect(input.validationMessage).toBe('');
+  });
+
   it('counts only spaces as empty', () => {
     const { input, type, onChange } = setUp({ value: -100, required: true });
     type('  ');

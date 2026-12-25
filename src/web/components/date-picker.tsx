@@ -35,6 +35,10 @@ function hintFor(min?: string, max?: string) {
 /** A date, typed in several ways ("2026-03-09", "9 mar", "today") or taken from a calendar. */
 export function DatePicker({ value, onChange, min, max, ...props }: DatePickerProps) {
   const [open, setOpen] = useState(false);
+  // What was there before typing may lie outside the limits, and can be typed again.
+  const [original, setOriginal] = useState(value);
+  const isAllowed = (date: string) =>
+    date === original || ((!min || date >= min) && (!max || date <= max));
   const field = useTypedValue(
     {
       value,
@@ -42,13 +46,16 @@ export function DatePicker({ value, onChange, min, max, ...props }: DatePickerPr
       format: (date) => date,
       parse(text) {
         const date = parseDate(text, today());
-        return date && (!min || date >= min) && (!max || date <= max) ? date : null;
+        return date && isAllowed(date) ? date : null;
       },
+      rule: `${min} ${max}`,
+      onReplace: setOriginal,
       hint: hintFor(min, max),
     },
     props,
   );
   const [selected, first, last] = [toDay(field.current), toDay(min), toDay(max)];
+  const nearest = min && min > today() ? min : today();
 
   return (
     <InputGroup>
@@ -71,7 +78,7 @@ export function DatePicker({ value, onChange, min, max, ...props }: DatePickerPr
               mode="single"
               autoFocus
               selected={selected}
-              defaultMonth={selected ?? (max && max < today() ? last : first)}
+              defaultMonth={selected ?? toDay(max && max < nearest ? max : nearest)}
               startMonth={first}
               endMonth={last}
               disabled={[...(first ? [{ before: first }] : []), ...(last ? [{ after: last }] : [])]}

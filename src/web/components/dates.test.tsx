@@ -115,6 +115,45 @@ describe('DatePicker, limits', () => {
     expect(input.validationMessage).toBe('');
   });
 
+  it('takes that date again after it was deleted', () => {
+    const onChange = vi.fn();
+    render(
+      <Held<string | null> initial="2025-01-01" onChange={onChange}>
+        {(value, change) => (
+          <DatePicker aria-label="Date" {...limits} value={value} onChange={change} />
+        )}
+      </Held>,
+    );
+    type('Date', '');
+    type('Date', '2025-01-02');
+    expect(onChange.mock.calls).toEqual([[null]]);
+    type('Date', '2025-01-01');
+    expect(onChange).toHaveBeenLastCalledWith('2025-01-01');
+  });
+
+  it('reads refused text again when they change', () => {
+    const onChange = vi.fn();
+    const page = (min: string) => (
+      <DatePicker aria-label="Date" min={min} value={null} onChange={onChange} />
+    );
+    const { rerender } = render(page('2026-03-05'));
+    type('Date', '1 mar');
+    expect(onChange).not.toHaveBeenCalled();
+    rerender(page('2026-02-01'));
+    expect(onChange).toHaveBeenCalledWith('2026-03-01');
+  });
+
+  it.each([
+    ['today, inside them', { min: '2020-01-01', max: '2030-01-01' }, /May 2026/],
+    ['today, after the first date', { min: '2020-01-01' }, /May 2026/],
+    ['the first date, when that is to come', { min: '2027-02-01' }, /February 2027/],
+    ['the last date, when that has passed', { max: '2025-02-01' }, /February 2025/],
+  ])('opens the calendar at %s', async (_, props, month) => {
+    setUp(props);
+    press('Open the calendar');
+    expect(await screen.findByRole('grid', { name: month })).toBeTruthy();
+  });
+
   it('cannot be changed from the calendar while it is read-only', () => {
     setUp({ value: '2026-03-09', readOnly: true });
     expect(screen.getByRole<HTMLButtonElement>('button').disabled).toBe(true);

@@ -59,6 +59,7 @@ export function MoneyInput({
         if (!signed) return amount < 0 ? null : amount;
         return amount < 0 || text.includes('+') || direction === 'in' ? amount : -amount;
       },
+      rule: `${currency} ${signed}`,
       hint: `Enter an amount${example}`,
     },
     props,

@@ -18,6 +18,8 @@ interface TypedValue<T> {
   format: (value: T) => string;
   /** Null when the text is not clearly a value. */
   parse: (text: string) => T | null;
+  /** Names what `parse` depends on, such as a currency. Refused text is read again on a change. */
+  rule?: string;
   /** What to tell someone whose text cannot be read. */
   hint: string;
   /** Told when a value from outside, or a reset, takes the place of what was typed. */
@@ -29,11 +31,15 @@ interface TypedValue<T> {
  * until the field is left. While it cannot be read the value is null, and the browser refuses to
  * submit the form around it, so that a typing mistake is never saved as an empty field.
  *
- * The owner of the value may store it later, as a router does with search params. What comes back
- * is compared with what was sent, so that it does not replace text that is still being typed.
+ * The owner of the value may store it later, as a router does with search params. While the text is
+ * being typed, a value that comes back is compared with what was sent, so that it does not replace
+ * the text. After that the field shows every value it is given.
+ *
+ * A change from null to null cannot be seen here. To clear text that cannot be read, or a form with
+ * `reset(values)`, give the field or the form another `key`.
  */
 export function useTypedValue<T>(
-  { value, onChange, format, parse, hint, onReplace }: TypedValue<T>,
+  { value, onChange, format, parse, rule, hint, onReplace }: TypedValue<T>,
   { ref, onBlur, ...props }: TypedFieldProps,
 ) {
   const input = useRef<HTMLInputElement>(null);
@@ -47,7 +53,7 @@ export function useTypedValue<T>(
     seen: value,
     /** Values the owner was told about and has not given back yet, oldest first. */
     sent: [] as (T | null)[],
-    ref,
+    isTyping: false,
     wasLeft: false,
   });
   const [state, setState] = useState(fresh);
@@ -58,14 +64,13 @@ export function useTypedValue<T>(
   }
 
   if (value !== state.seen) {
-    const answered = state.sent.indexOf(value);
-    if (answered === -1) replace();
-    else setState({ ...state, ref, seen: value, sent: state.sent.slice(answered + 1) });
-  } else if (ref !== state.ref) {
-    // A reset from null to null is only visible in the `ref` that react-hook-form's Controller
-    // gives: a new one after each reset. It always comes with a name, unlike an inline function.
-    if (typeof ref === 'function' && props.name && state.current === null) replace();
-    else setState({ ...state, ref });
+    const answered = state.isTyping ? state.sent.indexOf(value) : -1;
+    if (answered === -1 && value !== state.current) replace();
+    else {
+      // Without an answer to wait for, the owner and the field agree.
+      const sent = answered === -1 ? [] : state.sent.slice(answered + 1);
+      setState({ ...state, seen: value, sent });
+    }
   }
 
   const onReset = useEffectEvent(replace);
@@ -79,17 +84,24 @@ export function useTypedValue<T>(
   const isUnreadable = state.current === null && state.text !== '';
   useEffect(() => input.current?.setCustomValidity(isUnreadable ? hint : ''), [isUnreadable, hint]);
 
-  function send(next: T | null, text: string) {
-    if (next === state.current) return setState({ ...state, text });
-    setState({ ...state, text, current: next, sent: [...state.sent, next] });
-    onChange(next);
+  function send(next: T | null, text: string, isTyping: boolean) {
+    const sent = next === state.current ? state.sent : [...state.sent, next];
+    setState({ ...state, text, isTyping, current: next, sent });
+    if (next !== state.current) onChange(next);
   }
+
+  const readAgain = useEffectEvent(() => {
+    const next = isUnreadable ? parse(state.text) : null;
+    if (next !== null) send(next, state.isTyping ? state.text : format(next), state.isTyping);
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the rule is what `parse` goes by
+  useEffect(() => readAgain(), [rule]);
 
   return {
     /** What the field stands for now, which the owner may not have stored yet. */
     current: state.current,
     /** Changes the value other than by typing. */
-    set: (next: T) => send(next, format(next)),
+    set: (next: T) => send(next, format(next), false),
     input: {
       ...props,
       ref: input,
@@ -98,7 +110,7 @@ export function useTypedValue<T>(
       onChange(event: ChangeEvent<HTMLInputElement>) {
         // Only spaces is nothing, also for `required`.
         const text = event.target.value.trim() && event.target.value;
-        send(text ? parse(text) : null, text);
+        send(text ? parse(text) : null, text, true);
       },
       onBlur(event: FocusEvent<HTMLInputElement>) {
         const { current, text, sent } = state;
@@ -106,6 +118,7 @@ export function useTypedValue<T>(
           ...state,
           text: current === null ? text : format(current),
           sent: current === value ? [] : sent,
+          isTyping: false,
           wasLeft: true,
         });
         onBlur?.(event);
