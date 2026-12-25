@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { randomFor } from '../db/seed/index.ts';
 import { addPeriods, daysInRange, periodRange } from './dates.ts';
 import type { LedgerLine } from './ledger.ts';
+import type { Currency } from './money.ts';
 import {
   buildPlan,
   type CurrencyPlan,
@@ -82,7 +83,8 @@ const settings = (rest: Partial<PlanSettings>): PlanSettings => ({
   ...rest,
 });
 const source = (rest: Partial<PlanSource> = {}): PlanSource => ({
-  ...{ lines: [], occurrences: [], items: [], goals: [], purchases: [], settings: [] },
+  ...{ lines: [], occurrences: [], items: [], goals: [], settings: [] },
+  ...{ purchases: [], movedToGoals: new Map() },
   customIncome: new Map(),
   accounts: [
     { id: 'chequing', currency: 'CAD' },
@@ -151,6 +153,22 @@ describe('a whole month', () => {
     ]);
     const nothing = buildPlan(source(), { month: '2026-06', on }, 'USD');
     expect(nothing).toMatchObject([{ currency: 'USD', isEmpty: true, available: 0 }]);
+  });
+
+  it('leads with the default currency only among equals', () => {
+    const dollars = { currency: 'USD', accountId: 'dollars' } as const;
+    const both = [line('2026-06-02', -500, 'fun', dollars), line('2026-06-03', -100, 'fun')];
+    const leads = (first: Currency, lines: LedgerLine[]) =>
+      buildPlan(source({ lines }), { month: '2026-06', on }, first).map(({ currency }) => currency);
+    expect(leads('USD', both)).toEqual(['USD', 'CAD']);
+    expect(leads('CAD', both)).toEqual(['CAD', 'USD']);
+    // Income that is only listed is nothing to lead with.
+    const listed = [line('2026-06-02', 900, null), ...both.slice(0, 1)];
+    expect(leads('CAD', listed)).toEqual(['USD', 'CAD']);
+    // Nobody can have a plan in a currency that no account has.
+    const accounts = [{ id: 'dollars', currency: 'USD' as const }];
+    const none = buildPlan(source({ accounts }), { month: '2026-06', on }, 'CAD');
+    expect(none.map(({ currency }) => currency)).toEqual(['USD']);
   });
 });
 
@@ -223,6 +241,15 @@ describe('income and bills', () => {
     const into = line('2026-06-03', 10_000, 'moved', { inPlan: true });
     const counted = plan({ lines: [{ ...out, inPlan: true }, into] });
     expect(figures(counted)).toEqual([10_000, 30_000, 0, 0, 0, -20_000]);
+  });
+
+  it('counts what a transfer put into a goal with the goal, and the rest as a bill', () => {
+    const out = line('2026-06-02', -50_000, 'moved', { inPlan: true });
+    const goal = { id: 'trip', name: 'Trip', currency: 'CAD', due: 0, released: 0 } as const;
+    const goals = [{ ...goal, contributed: 20_000, counted: 20_000 }];
+    const june = plan({ lines: [out], goals, movedToGoals: new Map([[out.id, 20_000]]) });
+    expect(figures(june)).toEqual([0, 30_000, 20_000, 0, 0, -50_000]);
+    expect(june.bills.rows).toMatchObject([{ amount: 30_000, toGoals: 20_000 }]);
   });
 
   it('leaves out what the series is left out of, paid or not, and does not call it spending', () => {

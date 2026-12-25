@@ -1,4 +1,18 @@
-import { and, eq, exists, inArray, isNotNull, isNull, lt, ne, notExists, sql } from 'drizzle-orm';
+import {
+  and,
+  eq,
+  exists,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  ne,
+  not,
+  notExists,
+  or,
+  sql,
+} from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
@@ -9,6 +23,7 @@ import {
 } from '../../../db/schema/index.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { linkOccurrences } from '../../lib/transactions.ts';
+import { isRefundCredit } from '../refunds/read.ts';
 import { readClosings } from './closed-accounts.ts';
 import type { SeriesRow } from './generate.ts';
 import { type Match, matchPayments, type OpenOccurrence, type Payment } from './matching.ts';
@@ -137,11 +152,38 @@ function reopenUnpaid(db: Db) {
   );
 }
 
-/** What is left out because an account is closed only gets what nothing else can have. */
-function matchOpen(db: Db, payments: Payment[]): Match[] {
+/**
+ * What each of these transactions pays, where matching would not find that by itself if the payment
+ * came again. Such a link is gone for good with its transaction. Those that were deleted count too.
+ */
+export function linksToLose(db: Db, transactionIds: Iterable<string>): Map<string, string> {
+  const paid = db
+    .select({ ...payment, occurrenceId: sql<string>`${transactions.recurringOccurrenceId}` })
+    .from(transactions)
+    .where(
+      and(inIds(transactions.id, transactionIds), isNotNull(transactions.recurringOccurrenceId)),
+    )
+    .all();
+  if (paid.length === 0) return new Map();
+  const ids = paid.map(({ occurrenceId }) => occurrenceId);
+  const found = new Map(
+    matchOpen(db, paid, ids).map((match) => [match.transactionId, match.occurrenceId]),
+  );
+  return new Map(
+    paid.flatMap(({ id, occurrenceId }) =>
+      found.get(id) === occurrenceId ? [] : [[id, occurrenceId]],
+    ),
+  );
+}
+
+/**
+ * What is left out because an account is closed only gets what nothing else can have. `reopened` are
+ * occurrences to take for open ones, unless nothing is due on them any more.
+ */
+function matchOpen(db: Db, payments: Payment[], reopened: string[] = []): Match[] {
   const closedFrom = readClosings(db);
   const isRefused = readRefusals(db);
-  const { due = [], hidden = [] } = Object.groupBy(readOpen(db), (each) => {
+  const { due = [], hidden = [] } = Object.groupBy(readOpen(db, reopened), (each) => {
     const closed = closedFrom(each);
     return closed && each.dueDate >= closed ? 'hidden' : 'due';
   });
@@ -151,7 +193,10 @@ function matchOpen(db: Db, payments: Payment[]): Match[] {
   return [...matches, ...matchPayments(left, hidden, isRefused)];
 }
 
-const readOpen = (db: Db): (OpenOccurrence & Pick<SeriesRow, 'toAccountId'>)[] =>
+const readOpen = (
+  db: Db,
+  reopened: string[],
+): (OpenOccurrence & Pick<SeriesRow, 'toAccountId'>)[] =>
   db
     .select({
       id: occurrences.id,
@@ -166,12 +211,23 @@ const readOpen = (db: Db): (OpenOccurrence & Pick<SeriesRow, 'toAccountId'>)[] =
     })
     .from(occurrences)
     .innerJoin(series, eq(series.id, occurrences.seriesId))
-    .where(and(eq(occurrences.status, 'open'), isNotNull(series.payeeId)))
+    .where(
+      and(
+        or(
+          eq(occurrences.status, 'open'),
+          and(
+            inIds(occurrences.id, reopened),
+            or(isNull(series.endDate), gte(series.endDate, occurrences.dueDate)),
+          ),
+        ),
+        isNotNull(series.payeeId),
+      ),
+    )
     .all();
 
 /**
- * The transactions near an open occurrence of their payee that pay nothing yet. Each occurrence looks
- * its few days up in the index on payee and date. The `+` keeps SQLite from the one on account and
+ * The transactions near an open occurrence of their payee that pay nothing yet, and are no refund the
+ * owner waited for. Each occurrence looks its few days up in the index on payee and date. The `+` keeps SQLite from the one on account and
  * date, which would give it every row of the account in those days.
  */
 function readPayments(db: Db): Payment[] {
@@ -188,6 +244,7 @@ function readPayments(db: Db): Payment[] {
         sql`${transactions.date} between ${days('-')} and ${days('+')}`,
         sql`+${transactions.accountId} = ${series.accountId}`,
         isNull(transactions.recurringOccurrenceId),
+        not(isRefundCredit),
         isLive,
       ),
     )

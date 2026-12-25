@@ -7,7 +7,9 @@ import { seedGoals } from './goals.ts';
 import { seedNotifications } from './notifications.ts';
 import { seedPlan } from './plan.ts';
 import { seedRecurring } from './recurring.ts';
+import { seedRefunds } from './refunds.ts';
 import { seedRules } from './rules.ts';
+import { seedSaved } from './saved.ts';
 import { seedSync } from './sync.ts';
 import { seedTrackers } from './trackers.ts';
 
@@ -33,6 +35,8 @@ const seedModules: SeedModule[] = [
   { name: 'trackers', run: seedTrackers },
   { name: 'goals', run: seedGoals },
   { name: 'plan', run: seedPlan },
+  { name: 'saved', run: seedSaved },
+  { name: 'refunds', run: seedRefunds },
   // Last, because it looks at everything the others made.
   { name: 'notifications', run: seedNotifications },
 ];

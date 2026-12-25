@@ -20,6 +20,8 @@ On `main` today:
 - **Trackers**: watch chosen categories, payees or tags against a monthly target.
 - **Recurring bills and income**, and the balance they lead to.
 - **Savings goals**: set a part of an account aside, and see what is left to spend.
+- **A monthly plan**: expected income, less bills, savings goals and what you plan per category, and what is
+  left to spend this month and per day. What came in and went out opens the transactions behind it.
 - **Net worth** of cash and debt accounts.
 - **Import** of CSV, OFX and QFX files, with a preview, a check for duplicates and undo.
 - **Bank connections** through a provider you sign up for, which works with the SimpleFIN protocol. You check the
@@ -27,7 +29,7 @@ On `main` today:
 - **Overview and notices**: cards you can arrange, and news such as a large expense or a low balance.
 - **Backups** that can be restored from inside the app, an export of everything, and a switch that hides amounts.
 
-Still to come in v1: profiles for more Canadian banks, a monthly plan and expected refunds.
+Still to come in v1: profiles for more Canadian banks and expected refunds.
 
 Not in v1: investments, valued assets such as property and vehicles, and tax reports.
 

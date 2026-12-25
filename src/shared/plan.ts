@@ -1,7 +1,7 @@
 import { addPeriods, type DateRange, daysLeft, periodOf, periodRange } from './dates.ts';
 import { type Filter, none, tooMuchFor } from './filters.ts';
 import { countsIn, type LedgerLine } from './ledger.ts';
-import { type Currency, currencies, defaultCurrency } from './money.ts';
+import { type Currency, currencies, defaultCurrency, leadingFirst } from './money.ts';
 import type { OccurrenceStatus, SeriesKind } from './recurring.ts';
 import { fullPeriods } from './report-table.ts';
 import { divide } from './rounding.ts';
@@ -123,6 +123,8 @@ export interface PlanSource {
   goals: readonly PlanGoal[];
   /** What was paid from goals, over all the dates of the lines. */
   purchases: readonly { transactionId: string; amount: number }[];
+  /** What was put into goals with a transfer, by the line that went out. See `transfersToGoals`. */
+  movedToGoals: ReadonlyMap<string, number>;
   settings: readonly PlanSettings[];
   customIncome: ReadonlyMap<Currency, number>;
   accounts: readonly { id: string; currency: Currency }[];
@@ -248,16 +250,20 @@ export interface PlacedLine extends Place {
   line: LedgerLine;
   /** The part of it that was paid from goals, which the plan took off as it was set aside. */
   fromGoals: number;
-  /** For income what came in, and for the others what went out, less `fromGoals`. */
+  /** The part of a transfer that went into goals, which count it. */
+  toGoals: number;
+  /** For income what came in, and for the others what went out, less `fromGoals` and `toGoals`. */
   counted: number;
 }
 
 /**
  * Puts every line in its place. What was paid from a goal comes off the spending of its transaction. Of
  * a split, that is the parts with money going out, in the order they are stored, each to nothing before
- * the next. Money that came back and income are left as they are.
+ * the next. Money that came back and income are left as they are. What a transfer put into a goal counts
+ * with the goal, and comes off the transfer.
  */
-function placeLines({ lines, occurrences, purchases }: PlanSource): PlacedLine[] {
+function placeLines(source: PlanSource): PlacedLine[] {
+  const { lines, occurrences, purchases, movedToGoals } = source;
   const byId = new Map(occurrences.map((occurrence) => [occurrence.id, occurrence]));
   const left = new Map<string, number>();
   for (const { transactionId, amount } of purchases) {
@@ -275,10 +281,14 @@ function placeLines({ lines, occurrences, purchases }: PlanSource): PlacedLine[]
   return lines.flatMap((line) => {
     const place = placeOf(line, byId.get(line.recurringOccurrenceId ?? ''));
     if (!place) return [];
-    const taken = fromGoals.get(line.id) ?? 0;
+    const paid = fromGoals.get(line.id) ?? 0;
+    const moved = movedToGoals.has(line.id)
+      ? Math.min(movedToGoals.get(line.id) ?? 0, 0 - line.amount - paid)
+      : 0;
+    const taken = paid + moved;
     // From zero, because the opposite of zero would be minus zero.
     const counted = place.section === 'income' ? line.amount + taken : 0 - line.amount - taken;
-    return [{ ...place, line, fromGoals: taken, counted }];
+    return [{ ...place, line, fromGoals: paid, toGoals: moved, counted }];
   });
 }
 
@@ -375,7 +385,11 @@ export interface MoneyRow {
   transactionId: string | null;
   /** The part that was paid from goals and is not in `amount`. */
   fromGoals: number;
+  /** The part that went into goals and counts there, and is not in `amount`. */
+  toGoals: number;
   leftOut: LeftOut | null;
+  /** Left out as a one-off, and the owner can count it in: a mark is for a whole split, which came in. */
+  canCount: boolean;
 }
 
 export interface MoneySection {
@@ -516,13 +530,18 @@ const expectedSize = ({ kind, amount }: PlanOccurrence) =>
 const isOpenIn = (section: 'income' | 'bills') => (occurrence: PlanOccurrence) =>
   occurrence.status === 'open' && (occurrence.kind === 'income') === (section === 'income');
 
+/** What a transaction comes to with all its parts, also those that count elsewhere or not at all. */
+export const wholeOf = ({ lines }: Pick<PlanSource, 'lines'>, transactionId: string): number =>
+  lines.reduce((sum, line) => sum + (line.transactionId === transactionId ? line.amount : 0), 0);
+
 function moneySection(
   section: 'income' | 'bills',
   placed: readonly PlacedLine[],
   open: readonly PlanOccurrence[],
-  { occurrences }: PlanSource,
+  source: PlanSource,
   { on }: PlanWhen,
 ): MoneySection {
+  const { occurrences } = source;
   const byId = new Map(occurrences.map((occurrence) => [occurrence.id, occurrence]));
   const own = placed.filter((each) => each.section === section);
   const done = [...Map.groupBy(own, ({ key }) => key)].flatMap(([key, group]): MoneyRow[] =>
@@ -538,16 +557,19 @@ function moneySection(
         ...{ amount: sumOf(lines), state: 'done', isEstimate: false },
         ...{ seriesId: paid?.seriesId ?? null, occurrenceId: paid?.id ?? null },
         fromGoals: lines.reduce((sum, { fromGoals }) => sum + fromGoals, 0),
+        toGoals: lines.reduce((sum, { toGoals }) => sum + toGoals, 0),
+        canCount: leftOut === 'one-off' && wholeOf(source, line.transactionId) > 0,
       };
     }),
   );
   const expected = open.filter(isOpenIn(section)).map((occurrence): MoneyRow => {
     const { id, seriesId, kind, name, dueDate, isEstimate } = occurrence;
     return {
-      ...{ key: id, kind, name, seriesId, occurrenceId: id, transactionId: null, fromGoals: 0 },
+      ...{ key: id, kind, name, seriesId, occurrenceId: id, transactionId: null },
       ...{ date: dueDate, amount: expectedSize(occurrence), isEstimate },
       state: dueDate < on ? 'overdue' : 'expected',
       leftOut: whyOut(occurrence),
+      ...{ fromGoals: 0, toGoals: 0, canCount: false },
     };
   });
   const all = [...done, ...expected].sort(byDate);
@@ -825,19 +847,32 @@ function currencyPlan(
   };
 }
 
+/** A plan can have rows and still come to nothing, such as one of what was left out. */
+const hasFigures = ({ income, bills, goals, planned, other }: CurrencyPlan) =>
+  [income, bills, goals, planned, other].some(({ total }) => total !== 0);
+
 /**
- * The plan of each currency that has something to show in the month, the default one first. When none
- * has, it is the empty plan of `fallback`, so there always is one.
+ * The plan of each currency that has something to show in the month, those with figures first and among
+ * equals that of `first`, the owner's default. When none has, it is an empty plan, so there always is
+ * one: in the default currency, unless the owner only has accounts in another.
  */
 export function buildPlan(
   source: PlanSource,
   when: PlanWhen,
-  fallback: Currency = defaultCurrency,
+  first: Currency = defaultCurrency,
 ): CurrencyPlan[] {
   const read = reader(source);
   const plans = currencies.map((currency) => currencyPlan(currency, source, when, read));
-  const shown = plans.filter(({ isEmpty }) => !isEmpty);
-  return shown.length > 0 ? shown : plans.filter(({ currency }) => currency === fallback);
+  const has = (currency: Currency) =>
+    plans.some((plan) => plan.currency === currency && hasFigures(plan));
+  const order = leadingFirst(has, first);
+  const shown = plans
+    .filter(({ isEmpty }) => !isEmpty)
+    .sort((a, b) => order.indexOf(a.currency) - order.indexOf(b.currency));
+  if (shown.length > 0) return shown;
+  const own = source.accounts.map(({ currency }) => currency);
+  const fallback = own.includes(first) ? first : (own[0] ?? first);
+  return plans.filter(({ currency }) => currency === fallback);
 }
 
 /** Which figure of a plan to open. */

@@ -21,7 +21,7 @@ import { kindLabels } from '@/web/lib/kind-labels';
 import { type DialogProps, useDialogs, useRecordChange } from '../records/changes';
 import { DeleteDialog, MergeDialog } from '../records/dialogs';
 import { RowAction, RowMenu, UsageLink } from '../records/parts';
-import { categoriesQuery, mergeCategory, usePlanNote } from './api';
+import { categoriesQuery, useMerge } from './api';
 import { CategoryForm, type CategoryTree, MoveDialog } from './category-form';
 
 type Shown =
@@ -388,7 +388,7 @@ function MergeCategory({
 }: ReplaceProps & { onMerged: (toId: string) => void }) {
   const { id, name } = category;
   const children = tree.children(id);
-  const planNote = usePlanNote(category);
+  const { merge, planNote } = useMerge(category, dialog.open);
   const notes = [
     children.length > 0 && `${describeChildren(children)} along, under the one you choose.`,
     planNote?.('the one you choose'),
@@ -407,7 +407,7 @@ function MergeCategory({
           offers={(other) => !tree.whyNot(id, 'merge', other.id)}
         />
       )}
-      merge={(toId) => mergeCategory(id, toId)}
+      merge={merge}
     />
   );
 }
