@@ -218,11 +218,9 @@ it('shows income, spending and net for each period, for the last 12 months at fi
   expect(await screen.findByRole('dialog', { name: 'Spending' })).toBeTruthy();
 });
 
-it('opens the lines behind a row, and links to the same ones in the register', async () => {
+it('opens the lines behind a figure from its link, and links to the same ones in the register', async () => {
   serve(base);
-  const search = open(`?category=${groceries}&q=line`);
-  const grid = await table('Spending by category, CAD');
-  fireEvent.click(within(grid).getByText('Food'));
+  const search = open(`?category=${groceries}&q=line&currency=CAD&group=${food}`);
   const panel = await screen.findByRole('dialog', { name: 'Spending: Food' });
   expect(texts(await within(panel).findByRole('grid')).map((text) => text.split(' | ')[1])).toEqual(
     ['Line 101', 'Line 102', 'Line 103'],
@@ -245,24 +243,7 @@ it('opens the lines behind a row, and links to the same ones in the register', a
 
 it.each([
   {
-    chart: 'bars',
-    row: /^Food/,
-    figure: '$65.00',
-    title: 'Spending: Food',
-    count: '3 lines',
-    drill: { group: food },
-  },
-  {
-    chart: 'donut',
-    row: /^Car/,
-    figure: '$25.00',
-    title: 'Spending: Car',
-    count: '1 line',
-    drill: { group: car },
-  },
-  {
     chart: 'time',
-    row: 'last',
     figure: '$65.00',
     title: 'Spending: Food',
     count: '3 lines',
@@ -270,7 +251,6 @@ it.each([
   },
   {
     chart: 'net',
-    row: 'last',
     figure: '$900.00',
     title: 'Income',
     count: '1 line',
@@ -278,7 +258,6 @@ it.each([
   },
   {
     chart: 'net',
-    row: 'last',
     figure: '$90.00',
     title: 'Spending',
     count: '4 lines',
@@ -286,7 +265,6 @@ it.each([
   },
   {
     chart: 'net',
-    row: 'last',
     figure: '$810.00',
     title: 'Net income',
     count: '5 lines',
@@ -297,10 +275,7 @@ it.each([
   const isNet = wanted.chart === 'net';
   const search = open(`?date=last-3-month${isNet ? '&type=net' : `&chart=${wanted.chart}`}`);
   const chart = await screen.findByRole('figure', { name: /^(Spending by|Income, spending)/ });
-  const row =
-    typeof wanted.row === 'string'
-      ? (within(chart).getAllByRole('row').at(-1) as HTMLElement)
-      : within(chart).getByRole('row', { name: wanted.row });
+  const row = within(chart).getAllByRole('row').at(-1) as HTMLElement;
   fireEvent.click(within(row).getByRole('button', { name: wanted.figure }));
   const panel = await screen.findByRole('dialog', { name: wanted.title });
   expect(await within(panel).findByText(wanted.count)).toBeTruthy();
@@ -308,7 +283,6 @@ it.each([
   const { currency, period, part, group } = search();
   expect({ currency, period, part, group }).toEqual({
     currency: 'CAD',
-    period: undefined,
     part: undefined,
     group: undefined,
     ...wanted.drill,

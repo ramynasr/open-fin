@@ -11,6 +11,7 @@ import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { describeRange } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { useUrlFilter } from '@/web/lib/url-filter';
+import { useOpenDetail, wholeGroup } from './detail-search';
 import { LeftOutNotice } from './left-out';
 import { LinesPanel } from './lines-panel';
 import { useReport } from './queries';
@@ -45,8 +46,16 @@ export function ReportsPage() {
   const charts = state.charts.filter((kind) => kind !== 'donut' || hasDonut);
   const chart = charts.includes(state.chart) ? state.chart : 'bars';
 
-  const open = (next: Drill | null) =>
+  const openDetail = useOpenDetail();
+  const { type, by, excluded } = config;
+  const showLines = (next: Drill | null) =>
     change((previous) => previous, { ...noDrill, ...(next && drillToParams(next)) });
+  /** A category, payee or tag has a page of its own. Any other figure opens its lines. */
+  function open(next: Drill) {
+    const key = wholeGroup(next);
+    if (key && by !== 'account' && type !== 'net') openDetail({ by, key, type, filter, excluded });
+    else showLines(next);
+  }
 
   return (
     <PageShell
@@ -129,7 +138,7 @@ export function ReportsPage() {
         config={config}
         filter={filter}
         drill={drill}
-        onClose={() => open(null)}
+        onClose={() => showLines(null)}
       />
     </PageShell>
   );
