@@ -6,6 +6,7 @@ import type {
   ImportBatch,
   ImportBlocker,
   ImportCounts,
+  ImportMapping,
   ImportPreview,
   ImportRow,
   SavedImport,
@@ -46,6 +47,10 @@ export const simpleMapping = (values: Partial<CsvMapping> = {}): CsvMapping => (
   memoAsPayee: false,
   ...values,
 });
+
+/** Whether a file of a bank is read with its amounts turned round. */
+export const negates = (mapping: ImportMapping | null) =>
+  mapping !== null && mapping.format !== 'open-fin' && mapping.negate;
 
 export const nothing: ImportCounts = {
   ...{ added: 0, restored: 0, matched: 0, duplicate: 0, deleted: 0, skipped: 0, invalid: 0 },

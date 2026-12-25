@@ -16,12 +16,12 @@ import {
   type ImportPreview,
   type ImportRoute,
   importFolder,
-  maxFileBytes,
+  maxOwnFileBytes,
 } from '../../../shared/imports.ts';
 import { fail } from '../../lib/errors.ts';
 import { commitBatch } from './commit.ts';
 import { maskNumbers, routeKey } from './keys.ts';
-import { createFromFile, discard, findBatch, viewPreview } from './service.ts';
+import { createFromFile, discard, findBatch, tooLargeText, viewPreview } from './service.ts';
 
 /*
  * Reads new files from a folder that the owner chose, as if they had uploaded them. It looks every
@@ -285,8 +285,9 @@ async function take(
 ): Promise<boolean> {
   // An empty one is only there for what will be written.
   if (file.size === 0) return false;
-  if (file.size > maxFileBytes) {
-    Object.assign(file, { since: null, problem: 'This file is too large. Files can have 10 MB.' });
+  // Which of the two limits is its own shows when it is read.
+  if (file.size > maxOwnFileBytes) {
+    Object.assign(file, { since: null, problem: tooLargeText });
     return false;
   }
   let bytes: Uint8Array | null;
@@ -413,7 +414,7 @@ export function isClear(db: Db, preview: ImportPreview): boolean {
   const { mapping, mappingFrom, bank, routes, categories, proposed } = preview;
   const isConfirmed = mappingFrom === 'profile' || bank?.isVerified;
   // Without names, a file is only known by what its rows look like, and another can look the same.
-  const hasNames = mapping?.format === 'ofx' || mapping?.hasHeader;
+  const hasNames = mapping && (mapping.format !== 'csv' || mapping.hasHeader);
   const keys = new Map(
     db
       .select()

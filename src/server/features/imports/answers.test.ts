@@ -4,7 +4,7 @@ import { accounts, importBatches, importProfiles } from '../../../db/schema/inde
 import type { ImportPreview, ImportProfile } from '../../../shared/imports.ts';
 import { addAccount, testApp } from '../../lib/testing.ts';
 import { createFromSource } from './service.ts';
-import { importCalls, openIn, statement } from './testing.ts';
+import { importCalls, negates, openIn, statement } from './testing.ts';
 
 let { app, db } = testApp();
 let accountId: string;
@@ -24,7 +24,7 @@ const file = (month: number) => `${header}2026-0${month}-02,SHOP,12.00\n2026-0${
 const profiles = async () =>
   (await call<{ items: ImportProfile[] }>('GET', '/profiles')).items.map(({ name, mapping }) => [
     name,
-    mapping.negate,
+    negates(mapping),
   ]);
 /** Imports a file read as told, and agrees to it. */
 const save = async (text: string, negate: boolean, profileName?: string) => {
@@ -202,7 +202,7 @@ describe('an answer that goes against the balance', () => {
   it('is for that file only, and does not settle anything for the next', async () => {
     const { id, ...preview } = await upload(opposed(1));
     // The detected reading follows the balance. The owner insists on the other one.
-    const negate = preview.mapping?.negate !== true;
+    const negate = !negates(preview.mapping);
     const insisted = await setUp(id, { mapping: { ...preview.mapping, negate } });
     expect(openIn(insisted)).toEqual(['sign contradicted']);
     await commit(id);
@@ -283,7 +283,7 @@ describe('an OFX file whose signs are turned around', () => {
     expect(next).toMatchObject({ mapping: { negate: true }, blockers: [] });
     const elsewhere = { key: '00-1', currency: 'CAD', accountId: other };
     const moved = await setUp(next.id, { mapping: turned, routes: [elsewhere] });
-    expect(signsOf(moved)).toHaveLength(moved.mapping?.negate ? 1 : 0);
+    expect(signsOf(moved)).toHaveLength(negates(moved.mapping) ? 1 : 0);
     const kept = await setUp(next.id, { mapping: turned });
     expect(signsOf(kept)).toHaveLength(1);
   });

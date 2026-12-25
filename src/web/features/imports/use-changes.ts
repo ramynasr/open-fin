@@ -1,5 +1,11 @@
 import { useState } from 'react';
-import type { CsvMapping, ImportMapping, ImportPreview, ImportSetup } from '@/shared/imports';
+import type {
+  BankMapping,
+  CsvMapping,
+  ImportMapping,
+  ImportPreview,
+  ImportSetup,
+} from '@/shared/imports';
 import { missingHalf } from './column-roles';
 import { type Decision, type SetupChange, useChangePreview } from './queries';
 
@@ -53,6 +59,12 @@ export function useChanges(preview: ImportPreview): Changes {
 
 const halfOf = (mapping: ImportMapping | null) =>
   mapping?.format === 'csv' ? missingHalf(mapping) : null;
+
+/** An edit to how the file of a bank is read. The app's own export has nothing to change. */
+export const editBank =
+  (edit: (mapping: BankMapping) => BankMapping): Edit =>
+  (mapping) =>
+    mapping.format === 'open-fin' ? mapping : edit(mapping);
 
 /** An edit that only a CSV file can have. */
 export const editCsv =

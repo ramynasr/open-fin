@@ -26,7 +26,7 @@ import {
   waitText,
 } from './labels';
 import { exampleQuery, unreadQuery } from './queries';
-import { type Changes, editCsv } from './use-changes';
+import { type Changes, editBank, editCsv } from './use-changes';
 
 type Answers = ImportSetup['answers'];
 
@@ -215,13 +215,18 @@ function Control({
   answers: Answers;
 }) {
   const { mapping, columns, routes } = shown;
-  if (about === 'sign' && reason !== 'reversal' && mapping) {
+  if (about === 'sign' && reason !== 'reversal' && mapping && mapping.format !== 'open-fin') {
     const negate = !mapping.negate;
     return (
       <Button
         variant="outline"
         className="max-md:h-10"
-        onClick={() => read((now) => ({ ...now, negate }), answers)}
+        onClick={() =>
+          read(
+            editBank((now) => ({ ...now, negate })),
+            answers,
+          )
+        }
       >
         {routes.length > 1 ? 'It went the other way in every account' : 'It went the other way'}
       </Button>
