@@ -28,7 +28,7 @@ import { Button } from '@/web/components/ui/button';
 import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
 import { useReference } from '@/web/lib/reference';
-import { useCreateTag } from './create-tag';
+import { useCreateTag } from '../tags/api';
 import { useDeleteTransaction, useSaveTransaction } from './queries';
 
 /** What the form holds. A field that has to be filled in is null until it is. */
