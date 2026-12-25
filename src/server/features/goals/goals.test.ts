@@ -785,6 +785,28 @@ describe('the notice of a goal that is reached', () => {
     expect(await told()).toHaveLength(1);
   });
 
+  it('fails without failing the change that it is about, which is saved and answered', async () => {
+    const { id } = await make();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    db.$client.exec('drop table notification_marks');
+    const { entries, goal } = await added(id, { amount: 60_000 });
+    expect(goal.saved).toBe(60_000);
+    const path = `/${id}/entries/${entries[0]?.id}`;
+    const changed = await call('PATCH', path, { amount: 50_000 });
+    expect([changed.status, changed.body.goal.saved]).toEqual([200, 50_000]);
+    const renamed = await patch(id, { name: 'Tandem' });
+    expect([renamed.status, renamed.body.name]).toEqual([200, 'Tandem']);
+    const second = await make({ name: 'Second' });
+    expect((await read(id)).goal).toMatchObject({ name: 'Tandem', saved: 50_000 });
+    expect((await call('DELETE', path)).body.goal.saved).toBe(0);
+    expect((await read(second.id)).goal.name).toBe('Second');
+    // Every one of the five looked, and said in the log that it could not.
+    expect(logged.mock.calls.map(([message]) => message)).toEqual(
+      Array(5).fill('The notices of kind "goal_reached" could not be checked:'),
+    );
+    logged.mockRestore();
+  });
+
   it('does not come for a goal that has ended, or has money in a closed account', async () => {
     const lower = { targetAmount: 10_000 };
     const completed = await make({ name: 'Completed' });
