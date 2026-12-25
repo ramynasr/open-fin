@@ -8,6 +8,7 @@ import { AccountTransactions } from './account-transactions';
 import { partlyFound, refusal, type SentRequest, stubServer, testRow } from './testing';
 
 const skipped = { split: 0, unchanged: 0, missing: 0 };
+const checkPath = 'transactions/bulk/delete/check';
 const names = ['Ferry', 'Kiosk', 'Lantern Books'];
 
 beforeEach(() => {
@@ -31,8 +32,11 @@ async function show(
     rows: names.map((payeeName, index) => testRow(100 + index * 10, { payeeName })),
     /** Holds back the answer to the next request for the rows. */
     delay: undefined as Promise<void> | undefined,
+    /** How many of those to delete are linked to a row that stays. */
+    transferSides: 0,
   };
   const sent = stubServer((request) => {
+    if (request.path === checkPath) return { transferSides: list.transferSides };
     if (request.method !== 'GET') return answer(request);
     if (request.path === 'transactions/totals') return { count, partly, currencies: [] };
     const page = { items: list.rows, nextCursor: null };
@@ -46,7 +50,7 @@ async function show(
     createQueryClient(),
   );
   await screen.findByText('Ferry');
-  const changes = () => sent.filter(({ method }) => method !== 'GET');
+  const changes = () => sent.filter(({ method, path }) => method !== 'GET' && path !== checkPath);
   return { list, sent, changes };
 }
 
@@ -85,6 +89,30 @@ const done = { changed: 1, partly: 0, skipped };
 const bar = () => screen.queryByRole('button', { name: 'Clear selection' });
 
 describe('the bulk bar', () => {
+  it('links two rows as a transfer, and only two', async () => {
+    const { changes } = await show(() => ({ id: testId(200) }));
+    for (const name of names) select(name);
+    press('More');
+    await screen.findByRole('menu');
+    expect(screen.queryByRole('menuitem', { name: 'Link as transfer' })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    select('Kiosk');
+    await choose('Link as transfer');
+    await screen.findByText('Linked as a transfer');
+    expect(changes()).toMatchObject([
+      { method: 'POST', path: 'transfers', body: { lineIds: [testId(100), testId(120)] } },
+    ]);
+
+    // The same two, picked as all rows but one.
+    press('Clear selection');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all loaded rows' }));
+    select('Kiosk');
+    await choose('Link as transfer');
+    await waitFor(() => expect(changes()).toHaveLength(2));
+    expect(changes()[1]?.body).toEqual({ lineIds: [testId(100), testId(120)] });
+  });
+
   it('sends the ids of the rows picked, and says what was skipped and why', async () => {
     const skipped = { split: 1, unchanged: 1, missing: 0 };
     const result: BulkResult = { changed: 1, partly: 0, skipped };
@@ -155,7 +183,7 @@ describe('the bulk bar', () => {
   it('is for the parts that a row shows, and asks before it deletes the others too', async () => {
     const { list, changes } = await show(({ path }) =>
       path === 'transactions/bulk/delete'
-        ? { ids: [testId(110)], missing: 0 }
+        ? { ids: [testId(110)], missing: 0, transferSides: 0 }
         : { ...done, changed: 2, partly: 1 },
     );
     list.rows = list.rows.map((row, index) =>
@@ -297,7 +325,7 @@ describe('the bulk bar', () => {
       list.rows = isDeletion
         ? []
         : names.map((payeeName, i) => testRow(100 + i * 10, { payeeName }));
-      return isDeletion ? { ids, missing: 0 } : { changed: 3, unlinked: 0 };
+      return isDeletion ? { ids, missing: 0, transferSides: 0 } : { changed: 3, unlinked: 0 };
     }, 5);
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select all loaded rows' }));
     press('Select all 5 matching rows');
@@ -319,10 +347,63 @@ describe('the bulk bar', () => {
     expect(bar()).toBeNull();
   });
 
+  it('says how many are sides of transfers whose other sides stay', async () => {
+    const ids = [testId(100), testId(110), testId(120)];
+    const { list, sent } = await show(() => ({ ids, missing: 0, transferSides: 5 }), 9);
+    list.transferSides = 5;
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all loaded rows' }));
+    press('Select all 9 matching rows');
+    await choose('Delete');
+    const dialog = await screen.findByRole('alertdialog');
+    const line = '5 are sides of transfers; their other sides stay.';
+    expect(dialog.textContent).toContain(line);
+    expect(sent.find(({ path }) => path === checkPath)?.body).toEqual({ target: everything });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await screen.findByText('3 transactions deleted');
+    expect(screen.getByText(line)).toBeTruthy();
+  });
+
+  it('asks first when a row picked by hand is a side, but not for both sides', async () => {
+    const { list, changes } = await show(({ path }) =>
+      path === 'transactions/bulk/delete'
+        ? { ids: [testId(100)], missing: 0, transferSides: 1 }
+        : { ...done, changed: 1 },
+    );
+    const linkTo = (number: number) => ({
+      transfer: {
+        id: testId(200),
+        transactionId: testId(number),
+        partId: null,
+        accountId: testId(1),
+        mirrorsAmount: true,
+      },
+    });
+    list.rows = list.rows.map((row, index) => ({ ...row, ...[linkTo(110), linkTo(100)][index] }));
+    list.transferSides = 1;
+    // The list reads them after the first change.
+    select('Ferry');
+    press('Mark reviewed');
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'More' })).toHaveProperty('disabled', false),
+    );
+    await choose('Delete');
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete 1 transaction?' });
+    expect(dialog.textContent).toContain('1 is a side of a transfer; its other side stays.');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    select('Kiosk');
+    await choose('Delete');
+    await waitFor(() => expect(changes()).toHaveLength(2));
+    expect(changes()[1]?.body).toEqual({ target: target(100, 110) });
+  });
+
   it('takes deleted rows away at once, and tries again when they could not come back', async () => {
     let isOffline = true;
     const { list, changes } = await show(({ path }) => {
-      if (path === 'transactions/bulk/delete') return { ids: [testId(100)], missing: 0 };
+      if (path === 'transactions/bulk/delete') {
+        return { ids: [testId(100)], missing: 0, transferSides: 0 };
+      }
       return isOffline
         ? refusal(500, 'internal', 'Something went wrong')
         : { changed: 1, unlinked: 1 };
