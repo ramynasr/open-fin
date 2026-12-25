@@ -6,12 +6,17 @@ import type { CsvMapping, ofxMapping } from '../../../shared/imports.ts';
  * profile is a proposal. See "Built-in profiles" in docs/import-profiles.md.
  */
 
-export interface BuiltIn {
-  id: string;
+interface Bank {
   /** The name the owner sees. */
   bank: string;
   /** Fits what a file or the owner calls the bank, in small letters and without accents. */
   names: RegExp;
+  /** How many days back its site lets the owner download, where someone wrote that down. */
+  daysBack?: Partial<Record<AccountKind, number>>;
+}
+
+export interface BuiltIn extends Bank {
+  id: string;
   /**
    * True once it was checked with a file that the bank itself made, and never because of
    * documentation, the settings of another program or what someone remembers. A verified profile
@@ -54,8 +59,17 @@ const cash = ['cash'] as const;
 const credit = ['credit'] as const;
 const both = ['cash', 'credit'] as const;
 
-const rbc = { bank: 'RBC', names: /\brbc\b|\broyal bank of canada\b|\bbanque royale du canada\b/ };
-const td = { bank: 'TD', names: /\btd\b|\btoronto dominion\b/ };
+const rbc: Bank = {
+  bank: 'RBC',
+  names: /\brbc\b|\broyal bank of canada\b|\bbanque royale du canada\b/,
+  // On a card it only goes to the last statement.
+  daysBack: { cash: 90, credit: 30 },
+};
+const td: Bank = {
+  bank: 'TD',
+  names: /\btd\b|\btoronto dominion\b/,
+  daysBack: { cash: 120, credit: 120 },
+};
 const cibc = { bank: 'CIBC', names: /\bcibc\b/ };
 const simplii = { bank: 'Simplii', names: /\bsimplii\b/ };
 const scotia = {

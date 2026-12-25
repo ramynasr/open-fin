@@ -92,8 +92,11 @@ export function readAsBank(
   return { bank: { ...readingOf(profile, mapping, layout.hasHeader), mapping }, alike: [] };
 }
 
-const isAt = ({ names }: BuiltIn, institutions: (string | null | undefined)[]) =>
-  institutions.some((name) => name && names.test(foldText(name)));
+/** Whether one of these is what the owner or a file calls the bank. */
+export const isAt = (
+  { names }: Pick<BuiltIn, 'names'>,
+  institutions: (string | null | undefined)[],
+) => institutions.some((name) => name && names.test(foldText(name)));
 
 /** Finds the profile by the name of the bank, as the file or the owner's account has it. */
 export function readOfxAsBank(

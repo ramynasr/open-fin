@@ -20,6 +20,7 @@ import { Switch } from '@/web/components/ui/switch';
 import { useAccountDialogs } from './account-dialogs';
 import { AccountFormDialog } from './account-form';
 import { AccountMenu } from './account-menu';
+import { ImportReminder } from './import-notes';
 import { describeAccount, kindLabels } from './labels';
 import { MoveHandle } from './move-handle';
 import { accountsQuery, useReorder } from './queries';
@@ -241,6 +242,7 @@ function NameCell({ account }: { account: Account }) {
       <span className="block truncate text-xs text-muted-foreground">
         {describeAccount(account)}
       </span>
+      <ImportReminder account={account} />
     </>
   );
 }
@@ -277,6 +279,7 @@ function AccountCard({ account, actions }: { account: ListedAccount; actions: Re
         <div className="min-w-0 flex-1 text-xs text-muted-foreground">
           <p className="truncate">{describeAccount(account)}</p>
           <CreditLeft account={account} />
+          <ImportReminder account={account} />
         </div>
         <span className="w-16 shrink-0">
           <Trend values={trend} />

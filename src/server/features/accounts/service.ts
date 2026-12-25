@@ -28,6 +28,7 @@ import { saveAnchor, setOpeningBalance } from '../../lib/anchors.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { accountBalance, balanceSeries } from '../../lib/ledger.ts';
+import { readProgress } from '../imports/progress.ts';
 
 type Row = typeof accounts.$inferSelect;
 
@@ -92,6 +93,7 @@ function toAccount(db: Db, row: Row, balance: number | null): Account {
     recurring: recurring.map((series) => series.name),
     // Null is an account whose first record is still to come.
     balance: balance ?? 0,
+    imported: readProgress(row, today()),
   };
 }
 

@@ -122,6 +122,15 @@ export interface Account {
   recurring: string[];
   /** At the end of today. */
   balance: number;
+  /** How far imports go, or null while there are none. */
+  imported: {
+    through: string;
+    /** The last day on which a new download still joins up with that, as far as anyone knows. */
+    until: string;
+    daysBack: number;
+    /** `soon` in the two weeks up to that day, and `late` after it. */
+    state: 'fine' | 'soon' | 'late';
+  } | null;
 }
 
 export interface ListedAccount extends Account {

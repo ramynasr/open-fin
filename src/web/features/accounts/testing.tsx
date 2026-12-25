@@ -25,6 +25,7 @@ export const testAccount = (
   transactionCount: 0,
   recurring: [],
   balance: 0,
+  imported: null,
   trend: [null, 0, 0],
   ...rest,
 });

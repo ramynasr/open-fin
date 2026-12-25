@@ -534,3 +534,51 @@ describe('the page of an account', () => {
     expect(document.activeElement).toBe(within(section).getByRole('heading'));
   });
 });
+
+describe('how far an account is imported', () => {
+  const importedAs = (state: 'fine' | 'soon' | 'late') => ({
+    imported: { through: '2026-03-31', until: '2026-06-29', daysBack: 90, state },
+  });
+  const listWith = (account: Partial<Account>): AccountList => ({
+    groups: [{ kind: 'cash', accounts: [testAccount(1, 'Everyday', account)], subtotals: [] }],
+    hiddenCount: 0,
+  });
+
+  it('is only in the list when it is time for another file', async () => {
+    open(() => listWith(importedAs('fine')));
+    expect((await row('Everyday')).textContent).not.toMatch(/import/i);
+    cleanup();
+    open(() => listWith(importedAs('soon')));
+    expect((await row('Everyday')).textContent).toContain('Import a file by Jun 29, 2026');
+    cleanup();
+    open(() => listWith(importedAs('late')));
+    expect((await row('Everyday')).textContent).toContain('Not imported since Mar 31, 2026');
+  });
+
+  it('is always on the page of the account, with what to do and why', async () => {
+    const detail = (account: Partial<Account>): AccountDetail => ({
+      ...{ account: testAccount(1, 'Everyday', account), series: [], corrections: [] },
+      range: { from: '2026-01-01', to: today() },
+    });
+    const path = `/accounts/${testId(1)}`;
+    const details = async () => within(await screen.findByRole('region', { name: 'Details' }));
+    open(() => detail({}), path);
+    expect((await details()).queryByText('Imported through')).toBeNull();
+    cleanup();
+    open(() => detail(importedAs('fine')), path);
+    expect((await details()).getByText('Imported through').parentElement?.textContent).toBe(
+      'Imported throughMar 31, 2026',
+    );
+    expect((await details()).queryByRole('note')).toBeNull();
+    cleanup();
+    open(() => detail(importedAs('soon')), path);
+    expect((await details()).getByRole('note').textContent).toBe(
+      'Import a file by Jun 29, 2026. Your bank may only let you download the last 90 days.',
+    );
+    cleanup();
+    open(() => detail(importedAs('late')), path);
+    expect((await details()).getByRole('note').textContent).toBe(
+      'Your bank may only let you download the last 90 days, so the days after Mar 31, 2026 may not all be there any more. Import what you can get, and correct the balance if it is off.',
+    );
+  });
+});
