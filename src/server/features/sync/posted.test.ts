@@ -226,6 +226,86 @@ describe('a pending transaction that the owner deleted', () => {
   });
 });
 
+describe('a hold that the owner deleted, and that posts after more than a week', () => {
+  /** The bank has it as pending all the time. */
+  const held = async (count: number) => {
+    const connection = await started(cafe);
+    const { id } = only();
+    removeTransaction(db, id);
+    for (let day = 0; day < count; day += 1) {
+      const after = await next(connection, cafe);
+      expect(linkOf(after).posted).toEqual([]);
+    }
+    return { connection, id };
+  };
+
+  it.each([
+    ['10 days', 10, paid('N1', '2026-03-20')],
+    ['10 days, with another amount', 10, paid('N1', '2026-03-20', '-5.10')],
+    ['31 days', 31, paid('N1', '2026-04-10')],
+  ])('is asked about after %s, and once', async (_, count, row) => {
+    const { connection, id } = await held(count);
+    const amount = row.amount === '-5.10' ? -510 : -450;
+    expect(linkOf(await next(connection, row)).posted).toMatchObject([{ id, amount }]);
+    expect(amounts()).toEqual([-100]);
+    expect((await settle(connection, id, 'leave')).status).toBe(200);
+    const day = new Date(Date.now()).toISOString().slice(0, 10);
+    const after = await next(connection, row, paid('T9', day));
+    expect(linkOf(after).posted, 'another purchase').toEqual([]);
+    expect(amounts()).toEqual([-450, -100]);
+  });
+
+  it.each([
+    ['add', [-475, -100]],
+    ['leave', [-100]],
+  ] as const)('is not there twice when the bank corrects it after "%s"', async (action, left) => {
+    const { connection, id } = await held(10);
+    await next(connection, paid('N1', '2026-03-20'));
+    await settle(connection, id, action);
+    const after = await next(connection, paid('N1', '2026-03-20', '-4.75'));
+    expect(linkOf(after).posted).toEqual([]);
+    expect(amounts()).toEqual(left);
+  });
+
+  it('is no longer looked for after 31 days', async () => {
+    const { connection } = await held(32);
+    expect(linkOf(await next(connection, paid('N1', '2026-04-11'))).posted).toEqual([]);
+    expect(amounts()).toEqual([-450, -100]);
+  });
+
+  it('goes to the row with its amount, and only one is asked about', async () => {
+    const { connection, id } = await held(10);
+    const rows = [paid('N1', '2026-03-20', '-5.10'), paid('N2', '2026-03-20')];
+    const after = await next(connection, ...rows);
+    expect(linkOf(after).posted).toMatchObject([{ id, amount: -450 }]);
+    expect(amounts()).toEqual([-510, -100]);
+  });
+
+  it('is asked for as far back as it is, so that the bank can say it still has it', async () => {
+    const { connection } = await held(10);
+    const { url } = bridge.requests.at(-1) ?? expect.fail('Nothing was asked');
+    expect(Number(url.searchParams.get('start-date'))).toBeLessThanOrEqual(
+      seconds('2026-03-10T00:00:00Z'),
+    );
+    const after = await next(connection, cafe, paid('T2', '2026-03-20'));
+    expect(linkOf(after).posted).toEqual([]);
+    expect(amounts()).toEqual([-450, -100]);
+  });
+
+  it.each(['-4.50', '-5.10'])(
+    'takes no later purchase after it posted under its own id with %s',
+    async (amount) => {
+      const { connection } = await held(1);
+      for (let day = 0; day < 10; day += 1)
+        await next(connection, paid('P1', '2026-03-12', amount));
+      const own = amount === '-4.50' ? [] : [Number(amount) * 100];
+      const after = await next(connection, paid('T2', '2026-03-22', '-4.40'));
+      expect(linkOf(after).posted).toEqual([]);
+      expect(amounts().filter((one) => !own.includes(one))).toEqual([-440, -100]);
+    },
+  );
+});
+
 describe('one that is asked about', () => {
   it('and has parts says so when the bank posted another amount', async () => {
     const connection = await started(cafe);
@@ -287,6 +367,34 @@ describe('an amount that the owner gave a pending transaction', () => {
     const after = await next(connection, paid('N1', '2026-03-11', '-5.10'));
     expect(only()).toMatchObject({ amount: -510, status: 'cleared' });
     expect(errorsOf(after)).toEqual([expect.stringMatching(/Cafe with a new amount/)]);
+  });
+
+  it.each([
+    ['P1', '-4.80', -480, /Cafe with a new amount/],
+    ['N1', '-4.80', -480, /Cafe with a new amount/],
+    ['P1', '-4.50', -500, /Cafe.*yours stays/],
+  ])(
+    'gives way to one that the bank changed while it was pending (as %s with %s)',
+    async (id, amount, left, says) => {
+      const connection = await started(cafe);
+      updateTransactions(db, [only().id], { amount: -500 }, 'manual');
+      await next(connection, pending('P1', '2026-03-10', '-4.80'));
+      expect(only(), 'until it posts').toMatchObject({ amount: -500, status: 'pending' });
+      if (amount === '-4.50') await next(connection, cafe);
+      const after = await next(connection, paid(id, '2026-03-11', amount));
+      expect(only()).toMatchObject({ amount: left, status: 'cleared' });
+      expect(errorsOf(after)).toEqual([expect.stringMatching(says)]);
+      expect(live()).toHaveLength(2);
+    },
+  );
+
+  it('stays when the bank had changed its own before', async () => {
+    const connection = await started(cafe);
+    await next(connection, pending('P1', '2026-03-10', '-4.80'));
+    expect(only()).toMatchObject({ amount: -480 });
+    updateTransactions(db, [only().id], { amount: -500 }, 'manual');
+    await next(connection, paid('N1', '2026-03-11', '-4.80'));
+    expect(only()).toMatchObject({ amount: -500, status: 'cleared' });
   });
 
   it('is known also when the sync has long forgotten what the bank sent', async () => {

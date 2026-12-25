@@ -1,11 +1,19 @@
 import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { transactionExternalIds, transactions } from '../../../db/schema/index.ts';
+import { addDays } from '../../../shared/dates.ts';
 import type { PostedRow, PostedUpdate, SyncRow } from '../../../shared/sync.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { updateTransactions } from '../../lib/transactions.ts';
-import { compareRows, contentKey, type Incoming, occurrenceOf } from '../imports/dedupe.ts';
+import {
+  compareRows,
+  contentKey,
+  type Incoming,
+  matchDays,
+  occurrenceOf,
+  type Stored,
+} from '../imports/dedupe.ts';
 import { contentSource, hasContent, loadKnown } from '../imports/known.ts';
 import { review } from '../imports/pipeline.ts';
 import { findPreview } from '../imports/service.ts';
@@ -17,6 +25,7 @@ import {
   type Connection,
   changeState,
   findConnection,
+  HOLD_DAYS,
   inOneStep,
   noteLeftOut,
   stateOf,
@@ -67,7 +76,9 @@ function findPosted(
     if (same?.externalId) found.set(same.externalId, transactionId);
   }
   const rows = open.filter(({ externalId }) => !found.has(externalId ?? ''));
-  const candidates = loadKnown(db, rows, idSource).stored.filter(
+  // Also what is around the earliest day that a hold can be from.
+  const early = rows.map((row) => ({ ...row, date: addDays(row.date, matchDays - HOLD_DAYS) }));
+  const candidates = loadKnown(db, [...rows, ...early], idSource).stored.filter(
     ({ id, deleted, pending }) => deleted && pending && !posted[id],
   );
   if (candidates.length === 0) return found;
@@ -108,7 +119,38 @@ function findPosted(
     const existing = verdicts[index]?.existing;
     if (existing && externalId) found.set(externalId, existing.id);
   }
+  findLate(rows, stored, found);
   return found;
+}
+
+/**
+ * The import looks no further than a week around a row, but a hold can post later than that. For one that
+ * was deleted nothing else would stand in the way of the row. Adds what it finds to `found`.
+ */
+function findLate(rows: Incoming[], stored: Stored[], found: Map<string, string>) {
+  const taken = new Set(found.values());
+  const latest = stored.toSorted((a, b) => b.date.localeCompare(a.date));
+  for (const wantsAmount of [true, false]) {
+    for (const row of rows) {
+      const { externalId, date, amount } = row;
+      if (!externalId || found.has(externalId)) continue;
+      const hold = latest.find(
+        (item) =>
+          !taken.has(item.id) &&
+          (item.amount === amount) === wantsAmount &&
+          item.date < date &&
+          item.date >= addDays(date, -HOLD_DAYS) &&
+          // As if it were of the same day, so that all but the day counts as in the import.
+          compareRows([row], {
+            ...{ stored: [{ ...item, date }], tombstones: [], periods: new Map() },
+            idsUnstable: false,
+          })[0]?.existing,
+      );
+      if (!hold) continue;
+      taken.add(hold.id);
+      found.set(externalId, hold.id);
+    }
+  }
 }
 
 /**
@@ -210,9 +252,11 @@ export function settlePosted(
     const isLinked = readLinked(tx, [transactionId]).has(transactionId);
     const isWhole = !isLinked && !hasParts(tx, transactionId);
     if (isAdded && !isWhole && was.amount !== row.amount) noteLeftOut(tx, runId, 1);
+    // Further away than the import looks, a correction of the bank would count as another purchase.
+    const isFar = row.date > addDays(was.date, matchDays);
     const changes = {
       ...{ status: 'cleared' as const, clearedAt: row.date },
-      ...(!isLinked && row.date < was.date && { date: row.date }),
+      ...(!isLinked && (row.date < was.date || isFar) && { date: row.date }),
       ...(isWhole && { amount: row.amount }),
     };
     const changedIds = updateTransactions(tx, [transactionId], changes, 'import');

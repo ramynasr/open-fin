@@ -231,10 +231,13 @@ function correctRows(
       )
       .get()?.row;
     if (!found) continue;
-    const { id, amount, date } = found;
+    const { id, accountId, amount, date } = found;
     if (amount === row.amount) continue;
     const isWhole = amount === was.amount && !readLinked(db, [id]).has(id) && !hasParts(db, id);
-    if (!isWhole) leftOut += 1;
+    if (!isWhole) {
+      leftOut += 1;
+      if (row.pending && amount !== was.amount) noteContent(db, id, { ...row, accountId });
+    }
     // With another text too, the bank may have used the id again for something else.
     else if (row.description !== was.description) renamed += 1;
     else {
@@ -262,7 +265,7 @@ function correctRows(
 
 /**
  * The import gives a pending transaction the amount of the row that posts for it. When the owner had
- * given it another one, the bank only has a say if it changed its own. The sync says so either way.
+ * given it another one, the bank only has a say if it changed its own since. The sync says so either way.
  */
 function settleAmounts(
   db: Db,
@@ -282,18 +285,23 @@ function settleAmounts(
     const found = db.select().from(transactions).where(eq(transactions.id, existing.id)).get();
     if (!found) continue;
     const ids = new Set(existing.externalIds.map((id) => id.slice(id.indexOf('|') + 1)));
-    const sent = handedOver[linkOf.get(accountId) ?? '']?.findLast(
+    const was = handedOver[linkOf.get(accountId) ?? '']?.findLast(
       ({ externalId, pending }) => pending && ids.has(externalId),
-    )?.amount;
+    );
+    const sent = was?.amount;
     // After some days only the content that the import stored tells what the bank sent.
     const contents = new Set(existing.fingerprints.map(keyOf));
+    // `correctRows` noted the content of an amount that came after that of the owner.
+    const posted = { ...found, amount, description: found.originalDescription };
+    const asPosted = contentKey(was ? { ...was, accountId, amount } : posted);
+    const isLater = contents.has(asPosted) && keyOf(found.fingerprint ?? '') !== asPosted;
     const wasSent = (amount: number) =>
       sent === undefined
         ? contents.has(contentKey({ ...found, amount, description: found.originalDescription }))
         : sent === amount;
     if (wasSent(existing.amount)) continue;
     const [name] = namesOf(db, [found]);
-    if (wasSent(amount)) {
+    if (wasSent(amount) && !isLater) {
       // One that is no longer pending keeps its amount in the import.
       kept.push({ id: existing.id, changes: { status: 'cleared', clearedAt } });
       notes.push(
@@ -332,6 +340,20 @@ function printOf(
   return { fingerprint: nextPrint(db, keyFor({ ...was, ...changes })) };
 }
 
+/** Has a transaction known by the content of a row, too. */
+function noteContent(
+  db: Db,
+  transactionId: string,
+  row: Pick<SyncRow, 'date' | 'amount' | 'description'> & { accountId: string },
+) {
+  const { accountId } = row;
+  const externalId = nextPrint(db, contentKey(row));
+  db.insert(transactionExternalIds)
+    .values({ accountId, source: contentSource, externalId, transactionId })
+    .onConflictDoNothing()
+    .run();
+}
+
 /**
  * The import leaves one alone that it knows by its content, and does not note its id. After a move to
  * another host that is so for all that both sent. Without the id of the new one, the next purchase with
@@ -355,13 +377,16 @@ function noteIds(db: Db, reviewed: ReviewedRow[], source: string) {
 /**
  * The import leaves one alone that posts with another amount when it is split or linked. It keeps its
  * amount, but it is no longer pending: otherwise the next purchase at the same shop would be taken for
- * it, and never be added.
+ * it, and never be added. One that the owner deleted stays deleted when it posts under its own id, and
+ * is over then, too: they are not asked about a later purchase.
  */
 function postBlocked(db: Db, reviewed: ReviewedRow[], source: string): string[] {
   const blocked = reviewed.flatMap(({ row, verdict, proposal, action }) => {
     const existing = verdict?.existing;
-    const isPosting = proposal === 'match' && action === 'skip' && !row.pending;
-    return isPosting && existing?.pending ? [{ row, id: existing.id }] : [];
+    if (!existing?.pending || row.pending) return [];
+    const isBlocked = proposal === 'match' && action === 'skip';
+    const isOwn = existing.externalIds.includes(`${row.accountId}|${row.externalId}`);
+    return isBlocked || (existing.deleted && isOwn) ? [{ row, id: existing.id }] : [];
   });
   for (const { row, id: transactionId } of blocked) {
     const { accountId, externalId } = row;

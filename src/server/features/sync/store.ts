@@ -38,6 +38,9 @@ const LONGEST_RUN_MS = 5 * 60_000;
 export const isCutShort = ({ status, startedAt }: typeof syncRuns.$inferSelect): boolean =>
   status === 'running' && Math.abs(Date.now() - Date.parse(startedAt)) >= LONGEST_RUN_MS;
 
+/** The longest that a hold is taken to last: card networks allow hotels and car rentals about a month. */
+export const HOLD_DAYS = 31;
+
 /** What a sync brought for one account and nobody has imported yet. */
 export interface WaitingAccount {
   linkId: string;

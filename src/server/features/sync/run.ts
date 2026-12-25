@@ -28,6 +28,7 @@ import {
   changeState,
   clearLeftovers,
   findConnection,
+  HOLD_DAYS,
   hasBudget,
   inOneStep,
   isCutShort,
@@ -93,6 +94,7 @@ export async function runSync(db: Db, connectionId: string, trigger: Trigger): P
 /**
  * How far back the bank is asked: also for the pending rows that wait or were imported, as they can stay
  * pending for longer than the days that are asked for again. Otherwise nothing would show that one is gone.
+ * And for those that the owner deleted, as a purchase is not one of them while the bank still has it pending.
  */
 function reachOf(db: Db, connection: Connection, link: Link, since: string): string {
   const earliest = addDays(today(), -providerOf(connection).firstSyncDays);
@@ -107,7 +109,11 @@ function reachOf(db: Db, connection: Connection, link: Link, since: string): str
     .flatMap(({ rows }) => rows)
     .filter((row) => row.pending && row.date >= earliest)
     .map(({ date }) => date);
-  return [since, ...pending, ...imported].sort()[0] as string;
+  const holds = addDays(today(), -HOLD_DAYS);
+  const deleted = pendingOf(db, connection, link, holds, { deleted: true }).map(
+    ({ row }) => row.date,
+  );
+  return [since, ...pending, ...imported, ...deleted].sort()[0] as string;
 }
 
 /** One sync at a time for a connection, also when two copies of the app use the same database. */
