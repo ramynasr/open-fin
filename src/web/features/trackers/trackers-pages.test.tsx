@@ -337,9 +337,17 @@ it('asks for what cannot be shown to be chosen again', async () => {
   await screen.findByRole('dialog', { name: 'Edit Broken' });
   expect(field<HTMLInputElement>('Name').value).toBe('Broken');
   await choose(/^Categories/, /^Car/);
+  // Nor does it say that it counted every account, which nobody knows.
+  expect(screen.getByText(/settings could not be read\. Choose its accounts again/)).toBeTruthy();
+  expect(screen.queryByText('All accounts')).toBeNull();
+  press('Save');
+  await choose(/^Accounts/, /Everyday/);
+  expect(screen.queryByText(/settings could not be read/)).toBeNull();
+  expect(changesIn(sent)).toHaveLength(1);
   press('Save');
   await waitFor(() => expect(changesIn(sent)).toHaveLength(2));
-  expect(changesIn(sent)[1]?.body).toMatchObject({ name: 'Broken', itemIds: [car] });
+  const chosen = { name: 'Broken', itemIds: [car], accountIds: [testId(1)] };
+  expect(changesIn(sent)[1]?.body).toMatchObject(chosen);
 });
 
 it('does not count every account when its items are gone as well', async () => {

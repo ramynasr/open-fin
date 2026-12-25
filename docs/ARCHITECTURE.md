@@ -917,7 +917,8 @@ passes has the problem `unreadable`, and the others still load. The limit of 100
 is sent, because the parts of a deleted category take its place and can be more. The id of a deleted item stays in the list
 (`keepsGone` in `reassign.ts`), as that of a deleted account does, so that the page can say what is
 missing: a tracker with none of its items or accounts left has a problem instead of figures, and
-never turns into one that counts everything. The form asks which accounts to use when none are left.
+never turns into one that counts everything. The form asks which accounts to use when none are left, and
+when the row is unreadable.
 
 `TrackersCard` in `src/web/features/trackers/trackers-card.tsx` is for the overview. It loads its own
 data.

@@ -38,6 +38,7 @@ const kindHints = {
 
 const lostAccountsText =
   'The accounts it watched were deleted. Choose another account, or let it count all of them.';
+const unreadableText = "This tracker's settings could not be read. Choose its accounts again.";
 
 function valuesOf(tracker: Tracker | undefined, reference: Reference): TrackerSettings {
   // None left of its accounts is not the same as every account, which is null.
@@ -46,7 +47,8 @@ function valuesOf(tracker: Tracker | undefined, reference: Reference): TrackerSe
     name: tracker?.name ?? '',
     kind: 'category',
     itemIds: [],
-    accountIds: null,
+    // Nobody knows whether one that cannot be read counted every account, so the form asks.
+    accountIds: tracker ? [] : null,
     currency: defaultCurrency,
     monthlyTarget: null,
     averageMonths: 6,
@@ -72,9 +74,10 @@ export function TrackerForm({ tracker, reference, ...dialog }: TrackerFormProps)
       return (zodResolver(schema) as Resolver<TrackerSettings>)(values, ...rest);
     },
   });
-  /** It was only for accounts that are gone, and the owner has not said what for now. */
+  /** Its accounts are gone or cannot be read, and the owner has not said what it is for now. */
   const [lostAccounts, setLostAccounts] = useState(before.accountIds?.length === 0);
   const { dirtyFields, errors, isDirty } = formState;
+  const askForAccounts = tracker?.settings ? lostAccountsText : unreadableText;
   const [kind, currency] = watch(['kind', 'currency']);
   const save = useSaveTracker(tracker?.id, () => dialog.onOpenChange(false));
   const isTaken = save.error instanceof ApiError && save.error.code === 'name_taken';
@@ -164,7 +167,7 @@ export function TrackerForm({ tracker, reference, ...dialog }: TrackerFormProps)
               label="Accounts"
               hint={!isLost && 'Choose none to count all of them.'}
               // At once, because nothing can be saved until this is answered.
-              error={isLost ? lostAccountsText : fieldState.error?.message}
+              error={isLost ? askForAccounts : fieldState.error?.message}
             >
               <AccountPicker
                 {...field}
