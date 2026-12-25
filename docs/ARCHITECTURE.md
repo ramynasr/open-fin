@@ -25,7 +25,10 @@ One Node process serves the API under `/api` and, in production, the built SPA.
 
 ```
 src/shared/            zod contracts + pure domain logic shared by server and web
-  money.ts dates.ts    integer minor units, ISO date helpers
+  money.ts dates.ts    integer minor units, ISO date helpers and date ranges
+  ledger.ts            the line and filter types, and the totals over lines
+  lists.ts             fixed choices (account types, flags, colours) for server and web
+  names.ts             the keys that keep names unique, and accent-free text for searching
   <feature>.ts         request/response schemas and types for one feature
 src/db/
   schema/<feature>.ts  Drizzle tables (complete schema lands in the foundation PR)
@@ -35,7 +38,8 @@ drizzle/               generated SQL migrations
 src/server/
   app.ts               mounts every feature router (pre-mounted; do not edit per feature)
   features/<feature>/  routes.ts, service.ts, *.test.ts
-  lib/                 ledger queries shared by features (lines view, inclusion predicates)
+  lib/                 ledger queries, transaction writes, merges, anchors, hooks, fail(),
+                       validate(), test helpers
 src/web/
   routes/              TanStack file routes; thin, import from features
   features/<feature>/  components, queries, tests
@@ -78,21 +82,32 @@ Requests for any other host name are refused, and so are changes sent by another
 - **Dates**: posted dates are `YYYY-MM-DD` text, compared lexically. Timestamps are ISO-8601 UTC
   text. A month key is `YYYY-MM`.
 - **Ids**: UUIDv7 text primary keys.
-- **Soft delete**: `deleted_at` on transactions; queries go through helpers that filter it.
+- **Soft delete**: `deleted_at` on transactions; queries go through helpers that filter it. The
+  row keeps its bank ids, so an import still recognises it.
 - **Line**: the reporting unit. An unsplit transaction is one line; a split transaction
   contributes one line per split row and its parent is never a line. All aggregates (plan,
-  reports, trackers, dashboard) read from the `ledger_lines` helper, never from raw tables.
+  reports, trackers, dashboard) read from `ledgerLines`, never from raw tables. A split row has
+  its own amount, category, notes, tags and exclusions. Its account, date, payee, status,
+  reviewed state, flag and recurring link are the parent's; tags and exclusions of the parent
+  apply to every row as well.
 - **Category kind**: `income`, `expense` or `transfer`; children inherit from the root.
   Uncategorized lines take their kind from their sign.
 - **Inclusion flags**: accounts and lines each carry `exclude_from_plan` and
   `exclude_from_reports`. A line counts in reports when neither its own nor its account's
-  reports flag is set; same for the plan. Transfer lines are created with both flags set.
+  reports flag is set; same for the plan. A line gets both flags with a transfer category, whether
+  it is created, recategorised, linked or imported, and loses those again, but no others, when it
+  stops being a transfer. The parent of a split has no category, so it gets none of this.
+  When the owner clears one, the line counts there by its direction: out as spending, in as income.
 - **Netting**: spending for a group is `-sum(amount)` over expense-kind lines, so refunds reduce
   spending. Income is `sum(amount)` over income-kind lines.
 - **Transfers**: two transactions linked through `transfers`; edits to amount and date mirror;
   an explicit unlink exists.
 - **Balances**: derived. `balance(account, D)` = latest anchor on or before D plus the
-  transactions after the anchor up to D. Nothing stores a running balance.
+  transactions after the anchor up to D. An anchor is the balance at the end of its day.
+  Before the first anchor the balance is worked out backwards from it. Pending transactions
+  count. Anchors from a bank hold posted money only, so what was still pending at the end of that
+  day is added; `cleared_at` on a transaction says when it stopped being pending.
+  Nothing stores a running balance.
 
 ## API conventions
 
@@ -102,6 +117,9 @@ Requests for any other host name are refused, and so are changes sent by another
   failures use the error shape below. A thrown `HTTPException` is converted to it as well.
 - Errors: `{ error: { code, message, details? } }` with 400 (validation), 404, 409 (conflict),
   422 (business rule). Use the `fail()` helper.
+  `fail(404, 'No such account')` ends the request; pass `{ code, details }` when the web app must
+  tell the error from others with that status.
+- Handlers read the database from `c.var.db`. There is no global connection.
 - Lists that can grow (transactions) are cursor-paginated: `{ items, nextCursor }`.
 - Money crosses the wire as integer minor units; formatting happens in the web layer with
   `formatMoney()`.
@@ -110,6 +128,94 @@ Requests for any other host name are refused, and so are changes sent by another
 - Never add permissive CORS headers to the API. The browser's refusal to let other sites read
   responses or send JSON is part of what protects the records.
 - Feature routers are written as chained Hono calls so the typed client (`hc<AppType>`) works.
+
+## Working with the data
+
+**Totals.** `src/server/lib/ledger.ts` is the only way to read amounts for a total:
+
+```ts
+const lines = ledgerLines(db, { scope: 'reports', from, to, categoryIds: [food], untagged: true });
+const { groups, totals } = sumByCategory(lines); // also sumByTag, sumByPayee, sumByAccount, sumByPeriod
+```
+
+- `scope` is required: `reports` and `plan` leave out what the owner excluded, `all` does not.
+  A tracker uses `reports`.
+- Rows and totals are per currency. `totals` counts each line once, while `groups` repeats a line
+  under each of its tags and under each level of its category.
+- `line.countsAs` says which total a line adds to, and is null when it is excluded. `line.kind` is
+  only the category's kind, so filter by `countsAs` to list what a spending total is made of.
+  With scope `all` it is judged for the reports; call `countsIn(line, 'plan')` for the plan.
+- Totals over lines are pure and live in `src/shared/ledger.ts`, so the web app can use them.
+- Date filters scan the whole table. Read one range and group it in memory with `sumByPeriod`;
+  never send one query per month or per card.
+- `matchingLineIds(db, filter)` gives the lines a filter finds, and `matchingTransactionIds` the
+  transactions behind them. Bulk edits take lines for what each part of a split has of its own
+  (category, notes, tags, exclusions), and transactions for what it shares (account, date, payee,
+  status, reviewed, flag) and for deleting.
+- `text` finds accents and capitals either way: "epicerie" finds "ÉPICERIE". Other searches do the
+  same with the SQL function `fold(column)` and `foldText(text)`.
+- Compare a column with a list of ids through `inIds`, not `inArray`, which fails on long lists.
+- Balances come from `accountBalance` and `balanceSeries`, which ignore exclusions.
+- The register lists transactions, not lines: `parent_id is null and deleted_at is null`. The in,
+  out and net amounts at its foot are plain sums of the amounts shown, transfers and excluded rows
+  included; they are not the `countsAs` totals.
+
+**Writing transactions.** Never insert or update `transactions` directly. Use
+`createTransaction`, `updateTransactions` and `setParts` from `src/server/lib/transactions.ts`, and
+say who makes the change: `manual`, `rule` or `import`. They keep these rules:
+
+- `manual_fields` lists what the owner set by hand: payee, category, tags, notes, reviewed and each
+  of the two exclusions. Changes by a rule or an import skip those fields, unless `overwriteManual`
+  is set; they may still add a tag. `category_source` says who chose the current category.
+- Send only the fields that change. One that equals the stored value is ignored, so a form that
+  sends everything does not mark everything as set by hand. To make a transaction a transfer and
+  still count it, send the category first and the exclusion in a second change.
+- A transfer category sets both exclusions, as described under the domain rules. Code that must
+  write rows in bulk takes them from `defaultExclusions`. `derived_exclusions` records which ones
+  came from the category, so that the owner's and the rules' own stay when it changes.
+- A split has no category: `setParts` clears it, the owner gets a 422 for setting one, and rules and
+  imports skip it. Give `setParts` the ids of the parts that stay, so they keep their transfer
+  links and attachments.
+- The parts of a split add up to it, and share its account and date. A trigger copies those two, so
+  a migration that rebuilds `transactions` must create the triggers again.
+
+A bank's own ids go in `transaction_external_ids`, one row per source, because a transaction can
+have one from a file, one from a sync and a new one once it posts. Look rows up there by account,
+source and id. They stay with the account that reported them, so when the sync feature maps a remote
+account to another account, it must move that account's ids along.
+
+**Clearing.** `cleared_at` is the day a pending transaction cleared. A bank's balance holds the
+transaction from that day on, so a wrong day counts it twice or not at all. File imports and sync
+give `clearedAt` whenever they set the status to `cleared`: the bank's posted date, or the date of
+the balance that came with it when there is none. Without it, the day is the one already stored,
+otherwise today. Leave it out for transactions that were never pending.
+
+**Writing balances.** Use `saveAnchor` and `setOpeningBalance` from `src/server/lib/anchors.ts`. An
+opening balance is what the account held when the day began: the helper stores it for the day
+before, so that an expense entered on the same day still counts. It refuses to replace a balance
+from the bank or the owner for that day unless `replace` is set.
+
+**Writing names.** Payees, tags and categories have a unique `name_key` next to their `name`. Write
+both with `named(name)` from `src/shared/names.ts`, for changes as well: `set(named(name))`. Look a
+name up by `nameKey(name)`. Category names are unique within their parent.
+
+**Periods.** "Prior period" always comes from `priorRange`, which compares finished periods whole
+and the one in progress with the same days of its counterpart. Move a date with `addMonths` and a
+period key with `addPeriods`. Stored date ranges are a `DateRangeSpec`, resolved when read.
+
+**Hooks.** `src/server/lib/hooks.ts` lets a feature react to another without importing it. Call
+`registerListener` once in the feature's `routes.ts`, with a name and a phase; phases run in the
+order fetch, normalise, rules, match, notify. After saving a change to transactions, and
+outside the database transaction, call `await emit('transactions.changed', …)`. Daily listeners run
+when the server starts and then once a day. One that fails, is cut short or takes over ten minutes
+runs again within the hour, so it must be safe to repeat.
+
+**Merging and deleting.** The database refuses to delete a category or payee that is in use. First
+call `reassignCategory`, `reassignPayee` or `reassignTag` from `src/server/lib/reassign.ts`, with the
+replacement or null. They change every record that refers to it, soft-deleted transactions
+included, and also the ids kept in JSON (rules, trackers, saved filters and reports, settings,
+import batches), which the database does not check. A new JSON column that keeps ids goes in the
+list there. Ids inside longer text, such as a `dedupe_key`, are not replaced.
 
 ## Web conventions
 
@@ -160,6 +266,7 @@ Every PR must pass, locally and in CI:
 ```
 pnpm typecheck    # tsc --noEmit
 pnpm lint         # biome check
+pnpm db:check     # the committed migrations match the schema
 pnpm test         # vitest run (unit + API)
 pnpm build        # vite build
 pnpm e2e          # playwright, against the built app and seeded scratch databases
@@ -168,7 +275,8 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
 - Pure domain logic (money, recurrence, matching, plan math, report aggregation) gets unit tests
   with worked examples.
 - API routes are tested in-process with `app.request()` against an in-memory database that runs
-  the real migrations.
+  the real migrations: `const { app, db } = testApp()` from `src/server/lib/testing.ts`, which also
+  has `createTestDb()` and helpers that add accounts, categories, payees, tags and transactions.
 - Each feature adds one Playwright spec covering its acceptance checks with seeded data.
 - Specs import `test` and `expect` from `e2e/test.ts`, never from `@playwright/test`. It gives each
   Playwright worker its own server on a free port and its own copy of the seeded database, so
@@ -179,6 +287,7 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
 - A spec that changes seeded records, app-wide settings or the whole database (restore, reset) uses
   the `freshApp` fixture instead: its own server and database for that one test, opened with
   `page.goto(freshApp.url)`. It costs a server start, so use it only for those cases.
+- One e2e run per checkout: a second one at the same time would delete the first one's databases.
 - `page.goto('/path')` opens the built app. Routes that exist only in development are opened
   through the `devUrl` fixture.
 - Run the gates from a fresh clone of the branch before opening a PR, so that the committed tree
@@ -188,5 +297,7 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
 ## Schema changes
 
 The foundation PR creates the complete schema. A later feature that needs a schema change adds
-its own migration with `pnpm db:generate` after rebasing on current `main`; if two open PRs both
-generate, the second one to merge regenerates its migration on top of the first.
+its own migration after rebasing on current `main`: edit `src/db/schema/<feature>.ts`, run
+`pnpm db:generate --name <what-changes>`, read the SQL, and commit the whole `drizzle/` change. Never
+edit a merged migration. If two open PRs both generate, the second one to merge regenerates its
+migration on top of the first. Opening a database applies its migrations, in tests as well.

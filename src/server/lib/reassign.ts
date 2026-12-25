@@ -1,0 +1,160 @@
+import { eq, sql } from 'drizzle-orm';
+import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
+import type { Db } from '../../db/client.ts';
+import {
+  expectedRefunds,
+  importBatches,
+  notificationRules,
+  payeeAliases,
+  payees,
+  plannedItems,
+  recurringSeries,
+  rules,
+  savedFilters,
+  savedReports,
+  settings,
+  trackers,
+  transactions,
+  transactionTags,
+} from '../../db/schema/index.ts';
+import { fail } from './errors.ts';
+import { inIds } from './in-ids.ts';
+import { updateTransactions } from './transactions.ts';
+
+/*
+ * For merging or deleting a category, payee or tag: each function moves everything that points at
+ * `from` over to `to`, or away from it when `to` is null. It changes every transaction, deleted
+ * ones and parts of splits included, and keeps what `manual_fields` and `category_source` say, except
+ * where a category is taken away, so that rules can fill it in again. The caller checks that `to` exists and then deletes `from`.
+ *
+ * They return the ids to pass to `emit('transactions.changed')`.
+ */
+
+/** Sub-categories stay where they are. Without a replacement, no planned item may be left. */
+export function reassignCategory(db: Db, from: string, to: string | null): string[] {
+  if (from === to) return [];
+  return db.transaction((tx) => {
+    const isPlanned = eq(plannedItems.categoryId, from);
+    if (to) tx.update(plannedItems).set({ categoryId: to }).where(isPlanned).run();
+    else if (tx.select().from(plannedItems).where(isPlanned).get()) {
+      fail(409, 'The plan uses this category', { code: 'category_in_plan' });
+    }
+    const categoryId = to;
+    tx.update(payees)
+      .set({ defaultCategoryId: to })
+      .where(eq(payees.defaultCategoryId, from))
+      .run();
+    for (const table of [recurringSeries, expectedRefunds]) {
+      tx.update(table).set({ categoryId }).where(eq(table.categoryId, from)).run();
+    }
+    replaceStoredId(tx, from, to);
+
+    const rows = tx
+      .select({ id: transactions.id })
+      .from(transactions)
+      .where(eq(transactions.categoryId, from))
+      .all();
+    const ids = rows.map((row) => row.id);
+    // Not a plain update: a transfer category brings exclusions, and leaving one takes them away.
+    const changed = updateTransactions(tx, ids, { categoryId }, 'manual', { keepProvenance: true });
+    if (!to) {
+      const others = sql`(select json_group_array(value) from json_each(${transactions.manualFields}) where value <> 'category')`;
+      tx.update(transactions)
+        .set({ categorySource: null, manualFields: others })
+        .where(inIds(transactions.id, ids))
+        .run();
+    }
+    return changed;
+  });
+}
+
+export function reassignPayee(db: Db, from: string, to: string | null): string[] {
+  if (from === to) return [];
+  return db.transaction((tx) => {
+    const payeeId = to;
+    if (to) {
+      tx.update(payeeAliases).set({ payeeId: to }).where(eq(payeeAliases.payeeId, from)).run();
+    }
+    for (const table of [recurringSeries, expectedRefunds]) {
+      tx.update(table).set({ payeeId }).where(eq(table.payeeId, from)).run();
+    }
+    replaceStoredId(tx, from, to);
+    const rows = tx
+      .update(transactions)
+      .set({ payeeId })
+      .where(eq(transactions.payeeId, from))
+      .returning()
+      .all();
+    return [...new Set(rows.map((row) => row.parentId ?? row.id))];
+  });
+}
+
+export function reassignTag(db: Db, from: string, to: string | null): string[] {
+  if (from === to) return [];
+  return db.transaction((tx) => {
+    const { tagId, transactionId } = transactionTags;
+    const rows = tx
+      .select({ id: transactions.id, parentId: transactions.parentId })
+      .from(transactionTags)
+      .innerJoin(transactions, eq(transactions.id, transactionId))
+      .where(eq(tagId, from))
+      .all();
+    if (to) {
+      tx.run(
+        sql`insert or ignore into ${transactionTags} (transaction_id, tag_id) select ${transactionId}, ${to} from ${transactionTags} where ${tagId} = ${from}`,
+      );
+    }
+    tx.delete(transactionTags).where(eq(tagId, from)).run();
+    replaceStoredId(tx, from, to);
+    return [...new Set(rows.map((row) => row.parentId ?? row.id))];
+  });
+}
+
+/** JSON columns in which features keep ids, always as whole values and never as keys. */
+const storedJson: { table: SQLiteTable; column: SQLiteColumn; isFilter?: boolean }[] = [
+  { table: rules, column: rules.conditions },
+  { table: rules, column: rules.actions },
+  { table: importBatches, column: importBatches.preview },
+  { table: importBatches, column: importBatches.changes },
+  { table: settings, column: settings.value },
+  { table: notificationRules, column: notificationRules.settings, isFilter: true },
+  { table: trackers, column: trackers.itemIds, isFilter: true },
+  { table: savedFilters, column: savedFilters.filter, isFilter: true },
+  { table: savedReports, column: savedReports.config, isFilter: true },
+];
+
+/** The database does not check ids inside JSON, so nothing else keeps these up to date. */
+function replaceStoredId(db: Db, from: string, to: string | null) {
+  for (const { table, column, isFilter = false } of storedJson) {
+    const rows = db
+      .select({ rowid: sql<number>`rowid`, value: sql<string>`${column}` })
+      .from(table)
+      .where(sql`instr(${column}, ${from}) > 0`)
+      .all();
+    for (const { rowid, value } of rows) {
+      const next = JSON.stringify(replaceId(JSON.parse(value), from, to, isFilter));
+      db.update(table)
+        .set({ [column.name]: sql`${next}` })
+        .where(sql`rowid = ${rowid}`)
+        .run();
+    }
+  }
+}
+
+/**
+ * Without a new id the old one is dropped. A filter that lost its last id would match everything,
+ * so there it stays behind and matches nothing.
+ */
+function replaceId(value: unknown, from: string, to: string | null, isFilter: boolean): unknown {
+  const isDropped = (item: unknown) => item === from && !to;
+  const replace = (item: unknown) => replaceId(item, from, to, isFilter);
+  if (value === from) return to ?? (isFilter ? from : null);
+  if (Array.isArray(value)) {
+    if (!value.includes(from)) return value.map(replace);
+    const items = [...new Set(value.filter((item) => !isDropped(item)).map(replace))];
+    return items.length === 0 && isFilter ? [from] : items;
+  }
+  if (value === null || typeof value !== 'object') return value;
+  const entries = Object.entries(value).filter(([, item]) => isFilter || !isDropped(item));
+  return Object.fromEntries(entries.map(([key, item]) => [key, replace(item)]));
+}

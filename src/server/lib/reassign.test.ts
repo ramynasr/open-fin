@@ -1,0 +1,204 @@
+import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { Db } from '../../db/client.ts';
+import {
+  categories,
+  importBatches,
+  payeeAliases,
+  payees,
+  plannedItems,
+  recurringSeries,
+  rules,
+  savedFilters,
+  savedReports,
+  tags,
+  trackers,
+  transactions,
+  transactionTags,
+} from '../../db/schema/index.ts';
+import { reassignCategory, reassignPayee, reassignTag } from './reassign.ts';
+import {
+  addAccount,
+  addCategory,
+  addPayee,
+  addTag,
+  addTransaction,
+  createTestDb,
+} from './testing.ts';
+import { updateTransactions } from './transactions.ts';
+
+let db: Db;
+let accountId: string;
+beforeEach(() => {
+  db = createTestDb();
+  accountId = addAccount(db).id;
+});
+const read = (id: string) => db.select().from(transactions).where(eq(transactions.id, id)).get();
+const tagsOf = (id: string) =>
+  db
+    .select()
+    .from(transactionTags)
+    .where(eq(transactionTags.transactionId, id))
+    .all()
+    .map((row) => row.tagId);
+
+describe('a category', () => {
+  let old: string;
+  let next: string;
+  beforeEach(() => {
+    old = addCategory(db, 'Takeout').id;
+    next = addCategory(db, 'Dining').id;
+  });
+
+  it('moves on every row, deleted ones and parts included, and keeps who chose it', () => {
+    const byHand = addTransaction(db, { accountId, amount: -1, categoryId: old }, 'manual');
+    const byRule = addTransaction(db, { accountId, amount: -2, categoryId: old }, 'rule');
+    const split = addTransaction(db, {
+      accountId,
+      amount: -3,
+      parts: [{ amount: -3, categoryId: old }],
+    });
+    updateTransactions(db, [byRule.id], { deletedAt: '2026-03-11T00:00:00Z' }, 'manual');
+
+    expect(reassignCategory(db, old, next).toSorted()).toEqual(
+      [byHand.id, byRule.id, split.id].toSorted(),
+    );
+    expect(read(byHand.id)).toMatchObject({
+      categoryId: next,
+      categorySource: 'manual',
+      manualFields: ['category'],
+    });
+    expect(read(byRule.id)).toMatchObject({
+      categoryId: next,
+      categorySource: 'rule',
+      manualFields: [],
+    });
+    db.delete(categories).where(eq(categories.id, old)).run();
+  });
+
+  it('sets the exclusions that come with a transfer category', () => {
+    const { id } = addTransaction(db, { accountId, amount: -1, categoryId: old });
+    const transfer = addCategory(db, 'Transfer', { kind: 'transfer' }).id;
+    reassignCategory(db, old, transfer);
+    expect(read(id)).toMatchObject({ excludeFromPlan: true, excludeFromReports: true });
+    reassignCategory(db, transfer, next);
+    expect(read(id)).toMatchObject({ excludeFromPlan: false, excludeFromReports: false });
+  });
+
+  it('is replaced wherever its id is stored', () => {
+    const target = 500;
+    const startMonth = '2026-01';
+    db.insert(payees).values({ name: 'P', nameKey: 'p', defaultCategoryId: old }).run();
+    db.insert(plannedItems).values({ categoryId: old, target, startMonth }).run();
+    db.insert(recurringSeries)
+      .values({
+        name: 'S',
+        kind: 'bill',
+        amount: -1,
+        accountId,
+        categoryId: old,
+        schedule: { every: 'once' },
+        startDate: '2026-01-01',
+      })
+      .run();
+    db.insert(rules)
+      .values({ name: 'R', conditions: {}, actions: { categoryId: old, reviewed: true } })
+      .run();
+    db.insert(trackers)
+      .values({ name: 'T', kind: 'category', itemIds: [old, next] })
+      .run();
+    db.insert(savedFilters)
+      .values({ name: 'F', filter: { categoryIds: [old], text: 'x' } })
+      .run();
+    db.insert(savedReports)
+      .values({ name: 'R', config: { filters: { categoryIds: ['other', old] } } })
+      .run();
+    db.insert(importBatches)
+      .values({ source: 'file', status: 'preview', preview: [{ categoryId: old }] })
+      .run();
+
+    reassignCategory(db, old, next);
+    expect(db.select().from(payees).get()?.defaultCategoryId).toBe(next);
+    expect(db.select().from(plannedItems).get()?.categoryId).toBe(next);
+    expect(db.select().from(recurringSeries).get()?.categoryId).toBe(next);
+    expect(db.select().from(rules).get()?.actions).toEqual({ categoryId: next, reviewed: true });
+    expect(db.select().from(trackers).get()?.itemIds, 'each id once').toEqual([next]);
+    expect(db.select().from(savedFilters).get()?.filter).toEqual({
+      categoryIds: [next],
+      text: 'x',
+    });
+    expect(db.select().from(savedReports).get()?.config).toEqual({
+      filters: { categoryIds: ['other', next] },
+    });
+    expect(db.select().from(importBatches).get()?.preview).toEqual([{ categoryId: next }]);
+    db.delete(categories).where(eq(categories.id, old)).run();
+  });
+
+  it('can be taken away without another in its place', () => {
+    const { id } = addTransaction(db, { accountId, amount: -1, categoryId: old }, 'rule');
+    db.insert(rules)
+      .values({ name: 'R', conditions: {}, actions: { categoryId: old, reviewed: true } })
+      .run();
+    const both = { categoryIds: [old, next] };
+    db.insert(savedFilters).values({ name: 'Both', filter: both, position: 0 }).run();
+    db.insert(savedFilters)
+      .values({ name: 'Only', filter: { categoryIds: [old] }, position: 1 })
+      .run();
+    reassignCategory(db, old, null);
+    expect(read(id)?.categoryId).toBeNull();
+    expect(db.select().from(rules).get()?.actions).toEqual({ reviewed: true });
+    const filters = db.select().from(savedFilters).orderBy(savedFilters.position).all();
+    // An empty list would be no filter at all, and show everything.
+    expect(filters.map((row) => row.filter)).toEqual([
+      { categoryIds: [next] },
+      { categoryIds: [old] },
+    ]);
+    db.delete(categories).where(eq(categories.id, old)).run();
+  });
+
+  it('leaves nothing behind that would stop a rule from choosing another', () => {
+    const values = { accountId, amount: -1, categoryId: old, notes: 'Mine' };
+    const { id } = addTransaction(db, values, 'manual');
+    reassignCategory(db, old, null);
+    expect(read(id)).toMatchObject({ categorySource: null, manualFields: ['notes'] });
+    updateTransactions(db, [id], { categoryId: next }, 'rule');
+    expect(read(id)).toMatchObject({ categoryId: next, categorySource: 'rule' });
+  });
+
+  it('must be replaced while the plan uses it', () => {
+    db.insert(plannedItems).values({ categoryId: old, target: 1, startMonth: '2026-01' }).run();
+    const { id } = addTransaction(db, { accountId, amount: -1, categoryId: old });
+    expect(() => reassignCategory(db, old, null)).toThrow(/plan/);
+    expect(read(id)?.categoryId, 'nothing changed').toBe(old);
+  });
+});
+
+it('moves a payee with its aliases, and keeps who chose it', () => {
+  const [old, next] = [addPayee(db, 'Grocer 042').id, addPayee(db, 'Grocer').id];
+  const { id } = addTransaction(db, { accountId, amount: -1, payeeId: old }, 'manual');
+  db.insert(payeeAliases).values({ payeeId: old, match: 'exact', pattern: 'GROCER' }).run();
+  db.insert(trackers)
+    .values({ name: 'T', kind: 'payee', itemIds: [old] })
+    .run();
+  expect(reassignPayee(db, old, next)).toEqual([id]);
+  expect(read(id)).toMatchObject({ payeeId: next, manualFields: ['payee'] });
+  expect(db.select().from(payeeAliases).get()?.payeeId).toBe(next);
+  expect(db.select().from(trackers).get()?.itemIds).toEqual([next]);
+  db.delete(payees).where(eq(payees.id, old)).run();
+});
+
+it('moves a tag, also where both were present', () => {
+  const [old, next] = [addTag(db, 'Trip').id, addTag(db, 'Travel').id];
+  const one = addTransaction(db, { accountId, amount: -1, tagIds: [old] }).id;
+  const both = addTransaction(db, { accountId, amount: -2, tagIds: [old, next] }).id;
+  db.insert(rules)
+    .values({ name: 'R', conditions: {}, actions: { addTagIds: [old] } })
+    .run();
+  expect(reassignTag(db, old, next).toSorted()).toEqual([one, both].toSorted());
+  expect([tagsOf(one), tagsOf(both)]).toEqual([[next], [next]]);
+  expect(db.select().from(rules).get()?.actions).toEqual({ addTagIds: [next] });
+
+  expect(reassignTag(db, next, null).toSorted()).toEqual([one, both].toSorted());
+  expect(db.select().from(rules).get()?.actions).toEqual({ addTagIds: [] });
+  db.delete(tags).run();
+});

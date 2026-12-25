@@ -1,0 +1,390 @@
+import { eq } from 'drizzle-orm';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Db } from '../../db/client.ts';
+import {
+  accounts,
+  attachments,
+  transactionExternalIds,
+  transactions,
+  transactionTags,
+  transfers,
+} from '../../db/schema/index.ts';
+import { addAccount, addCategory, addPayee, addTag, createTestDb } from './testing.ts';
+import { createTransaction, type NewPart, setParts, updateTransactions } from './transactions.ts';
+
+let db: Db;
+let accountId: string;
+let food: string;
+let transfer: string;
+beforeEach(() => {
+  db = createTestDb();
+  accountId = addAccount(db).id;
+  food = addCategory(db, 'Food').id;
+  transfer = addCategory(db, 'Transfer', { kind: 'transfer' }).id;
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const base = () => ({ accountId, date: '2026-03-10', amount: -1000 });
+const read = (id: string) => {
+  const row = db.select().from(transactions).where(eq(transactions.id, id)).get();
+  if (!row) throw new Error('The row is gone');
+  return row;
+};
+const partsOf = (id: string) =>
+  db.select().from(transactions).where(eq(transactions.parentId, id)).all();
+const tagsOf = (id: string) =>
+  db
+    .select()
+    .from(transactionTags)
+    .where(eq(transactionTags.transactionId, id))
+    .all()
+    .map((row) => row.tagId);
+const excluded = { excludeFromPlan: true, excludeFromReports: true };
+const counted = { excludeFromPlan: false, excludeFromReports: false };
+
+describe('a split', () => {
+  const parts = [{ amount: -700 }, { amount: -300 }];
+
+  it('survives moving to another account and deleting the old one', () => {
+    const { id } = createTransaction(db, { ...base(), parts }, 'import');
+    const other = addAccount(db, { name: 'Other' }).id;
+    updateTransactions(db, [id], { accountId: other, date: '2026-04-01' }, 'manual');
+    db.delete(accounts).where(eq(accounts.id, accountId)).run();
+    expect(read(id).accountId).toBe(other);
+    expect(partsOf(id)).toMatchObject([
+      { amount: -700, accountId: other, date: '2026-04-01' },
+      { amount: -300, accountId: other, date: '2026-04-01' },
+    ]);
+  });
+
+  it('must add up to its transaction', () => {
+    const wrong = [{ amount: -700 }, { amount: -200 }];
+    expect(() => createTransaction(db, { ...base(), parts: wrong }, 'manual')).toThrow(/add up/);
+    expect(db.select().from(transactions).all(), 'nothing is left behind').toEqual([]);
+
+    const { id } = createTransaction(db, { ...base(), parts }, 'manual');
+    expect(() => setParts(db, id, wrong, 'manual')).toThrow(/add up/);
+    expect(() => updateTransactions(db, [id], { amount: -900 }, 'manual')).toThrow(/split/);
+    const [part] = partsOf(id);
+    expect(() => updateTransactions(db, [part?.id ?? ''], { amount: 1 }, 'manual')).toThrow(
+      /split/,
+    );
+  });
+
+  it('can be replaced and undone', () => {
+    const { id } = createTransaction(db, { ...base(), parts }, 'manual');
+    setParts(db, id, [{ amount: -1000, categoryId: food }], 'manual');
+    expect(partsOf(id)).toMatchObject([{ amount: -1000, categoryId: food }]);
+    setParts(db, id, [], 'manual');
+    expect(partsOf(id)).toEqual([]);
+  });
+
+  it('keeps the parts that stay, with their links, when it is changed', () => {
+    const { id } = createTransaction(db, { ...base(), parts }, 'manual');
+    const [first = '', second = ''] = partsOf(id).map((part) => part.id);
+    const other = createTransaction(db, { ...base(), amount: 700 }, 'manual').id;
+    db.insert(transfers).values({ outTransactionId: first, inTransactionId: other }).run();
+    db.insert(attachments)
+      .values({
+        transactionId: first,
+        fileName: 'a.pdf',
+        mimeType: 'application/pdf',
+        size: 1,
+        storageKey: 'a',
+      })
+      .run();
+
+    const changed = [
+      { id: first, amount: -600, notes: 'Changed' },
+      { amount: -400, categoryId: food },
+    ];
+    setParts(db, id, changed, 'manual');
+    const now = partsOf(id);
+    expect(now).toHaveLength(2);
+    expect(now).toContainEqual(expect.objectContaining({ ...changed[0], manualFields: ['notes'] }));
+    expect(now).toContainEqual(expect.objectContaining(changed[1]));
+    expect(now.map((part) => part.id)).not.toContain(second);
+    expect(db.select().from(transfers).all()).toHaveLength(1);
+    expect(db.select().from(attachments).all()).toHaveLength(1);
+  });
+
+  it('has no parts that can be deleted alone, which would leave it short', () => {
+    // @ts-expect-error Leave the part out of `setParts` instead.
+    const part: NewPart = { amount: -700, deletedAt: '2026-03-11T00:00:00Z' };
+    expect(part.amount).toBe(-700);
+  });
+
+  it('refuses a part that is not its own, or is named twice', () => {
+    const { id } = createTransaction(db, { ...base(), parts }, 'manual');
+    const stranger = createTransaction(db, base(), 'manual').id;
+    const [part] = partsOf(id);
+    const half = { id: part?.id ?? '', amount: -500 };
+    expect(() => setParts(db, id, [{ id: stranger, amount: -1000 }], 'manual')).toThrow(/part/);
+    expect(() => setParts(db, id, [half, half], 'manual')).toThrow(/part/);
+    expect(partsOf(id)).toHaveLength(2);
+  });
+
+  describe('of a transfer', () => {
+    it('drops the category and exclusions the whole transaction had', () => {
+      const { id } = createTransaction(db, { ...base(), categoryId: transfer }, 'manual');
+      const split = [
+        { amount: -800, categoryId: transfer },
+        { amount: -200, categoryId: food },
+      ];
+      setParts(db, id, split, 'manual');
+      expect(read(id)).toMatchObject({
+        categoryId: null,
+        categorySource: null,
+        manualFields: [],
+        ...counted,
+      });
+      expect(partsOf(id)).toMatchObject([excluded, counted]);
+      const created = createTransaction(
+        db,
+        { ...base(), categoryId: transfer, parts: split },
+        'import',
+      );
+      expect(created).toMatchObject({ categoryId: null, ...counted });
+    });
+
+    it('keeps an exclusion that was set by hand', () => {
+      const { id } = createTransaction(db, { ...base(), excludeFromPlan: true }, 'manual');
+      updateTransactions(db, [id], { categoryId: transfer }, 'manual');
+      setParts(db, id, parts, 'manual');
+      expect(read(id)).toMatchObject({ excludeFromPlan: true, excludeFromReports: false });
+    });
+  });
+
+  it('has no category of its own: rules skip it and the owner is told', () => {
+    const { id } = createTransaction(db, { ...base(), parts }, 'import');
+    const change = { categoryId: transfer, notes: 'Seen' };
+    updateTransactions(db, [id], change, 'rule');
+    expect(read(id)).toMatchObject({ categoryId: null, notes: 'Seen', ...counted });
+    expect(() => updateTransactions(db, [id], change, 'manual')).toThrow(/parts/);
+    updateTransactions(db, [id], { categoryId: null, notes: 'Form' }, 'manual');
+    expect(read(id).notes, 'an unchanged category is no change').toBe('Form');
+  });
+
+  it('takes what belongs to the whole transaction only on the parent', () => {
+    const { id } = createTransaction(db, { ...base(), parts }, 'manual');
+    const [part] = partsOf(id);
+    const change = () => updateTransactions(db, [part?.id ?? ''], { reviewed: true }, 'manual');
+    expect(change).toThrow(/parent/);
+  });
+});
+
+describe('transfer categories', () => {
+  it('exclude a new transaction and each part that has one', () => {
+    const { id } = createTransaction(
+      db,
+      {
+        ...base(),
+        parts: [
+          { amount: -600, categoryId: transfer },
+          { amount: -400, categoryId: food },
+        ],
+      },
+      'import',
+    );
+    expect(partsOf(id)).toMatchObject([excluded, counted]);
+    expect(createTransaction(db, { ...base(), categoryId: transfer }, 'rule')).toMatchObject(
+      excluded,
+    );
+  });
+
+  it('exclude a transaction moved into them and include it again when it leaves', () => {
+    const { id } = createTransaction(db, { ...base(), categoryId: food }, 'import');
+    updateTransactions(db, [id], { categoryId: transfer }, 'manual');
+    expect(read(id)).toMatchObject(excluded);
+    updateTransactions(db, [id], { categoryId: food }, 'manual');
+    expect(read(id)).toMatchObject(counted);
+  });
+
+  it('count from a sub-category too', () => {
+    const child = addCategory(db, 'Card payment', { parentId: transfer }).id;
+    expect(createTransaction(db, { ...base(), categoryId: child }, 'import')).toMatchObject(
+      excluded,
+    );
+  });
+
+  it('give way to exclusions chosen on a new transaction', () => {
+    const chosen = { categoryId: transfer, excludeFromReports: false };
+    const { id } = createTransaction(db, { ...base(), ...chosen }, 'manual');
+    expect(read(id)).toMatchObject({
+      excludeFromPlan: true,
+      excludeFromReports: false,
+      manualFields: ['category', 'excludeFromReports'],
+    });
+    updateTransactions(db, [id], { categoryId: food }, 'manual');
+    expect(read(id)).toMatchObject(counted);
+  });
+
+  it('take back only the exclusions they set', () => {
+    const { id } = createTransaction(db, { ...base(), categoryId: food }, 'import');
+    updateTransactions(db, [id], { excludeFromPlan: true }, 'manual');
+    updateTransactions(db, [id], { categoryId: transfer }, 'manual');
+    expect(read(id)).toMatchObject(excluded);
+    updateTransactions(db, [id], { categoryId: food }, 'manual');
+    expect(read(id)).toMatchObject({ excludeFromPlan: true, excludeFromReports: false });
+
+    const byRule = { ...base(), categoryId: food, excludeFromReports: true };
+    const other = createTransaction(db, byRule, 'rule').id;
+    updateTransactions(db, [other], { categoryId: transfer }, 'manual');
+    updateTransactions(db, [other], { categoryId: food }, 'manual');
+    expect(read(other), 'a rule had excluded it').toMatchObject({
+      excludeFromPlan: false,
+      excludeFromReports: true,
+    });
+  });
+
+  it('leave a transfer that was included by hand included in another one', () => {
+    const { id } = createTransaction(db, { ...base(), categoryId: transfer }, 'import');
+    updateTransactions(db, [id], { excludeFromReports: false }, 'manual');
+    const other = addCategory(db, 'Card payment', { parentId: transfer }).id;
+    updateTransactions(db, [id], { categoryId: other }, 'manual');
+    expect(read(id)).toMatchObject({ excludeFromPlan: true, excludeFromReports: false });
+  });
+
+  it('exclude a transaction even when a form sends its other fields along', () => {
+    const { id } = createTransaction(db, { ...base(), categoryId: food }, 'import');
+    const form = { ...base(), ...counted, payeeId: null, notes: null, tagIds: [], reviewed: false };
+    updateTransactions(db, [id], { ...form, categoryId: transfer }, 'manual');
+    expect(read(id)).toMatchObject({ ...excluded, manualFields: ['category'] });
+  });
+});
+
+describe('fields set by hand', () => {
+  it('are remembered, with who chose the category', () => {
+    const payeeId = addPayee(db, 'Shop').id;
+    const { id } = createTransaction(db, { ...base(), categoryId: food }, 'rule');
+    expect(read(id)).toMatchObject({ manualFields: [], categorySource: 'rule' });
+    updateTransactions(db, [id], { payeeId, notes: 'Lunch' }, 'manual');
+    updateTransactions(db, [id], { categoryId: null, excludeFromPlan: true }, 'manual');
+    expect(read(id)).toMatchObject({
+      manualFields: ['payee', 'category', 'notes', 'excludeFromPlan'],
+      categorySource: 'manual',
+    });
+  });
+
+  it('are left alone by rules, unless the owner says otherwise', () => {
+    const tag = addTag(db, 'Trip').id;
+    const { id } = createTransaction(db, { ...base(), categoryId: food }, 'manual');
+    const change = { categoryId: transfer, notes: 'Moved', addTagIds: [tag] };
+    updateTransactions(db, [id], change, 'rule');
+    expect(read(id)).toMatchObject({ categoryId: food, notes: 'Moved', ...counted });
+    expect(tagsOf(id)).toEqual([tag]);
+
+    updateTransactions(db, [id], change, 'rule', { overwriteManual: true });
+    expect(read(id)).toMatchObject({
+      categoryId: transfer,
+      categorySource: 'rule',
+      manualFields: [],
+      ...excluded,
+    });
+  });
+
+  it('still let a rule add a tag, but not take one away', () => {
+    const [mine, theirs] = [addTag(db, 'Mine').id, addTag(db, 'Theirs').id];
+    const { id } = createTransaction(db, { ...base(), tagIds: [mine] }, 'manual');
+    updateTransactions(db, [id], { addTagIds: [theirs], removeTagIds: [mine] }, 'rule');
+    updateTransactions(db, [id], { tagIds: [] }, 'rule');
+    expect(tagsOf(id).toSorted()).toEqual([mine, theirs].toSorted());
+    expect(read(id).manualFields).toEqual(['tags']);
+  });
+
+  it('take the source of a category from an import that knows it', () => {
+    const draft = { ...base(), categoryId: food };
+    const ruled = createTransaction(db, { ...draft, categorySource: 'rule' }, 'import');
+    expect(ruled.categorySource).toBe('rule');
+    const unknown = createTransaction(db, { ...draft, categorySource: null }, 'import');
+    expect(unknown.categorySource).toBe('import');
+  });
+
+  it('include only what was filled in on a new transaction', () => {
+    const { manualFields } = createTransaction(
+      db,
+      { ...base(), categoryId: null, notes: 'Cash', reviewed: true },
+      'manual',
+    );
+    expect(manualFields).toEqual(['notes', 'reviewed']);
+  });
+});
+
+it('replaces, adds and removes tags', () => {
+  const [a, b, c] = ['A', 'B', 'C'].map((name) => addTag(db, name).id) as [string, string, string];
+  const { id } = createTransaction(db, { ...base(), tagIds: [a] }, 'import');
+  updateTransactions(db, [id], { addTagIds: [a, b], removeTagIds: [a] }, 'manual');
+  expect(tagsOf(id)).toEqual([b]);
+  updateTransactions(db, [id], { tagIds: [a, c] }, 'manual');
+  expect(tagsOf(id).toSorted()).toEqual([a, c].toSorted());
+});
+
+it('reports the transactions it changed, naming the parent for a part', () => {
+  const split = createTransaction(db, { ...base(), parts: [{ amount: -1000 }] }, 'import');
+  const plain = createTransaction(db, base(), 'import');
+  const ids = [plain.id, ...partsOf(split.id).map((part) => part.id)];
+  expect(updateTransactions(db, ids, { categoryId: food }, 'manual').toSorted()).toEqual(
+    [plain.id, split.id].toSorted(),
+  );
+  expect(updateTransactions(db, [plain.id], { categoryId: null }, 'rule'), 'nothing to do').toEqual(
+    [],
+  );
+});
+
+it('knows a transaction by several bank ids, each used once per account and source', () => {
+  const externalIds = [
+    { source: 'file', externalId: '42' },
+    { source: 'provider', externalId: '42' },
+  ];
+  const { id } = createTransaction(db, { ...base(), externalIds }, 'import');
+  expect(db.select().from(transactionExternalIds).all()).toMatchObject([
+    { source: 'file', externalId: '42', transactionId: id, accountId },
+    { source: 'provider', externalId: '42', transactionId: id, accountId },
+  ]);
+  const again = { ...base(), externalIds: externalIds.slice(0, 1) };
+  expect(() => createTransaction(db, again, 'import')).toThrow(/UNIQUE/);
+  expect(db.select().from(transactions).all()).toHaveLength(1);
+});
+
+describe('the day a pending transaction clears', () => {
+  const pending = () => createTransaction(db, { ...base(), status: 'pending' }, 'import').id;
+  const setStatus = (id: string, status: 'pending' | 'cleared', clearedAt?: string) =>
+    updateTransactions(db, [id], { status, clearedAt }, 'import');
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date(2026, 2, 12, 23) });
+  });
+
+  it('is today, unless the bank says when it posted', () => {
+    const [one, other] = [pending(), pending()];
+    expect(read(one).clearedAt).toBeNull();
+    setStatus(one, 'cleared');
+    setStatus(other, 'cleared', '2026-03-11');
+    expect([read(one).clearedAt, read(other).clearedAt]).toEqual(['2026-03-12', '2026-03-11']);
+  });
+
+  it('stays when the status is changed and changed back, unless a new one is given', () => {
+    const id = pending();
+    setStatus(id, 'cleared', '2026-03-11');
+    setStatus(id, 'pending');
+    setStatus(id, 'cleared');
+    expect(read(id).clearedAt).toBe('2026-03-11');
+    setStatus(id, 'pending');
+    setStatus(id, 'cleared', '2026-03-12');
+    expect(read(id).clearedAt).toBe('2026-03-12');
+  });
+
+  it('is only known for a new transaction when it is given', () => {
+    expect(createTransaction(db, base(), 'import').clearedAt).toBeNull();
+    const posted = { ...base(), clearedAt: '2026-03-11' };
+    expect(createTransaction(db, posted, 'import').clearedAt).toBe('2026-03-11');
+  });
+});
+
+it('changes more transactions at once than SQLite takes parameters', () => {
+  const { id } = createTransaction(db, base(), 'import');
+  const ids = [...Array.from({ length: 40_000 }, (_, index) => `gone-${index}`), id];
+  expect(updateTransactions(db, ids, { notes: 'Bulk' }, 'manual')).toEqual([id]);
+});

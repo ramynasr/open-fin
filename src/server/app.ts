@@ -1,6 +1,7 @@
 import { extname } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
+import type { Db } from '../db/client.ts';
 import { accountsRoutes } from './features/accounts/routes.ts';
 import { categoriesRoutes } from './features/categories/routes.ts';
 import { dataRoutes } from './features/data/routes.ts';
@@ -24,6 +25,13 @@ import { transactionsRoutes } from './features/transactions/routes.ts';
 import { transfersRoutes } from './features/transfers/routes.ts';
 import { handleError } from './lib/errors.ts';
 import { onlyHosts, onlySameOrigin } from './lib/same-site.ts';
+
+declare module 'hono' {
+  interface ContextVariableMap {
+    /** The open database. Handlers read it with `c.var.db`. */
+    db: Db;
+  }
+}
 
 /** Every feature router is mounted here once. Features add endpoints in their own routes.ts. */
 const api = new Hono()
@@ -56,14 +64,20 @@ const routes = new Hono().route('/api', api);
 export type AppType = typeof routes;
 
 export interface AppOptions {
+  db: Db;
   /** Folder holding the built web app. Left out in development, where Vite serves it. */
   webRoot?: string;
   /** Host names to answer to, besides this machine's own. */
   allowedHosts?: string[];
 }
 
-export function createApp({ webRoot, allowedHosts = [] }: AppOptions = {}) {
-  const app = new Hono().use(onlyHosts(allowedHosts), onlySameOrigin).route('/', routes);
+export function createApp({ db, webRoot, allowedHosts = [] }: AppOptions) {
+  const app = new Hono()
+    .use(onlyHosts(allowedHosts), onlySameOrigin, (c, next) => {
+      c.set('db', db);
+      return next();
+    })
+    .route('/', routes);
 
   if (webRoot) {
     app.use(serveStatic({ root: webRoot }));

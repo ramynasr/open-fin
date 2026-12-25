@@ -20,7 +20,8 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "seed": "node src/db/seed/index.ts",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "db:check": "drizzle-kit generate --name missing </dev/null | tee /dev/stderr | grep -q 'No schema changes' && test -z \"$(git status --porcelain -- drizzle)\""
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",

@@ -1,0 +1,78 @@
+import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { accounts } from './accounts.ts';
+import { date, flag, id, json, timestamp, timestamps } from './columns.ts';
+
+export interface ImportCounts {
+  added: number;
+  matched: number;
+  duplicate: number;
+  invalid: number;
+}
+
+/** One file or one sync, from queued preview to commit and undo. */
+export const importBatches = sqliteTable(
+  'import_batches',
+  {
+    id: id(),
+    source: text({ enum: ['file', 'folder', 'sync'] }).notNull(),
+    status: text({ enum: ['preview', 'committed', 'undone', 'failed', 'discarded'] }).notNull(),
+    /** Null when the rows go to several accounts. */
+    accountId: text().references(() => accounts.id, { onDelete: 'cascade' }),
+    /** A built-in profile's id, or a row in `import_profiles`. */
+    profile: text(),
+    fileName: text(),
+    fileHash: text(),
+    firstDate: date(),
+    lastDate: date(),
+    counts: json<ImportCounts>(),
+    /** Parsed rows and the choice made for each, while the batch waits to be committed. */
+    preview: json<unknown>(),
+    /** Earlier values of existing rows this batch filled in, so that undo can restore them. */
+    changes: json<unknown>(),
+    error: text(),
+    committedAt: timestamp(),
+    undoneAt: timestamp(),
+    ...timestamps(),
+  },
+  (t) => [
+    index('import_batches_status').on(t.status, t.createdAt),
+    index('import_batches_file').on(t.fileHash),
+  ],
+);
+
+/** A saved column mapping, or the owner's confirmation of a built-in profile. */
+export const importProfiles = sqliteTable(
+  'import_profiles',
+  {
+    id: id(),
+    name: text().notNull(),
+    builtInId: text().unique(),
+    accountId: text().references(() => accounts.id, { onDelete: 'cascade' }),
+    /** Hash of the header row this mapping fits. */
+    headerHash: text(),
+    mapping: json<unknown>(),
+    confirmed: flag(false),
+    ...timestamps(),
+  },
+  (t) => [index('import_profiles_header').on(t.headerHash)],
+);
+
+/** Rows removed for good, which an import must not bring back. */
+export const importTombstones = sqliteTable(
+  'import_tombstones',
+  {
+    id: id(),
+    accountId: text()
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    /** Which ids `externalId` belongs to, as in `transaction_external_ids`. */
+    source: text(),
+    externalId: text(),
+    fingerprint: text(),
+    ...timestamps(),
+  },
+  (t) => [
+    index('import_tombstones_external_id').on(t.accountId, t.source, t.externalId),
+    index('import_tombstones_fingerprint').on(t.accountId, t.fingerprint),
+  ],
+);

@@ -34,9 +34,12 @@ describe('readEnv', () => {
     });
   });
 
-  it('rejects an allowed host that is not a host name', () => {
-    expect(() => readEnv({ OPENFIN_ALLOWED_HOSTS: 'my nas' })).toThrow(/OPENFIN_ALLOWED_HOSTS/);
-  });
+  it.each(['my nas', '*', '*.home.example', 'nas.local/fin', 'http://nas.local'])(
+    'rejects the allowed host %s, which is not a host name',
+    (host) => {
+      expect(() => readEnv({ OPENFIN_ALLOWED_HOSTS: host })).toThrow(/OPENFIN_ALLOWED_HOSTS/);
+    },
+  );
 
   it.each(['abc', '0', '70000', '80.5'])('rejects the port %s by name', (port) => {
     expect(() => readEnv({ API_PORT: port })).toThrow(/API_PORT/);

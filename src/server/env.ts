@@ -43,7 +43,8 @@ export function hostName(value: string): string | undefined {
 function readHosts(source: NodeJS.ProcessEnv, name: string): string[] {
   const entries = (source[name] ?? '').split(',').map((entry) => entry.trim());
   return entries.filter(Boolean).map((entry) => {
-    const host = hostName(entry);
+    // A URL parser would read "nas.local/fin" as "nas.local", and "*" as an ordinary name.
+    const host = /[/*]/.test(entry) ? undefined : hostName(entry);
     if (!host) throw new Error(`${name} must list host names, got "${entry}"`);
     return host;
   });
