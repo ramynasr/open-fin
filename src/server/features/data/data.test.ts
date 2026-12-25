@@ -1,6 +1,7 @@
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -21,6 +22,7 @@ import { createApp } from '../../app.ts';
 import { LiveDatabase } from '../../lib/live-db.ts';
 import { addAccount, addTransaction, requester, testApp } from '../../lib/testing.ts';
 import { exportedTables } from './export.ts';
+import { nameForReplaced, removeLeftovers } from './files.ts';
 import { checkUpload } from './service.ts';
 
 const cleanups: (() => void)[] = [];
@@ -134,6 +136,19 @@ it('lets nobody else on the machine read a copy of the records', async () => {
   expect(modeOf(`${path}.replaced`)).toBe('700');
   expect(modeOf(join(`${path}.replaced`, kept))).toBe('600');
   expect(modeOf(path)).toBe('640');
+});
+
+it('does not list the records in use as replaced, after a server was cut off before the swap', async () => {
+  const { app, path, call, upload, backup, names } = fileApp();
+  const { id } = await (await upload(await backup())).json();
+  await call('POST', `/restore/${id}`);
+  const kept = readdirSync(`${path}.replaced`);
+  linkSync(path, nameForReplaced(path));
+  expect(readdirSync(`${path}.replaced`)).toHaveLength(2);
+  removeLeftovers(path);
+  expect(readdirSync(`${path}.replaced`)).toEqual(kept);
+  expect(await names()).toEqual([]);
+  expect((await app.request('/api/data/backup')).status).toBe(200);
 });
 
 describe('restoring', () => {

@@ -30,7 +30,14 @@ export const removeFolder = (folder: string) => rmSync(folder, { recursive: true
 
 /** What a server that was cut off left behind. Only for when the server starts. */
 export function removeLeftovers(databasePath: string) {
-  if (databasePath !== ':memory:') removeFolder(workFolder(databasePath));
+  if (databasePath === ':memory:') return;
+  removeFolder(workFolder(databasePath));
+  // Cut off just before the swap, the records in use have a second name among those replaced.
+  const { dev, ino } = statSync(databasePath);
+  for (const { file } of listReplaced(databasePath)) {
+    const kept = statSync(file);
+    if (kept.dev === dev && kept.ino === ino) rmSync(file);
+  }
 }
 
 /** What may be written beside the database, leaving some for the records themselves. */
