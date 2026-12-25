@@ -1,0 +1,88 @@
+import { and, countDistinct, eq, isNull, or, type SQL, sql } from 'drizzle-orm';
+import { alias, type SQLiteColumn, type SQLiteTable } from 'drizzle-orm/sqlite-core';
+import type { Db } from '../../db/client.ts';
+import {
+  expectedRefunds,
+  notificationRules,
+  payees,
+  plannedItems,
+  recurringSeries,
+  rules,
+  savedFilters,
+  savedReports,
+  trackers,
+  transactions,
+  transactionTags,
+} from '../../db/schema/index.ts';
+import type { Usage } from '../../shared/records.ts';
+import { rulesForPayee } from './reassign.ts';
+
+const parent = alias(transactions, 'parent');
+/** A part of a split stands for the whole transaction. */
+const transactionId = sql<string>`coalesce(${transactions.parentId}, ${transactions.id})`;
+const isLive = and(isNull(transactions.deletedAt), isNull(parent.deletedAt));
+
+/** The categories of each transaction: one for each, or those of the parts of a split. */
+export const transactionsByCategory = (db: Db) =>
+  db
+    .selectDistinct({ categoryId: transactions.categoryId, transactionId })
+    .from(transactions)
+    .leftJoin(parent, eq(parent.id, transactions.parentId))
+    .where(isLive)
+    .all();
+
+/** How many transactions have each tag, on the whole or on a part. */
+export function countByTag(db: Db): Map<string, number> {
+  const rows = db
+    .select({ id: transactionTags.tagId, count: countDistinct(transactionId) })
+    .from(transactionTags)
+    .innerJoin(transactions, eq(transactions.id, transactionTags.transactionId))
+    .leftJoin(parent, eq(parent.id, transactions.parentId))
+    .where(isLive)
+    .groupBy(transactionTags.tagId)
+    .all();
+  return new Map(rows.map(({ id, count }) => [id, count]));
+}
+
+/** What refers to a category, payee or tag, for asking before it is merged or deleted. */
+export function readUsage(db: Db, kind: 'category' | 'payee' | 'tag', id: string): Usage {
+  const count = (table: SQLiteTable, ...either: SQL[]) =>
+    db
+      .select({ value: sql<number>`count(*)` })
+      .from(table)
+      .where(or(...either))
+      .get()?.value ?? 0;
+  /** Records with the id somewhere in their JSON; see `storedJson` in reassign.ts. */
+  const naming = (table: SQLiteTable, ...json: SQLiteColumn[]) =>
+    count(table, ...json.map((column) => sql`instr(${column}, ${id}) > 0`));
+
+  const isCategory = kind === 'category';
+  /** Records that have a category and a payee, and never a tag. */
+  const using = (table: typeof recurringSeries | typeof expectedRefunds) =>
+    kind === 'tag' ? 0 : count(table, eq(isCategory ? table.categoryId : table.payeeId, id));
+  const payee = kind === 'payee' && db.select().from(payees).where(eq(payees.id, id)).get();
+  const isUsing =
+    kind === 'tag'
+      ? sql`${transactions.id} in (select transaction_id from ${transactionTags} where tag_id = ${id})`
+      : eq(isCategory ? transactions.categoryId : transactions.payeeId, id);
+  const used = db
+    .select({ count: countDistinct(transactionId) })
+    .from(transactions)
+    .leftJoin(parent, eq(parent.id, transactions.parentId))
+    .where(and(isLive, isUsing))
+    .get();
+  return {
+    transactions: used?.count ?? 0,
+    payees: isCategory ? count(payees, eq(payees.defaultCategoryId, id)) : 0,
+    rules: payee
+      ? rulesForPayee(db, payee.name).length
+      : naming(rules, rules.conditions, rules.actions),
+    trackers: naming(trackers, trackers.itemIds),
+    planned: isCategory ? count(plannedItems, eq(plannedItems.categoryId, id)) : 0,
+    recurring: using(recurringSeries),
+    refunds: using(expectedRefunds),
+    savedFilters: naming(savedFilters, savedFilters.filter),
+    savedReports: naming(savedReports, savedReports.config),
+    notifications: naming(notificationRules, notificationRules.settings),
+  };
+}

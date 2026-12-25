@@ -1,0 +1,39 @@
+import { z } from 'zod';
+import { idSchema } from './ids.ts';
+import { colourNames } from './lists.ts';
+
+/* What categories, tags and payees have in common on their settings pages. */
+
+export const recordName = z
+  .string()
+  .trim()
+  .min(1, 'Enter a name')
+  .max(80, 'Use at most 80 characters');
+
+/** Null has none of its own. */
+export const recordColour = z.enum(colourNames).nullable();
+
+/** `fromIds` disappear, and everything that used them uses `toId`. */
+export const mergeRequest = z
+  .strictObject({ fromIds: z.array(idSchema).min(1), toId: idSchema })
+  .refine(({ fromIds, toId }) => !fromIds.includes(toId), 'A record cannot be merged into itself');
+export type MergeRequest = z.infer<typeof mergeRequest>;
+
+/** How many records of each sort refer to one directly, not through what is under it. */
+export interface Usage {
+  /** A split counts once, and deleted ones not at all. */
+  transactions: number;
+  /** Payees with this default category. */
+  payees: number;
+  rules: number;
+  trackers: number;
+  /** Items of the plan. */
+  planned: number;
+  recurring: number;
+  refunds: number;
+  savedFilters: number;
+  savedReports: number;
+  notifications: number;
+}
+
+export const isUsed = (usage: Usage): boolean => Object.values(usage).some((count) => count > 0);

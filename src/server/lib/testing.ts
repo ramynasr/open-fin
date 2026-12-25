@@ -41,3 +41,16 @@ export const addTransaction = (
   values: Omit<NewTransaction, 'date'> & { date?: string },
   by: ChangedBy = 'import',
 ) => createTransaction(db, { date: '2026-03-10', ...values }, by);
+
+/** Sends JSON to one feature: `call('POST', '/merge', { … })` gives the status and the answer. */
+export const requester =
+  (app: ReturnType<typeof createApp>, base: string) =>
+  async (method: string, path: string, json?: object) => {
+    const response = await app.request(base + path, {
+      method,
+      headers: json && { 'content-type': 'application/json' },
+      body: json && JSON.stringify(json),
+    });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : null };
+  };
