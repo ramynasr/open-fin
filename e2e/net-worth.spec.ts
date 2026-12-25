@@ -87,6 +87,7 @@ test('each range starts where it says, and the URL keeps it', async ({
   }
   await choose(page, 'Past 5 years');
   await expect(section(page).getByText(/^Records begin on /)).toBeVisible();
+  await expect(section(page)).not.toContainText('%');
   await choose(page, 'Assets and debts');
   await expect(
     chart(page, 'Assets and debts over time, CAD').locator('.recharts-line'),

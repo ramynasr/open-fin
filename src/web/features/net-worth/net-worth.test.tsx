@@ -21,9 +21,11 @@ import {
   stubServer,
   testAccount,
 } from '@/web/features/accounts/testing';
+import { invalidate } from '@/web/lib/invalidation';
 import { testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { NetWorthCard } from './net-worth-card';
+import { netWorthQueryOptions } from './queries';
 
 const on = '2026-05-17';
 
@@ -55,6 +57,7 @@ const held = (
   currency: 'CAD',
   hidden: false,
   counted: true,
+  firstDay: since,
   since,
   closedOn: null,
   on: (day) => (since === null || day < since ? null : day < '2026-05-10' ? before : now),
@@ -157,6 +160,8 @@ it('asks for the range that is chosen, and keeps it in the URL', async () => {
   const sent = serve(household);
   const page = open('?range=2y&chart=pie');
   await section();
+  const scrollTo = vi.fn();
+  vi.stubGlobal('scrollTo', scrollTo);
   for (const [name, range] of [
     ['Year to date', 'ytd'],
     ['All records', 'all'],
@@ -168,6 +173,7 @@ it('asks for the range that is chosen, and keeps it in the URL', async () => {
   const asked = sent.filter(({ path }) => path.startsWith('/api/net-worth'));
   const ranges = asked.map(({ path }) => path.split('=')[1] as NetWorthRange);
   expect([...new Set(ranges)]).toEqual(['1y', 'ytd', 'all']);
+  expect(scrollTo, 'the page stays where it is').not.toHaveBeenCalled();
 });
 
 it('leaves an account out and counts it again, with the switch or with C in its row', async () => {
@@ -180,8 +186,13 @@ it('leaves an account out and counts it again, with the switch or with C in its 
   });
   open();
   await section();
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
   fireEvent.click(counts('Savings'));
   await waitFor(() => expect(isOn('Savings'), 'before the answer').toBe('false'));
+  // The keys go on from the row that was pressed.
+  const table = screen.getByRole('grid', { name: 'Accounts in net worth, CAD' });
+  expect(document.activeElement).toBe(table);
+  expect(focus.mock.lastCall, 'and nothing scrolls').toEqual([{ preventScroll: true }]);
   fireEvent.click(counts('Savings'));
   answers[0]?.resolve();
   await waitFor(async () => expect(await figure(/^Net worth today/)).toMatch(/^\$950\.00/));
@@ -189,12 +200,9 @@ it('leaves an account out and counts it again, with the switch or with C in its 
   expect(cells('Savings').slice(0, 2), 'still says what it holds').toEqual(['$500.00', '$500.00']);
   expect(screen.getByText('2 of 3 accounts count')).toBeTruthy();
 
-  const table = screen.getByRole('grid', { name: 'Accounts in net worth, CAD' });
   expect(
     document.getElementById(table.getAttribute('aria-describedby') ?? '')?.textContent,
   ).toMatch(/C counts the account/);
-  act(() => table.focus());
-  fireEvent.keyDown(table, { key: 'ArrowDown' });
   fireEvent.keyDown(table, { key: 'c' });
   await waitFor(() => expect(isOn('Savings')).toBe('true'));
   answers[1]?.resolve();
@@ -217,21 +225,195 @@ it('puts the switch back when the change is refused', async () => {
   expect(isOn('Card')).toBe('true');
 });
 
-it('says where the records begin, for all accounts and for one that is later', async () => {
+it('has no percentages when records begin within the range, and says where', async () => {
   serve([
     held(1, 'Everyday', [10_00, 20_00], { since: '2026-03-01' }),
     held(2, 'Savings', [5_00, 5_00], { since: '2026-05-02' }),
     held(3, 'Old', [3_00, 3_00], { since: '2026-03-01', closedOn: '2026-05-01' }),
     held(5, 'New card', [0, 0], { ...card, since: null }),
+    held(6, 'Left out', [7_00, 7_00], { since: '2026-04-20', counted: false }),
   ]);
   open('?range=5y');
   const cad = within(await section());
   expect(cad.getByText(/^Records begin on Mar 1, 2026, so this covers less/)).toBeTruthy();
-  expect(cad.getByText(/^The records of Savings \(May 2, 2026\) begin later/)).toBeTruthy();
+  expect(cad.getByText(/begin during this range: Savings on May 2, 2026\. From/)).toBeTruthy();
+  expect(
+    cad.getByText('Without records of the whole range there are no percentages.'),
+  ).toBeTruthy();
+  expect(await figure(/^Net worth today/)).toBe('$25.00Up $12.00 since Mar 1, 2026');
+  expect(await figure('Assets')).toBe('$25.00Up $12.00');
   expect(cells('Savings')).toEqual(['No records', '$5.00', 'Up $5.00']);
-  expect(cells('Old')).toEqual(['$3.00', 'Closed', 'Down $3.00 (100.0%)']);
+  expect(cells('Old')).toEqual(['$3.00', 'Closed', 'Down $3.00']);
   expect(row('Old').textContent).toMatch(/Closed on May 1, 2026/);
   expect(cells('New card')).toEqual(['No records', 'No records', '–']);
+  expect((await section()).textContent).not.toContain('%');
+});
+
+it('tells records that are cut short from an account that is later than others', async () => {
+  const early = held(1, 'Everyday', [10_00, 20_00]);
+  const loan = held(2, 'Loan', [-900_00, -900_00], {
+    ...{ kind: 'loan', type: 'mortgage', firstDay: '2025-09-30', since: '2025-10-01' },
+    on: (day) => (day < '2025-09-30' ? null : -900_00),
+  });
+  serve([early, loan]);
+  open();
+  const text = async () => (await section()).textContent;
+  expect(await text()).toContain('begin during this range: Loan on Oct 1, 2025.');
+  expect(await text()).not.toMatch(/Records begin on|%/);
+  expect(await figure('Debts')).toBe('$900.00Up $900.00');
+  cleanup();
+
+  serve([loan]);
+  open();
+  expect(await text()).toContain('Records begin on Oct 1, 2025, so this covers less');
+  expect(await text()).not.toContain('during this range');
+  cleanup();
+
+  // One that does not count takes nothing away.
+  serve([early, { ...loan, counted: false }]);
+  open();
+  expect(await figure('Assets')).toBe('$20.00Up $10.00 (100.0%)');
+  expect(await text()).not.toMatch(/begin/);
+});
+
+it('says why there is nothing of accounts that were closed before the range', async () => {
+  serve([
+    ...household.slice(0, 3),
+    held(4, 'Dollars', [7, 7], { currency: 'USD', closedOn: '2025-01-05' }),
+  ]);
+  open();
+  const usd = await section('US dollars');
+  expect(usd.textContent).toContain('These accounts were all closed before this range begins.');
+  expect(within(usd).queryByRole('figure')).toBeNull();
+});
+
+it('adds up each side in its heading, and marks what is closed or hidden', async () => {
+  serve([
+    ...household.slice(0, 3),
+    held(6, 'Jar', [4_00, 4_00], { hidden: true }),
+    held(7, 'Old', [3_00, 3_00], { closedOn: '2026-05-01' }),
+  ]);
+  open();
+  const cad = within(await section());
+  const heading = (label: string) => cad.getByText(label, { selector: 'td *' }).parentElement;
+  expect(heading('Assets')?.textContent).toBe('Assets$1,704.00');
+  expect(heading('Debts')?.textContent).toBe('Debts$250.00');
+  const badge = (name: string, text: string) =>
+    within(row(name)).queryByText(text, { selector: '[data-slot=badge]' });
+  expect([badge('Jar', 'Hidden'), badge('Jar', 'Closed')].map(Boolean)).toEqual([true, false]);
+  expect([badge('Old', 'Hidden'), badge('Old', 'Closed')].map(Boolean)).toEqual([false, true]);
+});
+
+it('takes less debt for good news and fewer assets for bad, and says which way it went', async () => {
+  serve([
+    held(1, 'Everyday', [1000_00, 900_00]),
+    held(3, 'Card', [-300_00, -250_00], card),
+    held(8, 'Loan', [-10_00, -30_00], { ...card, type: 'line_of_credit' }),
+  ]);
+  open();
+  await section();
+  const change = (name: string) => {
+    const text = within(row(name)).getByText(/^(Up|Down)$/).parentElement;
+    return [text?.textContent, /money-in|destructive/.exec(text?.className ?? '')?.[0]];
+  };
+  expect(change('Everyday')).toEqual(['Down $100.00', 'destructive']);
+  expect(change('Card')).toEqual(['Down $50.00', 'money-in']);
+  expect(change('Loan')).toEqual(['Up $20.00', 'destructive']);
+});
+
+it('keeps a switch as it was saved when the figures cannot be had again, and says so', async () => {
+  let isDown = false;
+  serve(household, ({ method, path }) => {
+    if (method === 'PATCH') isDown = true;
+    return isDown && path.startsWith('/api/net-worth') ? refusal(400, 'down', 'Down') : undefined;
+  });
+  open();
+  await section();
+  fireEvent.click(counts('Savings'));
+  const alert = await screen.findByText(/^These figures could not be refreshed/);
+  expect(isOn('Savings')).toBe('false');
+  isDown = false;
+  fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
+  await waitFor(async () => expect(await figure(/^Net worth today/)).toMatch(/^\$950\.00/));
+  expect(screen.queryByText(/^These figures could not be refreshed/)).toBeNull();
+  expect(isOn('Savings')).toBe('false');
+});
+
+it('never shows the old switch in a range that was looked at before', async () => {
+  let isSlow = false;
+  serve(household, ({ method, path }) =>
+    isSlow && method === 'GET' && path.endsWith('1m') ? new Promise(() => {}) : undefined,
+  );
+  open('?range=1m');
+  await section();
+  fireEvent.click(screen.getByRole('radio', { name: 'Past year' }));
+  await screen.findAllByRole('columnheader', { name: 'May 17, 2025' });
+  fireEvent.click(counts('Savings'));
+  await waitFor(async () => expect(await figure(/^Net worth today/)).toMatch(/^\$950\.00/));
+  isSlow = true;
+  fireEvent.click(screen.getByRole('radio', { name: 'Past month' }));
+  await waitFor(() => expect(document.querySelector('[aria-busy=true][inert]')).toBeTruthy());
+  const shown = document.querySelector(`[aria-label="Count Savings in net worth"]`);
+  expect(shown?.getAttribute('aria-checked')).toBe('false');
+});
+
+it('drops an answer from before the change, for a range that was chosen meanwhile', async () => {
+  const saved = Promise.withResolvers<void>();
+  const late = Promise.withResolvers<void>();
+  let asked = 0;
+  serve(household, async ({ method, path }) => {
+    if (method === 'PATCH') return saved.promise;
+    if (!path.endsWith('1m')) return;
+    asked += 1;
+    if (asked > 1) return;
+    await late.promise;
+    return Response.json(buildNetWorth(household, '1m', on));
+  });
+  open();
+  await section();
+  fireEvent.click(counts('Savings'));
+  fireEvent.click(screen.getByRole('radio', { name: 'Past month' }));
+  await waitFor(() => expect(asked).toBe(1));
+  saved.resolve();
+  await waitFor(() => expect(asked).toBe(2));
+  late.resolve();
+  await screen.findAllByRole('columnheader', { name: 'Apr 17, 2026' });
+  expect(await figure(/^Net worth today/)).toMatch(/^\$950\.00/);
+  expect(isOn('Savings')).toBe('false');
+});
+
+it('takes no second press until the new figures are here', async () => {
+  const figures = Promise.withResolvers<void>();
+  let isSaved = false;
+  const sent = serve(household, ({ method, path }) => {
+    if (method === 'PATCH') isSaved = true;
+    return isSaved && path.startsWith('/api/net-worth') ? figures.promise : undefined;
+  });
+  open();
+  await section();
+  fireEvent.click(counts('Savings'));
+  await waitFor(() => expect(sent.at(-1)?.path).toMatch(/net-worth/));
+  await waitFor(() => expect(isSaved).toBe(true));
+  await act(async () => {});
+  fireEvent.click(counts('Savings'));
+  figures.resolve();
+  await waitFor(async () => expect(await figure(/^Net worth today/)).toMatch(/^\$950\.00/));
+  expect(sent.filter(({ method }) => method === 'PATCH')).toHaveLength(1);
+});
+
+it('asks again after a change to transactions, and on another day', async () => {
+  let isDown = false;
+  const sent = serve(household, () => (isDown ? refusal(400, 'down', 'Down') : undefined));
+  const { client } = openCard();
+  await screen.findByText('$1,450.00');
+  await act(() => invalidate(client, 'transactions'));
+  expect(sent).toHaveLength(2);
+  expect(screen.queryByRole('alert')).toBeNull();
+  isDown = true;
+  await act(() => invalidate(client, 'transactions'));
+  expect((await screen.findByRole('alert')).textContent).toMatch(/^This could not be refreshed/);
+  expect(screen.getByText('$1,450.00')).toBeTruthy();
+  expect(netWorthQueryOptions('1y').queryKey).toEqual(['net-worth', '1y', on]);
 });
 
 it('compares nothing on the first day of the records', async () => {
@@ -272,16 +454,20 @@ it('hides every amount while amounts are hidden', async () => {
 });
 
 /** The card alone, as the overview will show it. */
-function openCard() {
+function openCard(isHidden = false) {
+  const client = new QueryClient();
   const router = createRouter({
     routeTree: createRootRoute({ component: NetWorthCard }),
     history: createMemoryHistory({ initialEntries: ['/'] }),
   });
   render(
-    <QueryClientProvider client={new QueryClient()}>
-      <RouterProvider router={router as never} />
+    <QueryClientProvider client={client}>
+      <PrivacyProvider hidden={isHidden}>
+        <RouterProvider router={router as never} />
+      </PrivacyProvider>
     </QueryClientProvider>,
   );
+  return { client };
 }
 
 it('gives the overview a card without a frame or title, with a line for each currency', async () => {
@@ -295,6 +481,42 @@ it('gives the overview a card without a frame or title, with a line for each cur
   // Those come from what it is put in.
   for (const role of ['heading', 'link', 'region']) expect(screen.queryByRole(role)).toBeNull();
   expect(sent.map(({ path }) => path)).toEqual(['/api/net-worth?range=1y']);
+});
+
+it('says on the card since when it is, and that the records are not complete', async () => {
+  serve([
+    held(1, 'Everyday', [10_00, 20_00]),
+    held(2, 'Savings', [5_00, 5_00], { since: '2026-05-02' }),
+    held(4, 'Dollars', [70_00, 77_00], { currency: 'USD', since: '2026-03-01' }),
+    // A currency without anything to add up has no line.
+    held(9, 'Empty', [0, 0], { currency: 'USD', since: null }),
+  ]);
+  openCard();
+  await screen.findByText('$25.00');
+  const shown = document.body.textContent;
+  expect(shown).toContain('Up $15.00 since May 17, 2025The records are only complete from May 2,');
+  expect(shown).toContain('Up US$7.00 since Mar 1, 2026The records are only complete from Mar 1,');
+  expect(shown).not.toContain('%');
+  expect(screen.getAllByRole('img').map((line) => line.getAttribute('aria-label'))).toEqual([
+    'Net worth in Canadian dollars since May 17, 2025',
+    'Net worth in US dollars since Mar 1, 2026',
+  ]);
+  cleanup();
+  serve([
+    held(1, 'Everyday', [10_00, 20_00]),
+    held(9, 'Empty', [0, 0], { currency: 'USD', since: null }),
+  ]);
+  openCard();
+  await screen.findByText('$20.00');
+  expect(document.body.textContent).not.toMatch(/US dollars|complete/);
+});
+
+it('hides the amounts on the card and beside the chart as well', async () => {
+  serve(household);
+  openCard(true);
+  await screen.findAllByText('Canadian dollars');
+  expect(document.body.textContent).toContain('••••');
+  expect(document.body.textContent).not.toMatch(/\$\d/);
 });
 
 it('says on the card that there is nothing yet, or that it could not load', async () => {

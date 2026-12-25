@@ -15,7 +15,10 @@ export const netWorthQuery = z.strictObject({
 export type NetWorthSide = 'asset' | 'debt';
 export const sideOf = (kind: AccountKind): NetWorthSide => (kind === 'cash' ? 'asset' : 'debt');
 
-/** At the end of a day. Both are positive amounts: what is held, and what is owed. */
+/**
+ * At the end of a day: what is held, and what is owed. Both are above zero as a rule. Assets are below
+ * it when more is overdrawn than held, and debts when more is paid ahead than owed.
+ */
 export interface NetWorthPoint {
   date: string;
   assets: number;
@@ -32,7 +35,10 @@ export interface NetWorthAccount {
   hidden: boolean;
   /** Whether the owner counts it. */
   counted: boolean;
-  /** The day of its first record, null without any up to today. */
+  /**
+   * The day its records begin, as the owner entered it: an opening balance of 1 October is what it
+   * held when 30 September ended. Null without any up to today.
+   */
   since: string | null;
   /** The day it was closed, from which on it no longer counts. */
   closedOn: string | null;
@@ -48,7 +54,11 @@ export interface NetWorthSection {
   currency: Currency;
   /** The days covered. They begin with the records when the range asks for more. */
   range: DateRange;
-  step: 'day' | 'week' | 'month';
+  /**
+   * The day from which the records of every open account that counts are there, when that is not for
+   * the whole range. The start then lacks some of them, so a change from it gets no percentage.
+   */
+  partlySince: string | null;
   /** Oldest first, with the first and the last day of the range. Empty when no account counts. */
   points: NetWorthPoint[];
   accounts: NetWorthAccount[];
@@ -81,28 +91,30 @@ export function askedDay(range: NetWorthRange, on: string): string | null {
 }
 
 /**
- * The days to draw: each one for up to 3 months, one a week for up to a year, and the last of each
- * month beyond. The first and the last day of the range are always among them.
+ * The days to draw: each one for up to 3 months, one a week for up to a year, the last of each month
+ * for up to 20 years, and of each year beyond, where a mistyped year can lead. The first and the last
+ * day of the range are always among them.
  */
-export function sampleDays({ from, to }: DateRange): Pick<NetWorthSection, 'step'> & {
-  days: string[];
-} {
-  const step = from >= addMonths(to, -3) ? 'day' : from >= addMonths(to, -12) ? 'week' : 'month';
+export function sampleDays({ from, to }: DateRange): string[] {
+  const isWithin = (months: number) => from >= addMonths(to, -months);
   // Backwards from the last day, so that weeks end on it.
-  const before = (day: string) =>
-    step === 'month'
-      ? addDays(`${day.slice(0, 7)}-01`, -1)
-      : addDays(day, step === 'week' ? -7 : -1);
+  const before = (day: string) => {
+    if (isWithin(3)) return addDays(day, -1);
+    if (isWithin(12)) return addDays(day, -7);
+    return addDays(isWithin(240) ? `${day.slice(0, 7)}-01` : `${day.slice(0, 4)}-01-01`, -1);
+  };
   const days = [to];
   for (let day = before(to); day > from; day = before(day)) days.push(day);
   if (from < to) days.push(from);
-  return { step, days: days.reverse() };
+  return days.reverse();
 }
 
 /** An account as it is stored, with `on` giving its balance at the end of a day. */
 export interface HeldAccount extends Omit<NetWorthAccount, 'side' | 'start' | 'end'> {
   kind: AccountKind;
   currency: Currency;
+  /** The day at whose end its first balance is known. `since` can be the day after. */
+  firstDay: string | null;
   /** With the sign of the bank: below zero is owed. Null before the first record. */
   on: (day: string) => number | null;
 }
@@ -123,6 +135,10 @@ export function buildNetWorth(
   };
 }
 
+const known = (days: (string | null)[]) => days.filter((day) => day !== null).sort();
+const first = (days: (string | null)[]): string | null => known(days)[0] ?? null;
+const last = (days: (string | null)[]): string | null => known(days).at(-1) ?? null;
+
 function buildSection(
   currency: Currency,
   accounts: HeldAccount[],
@@ -130,17 +146,21 @@ function buildSection(
   today: string,
 ): NetWorthSection {
   const counted = accounts.filter((account) => account.counted);
-  // One that was opened and closed on the same day never counted.
-  const begun = counted.flatMap(({ since, closedOn }) =>
-    since && since <= today && (!closedOn || since < closedOn) ? [since] : [],
+  const isOver = ({ closedOn }: HeldAccount) =>
+    closedOn !== null && asked !== null && closedOn <= asked;
+  const begun = counted.filter(
+    (account) =>
+      account.firstDay !== null &&
+      account.firstDay <= today &&
+      // One that was opened and closed on the same day never counted.
+      (!account.closedOn || account.firstDay < account.closedOn) &&
+      !isOver(account),
   );
-  const [since = null] = begun.sort();
-  const [from = today] = [asked, since]
-    .filter((day) => day !== null)
-    .sort()
-    .reverse();
-  const { step, days } = sampleDays({ from, to: today });
-  const points = days.map((date): NetWorthPoint => {
+  const firstDay = first(begun.map((account) => account.firstDay));
+  const from = last([asked, firstDay]) ?? today;
+  const late = begun.filter((account) => !account.closedOn && (account.firstDay ?? from) > from);
+  const isCut = asked !== null && asked < from;
+  const points = sampleDays({ from, to: today }).map((date): NetWorthPoint => {
     const sums = { asset: 0, debt: 0 };
     for (const account of counted) sums[sideOf(account.kind)] += sizeOn(account, date) ?? 0;
     return { date, assets: sums.asset, debts: sums.debt };
@@ -148,18 +168,23 @@ function buildSection(
   return {
     currency,
     range: { from, to: today },
-    step,
-    points: since ? points : [],
+    partlySince:
+      late.length > 0
+        ? last(late.map(({ since }) => since))
+        : isCut
+          ? first(begun.map(({ since }) => since))
+          : null,
+    points: firstDay ? points : [],
     accounts: accounts
       // Those of the days asked for and not of the days there are, which depend on what counts: an
       // account that is taken out must stay, to be put back.
-      .filter(({ closedOn }) => !closedOn || !asked || closedOn > asked)
+      .filter((account) => !isOver(account))
       .map((account) => {
-        const { currency: _, kind, on: __, since, ...rest } = account;
+        const { currency: _, kind, on: __, firstDay, since, ...rest } = account;
         return {
           ...rest,
           side: sideOf(kind),
-          since: since && since <= today ? since : null,
+          since: firstDay && firstDay <= today ? since : null,
           start: sizeOn(account, from),
           end: sizeOn(account, today),
         };

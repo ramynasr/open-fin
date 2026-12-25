@@ -6,8 +6,8 @@ import { Money } from '@/web/components/money';
 import { LoadingState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { currencyNames } from '@/web/features/reports/report-search';
+import { useChangeBadge } from '@/web/features/reports/use-change';
 import { formatDate } from '@/web/lib/date-text';
-import { useChange } from './net-worth-change';
 import { netWorthQueryOptions } from './queries';
 
 /**
@@ -37,6 +37,11 @@ export function NetWorthCard() {
   }
   return (
     <div className="space-y-3">
+      {isError && (
+        <p role="alert" className="text-xs text-destructive">
+          This could not be refreshed, so it may be out of date.
+        </p>
+      )}
       {sections.map((section) => (
         <CardLine key={section.currency} section={section} />
       ))}
@@ -44,8 +49,13 @@ export function NetWorthCard() {
   );
 }
 
-function CardLine({ section: { currency, range, points } }: { section: NetWorthSection }) {
-  const change = useChange(currency);
+function CardLine({
+  section: { currency, range, points, partlySince },
+}: {
+  section: NetWorthSection;
+}) {
+  const change = useChangeBadge(currency, partlySince !== null);
+  const since = `since ${formatDate(range.from)}`;
   const nets = points.map(netOf);
   const [first = 0, last = 0] = [nets[0], nets.at(-1)];
   return (
@@ -59,14 +69,15 @@ function CardLine({ section: { currency, range, points } }: { section: NetWorthS
         />
         {nets.length > 1 && (
           <div className="h-8 w-28 min-w-12 shrink">
-            <Sparkline label={`Net worth in ${currencyNames[currency]}, past year`} values={nets} />
+            <Sparkline label={`Net worth in ${currencyNames[currency]} ${since}`} values={nets} />
           </div>
         )}
       </div>
-      {nets.length > 1 && (
-        <DeltaBadge
-          {...change(last, first, { goodWhen: 'up', since: `since ${formatDate(range.from)}` })}
-        />
+      {nets.length > 1 && <DeltaBadge {...change(last, first, { goodWhen: 'up', since })} />}
+      {partlySince && (
+        <p className="text-xs text-muted-foreground">
+          The records are only complete from {formatDate(partlySince)}.
+        </p>
       )}
     </div>
   );

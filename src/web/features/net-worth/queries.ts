@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import type { Account } from '@/shared/accounts';
 import { today } from '@/shared/dates';
-import type { NetWorthAccount, NetWorthRange } from '@/shared/net-worth';
+import type { NetWorth, NetWorthAccount, NetWorthRange } from '@/shared/net-worth';
 import { showSaved } from '@/web/features/accounts/queries';
 import { api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
@@ -14,9 +15,20 @@ export const netWorthQueryOptions = (range: NetWorthRange) =>
     queryFn: () => send(api['net-worth'].$get({ query: { range } })),
   });
 
+const withSaved = (data: NetWorth, { id, excludeFromNetWorth }: Account): NetWorth => ({
+  ...data,
+  currencies: data.currencies.map((section) => ({
+    ...section,
+    accounts: section.accounts.map((account) =>
+      account.id === id ? { ...account, counted: !excludeFromNetWorth } : account,
+    ),
+  })),
+});
+
 /**
  * Counts an account in net worth, or leaves it out: the same switch as in the menu of the account.
- * Pending until the new figures are here, so that the switch never shows the old state again.
+ * Pending until the new figures are here, or could not be had. The switch stays as it was saved in
+ * either case, because it is changed in what is kept as well.
  */
 export function useCounted({ id: accountId, counted }: Pick<NetWorthAccount, 'id' | 'counted'>) {
   const client = useQueryClient();
@@ -28,8 +40,14 @@ export function useCounted({ id: accountId, counted }: Pick<NetWorthAccount, 'id
           json: { excludeFromNetWorth: !counted },
         }),
       ),
-    onSuccess: (account) => {
+    onSuccess: async (account) => {
       showSaved(client, account);
+      const all = { queryKey: ['net-worth'] };
+      // An answer that is on its way can be from before the change.
+      await client.cancelQueries(all);
+      // Another range has the old sums, so it is asked for again when it is chosen.
+      client.removeQueries({ ...all, type: 'inactive' });
+      client.setQueriesData<NetWorth>(all, (data) => data && withSaved(data, account));
       return invalidate(client, 'accounts', 'reference');
     },
     onError: (error) => toast.error(error.message),

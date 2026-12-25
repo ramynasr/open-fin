@@ -9,11 +9,11 @@ import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { SegmentedControl } from '@/web/components/segmented-control';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
-import { buttonVariants } from '@/web/components/ui/button';
+import { Button, buttonVariants } from '@/web/components/ui/button';
 import { Setting } from '@/web/features/reports/report-controls';
 import { currencyNames } from '@/web/features/reports/report-search';
+import { useChangeBadge } from '@/web/features/reports/use-change';
 import { formatDate } from '@/web/lib/date-text';
-import { useChange } from './net-worth-change';
 import { NetWorthChart } from './net-worth-chart';
 import {
   type ChartMode,
@@ -70,6 +70,14 @@ export function NetWorthPage() {
           />
         </Setting>
       </section>
+      {isError && data && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 text-destructive">
+          These figures could not be refreshed, so they may be out of date.
+          <Button variant="outline" size="sm" onClick={() => void refetch()}>
+            Try again
+          </Button>
+        </div>
+      )}
       {data ? (
         <div
           // What is still shown belongs to the range from before.
@@ -130,9 +138,11 @@ function CurrencySection({ section, mode, asked }: SectionProps) {
           icon={Scale}
           title="Nothing to add up"
           description={
-            accounts.some(({ counted }) => counted)
-              ? 'The accounts that count have no records in this range.'
-              : 'None of these accounts counts. Turn one on below.'
+            accounts.length === 0
+              ? 'These accounts were all closed before this range begins. A longer one has them.'
+              : accounts.some(({ counted }) => counted)
+                ? 'The accounts that count have no records in this range.'
+                : 'None of these accounts counts. Turn one on below.'
           }
         />
       )}
@@ -142,8 +152,12 @@ function CurrencySection({ section, mode, asked }: SectionProps) {
 }
 
 /** The net as the sum it is: what is held, less what is owed. */
-function Figures({ section: { currency, range, points } }: { section: NetWorthSection }) {
-  const change = useChange(currency);
+function Figures({
+  section: { currency, range, points, partlySince },
+}: {
+  section: NetWorthSection;
+}) {
+  const change = useChangeBadge(currency, partlySince !== null);
   const [first, last] = [points[0], points.at(-1)];
   if (!first || !last) return null;
   const since = `since ${formatDate(range.from)}`;
@@ -197,23 +211,27 @@ function Figure({
 const listOf = new Intl.ListFormat('en-CA', { type: 'conjunction' });
 
 /** What the figures leave open: where the records begin, for all accounts and for some. */
-function Notes({ section: { range, accounts }, asked }: Omit<SectionProps, 'mode'>) {
-  const late = accounts.filter(
-    ({ counted, since, end }) => counted && end !== null && since !== null && since > range.from,
-  );
-  if ((!asked || asked >= range.from) && late.length === 0) return null;
+function Notes({ section: { range, accounts, partlySince }, asked }: Omit<SectionProps, 'mode'>) {
+  if (!partlySince) return null;
+  const counted = accounts.filter(({ counted }) => counted);
+  const begins = counted.flatMap(({ start, since }) => (start !== null && since ? [since] : []));
+  const late = counted.filter(({ start, end, since }) => start === null && end !== null && since);
   return (
     <div className="space-y-1 text-xs text-muted-foreground">
       {asked && asked < range.from && (
-        <p>Records begin on {formatDate(range.from)}, so this covers less than you asked for.</p>
+        <p>
+          Records begin on {formatDate(begins.sort()[0] ?? partlySince)}, so this covers less than
+          you asked for.
+        </p>
       )}
       {late.length > 0 && (
         <p>
-          The records of{' '}
-          {listOf.format(late.map(({ name, since }) => `${name} (${formatDate(since ?? '')})`))}{' '}
-          begin later than the others. From that day the whole balance is part of the change.
+          Records that begin during this range:{' '}
+          {listOf.format(late.map(({ name, since }) => `${name} on ${formatDate(since ?? '')}`))}.
+          From that day the whole balance is part of the change.
         </p>
       )}
+      <p>Without records of the whole range there are no percentages.</p>
     </div>
   );
 }

@@ -942,20 +942,27 @@ answer from one read of the balances.
 - It covers cash, cards, lines of credit and loans. Investments, property and other valued assets are
   not part of the app yet.
 - An account is an asset or a debt by its kind, not by the sign of its balance, so an overdrawn account
-  lowers the assets. Debts leave `buildNetWorth` as positive amounts owed; nothing changes sign after.
+  lowers the assets, below zero if need be. Debts leave `buildNetWorth` as what is owed, so a card with
+  300 to pay is 300, and one that was paid ahead is below zero. Nothing changes sign after.
 - `exclude_from_net_worth` of the account decides what counts. The flags for reports and the plan, and
   hiding an account, do not matter here.
 - A range starts at the end of a day: "past month" on 17 May compares with the end of 17 April, and
   "year to date" with the end of 31 December. So the change holds every transaction since.
-- History begins on the day of the first balance or transaction of an account that counts. That is not
-  `recordsBegin`, which looks only at transactions, and only in accounts that reports include. An
-  account whose records begin later counts from that day, and the page says so.
+- History begins for each currency on its own, on the day of the first balance or transaction of an
+  account that counts. That is not `recordsBegin`, which looks only at transactions, and only in accounts
+  that reports include. An account whose records begin later counts from that day, and the page names it
+  with that day. For an opening balance this is the day the owner entered, although the balance is known
+  from the end of the day before.
+- `partlySince` of a currency says that its records cover only part of the range: they begin after the
+  day that was asked for, or an account that counts and is still open begins later than the range. It is
+  the day from which they are complete. The page, the table and the card then show both amounts and the
+  difference, no percentage, and a note.
 - A closed account counts up to the day before it was closed, whatever balance it was closed with.
-- Points are a day apart for up to 3 months, a week for up to a year, and the ends of months beyond,
-  always with the first and the last day.
+- Points are a day apart for up to 3 months, a week for up to a year, the ends of months for up to 20
+  years, and a year beyond, always with the first and the last day.
 
 `NetWorthCard` in `src/web/features/net-worth/net-worth-card.tsx` shows the past year on the
-overview. It takes no props and loads its own figures in one request. The frame, the title and the link
+overview, or since the records begin. It takes no props and loads its own figures in one request. The frame, the title and the link
 to the page belong to the card it is put in.
 
 ## Testing and gates

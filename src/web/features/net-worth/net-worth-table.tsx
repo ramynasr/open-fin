@@ -1,15 +1,15 @@
 import { Link, useNavigate } from '@tanstack/react-router';
 import { cn } from 'cn';
-import type { ReactNode } from 'react';
+import { type MouseEvent, type ReactNode, useRef } from 'react';
 import { type NetWorthAccount, type NetWorthSection, netOf } from '@/shared/net-worth';
-import { type DataColumn, DataTable } from '@/web/components/data-table';
+import { type DataColumn, DataTable, type DataTableHandle } from '@/web/components/data-table';
 import { DeltaBadge } from '@/web/components/delta-badge';
 import { Money } from '@/web/components/money';
 import { Badge } from '@/web/components/ui/badge';
 import { Switch } from '@/web/components/ui/switch';
 import { describeAccount } from '@/web/features/accounts/labels';
+import { useChangeBadge } from '@/web/features/reports/use-change';
 import { formatDate } from '@/web/lib/date-text';
-import { useChange } from './net-worth-change';
 import { useCounted } from './queries';
 
 const goodWhen = { asset: 'up', debt: 'down' } as const;
@@ -20,11 +20,17 @@ const changeOf = ({ start, end }: NetWorthAccount) =>
 
 /** Every account of a currency, with what it added at both ends of the range. */
 export function NetWorthTable({ section }: { section: NetWorthSection }) {
-  const { currency, range, points, accounts } = section;
-  const change = useChange(currency);
+  const { currency, range, points, accounts, partlySince } = section;
+  const change = useChangeBadge(currency, partlySince !== null);
   const navigate = useNavigate();
   const [first, last] = [points[0], points.at(-1)];
   const isOneDay = range.from === range.to;
+  const table = useRef<DataTableHandle>(null);
+  /** The switch is no Tab stop, so after a press with the mouse the keys go on from its row. */
+  function goOnFrom(event: MouseEvent, id: string) {
+    table.current?.showRow(id);
+    event.currentTarget.closest<HTMLElement>('[role="grid"]')?.focus({ preventScroll: true });
+  }
 
   const amount = (value: number | null, account: NetWorthAccount, missing: string) => (
     <span className={cn(!account.counted && 'text-muted-foreground')}>
@@ -36,10 +42,13 @@ export function NetWorthTable({ section }: { section: NetWorthSection }) {
     </span>
   );
   const atStart = (account: NetWorthAccount) =>
-    amount(account.start, account, account.closedOn && !isLate(account) ? 'Closed' : 'No records');
+    amount(
+      account.start,
+      account,
+      account.closedOn && account.closedOn <= range.from ? 'Closed' : 'No records',
+    );
   const atEnd = (account: NetWorthAccount) =>
     amount(account.end, account, account.closedOn ? 'Closed' : 'No records');
-  const isLate = ({ since }: NetWorthAccount) => since === null || since > range.from;
   const changed = (account: NetWorthAccount) =>
     changeOf(account) === null ? (
       <span className="text-xs text-muted-foreground">–</span>
@@ -97,7 +106,9 @@ export function NetWorthTable({ section }: { section: NetWorthSection }) {
       header: 'Counts',
       width: 84,
       align: 'end',
-      cell: (account) => <CountSwitch account={account} inTable />,
+      cell: (account) => (
+        <CountSwitch account={account} onPress={(event) => goOnFrom(event, account.id)} />
+      ),
     },
   ];
   // With a single day there is nothing to compare.
@@ -106,6 +117,7 @@ export function NetWorthTable({ section }: { section: NetWorthSection }) {
 
   return (
     <DataTable
+      ref={table}
       label={`Accounts in net worth, ${currency}`}
       rows={accounts}
       columns={shown}
@@ -195,7 +207,14 @@ const inTableProps = {
   'aria-keyshortcuts': 'C',
   tabIndex: -1,
 };
-function CountSwitch({ account, inTable }: { account: NetWorthAccount; inTable?: boolean }) {
+function CountSwitch({
+  account,
+  onPress,
+}: {
+  account: NetWorthAccount;
+  /** Only in a table. */
+  onPress?: (event: MouseEvent) => void;
+}) {
   const { counted, setCounted } = useCounted(account);
   return (
     <Switch
@@ -203,7 +222,7 @@ function CountSwitch({ account, inTable }: { account: NetWorthAccount; inTable?:
       onCheckedChange={setCounted}
       aria-label={`Count ${account.name} in net worth`}
       // Not `undefined` for each of them, which would take away the Tab stop it has by itself.
-      {...(inTable && inTableProps)}
+      {...(onPress && { ...inTableProps, onClick: onPress })}
     />
   );
 }

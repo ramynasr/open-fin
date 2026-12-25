@@ -102,7 +102,7 @@ describe('net worth', () => {
     const year = await call('GET', '/net-worth');
     expect(year.body).toMatchObject({
       asked: '2025-05-17',
-      currencies: [{ currency: 'CAD', range: { from: '2025-05-17', to: on }, step: 'week' }],
+      currencies: [{ currency: 'CAD', range: { from: '2025-05-17', to: on } }],
     });
     expect((await call('GET', '/net-worth?range=2y')).status).toBe(400);
     expect((await call('GET', '/net-worth?from=2026-01-01')).status).toBe(400);
@@ -225,13 +225,15 @@ describe('net worth', () => {
     // An opening balance is that of the day before.
     const loan = addAccount(db, { name: 'Loan', type: 'loan' }).id;
     setOpeningBalance(db, loan, '2026-04-30', -500_00);
-    const { range, points, accounts: rows } = await sectionOf('5y');
+    const { range, partlySince, points, accounts: rows } = await sectionOf('5y');
     expect(range).toEqual({ from: '2026-04-29', to: on });
+    expect(partlySince).toBe('2026-05-03');
     expect(points[0]).toEqual({ date: '2026-04-29', assets: 0, debts: 500_00 });
     expect(rows.map(({ name, since, start, end }) => [name, since, start, end])).toEqual([
       ['Chequing', '2026-05-03', null, 40_00],
       ['Empty', null, null, null],
-      ['Loan', '2026-04-29', 500_00, 500_00],
+      // As the owner entered it.
+      ['Loan', '2026-04-30', 500_00, 500_00],
     ]);
   });
 
@@ -244,7 +246,7 @@ describe('net worth', () => {
     };
     const types = ['chequing', 'savings', 'credit_card', 'mortgage', 'line_of_credit'] as const;
     const day = (back: number) => addDays(on, 5 - random(back));
-    const ids = Array.from({ length: 14 }, (_, index) => {
+    Array.from({ length: 14 }).forEach((_, index) => {
       const spread = [30, 200, 900][random(3)] as number;
       const { id } = addAccount(db, {
         name: `Account ${index}`,
@@ -269,11 +271,10 @@ describe('net worth', () => {
           parts: random(8) === 0 ? [{ amount: amount - 7 }, { amount: 7 }] : undefined,
         });
       }
-      return id;
     });
-    expect(ids).toHaveLength(14);
 
     let compared = 0;
+    const kinds = new Set<string>();
     for (const range of netWorthRanges) {
       for (const { currency, points, accounts: rows, range: covered } of (await read(range))
         .currencies) {
@@ -283,7 +284,8 @@ describe('net worth', () => {
           );
           compared += 1;
         }
-        for (const { id, side, closedOn, start, end } of rows) {
+        for (const { id, side, closedOn, counted, start, end } of rows) {
+          kinds.add(`${currency} ${side}${closedOn ? ' closed' : ''}${counted ? '' : ' left out'}`);
           for (const [date, size] of [
             [covered.from, start],
             [covered.to, end],
@@ -298,5 +300,12 @@ describe('net worth', () => {
       }
     }
     expect(compared).toBeGreaterThan(300);
+    // The sequence made accounts of every sort that could go wrong.
+    for (const kind of ['CAD asset', 'CAD debt', 'USD asset', 'closed', 'left out']) {
+      expect(
+        [...kinds].some((made) => made.includes(kind)),
+        kind,
+      ).toBe(true);
+    }
   });
 });

@@ -24,6 +24,7 @@ const held = (balances: Record<string, number>, rest: Partial<HeldAccount> = {})
     currency: 'CAD',
     hidden: false,
     counted: true,
+    firstDay: days[0] ?? null,
     since: days[0] ?? null,
     closedOn: null,
     on: (day) => {
@@ -67,40 +68,45 @@ describe('the day a range starts from', () => {
 
 describe('the days to draw', () => {
   it('are all of them up to 3 months', () => {
-    const { step, days } = sampleDays({ from: '2026-02-17', to: on });
-    expect([step, days.length, days[0], days[1], days.at(-1)]).toEqual([
-      'day',
-      90,
-      '2026-02-17',
-      '2026-02-18',
-      on,
+    const days = sampleDays({ from: '2026-02-17', to: on });
+    expect([days.length, days[0], days[1], days.at(-1)]).toEqual([
+      ...[90, '2026-02-17', '2026-02-18', on],
     ]);
   });
 
   it('are a week apart up to a year, and end on the last day', () => {
-    const { step, days } = sampleDays({ from: '2026-02-16', to: on });
-    expect(step).toBe('week');
+    const days = sampleDays({ from: '2026-02-16', to: on });
     expect(days.slice(0, 3)).toEqual(['2026-02-16', '2026-02-22', '2026-03-01']);
     expect(days.slice(-2)).toEqual(['2026-05-10', on]);
-    expect(sampleDays({ from: '2025-05-17', to: on })).toMatchObject({ step: 'week' });
-    expect(sampleDays({ from: '2025-05-17', to: on }).days).toHaveLength(54);
+    expect(sampleDays({ from: '2025-05-17', to: on })).toHaveLength(54);
   });
 
   it('are the ends of the months beyond, with the first and the last day', () => {
-    const { step, days } = sampleDays({ from: '2025-05-16', to: on });
-    expect(step).toBe('month');
+    const days = sampleDays({ from: '2025-05-16', to: on });
     expect(days).toHaveLength(14);
     expect(days.slice(0, 3)).toEqual(['2025-05-16', '2025-05-31', '2025-06-30']);
     expect(days.slice(-2)).toEqual(['2026-04-30', on]);
+    expect(sampleDays({ from: '2006-05-17', to: on })).toHaveLength(242);
+  });
+
+  it('are the ends of the years beyond 20 years, however far a mistyped one goes back', () => {
+    const days = sampleDays({ from: '2006-05-16', to: on });
+    expect(days).toHaveLength(22);
+    expect(days.slice(0, 3)).toEqual(['2006-05-16', '2006-12-31', '2007-12-31']);
+    expect(days.slice(-2)).toEqual(['2025-12-31', on]);
+    const mistyped = sampleDays({ from: '0202-03-04', to: on });
+    expect(mistyped).toHaveLength(1826);
+    expect(mistyped.slice(0, 2)).toEqual(['0202-03-04', '0202-12-31']);
   });
 
   it('never repeat a day at either end', () => {
-    expect(sampleDays({ from: on, to: on }).days).toEqual([on]);
-    expect(sampleDays({ from: '2026-05-16', to: on }).days).toEqual(['2026-05-16', on]);
-    const months = sampleDays({ from: '2024-12-31', to: '2028-02-29' }).days;
+    expect(sampleDays({ from: on, to: on })).toEqual([on]);
+    expect(sampleDays({ from: '2026-05-16', to: on })).toEqual(['2026-05-16', on]);
+    const months = sampleDays({ from: '2024-12-31', to: '2028-02-29' });
     expect(months).toHaveLength(39);
     expect(new Set(months).size).toBe(39);
-    expect(sampleDays({ from: '2026-05-03', to: on }).days).toHaveLength(15);
+    expect(sampleDays({ from: '2026-05-03', to: on })).toHaveLength(15);
+    expect(sampleDays({ from: '1999-12-31', to: '2026-12-31' })).toHaveLength(28);
   });
 });
 
@@ -211,5 +217,42 @@ describe('what accounts add up to', () => {
     ]);
     const sameDay = held({ '2026-05-01': 5_00 }, { closedOn: '2026-05-01' });
     expect(only([sameDay], 'all').points).toEqual([]);
+  });
+
+  it('says from when all the records are there, when that is not the whole range', () => {
+    const old = held({ '2020-01-01': 5_00 });
+    const partly = (accounts: HeldAccount[], range: (typeof netWorthRanges)[number]) =>
+      only(accounts, range).partlySince;
+    expect(partly([old], '1y')).toBeNull();
+    // All there is counts as the whole of it.
+    expect(partly([old], 'all')).toBeNull();
+    expect(partly([held({ '2025-05-17': 5_00 })], '1y'), 'from that very day').toBeNull();
+    expect(partly([held({ '2025-05-18': 5_00 })], '1y')).toBe('2025-05-18');
+
+    const mortgage = held({ '2025-10-01': -3000_00 }, { kind: 'loan', type: 'mortgage' });
+    const later = held({ '2026-02-01': 1_00 });
+    expect(partly([old, mortgage, later], '1y')).toBe('2026-02-01');
+    expect(partly([old, mortgage, later], 'all')).toBe('2026-02-01');
+    expect(partly([old, mortgage, later], '3m')).toBeNull();
+    expect(partly([old, { ...mortgage, counted: false }], '1y')).toBeNull();
+    // It is part of neither end.
+    expect(partly([old, { ...mortgage, closedOn: '2026-01-01' }], '1y')).toBeNull();
+    expect(partly([old, held({}), held({ '2026-06-01': 1_00 })], '1y'), 'no records').toBeNull();
+  });
+
+  it('gives the day the owner entered, and compares with the end of the day before', () => {
+    const opened = held({ '2025-09-30': 5_00 }, { since: '2025-10-01' });
+    const section = only([opened], '1y');
+    expect(section.range.from).toBe('2025-09-30');
+    expect([section.partlySince, section.accounts[0]?.since]).toEqual(['2025-10-01', '2025-10-01']);
+  });
+
+  it('has nothing of an account that was closed before the range', () => {
+    const closed = held({ '2020-01-01': 5_00 }, { closedOn: '2024-02-01' });
+    expect(only([closed], '1y')).toMatchObject({ points: [], accounts: [], partlySince: null });
+    expect(only([closed], '5y').points.length).toBeGreaterThan(30);
+    // Nor do its records make those of the others begin earlier.
+    const { range } = only([closed, held({ '2026-01-01': 7_00 })], '1y');
+    expect(range.from).toBe('2026-01-01');
   });
 });
