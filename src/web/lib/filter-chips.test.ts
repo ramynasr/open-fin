@@ -33,6 +33,8 @@ describe('filter chips', () => {
     ['Status: Pending', { status: 'pending' }],
     ['Not reviewed', { reviewed: false }],
     ['Flagged', { flagged: true }],
+    ['With files', { hasFiles: true }],
+    ['Without files', { hasFiles: false }],
     ['Kind: Income or Transfer', { kinds: ['income', 'transfer'] }],
     ['Counts as spending', { countsAs: 'expense' }],
     ['Money in', { direction: 'in' }],

@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   Link2,
   ListTree,
+  LockKeyhole,
   type LucideIcon,
   ReceiptText,
   Scale,
@@ -161,6 +162,12 @@ export const settingsNav = [
     label: 'Preferences',
     icon: SlidersHorizontal,
     summary: 'Currency, dates and display.',
+  },
+  {
+    to: '/settings/password',
+    label: 'Password',
+    icon: LockKeyhole,
+    summary: 'Ask for a password before anything is shown.',
   },
 ] as const satisfies readonly NavItem[];
 

@@ -11,7 +11,7 @@ export const spendingQueryOptions = (own: SpendingRequest, filter: Filter) => {
   return featureQuery({
     // A period in progress moves with the day, so a page left open overnight asks again.
     queryKey: ['spending', query, today()],
-    dependsOn: ['transactions', 'accounts', 'categories', 'tags', 'payees'],
+    dependsOn: ['transactions', 'accounts', 'categories', 'tags', 'payees', 'attachments'],
     queryFn: () => send(api.spending.$get({ query })),
   });
 };

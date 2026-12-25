@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import type { Db } from '../../../db/client.ts';
 import {
+  attachments,
   payees,
   transactions as table,
   transactionTags,
@@ -156,6 +157,22 @@ describe('the list', () => {
     const { items } = await list();
     expect(items.map(({ currency }) => currency)).toEqual(['USD', 'CAD']);
     expect((await call<Transaction>('GET', `/${there.id}`)).currency).toBe('USD');
+  });
+
+  it('says how many files each has, and finds those with any', async () => {
+    const [none, split] = [add(), add({ parts: [{ amount: -400 }, { amount: -600 }] })];
+    for (const storageKey of ['a', 'b']) {
+      const file = { transactionId: split.id, fileName: 'a.pdf', mimeType: 'application/pdf' };
+      db.insert(attachments)
+        .values({ ...file, size: 1, storageKey })
+        .run();
+    }
+    const found = async (query: Record<string, string>) =>
+      (await list(query)).items.map(({ id, files }) => [id, files]);
+    expect(await found({ files: 'yes' })).toEqual([[split.id, 2]]);
+    expect(await found({ files: 'no' })).toEqual([[none.id, 0]]);
+    expect(await totals({ files: 'yes' })).toMatchObject({ count: 1, partly: 0 });
+    expect((await read(split.id)).files).toBe(2);
   });
 
   it('names the split when the other side of a transfer is a part of one', async () => {

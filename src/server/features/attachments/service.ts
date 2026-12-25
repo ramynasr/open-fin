@@ -4,12 +4,13 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeStream } from 'node:stream/web';
-import { and, count, eq, isNull, sum } from 'drizzle-orm';
+import { and, count, eq, inArray, isNotNull, isNull, sum } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 import type { Db } from '../../../db/client.ts';
 import { attachments, transactions } from '../../../db/schema/index.ts';
 import {
   type Attachment,
+  type AttachmentUsage,
   isAttachmentType,
   maxAttachmentBytes,
   maxAttachments,
@@ -152,6 +153,41 @@ export function deleteAttachment(db: Db, id: string) {
   db.delete(attachments).where(eq(attachments.id, id)).run();
   const content = contentOf(row.storageKey);
   if (content) deleteUnused(db, [content]);
+}
+
+const deleted = (db: Db) =>
+  db.select({ id: transactions.id }).from(transactions).where(isNotNull(transactions.deletedAt));
+
+/** How much there is, and how much of it no page shows because its transaction was deleted. */
+export function readUsage(db: Db): AttachmentUsage {
+  const totals = () =>
+    db.select({ files: count(), bytes: sum(attachments.size) }).from(attachments);
+  const read = (found: { files: number; bytes: string | null } | undefined) => ({
+    files: found?.files ?? 0,
+    bytes: Number(found?.bytes ?? 0),
+  });
+  return {
+    ...read(totals().get()),
+    ofDeleted: read(
+      totals()
+        .where(inArray(attachments.transactionId, deleted(db)))
+        .get(),
+    ),
+    maxBytes: maxTotalBytes,
+  };
+}
+
+/** Deletes the files of deleted transactions for good. The transactions stay as they are. */
+export function deleteOfDeleted(db: Db) {
+  const gone = db
+    .delete(attachments)
+    .where(inArray(attachments.transactionId, deleted(db)))
+    .returning({ key: attachments.storageKey })
+    .all();
+  deleteUnused(
+    db,
+    gone.flatMap(({ key }) => contentOf(key) ?? []),
+  );
 }
 
 /** The type to serve a file as. The database may come from a backup that someone made themselves. */

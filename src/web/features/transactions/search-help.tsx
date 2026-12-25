@@ -24,6 +24,7 @@ export const examples: [search: string, meaning: string][] = [
   ['kind:transfer', 'Also income and spending'],
   ['is:pending', 'Also reviewed, flagged, refund, in and out'],
   ['not:reviewed', 'The opposite'],
+  ['has:file', 'With files attached. -has:file is without'],
 ];
 
 /** On the page of one account, a search cannot name another. */

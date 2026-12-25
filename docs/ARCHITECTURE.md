@@ -1257,6 +1257,7 @@ validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 're
 | `amount` | `1000..5000`, `1000..`, `..5000` | Size in minor units, whichever way the money went |
 | `status`, `kind` | `pending`, `income.transfer` | |
 | `reviewed`, `flagged` | `yes`, `no` | |
+| `files` | `yes`, `no` | Whether files are attached. A part of a split has those of the whole |
 | `direction` | `in`, `out` | Above zero, or not |
 | `counts` | `income`, `expense` | What a line counts as in reports, so nothing that is left out of them |
 | `reports` | `yes`, `no` | Whether a line is in reports |
@@ -1339,6 +1340,7 @@ one `Filter`. `src/shared/search/` has no state and no requests:
 | `date:today`, `2026-03`, `2026-q1`, `2026`, `>2026-03-01`, `2026-01-15..` | Stored as dates. An open end is today, or has no limit when it starts later than that |
 | `kind:income`, `spending`, `transfer` | The kind of category |
 | `is:pending`, `not:reviewed` | The states in `states` of `fields.ts`, which has every word there is |
+| `has:file`, `-has:file` | With files attached, or without |
 
 A new field of `Filter` needs a term here too, or `printSearch` would lose it. Add it to `randomFilter` in
 `search.test.ts`, which then fails until the parser and the printer agree.
@@ -1873,12 +1875,15 @@ transactions that are not saved yet have none. They are added and deleted at onc
   sandbox, because a file that opens under the app's own address could act for the owner. Do not
   show one in a page.
 - **Deleting.** Whatever deletes transactions for good takes the contents of their files first and calls
-  `deleteUnused` after its database transaction, as undoing an import does. A transaction in the bin keeps
-  its files. `deleteUnused` and `cleanUp` leave a file alone when these records or any that a restore
+  `deleteUnused` after its database transaction, as undoing an import does. A deleted transaction keeps
+  its files, which count towards the 2 GB for all. Settings → Data says how much that is, and deletes them on request. `deleteUnused` and `cleanUp` leave a file alone when these records or any that a restore
   replaced refer to it, and do nothing when one of those cannot be read.
-- **`cleanUp`** runs at the start and once a day. It renames a file that nothing refers to, to
+- **`cleanUp`** runs at the start and once a day. It takes access to the files away from other accounts. It renames a file that nothing refers to, to
   `<sha256>.unused`, deletes it thirty days later, and gives it its name back when it is needed again. So an owner
   who puts another database in place by hand does not lose every file at once.
+- **In lists.** Each transaction of the API has `files`, how many it has, which the register shows as a
+  paperclip. `hasFiles` of `Filter` finds them (`has:file`). So a query that takes a filter names
+  `attachments` in its `dependsOn`.
 - Adding a file and cleaning up both hold the write lock of the database, for two copies of the app.
 
 ## Backup and restore
@@ -1904,6 +1909,31 @@ transactions that are not saved yet have none. They are added and deleted at onc
   seen it yet is refused with a 409 and the code `data_replaced`.
 - **A new table** needs nothing for the backup. The JSON export has every table by itself; leave out what is secret in
   `export.ts`, and add the table to the list in `docs/data-export.md`.
+
+## Password
+
+Optional, and off until the owner sets one. `features/access` has it all, apart from two checks for every request in
+`app.ts`: `onlySameOrigin` and `guard`.
+
+- **Closed by default.** `guard` refuses everything with 401 `login_needed`, apart from the short list `open` in
+  `access/service.ts` and the files of the web app, which `app.ts` serves before it. A new endpoint needs nothing, and
+  must not go on that list. It belongs under `/api`: the cookie goes nowhere else. A test asks for every route there is. No other answer may have the status 401: the web app shows the login page for it. The built
+  web app itself is public, so never put records in it.
+- **The file.** `<database>.access.json` (mode 600, put right at each start) holds the scrypt hash (N = 2^17, r = 8, p = 1, 16 bytes of salt) and
+  the SHA-256 of each session token. It is not in the settings table, because a backup would then carry the hash
+  along, and restoring an old one would bring back an old password or none. No file means no password. A file
+  that cannot be read keeps everyone out. It is looked at for each request, so `pnpm reset-password` works at once.
+- **The cookie** is `HttpOnly`, `SameSite=Strict` and for `/api` only, and `Secure` when the browser came by HTTPS. Its name
+  has an id from the file, as browsers share cookies between the ports of a machine.
+- **How long.** A browser stays signed in for 30 days after it was last used, and 90 days after signing in at most.
+- **Guessing.** `attempts.ts` counts wrong passwords for each address, and for all together at most 100 an hour. An
+  attempt counts from when it begins. `X-Forwarded-For` is not used, since anyone can send it. Hashes are made one
+  at a time, for the memory they take.
+- **Never** put what someone typed as a password in a message, an error or the log.
+
+In the web app, `fetchData` sees a 401 and `lib/sign-in.ts` tells `App`, which forgets everything loaded and shows the
+login page in place of the app. A mutation that takes a password goes through `usePasswordMutation`, which does not
+keep it.
 
 ## Overview
 
