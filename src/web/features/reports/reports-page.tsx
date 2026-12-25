@@ -23,12 +23,14 @@ import {
   canBeDonut,
   currencyNames,
   datesOf,
+  dayOf,
   describeFilter,
   describeReport,
   drillFilter,
   drillTitle,
   lowerFirst,
   noDrill,
+  readRequest,
   readSearch,
   typeLabels,
 } from './report-search';
@@ -38,11 +40,12 @@ import { PinnedReports, ReportActions, useOpenReport } from './saved-actions';
 export function ReportsPage() {
   const isHidden = useAmountsHidden();
   const search = useSearch({ from: '/reports/' });
-  const state = readSearch(search);
+  const { config, filter, compare } = readRequest(search);
+  const report = useReport(config, filter, compare);
+  const state = readSearch(search, dayOf(report.data));
   const { saved, isMissing } = useOpenReport(search.saved);
   const [, change] = useUrlFilter();
-  const { config, filter, compare, isOther } = state;
-  const report = useReport(config, filter, compare);
+  const { isOther } = state;
   // Only the report itself says which dates it compares, so its lines have to wait for it.
   const loaded = report.isPlaceholderData ? undefined : report.data;
   const linesOf = compare ? loaded && drillFilter(filter, loaded, isOther) : filter;

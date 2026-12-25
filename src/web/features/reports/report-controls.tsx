@@ -40,7 +40,7 @@ interface ReportControlsProps {
 /** Everything that decides what a report shows. Controls that would change nothing are left out. */
 export function ReportControls({ state, isCompared, onChange }: ReportControlsProps) {
   const { data: reference } = useReference();
-  const { config, filter, view, charts, chart, compare, isOneMonth } = state;
+  const { config, filter, view, charts, chart, compare, isOneMonth, today } = state;
   const { type, by, level, bucket, refunds, excluded } = config;
   const set = (own: OwnParams) => onChange((previous) => previous, own);
 
@@ -83,7 +83,11 @@ export function ReportControls({ state, isCompared, onChange }: ReportControlsPr
           </div>
         </Setting>
         <Setting label="Compare with">
-          <CompareControl dates={dates} value={compare} onChange={(compare) => set({ compare })} />
+          <CompareControl
+            {...{ dates, today }}
+            value={compare}
+            onChange={(compare) => set({ compare })}
+          />
         </Setting>
         {type !== 'net' && (
           <Setting label="Group by">
