@@ -942,6 +942,9 @@ one to `createFromFile`. It looks rather than wait to be told, because a network
 - Files stay where they are. When the owner wants that, an imported one is moved to `Imported` in the
   folder, under a name that is free. Links are followed neither to files nor to that folder.
 - A folder or a file that cannot be opened is an error on the import page, and is tried again.
+- Each look takes the database anew, and not before the folder has answered: a drive that hangs would
+  keep a restore waiting. A restore brings back what was known about the folder at the time, so files
+  that came since and are still in it come in again.
 
 An account that was deleted, or that has another currency by now, is no longer chosen. Its rows leave
 the preview until someone chooses another one.
