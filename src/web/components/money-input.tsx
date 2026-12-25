@@ -1,5 +1,6 @@
 import { Minus, Plus } from 'lucide-react';
 import { useEffect, useEffectEvent, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { type Currency, defaultCurrency, formatMoney, parseMoney } from '@/shared/money';
 import {
   InputGroup,
@@ -106,7 +107,9 @@ export function MoneyInput({
         {...field.input}
         value={isMasked ? hiddenAmount : field.input.value}
         onFocus={(event) => {
-          setHasFocus(true);
+          // The amount takes the place of the dots, and is selected as they were: typing replaces it.
+          flushSync(() => setHasFocus(true));
+          if (isMasked) event.currentTarget.select();
           props.onFocus?.(event);
         }}
         onBlur={(event) => {

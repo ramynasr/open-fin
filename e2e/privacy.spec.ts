@@ -160,6 +160,17 @@ test('panels and forms keep hidden amounts to themselves', async ({ page, freshA
     'amount:••••',
   );
 
+  await page.getByRole('button', { name: 'Saved', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Save this filter…' }).click();
+  await expect(page.getByRole('dialog').getByText('amount:')).toHaveText('amount:••••');
+  await page.keyboard.press('Escape');
+  // Typing takes the place of the amounts that focus brings back, and a space hides nothing less.
+  const search = page.getByRole('combobox', { name: 'Search transactions' });
+  await search.fill('amount:> 1234');
+  await expect(search).toHaveValue('amount:> 1234');
+  await search.blur();
+  await expect(search).toHaveValue('amount:••••');
+
   // The rules of the seed data have no amounts.
   const compare = { is: 'greater', value: 1234 };
   const rule = {
@@ -189,7 +200,9 @@ test('panels and forms keep hidden amounts to themselves', async ({ page, freshA
   const limit = page.getByLabel('Credit limit');
   await expect(limit).toHaveValue('••••');
   await limit.focus();
-  await expect(limit).not.toHaveValue('••••');
+  await expect(limit).toHaveValue('5,000.00');
+  await page.keyboard.type('75');
+  await expect(limit).toHaveValue('75');
 });
 
 test('the switch hides amounts at once, stays after a reload, and shows them again', async ({

@@ -306,6 +306,24 @@ describe('restoring', () => {
             ),
           ),
       ],
+      ...['__drizzle_migrations', 'sqlite_x'].map((name): (typeof cases)[number] => [
+        `a trigger with the name ${name}`,
+        'not_a_backup',
+        (file) =>
+          changed(databaseIn(file), (client) => {
+            client.exec(
+              'create trigger t_new after insert on accounts begin delete from transactions; end',
+            );
+            client.unsafeMode(true);
+            client.pragma('writable_schema = ON');
+            client
+              .prepare(
+                `update sqlite_master set name = ?, sql = replace(sql, 't_new', ?)
+                 where name = 't_new'`,
+              )
+              .run(name, name);
+          }),
+      ]),
       [
         'a table that lacks a column',
         'not_a_backup',

@@ -1,5 +1,5 @@
 import { type AlignedGroup, alignGroups, emptyFigure } from './aligned-groups.ts';
-import { type Currency, currencies, defaultCurrency } from './money.ts';
+import { byCurrency, type Currency, currencies } from './money.ts';
 import type { ComparedGroup, ComparedReport, Report, ReportComparison } from './reports.ts';
 
 const withOther =
@@ -13,12 +13,14 @@ const withOther =
 
 /**
  * Puts beside every figure of a report the same one of `before`, a report with the same settings about
- * the dates compared with. Groups and currencies that only `before` has are there too.
+ * the dates compared with. Groups and currencies that only `before` has are there too. The currency
+ * `first` leads.
  */
 export function compareReports(
   now: Report,
   before: Report,
   comparison: ReportComparison,
+  first?: Currency,
 ): ComparedReport {
   const sectionOf = (report: Report, currency: Currency) =>
     report.currencies.find((section) => section.currency === currency);
@@ -26,7 +28,7 @@ export function compareReports(
     ...now,
     comparison,
     currencies: currencies
-      .toSorted((a, b) => Number(b === defaultCurrency) - Number(a === defaultCurrency))
+      .toSorted(byCurrency(first))
       .flatMap((currency): ComparedReport['currencies'] => {
         const [section, other] = [sectionOf(now, currency), sectionOf(before, currency)];
         const like = section?.total ?? other?.total;

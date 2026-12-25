@@ -123,12 +123,19 @@ function hasSameSchema(client: Client, applied: number): boolean {
   }
 }
 
-/** Without spaces and quotation marks, which versions of SQLite may write differently. */
+/**
+ * Without spaces and quotation marks, which versions of SQLite may write differently. The tables of
+ * SQLite and of the migrations are left out by their SQL and not by their name alone, which a trigger
+ * can have as well.
+ */
 const schemaOf = (client: Client) =>
   client
     .prepare(
       `select type || ' ' || name || ' ' || coalesce(sql, '') from sqlite_master
-       where name <> '__drizzle_migrations' and name not like 'sqlite\\_%' escape '\\'`,
+       where not (
+         (name = '__drizzle_migrations' or name like 'sqlite\\_%' escape '\\')
+         and (sql is null or sql like 'create table %')
+       )`,
     )
     .pluck()
     .all()

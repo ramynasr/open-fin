@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { today } from '@/shared/dates';
 import { changeFilter, type Filter, filterToParams } from '@/shared/filters';
 import { parseSearch } from '@/shared/search/parse';
@@ -34,8 +35,8 @@ const keyOf = (filter: Filter) => JSON.stringify(filterToParams(filter));
 const shorten = (text: string) => (text.length > 80 ? `${text.slice(0, 80)}…` : text);
 
 /** The amounts of a search, such as "50..100" in "tea amount:50..100", as dots. */
-const withoutAmounts = (search: string) =>
-  search.replaceAll(/(^|\s)(-?amount:)("[^"]*"?|\S+)/gi, `$1$2${hiddenAmount}`);
+export const withoutAmounts = (search: string) =>
+  search.replaceAll(/(^|\s)(-?amount:)("[^"]*"?|(?:[<>]=?\s+)?\S+)/gi, `$1$2${hiddenAmount}`);
 
 interface SearchBoxProps {
   value: Filter;
@@ -166,7 +167,11 @@ export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxPr
             spellCheck={false}
             enterKeyHint="search"
             onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
-            onFocus={() => setHasFocus(true)}
+            onFocus={({ currentTarget }) => {
+              // Selected again once its amounts are there, so that typing replaces it.
+              flushSync(() => setHasFocus(true));
+              if (isHidden) currentTarget.select();
+            }}
             onBlur={() => {
               setHasFocus(false);
               setIsTold(true);
