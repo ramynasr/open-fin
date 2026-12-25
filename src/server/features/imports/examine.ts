@@ -8,6 +8,7 @@ import {
 } from '../../../shared/imports.ts';
 import { foldText } from '../../../shared/names.ts';
 import {
+  accountNames,
   amountColumns,
   balanceNames,
   type Column,
@@ -36,6 +37,7 @@ import {
   textOf,
   usualWidth,
 } from './csv.ts';
+import { shownKey } from './keys.ts';
 import {
   detectDateOrder,
   detectDecimal,
@@ -95,15 +97,21 @@ export function examine(
         rows: doubt.lines.length,
       }),
     ),
-    columns: columns.map(({ index, filled, isDate, hasNumbers }) => ({
-      index,
-      name: header[index]?.trim() || null,
-      samples: [...new Set(filled)].slice(0, 5).map((sample) => sample.slice(0, 200)),
-      words:
-        isDate || hasNumbers
-          ? []
-          : [...countWords(body, index).keys()].filter((word) => word.length <= 80),
-    })),
+    columns: columns.map(({ index, filled, isDate, hasNumbers, isCode, header: name }) => {
+      // The whole number of an account is not shown, also not when the column is read as another.
+      const isNumber = mapping.accountKey.includes(index) || (isCode && accountNames.test(name));
+      return {
+        index,
+        name: header[index]?.trim() || null,
+        samples: [...new Set(filled)]
+          .slice(0, 5)
+          .map((sample) => (isNumber ? shownKey(sample) : sample.slice(0, 200))),
+        words:
+          isDate || hasNumbers || isNumber
+            ? []
+            : [...countWords(body, index).keys()].filter((word) => word.length <= 80),
+      };
+    }),
   };
 }
 

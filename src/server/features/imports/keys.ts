@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { refuseFile } from './decode.ts';
 
 const letters = 'ABCDEFGHIJKLMNOP';
 
@@ -25,13 +26,26 @@ export function routeKey(key: string): string {
 /** The same to show it, with a name as the file writes it. */
 export const shownKey = (key: string) => (digitsOf(key).length <= 4 ? key.trim() : routeKey(key));
 
-/** The same for many rows, of which most have the same number. */
+/**
+ * The same for all rows of a file, of which most have the same number. Two numbers that would look
+ * the same are refused, because the rows of both would go to one account.
+ */
 export function keyShower(): (key: string) => string {
   const keys = new Map<string, string>();
+  const numbers = new Map<string, string>();
   return (key) => {
-    const known = keys.get(key) ?? shownKey(key);
-    keys.set(key, known);
-    return known;
+    const known = keys.get(key);
+    if (known !== undefined) return known;
+    const shown = shownKey(key);
+    const number = plain(key);
+    if ((numbers.get(routeKey(key)) ?? number) !== number) {
+      refuseFile(
+        `Two accounts in this file end in ${digitsOf(number).slice(-4)} and cannot be told apart. Download them one at a time, and check which account each file goes to.`,
+      );
+    }
+    keys.set(key, shown);
+    numbers.set(routeKey(key), number);
+    return shown;
   };
 }
 

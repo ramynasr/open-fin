@@ -8,6 +8,7 @@ import { askAboutBank, csvProfiles, ofxProfiles, readOfxAsBank } from './banks.t
 import { readCsv, readTable } from './csv.ts';
 import { decode } from './decode.ts';
 import { detectCsv } from './detect.ts';
+import { routeKey } from './keys.ts';
 import { fixture, importCalls, nothing, openIn, statement } from './testing.ts';
 
 const today = '2026-06-01';
@@ -372,6 +373,33 @@ describe('an account in the file', () => {
     await confirm(id);
     await commit(id);
     expect(keys()).toEqual(['0001#OBO', 'OTHER']);
+  });
+
+  it('is refused with another one that would look the same', async () => {
+    const [one, two] = ['9000005780874242', '9000010928224242'];
+    expect(routeKey(one)).toBe(routeKey(two));
+    const row = (number: string) => `Visa,${number},3/16/2026,,CAFE,,-4.75,`;
+    const bank = (number: string) =>
+      statement([['T1', '2026-03-16', '-4.75', 'CAFE']], { account: number });
+    const both = (bank(one) + bank(two)).replaceAll('</OFX><OFX>', '');
+    for (const text of [file(row(one), row(two)), both]) {
+      const response = await send(new TextEncoder().encode(text), 'cards', null);
+      expect(response.status).toBe(422);
+      const { error } = (await response.json()) as { error: { message: string } };
+      expect(error.message).toContain('Two accounts in this file end in 4242');
+    }
+    // One number is one account, however it is written.
+    const same = file(row(one), row('9000 0057 8087 4242'));
+    expect((await upload(same, null)).routes).toMatchObject([{ rows: 2 }]);
+  });
+
+  it('is not shown with its whole number before it is saved, whatever its column is', async () => {
+    const preview = await upload('ca/rbc.csv', null);
+    expect(preview.columns[1]?.samples).toContain('4242#NCL');
+    const mapping = { ...preview.mapping, accountKey: [], accountName: null };
+    for (const shown of [preview, await setUp(preview.id, { mapping })]) {
+      expect(JSON.stringify(shown)).not.toMatch(/0000000000004242|1110001/);
+    }
   });
 
   it('is never written down with its whole number, and is not logged', async () => {
