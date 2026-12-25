@@ -186,7 +186,14 @@ function Facts({ series }: { series: Series }) {
     ['Category', categories?.find(({ id }) => id === series.categoryId)?.name ?? 'Uncategorised'],
     ['Matches', matchLabels[series.matchMode]],
     ['First date', seriesDate(startDate)],
-    ['Ends', endDate ? seriesDate(endDate) : 'Never'],
+    [
+      'Ends',
+      endDate
+        ? seriesDate(endDate)
+        : series.schedule?.every === 'once'
+          ? 'After that date'
+          : 'Never',
+    ],
   ];
   return (
     <div className="mb-6 space-y-3 rounded-xl border bg-card px-4 py-3.5">

@@ -51,7 +51,8 @@ export function SeriesMenu({ series, onAsk }: { series: Series; onAsk: Ask }) {
   return (
     <RowMenu id={series.id} name={series.name}>
       <DropdownMenuItem onClick={() => onAsk({ name: 'edit', series })}>Edit…</DropdownMenuItem>
-      {!series.ended && (
+      {/* For what falls due once, dismissing its only date says the same. */}
+      {!series.ended && series.schedule?.every !== 'once' && (
         <DropdownMenuItem onClick={() => onAsk({ name: 'end', series })}>
           End series…
         </DropdownMenuItem>
@@ -91,7 +92,16 @@ export function OccurrenceMenu({ occurrence, onAsk, ...on }: OccurrenceMenuProps
         </>
       )}
       {status === 'dismissed' && (
-        <DropdownMenuItem onClick={() => on.onRestore(occurrence)}>Restore</DropdownMenuItem>
+        <DropdownMenuItem
+          disabled={occurrence.afterEnd}
+          onClick={() => on.onRestore(occurrence)}
+          className="flex-col items-start gap-0 data-disabled:text-muted-foreground data-disabled:opacity-100"
+        >
+          Restore
+          {occurrence.afterEnd && (
+            <span className="text-xs">Not possible: the series ends before this date</span>
+          )}
+        </DropdownMenuItem>
       )}
       {transaction && (
         <>

@@ -49,6 +49,7 @@ export const testOccurrence = (
   amount: -120_000,
   overdue: false,
   edited: false,
+  afterEnd: false,
   excludeFromPlan: false,
   excludeFromReports: false,
   notes: null,

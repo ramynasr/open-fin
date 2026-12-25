@@ -255,6 +255,27 @@ describe('one series', () => {
     ]);
   });
 
+  it('says why a date after its end cannot be restored', async () => {
+    const over = { status: 'dismissed', afterEnd: true } as const;
+    const { changes } = open(path, { occurrences: [testOccurrence(215, '2026-05-06', over)] });
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: /^Actions for Rent, May 6/ }));
+    const item = await screen.findByRole('menuitem', { name: /^Restore/ });
+    expect(item.getAttribute('aria-disabled')).toBe('true');
+    expect(item.textContent).toMatch(/the series ends before this date$/);
+    fireEvent.click(item);
+    expect(changes()).toEqual([]);
+  });
+
+  it('is not ended but dismissed when it falls due once', async () => {
+    open(path, { series: [testSeries(200, { schedule: { every: 'once' } })] });
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: /^Actions for Rent$/ }));
+    await screen.findByRole('menuitem', { name: 'Delete…' });
+    expect(screen.queryByRole('menuitem', { name: 'End series…' })).toBeNull();
+    expect(screen.queryByText('Never')).toBeNull();
+  });
+
   it('is shown when its schedule cannot be read', async () => {
     const damaged = testSeries(200, {
       ...{ schedule: null, startDate: 'x', endDate: 'y', problem: 'schedule_unreadable' },
