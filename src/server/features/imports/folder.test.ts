@@ -23,6 +23,7 @@ import type {
   ImportPreview,
 } from '../../../shared/imports.ts';
 import { maxFileBytes } from '../../../shared/imports.ts';
+import { registerListener } from '../../lib/hooks.ts';
 import { addAccount, addTransaction, testApp } from '../../lib/testing.ts';
 import { isClear, maxFolderFiles, scanFolder, startFolderWatch } from './folder.ts';
 import { fixture, importCalls, simpleMapping, statement } from './testing.ts';
@@ -239,12 +240,43 @@ describe('a file in the folder', () => {
     await watch();
     drop('march.ofx', month([['a', '2026-03-02', '-4.75', 'TINY KETTLE']]));
     await settle();
+    const before = await imports();
     utimesSync(join(path, 'march.ofx'), 1_000_000, 1_000_000);
     await settle();
     expect((await status()).files).toEqual([]);
+    expect(await imports()).toEqual(before);
     drop('march.ofx', month([['b', '2026-03-03', '-9.00', 'COPPER KITE']]));
     await settle();
     expect(await imports()).toHaveLength(1);
+  });
+
+  it('gives up its own preview when it became the same as another file', async () => {
+    await watch();
+    const text = month([['a', '2026-03-02', '-4.75', 'TINY KETTLE']]);
+    drop('a.ofx', text);
+    drop('b.ofx', month([['b', '2026-03-03', '-9.00', 'COPPER KITE']]));
+    await settle();
+    drop('b.ofx', text);
+    await settle();
+    expect(await imports()).toMatchObject([{ fileName: 'a.ofx' }]);
+    expect((await status()).files).toMatchObject([{ name: 'b.ofx', state: 'copy' }]);
+  });
+
+  it('is not read when it changes just then', async () => {
+    await watch();
+    drop('a.ofx', month([['a', '2026-03-02', '-4.75', 'TINY KETTLE']]));
+    utimesSync(join(path, 'a.ofx'), 1_000_000, 1_000_000);
+    dropFixture('rbc.csv');
+    const longer = `${readFileSync('fixtures/imports/ca/rbc.csv', 'utf8')}\n`;
+    // The scan has seen both by the time that it reads the first.
+    const stop = registerListener('import.normalise', () => drop('rbc.csv', longer), {
+      ...{ name: 'test', phase: 'normalise' },
+    });
+    await settle();
+    stop();
+    expect(await imports()).toMatchObject([{ fileName: 'a.ofx' }]);
+    await settle();
+    expect(await imports()).toHaveLength(2);
   });
   const pickKey = ([route]: ImportPreview['routes']) => ({
     key: route?.key,
@@ -492,6 +524,25 @@ describe('moving imported files', () => {
     drop('rbc.csv', 'Something else');
     await look();
     expect(readdirSync(path)).toEqual(['rbc.csv']);
+  });
+
+  it('leaves a file that changed while its import was saved', async () => {
+    const { id, routes } = await upload(month([['a', '2026-03-02', '-4.75', 'KETTLE']]), null);
+    await confirm(id, {
+      routes: routes.map(({ key, currency }) => ({ key, currency, accountId: own['0001'] })),
+    });
+    await commit(id, { profileName: 'My bank' });
+    await watch({ autoSave: true, moveDone: true });
+    drop('next.ofx', month([['b', '2026-03-09', '-9.00', 'COPPER KITE']]));
+    const stop = registerListener(
+      'transactions.changed',
+      () => drop('next.ofx', 'something the owner has put there since'),
+      { name: 'test', phase: 'notify' },
+    );
+    await settle();
+    stop();
+    expect(await imports()).toMatchObject([{ status: 'committed' }, { status: 'committed' }]);
+    expect(readdirSync(path)).toEqual(['next.ofx']);
   });
 
   it('leaves a file that took the place of an imported one and cannot be read', async () => {

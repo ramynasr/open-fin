@@ -1097,14 +1097,15 @@ describe('the list of imports', () => {
 describe('the watched folder', () => {
   /** Opens the page on a server that keeps the folder, and has none at the path `refused`. */
   function openFolder(start: Partial<ImportFolderStatus> = {}) {
-    const server = { folder: { ...noFolder, ...start }, lists: 0 };
-    const changes = openPage('/settings/import', ({ method, path, body }) => {
+    const server = { folder: { ...noFolder, ...start }, lists: 0, opened: Promise.resolve() };
+    const changes = openPage('/settings/import', async ({ method, path, body }) => {
       if (path.endsWith('/profiles')) return { items: [] };
       if (!path.endsWith('/folder')) {
         server.lists++;
         return { items: [{ ...batch, source: 'folder' }], nextCursor: null };
       }
       if (method === 'GET') return server.folder;
+      await server.opened;
       const wanted = body as ImportFolder;
       if (wanted.path === 'refused') return refusal(422, 'no_folder', 'There is no folder here.');
       server.folder = {
@@ -1139,6 +1140,7 @@ describe('the watched folder', () => {
       ...{ method: 'PUT', path: '/api/imports/folder' },
       body: { path: '~/statements', autoSave: false, moveDone: false },
     });
+    screen.getByRole('button', { name: 'Stop watching' }).focus();
     press('Stop watching');
     await waitFor(() => expect(screen.queryByRole('switch')).toBeNull());
     expect((await input()).value).toBe('');
@@ -1147,9 +1149,14 @@ describe('the watched folder', () => {
 
   it('shows a choice at once, and keeps both of two quick ones', async () => {
     const { server } = openFolder({ path: '/statements' });
+    const { opened, release } = gate();
+    server.opened = opened;
     fireEvent.click(await screen.findByRole('switch', { name: /^Import by itself/ }));
     await waitFor(() => expect(isOn(/^Import by itself/)).toBe(true));
     fireEvent.click(screen.getByRole('switch', { name: /^Move imported files/ }));
+    await waitFor(() => expect(isOn(/^Move/)).toBe(true));
+    expect(server.folder).toMatchObject({ autoSave: false, moveDone: false });
+    release();
     await waitFor(() =>
       expect(server.folder).toMatchObject({ autoSave: true, moveDone: true, path: '/statements' }),
     );
@@ -1179,12 +1186,12 @@ describe('the watched folder', () => {
 
   it('brings in what came by itself while the page is open', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { server } = openFolder({ path: '/statements' });
+    const { server } = openFolder({ path: '/statements', changedAt: batch.createdAt });
     await screen.findByText('Open Fin looks at it every few seconds.');
     await vi.advanceTimersByTimeAsync(11_000);
     // Nothing came.
     expect(server.lists).toBe(1);
-    server.folder = { ...server.folder, changedAt: '2026-03-20T15:00:00.000Z' };
+    server.folder = { ...server.folder, changedAt: '2026-03-20T16:00:00.000Z' };
     await vi.advanceTimersByTimeAsync(6000);
     await waitFor(() => expect(server.lists).toBe(2));
   });

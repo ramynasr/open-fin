@@ -62,9 +62,7 @@ export function useFolderNews(folder: ImportFolderStatus | undefined) {
   const changedAt = folder?.changedAt;
   const before = useRef(changedAt);
   useEffect(() => {
-    if (before.current !== undefined && changedAt && changedAt !== before.current) {
-      void refresh(client);
-    }
+    if (before.current !== undefined && changedAt) void refresh(client);
     before.current = changedAt;
   }, [client, changedAt]);
 }
