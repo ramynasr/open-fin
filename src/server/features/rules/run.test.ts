@@ -1,7 +1,7 @@
 import { isNull } from 'drizzle-orm';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Database } from '../../../db/client.ts';
-import { rules, transactions, transactionTags } from '../../../db/schema/index.ts';
+import { rules, transactions, transactionTags, transfers } from '../../../db/schema/index.ts';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import { exclusionFields } from '../../../shared/lists.ts';
@@ -430,6 +430,44 @@ describe('rules that take long', () => {
     expect(performance.now() - start).toBeLessThan(20_000);
   });
 
+  it('are left out as a whole when they have matched some rows already', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const slowRuleIds: string[] = [];
+    // The first is what the rule looks for, and it takes too long only later on.
+    const drafts = [`${'a'.repeat(26)}!`, ...texts.slice(0, 5000)].map(
+      (originalDescription): DraftTransaction => ({
+        ...{ accountId, date: '2026-03-10', amount: -100, status: 'cleared', tagIds: [] },
+        ...{ originalDescription, payeeName: null },
+      }),
+    );
+    const alone = drafts.slice(0, 1).map((draft) => ({ ...draft }));
+    await emit('import.normalise', { db, drafts: alone });
+    const quickId = listRules(db).at(-1)?.id;
+    expect(alone[0]).toMatchObject({
+      reviewed: true,
+      ruleIds: expect.arrayContaining([ids[0], quickId]),
+    });
+    await emit('import.normalise', { db, drafts, slowRuleIds });
+    expect(slowRuleIds).toEqual(ids);
+    expect(drafts[0]).toMatchObject({ ruleIds: [quickId], notes: 'Quick' });
+    expect(drafts[0]?.reviewed).toBeUndefined();
+    warn.mockRestore();
+  });
+
+  it('stop when whoever asked for a preview has left', async () => {
+    const { app } = testApp({ db });
+    const request = new AbortController();
+    const asked = app.request('/api/rules/preview', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+      signal: request.signal,
+    });
+    setImmediate(() => request.abort());
+    const answer = await asked;
+    expect([answer.status, (await answer.json()).error.code]).toEqual([409, 'stopped']);
+  });
+
   it('are left out of an import, which goes on', { timeout: 60_000 }, async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const drafts = texts.slice(0, 5000).map((originalDescription): DraftTransaction => {
@@ -450,6 +488,69 @@ describe('rules that take long', () => {
       ]);
     }
   });
+});
+
+it('refuses what replaces other values than the preview showed', async () => {
+  const db = createTestDb();
+  const accountId = addAccount(db).id;
+  const [food, fun, home] = ['Food', 'Fun', 'Home'].map((name) => addCategory(db, name).id);
+  const id = addTransaction(db, { accountId, amount: -1, originalDescription: 'X' }).id;
+  updateTransactions(db, [id], { categoryId: food }, 'import');
+  addRule(db, { conditions: { accountIds: [accountId] }, actions: { categoryId: home } });
+  const run = { overwriteManual: false };
+  const { token } = await previewRules(db, run);
+  // The rule would do just the same, but what it replaces is not what the owner saw.
+  updateTransactions(db, [id], { categoryId: fun }, 'import');
+  await expect(applyRules(db, { ...run, token })).rejects.toMatchObject({ status: 409 });
+  expect(readAll(db).get(id)?.categoryId).toBe(fun);
+  const { token: next } = await previewRules(db, run);
+  expect((await applyRules(db, { ...run, token: next })).counts.changed).toBe(1);
+});
+
+it('leaves both sides of a linked transfer their category', async () => {
+  const db = createTestDb();
+  const [from, to] = [addAccount(db).id, addAccount(db).id];
+  const [moves, food] = [
+    addCategory(db, 'Moves', { kind: 'transfer' }).id,
+    addCategory(db, 'Food').id,
+  ];
+  const add = (accountId: string, amount: number) =>
+    addTransaction(db, { accountId, amount, originalDescription: 'X', categoryId: moves }).id;
+  const [out, into, alone] = [add(from, -500), add(to, 500), add(from, -700)];
+  db.insert(transfers).values({ outTransactionId: out, inTransactionId: into }).run();
+  addRule(db, { conditions: { accountIds: [from, to] }, actions: { categoryId: food } });
+  const run = { overwriteManual: true };
+  const { token, changed } = await previewRules(db, run);
+  expect(changed).toBe(1);
+  await applyRules(db, { ...run, token });
+  const categories = [out, into, alone].map((id) => readAll(db).get(id)?.categoryId);
+  expect(categories).toEqual([moves, moves, food]);
+});
+
+it('gives up when something else is written each time it is ready', async () => {
+  const db = createTestDb();
+  const accountId = addAccount(db).id;
+  const id = addTransaction(db, { accountId, amount: -1, originalDescription: 'X' }).id;
+  addRule(db, { conditions: { accountIds: [accountId] }, actions: { reviewed: true } });
+  const run = { overwriteManual: false };
+  const { token } = await previewRules(db, run);
+  let isBusy = true;
+  let written = 0;
+  // After each step of the work, and before anything that waits for the next turn.
+  const write = () => {
+    if (!isBusy) return;
+    written += 1;
+    addPayee(db, `Payee ${written}`);
+    queueMicrotask(write);
+  };
+  queueMicrotask(write);
+  await expect(
+    applyRules(db, { ...run, token }).finally(() => {
+      isBusy = false;
+    }),
+  ).rejects.toMatchObject({ status: 409, message: expect.stringContaining('Something changed') });
+  expect(written).toBeGreaterThanOrEqual(5);
+  expect(readAll(db).get(id)?.reviewed).toBe(false);
 });
 
 it('sees what is written while it works something out', async () => {

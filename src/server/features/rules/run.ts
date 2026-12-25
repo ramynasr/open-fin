@@ -13,6 +13,7 @@ import { type ExclusionField, exclusionFields } from '../../../shared/lists.ts';
 import {
   decide,
   draftId,
+  longestText,
   prepareRules,
   type ReadyRule,
   type RuleBook,
@@ -40,7 +41,7 @@ const mostSamples = 25;
  * Looking through every transaction can take long, and there is only one thread. So the work is done
  * in slices, with other requests in between, and stops when it is too much. These limits are in
  * steps, not in time, so that a rule that works today does not fail tomorrow on a busy machine: a
- * slice takes some 20 ms, one rule at most about a second, and all together a few.
+ * slice takes some 20 ms, one rule at most a second or two, and all together some ten.
  */
 const slice = 10_000_000;
 const mostForRule = 500_000_000;
@@ -66,9 +67,13 @@ type StoredRow = ReturnType<typeof readRows>[number];
 
 /** Every transaction rules may change, the newest first: neither deleted nor split, nor a part. */
 export function readRows(db: Db, ids?: string[]) {
-  const { id, date, accountId, amount, originalDescription, categoryId, notes } = transactions;
+  const { id, date, accountId, amount, categoryId, notes } = transactions;
   const { reviewed, excludeFromPlan, excludeFromReports, derivedExclusions } = transactions;
   const { manualFields, importBatchId, parentId, deletedAt } = transactions;
+  // Rules see no more of it, and reading very long ones whole would take seconds.
+  const originalDescription = sql<
+    string | null
+  >`substr(${transactions.originalDescription}, 1, ${longestText})`;
   const splits = db
     .select({ id: parentId })
     .from(transactions)
@@ -123,10 +128,11 @@ async function findRules(
   book: RuleBook,
   rows: RuleRow[],
   onSlow: (ruleId: string) => void,
-  only?: string,
+  { only, signal }: { only?: string; signal?: AbortSignal } = {},
 ): Promise<ReadyRule[][]> {
   const work: Work = { done: 0 };
-  const texts = rows.map(textsOf);
+  const making: Work = { done: 0 };
+  const texts = rows.map((row) => textsOf(row, making));
   const matching = rows.map((): ReadyRule[] => []);
   const isStopped = new Uint8Array(rows.length);
   let pause = slice;
@@ -140,9 +146,11 @@ async function findRules(
       const [row, text] = [rows[index] as RuleRow, texts[index] as ReturnType<typeof textsOf>];
       if (rule.matches(row, text, work)) own.push(index);
       if (work.done > most) isSlow = true;
-      else if (work.done > pause) {
+      else if (work.done + making.done > pause) {
         await breathe();
-        pause = work.done + slice;
+        // Nobody waits for the answer any more.
+        if (signal?.aborted) fail(409, 'This was stopped', { code: 'stopped' });
+        pause = work.done + making.done + slice;
       }
     }
     if (isSlow) {
@@ -172,8 +180,9 @@ async function findMatches(
   rows: StoredRow[],
   { ruleId, overwriteManual }: Run,
   onSlow: (ruleId: string) => void,
+  signal?: AbortSignal,
 ): Promise<Found> {
-  const matching = await findRules(book, rows, onSlow, ruleId);
+  const matching = await findRules(book, rows, onSlow, { only: ruleId, signal });
   const matches: Match[] = [];
   const hash = createHash('sha256').update(String(overwriteManual));
   for (const [index, row] of rows.entries()) {
@@ -238,6 +247,8 @@ function countsOf(matches: Match[], changing: Match[]): RuleRunCounts {
 export async function previewRules(
   db: Db,
   { draft, ...run }: Run & { draft?: RuleCreate },
+  /** Of the request, so that a preview stops when whoever asked for it has left. */
+  signal?: AbortSignal,
 ): Promise<RulePreview> {
   const ruleId = run.ruleId ?? (draft && draftId);
   const book = readBook(db, { ruleId: run.ruleId, draft });
@@ -247,6 +258,7 @@ export async function previewRules(
     rows,
     { ...run, ruleId },
     refuseSlow(db),
+    signal,
   );
   const others = matches.filter((match) => !hasChange(match));
   return {
@@ -334,6 +346,16 @@ export function countUses(db: Db, ruleIds: string[]) {
   }
 }
 
+/** What the first rule to name an exclusion says about it, unless the owner has chosen it. */
+function namedExclusions(matching: ReadyRule[], { manualFields = [] }: DraftTransaction) {
+  const named: NonNullable<DraftTransaction['ruleExclusions']> = {};
+  for (const field of exclusionFields.filter((field) => !manualFields.includes(field))) {
+    const value = matching.find(({ actions }) => actions[field] !== undefined)?.actions[field];
+    if (value !== undefined) named[field] = value;
+  }
+  return Object.keys(named).length > 0 ? named : undefined;
+}
+
 /**
  * Runs the rules over rows on their way in and changes the drafts. Nothing is saved or counted. A
  * rule that takes too long is left out for all of them, so that an import never waits for it, and
@@ -363,7 +385,9 @@ export async function runOnDrafts(
     logSlow(ruleId);
   });
   drafts.forEach((draft, index) => {
-    const outcome = decide(book, rows[index] as RuleRow, matching[index] ?? []);
+    const rulesOf = matching[index] ?? [];
+    const outcome = decide(book, rows[index] as RuleRow, rulesOf);
+    draft.ruleExclusions = namedExclusions(rulesOf, draft);
     draft.ruleIds = outcome ? rulesBehind(outcome.by) : [];
     if (!outcome) return;
     const { addTagIds = [], ...values } = outcome.set;

@@ -11,6 +11,7 @@ import {
   ruleCreate,
   runRules,
   type StoredRule,
+  textsOf,
 } from './rules.ts';
 
 const [chequing, card, goneAccount] = [newId(), newId(), newId()];
@@ -305,8 +306,11 @@ it('refuses more than a run can go through', () => {
     ruleCreate.safeParse({ conditions, actions }).success;
   expect(isFine({ accountIds: ids(200) })).toBe(true);
   expect(isFine({ accountIds: ids(201) })).toBe(false);
-  expect(isFine(anywhere, { addTagIds: ids(50) })).toBe(true);
-  expect(isFine(anywhere, { addTagIds: ids(51) })).toBe(false);
+  expect(isFine(anywhere, { addTagIds: ids(10) })).toBe(true);
+  const tags = ruleCreate.safeParse({ conditions: anywhere, actions: { addTagIds: ids(11) } });
+  expect(tags.error?.issues).toMatchObject([
+    { path: ['actions', 'addTagIds'], message: 'Choose at most 10 tags' },
+  ]);
   expect(isFine(text('regex', [['[a-m].{25}!'], ['lune$']]))).toBe(true);
   const { error } = ruleCreate.safeParse({
     conditions: text('regex', Array(50).fill(['\\w(?:[^c]{50}){3}!'])),
@@ -316,6 +320,38 @@ it('refuses more than a run can go through', () => {
     { path: ['conditions', 'payee', 'groups'], message: expect.stringContaining('too large') },
   ]);
   expect(mostRules).toBeGreaterThanOrEqual(200);
+});
+
+it('counts what it takes to look for words in a text that repeats itself', () => {
+  const steps = (originalDescription: string) => {
+    const conditions = ruleConditions.parse(text('contains', [['aaab']]));
+    const [ready] = book(rule('a', conditions, { reviewed: true })).rules;
+    const [work, making] = [{ done: 0 }, { done: 0 }];
+    const own = row({ originalDescription });
+    ready?.matches(own, textsOf(own, making), work);
+    return { work: work.done, making: making.done };
+  };
+  const usual = steps('TEAL ACORN TRANSIT 0042 HARBOUR STREET');
+  // Measured at some 780 steps of 2 ns, against 4 to 9 for a usual text.
+  expect(steps('A'.repeat(200)).work).toBeGreaterThan(700);
+  expect(usual.work).toBeLessThan(40);
+  expect(steps('teal '.repeat(1000)).making, 'cut first').toBe(steps('teal '.repeat(200)).making);
+});
+
+it('leaves the tags alone that the owner chose for a row on its way in', () => {
+  const rules = book(rule('a', anywhere, { addTagIds: [trip], reviewed: true }));
+  const chosen = { manualFields: ['tags' as const], tagIds: [] };
+  expect(runRules(rules, row({ ...chosen, isDraft: true }))?.set).toEqual({ reviewed: true });
+  expect(runRules(rules, row(chosen))?.set).toEqual({ reviewed: true, addTagIds: [trip] });
+});
+
+it('finds Greek text whichever way its last sigma is written', () => {
+  const originalDescription = 'ΜΑΣΟΥΤΗΣ ΑΕ ΘΕΣΣΑΛΟΝΙΚΗ';
+  for (const match of ['regex', 'contains', 'starts_with']) {
+    for (const words of ['ΜΑΣΟΥΤΗΣ', 'μασουτης', 'ΜΑΣ']) {
+      expect(matches(text(match, [[words]]), { originalDescription }), words).toBe(true);
+    }
+  }
 });
 
 describe('a stored rule', () => {

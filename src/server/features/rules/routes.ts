@@ -38,7 +38,7 @@ export const rulesRoutes = new Hono()
     c.json(createRule(c.var.db, c.req.valid('json')), 201),
   )
   .post('/preview', validate('json', rulePreviewRequest), async (c) =>
-    c.json(await previewRules(c.var.db, c.req.valid('json'))),
+    c.json(await previewRules(c.var.db, c.req.valid('json'), c.req.raw.signal)),
   )
   .post('/apply', validate('json', ruleApplyRequest), async (c) => {
     const { db } = c.var;

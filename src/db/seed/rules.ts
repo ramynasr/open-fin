@@ -10,7 +10,10 @@ const bankText = (...groups: string[][]): RuleConditions => ({
   payee: { field: 'original', match: 'contains', groups },
 });
 
-/** Rules that fit how this household files its spending. They have not been run. */
+/**
+ * Rules that fit how this household files its spending. They have not been run. Their counts are made
+ * up like the rest of the demo: what they would be if the rules had been there all along.
+ */
 export function seedRules({ db, today }: SeedContext) {
   const idIn = (table: typeof categories | typeof tags, name: string) => {
     const { nameKey } = named(name);

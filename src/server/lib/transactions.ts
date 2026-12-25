@@ -303,6 +303,11 @@ export interface OwnChanges {
   changes: TransactionChanges;
   /** Win over what a category in `changes` brings, as a second change would. */
   exclusions?: Partial<Record<ExclusionField, boolean>>;
+  /**
+   * For a change by hand: what the owner chose, which counts as set by hand also where it is what the
+   * transaction has already.
+   */
+  manualFields?: ManualField[];
 }
 
 /** `updateTransactions` where each has changes of its own, in about as few statements. */
@@ -344,10 +349,12 @@ export function updateEach(
     const changed = new Set<string>();
     const planned = rows.map((row) => {
       const isSplit = splits.has(row.id);
-      const { changes = {}, exclusions } = changesOf.get(row.id) ?? {};
+      const { changes = {}, exclusions, manualFields = [] } = changesOf.get(row.id) ?? {};
+      // The category of a split is that of its parts.
+      const chosen = manualFields.filter((field) => !isSplit || field !== 'category');
       const { categoryId, ...others } = changes;
       const wanted = isSplit && by !== 'manual' ? others : { ...others, categoryId };
-      let change = planChange(row, tags.get(row.id), wanted, options);
+      let change = planChange(row, tags.get(row.id), wanted, options, chosen);
       if (exclusions) change = planAfter(row, change, exclusions, options);
       if (!keepProvenance) checkSplit(row, isSplit, change.touched);
       if (change.touched.length > 0) changed.add(row.parentId ?? row.id);
@@ -380,6 +387,7 @@ function planChange(
   currentTags: string[] = [],
   changes: TransactionChanges,
   { by, tree, respectsManual }: ChangeOptions,
+  chosen: ManualField[] = [],
 ): RowChange {
   const isLocked = (key: keyof TransactionChanges) => {
     const field = manualFieldOf[key];
@@ -414,7 +422,9 @@ function planChange(
     derived = moved.derived;
     for (const field of exclusionFields) next[field] ??= moved.values[field];
   }
-  next.derivedExclusions = derived.filter((field) => !touched.includes(field));
+  next.derivedExclusions = derived.filter(
+    (field) => !touched.includes(field) && !chosen.includes(field),
+  );
 
   const wantedTags = new Set([...(tagIds ?? currentTags), ...(addTagIds ?? [])]);
   for (const id of removeTagIds ?? []) wantedTags.delete(id);
@@ -424,8 +434,14 @@ function planChange(
     touched.push(tagIds || removeTagIds ? 'tagIds' : 'addTagIds');
   }
 
-  if (by === 'manual') next.manualFields = markedBy(touched, row.manualFields);
-  else if (by && !respectsManual) {
+  if (by === 'manual') {
+    next.manualFields = markedBy(touched, [...row.manualFields, ...chosen]);
+    if (chosen.includes('category') && !touched.includes('categoryId')) {
+      next.categorySource = row.categoryId ? 'manual' : null;
+    }
+    if (chosen.some((field) => !row.manualFields.includes(field))) touched.push('manualFields');
+  }
+  if (by && by !== 'manual' && !respectsManual) {
     const replaced = markedBy(touched.filter((key) => key !== 'addTagIds'));
     next.manualFields = row.manualFields.filter((field) => !replaced.includes(field));
   }

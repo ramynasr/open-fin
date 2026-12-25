@@ -11,14 +11,16 @@ import { PatternError, readPattern, readPatterns, type Work } from './text-patte
 /** Text as rules compare it: without case, accents or more than one space at a time. */
 export const matchText = (text: string): string => foldText(text).replaceAll(/\s+/g, ' ').trim();
 
-/** A pattern sees no more of a text than this. No bank writes that much. */
-const longestText = 200;
+/** Rules see no more of a text than this, and patterns no more than that. No bank writes as much. */
+export const longestText = 1000;
+const longestForPattern = 200;
 
 /** A run looks at every transaction once for each rule, so there cannot be any number of them. */
 export const mostRules = 300;
 export const mostGroups = 50;
 const mostAccounts = 200;
-const mostTags = 50;
+/** Adding tags is one write that nothing can come between, and takes longer with each of them. */
+const mostTags = 10;
 
 export const textFields = ['original', 'payee'] as const;
 export const textMatches = ['contains', 'exact', 'starts_with', 'regex'] as const;
@@ -249,8 +251,9 @@ export interface RuleSample {
 export const draftId = 'draft';
 
 /*
- * The engine. Imports, entries by hand, previews and runs over what is there already all go through
- * `runRules`, so they cannot disagree. It reads and writes nothing and never throws.
+ * The engine. Imports, entries by hand, previews and runs over what is there already all ask
+ * the `matches` of each rule and give those that match to `decide`, so they cannot disagree. For one
+ * row `runRules` does both at once. The engine reads and writes nothing and never throws.
  */
 
 /** What a rule can see of a transaction. A split is never given to a rule, nor are its parts. */
@@ -361,10 +364,15 @@ export interface ReadyRule {
   matches: (row: RuleRow, texts: Texts, work: Work) => boolean;
   actions: RuleActions;
 }
-type Texts = Record<(typeof textFields)[number], string | null>;
+type Texts = Record<(typeof textFields)[number], Text | null>;
+interface Text {
+  value: string;
+  /** The steps it takes at most to look for a word in it. */
+  perWord: number;
+}
 
 /**
- * Prepares rules for `runRules`. Give those that are on, in their order. One that cannot be read is
+ * Prepares rules to run. Give those that are on, in their order. One that cannot be read is
  * left out, and so are actions with a category or tag that is gone. An account that is gone has no
  * transactions, so a rule for it alone finds nothing.
  */
@@ -408,32 +416,32 @@ function matcherOf(
   };
 }
 
-type Fits = (text: string, work: Work) => boolean;
+type Fits = (text: Text, work: Work) => boolean;
 
 function textMatcher({ match, groups }: NonNullable<RuleConditions['payee']>): Fits {
   if (match === 'regex') {
     const { test } = readPatterns(groups.map(([source = '']) => source));
-    return (text, work) => test(text.slice(0, longestText), work);
+    return ({ value }, work) => test(value.slice(0, longestForPattern), work);
   }
   const wanted = groups.map((group) => group.map(matchText));
   if (match === 'contains') {
-    return (text, work) =>
+    return ({ value, perWord }, work) =>
       wanted.some((group) => {
         let from = 0;
         return group.every((word) => {
-          work.done += 5 + (text.length >>> 5);
-          const at = text.indexOf(word, from);
+          work.done += perWord;
+          const at = value.indexOf(word, from);
           from = at + word.length;
           return at >= 0;
         });
       });
   }
   const starts = wanted.map(([text = '']) => text);
-  return (text, work) => {
+  return ({ value }, work) => {
     work.done += 5 * starts.length;
     return match === 'exact'
-      ? starts.includes(text)
-      : starts.some((start) => text.startsWith(start));
+      ? starts.includes(value)
+      : starts.some((start) => value.startsWith(start));
   };
 }
 
@@ -457,12 +465,36 @@ function fitsAmount(
   }
 }
 
-/** Each text is only made once a rule looks at it, and then kept for the next rule. */
-export function textsOf({ payeeName, originalDescription }: RuleRow): Texts {
+/**
+ * Looking for a word starts over wherever its first letters are found, so a text of few letters that
+ * repeat takes up to a hundred times as long as others. How often its commonest one is there says how
+ * bad it can be.
+ */
+function stepsPerWord(text: string): number {
+  const counts = new Map<number, number>();
+  let most = 0;
+  for (let index = 0; index < text.length; index++) {
+    const count = (counts.get(text.charCodeAt(index)) ?? 0) + 1;
+    counts.set(text.charCodeAt(index), count);
+    if (count > most) most = count;
+  }
+  return 5 + (text.length >>> 5) + 4 * Math.max(0, most - 8);
+}
+
+/**
+ * Each text is only made once a rule looks at it, and then kept for the next rule. Adds to `making`
+ * what that cost, which is not the fault of the rule.
+ */
+export function textsOf({ payeeName, originalDescription }: RuleRow, making: Work): Texts {
   const lazily = (text: string | null) => {
-    let made: string | null | undefined;
+    let made: Text | null | undefined;
     return () => {
-      made ??= text === null ? null : matchText(text) || null;
+      if (made !== undefined) return made;
+      // Cut before anything else is done with it, which would take long for a very long one.
+      const start = text?.slice(0, longestText) ?? '';
+      making.done += 250 + 10 * start.length;
+      const value = matchText(start);
+      made = value ? { value, perWord: stepsPerWord(value) } : null;
       return made;
     };
   };
@@ -487,7 +519,8 @@ interface RunOptions {
  * Runs the rules over one row, or gives null when none matches. From the top down, the first rule to
  * name a field decides on it, and tags add up. Every rule sees the row as it was before.
  *
- * - What the owner set by hand stays, field by field, unless `overwriteManual`. Tags are still added.
+ * - What the owner set by hand stays, field by field, unless `overwriteManual`. Tags are still added,
+ *   except to a row on its way in, for which the owner chose them in the preview.
  * - A note is only added where there is none, and never takes the place of another.
  * - Both sides of a linked transfer keep their category, because their link says what they are.
  * - `only` leaves out what other rules decide. They still go first, as they do in a run of them all.
@@ -497,8 +530,8 @@ export function runRules(
   row: RuleRow,
   options: RunOptions = {},
 ): RuleOutcome | null {
-  const texts = textsOf(row);
   const work: Work = { done: 0 };
+  const texts = textsOf(row, { done: 0 });
   const matching: ReadyRule[] = [];
   for (const rule of book.rules) {
     if (!rule.matches(row, texts, work)) continue;
@@ -508,7 +541,10 @@ export function runRules(
   return decide(book, row, matching, options);
 }
 
-/** The second half of `runRules`: `matching` are the rules that match, down to one that stops. */
+/**
+ * What changes, and which rule decides on it. `matching` are the rules that match the row, from the
+ * top down to one that stops.
+ */
 export function decide(
   { isTransfer }: RuleBook,
   row: RuleRow,
@@ -560,7 +596,11 @@ export function decide(
   }
   if (decides('addNote', 'notes', !row.notes)) set.notes = addNote;
   if (decides('reviewed', 'reviewed', reviewed !== row.reviewed)) set.reviewed = reviewed;
-  const own = [...tags].filter(([id, by]) => (!only || by === only) && !row.tagIds.includes(id));
+  // Tags add up, also beside the owner's, but on its way in a row has just those the owner chose.
+  const areChosen = row.isDraft && isLocked('tags');
+  const own = [...tags].filter(
+    ([id, by]) => !areChosen && (!only || by === only) && !row.tagIds.includes(id),
+  );
   if (own.length > 0) {
     set.addTagIds = own.map(([id]) => id);
     by.tags = Object.fromEntries(own);
