@@ -270,8 +270,9 @@ describe('the focus', () => {
   const openThen = (
     after: (rows: CategoryItem[]) => CategoryItem[],
     usage: Partial<Usage> = {},
+    before = list,
   ) => {
-    let rows = list;
+    let rows = before;
     openPage('/settings/categories', ({ method, path }) => {
       if (method !== 'GET') rows = after(rows);
       if (method !== 'GET') return null;
@@ -308,6 +309,18 @@ describe('the focus', () => {
     ['Bakeries', 'Groceries', 'the one above it'],
   ])('goes from %s to %s, %s', async (name, neighbour) => {
     openThen(without(name));
+    await act(name, 'Delete…');
+    await screen.findByText('Nothing uses it.');
+    press('Delete category');
+    await expectFocusOn(neighbour);
+  });
+
+  it.each([
+    ['Gifts', 'Car', 'the one before it of its own kind'],
+    ['Pay', 'Food', 'the first one, when it was the last of its kind'],
+  ])('goes at the top level from %s to %s, %s', async (name, neighbour) => {
+    const gifts = { ...(list.find((row) => row.id === car) as CategoryItem), name: 'Gifts' };
+    openThen(without(name), {}, [...list, { ...gifts, id: testId(19) }]);
     await act(name, 'Delete…');
     await screen.findByText('Nothing uses it.');
     press('Delete category');

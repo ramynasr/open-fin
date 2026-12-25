@@ -194,11 +194,13 @@ export function CategoriesPage() {
 }
 
 /** The one that comes to the place of a deleted category, or else the nearest. */
-function neighbourOf(tree: CategoryTree, { id, parentId }: CategoryItem): string | null {
+function neighbourOf(tree: CategoryTree, { id, parentId, kind }: CategoryItem): string | null {
   const siblings = tree.children(parentId);
-  const index = siblings.findIndex((sibling) => sibling.id === id);
-  const next = tree.children(id)[0] ?? siblings[index + 1] ?? siblings[index - 1];
-  return next?.id ?? parentId;
+  // The top level is a list for each kind.
+  const list = siblings.filter((sibling) => sibling.kind === kind);
+  const index = list.findIndex((sibling) => sibling.id === id);
+  const next = tree.children(id)[0] ?? list[index + 1] ?? list[index - 1];
+  return next?.id ?? parentId ?? siblings.find((sibling) => sibling.id !== id)?.id ?? null;
 }
 
 function KindSection({
