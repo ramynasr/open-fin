@@ -1,11 +1,10 @@
 import {
   keepPreviousData,
   type QueryClient,
-  type UseMutationResult,
   useMutation,
   useQueryClient,
 } from '@tanstack/react-query';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef } from 'react';
 import { toast } from 'sonner';
 import type { Feature } from '@/shared/features';
 import type {
@@ -124,35 +123,6 @@ function offerUndo(client: QueryClient, message: string, undo: () => Promise<unk
     duration: undoTime,
     action: { label: 'Undo', onClick: () => void run() },
   });
-}
-
-/**
- * For a form or a question that is sent once. A mutation only says a moment later that it has begun,
- * and until then another press would send it again, and Escape would close what is on its way.
- */
-export function useSendOnce<Answer, Values>(
-  mutation: UseMutationResult<Answer, Error, Values, unknown>,
-) {
-  // The first holds back a press in the same moment, and the second is for what is drawn.
-  const wasSent = useRef(false);
-  const [isSent, setSent] = useState(false);
-  function send(
-    values: Values,
-    { onSuccess, onSettled }: { onSuccess?: () => void; onSettled?: () => void } = {},
-  ) {
-    if (wasSent.current) return;
-    wasSent.current = true;
-    setSent(true);
-    mutation.mutate(values, {
-      onSuccess,
-      onSettled() {
-        wasSent.current = false;
-        setSent(false);
-        onSettled?.();
-      },
-    });
-  }
-  return { isSending: isSent || mutation.isPending, error: mutation.error, send };
 }
 
 const one = api.recurring.occurrences[':id'];

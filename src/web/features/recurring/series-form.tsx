@@ -38,7 +38,7 @@ import { Textarea } from '@/web/components/ui/textarea';
 import { useReference } from '@/web/lib/reference';
 import { FormFields } from '../accounts/form-field';
 import { kindLabels, matchLabels } from './labels';
-import { useSaveSeries, useSendOnce } from './queries';
+import { useSaveSeries } from './queries';
 import { moveStart, type ScheduleDraft, toDraft, toSchedule } from './schedule-draft';
 import { ScheduleFields, SchedulePreview } from './schedule-fields';
 
@@ -178,7 +178,7 @@ export function SeriesForm({ series, found, ...dialog }: SeriesFormProps) {
     });
   const { errors, isDirty, isSubmitted, isSubmitting } = formState;
   const name = series?.name ?? (getValues('name').trim() || getValues('payeeName').trim());
-  const save = useSendOnce(useSaveSeries(series?.id, name));
+  const save = useSaveSeries(series?.id, name);
   const [kind, accountId, toAccountId, schedule, startDate, endDate, payeeName] = watch([
     ...([
       'kind',
@@ -213,7 +213,7 @@ export function SeriesForm({ series, found, ...dialog }: SeriesFormProps) {
       const request = checked as unknown as SeriesCreate;
       const json = series ? changesTo(series, request) : request;
       if (Object.keys(json).length === 0) return dialog.onOpenChange(false);
-      save.send(json, { onSuccess: () => dialog.onOpenChange(false) });
+      save.mutate(json, { onSuccess: () => dialog.onOpenChange(false) });
     })(event);
   }
 
@@ -244,11 +244,11 @@ export function SeriesForm({ series, found, ...dialog }: SeriesFormProps) {
       }
       onSubmit={submit}
       submitLabel={series ? 'Save' : 'Add'}
-      pending={isSubmitting || save.isSending}
+      pending={isSubmitting || save.isPending}
       dirty={isDirty}
       errors={save.error ? [save.error.message] : []}
     >
-      <FormFields locked={save.isSending}>
+      <FormFields locked={save.isPending}>
         {canBe.length > 1 && (
           <Field label="Kind">
             <SegmentedControl label="Kind" options={canBe} value={kind} onChange={changeKind} />

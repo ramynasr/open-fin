@@ -211,11 +211,24 @@ describe('the rules of the owner', () => {
     expect(usesOf(rule)).toBe(1);
   });
 
-  it('do not run on a side that was there', async () => {
+  it('run on the payment itself', async () => {
+    const trip = addTag(db, 'Trip').id;
+    const conditions = { accountIds: [accountId] };
+    await addRule({ conditions, actions: { addTagIds: [trip] }, applyToManual: true });
+    const { transaction } = await pay();
+    const tagged = db.select().from(transactionTags).all();
+    expect(tagged).toEqual([{ transactionId: transaction?.id, tagId: trip }]);
+  });
+
+  it('do not run on a side that was there, which is announced together with the payment', async () => {
     const trip = addTag(db, 'Trip').id;
     await addRule({ actions: { addTagIds: [trip] }, applyToManual: true });
-    there();
-    await pay();
+    const id = there();
+    let paid: PaidOccurrence | undefined;
+    const heard = await heardDuring(async () => {
+      paid = await pay();
+    });
+    expect(heard).toEqual([[paid?.transaction?.id, id].toSorted()]);
     expect(links()).toHaveLength(1);
     expect(db.select().from(transactionTags).all()).toEqual([]);
   });
