@@ -15,6 +15,7 @@ import { searchNames } from '@/shared/search/names';
 import { parseSearch } from '@/shared/search/parse';
 import { printSearch } from '@/shared/search/print';
 import { suggest } from '@/shared/search/suggest';
+import { hiddenAmount, useAmountsHidden } from '@/web/components/money';
 import { type Option, OptionPopup, OptionRow } from '@/web/components/option-picker';
 import {
   InputGroup,
@@ -33,6 +34,10 @@ const noReference = { accounts: [], categories: [], tags: [], payees: [] };
 const keyOf = (filter: Filter) => JSON.stringify(filterToParams(filter));
 
 const shorten = (text: string) => (text.length > 80 ? `${text.slice(0, 80)}…` : text);
+
+/** The amounts of a search, such as "50..100" in "tea amount:50..100", as dots. */
+const withoutAmounts = (search: string) =>
+  search.replaceAll(/(^|\s)(-?amount:)("[^"]*"?|\S+)/gi, `$1$2${hiddenAmount}`);
 
 interface SearchBoxProps {
   value: Filter;
@@ -81,6 +86,10 @@ export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxPr
       setDraft(isWaiting ? printSearch(changeFilter(value, sent, filter), names) : null);
     }
   }
+  // To change a search one has to see it, so its amounts show while the field has the focus.
+  const isHidden = useAmountsHidden();
+  const [hasFocus, setHasFocus] = useState(false);
+  const inForce = isHidden ? withoutAmounts(printed) : printed;
   const suggestions = isOpen ? suggest(text, caret, on) : [];
   const isListed = suggestions.length > 0;
 
@@ -127,7 +136,7 @@ export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxPr
         }))}
         itemToStringValue={(option) => option.value}
         filter={null}
-        value={text}
+        value={isHidden && !hasFocus ? withoutAmounts(text) : text}
         open={isListed}
         // After a field is chosen, its values are next.
         onOpenChange={(open, { reason }) => {
@@ -162,7 +171,11 @@ export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxPr
             spellCheck={false}
             enterKeyHint="search"
             onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
-            onBlur={() => setIsTold(true)}
+            onFocus={() => setHasFocus(true)}
+            onBlur={() => {
+              setHasFocus(false);
+              setIsTold(true);
+            }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
               if (event.key === 'Enter' && !highlighted) {
@@ -208,7 +221,7 @@ export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxPr
             {others.length > 0 && ' There is more to correct after that.'}{' '}
             <strong className="font-semibold">
               This search has not run. The list is still the one{' '}
-              {printed ? `for “${shorten(printed)}”` : 'without a search'}.
+              {inForce ? `for “${shorten(inForce)}”` : 'without a search'}.
             </strong>
           </>
         )}

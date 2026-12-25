@@ -146,6 +146,12 @@ test('panels and forms keep hidden amounts to themselves', async ({ page, freshA
   await expect(page.getByRole('dialog').getByRole('grid')).toBeVisible();
   await opened('the lines behind a figure');
 
+  await page.goto(`${freshApp.url}/transactions?amount=1050..500050`);
+  await settle(page);
+  await expect(page.getByRole('combobox', { name: 'Search transactions' })).toHaveValue(
+    'amount:••••',
+  );
+
   // The rules of the seed data have no amounts.
   const compare = { is: 'greater', value: 1234 };
   const rule = {

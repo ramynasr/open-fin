@@ -6,6 +6,7 @@ import { today } from '@/shared/dates';
 import type { Filter } from '@/shared/filters';
 import { searchNames } from '@/shared/search/names';
 import { parseSearch } from '@/shared/search/parse';
+import { PrivacyProvider } from '@/web/components/money';
 import { referenceQueryOptions } from '@/web/lib/reference';
 import { renderWithReference, testId, testReference, typeInto } from '@/web/lib/testing';
 import { SearchBox } from './search-box';
@@ -239,4 +240,24 @@ it('explains itself with examples that work', () => {
     expect(within(help).getByText(search)).toBeTruthy();
     expect(parseSearch(search, { names, today: today() }).problems, search).toEqual([]);
   }
+});
+
+it('shows the amounts of a search only while it is changed, when amounts are hidden', () => {
+  const asked: Filter[] = [];
+  renderWithReference(
+    <PrivacyProvider hidden>
+      <Page initial={{ text: 'tea', minAmount: 5000 }} onAsk={(filter) => asked.push(filter)} />
+    </PrivacyProvider>,
+  );
+  expect(box().value).toBe('tea amount:••••');
+  fireEvent.focus(box());
+  expect(box().value).toBe('tea amount:>=50');
+  type('tea amount:20..30 category:grocer');
+  wait(2000);
+  expect(screen.getByText(/still the one for “tea amount:••••”/)).toBeTruthy();
+  type('tea amount:20..30');
+  wait(300);
+  fireEvent.blur(box());
+  expect(box().value).toBe('tea amount:••••');
+  expect(asked.at(-1)).toEqual({ text: 'tea', minAmount: 2000, maxAmount: 3000 });
 });
