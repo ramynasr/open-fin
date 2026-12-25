@@ -207,7 +207,8 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   These are plain sums and not the `countsAs` totals. Transfers and excluded lines are in them, so
   the net at the foot is the net of a report with the same filter only when no excluded line matches.
 
-**Writing transactions.** Never insert or update `transactions` directly. Use
+**Writing transactions.** Never insert or update `transactions` directly; undoing an import is the one
+exception, explained under "Importing". Use
 `createTransaction` (`createTransactions` for many), `updateTransactions` and `setParts` from
 `src/server/lib/transactions.ts`, and say who makes the change: `manual`, `rule` or `import`. For
 many rows that each change differently, `updateEach` does in one go what `updateTransactions` does
@@ -584,17 +585,23 @@ Mappings and saved profiles are described in [`import-profiles.md`](import-profi
 **An import is saved only when nothing is open, and only as the owner saw it.** `blockers` in the
 preview lists all that is open: questions about the reading, an account to choose, or no rows. A
 commit is refused with 422 while it has anything in it, and a page goes by that list and decides
-nothing itself. `plan` stands for what will happen to each row: its values, what is done with it and
-the transaction it is matched with. A commit names the plan the owner agreed to. If it would do
-anything else by now, it answers 409 `preview_changed` with the preview as it is. In the same way, a
-decision about a row counts only while the row is what it was when the owner decided.
+nothing itself. `plan` stands for how the file is read, for which kinds of account, and for what will
+happen to each row: its values, what is done with it and the transaction it is matched with. **Every
+change to a preview names the plan that the owner had in view, in `expect`:** the setup with its
+answers, the decisions on rows, and the commit. If the plan is another by now, the answer is 409
+`preview_changed` with the preview as it is, and nothing is stored. Otherwise someone could agree to
+the sign of a bank account that has just become a card. In the same way, a decision about a row counts
+only while the row is what it was when the owner decided.
 
-**An answer counts for one question, one reason and one reading** (`answers.ts`). It is kept with the
-part of the mapping it is about, so another payee column leaves it alone and another amount column
-opens the question again. An answer about the sign also names the accounts and their kinds, because
-a card can write money out the other way round in a file that looks the same. A saved profile keeps
-the answers for the next file. A file that proves the opposite of what was said is asked about
-again.
+**An answer counts for one question, one reason and one reading** (`answers.ts`), and one about the sign
+for one account in the file and the account it goes to. Another payee column leaves an answer alone,
+and another amount column opens the question again. No answer is taken while a question that it
+depends on is open, which the blocker says in `waitsFor`. The next file finds the answers in the
+profile. Insisting against proof is never kept, or it would silence the proof in every file to come.
+[`import-profiles.md`](import-profiles.md) says what a profile keeps.
+
+An account that was deleted, or that has another currency by now, is no longer chosen. Its rows leave
+the preview until someone chooses another one.
 
 - A match fills in what is empty and never replaces what the owner entered. A pending row gets the
   posted amount, unless it is split or linked to a transfer: then the owner decides.
@@ -603,8 +610,14 @@ again.
   under the source `content`.
 - The name of a payee that was merged stays as an alias, so the next file finds the one that is left.
 - A balance from a file never replaces one the owner gave for the same day.
-- A row that the owner deleted stays deleted. One that is gone for good leaves a tombstone with the
-  bank's id and its content, once for each time the bank reported it.
+- A match also gets what the rules decided and the category and tags of the file, by `fillFromDrafts`,
+  as under "A draft that matches a transaction" above. The owner chooses nothing for a single row but whether it is saved, so
+  no draft has `manualFields`.
+- A row that the owner deleted stays deleted. One that is gone for good leaves tombstones with the
+  bank's ids and its content, one for each time the bank reported it. `import_tombstones.row_id` says
+  which are of one transaction, because together they hide one row of a file and no more.
+- An import links no transfers. No file names both sides of one, and two amounts that fit are a
+  suggestion for the owner, which the page for transfers makes.
 - Restoring and deleting one side of a transfer go through
   `src/server/features/transactions/links.ts`, as everywhere else.
 
@@ -612,9 +625,24 @@ again.
 import can be undone long after it was made. By then the owner may have split, linked or annotated
 what it added, and deleting that without asking would lose work that no file can bring back. A later
 import may have posted a pending row that this one added, so the earlier values are only right once
-that one is undone. The answers are 409 `edited_since` and 409 `later_import`, with details. What
-the owner changed since on a matched row stays. Undo also takes back the profile that the import
-saved, as a wrong mapping is a good reason to undo.
+that one is undone. The answers are 409 `edited_since` and 409 `later_import`, with details. Whoever
+says what happens to the edited ones names them as they were shown (`editedPlan`), so nobody removes
+work that was done after the question. Rows that this import had brought back count too. What the
+owner changed since on a matched row stays, and so does a payee, category or tag they have worked on.
+
+Everything else that an import leaves follows from the imports that are still in place: the profile
+(a wrong mapping is a good reason to undo), how far an account is imported, and its numbers. When all
+are undone, the ledger is as it was. `ledger.test.ts` checks that for every table an import touches.
+
+**Undo writes to `transactions` directly in three places**, in `restoreRows`. They are the only exception
+to the rule about writing transactions, and there because the helper keeps from happening what undo
+needs:
+
+| Columns | The helper | Undo needs |
+|---|---|---|
+| `status`, `cleared_at` | keeps the day a row cleared when it goes back to pending | that day as it was before |
+| the exclusions and `derived_exclusions` | takes a given exclusion for a choice | an exclusion that came with the category to do so again |
+| `category_source` | lets nobody say who chose no category | no source, as the import had filled in an empty one |
 
 ## Web conventions
 
