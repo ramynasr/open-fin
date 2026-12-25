@@ -68,7 +68,7 @@ Dev ports: feature `Fnn` uses web port `52nn` and API port `53nn` (`PORT`/`API_P
 
 ## Status
 
-As of 25 December 2026, `main` at `e88f281`. Update it when a feature merges.
+As of 25 December 2026, `main` at `19c92ac`. Update it when a feature merges.
 
 | id | slug | wave | deps | status | PR | merge sha |
 |----|------|------|------|--------|----|-----------|
@@ -80,7 +80,7 @@ As of 25 December 2026, `main` at `e88f281`. Update it when a feature merges.
 | F05 | categories-tags-payees | 1 | F03 | merged | #11, #12 | `21c1c6c`, `ac488ce` |
 | F06 | register | 1 | F03 | merged | #10, #14 | `68bda8c`, `1f6c71c` |
 | F07 | rules | 2 | F06 | merged; follow-ups open | #27, #30, #49 | `4f060df`, `9b4cce3` |
-| F08 | import | 2 | F06 | open | #16, #17, #18 | |
+| F08 | import | 2 | F06 | part A1 merged, A2 and B open | #16, #17, #18 | `19c92ac` |
 | F09 | reports-core | 2 | F06 | merged | #15 | `cea6da0` |
 | F10 | splits-transfers | 2 | F06 | merged | #23, #26, #45 | `6354638`, `bcacc16`, `be8b4cf` |
 | F11 | search-export | 2 | F06 | merged | #24, #25 | `f0cb1d7`, `24979c4` |
@@ -92,7 +92,7 @@ As of 25 December 2026, `main` at `e88f281`. Update it when a feature merges.
 | F17 | import-profiles-ca | 4 | F08 | planned | | |
 | F18 | bank-sync | 4 | F08 | part 1 open | #37 | |
 | F19 | bank-sync-provider-2 | 4 | F18 | decided when F18 merges | | |
-| F20 | recurring | 5 | F06 | merged | #28, #32 | `37f40c2`, `dee4b94` |
+| F20 | recurring | 5 | F06 | parts A and B merged, part C open | #28, #32, #53 | `37f40c2`, `dee4b94` |
 | F21 | calendar-projection | 5 | F20 | part A merged, part B open | #40, #43 | `3d8d28c` |
 | F22 | goals | 5 | F04 | part 1 merged, part 2 open | #38, #39 | `fecf2f8` |
 | F23 | plan | 5 | F20, F22 | in progress | | |
