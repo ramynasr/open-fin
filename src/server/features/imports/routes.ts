@@ -6,6 +6,7 @@ import {
   importCommit,
   importDecision,
   importListQuery,
+  importReminder,
   importRowsQuery,
   importSetup,
   importUndo,
@@ -15,6 +16,7 @@ import {
 import { fail } from '../../lib/errors.ts';
 import { validate } from '../../lib/validate.ts';
 import { commitBatch } from './commit.ts';
+import { dismissReminder } from './progress.ts';
 import {
   checkSeen,
   createFromFile,
@@ -53,6 +55,10 @@ export const importsRoutes = new Hono()
   .get('/profiles', (c) => c.json({ items: listProfiles(c.var.db) }))
   .delete('/profiles/:id', param, (c) => {
     deleteProfile(c.var.db, c.req.valid('param').id);
+    return c.body(null, 204);
+  })
+  .put('/reminders/:id', param, validate('json', importReminder), (c) => {
+    dismissReminder(c.var.db, c.req.valid('param').id, c.req.valid('json').through);
     return c.body(null, 204);
   })
   .get('/:id', param, (c) => {

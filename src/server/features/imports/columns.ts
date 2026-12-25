@@ -115,7 +115,7 @@ function readColumns(
       hasAmounts: numbers > 0 && body.some((cells) => isAmount(cells[index] ?? '')),
       isCode:
         codeNames.test(clean(header[index] ?? '')) &&
-        filled.every((text) => /^[#*x\d][#*x\d\s-]*$/i.test(text)),
+        filled.every((text) => /^['"]?[#*x\d][#*x\d\s-]*['"]?$/i.test(text)),
       isMoney: hasNumbers && cents >= 0.5,
     };
   });

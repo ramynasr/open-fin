@@ -27,6 +27,7 @@ export const testAccount = (
   goals: [],
   refunds: { expected: 0, received: 0 },
   balance: 0,
+  imported: null,
   setAside: 0,
   available: rest.balance ?? 0,
   trend: [null, 0, 0],

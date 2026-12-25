@@ -156,6 +156,26 @@ export function useRemoveCorrection(accountId: string) {
   });
 }
 
+/** Dismisses the reminder to import into an account, as it is shown. */
+export function useDismissReminder({ id, imported }: Account) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      send(
+        api.imports.reminders[':id'].$put({
+          param: { id },
+          json: { through: imported?.through ?? '' },
+        }),
+      ),
+    onSuccess: () => {
+      // The button goes, and would take the focus with it.
+      focusPage();
+      void invalidate(client, 'accounts');
+    },
+    onError: showError,
+  });
+}
+
 type Orders = Partial<Record<AccountOrder['kind'], string[]>>;
 
 /** The order need not name every account. The others keep their place, as on the server. */

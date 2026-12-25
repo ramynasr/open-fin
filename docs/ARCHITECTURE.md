@@ -982,6 +982,13 @@ the preview until someone chooses another one.
 - A row that the owner deleted stays deleted. One that is gone for good leaves tombstones with the
   bank's ids and its content, one for each time the bank reported it. `import_tombstones.row_id` says
   which are of one transaction, because together they hide one row of a file and no more.
+- `accounts.imported_through` is the last day that any import still in place covers: the end of the
+  period in the file, or its last row. `readProgress` (`progress.ts`) turns it into the last day on
+  which a new download still joins up, by how far back the bank lets the owner go. The account pages
+  remind the owner in the two weeks before that day, and say that days may be missing after it. A bank
+  of which nobody wrote that down counts as 90 days. Dismissing the reminder keeps the last day imported
+  in `settings` (`imports.dismissedReminders`), and it stays away until an import covers a later day.
+  So undoing an import, or one of older days, does not bring it back.
 - An import links no transfers. No file names both sides of one, and two amounts that fit are a
   suggestion for the owner, which the page for transfers makes.
 - Restoring and deleting one side of a transfer go through
