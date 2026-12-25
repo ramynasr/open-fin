@@ -1,7 +1,8 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Toaster, toast } from 'sonner';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TransactionRow, TransferLink } from '@/shared/transactions';
-import type { TransferSide } from '@/shared/transfers';
+import type { TransferCandidate } from '@/shared/transfers';
 import { createQueryClient } from '@/web/lib/api';
 import { referenceQueryOptions } from '@/web/lib/reference';
 import { renderWithReference, testId, testReference } from '@/web/lib/testing';
@@ -9,22 +10,39 @@ import { type SentRequest, stubServer, testPart, testRow } from '../transactions
 import { TransactionDialog } from '../transactions/transaction-dialog';
 
 afterEach(() => {
+  toast.dismiss();
   cleanup();
   vi.unstubAllGlobals();
 });
 
 const [everyday, dollars, rainy, transfers] = [testId(1), testId(3), testId(4), testId(17)];
+const [store, payment] = [testId(5), testId(19)];
 const [first] = testReference.accounts;
-if (!first) throw new Error('There are no accounts');
+const generic = testReference.categories.find(({ id }) => id === transfers);
+if (!first || !generic) throw new Error('There are no accounts or no transfers');
 const reference = {
   ...testReference,
-  accounts: [...testReference.accounts, { ...first, id: rainy, name: 'Rainy day' }],
+  accounts: [
+    ...testReference.accounts,
+    { ...first, id: rainy, name: 'Rainy day' },
+    { ...first, id: store, name: 'Store card', kind: 'credit' as const },
+  ],
+  categories: [
+    ...testReference.categories,
+    {
+      ...generic,
+      id: payment,
+      name: 'Card payment',
+      parentId: transfers,
+      systemKey: 'card_payment' as const,
+    },
+  ],
 };
 
 /** Opens the editor. `candidates` are what is in the other account already. */
 function open(
   row?: TransactionRow,
-  candidates: Partial<TransferSide>[] = [],
+  candidates: Partial<TransferCandidate>[] | Promise<Partial<TransferCandidate>[]> = [],
   answer: (request: SentRequest) => object | null = ({ method }) =>
     method === 'DELETE' ? null : testRow(100),
 ) {
@@ -51,7 +69,7 @@ function open(
     asked: () => sent.filter(({ path }) => path === 'transfers/candidates'),
   };
 }
-const side = (number: number, rest: Partial<TransferSide> = {}): TransferSide => ({
+const side = (number: number, rest: Partial<TransferCandidate> = {}): TransferCandidate => ({
   id: testId(number),
   transactionId: testId(number),
   accountId: rainy,
@@ -59,6 +77,7 @@ const side = (number: number, rest: Partial<TransferSide> = {}): TransferSide =>
   amount: 1250,
   name: 'Online Transfer',
   categoryId: null,
+  isRejected: false,
   ...rest,
 });
 
@@ -145,11 +164,95 @@ it('asks for the amount in another currency, and explains that it is independent
   expect(screen.queryByText(/both change together/)).toBeNull();
   press('Save');
   expect(await screen.findByText('Enter an amount')).toBeTruthy();
+  expect(document.activeElement).toBe(field('Amount in USD'));
+  // Again, when it is pressed again.
+  field('Notes').focus();
+  press('Save');
+  await waitFor(() => expect(document.activeElement).toBe(field('Amount in USD')));
   expect(changes()).toEqual([]);
   type('Amount in USD', '9.10');
   press('Save');
   await waitFor(() => expect(changes()).toHaveLength(1));
   expect(changes()[0]?.body).toMatchObject({ transfer: { accountId: dollars, amount: 910 } });
+});
+
+it('does not link a transaction that it did not show yet', async () => {
+  let answer = (_: TransferCandidate[]) => {};
+  const slow = new Promise<TransferCandidate[]>((resolve) => {
+    answer = resolve;
+  });
+  const { changes } = open(testRow(100), slow);
+  press('Transfer to another account');
+  await choose('Transfer to', /^Rainy day/);
+  expect(screen.getByText('Looking for the other side in Rainy day…')).toBeTruthy();
+  expect(screen.queryByText(/Adds the other side/)).toBeNull();
+  // The list gives the focus back as it closes.
+  await waitFor(() => expect(document.activeElement).toBe(picker('Transfer to')));
+  press('Save');
+  await act(async () => answer([side(300)]));
+  expect(await screen.findByText(/This is there already/)).toBeTruthy();
+  const radio = screen.getByRole<HTMLInputElement>('radio', { name: /Mar 6/ });
+  await waitFor(() => expect(document.activeElement).toBe(radio));
+  expect(radio.checked).toBe(true);
+  expect(changes()).toEqual([]);
+  press('Save');
+  await waitFor(() => expect(changes()).toHaveLength(1));
+  expect(changes()[0]?.body).toMatchObject({ transfer: { lineId: testId(300) } });
+});
+
+it('saves at once when a slow answer brings nothing to link', async () => {
+  let answer = (_: TransferCandidate[]) => {};
+  const slow = new Promise<TransferCandidate[]>((resolve) => {
+    answer = resolve;
+  });
+  const { changes } = open(testRow(100), slow);
+  press('Transfer to another account');
+  await choose('Transfer to', /^Rainy day/);
+  press('Save');
+  await act(async () => answer([]));
+  await waitFor(() => expect(changes()).toHaveLength(1));
+  expect(changes()[0]?.body).toMatchObject({ transfer: { accountId: rainy } });
+});
+
+it('does not propose what was unlinked or turned down before', async () => {
+  const { changes, asked } = open(testRow(100), [side(300, { isRejected: true })]);
+  press('Transfer to another account');
+  await choose('Transfer to', /^Rainy day/);
+  const add = await screen.findByRole<HTMLInputElement>('radio', { name: /add it/ });
+  expect(asked()[0]?.query).toMatchObject({ lineId: testId(100) });
+  expect(add.checked).toBe(true);
+  // The owner may change their mind.
+  fireEvent.click(screen.getByRole('radio', { name: /Mar 6/ }));
+  press('Save');
+  await waitFor(() => expect(changes()).toHaveLength(1));
+  expect(changes()[0]?.body).toMatchObject({ transfer: { lineId: testId(300) } });
+});
+
+it('is a card payment when the money goes to a card, until another category is chosen', async () => {
+  const { changes } = open(testRow(100));
+  press('Transfer to another account');
+  await choose('Transfer to', /^Store card/);
+  await waitFor(() => expect(picker('Category').textContent).toContain('Card payment'));
+  await choose('Transfer to', /^Rainy day/);
+  await waitFor(() => expect(picker('Category').textContent).toContain('Transfers'));
+  await choose('Transfer to', /^Store card/);
+  await waitFor(() => expect(picker('Category').textContent).toContain('Card payment'));
+  press('Save');
+  await waitFor(() => expect(changes()).toHaveLength(1));
+  expect(changes()[0]?.body).toMatchObject({ categoryId: payment, transfer: { accountId: store } });
+  cleanup();
+
+  const parts = [testPart(101, { amount: -1000 }), testPart(102, { amount: -250 })];
+  const split = open(testRow(100, { categoryId: null, parts }));
+  await choose('Category of part 2', /^Transfers/);
+  await choose('Transfer to of part 2', /^Store card/);
+  await waitFor(() => expect(picker('Category of part 2').textContent).toContain('Card payment'));
+  await choose('Category of part 2', /^Transfers/);
+  press('Save');
+  await waitFor(() => expect(split.changes()).toHaveLength(1));
+  expect(split.changes()[0]?.body).toMatchObject({
+    parts: [{ id: testId(101) }, { categoryId: transfers, transfer: { accountId: store } }],
+  });
 });
 
 it('keeps the account that was chosen while it is split and made whole again', async () => {
@@ -212,6 +315,7 @@ const link: TransferLink = {
   transactionId: testId(101),
   partId: null,
   accountId: testId(4),
+  mirrorsAmount: true,
 };
 
 it('changes both sides of a linked transfer, and says so', async () => {
@@ -232,9 +336,14 @@ it('changes both sides of a linked transfer, and says so', async () => {
 });
 
 it('says which amounts do not follow', async () => {
-  open(testRow(100, { transfer: { ...link, accountId: dollars } }));
+  const free = { ...link, mirrorsAmount: false };
+  open(testRow(100, { transfer: { ...free, accountId: dollars, partId: testId(102) } }));
   expect(await screen.findByText(/two currencies, so each keeps its own/)).toBeTruthy();
   expect(field('Amount').readOnly).toBe(false);
+  cleanup();
+  // The account got this currency after the two were linked.
+  open(testRow(100, { transfer: free }));
+  expect(await screen.findByText(/not the same, so each keeps its own/)).toBeTruthy();
   cleanup();
   open(testRow(100, { transfer: { ...link, partId: testId(102) } }));
   expect(await screen.findByText(/a part of a split, so change the amount there/)).toBeTruthy();
@@ -267,14 +376,15 @@ it('asks whether the other side is deleted as well', async () => {
   ]);
 });
 
-it('deletes one side alone, which is all there is when the other is in a split', async () => {
+it('deletes one side without a question when the other is in a split', async () => {
   const row = testRow(100, { transfer: { ...link, partId: testId(102) } });
   const { changes } = open(row, [], () => null);
+  render(<Toaster />);
   press('Delete');
-  const dialog = within(await screen.findByRole('alertdialog'));
-  expect(dialog.queryByRole('button', { name: 'Delete both sides' })).toBeNull();
-  fireEvent.click(dialog.getByRole('button', { name: 'Delete only this' }));
   await waitFor(() => expect(changes()).toHaveLength(1));
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  // Not asked, but told.
+  expect(await screen.findByText(/a part of a split, and stays/)).toBeTruthy();
   expect(changes()[0]).toMatchObject({ method: 'DELETE', path: `transactions/${testId(100)}` });
 });
 

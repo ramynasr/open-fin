@@ -243,6 +243,7 @@ it('keeps a part whose other side is in a split too, and lets the others change'
     transactionId: testId(103),
     partId: testId(104),
     accountId: testId(2),
+    mirrorsAmount: true,
   };
   const row = split();
   const [first, second] = row.parts;
@@ -255,6 +256,12 @@ it('keeps a part whose other side is in a split too, and lets the others change'
   expect(button('Add the rest to part 1').disabled).toBe(true);
   press('Add the rest to part 2');
   expect(amounts()).toEqual(['6.00', '4.00']);
+  cleanup();
+  // An amount that the other side does not follow is free.
+  const free = { ...transfer, mirrorsAmount: false };
+  open({ ...row, parts: [{ ...first, transfer: free }, second] });
+  expect(field('Amount of part 1').readOnly).toBe(false);
+  expect(screen.getByText(/so each keeps its own/)).toBeTruthy();
 });
 
 it('cannot split one side of a transfer', () => {
@@ -263,6 +270,7 @@ it('cannot split one side of a transfer', () => {
     transactionId: testId(101),
     partId: null,
     accountId: testId(2),
+    mirrorsAmount: true,
   };
   open(testRow(100, { transfer }));
   expect(screen.queryByRole('button', { name: 'Split into parts' })).toBeNull();
@@ -431,6 +439,7 @@ describe('money in that is split', () => {
       transactionId: testId(103),
       partId: null,
       accountId: testId(2),
+      mirrorsAmount: true,
     };
     open(split({ parts: [{ ...first, transfer }, second] }));
     turn('Amount');
@@ -446,6 +455,7 @@ it('cannot be removed while a part is linked to a transfer, and says why', () =>
     transactionId: testId(103),
     partId: null,
     accountId: testId(2),
+    mirrorsAmount: true,
   };
   open(split({ parts: [first, { ...second, transfer }] }));
   const remove = button('Remove the split');

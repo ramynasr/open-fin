@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import { type ReactNode, type Ref, useId } from 'react';
+import { type ReactNode, type Ref, useEffect, useEffectEvent, useId, useRef } from 'react';
 import { none } from '@/shared/filters';
 import { type Currency, defaultCurrency } from '@/shared/money';
-import type { TransferSide } from '@/shared/transfers';
+import type { TransferCandidate } from '@/shared/transfers';
 import { AccountPicker } from '@/web/components/account-picker';
 import { Field } from '@/web/components/field';
 import { Money } from '@/web/components/money';
@@ -11,7 +11,20 @@ import { Button } from '@/web/components/ui/button';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { candidatesQuery, type OwnSide } from './api';
-import { chosenLine, noTransfer, type TransferValues } from './transfer-values';
+import {
+  chosenLine,
+  noTransfer,
+  type TransferKind,
+  type TransferProblem,
+  type TransferValues,
+} from './transfer-values';
+
+/** What `readTransfer` found wrong, as an error of the form. */
+const messages: Record<TransferProblem, string> = {
+  needs_amount: 'Enter an amount',
+  check_line: 'This is there already. Check whether it is the other side, then save again.',
+};
+export const transferError = (type: TransferProblem) => ({ type, message: messages[type] });
 
 interface TransferFieldsProps {
   own: OwnSide;
@@ -21,7 +34,10 @@ interface TransferFieldsProps {
   onChange: (value: TransferValues) => void;
   /** Follows the labels, for example "of part 2". */
   suffix?: string;
-  error?: string;
+  /** From `transferError`. What it is about gets the focus. */
+  error?: { type: string; message?: string };
+  /** Told when another account makes this a card payment, or no longer one. */
+  onKindChange: (kind: TransferKind) => void;
   /** The account picker. */
   ref?: Ref<HTMLButtonElement>;
 }
@@ -34,27 +50,57 @@ export function TransferFields({
   onChange,
   suffix,
   error,
+  onKindChange,
   ref,
 }: TransferFieldsProps) {
   const accounts = useReference().data?.accounts ?? [];
   const other = accounts.find(({ id }) => id === value.accountId);
-  const currency = accounts.find(({ id }) => id === own.accountId)?.currency ?? defaultCurrency;
-  const { data: candidates = [] } = useQuery(candidatesQuery(own, value.accountId));
+  const ownAccount = accounts.find(({ id }) => id === own.accountId);
+  const currency = ownAccount?.currency ?? defaultCurrency;
+  const { data: candidates = [], isLoading } = useQuery(candidatesQuery(own, value.accountId));
   const lineId = chosenLine(value, candidates, own);
   const named = (label: string) => (suffix ? `${label} ${suffix}` : label);
   const label = direction === 'in' ? 'Transfer from' : 'Transfer to';
   const isOneCurrency = other?.currency === currency;
   const needsAmount = !!other && !isOneCurrency && lineId === null;
+  const hasChoice = !!other && candidates.length > 0;
+
+  const receiver = direction === 'in' ? ownAccount : other;
+  const kind = other && (receiver?.kind === 'credit' ? 'card_payment' : 'transfer');
+  const tellKind = useEffectEvent((next: TransferKind) => onKindChange(next));
+  // Not at first, when the category may be one that the owner went back to.
+  const toldKind = useRef(kind);
+  useEffect(() => {
+    if (kind && kind !== toldKind.current) tellKind(kind);
+    toldKind.current = kind;
+  }, [kind]);
+
+  const amountRef = useRef<HTMLInputElement>(null);
+  const choiceRef = useRef<HTMLFieldSetElement>(null);
+  useEffect(() => {
+    if (error?.type === 'needs_amount') amountRef.current?.focus();
+    // It can come a moment later than the error.
+    if (error?.type === 'check_line' && hasChoice) {
+      choiceRef.current?.querySelector<HTMLElement>('input:checked')?.focus();
+    }
+  }, [error, hasChoice]);
+
+  let hint: ReactNode = 'Leave this empty for an account that is not in Open Fin.';
+  if (other && isLoading) hint = `Looking for the other side in ${other.name}…`;
+  else if (other) {
+    const rule = isOneCurrency ? ' From then on both change together.' : '';
+    hint = lineId === null && `Adds the other side to ${other.name}.${rule}`;
+  }
 
   return (
     <div className="space-y-3">
       <Field
         label={label}
-        hint={
-          other
-            ? lineId === null &&
-              `Adds the other side to ${other.name}.${isOneCurrency ? ' From then on both change together.' : ''}`
-            : 'Leave this empty for an account that is not in Open Fin.'
+        hint={hint}
+        error={
+          error?.type === 'check_line' &&
+          !hasChoice &&
+          'What was there is no longer free. Save again to add the other side.'
         }
       >
         <div className="flex items-center gap-2">
@@ -80,8 +126,10 @@ export function TransferFields({
           )}
         </div>
       </Field>
-      {other && candidates.length > 0 && (
+      {other && hasChoice && (
         <Choice
+          ref={choiceRef}
+          error={error?.type === 'check_line' ? error.message : undefined}
           candidates={candidates}
           currency={other.currency}
           lineId={lineId}
@@ -92,12 +140,13 @@ export function TransferFields({
       {needsAmount && (
         <Field
           label={named(`Amount in ${other.currency}`)}
-          error={error}
+          error={error?.type === 'needs_amount' && error.message}
           hint="The two amounts are in two currencies, so a change to one never changes the other. The date they share."
         >
           {(props) => (
             <MoneyInput
               {...props}
+              ref={amountRef}
               currency={other.currency}
               // It goes the other way than this side, whatever that turns out to be.
               signed={false}
@@ -112,15 +161,17 @@ export function TransferFields({
 }
 
 interface ChoiceProps {
+  ref: Ref<HTMLFieldSetElement>;
+  error: string | undefined;
   legend: string;
-  candidates: TransferSide[];
+  candidates: TransferCandidate[];
   currency: Currency;
   lineId: string | null;
   onChange: (lineId: string | null) => void;
 }
 
 /** Links to what is there already, or adds the other side. */
-function Choice({ legend, candidates, currency, lineId, onChange }: ChoiceProps) {
+function Choice({ ref, error, legend, candidates, currency, lineId, onChange }: ChoiceProps) {
   const name = useId();
   const option = (id: string | null, content: ReactNode) => (
     <label key={id ?? none} className="flex min-h-9 items-center gap-2.5">
@@ -135,8 +186,13 @@ function Choice({ legend, candidates, currency, lineId, onChange }: ChoiceProps)
     </label>
   );
   return (
-    <fieldset className="rounded-lg border px-3 pt-1 pb-1.5">
+    <fieldset ref={ref} className="rounded-lg border px-3 pt-1 pb-1.5">
       <legend className="px-1 font-medium">{legend}</legend>
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
       {candidates.map(({ id, date, name: payee, amount }) =>
         option(
           id,

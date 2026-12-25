@@ -24,7 +24,7 @@ import { Switch } from '@/web/components/ui/switch';
 import { useCreateTag } from '../tags/api';
 import { LinkedNote } from '../transfers/linked-note';
 import { TransferFields } from '../transfers/transfer-fields';
-import { noTransfer } from '../transfers/transfer-values';
+import { fittingCategory, noTransfer } from '../transfers/transfer-values';
 import { useLookup } from './lookup';
 import { emptyPart, type PartValues } from './split-values';
 
@@ -322,7 +322,7 @@ function Part({
   const isTransfer = (id: string | null) => lookup.categories.get(id ?? '')?.kind === 'transfer';
   const [accountId, date] = useWatch({ control, name: ['accountId', 'date'] });
   // The other side cannot be changed from here when it is a part of a split as well.
-  const isFixed = !!link?.partId;
+  const isFixed = !!link?.partId && link.mirrorsAmount;
   const [isOpen, setIsOpen] = useState(
     () =>
       !!values.notes ||
@@ -462,12 +462,17 @@ function Part({
           render={({ field: { value, onChange, ref }, fieldState }) => (
             <TransferFields
               ref={ref}
-              own={{ accountId, date, amount: values.amount }}
+              own={{ lineId: values.partId, accountId, date, amount: values.amount }}
               direction={values.amount ? (values.amount > 0 ? 'in' : 'out') : direction}
               value={value}
               onChange={onChange}
               suffix={`of ${name}`}
-              error={fieldState.error?.message}
+              error={fieldState.error}
+              onKindChange={(kind) => {
+                const categories = [...lookup.categories.values()];
+                const categoryId = fittingCategory(categories, values.categoryId, kind);
+                setValue(`parts.${index}.categoryId`, categoryId, { shouldDirty: true });
+              }}
             />
           )}
         />

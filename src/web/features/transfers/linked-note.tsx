@@ -23,9 +23,12 @@ export function LinkedNote({ link, accountId, suffix, onUnlinked, onOpenOther }:
   const own = accounts.find(({ id }) => id === accountId);
   const named = (label: string) => (suffix ? `${label} ${suffix}` : undefined);
   let rule = 'A new amount or date changes both sides.';
-  if (own?.currency !== other?.currency) {
-    rule =
-      'A new date changes both sides. The amounts are in two currencies, so each keeps its own.';
+  if (!link.mirrorsAmount) {
+    const reason =
+      own?.currency === other?.currency
+        ? 'The amounts are not the same'
+        : 'The amounts are in two currencies';
+    rule = `A new date changes both sides. ${reason}, so each keeps its own.`;
   } else if (link.partId) {
     rule = 'There it is a part of a split, so change the amount there. A new date changes both.';
   }

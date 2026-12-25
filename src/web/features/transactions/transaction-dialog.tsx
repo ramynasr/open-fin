@@ -35,8 +35,14 @@ import { useReference } from '@/web/lib/reference';
 import { useCreateTag } from '../tags/api';
 import { DeleteTransferDialog } from '../transfers/delete-dialog';
 import { LinkedNote } from '../transfers/linked-note';
-import { TransferFields } from '../transfers/transfer-fields';
-import { noTransfer, readTransfer, type TransferValues } from '../transfers/transfer-values';
+import { TransferFields, transferError } from '../transfers/transfer-fields';
+import {
+  fittingCategory,
+  noTransfer,
+  readTransfer,
+  shownLine,
+  type TransferValues,
+} from '../transfers/transfer-values';
 import { useDeleteTransaction, useSaveTransaction } from './queries';
 import { SplitEditor, type SplitForm } from './split-editor';
 import {
@@ -213,6 +219,12 @@ export function TransactionDialog({
   const link = linkOf(row);
   const links = [row, ...(row?.parts ?? [])].flatMap((side) => linkOf(side) ?? []);
   const isLinked = links.length > 0;
+  /** A part would have to go with its whole split, so then there is nothing to ask. */
+  const canDeleteAll = links.every(({ partId }) => partId === null);
+  const leftInSplit =
+    links.length === 1
+      ? 'The other side is a part of a split, and stays.'
+      : 'The other sides of its transfers stay.';
   const onUnlinked = ({ id }: TransferLink) => setUnlinked((ids) => [...ids, id]);
   const partLinkOf = (partId: string | null) => linkOf(row?.parts.find(({ id }) => id === partId));
   /** That of the whole, which the owner can choose before there is an amount. */
@@ -243,8 +255,9 @@ export function TransactionDialog({
     event.preventDefault();
     // It looks for the other sides of transfers before it saves.
     if (formState.isSubmitting) return;
+    const shown = sidesOf(getValues()).map(({ own, value }) => shownLine(client, own, value));
     void handleSubmit(async (checked) => {
-      const { amount, parts, accountId, date, transfer, categoryId } = getValues();
+      const { amount, parts, ...values } = getValues();
       const partAmounts = parts.map((part) => part.amount);
       if (parts.length > 0 && restOf(amount ?? 0, partAmounts) !== 0) {
         setIsRefused(true);
@@ -252,18 +265,14 @@ export function TransactionDialog({
         return setFocus(`parts.${parts.length - 1}.amount`);
       }
       const json = checked as TransactionCreate | TransactionUpdate;
-      const read = (own: number | null, value: TransferValues) =>
-        readTransfer(client, { accountId, date, amount: own }, value, reference?.accounts ?? []);
+      const accounts = reference?.accounts ?? [];
+      const sides = sidesOf({ amount, parts, ...values });
       try {
-        if (parts.length === 0 && isTransfer(categoryId)) {
-          const other = await read(amount, transfer);
-          if (other === 'needs_amount') return askAmount('transfer');
-          if (other) json.transfer = other;
-        }
-        for (const [index, part] of parts.entries()) {
-          const other = await read(part.amount, part.transfer);
-          if (other === 'needs_amount') return askAmount(`parts.${index}.transfer`);
-          const target = json.parts?.[index];
+        for (const [index, { name, own, value }] of sides.entries()) {
+          const options = { accounts, shown: shown[index] ?? null };
+          const other = await readTransfer(client, own, value, options);
+          if (typeof other === 'string') return setError(name, transferError(other));
+          const target = parts.length > 0 ? json.parts?.[index] : json;
           if (other && target) target.transfer = other;
         }
       } catch (error) {
@@ -281,8 +290,20 @@ export function TransactionDialog({
     })(event);
   }
 
-  function askAmount(name: 'transfer' | `parts.${number}.transfer`) {
-    setError(name, { message: 'Enter an amount' }, { shouldFocus: true });
+  /** The lines that can get another side: the whole or, in a split, each of its parts. */
+  function sidesOf({ amount, parts, accountId, date, transfer, categoryId }: Values) {
+    const ownOf = (lineId: string | null, amount: number | null) => {
+      return { lineId, accountId, date, amount };
+    };
+    if (parts.length === 0) {
+      const value = isTransfer(categoryId) ? transfer : noTransfer;
+      return [{ name: 'transfer' as const, own: ownOf(row?.id ?? null, amount), value }];
+    }
+    return parts.map((part, index) => ({
+      name: `parts.${index}.transfer` as const,
+      own: ownOf(part.partId, part.amount),
+      value: part.transfer,
+    }));
   }
 
   /** The other side of a transfer may go too, which only the owner knows. */
@@ -290,7 +311,7 @@ export function TransactionDialog({
     if (!row) return;
     const alsoIds = all ? [...new Set(links.map(({ transactionId }) => transactionId))] : [];
     remove.mutate(
-      { transaction: row, alsoIds },
+      { transaction: row, alsoIds, note: isLinked && !canDeleteAll ? leftInSplit : undefined },
       { onSuccess: () => onOpenChange(false), onSettled: () => setDeleting(false) },
     );
   }
@@ -390,7 +411,7 @@ export function TransactionDialog({
           <Button
             variant="destructive"
             disabled={isBusy}
-            onClick={() => (isLinked ? setDeleting(true) : deleteRow(false))}
+            onClick={() => (isLinked && canDeleteAll ? setDeleting(true) : deleteRow(false))}
           >
             Delete
           </Button>
@@ -456,7 +477,7 @@ export function TransactionDialog({
                     {...field}
                     {...props}
                     currency={currency}
-                    readOnly={!!link?.partId}
+                    readOnly={!!link?.partId && link.mirrorsAmount}
                     onDirectionChange={changeDirection}
                   />
                 )}
@@ -517,6 +538,7 @@ export function TransactionDialog({
               <TransferFields
                 ref={ref}
                 own={{
+                  lineId: row?.id ?? null,
                   accountId: watch('accountId'),
                   date: watch('date'),
                   amount: watch('amount'),
@@ -524,7 +546,12 @@ export function TransactionDialog({
                 direction={direction}
                 value={value}
                 onChange={onChange}
-                error={fieldState.error?.message}
+                error={fieldState.error}
+                onKindChange={(kind) => {
+                  const current = getValues('categoryId');
+                  const categoryId = fittingCategory(reference?.categories ?? [], current, kind);
+                  setValue('categoryId', categoryId, { shouldDirty: true });
+                }}
               />
             )}
           />
@@ -627,7 +654,6 @@ export function TransactionDialog({
           (one) =>
             reference?.accounts.find(({ id }) => id === one.accountId)?.name ?? 'another account',
         )}
-        canDeleteAll={links.every(({ partId }) => partId === null)}
         pending={remove.isPending}
         onDelete={deleteRow}
       />

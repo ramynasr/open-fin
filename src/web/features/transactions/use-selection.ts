@@ -39,6 +39,16 @@ export interface Selected {
   isLoaded: boolean;
   /** The lines, when it is exactly two that are loaded, and so could be linked as a transfer. */
   pair: [string, string] | null;
+  /** Whether one that is loaded is linked to a transaction that is not selected. */
+  leavesSides: boolean;
+}
+
+/** Whether a transaction, or a part of it, is a side of a transfer whose other side is not here. */
+function isLinkedElsewhere(rows: TransactionRow[]): boolean {
+  const ids = new Set(rows.map(({ id }) => id));
+  return rows
+    .flatMap((row) => [row, ...row.parts])
+    .some(({ transfer }) => transfer && !ids.has(transfer.transactionId));
 }
 
 const pairOf = ([first, second, ...others]: string[]): Selected['pair'] =>
@@ -66,6 +76,7 @@ export function readSelection(
       partly,
       isLoaded: true,
       pair: pairOf(ids),
+      leavesSides: isLinkedElsewhere(rows.filter(({ id }) => selection.ids.has(id))),
     };
   }
   const isLoaded = totals !== undefined && totals.count <= rows.length;
@@ -76,5 +87,6 @@ export function readSelection(
     partly: Math.max(0, (totals?.partly ?? 0) - partly),
     isLoaded,
     pair: pairOf(linesOf(others.map(({ id }) => id))),
+    leavesSides: isLinkedElsewhere(others),
   };
 }
