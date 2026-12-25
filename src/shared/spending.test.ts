@@ -344,8 +344,8 @@ describe('currencies', () => {
 
 it('counts the lines that need sorting or a look', () => {
   const section = cad(build(lines));
-  expect(section.uncategorised).toEqual({ count: 1, kinds: ['expense'] });
-  expect(section.unreviewed).toEqual({ count: 2, kinds: ['expense'] });
+  expect(section.uncategorised).toEqual({ count: 1 });
+  expect(section.unreviewed).toEqual({ count: 2 });
 });
 
 it('says which dates to read at once', () => {

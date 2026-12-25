@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { addPeriods, type DateRange, periodOf, periodRange, periodsIn } from './dates.ts';
-import { none } from './filters.ts';
+import { none, ownPrefix } from './filters.ts';
 import { idSchema } from './ids.ts';
 import type { LedgerLine } from './ledger.ts';
 import type { CategoryKind } from './lists.ts';
@@ -10,7 +10,6 @@ import {
   buildReport,
   type Figure,
   ownPart,
-  ownPrefix,
   periodsShown,
   type Report,
   type ReportConfig,

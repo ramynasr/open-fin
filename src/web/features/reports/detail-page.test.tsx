@@ -281,15 +281,40 @@ describe('a category', () => {
     expect(await screen.findByText(/^Share of the filtered spending/)).toBeTruthy();
   });
 
+  it('opens a category with only what has no payee in it, and nothing about what counts', async () => {
+    serve(base);
+    for (const counted of ['', '&excluded=show']) {
+      const page = open(`/reports/payee/none?date=last-1-month${counted}`);
+      await heading('No payee');
+      fireEvent.click(within(await table('Spending by category, CAD')).getByText('Food'));
+      await heading('Food');
+      expect(page.search()).toMatchObject({ date: 'last-1-month', payee: 'none' });
+      // The page itself says that it is about spending.
+      for (const name of ['counts', 'reports', 'kind']) expect(page.search()[name]).toBeUndefined();
+      cleanup();
+    }
+  });
+
+  it("keeps the owner's own condition on the kind in what it opens", async () => {
+    serve(base);
+    const page = open('/reports/payee/none?date=last-1-month&kind=expense');
+    await heading('No payee');
+    fireEvent.click(within(await table('Spending by category, CAD')).getByText('Food'));
+    await heading('Food');
+    expect(page.search()).toMatchObject({ payee: 'none', kind: 'expense' });
+    expect(page.search().counts).toBeUndefined();
+  });
+
   it('says so when what is inside cannot be opened as only a part', async () => {
     serve(base);
-    const page = open(`/reports/payee/none?date=last-1-month`);
-    await heading('No payee');
+    // One filter cannot ask for both of two tags.
+    const page = open(`/reports/tag/${cottage}?date=last-1-month&tag=${testId(31)}`);
+    await heading('Cottage');
     const grid = await table('Spending by category, CAD');
     expect(screen.getByText(/opens with all of its spending in these dates/)).toBeTruthy();
     fireEvent.click(within(grid).getByText('Food'));
     await heading('Food');
-    expect(page.search().payee).toBeUndefined();
+    expect(page.search().tag).toBe(testId(31));
   });
 
   it('counts income as money that came in, in its own words', async () => {
@@ -323,7 +348,7 @@ it('shows a payee or tag as spending or as income', async () => {
   await waitFor(() => {
     const link = screen.getByRole('link', { name: 'Open in Transactions' });
     const { pathname, searchParams } = new URL(link.getAttribute('href') ?? '', 'http://localhost');
-    expect([pathname, searchParams.get('payee'), searchParams.get('kind')]).toEqual([
+    expect([pathname, searchParams.get('payee'), searchParams.get('counts')]).toEqual([
       '/transactions',
       bakery,
       'income',
