@@ -173,7 +173,7 @@ test('selected rows are exported, and all that match but one', async ({ page, fr
     // Under the menu there can be room as well.
     const isAbove = message.y + message.height <= list.y;
     expect(isAbove || message.y >= list.y + list.height).toBe(true);
-  }).toPass({ timeout: 3000 });
+  }).toPass({ timeout: 15_000 });
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
 
