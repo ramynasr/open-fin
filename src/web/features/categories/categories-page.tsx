@@ -57,7 +57,9 @@ export function CategoriesPage() {
   const change = useRecordChange('categories');
   // `isPending` follows a moment after the key press, and a second press can come before that.
   const [isSending, setIsSending] = useState(false);
-  const parents = (data ?? []).filter(({ id }) => tree.children(id).length > 0);
+  const parents = (data ?? []).map(({ id }) => id).filter((id) => tree.children(id).length > 0);
+  // `closed` also keeps those that are gone or have nothing under them any more.
+  const isFolded = parents.some((id) => closed.has(id));
 
   /** The owner is elsewhere by now, so no row takes the focus any more. */
   function fold(ids: Iterable<string>) {
@@ -110,11 +112,8 @@ export function CategoriesPage() {
       actions={
         <>
           {parents.length > 0 && (
-            <Button
-              variant="outline"
-              onClick={() => fold(closed.size > 0 ? [] : parents.map(({ id }) => id))}
-            >
-              {closed.size > 0 ? 'Unfold all' : 'Fold all'}
+            <Button variant="outline" onClick={() => fold(isFolded ? [] : parents)}>
+              {isFolded ? 'Unfold all' : 'Fold all'}
             </Button>
           )}
           <Button onClick={() => openDialog({ name: 'add', parentId: null })}>

@@ -368,6 +368,25 @@ describe('the focus', () => {
   });
 });
 
+it('offers to unfold only what is still folded', async () => {
+  let rows = list;
+  openPage('/settings/categories', ({ method, path }) => {
+    if (method === 'GET') return path.endsWith('/usage') ? unused : rows;
+    rows = rows
+      .filter((row) => row.id !== car)
+      .map((row) => (row.parentId === car ? { ...row, parentId: null } : row));
+    return null;
+  });
+  await rowOf('Car');
+  press('What is under Car');
+  expect(screen.getByRole('button', { name: 'Unfold all' })).toBeTruthy();
+  await act('Car', 'Delete…');
+  await screen.findByText('Nothing uses it.');
+  press('Delete category');
+  await rowOf('Fuel');
+  expect(await screen.findByRole('button', { name: 'Fold all' })).toBeTruthy();
+});
+
 it('merges into a category that has room for what comes along', async () => {
   const changes = open();
   await act('Groceries', 'Merge into another…');
