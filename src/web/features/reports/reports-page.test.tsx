@@ -218,11 +218,9 @@ it('shows income, spending and net for each period, for the last 12 months at fi
   expect(await screen.findByRole('dialog', { name: 'Spending' })).toBeTruthy();
 });
 
-it('opens the lines behind a row, and links to the same ones in the register', async () => {
+it('opens the lines behind a figure from its link, and links to the same ones in the register', async () => {
   serve(base);
-  const search = open(`?category=${groceries}&q=line`);
-  const grid = await table('Spending by category, CAD');
-  fireEvent.click(within(grid).getByText('Food'));
+  const search = open(`?category=${groceries}&q=line&currency=CAD&group=${food}`);
   const panel = await screen.findByRole('dialog', { name: 'Spending: Food' });
   expect(texts(await within(panel).findByRole('grid')).map((text) => text.split(' | ')[1])).toEqual(
     ['Line 101', 'Line 102', 'Line 103'],
@@ -235,7 +233,7 @@ it('opens the lines behind a row, and links to the same ones in the register', a
     account: `${testId(1)}.${testId(2)}`,
     category: groceries,
     date: 'last-1-month',
-    kind: 'expense',
+    counts: 'expense',
   });
   fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -245,24 +243,7 @@ it('opens the lines behind a row, and links to the same ones in the register', a
 
 it.each([
   {
-    chart: 'bars',
-    row: /^Food/,
-    figure: '$65.00',
-    title: 'Spending: Food',
-    count: '3 lines',
-    drill: { group: food },
-  },
-  {
-    chart: 'donut',
-    row: /^Car/,
-    figure: '$25.00',
-    title: 'Spending: Car',
-    count: '1 line',
-    drill: { group: car },
-  },
-  {
     chart: 'time',
-    row: 'last',
     figure: '$65.00',
     title: 'Spending: Food',
     count: '3 lines',
@@ -270,7 +251,6 @@ it.each([
   },
   {
     chart: 'net',
-    row: 'last',
     figure: '$900.00',
     title: 'Income',
     count: '1 line',
@@ -278,7 +258,6 @@ it.each([
   },
   {
     chart: 'net',
-    row: 'last',
     figure: '$90.00',
     title: 'Spending',
     count: '4 lines',
@@ -286,7 +265,6 @@ it.each([
   },
   {
     chart: 'net',
-    row: 'last',
     figure: '$810.00',
     title: 'Net income',
     count: '5 lines',
@@ -297,10 +275,7 @@ it.each([
   const isNet = wanted.chart === 'net';
   const search = open(`?date=last-3-month${isNet ? '&type=net' : `&chart=${wanted.chart}`}`);
   const chart = await screen.findByRole('figure', { name: /^(Spending by|Income, spending)/ });
-  const row =
-    typeof wanted.row === 'string'
-      ? (within(chart).getAllByRole('row').at(-1) as HTMLElement)
-      : within(chart).getByRole('row', { name: wanted.row });
+  const row = within(chart).getAllByRole('row').at(-1) as HTMLElement;
   fireEvent.click(within(row).getByRole('button', { name: wanted.figure }));
   const panel = await screen.findByRole('dialog', { name: wanted.title });
   expect(await within(panel).findByText(wanted.count)).toBeTruthy();
@@ -308,7 +283,6 @@ it.each([
   const { currency, period, part, group } = search();
   expect({ currency, period, part, group }).toEqual({
     currency: 'CAD',
-    period: undefined,
     part: undefined,
     group: undefined,
     ...wanted.drill,
@@ -349,15 +323,45 @@ it('has no donut when more came back than was spent in a group, and says why', a
 
 it('says when the register cannot be narrowed to the same lines', async () => {
   serve(base);
-  open(`?by=payee&currency=CAD&group=none`);
-  const panel = await screen.findByRole('dialog', { name: 'Spending: No payee' });
+  open(`?tag=${testId(30)}&by=tag&currency=CAD&group=${testId(31)}`);
+  const panel = await screen.findByRole('dialog', { name: /^Spending: / });
   expect(await within(panel).findByRole('link', { name: 'Open in Transactions' })).toBeTruthy();
   expect(within(panel).getByText(/cannot be narrowed to exactly these lines/)).toBeTruthy();
   cleanup();
-  open(`?currency=CAD&group=${food}`);
-  const other = await screen.findByRole('dialog', { name: 'Spending: Food' });
-  expect(await within(other).findByText(/what you left out of reports/)).toBeTruthy();
+  open('?by=payee&currency=CAD&group=none');
+  const other = await screen.findByRole('dialog', { name: 'Spending: No payee' });
+  expect(await within(other).findByText('That list shows splits whole.')).toBeTruthy();
+  const link = within(other).getByRole('link', { name: 'Open in Transactions' });
+  expect(link.getAttribute('href')).toContain('payee=none');
   expect(within(other).queryByText(/cannot be narrowed/)).toBeNull();
+});
+
+it('does not link to the register for a figure without lines', async () => {
+  serve(base);
+  for (const search of ['period=2025-Q1', 'period=2025', 'part=refunds&type=income']) {
+    open(`?date=2025-01-01..2026-12-31&currency=CAD&${search}`);
+    const panel = await screen.findByRole('dialog');
+    expect(await within(panel).findByText('0 lines'), search).toBeTruthy();
+    expect(within(panel).queryByRole('link', { name: 'Open in Transactions' }), search).toBeNull();
+    cleanup();
+  }
+});
+
+it('does not link to the register for a figure that it could have, but has no lines', async () => {
+  serve(base);
+  // The register could list this month. There is nothing in it.
+  open('?date=2020-01-01..2020-12-31&currency=CAD&period=2020-03');
+  const panel = await screen.findByRole('dialog');
+  expect(await within(panel).findByText('0 lines')).toBeTruthy();
+  expect(within(panel).queryByRole('link', { name: 'Open in Transactions' })).toBeNull();
+});
+
+it('does not link to the register for a period outside the dates of the report', async () => {
+  serve(base);
+  open('?date=2026-03-01..2026-04-30&currency=CAD&period=2026-01');
+  const panel = await screen.findByRole('dialog', { name: 'Spending' });
+  expect(await within(panel).findByText('0 lines')).toBeTruthy();
+  expect(within(panel).queryByRole('link')).toBeNull();
 });
 
 it('opens what a chart adds up as everything else', async () => {
@@ -517,6 +521,26 @@ it('says so when it counts what is normally left out, and marks where', async ()
   const grid = await table('Spending by category, CAD');
   const marked = within(grid).getByText('Has 1 line normally left out').closest('tr');
   expect(marked?.textContent).toMatch(/^Car/);
+});
+
+it('links to what is normally left out as well, once the report counts it', async () => {
+  const hidden = { inReports: false, countsAs: null };
+  serve([...base, line(140, -4000, [car], hidden)]);
+  const linkIn = async (search: string) => {
+    open(`?${search}&date=2026-01-01..2026-12-31&currency=CAD&group=${car}`);
+    const panel = await screen.findByRole('dialog');
+    const link = await within(panel).findByRole('link', { name: 'Open in Transactions' });
+    return new URL((link as HTMLAnchorElement).href).searchParams;
+  };
+  const usual = await linkIn('type=spending');
+  expect([usual.get('counts'), usual.get('kind')]).toEqual(['expense', null]);
+  cleanup();
+  const shown = await linkIn('excluded=show');
+  expect([shown.get('counts'), shown.get('reports'), shown.get('kind')]).toEqual([
+    null,
+    null,
+    'expense',
+  ]);
 });
 
 it('counts a refund that is normally left out where refunds are shown apart', async () => {

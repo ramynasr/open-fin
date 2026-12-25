@@ -184,7 +184,11 @@ function detectDelimiter(text: string): Delimiter {
     const rows = lines.filter(looksLikeRow).length;
     return { delimiter, rows, cells: lines.reduce((sum, cells) => sum + cells.length, 0) };
   });
-  scores.sort((a, b) => b.rows - a.rows || b.cells - a.cells);
+  // A comma also stands in days and amounts, so it needs more rows than another mark.
+  const isComma = ({ delimiter }: { delimiter: Delimiter }) => Number(delimiter === ',');
+  scores.sort(
+    (a, b) => b.rows - a.rows || (a.rows && isComma(a) - isComma(b)) || b.cells - a.cells,
+  );
   const isRefused = usable.length < delimiters.length && !scores[0]?.rows;
   if (isRefused) refuseFile('This file has too many columns');
   return scores[0]?.delimiter ?? ',';

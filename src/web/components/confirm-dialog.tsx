@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from '@/web/components/ui/dialog';
 import { Input } from '@/web/components/ui/input';
+import { useOnePress } from '@/web/lib/use-one-press';
 
 interface ConfirmDialogProps extends ConfirmFormProps {
   open: boolean;
@@ -35,11 +36,20 @@ interface ConfirmFormProps {
 
 /** Asks before an action. The caller closes it, when the action is done if that takes time. */
 export function ConfirmDialog({ open, onOpenChange, finalFocus, ...form }: ConfirmDialogProps) {
+  const { press, isAtWork } = useOnePress();
+  const change = (next: boolean) => {
+    if (!form.pending && !isAtWork()) onOpenChange(next);
+  };
   return (
-    <Dialog open={open} onOpenChange={(next) => !form.pending && onOpenChange(next)}>
+    <Dialog open={open} onOpenChange={change}>
       <DialogContent finalFocus={finalFocus} role="alertdialog" showCloseButton={false}>
         {/* Unmounts with the dialog, so that a typed name never carries over to the next one. */}
-        <ConfirmForm {...form} open={open} onCancel={() => onOpenChange(false)} />
+        <ConfirmForm
+          {...form}
+          open={open}
+          onConfirm={() => press(form.onConfirm)}
+          onCancel={() => change(false)}
+        />
       </DialogContent>
     </Dialog>
   );

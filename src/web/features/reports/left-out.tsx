@@ -1,10 +1,14 @@
 import { EyeOff } from 'lucide-react';
-import type { Figure, Report } from '@/shared/reports';
+import type { Figure } from '@/shared/reports';
 
 const linesOf = (count: number) => (count === 1 ? '1 line' : `${count.toLocaleString()} lines`);
 
 /** The lines in a figure that reports normally leave out, those of refunds shown apart included. */
 export const leftOutIn = ({ leftOut = 0, leftOutRefunds = 0 }: Figure) => leftOut + leftOutRefunds;
+
+/** The same in a group and in what it is compared with. */
+export const leftOutInBoth = (figure: Figure & { other?: Figure }) =>
+  leftOutIn(figure) + (figure.other ? leftOutIn(figure.other) : 0);
 
 /** Marks a group with lines in it that reports normally leave out. */
 export function LeftOutMark({ count = 0 }: { count?: number }) {
@@ -19,8 +23,15 @@ export function LeftOutMark({ count = 0 }: { count?: number }) {
 }
 
 /** Says above a report, on screen and on paper, that it counts more than others do. */
-export function LeftOutNotice({ report }: { report: Report }) {
-  const count = report.currencies.reduce((sum, { total }) => sum + leftOutIn(total), 0);
+export function LeftOutNotice({
+  report,
+}: {
+  report: { currencies: readonly { total: Figure; other?: Figure }[] };
+}) {
+  const count = report.currencies.reduce(
+    (sum, { total, other }) => sum + leftOutInBoth({ ...total, other }),
+    0,
+  );
   return (
     <p
       role="note"

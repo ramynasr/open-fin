@@ -62,10 +62,12 @@ test('a figure opens exactly its lines, from the chart and from the table', asyn
   const all = inCurrency(readLines(app.databasePath, periodRange(lastMonth)), 'CAD');
   const [largest] = spentBy(
     all.filter(({ countsAs }) => countsAs === 'expense'),
-    ({ rootCategoryId }) => [rootCategoryId ?? 'none'],
+    ({ accountId }) => [accountId],
   );
   if (!largest) throw new Error('Nothing was spent last month');
-  const lines = all.filter(({ rootCategoryId }) => rootCategoryId === largest.key);
+  const lines = all.filter(
+    ({ accountId, countsAs }) => accountId === largest.key && countsAs === 'expense',
+  );
   const amount = formatMoney(largest.amount, 'CAD');
   const expectLines = async () => {
     await expect(panel(page)).toContainText(`${amount}${lines.length} lines`);
@@ -76,8 +78,9 @@ test('a figure opens exactly its lines, from the chart and from the table', asyn
     await expect(grid).toHaveAttribute('aria-rowcount', rowCount(lines.length));
   };
 
-  await page.goto('/reports');
-  const chart = page.getByRole('figure', { name: 'Spending by category, CAD' });
+  // A category, payee or tag has a page of its own, for which see detail.spec.ts.
+  await page.goto('/reports?by=account');
+  const chart = page.getByRole('figure', { name: 'Spending by account, CAD' });
   await chart.locator('.recharts-bar-rectangle').first().click();
   await expectLines();
   const sum = await page.evaluate(async () => {
@@ -104,7 +107,7 @@ test('a figure opens exactly its lines, from the chart and from the table', asyn
   await panel(page).getByRole('link', { name: 'Open in Transactions' }).press('Enter');
   await expect(page).toHaveURL(/\/transactions\?/);
   const params = new URL(page.url()).searchParams;
-  expect(params.get('category')).toBe(largest.key);
+  expect(params.get('account')).toBe(largest.key);
   expect(params.get('date')).toBe('last-1-month');
 });
 
@@ -169,7 +172,14 @@ test('a view is the same again from its URL, after a reload and with Back', asyn
   page,
   context,
 }) => {
-  const content = (of: Page) => of.getByRole('main').innerText();
+  // Without the drawings: which names fit on an axis depends on what the chart was before. The table of
+  // each chart, which is not drawn, has them all.
+  const content = (of: Page) =>
+    of.getByRole('main').evaluate((main) => {
+      const copy = main.cloneNode(true) as Element;
+      for (const drawing of copy.querySelectorAll('svg, style')) drawing.remove();
+      return copy.textContent;
+    });
   const settled = (of: Page) => expect(of.locator('[aria-busy=false]')).toBeVisible();
 
   await page.goto('/reports');
@@ -229,7 +239,7 @@ test('filters narrow a report, and leave its dates alone', async ({ page, app })
 test('Canadian and US dollars are never added together', async ({ page, app }) => {
   const lines = readLines(app.databasePath, { from: '0000-01-01', to: today() });
   const own = (currency: Currency) => formatMoney(spent(inCurrency(lines, currency)), currency);
-  await page.goto('/reports?date=all');
+  await page.goto('/reports?date=all&by=account');
   await expect(total(page, 'CAD')).toContainText(own('CAD'));
   await expect(total(page, 'USD')).toContainText(own('USD'));
   await expect(page.getByRole('heading', { level: 2 })).toHaveText(Object.values(names));

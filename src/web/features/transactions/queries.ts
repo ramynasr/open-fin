@@ -7,21 +7,24 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { today } from '@/shared/dates';
 import { filterToParams } from '@/shared/filters';
-import type {
-  BulkChanges,
-  BulkResult,
-  BulkTarget,
-  RegisterFilter,
-  sortKeys,
-  Transaction,
-  TransactionCreate,
-  TransactionPage,
-  TransactionRow,
-  TransactionUpdate,
+import {
+  type BulkChanges,
+  type BulkResult,
+  type BulkTarget,
+  exportName,
+  type RegisterFilter,
+  type sortKeys,
+  type Transaction,
+  type TransactionCreate,
+  type TransactionPage,
+  type TransactionRow,
+  type TransactionUpdate,
 } from '@/shared/transactions';
-import { api, send } from '@/web/lib/api';
+import { api, send, sendForFile } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
+import { useOfferRule } from '../rules/offer';
 
 export interface RegisterSort {
   id: (typeof sortKeys)[number];
@@ -34,7 +37,7 @@ const dependsOn = ['accounts', 'categories', 'tags', 'payees', 'transfers'] as c
 const allLists = ['transactions', 'list'];
 
 /** The register's filter as the query of a request. */
-const paramsOf = ({ view, ...filter }: RegisterFilter) => ({
+export const paramsOf = ({ view, ...filter }: RegisterFilter) => ({
   ...filterToParams(filter),
   ...(view && { view }),
 });
@@ -61,6 +64,25 @@ export const transactionsQuery = (filter: RegisterFilter, { id: sort, desc }: Re
     meta: { dependsOn },
   });
 };
+
+export const savedFiltersQuery = featureQuery({
+  queryKey: ['transactions', 'saved'],
+  // They hold the ids of these, which a merge replaces.
+  dependsOn: ['accounts', 'categories', 'tags', 'payees'],
+  queryFn: () => send(api.transactions.saved.$get()),
+});
+
+/** Where the file of a filter is, for a plain link that downloads it. */
+export const exportUrl = (filter: RegisterFilter) =>
+  `/api/transactions/export?${new URLSearchParams(paramsOf(filter))}`;
+
+/** One transaction by its id, whether or not a list has it. */
+export const transactionQuery = (id: string) =>
+  featureQuery({
+    queryKey: ['transactions', 'one', id],
+    dependsOn,
+    queryFn: () => send(api.transactions[':id'].$get({ param: { id } })),
+  });
 
 /** How many rows a filter finds, and what they add up to. */
 export const totalsQuery = (filter: RegisterFilter) => {
@@ -94,15 +116,17 @@ function updateRows(client: QueryClient, update: (rows: TransactionRow[]) => Tra
  */
 export function useSaveTransaction(id: string | undefined, onError: (error: Error) => void) {
   const client = useQueryClient();
+  const offerRule = useOfferRule();
   return useMutation({
     mutationFn: (json: TransactionCreate | TransactionUpdate) =>
       id
         ? send(api.transactions[':id'].$patch({ param: { id }, json }))
         : send(api.transactions.$post({ json: json as TransactionCreate })),
-    onSuccess: (saved) => {
+    onSuccess: (saved, json) => {
       updateRows(client, (rows) =>
         rows.map((row) => (row.id === saved.id ? merge(row, saved) : row)),
       );
+      if (id && json.categoryId !== undefined) offerRule(saved);
       void refresh(client);
     },
     onError,
@@ -155,6 +179,7 @@ const reverse = (
 /** Changes a row in every list at once, and takes that back when the server refuses it. */
 export function useEditRow() {
   const client = useQueryClient();
+  const offerRule = useOfferRule();
   const mutationKey = ['transactions', 'edit'];
 
   const show = (id: string, changes: RowChanges) =>
@@ -172,6 +197,9 @@ export function useEditRow() {
       // A list that is on its way would bring the old values back.
       await client.cancelQueries({ queryKey: allLists });
       show(row.id, changes);
+    },
+    onSuccess: (saved, { changes }) => {
+      if (changes.categoryId !== undefined) offerRule(saved);
     },
     onError(error, { row, changes }) {
       show(row.id, reverse(row, changes));
@@ -311,6 +339,24 @@ export function useBulkChange() {
       await refresh(client);
     },
     onError: reportError,
+  });
+}
+
+/** Downloads the selected rows as a file. They can be too many for a URL, so no link does it. */
+export function useExport() {
+  return useMutation({
+    mutationFn: (target: BulkTarget) =>
+      sendForFile(api.transactions.export.$post({ json: { target } })),
+    onSuccess(file) {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(file);
+      link.download = exportName(today());
+      link.click();
+      // The browser may still have to start on it.
+      setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+      toast.success(`Exported to ${link.download}`);
+    },
+    onError: ({ message }) => void toast.error(message),
   });
 }
 
