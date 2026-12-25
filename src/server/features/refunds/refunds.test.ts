@@ -429,6 +429,21 @@ describe('one credit is one thing', () => {
     expect((await read(id)).status).toBe('received');
   });
 
+  it('is not claimed back once it is a transfer', async () => {
+    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
+    const { out, into } = twoSides();
+    const { id } = await add();
+    await link(id, into.id);
+    const use = (currency: Currency) =>
+      db.update(accounts).set({ currency }).where(eq(accounts.id, card)).run();
+    // The refund is in the other account by now, so it only remembers the credit.
+    db.update(expectedRefunds).set({ accountId: dollars }).where(eq(expectedRefunds.id, id)).run();
+    expect((await read(id)).status).toBe('expected');
+    linkLines(db, [out.id, into.id], 'manual');
+    use('USD');
+    expect((await read(id)).status).toBe('expected');
+  });
+
   it('is free once its refund is in another currency, and is not claimed back', async () => {
     const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
     const { id } = await add();
@@ -454,6 +469,57 @@ describe('one credit is one thing', () => {
     expect((await move(card)).status).toBe(200);
     expect(await read(id)).toMatchObject({ status: 'expected', credit: null });
     expect(rowOf(creditId)?.recurringOccurrenceId).toBe(body.occurrences[0].id);
+  });
+});
+
+describe('a credit that was filed as a transfer since', () => {
+  const spent = async () => {
+    const { body } = await call('GET', `/reports/summary?period=${periodOf(on, 'month')}`);
+    return body.currencies[0]?.spending.total.spending;
+  };
+  const start = async () => {
+    credit({ amount: -10_000, date: on, categoryId: clothing });
+    const row = credit({ date: on, categoryId: clothing, originalDescription: 'RADISH CREDIT' });
+    const { id } = await add();
+    await link(id, row.id);
+    expect(await read(id)).toMatchObject({ status: 'received', isLeftOut: false });
+    expect(await spent()).toBe(2000);
+    return { id, creditId: row.id };
+  };
+
+  it('is still received, and says that reports leave it out, by hand', async () => {
+    const { id, creditId } = await start();
+    await call('PATCH', `/transactions/${creditId}`, { categoryId: transfers });
+    expect(await read(id)).toMatchObject({ status: 'received', isLeftOut: true });
+    expect((await list())[0]?.isLeftOut).toBe(true);
+    expect(await spent()).toBe(10_000);
+    // The owner can count a transfer all the same.
+    await call('PATCH', `/transactions/${creditId}`, { excludeFromReports: false });
+    expect((await read(id)).isLeftOut).toBe(false);
+  });
+
+  it('says so too when a rule did it', async () => {
+    const { id, creditId } = await start();
+    db.update(transactions)
+      .set({ categorySource: 'rule', manualFields: [] })
+      .where(eq(transactions.id, creditId))
+      .run();
+    const { body: rule } = await call('POST', '/rules', {
+      conditions: { payee: { field: 'original', match: 'contains', groups: [['radish']] } },
+      actions: { categoryId: transfers },
+    });
+    const { token } = (await call('POST', '/rules/preview', { ruleId: rule.id })).body;
+    const applied = await call('POST', '/rules/apply', { ruleId: rule.id, token });
+    expect(applied.body.changed).toBe(1);
+    expect(await read(id)).toMatchObject({ status: 'received', isLeftOut: true });
+    expect(await spent()).toBe(10_000);
+  });
+
+  it('says nothing of a split with a part that counts', async () => {
+    const { id, creditId } = await start();
+    const parts = [{ amount: 7000, categoryId: transfers }, { amount: 1000 }];
+    setParts(db, creditId, parts, 'manual');
+    expect((await read(id)).isLeftOut).toBe(false);
   });
 });
 

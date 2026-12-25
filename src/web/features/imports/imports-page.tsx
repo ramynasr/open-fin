@@ -13,6 +13,7 @@ import { Badge } from '@/web/components/ui/badge';
 import { Button } from '@/web/components/ui/button';
 import { focusPage } from '@/web/features/accounts/use-kept-focus';
 import { useReference } from '@/web/lib/reference';
+import { WatchedFolder } from './folder';
 import { describeCounts, describeDays, formatMoment, nameOf, statusLabels } from './labels';
 import { batchesQuery, profilesQuery, useDeleteProfile, useUpload } from './queries';
 import { useUndo } from './undo';
@@ -22,11 +23,12 @@ export function ImportsPage({ accountId }: { accountId?: string }) {
   return (
     <PageShell
       title="Import"
-      description="Bring in a statement file from your bank. You see every row before anything is saved."
+      description="Bring in statement files from your bank. You see every row before anything is saved, unless you choose otherwise for a folder."
     >
       <div className="space-y-8">
         <Upload key={accountId} startAccountId={accountId ?? null} />
         <Batches />
+        <WatchedFolder />
         <Profiles />
       </div>
     </PageShell>
@@ -138,8 +140,9 @@ function Batches() {
   const { ask, isAsking, dialog } = useUndo();
 
   const scopeOf = useCallback(
-    ({ accountIds, firstDate, lastDate }: ImportBatch) =>
+    ({ source, accountIds, firstDate, lastDate }: ImportBatch) =>
       [
+        source === 'folder' && 'From your folder',
         accountIds.flatMap((id) => accounts?.find((item) => item.id === id)?.name ?? []).join(', '),
         describeDays(firstDate, lastDate),
       ]
@@ -311,13 +314,14 @@ function Profiles() {
       {!data && !error && <LoadingState label="Loading your saved ways" />}
       {data?.items.length === 0 && <p className="text-muted-foreground">None are left.</p>}
       <ul className="divide-y rounded-xl border bg-card empty:hidden">
-        {data?.items.map(({ id, name, accountId }) => (
+        {data?.items.map(({ id, name, accountId, mapping }) => (
           <li key={id} className="flex items-center gap-3 px-4 py-2">
             <span className="min-w-0 flex-1 truncate">
               {name}
               <span className="text-muted-foreground">
                 {' · '}
                 {accounts?.find((account) => account.id === accountId)?.name ?? 'Any account'}
+                {` · ${mapping.format.toUpperCase()}`}
               </span>
             </span>
             <Button

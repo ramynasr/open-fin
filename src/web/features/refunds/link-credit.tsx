@@ -7,12 +7,13 @@ import { FormDialog } from '@/web/components/form-dialog';
 import { Money } from '@/web/components/money';
 import { Checkbox } from '@/web/components/ui/checkbox';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/web/components/ui/input-group';
+import { ApiError } from '@/web/lib/api';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { FormFields } from '../accounts/form-field';
 import { Choices } from '../recurring/link-payment';
 import type { DialogState } from './dialogs';
-import { creditsQuery, refundName, useLinkCredit } from './queries';
+import { creditsQuery, refundName, useLinkCredit, whyRefused } from './queries';
 
 const pause = 250;
 
@@ -41,8 +42,11 @@ export function LinkCreditDialog({ refund, focusOnceLinked, ...dialog }: LinkCre
   }, [typed]);
   const credits = useQuery({ ...creditsQuery(id, text), enabled: dialog.open });
   const link = useLinkCredit(refund);
+  // Once the refund is gone, what was found for it before is no choice any more.
+  const isGone = credits.error instanceof ApiError && credits.error.status === 404;
+  const found = isGone ? [] : (credits.data ?? []);
   // What was chosen may not be among what a new search finds.
-  const credit = credits.data?.find((each) => each.id === chosen);
+  const credit = found.find((each) => each.id === chosen);
   const canFile = credit && !credit.categoryId && !credit.isSplit && category;
 
   return (
@@ -60,7 +64,7 @@ export function LinkCreditDialog({ refund, focusOnceLinked, ...dialog }: LinkCre
       submitLabel="Link"
       submitDisabled={!credit}
       pending={link.isPending}
-      errors={link.error ? [link.error.message] : []}
+      errors={link.error ? [whyRefused(link.error)] : []}
       onSubmit={() => {
         if (!credit) return;
         const json = { transactionId: credit.id, fileCredit: Boolean(canFile) && isFiled };
@@ -100,7 +104,7 @@ export function LinkCreditDialog({ refund, focusOnceLinked, ...dialog }: LinkCre
           }
           value={credit?.id ?? null}
           onChange={setChosen}
-          choices={(credits.data ?? []).map((each) => {
+          choices={found.map((each) => {
             const name = each.payeeName ?? each.originalDescription ?? 'No payee';
             return {
               value: each.id,
