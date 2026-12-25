@@ -1,5 +1,5 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { compareReports } from '@/shared/compared-report';
 import { compareQuery, compareRange } from '@/shared/comparison';
@@ -464,6 +464,44 @@ it('opens the lines of the days the server counted, on another day than here', a
   const other = await screen.findByRole('dialog', { name: 'Spending: Food' });
   expect(await within(other).findByText('Line 131')).toBeTruthy();
   expect(other.textContent).toContain('$53.00');
+});
+
+it('asks for no lines by the dates of the report before, while the next one is loading', async () => {
+  const asked = serve(lines);
+  const answer = fetch;
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const isHeld = vi.fn();
+  vi.stubGlobal('fetch', async (input: string) => {
+    if (/reports\?.*last-1-month/.test(input)) {
+      isHeld();
+      await released;
+    }
+    return answer(input);
+  });
+  const history = createMemoryHistory({
+    initialEntries: [
+      `/reports?date=last-1-month&compare=prior&currency=CAD&group=${food}`,
+      '/reports?date=recent-1-month&compare=prior',
+    ],
+  });
+  render(<App router={createAppRouter(history)} />);
+  await table(byCategory);
+  await act(async () => history.back());
+  await waitFor(() => expect(isHeld).toHaveBeenCalled());
+  // Time enough to ask, for a page that did not wait.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const datesAsked = () =>
+    asked
+      .filter(({ pathname }) => pathname === '/api/reports/lines')
+      .map(({ searchParams }) => searchParams.get('date'));
+  expect(datesAsked()).toEqual([]);
+  release();
+  const panel = await screen.findByRole('dialog', { name: 'Spending: Food' });
+  expect(await within(panel).findByText('Line 104')).toBeTruthy();
+  expect(new Set(datesAsked())).toEqual(new Set(['2026-04-01..2026-04-30']));
 });
 
 it('names a saved comparison with its months as they are written', async () => {
