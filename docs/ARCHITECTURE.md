@@ -32,6 +32,9 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   reference.ts         the lists of accounts, categories, tags and payees behind the pickers
   reports.ts           report data from ledger lines; see "Reports"
   names.ts             the keys that keep names unique, and accent-free text for searching
+  rules.ts             what a rule is, and the engine that runs rules; see "Rules"
+  text-pattern.ts      regular expressions that somebody typed, matched in linear time
+  exclusions.ts        what a new category does to the exclusions of a line
   <feature>.ts         request/response schemas and types for one feature
 src/db/
   schema/<feature>.ts  Drizzle tables (complete schema lands in the foundation PR)
@@ -254,6 +257,56 @@ outside the database transaction, call `await emit('transactions.changed', …)`
 when the server starts and then once a day. One that fails, is cut short or takes over ten minutes
 runs again within the hour, so it must be safe to repeat.
 
+**Rules.** A rule says what to look for and what to change. `src/shared/rules.ts` has their form and
+the engine, `runRules`: given rules and one row it says what changes, and which rule decided on each
+field. It is pure and never throws. Imports, new entries by hand, previews and runs over what is there
+already (`src/server/features/rules/run.ts`) all use it, so a run does exactly what its preview showed.
+
+- From the top down, the first rule to name a field decides on it, and tags add up. A rule with
+  `stopProcessing` that matches ends the run for that row. Every rule sees the row as it was before
+  any of them, so a rule never matches the payee that another one has just given.
+- Asked for one rule only, a run writes what that rule decides. The rules above it still go first.
+- Text is compared without case, accents and repeated spaces (`matchText`). The words of a group must
+  all be there in their order, and any one group will do. "Bank text" is `original_description`. An
+  entry by hand has none, so the payee stands in for it. An entry by hand is a transaction with
+  neither a bank text nor an import.
+- A regular expression goes through `readPattern` and never through `RegExp`, which a short pattern
+  can keep busy for years. It works on the text as it is compared, reads its first 200 characters,
+  and has no references back and no looking around. Never build SQL from a pattern.
+- An amount is a direction and a size: "out, more than 50" is every amount below -50.00. `between`
+  includes both ends. Zero is neither in nor out. Sizes are in the currency of the account.
+- A field the owner set by hand stays as it is, whatever happens to the others, unless
+  `overwriteManual` is set. A note is only added where there is none, also then. A side of a linked
+  transfer keeps its category.
+- An exclusion that a rule names wins over the one a transfer category brings, also when two
+  different rules give them. One that is the same as what the category brings is the category's, and
+  goes when that does.
+- Rules leave splits alone, both the whole and its parts. Those were divided on purpose.
+- Stored rules are read with `readRule`. One that it cannot read does not run, and the list says so. A
+  category, tag or account that is gone is left out of the rule, and never makes it match more.
+- `POST /api/rules/preview` gives counts, samples and a `token`. `POST /api/rules/apply` takes the
+  token, and answers 409 `preview_outdated` when it would no longer do the same. There is no undo:
+  the owner agrees to the counts first.
+- `match_count` counts the transactions a rule decided something about, in real runs only.
+
+What an import or a sync can rely on:
+
+- Emitting `import.normalise` runs the rules, in the phase `rules`, over the drafts as earlier phases
+  left them. They may change `payeeName`, `categoryId`, `tagIds`, `notes`, `reviewed` and the two
+  exclusions, and replace what the file said, except a note. They never change the account, date,
+  amount, status, ids or `originalDescription`.
+- A category from a rule comes with `categorySource: 'rule'`. An exclusion is only set when a rule
+  names it. Leave the others out, and `createTransaction` works them out from the category.
+- Save drafts as `import`, not as `manual`: `manual_fields` then stays empty, and rules may change the
+  rows later on.
+- Nothing is saved or counted by this, so a preview can be made as often as needed, each time from
+  fresh drafts. A rule that changes in the meantime only counts once the preview is made again.
+- `ruleIds` on a draft names the rules that decided something. Once the drafts are saved, put those of
+  all of them, repeats included, in the `ruleIds` of `transactions.changed`, and they are counted.
+- Rules do not run on `transactions.changed`, except for what the owner has just entered (`isNew`),
+  and then only those with `applyToManual`. An edit never runs them: it would bring back a tag that
+  the owner has just taken off.
+
 **Merging and deleting.** The database refuses to delete a category or payee that is in use. First
 call `reassignCategory`, `reassignPayee` or `reassignTag` from `src/server/lib/reassign.ts`, with the
 replacement or null. They change every record that refers to it, soft-deleted transactions
@@ -264,7 +317,9 @@ tells the owner what refers to a record before it goes. Merge a category only in
 kind, because the exclusions of a transfer differ, and never take a transfer category away without
 another in its place. A filter with a category also covers what is under it. When that moves
 elsewhere, give its ids as `released`, and the filters name them from then on. Rules hold a payee's name, not its id: call `renamePayeeInRules` when
-it changes. Tell others with `emitChanged(db, ids)`. Ids inside longer text, such as a `dedupe_key`,
+it changes, which also reaches the rules that look for exactly that payee. An account that is deleted
+stays in the rules for it: such a rule finds nothing there, and the owner is told. Tell others with
+`emitChanged(db, ids)`. Ids inside longer text, such as a `dedupe_key`,
 are not replaced.
 
 **Seed modules.** Add `src/db/seed/<feature>.ts` exporting `(context: SeedContext) => void` and list it

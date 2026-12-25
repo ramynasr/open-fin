@@ -297,6 +297,19 @@ export interface StoredRule {
   actions: unknown;
 }
 
+/** What a rule refers to and is no longer there. */
+export function goneRecords(
+  { accountIds = [] }: RuleConditions,
+  { categoryId, addTagIds = [] }: RuleActions,
+  known: KnownRecords,
+): RuleProblem[] {
+  const problems: RuleProblem[] = [];
+  if (accountIds.some((id) => !known.accountIds.has(id))) problems.push('account_gone');
+  if (categoryId && !known.categories.has(categoryId)) problems.push('category_gone');
+  if (addTagIds.some((id) => !known.tagIds.has(id))) problems.push('tag_gone');
+  return problems;
+}
+
 /** Reads what was stored, however long ago, and says what is wrong with it. */
 export function readRule(
   rule: StoredRule,
@@ -307,12 +320,7 @@ export function readRule(
   if (!conditions.success || !actions.success) {
     return { conditions: null, actions: null, problems: ['unreadable'] };
   }
-  const { accountIds = [] } = conditions.data;
-  const { categoryId, addTagIds = [] } = actions.data;
-  const problems: RuleProblem[] = [];
-  if (accountIds.some((id) => !known.accountIds.has(id))) problems.push('account_gone');
-  if (categoryId && !known.categories.has(categoryId)) problems.push('category_gone');
-  if (addTagIds.some((id) => !known.tagIds.has(id))) problems.push('tag_gone');
+  const problems = goneRecords(conditions.data, actions.data, known);
   if (!rule.stopProcessing && !doesSomething(actions.data)) problems.push('no_action');
   return { conditions: conditions.data, actions: actions.data, problems };
 }
