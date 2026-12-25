@@ -80,6 +80,14 @@ export interface Picked {
 }
 export type RecordList = (typeof excludable)[number];
 
+/** The word for one record of each list, as in a search, a chip or the grouping of a report. */
+export const recordLists = {
+  account: 'accounts',
+  category: 'categories',
+  tag: 'tags',
+  payee: 'payees',
+} as const satisfies Record<string, RecordList>;
+
 /** Where a filter keeps the records of each list. */
 export const recordFields = {
   accounts: { ids: 'accountIds' },
@@ -146,6 +154,21 @@ export function withPicked(
     ...(turned.length > 0 && { exclude: turned }),
     ...(Object.keys(apart).length > 0 && { except: apart }),
   };
+}
+
+/** What a filter in a URL can hold: a longer one would not fit beside the rest of the request. */
+export const mostRecords = 300;
+export const longestText = 300;
+
+/** Why a filter is too much for a URL, or null when it is not. */
+export function tooMuchFor(filter: Filter): string | null {
+  if ((filter.text?.length ?? 0) > longestText) {
+    return `This text is too long. ${longestText} characters is the most`;
+  }
+  const count = excludable
+    .flatMap((list) => Object.values(pickedIn(filter, list)))
+    .reduce((sum, { ids, own }) => sum + ids.length + own.length, 0);
+  return count > mostRecords ? `This names too many records. ${mostRecords} is the most` : null;
 }
 
 type FieldsOf<List extends RecordList> =
@@ -323,6 +346,10 @@ function readParams(values: Record<string, unknown>): { filter: Filter; unreadab
 export const filterFromParams = (values: Record<string, unknown>): Filter =>
   readParams(values).filter;
 
+/** The names of the parts that `filterFromParams` leaves out, for a page to say so. */
+export const unreadableParams = (values: Record<string, unknown>): string[] =>
+  readParams(values).unreadable;
+
 /** The same filter without empty parts, for example a list of accounts with nothing in it. */
 export const tidyFilter = (filter: Filter): Filter => filterFromParams(filterToParams(filter));
 
@@ -367,6 +394,8 @@ export const filterQuery = z
         message: 'Not a filter this can be read as',
       });
     }
+    const message = tooMuchFor(filter);
+    if (message) context.addIssue({ code: 'custom', message });
     return filter;
   });
 

@@ -8,8 +8,11 @@ import {
   filterSchema,
   filterSearch,
   filterToParams,
+  longestText,
+  mostRecords,
   tidyFilter,
   toLedgerFilter,
+  unreadableParams,
 } from './filters.ts';
 
 const [a, b] = ['01890000-0000-7000-8000-00000000000a', '01890000-0000-7000-8000-00000000000b'];
@@ -119,7 +122,20 @@ describe('a filter in the URL', () => {
     const params = Object.fromEntries(new URLSearchParams(`${url}&q=tea`));
     expect(filterFromParams(params)).toEqual({ text: 'tea' });
     expect(filterSearch(params)).toEqual({ q: 'tea' });
+    expect(unreadableParams(params)).toEqual([url.split('=')[0]]);
     expect(filterQuery.safeParse(params).success).toBe(false);
+  });
+
+  it('has a most of records and of text, which the server refuses to go over', () => {
+    const ids = (count: number) =>
+      Array.from({ length: count }, (_, index) => a.slice(0, -4) + String(1000 + index)).join('.');
+    const ends = (params: object) => filterQuery.safeParse(params).success;
+    expect(ends({ payee: ids(mostRecords - 1), category: b, q: 'x'.repeat(longestText) })).toBe(
+      true,
+    );
+    // Those left out count too.
+    expect(ends({ payee: ids(mostRecords), category: `not.${b}` })).toBe(false);
+    expect(ends({ q: 'x'.repeat(longestText + 1) })).toBe(false);
   });
 
   it('can be part of a longer query', () => {
