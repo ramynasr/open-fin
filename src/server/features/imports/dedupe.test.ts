@@ -289,3 +289,44 @@ it('compares many rows of one amount and day with texts of their own quickly', (
   expect(performance.now() - start).toBeLessThan(5000);
   expect(new Set(found).size).toBe(20_000);
 });
+
+it('compares many pending rows whose amounts changed quickly', () => {
+  const names = Array.from(
+    { length: 4000 },
+    (_, i) =>
+      `shop ${i
+        .toString(4)
+        .padStart(6, '0')
+        .replaceAll(/./g, (digit) => 'abcd'[Number(digit)] ?? '')}`,
+  );
+  const many = names.map((description, i) => row({ description, amount: -1000 - i }));
+  const known = names.map((payeeName, i) =>
+    stored(String(i), {
+      ...{ payeeName, description: payeeName, pending: true },
+      amount: -9e5 - i,
+    }),
+  );
+  const start = performance.now();
+  const found = compare(many, known.toReversed());
+  expect(performance.now() - start).toBeLessThan(1000);
+  expect(found).toEqual(names.map((_, i) => `match ${i} amount_changed`));
+});
+
+it('takes the removed row with the same content when several had the same id', () => {
+  const texts = ['TINY KETTLE CAFE', 'OTHER'];
+  const gone = texts.map((description, i) => ({
+    ...{ id: String(i), accountId: 'a', externalId: 'X' },
+    fingerprint: `${row({ description }).key}:0`,
+  }));
+  for (const tombstones of [gone, gone.toReversed()]) {
+    for (const withId of [0, 1]) {
+      // The other row has no id, and is known by its content.
+      const rows = texts.map((description, i) =>
+        row({ description, externalId: i === withId ? 'X' : null }),
+      );
+      const known = { stored: [], tombstones, periods: new Map(), idsUnstable: false };
+      const found = compareRows(rows, known).map(({ tombstone }) => tombstone?.id);
+      expect(found).toEqual(['0', '1']);
+    }
+  }
+});

@@ -134,6 +134,9 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
       a.line - b.line,
   );
   const stored = known.stored.toSorted((a, b) => order(a.date, b.date) || order(a.id, b.id));
+  const tombstones = known.tombstones.toSorted(
+    (a, b) => order(a.fingerprint ?? '', b.fingerprint ?? '') || order(a.id ?? '', b.id ?? ''),
+  );
 
   const settle = (row: Incoming, existing: Stored) => {
     claimed.add(existing);
@@ -167,10 +170,9 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
 
   if (!known.idsUnstable) {
     const byId = new Map(stored.flatMap((item) => item.externalIds.map((id) => [id, item])));
-    const buried = new Map(
-      known.tombstones.flatMap((item) =>
-        item.externalId ? [[`${item.accountId}|${item.externalId}`, item]] : [],
-      ),
+    const buried = Map.groupBy(
+      tombstones.filter((item) => item.externalId),
+      (item) => `${item.accountId}|${item.externalId}`,
     );
     const withId = sorted.filter((row) => row.externalId !== null);
     const groups = Map.groupBy(withId, (row) => `${row.accountId}|${row.externalId}`);
@@ -180,8 +182,11 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
       const isOther = (row: Incoming, item: Stored) =>
         item.amount !== row.amount &&
         (daysBetween(item.date, row.date) > matchDays || saysOther(row, item));
-      const tombstone = buried.get(id);
       if (!row) continue;
+      // Several removed rows can have had the id. The one with the same content is this one.
+      const gone = buried.get(id) ?? [];
+      const tombstone =
+        gone.find(({ fingerprint }) => fingerprint && keyOf(fingerprint) === row.key) ?? gone[0];
       if (same.length > 1 || (existing && isOther(row, existing)))
         for (const each of same) distrusted.add(each);
       else if (existing && !claimed.has(existing)) settle(row, existing);
@@ -193,7 +198,7 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
     ...stored.flatMap((item) =>
       item.fingerprints.map((print) => ({ print, item, tombstone: null })),
     ),
-    ...known.tombstones.flatMap((tombstone) =>
+    ...tombstones.flatMap((tombstone) =>
       tombstone.fingerprint ? [{ print: tombstone.fingerprint, item: null, tombstone }] : [],
     ),
   ].sort((a, b) => occurrenceOf(a.print) - occurrenceOf(b.print));
@@ -235,37 +240,76 @@ function coverage(rows: Incoming[], known: Known): Known['periods'] {
 
 type Settle = (row: Incoming, existing: Stored) => void;
 
-/** Transactions of one amount and day that are alike in all that a match depends on. */
+/** Transactions that are alike in all that a match depends on. */
 interface Alike {
-  words: Set<string>;
+  words: Words;
   /** The next one to claim is the last. */
   items: Stored[];
 }
-/** So many different texts are compared for one amount and day. No bank comes near it. */
+/**
+ * So many different texts of one day are compared word by word, besides those with the same words.
+ * No bank comes near it.
+ */
 const maxTexts = 40;
+
+interface Words {
+  all: Set<string>;
+  /** The same for texts with the same words. */
+  key: string;
+}
+const readWords = (...texts: (string | null)[]): Words => {
+  const all = wordsOf(...texts);
+  return { all, key: [...all].sort().join(' ') };
+};
+
+/** Finds candidates without comparing every row with every transaction. */
+interface Place {
+  groups: Alike[];
+  byWords: Map<string, Alike[]>;
+}
+function groupAlike(items: Stored[], placeOf: (item: Stored) => string): Map<string, Place> {
+  const kind = (item: Stored) =>
+    JSON.stringify([
+      ...[item.byHand, item.pending, item.externalIds.length > 0],
+      readWords(item.payeeName, item.text).key,
+    ]);
+  return new Map(
+    [...Map.groupBy(items, placeOf)].map(([place, items]) => {
+      const kinds = [...Map.groupBy(items, kind)].sort(([a], [b]) => order(a, b));
+      const groups = kinds.map(([, items]): Alike => {
+        const [{ payeeName, text } = { payeeName: null, text: null }] = items;
+        return { words: readWords(payeeName, text), items: items.reverse() };
+      });
+      return [place, { groups, byWords: Map.groupBy(groups, ({ words }) => words.key) }];
+    }),
+  );
+}
+
+/** Takes the first one that passes out of the groups, those with the same words first. */
+function claim(
+  place: Place | undefined,
+  words: Words,
+  test: (item: Stored, alike: boolean) => boolean,
+): Stored | undefined {
+  if (!place) return;
+  const { groups, byWords } = place;
+  const same = byWords.get(words.key) ?? [];
+  const found = [...same, ...groups.slice(0, maxTexts)].find((group) => {
+    const item = group.items.at(-1);
+    return item && test(item, sharesWords(words.all, group.words.all));
+  });
+  const item = found?.items.pop();
+  if (found?.items.length === 0) groups.splice(groups.indexOf(found), 1);
+  return item;
+}
+
+const daysAround = (date: string, days: number) =>
+  days ? [addDays(date, -days), addDays(date, days)] : [date];
 
 /** The same payee first, and then the nearest day. */
 function matchNearby(rows: Incoming[], known: Known, claimed: Set<Stored>, settle: Settle) {
   const free = known.stored.filter((item) => !item.deleted && !claimed.has(item));
-  const byDay = new Map(
-    [...Map.groupBy(free, (item) => `${item.accountId}|${item.amount}|${item.date}`)].map(
-      ([day, items]) => {
-        const kind = (item: Stored) =>
-          JSON.stringify([
-            ...[item.byHand, item.pending, item.externalIds.length > 0],
-            ...[...wordsOf(item.payeeName, item.text)].sort(),
-          ]);
-        const groups = [...Map.groupBy(items, kind)].sort(([a], [b]) => order(a, b));
-        return [
-          day,
-          groups.map(([, items]): Alike => {
-            const [{ payeeName, text } = { payeeName: null, text: null }] = items;
-            return { words: wordsOf(payeeName, text), items: items.reverse() };
-          }),
-        ];
-      },
-    ),
-  );
+  const byDay = groupAlike(free, (item) => `${item.accountId}|${item.amount}|${item.date}`);
 
   const canBe = (row: Incoming, item: Stored, days: number, alike: boolean) => {
     if (item.byHand) return true;
@@ -278,21 +322,17 @@ function matchNearby(rows: Incoming[], known: Known, claimed: Set<Stored>, settl
   const amounts = new Set(free.map((item) => `${item.accountId}|${item.amount}`));
   let open = rows
     .filter((row) => amounts.has(`${row.accountId}|${row.amount}`))
-    .map((row) => ({ row, words: wordsOf(row.text) }));
+    .map((row) => ({ row, words: readWords(row.text) }));
   for (const wantsAlike of [true, false]) {
     for (let days = 0; days <= matchDays; days++) {
       open = open.filter(({ row, words }) => {
-        const dates = days ? [addDays(row.date, -days), addDays(row.date, days)] : [row.date];
-        for (const date of dates) {
-          const groups = byDay.get(`${row.accountId}|${row.amount}|${date}`) ?? [];
-          const at = groups.slice(0, maxTexts).findIndex((group) => {
-            const item = group.items.at(-1);
-            const alike = sharesWords(words, group.words);
-            return item && (alike || !wantsAlike) && canBe(row, item, days, alike);
-          });
-          const item = groups[at]?.items.pop();
+        for (const date of daysAround(row.date, days)) {
+          const item = claim(
+            byDay.get(`${row.accountId}|${row.amount}|${date}`),
+            words,
+            (item, alike) => (alike || !wantsAlike) && canBe(row, item, days, alike),
+          );
           if (!item) continue;
-          if (groups[at]?.items.length === 0) groups.splice(at, 1);
           settle(row, item);
           return false;
         }
@@ -304,23 +344,23 @@ function matchNearby(rows: Incoming[], known: Known, claimed: Set<Stored>, settl
 
 /** A tip or a deposit changes the amount between the day a card is used and the day it posts. */
 function matchChanged(rows: Incoming[], known: Known, claimed: Set<Stored>, settle: Settle) {
-  const waiting = known.stored
-    .filter((item) => item.pending && !item.deleted && !claimed.has(item))
-    .map((item) => ({ item, words: wordsOf(item.payeeName, item.text) }));
-  if (waiting.length === 0) return;
-  for (const row of rows) {
-    if (row.pending) continue;
-    const rowWords = wordsOf(row.text);
-    const [nearest] = waiting
-      .filter(
-        ({ item, words }) =>
-          !claimed.has(item) &&
-          item.accountId === row.accountId &&
-          Math.sign(item.amount) === Math.sign(row.amount) &&
-          daysBetween(item.date, row.date) <= matchDays &&
-          sharesWords(rowWords, words),
-      )
-      .sort((a, b) => daysBetween(a.item.date, row.date) - daysBetween(b.item.date, row.date));
-    if (nearest) settle(row, nearest.item);
+  const placeOf = (item: { accountId: string; amount: number }, date: string) =>
+    `${item.accountId}|${Math.sign(item.amount)}|${date}`;
+  const waiting = groupAlike(
+    known.stored.filter((item) => item.pending && !item.deleted && !claimed.has(item)),
+    (item) => placeOf(item, item.date),
+  );
+  if (waiting.size === 0) return;
+  let open = rows.filter((row) => !row.pending).map((row) => ({ row, words: readWords(row.text) }));
+  for (let days = 0; days <= matchDays; days++) {
+    open = open.filter(({ row, words }) => {
+      for (const date of daysAround(row.date, days)) {
+        const item = claim(waiting.get(placeOf(row, date)), words, (_, alike) => alike);
+        if (!item) continue;
+        settle(row, item);
+        return false;
+      }
+      return true;
+    });
   }
 }
