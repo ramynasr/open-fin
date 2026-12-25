@@ -240,7 +240,7 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
   /** A picker takes "none" as one of its values; the filter has a field of its own for it. */
   const picked = (
     key: 'accountIds' | 'categoryIds' | 'tagIds' | 'payeeIds',
-    noneKey?: 'uncategorised' | 'untagged',
+    noneKey?: 'uncategorised' | 'untagged' | 'noPayee',
   ) => ({
     multiple: true as const,
     placeholder: 'Any',
@@ -294,7 +294,10 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
       />,
     ],
     tag: ['Tag', <TagPicker key="tag" label="Tag" allowNone {...picked('tagIds', 'untagged')} />],
-    payee: ['Payee', <PayeePicker key="payee" label="Payee" {...picked('payeeIds')} />],
+    payee: [
+      'Payee',
+      <PayeePicker key="payee" label="Payee" allowNone {...picked('payeeIds', 'noPayee')} />,
+    ],
     date: [
       'Date',
       <DateRangePicker

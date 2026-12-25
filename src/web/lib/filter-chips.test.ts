@@ -16,6 +16,7 @@ describe('filter chips', () => {
       { tagIds: [testId(31)], untagged: true, exclude: ['tags'] },
     ],
     ['Payee: Unknown', { payeeIds: [testId(99)] }],
+    ['Payee: all except No payee', { noPayee: true, exclude: ['payees'] }],
     ['Date: Last quarter', { dates: { kind: 'last-full', count: 1, unit: 'quarter' } }],
     ['Amount: 10.00 to 1,250.00', { minAmount: 1000, maxAmount: 125_000 }],
     ['Amount: 10.00 or more', { minAmount: 1000 }],

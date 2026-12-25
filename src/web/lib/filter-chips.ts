@@ -18,6 +18,7 @@ const typeOf = {
   tagIds: 'tag',
   untagged: 'tag',
   payeeIds: 'payee',
+  noPayee: 'payee',
   dates: 'date',
   minAmount: 'amount',
   maxAmount: 'amount',
@@ -129,7 +130,7 @@ export function filterChips(
       picked('category', filter.categoryIds, filter.uncategorised && 'Uncategorised'),
     ),
     tag: prefixed('Tag', picked('tag', filter.tagIds, filter.untagged && 'Untagged')),
-    payee: prefixed('Payee', picked('payee', filter.payeeIds)),
+    payee: prefixed('Payee', picked('payee', filter.payeeIds, filter.noPayee && 'No payee')),
     date: dates && `Date: ${describeRange(dates)}`,
     amount: prefixed(
       'Amount',

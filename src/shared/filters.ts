@@ -27,6 +27,7 @@ export const filterSchema = z
     tagIds: ids,
     untagged: z.boolean().optional(),
     payeeIds: ids,
+    noPayee: z.boolean().optional(),
     exclude: z.array(z.enum(excludable)).optional(),
     dates: dateRangeSpec.optional(),
     minAmount: size,
@@ -45,7 +46,7 @@ export const filterSchema = z
   });
 export type Filter = z.infer<typeof filterSchema>;
 
-/** Stands for "without a category" or "without a tag" among ids, in URLs and in pickers. */
+/** Stands for "without a category", tag or payee among ids, in URLs and in pickers. */
 export const none = 'none';
 
 /**
@@ -61,7 +62,7 @@ interface Param<Field extends keyof Filter = keyof Filter> {
 
 function picked<
   Key extends 'accountIds' | 'categoryIds' | 'tagIds' | 'payeeIds',
-  NoneKey extends 'uncategorised' | 'untagged' = never,
+  NoneKey extends 'uncategorised' | 'untagged' | 'noPayee' = never,
 >(
   name: (typeof excludable)[number],
   key: Key,
@@ -134,7 +135,7 @@ const params = {
   account: picked('accounts', 'accountIds'),
   category: picked('categories', 'categoryIds', 'uncategorised'),
   tag: picked('tags', 'tagIds', 'untagged'),
-  payee: picked('payees', 'payeeIds'),
+  payee: picked('payees', 'payeeIds', 'noPayee'),
   date: {
     fields: ['dates'],
     write: ({ dates }) => dates && writeDates(dates),

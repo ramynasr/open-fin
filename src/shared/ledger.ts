@@ -70,6 +70,8 @@ export interface LedgerFilter {
   /** Adds lines without a tag to the ones `tagIds` finds. */
   untagged?: boolean;
   payeeIds?: string[];
+  /** Adds lines without a payee to the ones `payeeIds` finds. */
+  noPayee?: boolean;
   /** Turns these filters around, to keep everything they do not match. */
   exclude?: ('accounts' | 'categories' | 'tags' | 'payees')[];
   from?: string | null;

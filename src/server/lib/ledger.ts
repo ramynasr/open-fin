@@ -189,7 +189,7 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
         : undefined,
       filter.untagged && sql`not exists (select 1 ${ownTags})`,
     ),
-    pick('payees', anyOf(payeeId, filter.payeeIds)),
+    pick('payees', anyOf(payeeId, filter.payeeIds), filter.noPayee && isNull(payeeId)),
     from ? gte(date, from) : undefined,
     to ? lte(date, to) : undefined,
     minAmount === undefined ? undefined : gte(size, minAmount),

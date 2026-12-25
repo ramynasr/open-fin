@@ -95,6 +95,9 @@ describe('the lines found for a URL', () => {
     ['payee={bakery}', ['bread']],
     // Lines without a payee are not of this payee either.
     ['payee=not.{bakery}', but('bread')],
+    ['payee=none', but('bread')],
+    ['payee={bakery}.none', all],
+    ['payee=not.none', ['bread']],
     ['amount=1500..', ['toffee', 'fuel', 'parcel']],
     ['amount=..1000', ['bread', 'refund', 'payment']],
     ['amount=1000..1500', ['refund', 'parcel']],
