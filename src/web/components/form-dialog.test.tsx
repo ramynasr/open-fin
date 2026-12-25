@@ -65,6 +65,15 @@ describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
+  it('can be closed but not sent while there is nothing to send yet', () => {
+    const { onOpenChange, onSubmit } = open({ submitDisabled: true });
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true);
+    submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+    press('Cancel');
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
   it('lists what has to be put right', () => {
     open({ errors: ['Enter a name.', 'Choose a colour.'] });
     expect(screen.getByRole('alert').textContent).toContain('Enter a name.Choose a colour.');

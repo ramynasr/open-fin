@@ -16,10 +16,12 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type Ref,
   useCallback,
   useEffect,
   useEffectEvent,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -73,7 +75,13 @@ export interface TableSection {
   pinned?: boolean;
 }
 
+export interface DataTableHandle {
+  /** Makes a row the active one and scrolls to it. The caller decides what gets the focus. */
+  showRow: (id: string) => void;
+}
+
 export interface DataTableProps<T extends object> {
+  ref?: Ref<DataTableHandle>;
   /** Accessible name of the table. */
   label: string;
   rows: readonly T[];
@@ -205,6 +213,7 @@ function isOutsideWindow(element: HTMLElement | null): boolean {
  * frame. The table is one Tab stop: arrow keys move the active row, Space selects, Enter opens.
  */
 export function DataTable<T extends object>({
+  ref,
   label,
   rows,
   columns,
@@ -388,6 +397,13 @@ export function DataTable<T extends object>({
     showInWindow(target.key);
   }
 
+  useImperativeHandle(ref, () => ({
+    showRow(id) {
+      const position = rowItems.findIndex(({ key }) => key === id);
+      if (position !== -1) moveTo(position);
+    },
+  }));
+
   function handleKeyDown(event: KeyboardEvent<HTMLTableElement>) {
     // Keys pressed in a control inside a cell belong to that control.
     if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey) {
@@ -477,7 +493,10 @@ export function DataTable<T extends object>({
             style={{ minWidth: asCards ? undefined : minWidth }}
             onKeyDown={handleKeyDown}
             onFocus={(event) => {
-              if (event.target === event.currentTarget) ensureActive();
+              if (event.target === event.currentTarget) return ensureActive();
+              // From a control in a row, the arrow keys go on from that row.
+              const row = event.target.closest<HTMLElement>('[data-row]');
+              if (row?.dataset.row) setActiveId(row.dataset.row);
             }}
           >
             <colgroup>

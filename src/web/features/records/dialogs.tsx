@@ -113,7 +113,7 @@ export function DeleteDialog(props: DeleteDialogProps) {
   const button = useRef<HTMLButtonElement>(null);
   // The change makes every count out of date at once, while this dialog is still there.
   const isDeleted = useRef(false);
-  const { data, isError, refetch, isFetching } = useQuery(
+  const { data, isError, failureCount, refetch, isFetching } = useQuery(
     featureQuery({
       queryKey: [feature, 'usage', record.id],
       dependsOn: holders,
@@ -122,6 +122,8 @@ export function DeleteDialog(props: DeleteDialogProps) {
       gcTime: 0,
     }),
   );
+  // An earlier answer stays when a later check fails, or while that is tried again.
+  const known = isError || failureCount > 0 ? undefined : data;
   const change = useRecordChange(feature, () => {
     isDeleted.current = true;
     toast.success(`${record.name} is deleted`);
@@ -136,7 +138,6 @@ export function DeleteDialog(props: DeleteDialogProps) {
   }, [needsReplacement]);
 
   function submit() {
-    if (!data) return;
     if (needsReplacement && !chosen) {
       setIsMissing(true);
       button.current?.focus();
@@ -151,16 +152,17 @@ export function DeleteDialog(props: DeleteDialogProps) {
       submitLabel={`Delete ${nouns[feature]}`}
       destructive
       pending={change.isPending}
+      submitDisabled={!known}
       errors={change.error ? [change.error.message] : []}
       onSubmit={submit}
     >
       {isError && !isFetching ? (
         <ErrorState title="Its use could not be checked" onRetry={() => refetch()} />
-      ) : !data ? (
+      ) : !known ? (
         <LoadingState label="Checking what uses it" />
       ) : (
         <>
-          <p>{describeUsage(data)}</p>
+          <p>{describeUsage(known)}</p>
           {needsReplacement && (
             <Field
               label="Use this instead"
@@ -173,11 +175,11 @@ export function DeleteDialog(props: DeleteDialogProps) {
                   ref: button,
                   'aria-invalid': isMissing && !chosen,
                 },
-                data,
+                known,
               )}
             </Field>
           )}
-          {consequence?.(data, chosen)}
+          {consequence?.(known, chosen)}
         </>
       )}
     </FormDialog>
@@ -195,6 +197,10 @@ interface NameFieldProps {
   saveError: Error | null;
   /** The record as it is, when it could be merged into the one that has the name. */
   self?: { name: string };
+  /** Whether anything else in the form was changed. A merge leaves that out. */
+  hasOtherChanges?: boolean;
+  /** What else a merge means for the record that is kept. */
+  mergeNote?: (kept: string) => string;
   merge: (toId: string) => Promise<unknown>;
   onMerged: (toId: string) => void;
 }
@@ -226,7 +232,13 @@ export function NameField(props: NameFieldProps) {
         open={isAsking && !!other}
         onOpenChange={setIsAsking}
         title={`Merge ${self?.name} into ${other?.name}?`}
-        description={`Everything that uses ${self?.name} moves to ${other?.name}, and ${self?.name} disappears. This cannot be undone.`}
+        description={
+          <>
+            Everything that uses {self?.name} moves to {other?.name}, and {self?.name} disappears.
+            {other && props.mergeNote && ` ${props.mergeNote(other.name)}`}
+            {props.hasOtherChanges && ' Your other changes are not kept.'} This cannot be undone.
+          </>
+        }
         confirmLabel="Merge"
         pending={change.isPending}
         onConfirm={() =>

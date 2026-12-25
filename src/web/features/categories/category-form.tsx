@@ -72,6 +72,7 @@ export function CategoryForm(props: CategoryFormProps) {
   );
   const parent = tree.byId.get(watch('parentId') ?? '');
   const isSystem = Boolean(category?.systemKey);
+  const hasOtherChanges = Boolean(formState.dirtyFields.colour || formState.dirtyFields.icon);
   // Two at the top level can be of different kinds, which cannot be merged.
   const canMerge =
     !isSystem && tree.byId.get(clashIn(change.error)?.id ?? '')?.kind === category?.kind;
@@ -97,6 +98,7 @@ export function CategoryForm(props: CategoryFormProps) {
             readOnly={isSystem}
             saveError={change.error}
             self={canMerge ? category : undefined}
+            hasOtherChanges={hasOtherChanges}
             merge={(toId) => mergeCategory(category?.id ?? '', toId)}
             onMerged={(toId) => {
               close();

@@ -1,8 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { useState } from 'react';
+import { createRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { noRows, type RowSelection } from '@/web/lib/row-selection';
-import { type DataColumn, DataTable, type DataTableProps } from './data-table';
+import {
+  type DataColumn,
+  DataTable,
+  type DataTableHandle,
+  type DataTableProps,
+} from './data-table';
 
 interface Row {
   id: string;
@@ -246,6 +251,42 @@ describe('keyboard', () => {
       expect(activeRow()).toBe('r225');
       expect(frame().scrollTop).toBe(9000);
     }
+  });
+
+  it('goes on from the row whose control had the focus', () => {
+    show({
+      rows: many,
+      columns: [
+        ...columns,
+        {
+          id: 'edit',
+          header: 'Edit',
+          cell: (row) => <button type="button">Edit {row.payee}</button>,
+        },
+      ],
+    });
+    fireEvent.focus(grid());
+    fireEvent.focus(screen.getByRole('button', { name: 'Edit P7' }));
+    fireEvent.focus(grid());
+    expect(activeRow()).toBe('r7');
+    press('ArrowDown');
+    expect(activeRow()).toBe('r8');
+  });
+
+  it('goes to a row that the page names, drawn or not', () => {
+    const table = createRef<DataTableHandle>();
+    show({ rows: many, ref: table });
+    const scrollTo = vi.spyOn(frame(), 'scrollTo');
+    act(() => table.current?.showRow('r5'));
+    expect(activeRow()).toBe('r5');
+    act(() => table.current?.showRow('gone'));
+    expect(activeRow(), 'there is no such row').toBe('r5');
+    act(() => table.current?.showRow('r300'));
+    expect(scrollTo).toHaveBeenCalled();
+    frame().scrollTop = 300 * 40;
+    fireEvent.scroll(frame());
+    fireEvent.focus(grid());
+    expect(activeRow()).toBe('r300');
   });
 
   it('scrolls the page as well when the frame is as tall as its rows', () => {

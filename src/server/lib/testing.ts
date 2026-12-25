@@ -2,6 +2,7 @@ import { type Db, openDatabase } from '../../db/client.ts';
 import * as schema from '../../db/schema/index.ts';
 import { named } from '../../shared/names.ts';
 import { type AppOptions, createApp } from '../app.ts';
+import { registerListener } from './hooks.ts';
 import { type ChangedBy, createTransaction, type NewTransaction } from './transactions.ts';
 
 /** An empty database in memory with the real migrations applied. One per test file or test. */
@@ -54,3 +55,16 @@ export const requester =
     const text = await response.text();
     return { status: response.status, body: text ? JSON.parse(text) : null };
   };
+
+/** The ids in each `transactions.changed` that a request causes. */
+export async function heardDuring(request: () => Promise<unknown>): Promise<string[][]> {
+  const heard: string[][] = [];
+  const stopListening = registerListener(
+    'transactions.changed',
+    ({ transactionIds }) => void heard.push(transactionIds.toSorted()),
+    { name: 'test', phase: 'notify' },
+  );
+  await request();
+  stopListening();
+  return heard;
+}

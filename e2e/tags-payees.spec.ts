@@ -1,0 +1,287 @@
+import type { Page } from '@playwright/test';
+import { closeDatabase, openDatabase } from '../src/db/client';
+import { ledgerLines } from '../src/server/lib/ledger';
+import type { Filter } from '../src/shared/filters';
+import type { Reference } from '../src/shared/reference';
+import { expect, test } from './test';
+
+const actions = (page: Page, name: string) =>
+  page.getByRole('button', { name: `Actions for ${name}`, exact: true });
+/** The number of transactions beside a tag or payee. */
+const usage = (page: Page, name: string) =>
+  page.getByRole('link', { name: new RegExp(`^[\\d,]+ transactions? with ${name}$`) });
+const search = (page: Page) => page.getByRole('searchbox');
+const asText = (count: number) => count.toLocaleString('en-CA');
+
+/** Opens the menu of a record and picks an action, all with the keyboard. */
+async function act(page: Page, name: string, action: string) {
+  await actions(page, name).press('Enter');
+  const menu = page.getByRole('menu', { name: `Actions for ${name}`, exact: true });
+  await menu.getByRole('menuitem', { name: action, exact: true }).press('Enter');
+}
+
+/** Picks an option of a picker by typing. */
+async function choose(page: Page, picker: RegExp, option: string) {
+  await page.getByRole('combobox', { name: picker }).press('Enter');
+  await expect(page.getByRole('combobox', { name: /^Search: / })).toBeFocused();
+  await page.keyboard.type(option);
+  await expect(page.getByRole('option', { name: option })).toHaveAttribute('data-highlighted');
+  await page.keyboard.press('Enter');
+}
+
+async function idOf(page: Page, url: string, kind: 'tags' | 'payees', name: string) {
+  const response = await page.request.get(`${url}/api/reference?include=hidden`);
+  const reference = (await response.json()) as Reference;
+  return reference[kind].find((record) => record.name === name)?.id ?? '';
+}
+
+/** The transactions a filter finds, as every report and list reads them. A split is one. */
+function transactionsWith(databasePath: string, filter: Filter): Set<string> {
+  const db = openDatabase(databasePath);
+  try {
+    return new Set(ledgerLines(db, { scope: 'all', ...filter }).map((line) => line.transactionId));
+  } finally {
+    closeDatabase(db);
+  }
+}
+
+test.describe('tags', () => {
+  test.beforeEach(async ({ page, freshApp }) => {
+    await page.goto(`${freshApp.url}/settings/tags`);
+    await expect(actions(page, 'Cottage')).toBeVisible();
+  });
+
+  test('two merged tags become one with the use of both', async ({ page, freshApp }) => {
+    const seattle = await idOf(page, freshApp.url, 'tags', 'Trip: Seattle');
+    const halifax = await idOf(page, freshApp.url, 'tags', 'Trip: Halifax');
+    const both = transactionsWith(freshApp.databasePath, { tagIds: [seattle, halifax] });
+    await expect(usage(page, 'Trip: Halifax')).not.toHaveText(asText(both.size));
+
+    for (const name of ['Trip: Seattle', 'Trip: Halifax']) {
+      await page.getByRole('checkbox', { name: `Select ${name}` }).press('Space');
+    }
+    await page.getByRole('button', { name: 'Merge into one…' }).press('Enter');
+    const merge = page.getByRole('dialog', { name: 'Merge 2 tags' });
+    await expect(page.getByRole('combobox', { name: /^Tag: / })).toBeFocused();
+    await choose(page, /^Tag: /, 'Trip: Halifax');
+    await merge.getByRole('button', { name: 'Merge' }).press('Enter');
+
+    await expect(merge).toHaveCount(0);
+    await expect(actions(page, 'Trip: Seattle')).toHaveCount(0);
+    await expect(page.getByRole('grid', { name: 'Tags' })).toBeFocused();
+    await expect(usage(page, 'Trip: Halifax')).toHaveText(asText(both.size));
+    expect(transactionsWith(freshApp.databasePath, { tagIds: [halifax] })).toEqual(both);
+  });
+
+  test('the keyboard stays in the list after a merge that a taken name led to', async ({
+    page,
+    consoleErrors,
+  }) => {
+    await act(page, 'Trip: Seattle', 'Edit…');
+    const form = page.getByRole('dialog', { name: 'Edit tag' });
+    await form.getByRole('textbox', { name: 'Name' }).fill('trip: halifax');
+    await form.getByRole('button', { name: 'Save' }).press('Enter');
+    await form.getByRole('button', { name: 'Merge into Trip: Halifax…' }).press('Enter');
+    expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 409')]);
+    const question = page.getByRole('alertdialog');
+    await question.getByRole('button', { name: 'Merge' }).press('Enter');
+    await expect(form).toHaveCount(0);
+    await expect(actions(page, 'Trip: Seattle')).toHaveCount(0);
+    await expect(page.getByRole('grid', { name: 'Tags' })).toBeFocused();
+  });
+
+  test('a new tag gets a name of its own', async ({ page, consoleErrors }) => {
+    await page.getByRole('button', { name: 'Add tag' }).press('Enter');
+    const form = page.getByRole('dialog', { name: 'Add a tag' });
+    const name = form.getByRole('textbox', { name: 'Name' });
+    await name.fill('cottagé');
+    await name.press('Enter');
+    await expect(form.getByRole('alert')).toHaveText('“Cottage” already exists');
+    // The browser itself logs each answer that refuses something.
+    expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 409')]);
+    await name.fill('Boat');
+    await name.press('Enter');
+    await expect(form).toHaveCount(0);
+    await expect(actions(page, 'Boat')).toBeVisible();
+  });
+
+  test('a tag says what uses it, and its transactions stay', async ({ page, freshApp }) => {
+    const id = await idOf(page, freshApp.url, 'tags', 'Birthdays');
+    const { size } = transactionsWith(freshApp.databasePath, { tagIds: [id] });
+    const all = transactionsWith(freshApp.databasePath, {}).size;
+    await act(page, 'Birthdays', 'Delete…');
+    const question = page.getByRole('dialog', { name: 'Delete Birthdays?' });
+    await expect(question).toContainText(`Used by ${size} transactions`);
+    await question.getByRole('button', { name: 'Delete tag' }).press('Enter');
+    await expect(question).toHaveCount(0);
+    await expect(actions(page, 'Birthdays')).toHaveCount(0);
+    await expect(page.getByRole('grid', { name: 'Tags' })).toBeFocused();
+    expect(transactionsWith(freshApp.databasePath, {}).size).toBe(all);
+  });
+});
+
+test.describe('payees', () => {
+  const cafe = 'Dapper Marmot Cafe';
+  const iceCream = 'Woolly Radish Ice Cream';
+
+  test.beforeEach(async ({ page, freshApp }) => {
+    await page.goto(`${freshApp.url}/settings/payees`);
+    await expect(actions(page, 'Bills Chequing')).toBeVisible();
+  });
+
+  test('two merged payees become one with the use of both', async ({ page, freshApp }) => {
+    const ids = await Promise.all(
+      [cafe, iceCream].map((name) => idOf(page, freshApp.url, 'payees', name)),
+    );
+    const both = transactionsWith(freshApp.databasePath, { payeeIds: ids });
+    await search(page).fill(iceCream.toUpperCase());
+    await act(page, iceCream, 'Merge into another…');
+    const merge = page.getByRole('dialog', { name: `Merge ${iceCream}` });
+    await expect(page.getByRole('combobox', { name: /^Payee: / })).toBeFocused();
+    await choose(page, /^Payee: /, cafe);
+    await merge.getByRole('button', { name: 'Merge' }).press('Enter');
+    await expect(merge).toHaveCount(0);
+
+    await expect(page.getByText(/^No payee matches/)).toBeVisible();
+    await expect(search(page), 'the only row is gone').toBeFocused();
+    await search(page).fill('marmot');
+    await expect(usage(page, cafe)).toHaveText(asText(both.size));
+    const kept = transactionsWith(freshApp.databasePath, { payeeIds: ids.slice(0, 1) });
+    expect(kept).toEqual(both);
+    // It had no default category, and took one over.
+    await expect(page.getByText(/^Coffee and treats/)).toBeVisible();
+  });
+
+  test('a name that another payee has is refused, and can be merged', async ({
+    page,
+    consoleErrors,
+  }) => {
+    await search(page).fill(iceCream);
+    await act(page, iceCream, 'Edit…');
+    const form = page.getByRole('dialog', { name: 'Edit payee' });
+    const name = form.getByRole('textbox', { name: 'Name' });
+    await name.fill('dapper marmot café');
+    await name.press('Enter');
+    await expect(form.getByRole('alert')).toContainText(`“${cafe}” already exists`);
+    expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 409')]);
+    await form.getByRole('button', { name: `Merge into ${cafe}…` }).press('Enter');
+    const question = page.getByRole('alertdialog', { name: `Merge ${iceCream} into ${cafe}?` });
+    await question.getByRole('button', { name: 'Merge' }).press('Enter');
+    await expect(form).toHaveCount(0);
+    await expect(page.getByText(/^No payee matches/)).toBeVisible();
+    await expect(search(page)).toBeFocused();
+  });
+
+  test('the keyboard goes on in the search when the only row it shows is deleted', async ({
+    page,
+  }) => {
+    await search(page).fill(iceCream);
+    await act(page, iceCream, 'Delete…');
+    const question = page.getByRole('dialog', { name: `Delete ${iceCream}?` });
+    const remove = question.getByRole('button', { name: 'Delete payee' });
+    await expect(remove, 'once the dialog knows what uses it').toBeEnabled();
+    await remove.press('Enter');
+    await expect(question).toHaveCount(0);
+    await expect(page.getByText(/^No payee matches/)).toBeVisible();
+    await expect(search(page)).toBeFocused();
+  });
+
+  test.describe('after a save', () => {
+    const grid = (page: Page) => page.getByRole('grid', { name: 'Payees' });
+    const activeRow = (page: Page) => page.locator('tr[data-active]');
+    const scrollTop = (page: Page) =>
+      grid(page).evaluate((table) => table.parentElement?.scrollTop ?? 0);
+
+    /** Changes the name, or else only the default category. */
+    async function edit(page: Page, from: string, to?: string) {
+      await act(page, from, 'Edit…');
+      const form = page.getByRole('dialog', { name: 'Edit payee' });
+      if (to) await form.getByRole('textbox', { name: 'Name' }).fill(to);
+      else await choose(page, /^Default category: /, 'Dining');
+      await form.getByRole('button', { name: 'Save' }).press('Enter');
+      await expect(form).toHaveCount(0);
+    }
+
+    test('the keyboard stays with a row in the middle of the list', async ({ page }) => {
+      // An old active row, far from the one that is edited.
+      await grid(page).focus();
+      await page.keyboard.press('ArrowDown');
+      await grid(page).evaluate((table) => table.parentElement?.scrollTo(0, 1800));
+      const button = page.getByRole('button', { name: /^Actions for / });
+      await expect(actions(page, 'Bills Chequing')).toHaveCount(0);
+      const box = await grid(page).locator('..').boundingBox();
+      const middle = (box?.y ?? 0) + (box?.height ?? 0) / 2;
+      const places = await button.evaluateAll((all) =>
+        all.map((one) => ({
+          name: one.getAttribute('aria-label')?.replace('Actions for ', '') ?? '',
+          y: one.getBoundingClientRect().y,
+        })),
+      );
+      const index = places.findIndex(({ y }) => y > middle);
+      const [row, next] = [places[index]?.name ?? '', places[index + 1]?.name ?? ''];
+
+      const before = await scrollTop(page);
+      for (const to of [undefined, `${row} 2`]) {
+        await edit(page, row, to);
+        await expect(actions(page, to ?? row)).toBeFocused();
+        await expect(activeRow(page)).toContainText(to ?? row);
+        expect(await scrollTop(page)).toBe(before);
+      }
+      await grid(page).focus();
+      await expect(activeRow(page)).toContainText(`${row} 2`);
+      await page.keyboard.press('ArrowDown');
+      await expect(activeRow(page)).toContainText(next);
+      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('ArrowUp');
+      await expect(activeRow(page)).toContainText(places[index - 1]?.name ?? '');
+      expect(await scrollTop(page)).toBe(before);
+    });
+
+    test('the keyboard follows a row that its new name sorts out of sight', async ({ page }) => {
+      await edit(page, 'Bent Walnut Hardware', 'Zebra Hardware');
+      await expect(grid(page)).toBeFocused();
+      await expect(activeRow(page)).toContainText('Zebra Hardware');
+      // The height of the list is a share of the window, so it can end within a pixel.
+      await expect(activeRow(page)).toBeInViewport({ ratio: 0.98 });
+      await expect(actions(page, 'Bendy Heron Physiotherapy')).toHaveCount(0);
+      const before = await scrollTop(page);
+      await page.keyboard.press('ArrowUp');
+      await expect(activeRow(page)).not.toContainText('Zebra Hardware');
+      expect(await scrollTop(page)).toBe(before);
+    });
+
+    test('the keyboard goes on from the next row when a new name leaves the search', async ({
+      page,
+    }) => {
+      await search(page).fill('heron');
+      const names = await page
+        .getByRole('button', { name: /^Actions for / })
+        .evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')?.slice(12) ?? ''));
+      const [first = '', second = '', third = '', fourth = ''] = names;
+      await edit(page, second, 'Marsh Studio');
+      await expect(grid(page)).toBeFocused();
+      await expect(activeRow(page)).toContainText(third);
+      await page.keyboard.press('ArrowDown');
+      await expect(activeRow(page)).toContainText(fourth);
+      await expect(actions(page, first)).toBeVisible();
+    });
+  });
+
+  test('a renamed payee keeps its transactions', async ({ page, freshApp }) => {
+    const id = await idOf(page, freshApp.url, 'payees', cafe);
+    const before = transactionsWith(freshApp.databasePath, { payeeIds: [id] });
+    await search(page).fill(cafe);
+    await act(page, cafe, 'Edit…');
+    const form = page.getByRole('dialog', { name: 'Edit payee' });
+    await form.getByRole('textbox', { name: 'Name' }).fill('Marmot Corner');
+    await choose(page, /^Default category: /, 'Dining');
+    await form.getByRole('button', { name: 'Save' }).press('Enter');
+    await expect(form).toHaveCount(0);
+    await expect(page.getByText(/^No payee matches/)).toBeVisible();
+    await expect(search(page)).toBeFocused();
+    await search(page).fill('corner');
+    await expect(usage(page, 'Marmot Corner')).toHaveText(asText(before.size));
+    await expect(page.getByText(/^Dining/)).toBeVisible();
+    expect(await idOf(page, freshApp.url, 'payees', 'Marmot Corner')).toBe(id);
+  });
+});

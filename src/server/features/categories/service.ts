@@ -141,7 +141,8 @@ export function readCategoryUsage(db: Db, id: string): Usage {
 
 /**
  * Deletes a category once `replacementId` says what its records get instead: another category, or
- * null for none. What is under it moves up into its place.
+ * null for none. What is under it moves up into its place. Deleted transactions of a transfer category
+ * go to the one the app has for transfers.
  *
  * Like `mergeCategory`, it returns the ids for `emit('transactions.changed')`.
  */
@@ -163,10 +164,18 @@ export function deleteCategory(db: Db, id: string, replacementId?: string | null
         code: 'transfer_needed',
       });
     }
+    // Deleted transactions are no use of it, but can be restored, and must be transfers then too.
+    const standIn =
+      category.kind === 'transfer'
+        ? [...tree.byId.values()].find(({ systemKey }) => systemKey === 'transfer')
+        : undefined;
+    const toId = replacementId ?? standIn?.id ?? null;
     const { parentId } = category;
-    const released = idsUnder(tree, id);
-    const order = idsUnder(tree, parentId).flatMap((other) => (other === id ? released : other));
-    return replaceCategory(tx, tree, id, { replacementId, parentId, order, released });
+    const rising = idsUnder(tree, id);
+    const order = idsUnder(tree, parentId).flatMap((other) => (other === id ? rising : other));
+    // Under a replacement that is above it, they stay covered.
+    const released = toId && tree.isWithin(parentId, toId) ? [] : rising;
+    return replaceCategory(tx, tree, id, { replacementId: toId, parentId, order, released });
   });
 }
 
@@ -184,7 +193,7 @@ export function mergeCategory(db: Db, id: string, toId: string): string[] {
 
 interface Replacement {
   /** What the records of the category get instead. */
-  replacementId: string | null | undefined;
+  replacementId: string | null;
   /** Where the categories under it go, and the order of all that are there then. */
   parentId: string | null;
   order: string[];
@@ -207,7 +216,8 @@ function replaceCategory(
       among: and(isUnder(parentId), ne(categories.id, id)),
       isArriving: true,
     });
-    // It keeps the look it had from the ones above it, as far as the new one gives another.
+    // It keeps the look it had from the ones above it where the new one gives another. But in a merge
+    // one that had no colour takes that of the target, and one under a hidden target is hidden too.
     const look = {
       ...(child.colour !== (parent?.colour ?? null) && { colour: child.colour }),
       ...(child.hidden && !parent?.hidden && { hidden: true }),
@@ -218,7 +228,7 @@ function replaceCategory(
       .run();
   }
   setOrder(db, order);
-  const changed = reassignCategory(db, id, replacementId ?? null, released);
+  const changed = reassignCategory(db, id, replacementId, released);
   db.delete(categories).where(isGoing).run();
   return changed;
 }

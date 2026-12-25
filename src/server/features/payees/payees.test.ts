@@ -1,0 +1,191 @@
+import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  payeeAliases,
+  payees,
+  rules,
+  savedReports,
+  trackers,
+  transactions,
+} from '../../../db/schema/index.ts';
+import type { PayeeItem } from '../../../shared/payees.ts';
+import {
+  addAccount,
+  addCategory,
+  addPayee,
+  addTransaction,
+  heardDuring,
+  requester,
+  testApp,
+} from '../../lib/testing.ts';
+
+let { app, db } = testApp();
+let call = requester(app, '/api/payees');
+let accountId: string;
+beforeEach(() => {
+  ({ app, db } = testApp());
+  call = requester(app, '/api/payees');
+  accountId = addAccount(db).id;
+});
+const spend = (payeeId: string, date = '2026-03-10') =>
+  addTransaction(db, { accountId, amount: -500, payeeId, date }, 'manual');
+const list = async () => (await call('GET', '')).body as PayeeItem[];
+
+it('lists payees with their use, a split once and deleted ones not at all', async () => {
+  const [often, never] = [addPayee(db, 'Grocer').id, addPayee(db, 'Bakery').id];
+  spend(often, '2026-02-01');
+  const parts = [{ amount: -200 }, { amount: -300 }];
+  addTransaction(db, { accountId, amount: -500, payeeId: often, date: '2026-01-05', parts });
+  const { id } = spend(often, '2026-03-01');
+  db.update(transactions).set({ deletedAt: 'x' }).where(eq(transactions.id, id)).run();
+  const none = { defaultCategoryId: null };
+  expect(await list()).toEqual([
+    { id: never, name: 'Bakery', usageCount: 0, lastUsed: null, ...none },
+    { id: often, name: 'Grocer', usageCount: 2, lastUsed: '2026-02-01', ...none },
+  ]);
+  expect((await call('GET', `/${often}/usage`)).body.transactions).toBe(2);
+});
+
+it('renames a payee, also in the rules that give it', async () => {
+  const { id } = addPayee(db, 'Café Lune');
+  db.insert(rules)
+    .values({ name: 'R', conditions: {}, actions: { payeeName: 'café lune' } })
+    .run();
+  expect((await call('GET', `/${id}/usage`)).body.rules).toBe(1);
+  expect((await call('PATCH', `/${id}`, { name: 'Lune' })).status).toBe(204);
+  expect((await list())[0]?.name).toBe('Lune');
+  expect(db.select().from(rules).get()?.actions).toEqual({ payeeName: 'Lune' });
+});
+
+it('refuses a name that is taken, also when only the accents differ', async () => {
+  const [lune, sol] = [addPayee(db, 'Café Lune').id, addPayee(db, 'Sol').id];
+  expect(await call('PATCH', `/${sol}`, { name: 'cafe LUNE' })).toMatchObject({
+    status: 409,
+    body: { error: { code: 'name_taken', details: { id: lune, name: 'Café Lune' } } },
+  });
+  // An import can have made both already. Neither stops the other from being written differently.
+  addPayee(db, 'Cafe Lune');
+  expect((await call('PATCH', `/${lune}`, { name: 'CAFÉ LUNE' })).status).toBe(204);
+  expect((await call('PATCH', `/${lune}`, { name: 'CAFE LUNE' })).status).toBe(409);
+});
+
+it('sets and clears the default category', async () => {
+  const { id } = addPayee(db, 'Grocer');
+  const category = addCategory(db, 'Food').id;
+  await call('PATCH', `/${id}`, { defaultCategoryId: category });
+  expect((await list())[0]?.defaultCategoryId).toBe(category);
+  expect((await call('PATCH', `/${id}`, { defaultCategoryId: accountId })).status).toBe(422);
+  const inUse = await requester(app, '/api/categories')('DELETE', `/${category}`, {});
+  expect(inUse.body.error).toMatchObject({ code: 'in_use', details: { payees: 1 } });
+  await call('PATCH', `/${id}`, { defaultCategoryId: null });
+  expect((await list())[0]?.defaultCategoryId).toBeNull();
+});
+
+it('merges several into one, which takes a default category if it has none', async () => {
+  const [a, b, c] = [addPayee(db, 'A').id, addPayee(db, 'B').id, addPayee(db, 'C').id];
+  const defaultCategoryId = addCategory(db, 'Food').id;
+  db.update(payees).set({ defaultCategoryId }).where(eq(payees.id, b)).run();
+  for (const id of [a, b, c]) spend(id);
+  db.insert(payeeAliases).values({ payeeId: a, match: 'exact', pattern: 'A 042' }).run();
+  db.insert(trackers)
+    .values({ name: 'T', kind: 'payee', itemIds: [a, b] })
+    .run();
+  db.insert(savedReports)
+    .values({ name: 'S', config: { filter: { payeeIds: [b], exclude: ['payees'] } } })
+    .run();
+  expect((await call('POST', '/merge', { fromIds: [a, b], toId: c })).status).toBe(204);
+  expect(await list()).toMatchObject([{ id: c, usageCount: 3, defaultCategoryId }]);
+  expect(db.select().from(transactions).all()).toSatisfy((rows: { manualFields: string[] }[]) =>
+    rows.every(({ manualFields }) => manualFields.includes('payee')),
+  );
+  expect(db.select().from(payeeAliases).get()?.payeeId).toBe(c);
+  expect(db.select().from(trackers).get()?.itemIds).toEqual([c]);
+  expect(db.select().from(savedReports).get()?.config).toEqual({
+    filter: { payeeIds: [c], exclude: ['payees'] },
+  });
+});
+
+describe('the default category after a merge', () => {
+  let [food, fuel] = ['', ''];
+  beforeEach(() => {
+    [food, fuel] = [addCategory(db, 'Food').id, addCategory(db, 'Fuel').id];
+  });
+  /** A payee with so many transactions. */
+  function payee(name: string, defaultCategoryId: string | null, uses = 0) {
+    const { id } = addPayee(db, name);
+    db.update(payees).set({ defaultCategoryId }).where(eq(payees.id, id)).run();
+    for (let use = 0; use < uses; use++) spend(id);
+    return id;
+  }
+  const mergedDefault = async (fromIds: string[], toId: string) => {
+    expect((await call('POST', '/merge', { fromIds, toId })).status).toBe(204);
+    return (await list()).find(({ id }) => id === toId)?.defaultCategoryId;
+  };
+
+  it('is the one the kept payee has, however little that is used', async () => {
+    const kept = payee('Kept', fuel);
+    expect(await mergedDefault([payee('Often', food, 3)], kept)).toBe(fuel);
+  });
+
+  it('is otherwise that of the most used one that has any', async () => {
+    const fromIds = [payee('Once', food, 1), payee('Twice', fuel, 2), payee('Often', null, 3)];
+    expect(await mergedDefault(fromIds, payee('Kept', null))).toBe(fuel);
+  });
+
+  it('is that of the first one named when two are used as much', async () => {
+    const [a, b] = [payee('A', food, 1), payee('B', fuel, 1)];
+    expect(await mergedDefault([b, a], payee('Kept', null))).toBe(fuel);
+  });
+});
+
+it('changes nothing when one of several cannot be merged', async () => {
+  const [a, kept] = [addPayee(db, 'A').id, addPayee(db, 'Kept').id];
+  const defaultCategoryId = addCategory(db, 'Food').id;
+  db.update(payees).set({ defaultCategoryId }).where(eq(payees.id, a)).run();
+  spend(a);
+  db.insert(payeeAliases).values({ payeeId: a, match: 'exact', pattern: 'A 042' }).run();
+  db.insert(rules)
+    .values({ name: 'R', conditions: {}, actions: { payeeName: 'A' } })
+    .run();
+  db.insert(trackers)
+    .values({ name: 'T', kind: 'payee', itemIds: [a] })
+    .run();
+  const snapshot = () =>
+    [payees, transactions, payeeAliases, rules, trackers].map((table) =>
+      db.select().from(table).all(),
+    );
+  // The kept one has a default category of its own, so the missing one is only found on its turn.
+  db.update(payees).set({ defaultCategoryId }).where(eq(payees.id, kept)).run();
+  const before = snapshot();
+  const heard = await heardDuring(async () => {
+    const { status } = await call('POST', '/merge', { fromIds: [a, accountId], toId: kept });
+    expect(status).toBe(404);
+  });
+  expect(snapshot()).toEqual(before);
+  expect(heard).toEqual([]);
+});
+
+it('tells the other features which transactions a merge and a deletion change', async () => {
+  const [a, b, kept] = [addPayee(db, 'A').id, addPayee(db, 'B').id, addPayee(db, 'Kept').id];
+  const ids = [spend(a).id, spend(b).id].toSorted();
+  spend(kept);
+  expect(await heardDuring(() => call('POST', '/merge', { fromIds: [a, b], toId: kept }))).toEqual([
+    ids,
+  ]);
+  const c = addPayee(db, 'C').id;
+  const { id } = spend(c);
+  expect(await heardDuring(() => call('DELETE', `/${c}`))).toEqual([[id]]);
+});
+
+it('deletes a payee and leaves its transactions with the text of the bank', async () => {
+  const { id } = addPayee(db, 'Grocer');
+  const values = { accountId, amount: -500, payeeId: id, originalDescription: 'GROCER 042' };
+  addTransaction(db, values, 'manual');
+  expect((await call('DELETE', `/${id}`)).status).toBe(204);
+  expect((await call('DELETE', `/${id}`)).status).toBe(404);
+  expect(db.select().from(transactions).get()).toMatchObject({
+    payeeId: null,
+    originalDescription: 'GROCER 042',
+    manualFields: [],
+  });
+});

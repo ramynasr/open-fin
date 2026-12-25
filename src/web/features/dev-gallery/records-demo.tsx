@@ -1,8 +1,6 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { useSearch } from '@tanstack/react-router';
 import { type ReactNode, useId, useState } from 'react';
 import { none } from '@/shared/filters';
-import { newId } from '@/shared/ids';
 import { AccountPicker } from '@/web/components/account-picker';
 import { CategoryPicker } from '@/web/components/category-picker';
 import { type ExtraFilter, FilterBar } from '@/web/components/filter-bar';
@@ -10,12 +8,12 @@ import { PayeeInput, PayeePicker } from '@/web/components/payee-input';
 import { SegmentedControl } from '@/web/components/segmented-control';
 import { SingleTagPicker, TagPicker } from '@/web/components/tag-picker';
 import { Label } from '@/web/components/ui/label';
-import { referenceQueryOptions } from '@/web/lib/reference';
 import { useUrlFilter } from '@/web/lib/url-filter';
+import { useCreateTag } from '../tags/api';
 
 /** The pickers offer what is in the database, so these are the only demos that need records. */
 export function PickerDemo() {
-  const client = useQueryClient();
+  const createTag = useCreateTag();
   const [account, setAccount] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<string[]>([]);
   const [category, setCategory] = useState<string | null>(none);
@@ -25,16 +23,6 @@ export function PickerDemo() {
   const [payee, setPayee] = useState({ name: '', isKnown: false });
   const [payees, setPayees] = useState<string[]>([]);
   const payeeId = useId();
-
-  /** Only on this page: a real one creates it on the server, then calls `invalidate(client, 'tags')`. */
-  async function createTag(name: string) {
-    const id = newId();
-    client.setQueryData(
-      referenceQueryOptions.queryKey,
-      (old) => old && { ...old, tags: [...old.tags, { id, name, colour: null }] },
-    );
-    return id;
-  }
 
   return (
     <div className="grid gap-4 rounded-xl border bg-card p-4 *:min-w-0 sm:grid-cols-2 lg:grid-cols-3">

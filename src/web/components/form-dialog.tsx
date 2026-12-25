@@ -17,6 +17,8 @@ export interface FormDialogProps {
   destructive?: boolean;
   /** While saving, the dialog can be neither closed nor submitted. */
   pending?: boolean;
+  /** Until there is something to submit, for example while the dialog still loads. */
+  submitDisabled?: boolean;
   /** Asks before closing would lose changes. Takes `form.formState.isDirty`. */
   dirty?: boolean;
   /** Problems that belong to no single field, for example what the server refused. */
@@ -58,6 +60,7 @@ export function FormDialog({
   submitLabel = 'Save',
   destructive = false,
   pending = false,
+  submitDisabled = false,
   dirty = false,
   errors = [],
   variant = 'dialog',
@@ -79,7 +82,7 @@ export function FormDialog({
     // React passes the event on to a form around the component that opened the dialog.
     event.stopPropagation();
     // The form can still be pressed while the dialog fades out.
-    if (open && !pending) onSubmit(event);
+    if (open && !pending && !submitDisabled) onSubmit(event);
   }
 
   const form = (
@@ -106,7 +109,11 @@ export function FormDialog({
         <Button variant="outline" disabled={pending} onClick={requestClose}>
           Cancel
         </Button>
-        <Button type="submit" variant={destructive ? 'destructive' : 'default'} disabled={pending}>
+        <Button
+          type="submit"
+          variant={destructive ? 'destructive' : 'default'}
+          disabled={pending || submitDisabled}
+        >
           {pending ? 'Saving…' : submitLabel}
         </Button>
       </div>

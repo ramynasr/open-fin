@@ -233,6 +233,18 @@ describe('TagPicker', () => {
     expect(onChange).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps a tag once when creating it gives one that is chosen already', async () => {
+    const onCreate = vi.fn(async () => testId(30));
+    const onChange = await open<string[]>([testId(30)], (value, change) => (
+      <TagPicker label="Tags" value={value} onChange={change} onCreate={onCreate} />
+    ));
+    search('Cottagé');
+    await act(async () => fireEvent.click(option('Create “Cottagé”')));
+    expect(onCreate).toHaveBeenCalledWith('Cottagé');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getAllByRole('button', { name: 'Remove Cottage', hidden: true })).toHaveLength(1);
+  });
+
   it('does not bring back a tag that was refused', async () => {
     const onChange = vi.fn();
     renderWithReference(

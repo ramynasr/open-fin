@@ -1,4 +1,4 @@
-import { and, countDistinct, eq, isNull, or, type SQL, sql } from 'drizzle-orm';
+import { and, countDistinct, eq, isNotNull, isNull, max, or, type SQL, sql } from 'drizzle-orm';
 import { alias, type SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../db/client.ts';
 import {
@@ -37,6 +37,24 @@ export function countByTag(db: Db): Map<string, number> {
     .groupBy(transactionTags.tagId)
     .all();
   return new Map(rows.map(({ id, count }) => [id, count]));
+}
+
+export interface PayeeUse {
+  count: number;
+  /** The date of the latest transaction. */
+  lastUsed: string | null;
+}
+
+/** How many transactions have each payee. A split has it as a whole, so its parts do not count. */
+export function countByPayee(db: Db): Map<string, PayeeUse> {
+  const { payeeId, parentId, deletedAt, date } = transactions;
+  const rows = db
+    .select({ payeeId, count: sql<number>`count(*)`, lastUsed: max(date) })
+    .from(transactions)
+    .where(and(isNotNull(payeeId), isNull(parentId), isNull(deletedAt)))
+    .groupBy(payeeId)
+    .all();
+  return new Map(rows.map(({ payeeId, ...use }) => [payeeId ?? '', use]));
 }
 
 /** What refers to a category, payee or tag, for asking before it is merged or deleted. */

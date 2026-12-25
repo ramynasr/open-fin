@@ -1,0 +1,85 @@
+import { eq } from 'drizzle-orm';
+import type { Db } from '../../../db/client.ts';
+import { categories, payees } from '../../../db/schema/index.ts';
+import { named } from '../../../shared/names.ts';
+import type { PayeeItem, PayeeUpdate } from '../../../shared/payees.ts';
+import type { MergeRequest, Usage } from '../../../shared/records.ts';
+import { fail } from '../../lib/errors.ts';
+import { refuseTakenName } from '../../lib/names.ts';
+import { reassignPayee, renamePayeeInRules } from '../../lib/reassign.ts';
+import { countByPayee, readUsage } from '../../lib/usage.ts';
+
+const { compare } = new Intl.Collator('en-CA', { numeric: true });
+
+const find = (db: Db, id: string) =>
+  db.select().from(payees).where(eq(payees.id, id)).get() ?? fail(404, 'No such payee');
+
+export function listPayees(db: Db): PayeeItem[] {
+  const { id, name, defaultCategoryId } = payees;
+  const uses = countByPayee(db);
+  return db
+    .select({ id, name, defaultCategoryId })
+    .from(payees)
+    .all()
+    .map((payee) => {
+      const { count = 0, lastUsed = null } = uses.get(payee.id) ?? {};
+      return { ...payee, usageCount: count, lastUsed };
+    })
+    .sort((a, b) => compare(a.name, b.name));
+}
+
+export function updatePayee(db: Db, id: string, { name, defaultCategoryId }: PayeeUpdate) {
+  db.transaction((tx) => {
+    const payee = find(tx, id);
+    if (defaultCategoryId) {
+      const category = tx.select().from(categories).where(eq(categories.id, defaultCategoryId));
+      if (!category.get()) fail(422, 'No such category', { code: 'no_such_category' });
+    }
+    if (name !== undefined) {
+      refuseTakenName(tx, payees, name, { self: payee });
+      renamePayeeInRules(tx, payee.name, named(name).name);
+    }
+    const updatedAt = new Date().toISOString();
+    tx.update(payees)
+      .set({ defaultCategoryId, ...(name !== undefined && named(name)), updatedAt })
+      .where(eq(payees.id, id))
+      .run();
+  });
+}
+
+export function readPayeeUsage(db: Db, id: string): Usage {
+  find(db, id);
+  return readUsage(db, 'payee', id);
+}
+
+/** The default category of the payee used most, among those that have one. Of equals, the first. */
+function mostUsedDefault(db: Db, ids: string[]): string | null {
+  const uses = countByPayee(db);
+  const byUse = ids
+    .map((id) => ({ ...find(db, id), count: uses.get(id)?.count ?? 0 }))
+    .filter(({ defaultCategoryId }) => defaultCategoryId !== null)
+    .sort((a, b) => b.count - a.count);
+  return byUse[0]?.defaultCategoryId ?? null;
+}
+
+/**
+ * Without `toId` the payees are deleted. Their transactions stay, and are left without a payee: what
+ * lists them shows the bank's own text instead, which nothing ever changes.
+ *
+ * Returns the ids for `emit('transactions.changed')`.
+ */
+export function replacePayees(db: Db, fromIds: MergeRequest['fromIds'], toId?: string): string[] {
+  return db.transaction((tx) => {
+    if (toId && !find(tx, toId).defaultCategoryId) {
+      const defaultCategoryId = mostUsedDefault(tx, fromIds);
+      tx.update(payees).set({ defaultCategoryId }).where(eq(payees.id, toId)).run();
+    }
+    const changed = fromIds.flatMap((id) => {
+      find(tx, id);
+      const ids = reassignPayee(tx, id, toId ?? null);
+      tx.delete(payees).where(eq(payees.id, id)).run();
+      return ids;
+    });
+    return [...new Set(changed)];
+  });
+}

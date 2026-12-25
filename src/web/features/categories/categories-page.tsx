@@ -39,12 +39,13 @@ interface TreeProps {
   isBusy: boolean;
   /** Whose row takes the focus from one that is gone. */
   focusId: string | null;
+  onFocused: () => void;
 }
 
-/** Where the focus goes after a change, once the category in `goneId` is out of the tree. */
+/** Where the focus goes after a change, once the tree shows that change. */
 interface Landing {
   focusId: string | null;
-  goneId?: string;
+  isShown: (tree: CategoryTree) => boolean;
 }
 
 export function CategoriesPage() {
@@ -53,16 +54,23 @@ export function CategoriesPage() {
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const { shown, key, open, props } = useDialogs<Shown>();
   const [landing, setLanding] = useState<Landing | null>(null);
-  const isLanding = landing && !tree.byId.has(landing.goneId ?? '');
   const change = useRecordChange('categories');
   // `isPending` follows a moment after the key press, and a second press can come before that.
   const [isSending, setIsSending] = useState(false);
-  const parents = (data ?? []).filter(({ id }) => tree.children(id).length > 0);
+  const parents = (data ?? []).map(({ id }) => id).filter((id) => tree.children(id).length > 0);
+  // `closed` also keeps those that are gone or have nothing under them any more.
+  const isFolded = parents.some((id) => closed.has(id));
+
+  /** The owner is elsewhere by now, so no row takes the focus any more. */
+  function fold(ids: Iterable<string>) {
+    setLanding(null);
+    setClosed(new Set(ids));
+  }
 
   function toggle(id: string) {
     const next = new Set(closed);
     if (!next.delete(id)) next.add(id);
-    setClosed(next);
+    fold(next);
   }
 
   function handleChange(request: () => Promise<unknown>) {
@@ -79,14 +87,22 @@ export function CategoriesPage() {
     open(dialog);
   }
 
-  function handleReplaced({ id }: CategoryItem, toId: string) {
+  const landOn = (focusId: string | null, { id }: CategoryItem) =>
+    setLanding({ focusId, isShown: ({ byId }) => !byId.has(id) });
+
+  function handleReplaced(category: CategoryItem, toId: string) {
     reveal(toId);
-    setLanding({ focusId: toId, goneId: id });
+    landOn(toId, category);
+  }
+
+  function handleMoved({ id }: CategoryItem, parentId: string | null) {
+    reveal(parentId);
+    setLanding({ focusId: id, isShown: ({ byId }) => byId.get(id)?.parentId === parentId });
   }
 
   function handleDeleted(category: CategoryItem, replacementId?: string | null) {
     if (replacementId) return handleReplaced(category, replacementId);
-    setLanding({ focusId: neighbourOf(tree, category), goneId: category.id });
+    landOn(neighbourOf(tree, category), category);
   }
 
   return (
@@ -96,11 +112,8 @@ export function CategoriesPage() {
       actions={
         <>
           {parents.length > 0 && (
-            <Button
-              variant="outline"
-              onClick={() => setClosed(new Set(closed.size > 0 ? [] : parents.map(({ id }) => id)))}
-            >
-              {closed.size > 0 ? 'Unfold all' : 'Fold all'}
+            <Button variant="outline" onClick={() => fold(isFolded ? [] : parents)}>
+              {isFolded ? 'Unfold all' : 'Fold all'}
             </Button>
           )}
           <Button onClick={() => openDialog({ name: 'add', parentId: null })}>
@@ -130,7 +143,8 @@ export function CategoriesPage() {
               {...{ tree, closed, onToggle: toggle, open: openDialog }}
               onChange={handleChange}
               isBusy={isSending || change.isPending || isFetching}
-              focusId={isLanding ? landing.focusId : null}
+              focusId={landing?.isShown(tree) ? landing.focusId : null}
+              onFocused={() => setLanding(null)}
             />
           ))}
         </div>
@@ -153,10 +167,7 @@ export function CategoriesPage() {
           {...props}
           tree={tree}
           category={shown.category}
-          onMoved={(parentId) => {
-            reveal(parentId);
-            setLanding({ focusId: shown.category.id });
-          }}
+          onMoved={(parentId) => handleMoved(shown.category, parentId)}
         />
       )}
       {shown?.name === 'merge' && (
@@ -182,11 +193,13 @@ export function CategoriesPage() {
 }
 
 /** The one that comes to the place of a deleted category, or else the nearest. */
-function neighbourOf(tree: CategoryTree, { id, parentId }: CategoryItem): string | null {
+function neighbourOf(tree: CategoryTree, { id, parentId, kind }: CategoryItem): string | null {
   const siblings = tree.children(parentId);
-  const index = siblings.findIndex((sibling) => sibling.id === id);
-  const next = tree.children(id)[0] ?? siblings[index + 1] ?? siblings[index - 1];
-  return next?.id ?? parentId;
+  // The top level is a list for each kind.
+  const list = siblings.filter((sibling) => sibling.kind === kind);
+  const index = list.findIndex((sibling) => sibling.id === id);
+  const next = tree.children(id)[0] ?? list[index + 1] ?? list[index - 1];
+  return next?.id ?? parentId ?? siblings.find((sibling) => sibling.id !== id)?.id ?? null;
 }
 
 function KindSection({
@@ -241,7 +254,7 @@ interface CategoryRowProps extends TreeProps {
 const indents = ['pl-2', 'pl-8', 'pl-14'];
 
 function CategoryRow({ category, before, after, ...rest }: CategoryRowProps) {
-  const { tree, closed, onToggle, open, onChange, isBusy, focusId } = rest;
+  const { tree, closed, onToggle, open, onChange, isBusy, focusId, onFocused } = rest;
   const { id, name, colour, hidden, ownHidden, systemKey, parentId } = category;
   const children = tree.children(id);
   const depth = tree.depth(id);
@@ -302,7 +315,7 @@ function CategoryRow({ category, before, after, ...rest }: CategoryRowProps) {
         <span className="ml-auto shrink-0">
           <UsageLink name={name} count={category.transactionCount} filter={{ categoryIds: [id] }} />
         </span>
-        <RowMenu name={name} autoFocus={id === focusId} isBusy={isBusy}>
+        <RowMenu name={name} autoFocus={id === focusId} onAutoFocus={onFocused} isBusy={isBusy}>
           <RowAction onClick={() => open({ name: 'edit', category })}>Edit…</RowAction>
           {depth < maxDepth && (
             <RowAction

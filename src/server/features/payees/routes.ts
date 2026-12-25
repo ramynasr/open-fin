@@ -1,3 +1,29 @@
 import { Hono } from 'hono';
+import { z } from 'zod';
+import { idSchema } from '../../../shared/ids.ts';
+import { payeeUpdate } from '../../../shared/payees.ts';
+import { mergeRequest } from '../../../shared/records.ts';
+import { emitChanged } from '../../lib/hooks.ts';
+import { validate } from '../../lib/validate.ts';
+import { listPayees, readPayeeUsage, replacePayees, updatePayee } from './service.ts';
 
-export const payeesRoutes = new Hono();
+const param = validate('param', z.object({ id: idSchema }));
+
+export const payeesRoutes = new Hono()
+  .get('/', (c) => c.json(listPayees(c.var.db)))
+  .post('/merge', validate('json', mergeRequest), async (c) => {
+    const { db } = c.var;
+    const { fromIds, toId } = c.req.valid('json');
+    await emitChanged(db, replacePayees(db, fromIds, toId));
+    return c.body(null, 204);
+  })
+  .patch('/:id', param, validate('json', payeeUpdate), (c) => {
+    updatePayee(c.var.db, c.req.valid('param').id, c.req.valid('json'));
+    return c.body(null, 204);
+  })
+  .get('/:id/usage', param, (c) => c.json(readPayeeUsage(c.var.db, c.req.valid('param').id)))
+  .delete('/:id', param, async (c) => {
+    const { db } = c.var;
+    await emitChanged(db, replacePayees(db, [c.req.valid('param').id]));
+    return c.body(null, 204);
+  });

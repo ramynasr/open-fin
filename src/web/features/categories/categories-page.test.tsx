@@ -270,8 +270,9 @@ describe('the focus', () => {
   const openThen = (
     after: (rows: CategoryItem[]) => CategoryItem[],
     usage: Partial<Usage> = {},
+    before = list,
   ) => {
-    let rows = list;
+    let rows = before;
     openPage('/settings/categories', ({ method, path }) => {
       if (method !== 'GET') rows = after(rows);
       if (method !== 'GET') return null;
@@ -314,6 +315,18 @@ describe('the focus', () => {
     await expectFocusOn(neighbour);
   });
 
+  it.each([
+    ['Gifts', 'Car', 'the one before it of its own kind'],
+    ['Pay', 'Food', 'the first one, when it was the last of its kind'],
+  ])('goes at the top level from %s to %s, %s', async (name, neighbour) => {
+    const gifts = { ...(list.find((row) => row.id === car) as CategoryItem), name: 'Gifts' };
+    openThen(without(name), {}, [...list, { ...gifts, id: testId(19) }]);
+    await act(name, 'Delete…');
+    await screen.findByText('Nothing uses it.');
+    press('Delete category');
+    await expectFocusOn(neighbour);
+  });
+
   it('goes to the category that others were merged into, wherever it is folded away', async () => {
     openThen(without('Winter'));
     await rowOf('Food');
@@ -338,6 +351,40 @@ describe('the focus', () => {
     await expectFocusOn('Winter');
     expect(within(await rowOf('Groceries')).getByText('Winter')).toBeTruthy();
   });
+
+  it('is not taken again when the row is unfolded later', async () => {
+    openThen(without('Fuel'));
+    await act('Fuel', 'Delete…');
+    await screen.findByText('Nothing uses it.');
+    press('Delete category');
+    await expectFocusOn('Winter');
+    // Some browsers do not focus a button that is clicked, and neither does this stand-in.
+    (document.activeElement as HTMLElement).blur();
+    press('What is under Car');
+    expect(screen.queryByText('Winter')).toBeNull();
+    press('What is under Car');
+    await rowOf('Winter');
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
+it('offers to unfold only what is still folded', async () => {
+  let rows = list;
+  openPage('/settings/categories', ({ method, path }) => {
+    if (method === 'GET') return path.endsWith('/usage') ? unused : rows;
+    rows = rows
+      .filter((row) => row.id !== car)
+      .map((row) => (row.parentId === car ? { ...row, parentId: null } : row));
+    return null;
+  });
+  await rowOf('Car');
+  press('What is under Car');
+  expect(screen.getByRole('button', { name: 'Unfold all' })).toBeTruthy();
+  await act('Car', 'Delete…');
+  await screen.findByText('Nothing uses it.');
+  press('Delete category');
+  await rowOf('Fuel');
+  expect(await screen.findByRole('button', { name: 'Fold all' })).toBeTruthy();
 });
 
 it('merges into a category that has room for what comes along', async () => {
