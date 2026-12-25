@@ -17,6 +17,7 @@ import {
 import { isTransfer, readCategoryTree } from '../../lib/category-tree.ts';
 import { fail } from '../../lib/errors.ts';
 import { payeeIdFor } from '../../lib/payees.ts';
+import { dropWhileClosed, readClosings } from './closed-accounts.ts';
 import {
   changeOnce,
   dropAfterEnd,
@@ -181,6 +182,11 @@ export function updateSeries(
     if (next.startDate !== row.startDate || next.endDate !== row.endDate) checkEnd(next);
     // `changeOnce` gives the only date of a bill that falls due once the new amount all the same.
     if (next.amount !== row.amount) keepPastAmounts(tx, row, on);
+
+    const closedFrom = readClosings(tx)(row);
+    if (closedFrom && (next.accountId !== row.accountId || next.toAccountId !== row.toAccountId)) {
+      dropWhileClosed(tx, row, closedFrom, on);
+    }
 
     const payeeId = payeeName === undefined ? known : payeeIdFor(tx, payeeName);
     const { schedule, ...others } = next;

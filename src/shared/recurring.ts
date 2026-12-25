@@ -141,7 +141,10 @@ export interface PaymentCandidate {
 export const occurrenceStatuses = ['open', 'paid', 'dismissed'] as const;
 export type OccurrenceStatus = (typeof occurrenceStatuses)[number];
 
-/** `GET /api/recurring/occurrences`: those due in a range, both ends included. */
+/**
+ * `GET /api/recurring/occurrences`: those due in a range, both ends included. Without open ones from the
+ * day an account of their series was closed.
+ */
 export const occurrenceQuery = z.object({
   from: isoDate.optional(),
   to: isoDate.optional(),
@@ -229,8 +232,8 @@ export interface Series {
   ended: boolean;
   /**
    * Why no more dates are made (`schedule_unreadable`, until it gets another schedule), no transaction
-   * can be matched (`no_payee`), or nothing should fall due any more (`account_closed`, which is either
-   * account of a transfer).
+   * can be matched (`no_payee`), or nothing is due from the day an account was closed (`account_closed`,
+   * which is either account of a transfer).
    */
   problem: 'schedule_unreadable' | 'account_closed' | 'no_payee' | null;
   /** The first open occurrence from today on. */

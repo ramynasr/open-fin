@@ -345,3 +345,31 @@ test('a series with a long word in its notes fits, and its Edit button gets the 
   await expect(dialog).toHaveCount(0);
   await expect(edit).toBeFocused();
 });
+
+test('nothing is due on an account while it is closed', async ({ page, freshApp }) => {
+  await page.goto(`${freshApp.url}/recurring?view=series`);
+  await page.getByRole('link', { name: 'Rent' }).click();
+  const account = page.getByRole('definition').filter({ hasText: 'Bills Chequing' });
+  await expect(account).toBeVisible();
+  await expect(row(page, 'Mark paid')).not.toHaveCount(0);
+
+  // Within the app, so that what it has loaded already must be loaded again.
+  const go = async (name: string) => {
+    const menu = page.getByRole('button', { name: 'Open menu' });
+    if (await menu.isVisible()) await menu.click();
+    await page.getByRole('link', { name, exact: true }).click();
+  };
+  await go('Accounts');
+  await act(page, /^Actions for Bills Chequing/, 'Close…');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Close account' }).click();
+  await expect(page.getByText('Bills Chequing is closed')).toBeVisible();
+  await go('Recurring');
+  await expect(row(page, 'Quiet Trombone Design Studio')).not.toHaveCount(0);
+  await expect(row(page, 'Rent').filter({ hasText: 'Mark' })).toHaveCount(0);
+  await page.getByText('All series').click();
+  await expect(row(page, 'Rent')).toContainText('Account closed');
+
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(row(page, 'Rent')).not.toContainText('Account closed');
+  await expect(row(page, 'Rent')).not.toContainText('None open');
+});

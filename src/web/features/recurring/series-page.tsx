@@ -33,7 +33,8 @@ const keyOf = ({ overdue, status }: Occurrence): SectionKey => (overdue ? 'overd
 const problems: Record<NonNullable<Series['problem']>, string> = {
   no_payee:
     'Its payee was deleted, so no transaction is linked to it by itself. Edit the series to choose another one.',
-  account_closed: 'An account it uses is closed. End the series, or edit it to choose another one.',
+  account_closed:
+    'An account it uses is closed, so nothing is due any more. Open the account again, or edit the series to choose another one.',
   schedule_unreadable:
     'What is stored about its schedule cannot be read, so it gets no more dates. Edit the series to enter the schedule again.',
 };

@@ -21,6 +21,7 @@ import {
   totalRanges,
 } from '../../../shared/recurring.ts';
 import { fail } from '../../lib/errors.ts';
+import { readClosings } from './closed-accounts.ts';
 import { isOver, readHorizon, recurrenceOf, type SeriesRow } from './generate.ts';
 import { expectedAmount } from './settle.ts';
 
@@ -76,7 +77,10 @@ function readOccurrences(db: Db, where: SQL | undefined, on: string): Occurrence
     });
 }
 
-/** Ask for what is overdue without `from`, because it can be from any time before. */
+/**
+ * Ask for what is overdue without `from`, because it can be from any time before. Nothing is open from
+ * the day an account of its series was closed; see `closed-accounts.ts`.
+ */
 export function listOccurrences(
   db: Db,
   { from, to, settledFrom, status, seriesId }: OccurrenceQuery,
@@ -99,7 +103,11 @@ export function listOccurrences(
     status && eq(occurrences.status, status),
     seriesId ? eq(occurrences.seriesId, seriesId) : undefined,
   );
-  const found = readOccurrences(db, where, on);
+  const closedFrom = readClosings(db);
+  const found = readOccurrences(db, where, on).filter((each) => {
+    const closed = each.status === 'open' && closedFrom(each);
+    return !closed || each.dueDate < closed;
+  });
   // A series has dates until it is deleted, so mostly there is nothing to look up.
   if (seriesId && found.length === 0) {
     const row = db.select({ id: series.id }).from(series).where(eq(series.id, seriesId)).get();

@@ -812,6 +812,12 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   Ending a series removes every open occurrence that is due after the end; the due date counts, and not
   the scheduled one. A payment for a date after the end can still be unlinked or deleted: that date is
   then dismissed instead of open.
+- **Nothing is due on a closed account**, on either side of a transfer, from the day it was closed. Lists,
+  `next` and totals leave those dates out, and the `problem` is `account_closed`. What was due before that
+  day, paid or dismissed stays. The dates are kept and only left out when they are read
+  (`closed-accounts.ts`), so opening the account again brings them back with what the owner changed about
+  them. The ones whose day passed meanwhile are dropped then, and also when the series moves to another
+  account. A bill that fell due once meanwhile is dismissed.
 - **Kind and exclusions are not kept per date.** An occurrence reads them from its series, so changing them
   there also changes how the past ones read, paid ones included. Only an `excludeFromPlan` of its own stays.
 - **A date moved by hand past the end** of its series stays until the schedule, the start or the end of the

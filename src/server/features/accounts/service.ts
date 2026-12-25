@@ -28,6 +28,7 @@ import { saveAnchor, setOpeningBalance } from '../../lib/anchors.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { accountBalance, balanceSeries } from '../../lib/ledger.ts';
+import { beforeReopening } from '../recurring/closed-accounts.ts';
 
 type Row = typeof accounts.$inferSelect;
 
@@ -177,6 +178,7 @@ export function updateAccount(db: Db, id: string, changes: AccountUpdate): Accou
     };
     if (closed !== undefined) {
       next.closedAt = closed ? (row.closedAt ?? new Date().toISOString()) : null;
+      if (!closed && row.closedAt) beforeReopening(tx, id, row.closedAt, today());
     }
     const kind = kindOf(details.type ?? row.type);
     checkLimit(kind, details.creditLimit);

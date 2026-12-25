@@ -469,6 +469,23 @@ describe('one series', () => {
     ]);
   });
 
+  it('says that nothing is due because its account is closed', async () => {
+    const closed = testSeries(200, { problem: 'account_closed', overdueCount: 1, yearly: 0 });
+    const [late] = everyOccurrence();
+    const records = { series: [closed], occurrences: late ? [late] : [] };
+    open(path, records);
+    await ready();
+    expect(screen.getByRole('alert').textContent).toMatch(
+      /^An account it uses is closed, so nothing is due any more/,
+    );
+    expect(screen.getByText('Next date').nextElementSibling?.textContent).toBe('None open');
+    cleanup();
+    open('/recurring?view=series', records);
+    await ready();
+    expect(lines()[1]).toContain('Account closed');
+    expect(lines()[1]).toContain('None open');
+  });
+
   it('says why a date after its end cannot be restored', async () => {
     const over = { status: 'dismissed', afterEnd: true } as const;
     const { changes } = open(path, { occurrences: [testOccurrence(215, '2026-05-06', over)] });
