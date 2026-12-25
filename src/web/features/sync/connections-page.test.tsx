@@ -281,6 +281,25 @@ describe('a connection', () => {
   const checking = { account: everyday, waiting: 3, needsCheck: true, waitingFromBefore: 2 };
   const elsewhere = [link(81, 'Day to Day', { ...checking, problem: 'provider' })];
 
+  it('lets nobody agree with rows that could not refresh', async () => {
+    const links = [link(81, 'Day to Day', { account: everyday, needsCheck: true })];
+    const balance = { date: '2026-03-10', bank: 5000, local: 4000 };
+    let fails = false;
+    open([connection({ links })], ({ method }) => {
+      if (method !== 'GET') return connection({ links });
+      return fails ? refusal(400, 'invalid', 'Something went wrong') : seen({ balance });
+    });
+    fireEvent.click(await button('Check the balance of Day to Day'));
+    await waitFor(async () => expect(await isDisabled('These are right')).toBe(false));
+    fails = true;
+    fireEvent.click(screen.getByRole('switch', { name: /what I owe without a minus/ }));
+    await screen.findByText(/These rows could not refresh/);
+    expect(await isDisabled('These are right')).toBe(true);
+    fails = false;
+    press('Try again');
+    await waitFor(async () => expect(await isDisabled('These are right')).toBe(false));
+  });
+
   it('says what becomes of the rows of an earlier provider', async () => {
     const rows = [
       row('NEW', '2026-03-09', null),
