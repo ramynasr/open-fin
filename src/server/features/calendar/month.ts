@@ -69,8 +69,8 @@ export function readMonth(db: Db, query: CalendarMonthQuery, on: string): Calend
 
 /**
  * Open and dismissed occurrences on the day they are due. A paid one is in the calendar through its
- * transaction. As in a projection, nothing falls due when an account of the series is closed, and
- * only the side that the amount belongs to counts when the accounts have different currencies.
+ * transaction. Nothing is due from the day on which an account of the series was closed. What was due
+ * before stays, as in the lists of recurring items. As in a projection, only the side that the amount belongs to counts when the accounts have different currencies.
  */
 function dueEntries(
   db: Db,
@@ -84,10 +84,9 @@ function dueEntries(
   const { horizon, occurrences } = listOccurrences(db, range, on);
   const entries = occurrences.flatMap((occurrence): CalendarEntry[] => {
     const { id, seriesId, name, kind, currency, isEstimate, accountId, toAccountId } = occurrence;
-    if (occurrence.status === 'paid') return [];
+    if (occurrence.status === 'paid' || occurrence.accountClosed) return [];
     const from = byId.get(accountId);
     const target = toAccountId ? byId.get(toAccountId) : undefined;
-    if (from?.closedAt || target?.closedAt) return [];
     const leaves = chosen.has(accountId);
     const arrives =
       toAccountId !== null && chosen.has(toAccountId) && target?.currency === from?.currency;

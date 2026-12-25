@@ -60,10 +60,10 @@ async function addSeries(values: Partial<SeriesCreate> & { startDate: string }) 
     .all();
   return due?.id ?? '';
 }
-const close = (id: string) =>
+const close = (id: string, day = on) =>
   db
     .update(accounts)
-    .set({ closedAt: `${on}T12:00:00.000Z` })
+    .set({ closedAt: `${day}T12:00:00.000Z` })
     .where(eq(accounts.id, id))
     .run();
 
@@ -370,7 +370,7 @@ it('keeps currencies apart, and to the accounts asked for', async () => {
   expect((await read({ account: dollars })).totals).toEqual([{ currency: 'USD', in: 70, out: 0 }]);
 });
 
-it('has the transactions of a closed account, and nothing due in it', async () => {
+it('has nothing due in a closed account from the day it was closed', async () => {
   const savings = addAccount(db, { name: 'Savings', type: 'savings' }).id;
   addTransaction(db, { accountId: savings, amount: -5, date: on15(next) });
   await addSeries({ accountId: savings, startDate: on15(next) });
@@ -378,6 +378,25 @@ it('has the transactions of a closed account, and nothing due in it', async () =
   close(savings);
   const { entries } = dayOf(await read({ month: next }), on15(next));
   expect(entries.map(({ source }) => source)).toEqual(['transaction']);
+});
+
+it('keeps what fell due before an account was closed, until somebody settles it', async () => {
+  const savings = addAccount(db, { name: 'Savings', type: 'savings' }).id;
+  const [before, last] = [addDays(on, -2), addDays(on, -1)];
+  const bill = await addSeries({ accountId: savings, startDate: before });
+  await addSeries({ kind: 'transfer', toAccountId: savings, startDate: before });
+  await addSeries({ accountId: savings, startDate: last });
+  const dismissed = await addSeries({ accountId: savings, startDate: last });
+  await call('POST', `/recurring/occurrences/${dismissed}/dismiss`);
+  close(savings, last);
+  const dayOn = async (date: string) => dayOf(await read({ month: periodOf(date, 'month') }), date);
+  expect((await dayOn(before)).entries).toMatchObject([
+    { status: 'overdue', counted: { in: 0, out: -5000 } },
+    { status: 'overdue', counted: { in: 0, out: 0 } },
+  ]);
+  expect((await dayOn(last)).entries, 'from that day on').toEqual([]);
+  await call('POST', `/recurring/occurrences/${bill}/dismiss`);
+  expect((await dayOn(before)).totals).toEqual([]);
 });
 
 it('refuses an account that does not exist and what is not a month', async () => {
