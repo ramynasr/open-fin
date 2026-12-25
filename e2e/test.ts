@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { test as base, expect } from '@playwright/test';
 import { createServer } from 'vite';
+import { moveClock, shiftVariable } from './clock';
 import { freePort, startApp, viteCacheFolder } from './server';
 
 interface App {
@@ -56,6 +57,12 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   ],
 
   baseURL: ({ app }, use) => use(app.url),
+
+  context: async ({ context }, use) => {
+    const shift = Number(process.env[shiftVariable] ?? 0);
+    if (shift) await context.addInitScript(moveClock, shift);
+    await use(context);
+  },
 
   freshApp: async ({ page }, use) => {
     const app = await startApp();

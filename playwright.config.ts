@@ -1,9 +1,20 @@
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { defineConfig, devices } from '@playwright/test';
+import { shiftToTestDate, shiftVariable } from './e2e/clock';
 
 // Behind UTC, so that a date that shifts by a time zone fails here and in CI alike. The servers
 // inherit it, as the browser and the server agree on today's date in real use.
 const timezoneId = 'America/Toronto';
 process.env.TZ = timezoneId;
+
+// The workers load this file as well, with the environment and the clock that are set here.
+const clockShift = process.env[shiftVariable] ? null : shiftToTestDate();
+if (clockShift) {
+  process.env[shiftVariable] = clockShift;
+  const moveClock = `--import=${pathToFileURL(resolve('e2e/move-clock.ts'))}`;
+  process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ''} ${moveClock}`;
+}
 
 // Each worker starts its own server, database and browser (see e2e/test.ts), about 0.7 GB apiece.
 // Playwright would otherwise start one per two cores, which several checkouts running at once
