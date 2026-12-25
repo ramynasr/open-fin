@@ -134,6 +134,7 @@ test('a deleted transaction comes back with Undo', async ({ page, app }) => {
 test('every seeded row can be scrolled to, and few are drawn at once', async ({ page }) => {
   await page.goto('/transactions?order=asc');
   await expect(rows(page).first()).toBeVisible();
+  await expect(totals(page)).toContainText(/\d transactions/);
   const text = (await totals(page).innerText()).replaceAll(',', '');
   const count = Number(/^\d+/.exec(text)?.[0]);
   expect(count).toBeGreaterThan(5000);
