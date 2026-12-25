@@ -843,6 +843,10 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   The answer is `{ horizon, occurrences }`. No dates are made after `horizon`, so a list for a later range is
   incomplete: work those dates out with `occurrencesBetween`. Ask for what is overdue without `from`,
   because it can be from any time before.
+  `settledFrom` limits only what is settled: paid ones by the day they were paid, whatever day they were
+  due, also after `to`, and dismissed ones by the day they were due.
+- `POST /api/recurring/occurrences/:id/unlink?transactionId` refuses with `other_payment` when another
+  transaction pays it by now. Send it from an Undo, which can come late.
 - `amount` is what to count, and `overdue` is worked out from the day it is read. `excludeFromPlan` and
   `excludeFromReports` are what the occurrence and its series say. Whoever counts them, such as the plan,
   also applies the exclusions of the account and of the transaction that paid it.

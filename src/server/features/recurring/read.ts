@@ -77,26 +77,36 @@ function readOccurrences(db: Db, where: SQL | undefined, on: string): Occurrence
 }
 
 /** Ask for what is overdue without `from`, because it can be from any time before. */
-export const listOccurrences = (
+export function listOccurrences(
   db: Db,
   { from, to, settledFrom, status, seriesId }: OccurrenceQuery,
   on: string,
-): OccurrenceList => ({
-  horizon: readHorizon(db, on),
-  occurrences: readOccurrences(
-    db,
-    and(
-      from ? gte(occurrences.dueDate, from) : undefined,
-      to ? lte(occurrences.dueDate, to) : undefined,
-      settledFrom
-        ? or(eq(occurrences.status, 'open'), gte(occurrences.dueDate, settledFrom))
-        : undefined,
-      status && eq(occurrences.status, status),
-      seriesId ? eq(occurrences.seriesId, seriesId) : undefined,
-    ),
-    on,
-  ),
-});
+): OccurrenceList {
+  const isDue = and(
+    from ? gte(occurrences.dueDate, from) : undefined,
+    to ? lte(occurrences.dueDate, to) : undefined,
+  );
+  const isPaid = eq(occurrences.status, 'paid');
+  const isShown = settledFrom
+    ? or(
+        and(isDue, eq(occurrences.status, 'open')),
+        and(isDue, eq(occurrences.status, 'dismissed'), gte(occurrences.dueDate, settledFrom)),
+        and(isPaid, gte(transactions.date, settledFrom)),
+      )
+    : isDue;
+  const where = and(
+    isShown,
+    status && eq(occurrences.status, status),
+    seriesId ? eq(occurrences.seriesId, seriesId) : undefined,
+  );
+  const found = readOccurrences(db, where, on);
+  // A series has dates until it is deleted, so mostly there is nothing to look up.
+  if (seriesId && found.length === 0) {
+    const row = db.select({ id: series.id }).from(series).where(eq(series.id, seriesId)).get();
+    if (!row) fail(404, 'No such recurring series');
+  }
+  return { horizon: readHorizon(db, on), occurrences: found };
+}
 
 export const readOccurrence = (db: Db, id: string, on: string): Occurrence =>
   readOccurrences(db, eq(occurrences.id, id), on)[0] ?? fail(404, 'No such occurrence');

@@ -153,14 +153,31 @@ export function linkTransaction(db: Db, id: string, transactionId: string): stri
 
 /**
  * Takes the payment away and remembers that it is not one of this series. After the end of the series
- * nothing is due, so there it does not ask for another payment.
+ * nothing is due, so there it does not ask for another payment. With `transactionId` it refuses when
+ * something else pays it by now.
  */
-export function unlinkTransaction(db: Db, id: string): string[] {
+export function unlinkTransaction(db: Db, id: string, transactionId?: string): string[] {
   return db.transaction((tx) => {
     const { occurrence, of } = find(tx, id, 'paid');
+    if (transactionId && !isPaidBy(tx, id, transactionId)) {
+      fail(409, 'Another transaction pays this by now', { code: 'other_payment' });
+    }
     const released = forgetPayments(tx, [id]);
     for (const transactionId of released) refuse(tx, transactionId, id);
     setStatus(tx, id, isAfterEnd(occurrence.dueDate, of) ? 'dismissed' : 'open');
     return [...new Set([...released, ...settle(tx)])];
   });
 }
+
+const isPaidBy = (db: Db, id: string, transactionId: string) =>
+  !!db
+    .select({ id: transactions.id })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.id, transactionId),
+        eq(transactions.recurringOccurrenceId, id),
+        isNull(transactions.deletedAt),
+      ),
+    )
+    .get();

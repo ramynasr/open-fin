@@ -122,6 +122,9 @@ export type OccurrencePayment = z.infer<typeof occurrencePayment>;
 /** `POST /api/recurring/occurrences/:id/link` */
 export const occurrenceLink = z.strictObject({ transactionId: idSchema });
 
+/** `POST /api/recurring/occurrences/:id/unlink`: only this transaction, or whichever pays it now. */
+export const occurrenceUnlink = z.object({ transactionId: idSchema.optional() });
+
 /** `GET /api/recurring/occurrences/:id/payments`: what could be linked to it, or only what has a text. */
 export const paymentQuery = z.object({ text: z.string().max(200).optional() });
 
@@ -142,7 +145,10 @@ export type OccurrenceStatus = (typeof occurrenceStatuses)[number];
 export const occurrenceQuery = z.object({
   from: isoDate.optional(),
   to: isoDate.optional(),
-  /** Leaves out what was due before this date, unless it is still open. */
+  /**
+   * Leaves out what was settled before this date: dismissed ones by the day they were due, and paid
+   * ones by the day they were paid. Those are in the answer whatever day they were due, also after `to`.
+   */
   settledFrom: isoDate.optional(),
   status: z.enum(occurrenceStatuses).optional(),
   seriesId: idSchema.optional(),

@@ -7,6 +7,7 @@ import {
   occurrenceLink,
   occurrencePayment,
   occurrenceQuery,
+  occurrenceUnlink,
   occurrenceUpdate,
   paymentQuery,
   seriesCreate,
@@ -88,9 +89,10 @@ export const recurringRoutes = new Hono()
     await announce(c.var.db, linkTransaction(c.var.db, id, transactionId));
     return c.json(readOccurrence(c.var.db, id, today()));
   })
-  .post('/occurrences/:id/unlink', param, async (c) => {
+  .post('/occurrences/:id/unlink', param, validate('query', occurrenceUnlink), async (c) => {
     const { id } = c.req.valid('param');
-    await announce(c.var.db, unlinkTransaction(c.var.db, id));
+    const { transactionId } = c.req.valid('query');
+    await announce(c.var.db, unlinkTransaction(c.var.db, id, transactionId));
     return c.json(readOccurrence(c.var.db, id, today()));
   })
   .post('/occurrences/:id/dismiss', param, (c) => {
