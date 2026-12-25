@@ -17,7 +17,7 @@ import { kindLabels, matchLabels } from './labels';
 import { OccurrenceTable } from './occurrence-table';
 import { occurrencesQuery, seriesQuery } from './queries';
 import { SeriesMenu } from './row-menu';
-import { describeSchedule } from './schedule-text';
+import { describeSeries, seriesDate } from './schedule-text';
 
 const sectionLabels = {
   overdue: 'Overdue',
@@ -32,7 +32,9 @@ const keyOf = ({ overdue, status }: Occurrence): SectionKey => (overdue ? 'overd
 const problems: Record<NonNullable<Series['problem']>, string> = {
   no_payee:
     'Its payee was deleted, so no transaction is linked to it by itself. Edit the series to choose another one.',
-  account_closed: 'Its account is closed. End the series, or edit it to choose another account.',
+  account_closed: 'An account it uses is closed. End the series, or edit it to choose another one.',
+  schedule_unreadable:
+    'What is stored about its schedule cannot be read, so it gets no more dates. Edit the series to enter the schedule again.',
 };
 
 /** One series: what it is, and all of its dates. */
@@ -55,7 +57,7 @@ export function SeriesPage({ seriesId }: { seriesId: string }) {
 
   // What comes next first, and of what was the latest first.
   const rows = useMemo(() => {
-    const groups = Map.groupBy(occurrences.data ?? [], keyOf);
+    const groups = Map.groupBy(occurrences.data?.occurrences ?? [], keyOf);
     return sectionOrder.flatMap((key) => {
       const own = groups.get(key) ?? [];
       return key === 'paid' || key === 'dismissed' ? own.toReversed() : own;
@@ -93,7 +95,7 @@ export function SeriesPage({ seriesId }: { seriesId: string }) {
   return (
     <PageShell
       title={series.name}
-      description={describeSchedule(series.schedule, series.startDate)}
+      description={describeSeries(series)}
       actions={
         <>
           <Link to="/recurring" className={buttonVariants({ variant: 'ghost' })}>
@@ -183,8 +185,8 @@ function Facts({ series }: { series: Series }) {
     ],
     ['Category', categories?.find(({ id }) => id === series.categoryId)?.name ?? 'Uncategorised'],
     ['Matches', matchLabels[series.matchMode]],
-    ['First date', formatDate(startDate)],
-    ['Ends', endDate ? formatDate(endDate) : 'Never'],
+    ['First date', seriesDate(startDate)],
+    ['Ends', endDate ? seriesDate(endDate) : 'Never'],
   ];
   return (
     <div className="mb-6 space-y-3 rounded-xl border bg-card px-4 py-3.5">

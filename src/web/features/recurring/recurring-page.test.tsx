@@ -86,9 +86,10 @@ function open(
     if (request.method === 'GET' && pathname === '/api/recurring/occurrences') {
       const status = searchParams.get('status');
       const to = searchParams.get('to') ?? '9999';
-      return occurrences.filter(
+      const inRange = occurrences.filter(
         (each) => (!status || each.status === status) && each.dueDate <= to,
       );
+      return { horizon: '9999-12-31', occurrences: inRange };
     }
     return answer(request);
   });
@@ -101,8 +102,7 @@ const lines = () =>
     .getAllByRole('row')
     .slice(1)
     .map((row) => row.textContent);
-/** The first test here loads the whole app, which takes long on a busy machine. */
-const ready = () => screen.findByRole('grid', {}, { timeout: 25_000 });
+const ready = () => screen.findByRole('grid');
 const press = async (name: RegExp | string) =>
   fireEvent.click(await screen.findByRole('button', { name }));
 async function act(menu: RegExp, item: string) {
@@ -253,6 +253,21 @@ describe('one series', () => {
       ...['Overdue', 'Mar 6, 20263', 'Coming up', 'Apr 6, 2026i'],
       ...['Paid', 'Feb 5, 2026p', 'Dismissed', 'Jan 6, 2026d'],
     ]);
+  });
+
+  it('is shown when its schedule cannot be read', async () => {
+    const damaged = testSeries(200, {
+      ...{ schedule: null, startDate: 'x', endDate: 'y', problem: 'schedule_unreadable' },
+    });
+    open(path, { series: [damaged] });
+    await ready();
+    expect(screen.getByText('Its schedule cannot be read')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toMatch(/enter the schedule again/);
+    expect(screen.getAllByText('Cannot be read')).toHaveLength(2);
+    cleanup();
+    open('/recurring?view=series', { series: [damaged] });
+    await ready();
+    expect(lines().join()).toMatch(/Rent.*No scheduleIts schedule cannot be read/);
   });
 
   it('is deleted after asking, and leaves its page', async () => {

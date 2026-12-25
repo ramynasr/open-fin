@@ -1,4 +1,6 @@
+import { isoDate } from '@/shared/dates';
 import { type Schedule, weekdayOf } from '@/shared/recurrence';
+import type { Series } from '@/shared/recurring';
 import { formatDate, monthNames } from '@/web/lib/date-text';
 
 const listOf = new Intl.ListFormat('en-CA', { type: 'conjunction' });
@@ -29,6 +31,16 @@ const every = (interval: number, unit: string) =>
 
 const leapDay = '02-29';
 const orBefore = ', or February 28 when there is no 29th';
+
+/** A date of a series, which can be damaged like its schedule. */
+export const seriesDate = (date: string) =>
+  isoDate.safeParse(date).success ? formatDate(date) : 'Cannot be read';
+
+/** When a series falls due, also when what is stored about it cannot be read. */
+export const describeSeries = ({ schedule, startDate, problem }: Series) =>
+  schedule && problem !== 'schedule_unreadable'
+    ? describeSchedule(schedule, startDate)
+    : 'Its schedule cannot be read';
 
 /** What a schedule means, in words that also say what happens in shorter months. */
 export function describeSchedule(schedule: Schedule, startDate: string): string {

@@ -622,8 +622,8 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
 - **Deleting an account** deletes the series from and into it for good, with their dates. There is no way to
   restore an account. The transactions on other accounts stay and lose their link. Closing an account
   changes nothing about its series except `problem`, so opening it again leaves them as they were.
-- In the web app, `describeSchedule` says a schedule in words, and `useRecurringDialogs` draws every dialog
-  about a series or a date. Everything that changes a link invalidates `recurring` and `transactions`.
+- In the web app, `describeSeries` says in words when a series falls due, also when its schedule cannot
+  be read, and `useRecurringDialogs` draws every dialog about a series or a date. Everything that changes a link invalidates `recurring` and `transactions`.
 
 ## Comparing periods
 

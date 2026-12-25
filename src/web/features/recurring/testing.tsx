@@ -50,6 +50,7 @@ export const testOccurrence = (
   overdue: false,
   edited: false,
   excludeFromPlan: false,
+  excludeFromReports: false,
   notes: null,
   transaction: null,
   ...rest,

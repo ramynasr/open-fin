@@ -8,12 +8,13 @@ import { formatDate } from '@/web/lib/date-text';
 import type { Ask } from './dialogs';
 import { kindLabels } from './labels';
 import { SeriesMenu } from './row-menu';
-import { describeSchedule } from './schedule-text';
+import { describeSeries, seriesDate } from './schedule-text';
 
 /** What keeps a series from working, in a word or two. */
 export const problemLabels: Record<NonNullable<Series['problem']>, string> = {
   no_payee: 'No payee',
   account_closed: 'Account closed',
+  schedule_unreadable: 'No schedule',
 };
 
 const nameCell = ({ id, name, problem, overdueCount }: Series) => (
@@ -30,9 +31,8 @@ const nameCell = ({ id, name, problem, overdueCount }: Series) => (
     {problem && <Badge variant="destructive">{problemLabels[problem]}</Badge>}
   </span>
 );
-const scheduleText = ({ schedule, startDate }: Series) => describeSchedule(schedule, startDate);
 const nextText = ({ next, ended, endDate }: Series) =>
-  next ? formatDate(next.dueDate) : ended && endDate ? `Ended ${formatDate(endDate)}` : 'None open';
+  next ? formatDate(next.dueDate) : ended && endDate ? `Ended ${seriesDate(endDate)}` : 'None open';
 const amountCell = ({ amount, currency }: Series) => (
   <Money amount={amount} currency={currency} tone="direction" className="font-semibold" />
 );
@@ -55,7 +55,7 @@ export function SeriesTable({ onAsk, onOpen, ...rest }: SeriesTableProps) {
       {
         id: 'schedule',
         header: 'Falls due',
-        cell: (series) => <span title={scheduleText(series)}>{scheduleText(series)}</span>,
+        cell: (series) => <span title={describeSeries(series)}>{describeSeries(series)}</span>,
       },
       { id: 'next', header: 'Next', width: 150, cell: nextText },
       { id: 'amount', header: 'Amount', numeric: true, width: 130, cell: amountCell },
@@ -93,7 +93,7 @@ export function SeriesTable({ onAsk, onOpen, ...rest }: SeriesTableProps) {
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1 space-y-0.5">
             {nameCell(series)}
-            <div className="text-xs text-muted-foreground">{scheduleText(series)}</div>
+            <div className="text-xs text-muted-foreground">{describeSeries(series)}</div>
             <div className="truncate text-xs text-muted-foreground">Next: {nextText(series)}</div>
           </div>
           <div className="shrink-0">{amountCell(series)}</div>

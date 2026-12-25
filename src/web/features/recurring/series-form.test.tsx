@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Series } from '@/shared/recurring';
 import { createQueryClient } from '@/web/lib/api';
+import { referenceQueryOptions } from '@/web/lib/reference';
 import { renderWithReference, testId, testReference } from '@/web/lib/testing';
 import { refusal, type SentRequest, stubServer } from '../accounts/testing';
 import { SeriesForm } from './series-form';
@@ -16,16 +17,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const [everyday] = testReference.accounts;
+/** With a second account in the same currency, for a transfer. */
+const reference = {
+  ...testReference,
+  accounts: [
+    ...testReference.accounts,
+    ...(everyday ? [{ ...everyday, id: testId(4), name: 'Savings' }] : []),
+  ],
+};
+
 function open(series?: Series, answer: (request: SentRequest) => object = () => testSeries(200)) {
   const sent = stubServer((request) =>
-    request.path.startsWith('/api/reference') ? testReference : answer(request),
+    request.path.startsWith('/api/reference') ? reference : answer(request),
   );
   const saved = () => sent.filter(({ method }) => method !== 'GET');
   const onOpenChange = vi.fn();
-  renderWithReference(
-    <SeriesForm open onOpenChange={onOpenChange} series={series} />,
-    createQueryClient(),
-  );
+  const client = createQueryClient();
+  renderWithReference(<SeriesForm open onOpenChange={onOpenChange} series={series} />, client);
+  act(() => void client.setQueryData(referenceQueryOptions.queryKey, reference));
   return { saved, onOpenChange };
 }
 const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name, { exact: true });
@@ -137,16 +147,49 @@ it('needs both accounts for a transfer, and drops a category that is not for one
   await choose(/^From account: /, 'Everyday');
   press('Add');
   await screen.findByText('Choose where the money goes');
-  await choose(/^To account: /, /^Travel card/);
+  await choose(/^To account: /, 'Savings');
   press('Add');
   await waitFor(() => expect(onOpenChange).toHaveBeenCalled());
   expect(saved()[0]?.body).toMatchObject({
     ...{ kind: 'transfer', amount: -2000, categoryId: null },
-    ...{ accountId: testId(1), toAccountId: testId(3) },
+    ...{ accountId: testId(1), toAccountId: testId(4) },
   });
 });
 
+it('keeps a transfer in one currency', async () => {
+  open();
+  fireEvent.click(screen.getByRole('radio', { name: 'Transfer' }));
+  await choose(/^To account: /, /^Travel card/);
+  // Another currency than what was chosen before, so that has to be chosen again.
+  await choose(/^From account: /, 'Everyday');
+  expect(screen.queryByRole('combobox', { name: /^To account: Travel card/ })).toBeNull();
+  fireEvent.click(screen.getByRole('combobox', { name: /^To account: / }));
+  expect(await screen.findByRole('option', { name: 'Savings' })).toBeTruthy();
+  expect(screen.queryByRole('option', { name: /^Travel card/ })).toBeNull();
+});
+
 describe('editing', () => {
+  it('asks for a schedule again that could not be read', async () => {
+    const damaged = { schedule: null, startDate: '2026-02-31', problem: 'schedule_unreadable' };
+    const { saved, onOpenChange } = open(testSeries(200, damaged as Partial<Series>));
+    expect(preview()).toMatch(/^Fill in/);
+    // The browser asks for the days, and the form for the date.
+    expect(field('Days of the month').validity.valueMissing).toBe(true);
+    press('Save');
+    type('Days of the month', '5');
+    press('Save');
+    await screen.findByText('Enter a date');
+    expect(saved()).toHaveLength(0);
+    type('First date', '2026-02-05');
+    press('Save');
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(saved()[0]?.body).toMatchObject({
+      schedule: { every: 'month', interval: 1, days: [5] },
+      startDate: '2026-02-05',
+      amount: -120_000,
+    });
+  });
+
   it('sends only what changed', async () => {
     const { saved, onOpenChange } = open(testSeries(200));
     expect(field('Name').value).toBe('Rent');

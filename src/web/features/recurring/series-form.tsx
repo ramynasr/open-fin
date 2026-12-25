@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { FormEvent } from 'react';
 import { Controller, type Resolver, useForm } from 'react-hook-form';
-import { today } from '@/shared/dates';
+import { isoDate, today } from '@/shared/dates';
 import { none } from '@/shared/filters';
 import { type ExclusionField, exclusionFields } from '@/shared/lists';
 import { defaultCurrency } from '@/shared/money';
@@ -60,6 +60,8 @@ interface Values {
   excludeFromReports: boolean;
 }
 
+const readable = (date: string | null) => isoDate.safeParse(date).data ?? null;
+
 function valuesOf(series: Series | undefined): Values {
   if (!series) {
     const startDate = today();
@@ -71,14 +73,19 @@ function valuesOf(series: Series | undefined): Values {
       schedule: toDraft({ ...monthly, days: [...monthly.days] }, startDate),
     };
   }
-  const { kind, accountId, toAccountId, categoryId, startDate, endDate, matchMode } = series;
+  const { kind, accountId, toAccountId, categoryId, matchMode } = series;
+  const [startDate, endDate] = [readable(series.startDate), readable(series.endDate)];
+  const first = startDate ?? today();
   const { excludeFromPlan, excludeFromReports, payeeName, name } = series;
   return {
     ...{ kind, accountId, toAccountId, categoryId, startDate, endDate, matchMode },
     ...{ excludeFromPlan, excludeFromReports },
     payeeName: payeeName ?? '',
     amount: Math.abs(series.amount),
-    schedule: toDraft(series.schedule, startDate),
+    schedule: series.schedule
+      ? toDraft(series.schedule, first)
+      : // It has to be entered again, so nothing is filled in for it.
+        { ...toDraft({ every: 'month', interval: 1, days: [1] }, first), days: null },
     name: name === payeeName ? '' : name,
     notes: series.notes ?? '',
   };
@@ -94,6 +101,8 @@ const toRequest = ({ schedule, amount, ...values }: Values) => ({
 
 /** Only what is different, so that a series is not made again because of a new note. */
 function changesTo(series: Series, request: SeriesCreate): SeriesUpdate {
+  // What could not be read is not in the form, so there is nothing to compare with.
+  if (series.problem === 'schedule_unreadable') return request;
   const before = seriesCreate.safeParse(toRequest(valuesOf(series))).data;
   const isChanged = ([key, value]: [string, unknown]) =>
     JSON.stringify(value) !== JSON.stringify(before?.[key as keyof SeriesCreate]);
@@ -269,6 +278,12 @@ export function SeriesForm({ series, ...dialog }: SeriesFormProps) {
                   aria-invalid={fieldState.invalid}
                   // The amounts of what was paid stay in the currency they have.
                   offers={({ currency }) => !series || currency === series.currency}
+                  onChange={(id) => {
+                    // A transfer stays in one currency.
+                    const other = currencyOf(getValues('toAccountId'));
+                    if (other && other !== currencyOf(id)) change('toAccountId', null);
+                    change('accountId', id);
+                  }}
                 />
               </Field>
             );
@@ -279,12 +294,18 @@ export function SeriesForm({ series, ...dialog }: SeriesFormProps) {
             control={control}
             name="toAccountId"
             render={({ field, fieldState }) => (
-              <Field label="To account" error={fieldState.error?.message}>
+              <Field
+                label="To account"
+                hint="In the same currency"
+                error={fieldState.error?.message}
+              >
                 <AccountPicker
                   {...field}
                   label="To account"
                   aria-invalid={fieldState.invalid}
-                  offers={({ id }) => id !== accountId}
+                  offers={({ id, currency }) =>
+                    id !== accountId && (!accountId || currency === currencyOf(accountId))
+                  }
                 />
               </Field>
             )}

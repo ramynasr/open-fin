@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { addDays, today } from '../src/shared/dates';
-import type { Occurrence, RecurringList } from '../src/shared/recurring';
+import type { OccurrenceList, RecurringList } from '../src/shared/recurring';
 import { formatDate } from '../src/web/lib/date-text';
 import { expect, test } from './test';
 
@@ -28,7 +28,7 @@ async function occurrencesOf(page: Page, url: string, name: string) {
   ).json()) as RecurringList;
   const id = series.find((each) => each.name === name)?.id;
   const answer = await page.request.get(`${url}/api/recurring/occurrences?seriesId=${id}`);
-  return (await answer.json()) as Occurrence[];
+  return ((await answer.json()) as OccurrenceList).occurrences;
 }
 
 test('rent shows what comes up, is marked as paid, and is then in the register', async ({

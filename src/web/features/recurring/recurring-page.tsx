@@ -54,7 +54,7 @@ export function RecurringPage() {
 
   const sections = useMemo(() => {
     const since = addDays(today, -paidDays);
-    const byStatus = Map.groupBy(occurrences.data ?? [], ({ status }) => status);
+    const byStatus = Map.groupBy(occurrences.data?.occurrences ?? [], ({ status }) => status);
     const recent = (byStatus.get('paid') ?? [])
       .filter(({ transaction }) => transaction && transaction.date >= since)
       .sort((a, b) => ((a.transaction?.date ?? '') < (b.transaction?.date ?? '') ? 1 : -1));
