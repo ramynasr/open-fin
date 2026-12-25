@@ -71,6 +71,15 @@ it('lists each category right after its parent, with what it takes from it', asy
   expect(categories[5]).toMatchObject({ kind: 'transfer', systemKey: 'transfer' });
 });
 
+it('lists categories with the same place by name', async () => {
+  const { app, db } = testApp();
+  const food = addCategory(db, 'Food', { sortOrder: 1 });
+  for (const name of ['Snacks', 'dining', 'Épicerie']) addCategory(db, name, { parentId: food.id });
+  addCategory(db, 'Car', { sortOrder: 1 });
+  const { categories } = await read(app);
+  expect(names(categories)).toEqual(['Car', 'Food', 'dining', 'Épicerie', 'Snacks']);
+});
+
 it('lists payees by how much they are used, and tags by name', async () => {
   const { app, db } = testApp();
   const account = addAccount(db);

@@ -8,29 +8,38 @@ export const defaultCurrency: Currency = 'CAD';
 
 export const moneySchema = z.int();
 
-const pointDecimal = /^(\d{1,3}(?:,\d{3})+|\d*)(?:\.(\d{0,2}))?$/;
-const commaDecimal = /^(\d{1,3}(?:\.\d{3})+|\d+),(\d{1,2})$/;
+/** Digits, or groups of three with the same mark between all of them: "1,234,567". */
+const pointDecimal = /^(\d*|[1-9]\d{0,2}([, ])\d{3}(?:\2\d{3})*)(?:\.(\d{0,2}))?$/;
+const commaDecimal = /^(\d+|[1-9]\d{0,2}([. ])\d{3}(?:\2\d{3})*),(\d{1,2})$/;
 /** Sign, currency mark, sign, digits, currency mark: "-$5", "$-5", "CAD $5", "5 $", "$5 USD". */
 const typedAmount =
   /^([+-]?)\s*(?:(?:CAD|USD)?\s*(?:US|CA|C)?\$|CAD|USD)?\s*([+-]?)\s*([\d.,\s]*\d[\d.,\s]*?)\s*(?:\$|CAD|USD)?$/i;
 
 /**
  * Reads an amount a person typed, in English or French style, into minor units.
- * Null when it is not clearly an amount: "1.234" could be either, so it is refused.
+ * Null when it is not clearly an amount: "1.234" could be either, so it is refused. With a
+ * `currency`, also null when the text names another one; a bare "$" fits both.
  */
-export function parseMoney(input: string): number | null {
-  const text = input.replaceAll('\u2212', '-').trim();
+export function parseMoney(input: string, currency?: Currency): number | null {
+  const text = input.replaceAll('\u2212', '-').replaceAll(/\s/g, ' ').trim();
   const bracketed = /^\((.*)\)$/.exec(text)?.[1];
   const [, before = '', after = '', digits = ''] = typedAmount.exec(bracketed ?? text) ?? [];
   const sign = before + after;
   if (sign.length > (bracketed === undefined ? 1 : 0)) return null;
 
-  const plain = digits.replaceAll(/(?<=\d)\s(?=\d{3}(?!\d))/g, '');
-  const match = pointDecimal.exec(plain) ?? commaDecimal.exec(plain);
-  if (!match || plain === '') return null;
+  const named = new Set(
+    [...text.matchAll(/USD|US(?=\$)|CAD|CA?(?=\$)/gi)].map(([mark]) =>
+      mark.toUpperCase().startsWith('U') ? 'USD' : 'CAD',
+    ),
+  );
+  if (currency) named.add(currency);
+  if (named.size > 1) return null;
 
-  const [, whole = '', cents = ''] = match;
-  const minor = Number(whole.replaceAll(/[.,]/g, '') + cents.padEnd(2, '0'));
+  const match = pointDecimal.exec(digits) ?? commaDecimal.exec(digits);
+  if (!match || digits === '') return null;
+
+  const [, whole = '', , cents = ''] = match;
+  const minor = Number(whole.replaceAll(/[., ]/g, '') + cents.padEnd(2, '0'));
   if (!Number.isSafeInteger(minor)) return null;
   return (sign === '-' || bracketed !== undefined) && minor !== 0 ? -minor : minor;
 }

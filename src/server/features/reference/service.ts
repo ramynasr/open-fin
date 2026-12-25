@@ -1,4 +1,4 @@
-import { and, asc, count, eq, isNull } from 'drizzle-orm';
+import { and, count, eq, isNull } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { accounts, categories, payees, tags, transactions } from '../../../db/schema/index.ts';
 import { accountKinds } from '../../../shared/lists.ts';
@@ -41,10 +41,11 @@ function readAccounts(db: Db): Reference['accounts'] {
 function readCategories(db: Db): CategoryRef[] {
   const { id, name, parentId, kind, colour, icon, hidden, systemKey, sortOrder } = categories;
   const rows = db
-    .select({ id, name, parentId, kind, colour, icon, hidden, systemKey })
+    .select({ id, name, parentId, kind, colour, icon, hidden, systemKey, sortOrder })
     .from(categories)
-    .orderBy(asc(sortOrder))
-    .all();
+    .all()
+    .sort((a, b) => a.sortOrder - b.sortOrder || byName(a, b))
+    .map(({ sortOrder: _, ...row }) => row);
   const children = Map.groupBy(rows, (row) => row.parentId);
   const under = (parent: CategoryRef | null): CategoryRef[] =>
     (children.get(parent?.id ?? null) ?? []).flatMap((row) => {
