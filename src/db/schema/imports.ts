@@ -1,13 +1,7 @@
 import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import type { ImportCounts } from '../../shared/imports.ts';
 import { accounts } from './accounts.ts';
 import { date, flag, id, json, timestamp, timestamps } from './columns.ts';
-
-export interface ImportCounts {
-  added: number;
-  matched: number;
-  duplicate: number;
-  invalid: number;
-}
 
 /** One file or one sync, from queued preview to commit and undo. */
 export const importBatches = sqliteTable(
@@ -18,6 +12,8 @@ export const importBatches = sqliteTable(
     status: text({ enum: ['preview', 'committed', 'undone', 'failed', 'discarded'] }).notNull(),
     /** Null when the rows go to several accounts. */
     accountId: text().references(() => accounts.id, { onDelete: 'cascade' }),
+    /** All the accounts that the rows of a preview go to, so that the list need not read those. */
+    accountIds: json<string[]>(),
     /** A built-in profile's id, or a row in `import_profiles`. */
     profile: text(),
     fileName: text(),
@@ -51,13 +47,18 @@ export const importProfiles = sqliteTable(
     /** Hash of the header row this mapping fits. */
     headerHash: text(),
     mapping: json<unknown>(),
+    /** What the owner has settled about files like this, with the accounts it is settled for. */
+    answers: json<unknown>(),
     confirmed: flag(false),
     ...timestamps(),
   },
   (t) => [index('import_profiles_header').on(t.headerHash)],
 );
 
-/** Rows removed for good, which an import must not bring back. */
+/**
+ * Rows removed for good, which an import must not bring back. A bank can report one more than once,
+ * with other ids or another text, so there can be several for one row, all with its `rowId`.
+ */
 export const importTombstones = sqliteTable(
   'import_tombstones',
   {
@@ -65,6 +66,8 @@ export const importTombstones = sqliteTable(
     accountId: text()
       .notNull()
       .references(() => accounts.id, { onDelete: 'cascade' }),
+    /** The transaction that is gone. */
+    rowId: text(),
     /** Which ids `externalId` belongs to, as in `transaction_external_ids`. */
     source: text(),
     externalId: text(),

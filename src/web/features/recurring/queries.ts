@@ -8,6 +8,7 @@ import { useCallback, useRef } from 'react';
 import { toast } from 'sonner';
 import type { Feature } from '@/shared/features';
 import type {
+  DetectedSeries,
   Occurrence,
   OccurrenceList,
   OccurrencePayment,
@@ -52,6 +53,21 @@ export const paymentsQuery = (id: string, text: string) =>
       ),
     placeholderData: keepPreviousData,
   });
+
+/** What a transaction pays, or could pay. */
+export const linksQuery = (transactionId: string) =>
+  featureQuery({
+    queryKey: ['recurring', 'links', transactionId],
+    dependsOn,
+    queryFn: () => send(api.recurring.transactions[':id'].$get({ param: { id: transactionId } })),
+  });
+
+/** What seems to repeat and is no series yet. */
+export const detectedQuery = featureQuery({
+  queryKey: ['recurring', 'detected'],
+  dependsOn,
+  queryFn: () => send(api.recurring.detected.$get()),
+});
 
 /** A first answer that is still on its way was made before the change, and would bring that back. */
 const dropAnswersOnTheirWay = (client: QueryClient) =>
@@ -122,16 +138,16 @@ const restore = (id: string) => send(one.restore.$post({ param: { id } }));
  * done in a list does, so that nothing is done twice to a row that shows what it was.
  */
 
-/** Adds the transaction that pays an occurrence. Undoing it deletes that transaction. */
+/** Adds what pays an occurrence. Undoing it deletes that, and leaves what was there as it was. */
 export function usePay({ id, name }: Occurrence) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (json: OccurrencePayment) => send(one.pay.$post({ param: { id }, json })),
-    onSuccess({ transaction }) {
+    onSuccess({ transaction, undo: { addedIds, linked } }) {
       offerUndo(client, `${name} is marked as paid`, async () => {
-        if (transaction) {
-          await send(api.transactions[':id'].$delete({ param: { id: transaction.id } }));
-        }
+        if (linked) await send(api.transfers.undo.$post({ json: linked }));
+        const ids = [...(transaction ? [transaction.id] : []), ...addedIds];
+        await send(api.transactions.bulk.delete.$post({ json: { target: { kind: 'rows', ids } } }));
       });
       void refresh(client);
     },
@@ -210,6 +226,33 @@ export function useOccurrenceActions() {
     restore: useCallback((each: Occurrence) => start(bringBack, each), [start, bringBack]),
     unlink: useCallback((each: Occurrence) => start(release, each), [start, release]),
   };
+}
+
+/** What was dismissed is not found again, unless that is undone. */
+export function useDismissDetected() {
+  const client = useQueryClient();
+  const onError = useFailure();
+  const busy = useRef(new Set<string>());
+  const { mutate } = useMutation({
+    mutationFn: ({ key }: DetectedSeries) =>
+      send(api.recurring.detected.dismiss.$post({ json: { key } })),
+    onSuccess(_, { key, payeeName }) {
+      offerUndo(client, `${payeeName} is not proposed again`, () =>
+        send(api.recurring.detected.restore.$post({ json: { key } })),
+      );
+      return refresh(client);
+    },
+    onError,
+    onSettled: (_, __, { key }) => void busy.current.delete(key),
+  });
+  return useCallback(
+    (found: DetectedSeries) => {
+      if (busy.current.has(found.key)) return;
+      busy.current.add(found.key);
+      mutate(found);
+    },
+    [mutate],
+  );
 }
 
 /** Adds a series, or changes the one with this id. `name` is what the owner calls it by now. */

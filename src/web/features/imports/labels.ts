@@ -1,0 +1,207 @@
+import { toIsoDate } from '@/shared/dates';
+import type {
+  BalanceLeftOut,
+  DateOrder,
+  Delimiter,
+  ImportAction,
+  ImportBatch,
+  ImportBlocker,
+  ImportCounts,
+  ImportRoute,
+  ImportRow,
+  Proposal,
+  RowNote,
+  RowProblem,
+} from '@/shared/imports';
+import { formatDate } from '@/web/lib/date-text';
+import type { ColumnRole } from './column-roles';
+
+export const proposalLabels: Record<Proposal, string> = {
+  new: 'New',
+  match: 'Matches',
+  duplicate: 'Already here',
+  deleted: 'Deleted before',
+  invalid: 'Cannot be read',
+};
+
+export const actionLabel = (
+  action: ImportAction,
+  { proposal, rowNotes }: Pick<ImportRow, 'proposal' | 'rowNotes'>,
+) =>
+  action === 'match'
+    ? 'Match'
+    : action === 'skip'
+      ? 'Leave out'
+      : proposal === 'deleted' && !rowNotes.includes('id_reused')
+        ? 'Bring back'
+        : proposal === 'new'
+          ? 'Add'
+          : 'Add as another';
+
+export const problemLabels: Record<RowProblem, string> = {
+  date: 'The date cannot be read',
+  amount: 'The amount cannot be read',
+  currency: 'The currency is not supported',
+};
+
+/** `amount_changed` is shown with the amounts. */
+export const noteLabels: Record<Exclude<RowNote, 'amount_changed'>, string> = {
+  split: 'You split it, and the amount is different now. Change the split yourself.',
+  transfer: 'It is linked to a transfer, and the amount is different now. Change it yourself.',
+  id_repeated: 'The bank gave its id to another row too, so the id is not used.',
+  id_reused:
+    'It has the id of a transaction that is already here, but not all else is the same. Add it if it is another one.',
+};
+
+/** What the owner is asked about the file, by subject and reason. */
+const questions: Partial<Record<string, string>> = {
+  'date missing': 'No column looks like the date. Which one is it?',
+  'date several': 'More than one column has dates. Is this the one to go by?',
+  'dateOrder unproven': 'These dates can be read in more than one way. Are these days right?',
+  'dateOrder contradicted':
+    'Other dates in the file only make sense with the day and the month the other way round. Are these days right?',
+  'amount missing': 'No column looks like the amount. Which one is it?',
+  'amount several': 'More than one column has amounts. Is this the money that moved?',
+  'amount contradicted':
+    'The amounts of these rows look like dates, or the rows are laid out another way than the rest. Is this the money that moved?',
+  'decimal unproven':
+    'A comma or a point can mean cents or thousands here. Are these amounts right?',
+  'decimal contradicted':
+    'Other amounts in the file have their cents after the other mark. Are these amounts right?',
+  'sign unproven':
+    'Nothing in this file proves which way the money went. Did it go the way these rows say?',
+  'sign contradicted':
+    'The file also says otherwise about which way the money went. Did it go the way these rows say?',
+  'sign reversal':
+    'These rows go against the others of their kind, like a refund does. Did the money go the way they say?',
+  'words unproven': 'Which way did the money go in rows with these words?',
+  'rows unread': 'These rows have money in them but cannot be read. Import the file without them?',
+};
+
+type Named = Pick<ImportBlocker, 'about' | 'reason' | 'account'>;
+
+/** Null for one that this page does not know. It cannot be settled here then. */
+export const questionText = ({ about, reason }: Named) => questions[`${about} ${reason}`] ?? null;
+
+/** Which account in the file a question is about, when the file has more than one. */
+export function accountText({ account }: Named, routes: ImportRoute[]): string | null {
+  if (!account?.accountKey || routes.length < 2) return null;
+  const { accountKey: key, currency } = account;
+  const isAlone = routes.filter((route) => route.key === key).length < 2;
+  return isAlone || !currency ? `account ${key}` : `account ${key} in ${currency}`;
+}
+
+const settled: Partial<Record<ImportBlocker['about'], string>> = {
+  ...{ date: 'the column with the date', dateOrder: 'the days', decimal: 'the cents' },
+  ...{ amount: 'the column with the amount', words: 'the words' },
+};
+/** What has to be settled before a question can be answered. */
+export const waitText = ({ waitsFor }: ImportBlocker) =>
+  waitsFor.length === 0
+    ? null
+    : `Settle ${listOf(waitsFor.map((about) => settled[about] ?? 'the other questions'))} first. That can change these rows.`;
+
+/** "a", "a and b", "a, b and c" */
+export const listOf = (names: (string | number)[]) =>
+  names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+
+const tasks: Partial<Record<string, string>> = {
+  account: 'Choose an account',
+  rows: 'Nothing in this file can be imported the way it is read now',
+  date: 'Settle which column has the date',
+  dateOrder: 'Check the days',
+  amount: 'Settle which column has the amount',
+  decimal: 'Check the cents',
+  sign: 'Check which way the money went',
+  words: 'Say which words mean money in and money out',
+};
+
+/** What is left to do before the import can be saved. */
+export function taskText(blocker: ImportBlocker, routes: ImportRoute[]) {
+  const { about, reason } = blocker;
+  if (about === 'rows' && reason === 'unread') return 'Look at the rows that cannot be read';
+  const task = questionText(blocker) || reason === 'missing' ? tasks[about] : null;
+  if (!task) return `Something this page does not know is open (${about}, ${reason})`;
+  const account = accountText(blocker, routes);
+  return account ? `${task} in ${account}` : task;
+}
+
+/** Why a balance in the file is not used. */
+export const balanceLabels: Record<BalanceLeftOut['reason'], string> = {
+  left: 'is above zero, so it can be what is left to spend',
+  available: 'is only what is available, which can differ from what is there',
+};
+
+export const roleLabels: Record<ColumnRole, string> = {
+  none: 'Not used',
+  date: 'Date',
+  payee: 'Payee',
+  memo: 'More details',
+  amount: 'Amount',
+  out: 'Money out',
+  in: 'Money in',
+  direction: 'In or out',
+  CAD: 'Amount in CAD',
+  USD: 'Amount in USD',
+  balance: 'Balance after it',
+  category: 'Category',
+  tags: 'Tags',
+  notes: 'Notes',
+  status: 'Pending or posted',
+  accountKey: 'Account',
+  currency: 'Currency',
+  checkNumber: 'Cheque number',
+  externalId: 'Bank id',
+};
+
+export const dateOrderLabels: Record<DateOrder, string> = {
+  YMD: 'Year first, 2026-12-31',
+  DMY: 'Day first, 31/12/2026',
+  MDY: 'Month first, 12/31/2026',
+};
+
+export const statusLabels: Record<ImportBatch['status'], string> = {
+  preview: 'Waiting for you',
+  committed: 'Imported',
+  undone: 'Undone',
+  failed: 'Failed',
+  discarded: 'Thrown away',
+};
+
+export const describeDays = (first: string | null, last: string | null) =>
+  !first || !last
+    ? null
+    : first === last
+      ? formatDate(first)
+      : `${formatDate(first)} to ${formatDate(last)}`;
+
+/** The owner's own day, which near midnight is not the one in the text of a moment. */
+export const formatMoment = (moment: string) => formatDate(toIsoDate(new Date(moment)));
+
+export const nameOf = ({ fileName }: Pick<ImportBatch, 'fileName'>) => fileName ?? 'Unnamed file';
+
+const countNames: [keyof ImportCounts, string][] = [
+  ['added', 'added'],
+  ['restored', 'brought back'],
+  ['matched', 'matched'],
+  ['duplicate', 'already here'],
+  ['deleted', 'deleted before'],
+  ['skipped', 'left out'],
+  ['invalid', 'not readable'],
+];
+
+/** For example "5 added, 2 already here". */
+export const describeCounts = (counts: ImportCounts) =>
+  countNames
+    .filter(([key]) => counts[key] > 0)
+    .map(([key, name]) => `${counts[key].toLocaleString('en-CA')} ${name}`)
+    .join(', ') || 'Nothing in it';
+
+export const decimalLabels = { '.': 'Point, 1,234.56', ',': 'Comma, 1.234,56' };
+
+export const delimiterLabels: Record<Delimiter, string> = {
+  ',': 'Commas',
+  ';': 'Semicolons',
+  '\t': 'Tabs',
+  '|': 'Upright lines',
+};

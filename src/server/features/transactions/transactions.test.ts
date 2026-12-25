@@ -149,6 +149,15 @@ describe('the list', () => {
     });
   });
 
+  it('has the currency of its account on each transaction', async () => {
+    const abroad = addAccount(db, { name: 'Abroad', currency: 'USD' }).id;
+    const there = add({ accountId: abroad, date: '2026-03-02' });
+    add({ date: '2026-03-01' });
+    const { items } = await list();
+    expect(items.map(({ currency }) => currency)).toEqual(['USD', 'CAD']);
+    expect((await call<Transaction>('GET', `/${there.id}`)).currency).toBe('USD');
+  });
+
   it('names the split when the other side of a transfer is a part of one', async () => {
     const savings = addAccount(db, { name: 'Savings' }).id;
     const split = await read(add({ parts: [{ amount: -400 }, { amount: -600 }] }).id);

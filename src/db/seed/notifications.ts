@@ -28,13 +28,18 @@ export function seedNotifications({ db, today }: SeedContext) {
       { kind: 'tracker_target', settings: nearTarget(db, days) },
     ])
     .run();
+  const lookOn = (day: string, only?: string[]) =>
+    checkNotices(db, { only, isDaily: true, now: new Date(`${day}T12:00:00`) });
 
+  // The first look only learns how things are, and the demo goal can be reached on the first of the days.
+  // On the 16th that was a month ago, which can be a day too early to be told.
+  lookOn(addDays(today, -daysBack - 1), ['goal_reached']);
   for (const [index, day] of days.entries()) {
     if (index === days.length - 1) {
       // Everything had been sorted, until what is left now came in.
       db.update(marks).set({ holds: false }).where(eq(marks.kind, 'uncategorised')).run();
     }
-    checkNotices(db, { isDaily: true, now: new Date(`${day}T12:00:00`) });
+    lookOn(day);
   }
 
   const newest = db

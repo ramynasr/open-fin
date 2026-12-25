@@ -7,7 +7,7 @@ import { nameKey } from '../../../shared/names.ts';
  * numbers behind, and not in capitals. The bank's text itself is kept elsewhere.
  */
 export function cleanPayee(text: string | null): string | null {
-  const plain = (text ?? '').replaceAll(/\s+/g, ' ').trim().slice(0, 200);
+  const plain = (text ?? '').replaceAll(/\s+/g, ' ').trim().slice(0, 200).toWellFormed();
   let name = plain.replace(/^[A-Z]{2,4} ?\* ?/, '');
   // Store numbers and references, one after another.
   for (let shorter = name; ; name = shorter) {

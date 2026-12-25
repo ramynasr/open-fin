@@ -13,7 +13,7 @@ import {
   TagsCell,
 } from './cells';
 import { EditableCategory, EditableReviewed, EditableTags, type EditRow } from './editable-cells';
-import { allNotes, currencyOf, type Lookup } from './lookup';
+import { allNotes, type Lookup } from './lookup';
 import type { RegisterRow } from './part-rows';
 
 const accountColumn = ({ accounts }: Lookup): DataColumn<RegisterRow> => ({
@@ -23,15 +23,14 @@ const accountColumn = ({ accounts }: Lookup): DataColumn<RegisterRow> => ({
   width: 140,
 });
 
-const balanceColumn = (lookup: Lookup): DataColumn<RegisterRow> => ({
+const balanceColumn: DataColumn<RegisterRow> = {
   id: 'balance',
   header: 'Balance',
-  cell: (row) =>
-    row.balance !== null && <Money amount={row.balance} currency={currencyOf(row, lookup)} />,
+  cell: (row) => row.balance !== null && <Money amount={row.balance} currency={row.currency} />,
   numeric: true,
   defaultHidden: true,
   width: 130,
-});
+};
 
 interface ColumnOptions {
   lookup: Lookup;
@@ -48,7 +47,7 @@ interface ColumnOptions {
 const partCells = (lookup: Lookup): Record<string, (row: RegisterRow) => ReactNode> => ({
   payee: (row) => <PartText row={row} />,
   category: (row) => <CategoryCell row={row} lookup={lookup} />,
-  amount: (row) => <AmountCell row={row} lookup={lookup} />,
+  amount: (row) => <AmountCell row={row} />,
   tags: ({ tagIds }) => <TagsCell tagIds={tagIds} lookup={lookup} />,
 });
 
@@ -96,14 +95,14 @@ const wholeColumns = ({
     id: 'amount',
     header: 'Amount',
     value: (row) => row.matchedAmount,
-    cell: (row) => <AmountCell row={row} lookup={lookup} />,
+    cell: (row) => <AmountCell row={row} />,
     numeric: true,
     hideable: false,
     width: 140,
   },
   ...(isOneAccount ? [] : [accountColumn(lookup)]),
   // Only a list by date can be read as one balance leading to the next.
-  ...(isOneAccount && isGrouped ? [balanceColumn(lookup)] : []),
+  ...(isOneAccount && isGrouped ? [balanceColumn] : []),
   {
     id: 'tags',
     header: 'Tags',
@@ -154,7 +153,7 @@ export function TransactionCard({ row, lookup, isOneAccount, menu }: Transaction
             <PartText row={row} />
           </div>
         </div>
-        <AmountCell row={row} lookup={lookup} />
+        <AmountCell row={row} />
       </div>
     );
   }
@@ -173,7 +172,7 @@ export function TransactionCard({ row, lookup, isOneAccount, menu }: Transaction
         </div>
       </div>
       <div className="flex max-w-[45%] shrink-0 flex-col items-end gap-0.5 self-start">
-        <AmountCell row={row} lookup={lookup} />
+        <AmountCell row={row} />
         {!isOneAccount && (
           <span className="max-w-full truncate text-xs text-muted-foreground">
             {lookup.accounts.get(row.accountId)?.name}

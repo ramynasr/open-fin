@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { z } from 'zod';
-import type { AdjustedFilter } from '@/shared/records';
+import type { AdjustedFilter, WidenedItem } from '@/shared/records';
 import { ApiError } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
 import { useReference } from '@/web/lib/reference';
@@ -18,7 +18,14 @@ export const holders = [
 const named = z.array(
   z.object({ use: z.enum(['savedFilters', 'savedReports']), name: z.string() }),
 ) satisfies z.ZodType<AdjustedFilter[]>;
-const filterAnswer = z.object({ adjusted: named.default([]), emptied: named.default([]) });
+const widened = z.array(z.object({ name: z.string(), overlaps: z.boolean() })) satisfies z.ZodType<
+  WidenedItem[]
+>;
+const changeAnswer = z.object({
+  adjusted: named.default([]),
+  emptied: named.default([]),
+  planned: widened.default([]),
+});
 
 const useNames = { savedFilters: 'filter', savedReports: 'report' } as const;
 const listed = new Intl.ListFormat('en-CA', { type: 'conjunction' });
@@ -36,6 +43,20 @@ function tellFilters(filters: AdjustedFilter[], description: string) {
   });
 }
 
+/** Names the planned items that cover more spending since a merge. */
+function tellPlan(items: WidenedItem[]) {
+  if (items.length === 0) return;
+  const names = listed.format(items.map(({ name }) => `“${name}”`));
+  const doesOverlap = items.some(({ overlaps }) => overlaps);
+  toast.warning(`Have a look at ${names} in your plan`, {
+    description: doesOverlap
+      ? 'Two items are now for the same spending. Each transaction counts for one of them. Choose which to keep.'
+      : `${items.length === 1 ? 'It covers' : 'They cover'} more spending now, with that of both categories.`,
+    duration: 20_000,
+    closeButton: true,
+  });
+}
+
 /** Sends a change to a category, tag or payee: `change.mutate(() => send(…))`. */
 export function useRecordChange(feature: RecordFeature, onDone?: () => void) {
   const client = useQueryClient();
@@ -43,7 +64,11 @@ export function useRecordChange(feature: RecordFeature, onDone?: () => void) {
     mutationFn: (request: () => Promise<unknown>) => request(),
     onSuccess: (answer) => {
       onDone?.();
-      const { adjusted = [], emptied = [] } = filterAnswer.safeParse(answer).data ?? {};
+      const {
+        adjusted = [],
+        emptied = [],
+        planned = [],
+      } = changeAnswer.safeParse(answer).data ?? {};
       tellFilters(
         adjusted,
         'What it asks for and what it leaves out became the same, so one of the two is gone from it.',
@@ -52,6 +77,7 @@ export function useRecordChange(feature: RecordFeature, onDone?: () => void) {
         emptied,
         'It finds nothing now, because what it asks for is under something that it leaves out.',
       );
+      tellPlan(planned);
       void invalidate(client, feature, ...holders);
     },
     onError: (error) => {
