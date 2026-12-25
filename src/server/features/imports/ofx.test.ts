@@ -67,16 +67,60 @@ it('keeps rows it cannot read, and refuses files without a statement', () => {
   expect(() => parseOfx('<OFX></OFX>')).toThrow('no transactions');
 });
 
+it('refuses a file that stops in the middle', () => {
+  const whole = wrap('<STMTTRN><DTPOSTED>20260101<TRNAMT>-1234.56<FITID>A<NAME>X</STMTTRN>');
+  for (const end of ['-12', '<NAME>X', '</STMTTRN>']) {
+    const cut = whole.slice(0, whole.indexOf(end) + end.length);
+    expect(() => parseOfx(cut), end).toThrow('stops in the middle');
+  }
+  expect(parseOfx(whole).rows).toHaveLength(1);
+});
+
+it('keeps the signs "<" and ">" in a text', () => {
+  const text = 'SHOES > BOOTS < 5 <3 >>';
+  const { rows } = parseOfx(
+    wrap(`<STMTTRN><DTPOSTED>20260101<TRNAMT>-1<FITID>A<NAME>${text}<MEMO>M</STMTTRN>`),
+  );
+  expect(rows).toMatchObject([{ name: text, description: `${text} M` }]);
+});
+
+it('knows the currency an amount is in', () => {
+  const row = (currency: string) =>
+    `<STMTTRN><DTPOSTED>20260101<TRNAMT>-10<FITID>A${currency}</STMTTRN>`;
+  const inside = '<CURRATE>1.36<CURSYM>usd';
+  const { rows } = parseOfx(
+    wrap(
+      row(`<CURRENCY>${inside}</CURRENCY>`) +
+        row(`<ORIGCURRENCY>${inside}</ORIGCURRENCY>`) +
+        row(''),
+    ),
+  );
+  // Only the first says that the amount was not converted to the currency of the account.
+  expect(rows.map(({ currency }) => currency)).toEqual(['USD', 'CAD', 'CAD']);
+});
+
+it('takes the balance of the ledger, not one from the list after it', () => {
+  const { balances } = parseOfx(
+    wrap(
+      '<LEDGERBAL><BALAMT>10.00<DTASOF>20260131</LEDGERBAL>' +
+        '<BALLIST><BAL><NAME>X<VALUE>5<DTASOF>20260215</BAL></BALLIST>',
+    ),
+  );
+  expect(balances).toMatchObject([{ date: '2026-01-31', balance: 1000 }]);
+});
+
 it('survives hostile files quickly', () => {
   const start = performance.now();
   for (const text of [
     `<OFX>${'<'.repeat(1_000_000)}`,
     `<OFX>${'<A'.repeat(500_000)}`,
-    `<OFX>${'<STMTRS>'.repeat(200_000)}`,
+    `<OFX>${'>'.repeat(1_000_000)}`,
+    `<OFX>${'<A>'.repeat(300_000)}`,
     `<OFX><__proto__>x${'&'.repeat(500_000)}`,
   ]) {
     expect(() => parseOfx(text)).toThrow('no transactions');
   }
+  expect(() => parseOfx(`<OFX>${'<STMTRS>'.repeat(200_000)}`)).toThrow('stops in the middle');
   // Entities stay text: nothing is ever expanded or fetched.
   const entity = '<!DOCTYPE x [<!ENTITY a SYSTEM "file:///etc/hosts">]>';
   const { rows } = parseOfx(

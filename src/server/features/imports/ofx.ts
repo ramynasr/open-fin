@@ -23,20 +23,21 @@ const unescapeText = (text: string) =>
 
 /**
  * The tags of a file with the text after each. SGML leaves values open and XML closes them. Reading
- * the text up to the next tag suits both. A closing tag has a name that starts with a slash.
+ * the text up to the next tag suits both. A closing tag has a name that starts with a slash. What
+ * does not look like a tag is text, and the pattern reads every character once.
  */
 function* readTags(text: string): Generator<{ name: string; value: string }> {
-  let end = text.indexOf('>');
-  while (end >= 0) {
-    // A stray "<" in the text before does not start the tag.
-    const name = text.slice(text.lastIndexOf('<', end) + 1, end);
-    const next = text.indexOf('>', end + 1);
-    const stop = next < 0 ? text.length : text.lastIndexOf('<', next);
-    if (/^\/?[\w.]{1,40}$/.test(name)) {
-      yield { name: name.toUpperCase(), value: unescapeText(text.slice(end + 1, stop)).trim() };
-    }
-    end = next;
+  let open: { name: string; from: number } | null = null;
+  const valueTo = (end?: number) =>
+    open && { name: open.name, value: unescapeText(text.slice(open.from, end)).trim() };
+  for (const { 0: tag, 1: name = '', index } of text.matchAll(/<([^<>]*)>/g)) {
+    if (!/^\/?[\w.]{1,40}$/.test(name)) continue;
+    const before = valueTo(index);
+    if (before) yield before;
+    open = { name: name.toUpperCase(), from: index + tag.length };
   }
+  const last = valueTo();
+  if (last) yield last;
 }
 
 /** The day a bank writes, in the bank's own time zone: `20260305120000[-5:EST]`. */
@@ -57,6 +58,8 @@ export function parseOfx(
   let statement: Statement | null = null;
   let fields: Map<string, string> | null = null;
   let section = '';
+  // Within a transaction, the part that a currency is given in.
+  let part = '';
   for (const { name, value } of readTags(text)) {
     if (name === 'INVSTMTRS') isInvestment = hasInvestments = true;
     else if (name === '/INVSTMTRS') isInvestment = false;
@@ -72,13 +75,20 @@ export function parseOfx(
       if (found.length > maxFileRows) refuseFile('This file has too many transactions');
     } else if (name === '/STMTTRN') fields = null;
     else if (fields) {
-      if (value && !fields.has(name)) fields.set(name, value);
-    } else if (/^(?:BANKACCTFROM|CCACCTFROM|LEDGERBAL|AVAILBAL)$/.test(name)) section = name;
+      if (/CURRENCY$/.test(name)) part = name;
+      const key = name === 'CURSYM' ? `${part}.${name}` : name;
+      if (value && !fields.has(key)) fields.set(key, value);
+    } else if (/^(?:BANKACCTFROM|CCACCTFROM|LEDGERBAL|AVAILBAL|BALLIST)$/.test(name))
+      section = name;
     else if (name === `/${section}`) section = '';
     else if (name === 'CURDEF') statement.currency = value.toUpperCase() || null;
     else if (name === 'ACCTID' && section.endsWith('ACCTFROM')) statement.accountKey = value;
-    else if (section !== 'AVAILBAL') statement.values.set(name, value);
+    else if (/^(?:BALAMT|DTASOF)$/.test(name) ? section === 'LEDGERBAL' : /^DT/.test(name)) {
+      statement.values.set(name, value);
+    }
   }
+  // What is missing could be rows, or the end of an amount.
+  if (statement) refuseFile('This file stops in the middle. Download it from your bank again');
   if (found.length === 0 && statements.every(({ values }) => !values.has('BALAMT'))) {
     const only = 'This file only has investments, which Open Fin does not import';
     refuseFile(hasInvestments ? only : 'There are no transactions in this file');
@@ -95,7 +105,8 @@ export function parseOfx(
     return {
       line: index + 1,
       accountKey: statement.accountKey,
-      currency: statement.currency,
+      // CURRENCY says that the amount was not converted, and ORIGCURRENCY that it was.
+      currency: fields.get('CURRENCY.CURSYM')?.toUpperCase() ?? statement.currency,
       date: readDay(fields.get('DTPOSTED')),
       amount: readMoney(fields.get('TRNAMT')),
       description: texts.join(' ') || null,
