@@ -10,10 +10,11 @@ import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
 import { SegmentedControl } from '@/web/components/segmented-control';
 import { Input } from '@/web/components/ui/input';
+import { FormFields } from '../accounts/form-field';
 import { typeLabels } from '../accounts/labels';
 import type { DialogProps } from '../records/changes';
 import { LabelledSelect } from '../spending/labelled-select';
-import { useMapLink } from './queries';
+import { plural, useMapLink } from './queries';
 
 const schema = z
   .object({
@@ -66,7 +67,8 @@ export function MapDialog({ link, taken, ...dialog }: MapDialogProps) {
     resolver: zodResolver(schema),
   });
   const map = useMapLink(link.id);
-  const to = watch('to');
+  const [to, accountId] = watch(['to', 'accountId']);
+  const isElsewhere = to === 'new' || (to === 'account' && accountId !== link.account?.id);
   const save = handleSubmit((values) =>
     map.mutate(toMapping(values), {
       onSuccess: () => {
@@ -85,71 +87,80 @@ export function MapDialog({ link, taken, ...dialog }: MapDialogProps) {
       dirty={formState.isDirty}
       errors={map.error ? [map.error.message] : []}
     >
-      <Controller
-        control={control}
-        name="to"
-        render={({ field: { value, onChange } }) => (
-          <SegmentedControl
-            label="Its transactions go to"
-            options={targets}
-            value={value}
-            onChange={onChange}
-          />
-        )}
-      />
-      {to === 'account' && (
+      <FormFields locked={map.isPending}>
         <Controller
           control={control}
-          name="accountId"
-          render={({ field, fieldState }) => (
-            <Field
-              label="Account"
-              hint={`Only accounts in ${link.currency} that no other bank account goes to.`}
-              error={fieldState.error?.message}
-            >
-              <AccountPicker
-                {...field}
-                label="Account"
-                aria-invalid={fieldState.invalid}
-                offers={({ id, currency }) => currency === link.currency && !taken.has(id)}
-              />
-            </Field>
+          name="to"
+          render={({ field: { value, onChange } }) => (
+            <SegmentedControl
+              label="Its transactions go to"
+              options={targets}
+              value={value}
+              onChange={onChange}
+            />
           )}
         />
-      )}
-      {to === 'new' && (
-        <>
+        {to === 'account' && (
           <Controller
             control={control}
-            name="name"
+            name="accountId"
             render={({ field, fieldState }) => (
-              <Field label="Name" error={fieldState.error?.message}>
-                {(props) => <Input {...field} {...props} autoComplete="off" />}
-              </Field>
-            )}
-          />
-          <Controller
-            control={control}
-            name="type"
-            render={({ field: { value, onChange } }) => (
-              <Field label="Type" hint="Banks do not say what kind of account it is.">
-                <LabelledSelect
-                  label="Type"
-                  options={types}
-                  value={value}
-                  onChange={onChange}
-                  className="w-full"
+              <Field
+                label="Account"
+                hint={`Only accounts in ${link.currency} that no other bank account goes to.`}
+                error={fieldState.error?.message}
+              >
+                <AccountPicker
+                  {...field}
+                  label="Account"
+                  aria-invalid={fieldState.invalid}
+                  offers={({ id, currency }) => currency === link.currency && !taken.has(id)}
                 />
               </Field>
             )}
           />
-        </>
-      )}
-      {to === 'none' && (
-        <p className="text-muted-foreground">
-          Open Fin does not ask for its transactions. Rows that wait to be imported are dropped.
-        </p>
-      )}
+        )}
+        {to === 'new' && (
+          <>
+            <Controller
+              control={control}
+              name="name"
+              render={({ field, fieldState }) => (
+                <Field label="Name" error={fieldState.error?.message}>
+                  {(props) => <Input {...field} {...props} autoComplete="off" />}
+                </Field>
+              )}
+            />
+            <Controller
+              control={control}
+              name="type"
+              render={({ field: { value, onChange } }) => (
+                <Field label="Type" hint="Banks do not say what kind of account it is.">
+                  <LabelledSelect
+                    label="Type"
+                    options={types}
+                    value={value}
+                    onChange={onChange}
+                    className="w-full"
+                  />
+                </Field>
+              )}
+            />
+          </>
+        )}
+        {to === 'none' && (
+          <p className="text-muted-foreground">
+            Open Fin does not ask for its transactions. Rows that wait to be imported are dropped.
+          </p>
+        )}
+        {isElsewhere && link.waitingFromBefore > 0 && (
+          <p className="text-muted-foreground">
+            {plural(link.waitingFromBefore, 'waiting row')} from before you linked again{' '}
+            {link.waitingFromBefore === 1 ? 'is' : 'are'} dropped: at the earlier provider this may
+            have been a different account.
+          </p>
+        )}
+      </FormFields>
     </FormDialog>
   );
 }

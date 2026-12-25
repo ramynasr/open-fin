@@ -1,11 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import type { SyncConnection, SyncProviderId } from '@/shared/sync';
 import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
 import { Input } from '@/web/components/ui/input';
 import { api, send } from '@/web/lib/api';
+import { FormFields } from '../accounts/form-field';
 import type { DialogProps } from '../records/changes';
 import { showConnection } from './queries';
 
@@ -50,8 +51,12 @@ export function TokenDialog({ provider, connection, ...dialog }: TokenDialogProp
       if (saved.lastError) toast.warning(`Connected, but: ${saved.lastError}`);
       else toast.success(`Connected to ${saved.host}`);
     },
-    onError: () => field.current?.focus(),
   });
+  const { isError } = save;
+  // Only now can the field take the focus: it is locked until the answer is there.
+  useEffect(() => {
+    if (isError) field.current?.focus();
+  }, [isError]);
   return (
     <FormDialog
       {...dialog}
@@ -66,19 +71,21 @@ export function TokenDialog({ provider, connection, ...dialog }: TokenDialogProp
       pending={save.isPending}
       errors={save.error ? [`${save.error.message} Paste the token again to retry.`] : []}
     >
-      <Field label="Setup token" hint={hints[provider]}>
-        {(props) => (
-          <Input
-            {...props}
-            ref={field}
-            type="password"
-            required
-            maxLength={4000}
-            autoComplete="off"
-            spellCheck={false}
-          />
-        )}
-      </Field>
+      <FormFields locked={save.isPending}>
+        <Field label="Setup token" hint={hints[provider]}>
+          {(props) => (
+            <Input
+              {...props}
+              ref={field}
+              type="password"
+              required
+              maxLength={4000}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          )}
+        </Field>
+      </FormFields>
       <p className="text-muted-foreground">
         Never enter your bank password here. You sign in to your bank at the provider, and Open Fin
         neither sees nor stores it.

@@ -8,6 +8,7 @@ import { Button } from '@/web/components/ui/button';
 import { type DialogProps, useDialogs } from '../records/changes';
 import { type Ask, ConnectionCard } from './connection-card';
 import { MapDialog } from './map-dialog';
+import { Outdated } from './outdated';
 import { connectionsQuery, useDeleteConnection } from './queries';
 import { TokenDialog } from './token-dialog';
 import { WaitingPanel } from './waiting-panel';
@@ -42,6 +43,11 @@ export function ConnectionsPage() {
       description="Links that fetch transactions from your bank for you, once a day and when you ask."
       actions={addButton}
     >
+      {data && isError && (
+        <Outdated onRetry={() => void refetch()}>
+          This page could not refresh, so what it shows may be out of date.
+        </Outdated>
+      )}
       {data ? (
         connections.length > 0 ? (
           <div className="max-w-4xl space-y-6">

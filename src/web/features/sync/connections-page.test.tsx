@@ -10,7 +10,14 @@ const TOKEN = 'very-secret-setup-token';
 
 const link = (id: number, name: string, rest: Partial<SyncLink> = {}): SyncLink => ({
   ...{ id: testId(id), name, institution: 'Copper Loon Bank', currency: 'CAD', account: null },
-  ...{ problem: null, waiting: 0, needsCheck: false, lastSyncedAt: null, ...rest },
+  ...{
+    problem: null,
+    waiting: 0,
+    waitingFromBefore: 0,
+    needsCheck: false,
+    lastSyncedAt: null,
+    ...rest,
+  },
 });
 const run = (id: number, rest: Partial<SyncRun> = {}): SyncRun => ({
   ...{ id: testId(id), trigger: 'manual', status: 'succeeded', requests: 1, rows: 3, errors: [] },
@@ -34,7 +41,12 @@ const open = (connections: SyncConnection[], answer: Parameters<typeof openPage>
     return { offers: ['mock'], connections };
   });
 const button = (name: string | RegExp) => screen.findByRole('button', { name });
-const isDisabled = async (name: string) => ((await button(name)) as HTMLButtonElement).disabled;
+const isDisabled = async (name: string) => {
+  const found = (await button(name)) as HTMLButtonElement;
+  return found.disabled || found.getAttribute('aria-disabled') === 'true';
+};
+
+const isLocked = (field: Element) => field.closest('fieldset[disabled]') !== null;
 
 afterEach(() => {
   cleanup();
@@ -179,11 +191,11 @@ describe('a connection', () => {
       rows: [
         {
           ...{ externalId: 'a', date: '2026-03-09', amount: -1234, pending: true },
-          ...{ description: 'THE WALRUS LADLE 12', payee: 'The Walrus Ladle' },
+          ...{ from: null, description: 'THE WALRUS LADLE 12', payee: 'The Walrus Ladle' },
         },
       ],
       balance: { date: '2026-03-10', bank: 5000, local: 4000 },
-      ...{ invertBalance: false, needsCheck: true, reading: 'as shown' },
+      ...{ invertBalance: false, needsCheck: true, replacesFrom: null, reading: 'as shown' },
     };
     const changes = open([connection({ links })], ({ method }) =>
       method === 'GET' ? waiting : connection(),
@@ -227,7 +239,7 @@ describe('a connection', () => {
     const links = [link(81, 'Day to Day', { account: everyday, needsCheck: true })];
     const waiting: WaitingRows = {
       ...{ currency: 'CAD', rows: [], balance: { date: '2026-03-10', bank: 5000, local: null } },
-      ...{ invertBalance: false, needsCheck: true, reading: 'as shown' },
+      ...{ invertBalance: false, needsCheck: true, replacesFrom: null, reading: 'as shown' },
     };
     const changes = open([connection({ links })], ({ method }) =>
       method === 'GET' ? waiting : connection(),
@@ -245,6 +257,152 @@ describe('a connection', () => {
     screen.getByRole('region', { name: `${HOST} (2)` });
     await act(`${HOST} (2)`, 'Delete…');
     await screen.findByText(`Delete the connection to ${HOST} (2)?`);
+  });
+
+  const seen = (rest: Partial<WaitingRows> = {}): WaitingRows => ({
+    ...{ currency: 'CAD', rows: [], balance: null, invertBalance: false, needsCheck: true },
+    ...{ replacesFrom: null, reading: 'as shown', ...rest },
+  });
+  const row = (id: string, date: string, from: string | null) => ({
+    ...{ externalId: id, date, amount: -100, pending: false, description: id, payee: null, from },
+  });
+  const checking = { account: everyday, waiting: 3, needsCheck: true, waitingFromBefore: 2 };
+  const elsewhere = [link(81, 'Day to Day', { ...checking, problem: 'provider' })];
+
+  it('says what becomes of the rows of an earlier provider', async () => {
+    const rows = [
+      row('NEW', '2026-03-09', null),
+      row('SAME DAYS', '2026-03-09', 'old.example'),
+      row('OLDER', '2026-01-09', 'old.example'),
+    ];
+    const answers = [seen({ rows, replacesFrom: '2026-03-08' }), seen({ rows })];
+    for (const text of [
+      /2 rows came from old\.example.*from Mar 8, 2026 on too.*1 old row .*dropped, and 1 older one stays/,
+      /They stay until the new provider has sent the same days in full/,
+    ]) {
+      open([connection({ links: elsewhere })], () => answers.shift());
+      fireEvent.click(await button('Check 3 rows of Day to Day'));
+      await screen.findByText(text);
+      expect(screen.getAllByText('From old.example')).toHaveLength(2);
+      cleanup();
+    }
+  });
+
+  it('says that another account does not get the rows of an earlier provider', async () => {
+    open([connection({ links: elsewhere })]);
+    fireEvent.click(await button('Change the account for Day to Day'));
+    await screen.findByRole('radio', { name: 'A new one' });
+    expect(screen.queryByText(/before you linked again/)).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'A new one' }));
+    await screen.findByText(/2 waiting rows from before you linked again are dropped/);
+    fireEvent.click(screen.getByRole('radio', { name: 'Leave out' }));
+    await screen.findByText(/Rows that wait to be imported are dropped/);
+    expect(screen.queryByText(/before you linked again/)).toBeNull();
+  });
+
+  it('shows no old rows once its connection was deleted elsewhere', async () => {
+    const connections = [connection({ links: elsewhere })];
+    const [rows, late] = [[row('KEPT ROW', '2026-03-09', null)], Promise.withResolvers<void>()];
+    let isDeleted = false;
+    open(connections, async () => {
+      if (!isDeleted) return seen({ rows });
+      await late.promise;
+      return refusal(404, 'not_found', 'No such account at the bank');
+    });
+    fireEvent.click(await button('Check 3 rows of Day to Day'));
+    await screen.findByText('KEPT ROW');
+    press('Close');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    isDeleted = true;
+    connections.pop();
+    fireEvent.click(await button('Check 3 rows of Day to Day'));
+    late.resolve();
+    await screen.findByText('No such account at the bank');
+    expect(screen.queryByText('KEPT ROW')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'These are right' })).toBeNull();
+    // The page behind it is told too.
+    await screen.findByText('No bank is connected');
+  });
+
+  it('locks what was chosen while it is saved, and gives it back after a refusal', async () => {
+    const held = Promise.withResolvers<Response>();
+    open([connection()], () => held.promise);
+    fireEvent.click(await button('Choose the account for Dollars'));
+    const radio = await screen.findByRole('radio', { name: 'A new one' });
+    fireEvent.click(radio);
+    press('Save');
+    await waitFor(() => expect(isLocked(radio)).toBe(true));
+    expect(isLocked(screen.getByRole('textbox', { name: 'Name' }))).toBe(true);
+    held.resolve(refusal(409, 'account_linked', 'Take it off there first.'));
+    await screen.findByText('Take it off there first.');
+    expect(isLocked(radio)).toBe(false);
+  });
+
+  it('locks the token field while it is sent, and goes back to it after a refusal', async () => {
+    const held = Promise.withResolvers<Response>();
+    open([], () => held.promise);
+    fireEvent.click(await button('Connect a bank'));
+    const field = (await screen.findByLabelText('Setup token')) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: TOKEN } });
+    screen.getByRole('button', { name: 'Connect' }).focus();
+    press('Connect');
+    await waitFor(() => expect(isLocked(field)).toBe(true));
+    held.resolve(refusal(422, 'credential', 'This is not a setup token.'));
+    await screen.findByText(/This is not a setup token/);
+    expect(isLocked(field)).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(field));
+  });
+
+  it('keeps the focus on “Sync now” while it syncs', async () => {
+    const held = Promise.withResolvers<SyncConnection>();
+    open([connection()], () => held.promise);
+    const sync = await button('Sync now');
+    sync.focus();
+    fireEvent.click(sync);
+    await screen.findByText('Syncing…');
+    expect(sync.getAttribute('aria-disabled')).toBe('true');
+    expect(sync.hasAttribute('disabled')).toBe(false);
+    expect(document.activeElement).toBe(sync);
+    held.resolve(connection());
+    await screen.findByText('Sync now');
+    expect(document.activeElement).toBe(sync);
+  });
+
+  it('says so when the page cannot refresh', async () => {
+    let fails = false;
+    openPage('/settings/connections', ({ method }) => {
+      if (method !== 'GET')
+        return refusal(409, 'sync_running', 'This connection is syncing already');
+      if (fails) return refusal(400, 'invalid', 'Something went wrong');
+      return { offers: ['mock'], connections: [connection()] };
+    });
+    await button('Sync now');
+    fails = true;
+    press('Sync now');
+    await screen.findByText(/could not refresh, so what it shows may be out of date/);
+    screen.getByRole('region', { name: HOST });
+    fails = false;
+    press('Try again');
+    await waitFor(() => expect(screen.queryByText(/could not refresh/)).toBeNull());
+  });
+
+  it('goes from the page when it was deleted elsewhere already', async () => {
+    const connections = [connection()];
+    let fails = false;
+    openPage('/settings/connections', ({ method }) => {
+      if (method !== 'GET') {
+        fails = true;
+        return refusal(404, 'not_found', 'No such connection');
+      }
+      // The list alone cannot tell.
+      if (fails) return refusal(400, 'invalid', 'Something went wrong');
+      return { offers: ['mock'], connections };
+    });
+    await act(HOST, 'Delete…');
+    await screen.findByText(/Your accounts and transactions stay/);
+    press('Delete connection');
+    await screen.findByText('No bank is connected');
+    expect(screen.queryByRole('region', { name: HOST })).toBeNull();
   });
 
   it('says once what is wrong with two accounts', async () => {

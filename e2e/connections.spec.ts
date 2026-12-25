@@ -82,7 +82,7 @@ test('two accounts sync, and a second sync brings only what is new', async ({ pa
   await card(page).getByText('History').click();
   const runs = card(page).getByRole('list', { name: 'Earlier syncs' }).getByRole('listitem');
   await expect(runs).toHaveCount(2);
-  await expect(runs.first()).toContainText('2 new rows · 1 request');
+  await expect(runs.first()).toContainText('2 rows waiting · 1 request');
 });
 
 test('a sync that fails says why, and can be tried again', async ({ page }) => {

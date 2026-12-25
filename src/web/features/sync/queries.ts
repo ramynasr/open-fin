@@ -1,7 +1,7 @@
 import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { LinkMapping, LinkUpdate, SyncConnection, SyncRun } from '@/shared/sync';
-import { api, send } from '@/web/lib/api';
+import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 
 export const isRunning = ({ runs: [latest] }: SyncConnection) => latest?.status === 'running';
@@ -35,6 +35,9 @@ export function showConnection(client: QueryClient, connection: SyncConnection) 
 }
 
 const showError = (error: Error) => toast.error(error.message);
+
+/** For what was deleted in the meantime, in another window or by another copy of the app. */
+export const isGone = (error: unknown) => error instanceof ApiError && error.status === 404;
 
 export const plural = (count: number, one: string) =>
   `${count.toLocaleString('en-CA')} ${count === 1 ? one : `${one}s`}`;
@@ -72,14 +75,21 @@ export function useFindAccounts({ id, links }: SyncConnection) {
       if (connection.lastError) toast.error(connection.lastError);
       else toast.success(added > 0 ? `${plural(added, 'new account')} found` : 'No new accounts');
     },
-    onError: showError,
+    onError: (error) => {
+      showError(error);
+      void invalidate(client, 'sync');
+    },
   });
 }
 
 export function useDeleteConnection({ id }: SyncConnection, name: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => send(api.sync.connections[':id'].$delete({ param: { id } })),
+    mutationFn: () =>
+      send(api.sync.connections[':id'].$delete({ param: { id } })).catch((error) => {
+        // It is no longer there, which is what was asked for.
+        if (!isGone(error)) throw error;
+      }),
     onSuccess: () => {
       toast.success(`The connection to ${name} is deleted`);
       client.setQueryData(

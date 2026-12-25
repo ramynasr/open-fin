@@ -54,6 +54,8 @@ export function ConnectionCard({ connection, name, ask }: Props) {
           <Button
             className="max-md:h-10"
             disabled={isSyncing || !isMapped || budget.left === 0}
+            // It goes off as it is pressed, and the focus stays on it.
+            focusableWhenDisabled
             onClick={() => sync.mutate()}
           >
             <RefreshCw aria-hidden />
@@ -240,7 +242,10 @@ function RunItem({ run }: { run: SyncRun }) {
   const { trigger, status, startedAt, requests, rows, errors } = run;
   const facts = [
     trigger === 'daily' ? 'Daily' : 'By hand',
-    status !== 'running' && status !== 'failed' && rows !== null && plural(rows, 'new row'),
+    status !== 'running' &&
+      status !== 'failed' &&
+      rows !== null &&
+      `${plural(rows, 'row')} waiting`,
     rows === null && 'Imported',
     plural(requests, 'request'),
   ];
