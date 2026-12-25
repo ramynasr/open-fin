@@ -8,7 +8,8 @@ import {
   recurringSeries as series,
   transactions,
 } from '../../../db/schema/index.ts';
-import { currencies } from '../../../shared/money.ts';
+import { addDays } from '../../../shared/dates.ts';
+import { byCurrency, currencies } from '../../../shared/money.ts';
 import { nextOccurrences } from '../../../shared/recurrence.ts';
 import {
   type KindTotals,
@@ -19,8 +20,11 @@ import {
   type Series,
   seriesKinds,
   totalRanges,
+  type Upcoming,
+  upcomingDays,
 } from '../../../shared/recurring.ts';
 import { fail } from '../../lib/errors.ts';
+import { readPreferences } from '../../lib/preferences.ts';
 import { readClosings } from './closed-accounts.ts';
 import { isOver, readHorizon, recurrenceOf, type SeriesRow } from './generate.ts';
 import { expectedAmount } from './settle.ts';
@@ -123,6 +127,18 @@ export function listOccurrences(
   return { horizon: readHorizon(db, on), occurrences: found };
 }
 
+/** For the overview: what is open and due by then, as the page has it. */
+export function readUpcoming(db: Db, on: string, most = 6): Upcoming {
+  const range = { status: 'open', to: addDays(on, upcomingDays) } as const;
+  const { occurrences: open } = listOccurrences(db, range, on);
+  const first = open
+    .slice(0, most)
+    .map(({ id, seriesId, name, dueDate, currency, amount, overdue, isEstimate }) => {
+      return { id, seriesId, name, dueDate, currency, amount, overdue, isEstimate };
+    });
+  return { today: on, count: open.length, first };
+}
+
 export const readOccurrence = (db: Db, id: string, on: string): Occurrence =>
   readAll(db, eq(occurrences.id, id), on)[0] ?? fail(404, 'No such occurrence');
 
@@ -185,7 +201,8 @@ export function listSeries(db: Db, on: string): RecurringList {
         (a.id < b.id ? -1 : 1),
     );
 
-  const totals = currencies.flatMap((currency): KindTotals[] => {
+  const inOrder = currencies.toSorted(byCurrency(readPreferences(db).currency));
+  const totals = inOrder.flatMap((currency): KindTotals[] => {
     const own = counted.filter((each) => each.currency === currency);
     if (!rows.some((row) => row.currency === currency)) return [];
     const byKind = (list: Occurrence[]) =>

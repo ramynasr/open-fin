@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react';
 import { none } from '@/shared/filters';
-import { type Currency, defaultCurrency } from '@/shared/money';
+import type { Currency } from '@/shared/money';
 import type { TransferCandidate } from '@/shared/transfers';
 import { AccountPicker } from '@/web/components/account-picker';
 import { Field } from '@/web/components/field';
@@ -17,6 +17,7 @@ import { Money } from '@/web/components/money';
 import { type Direction, MoneyInput } from '@/web/components/money-input';
 import { Button } from '@/web/components/ui/button';
 import { formatDate } from '@/web/lib/date-text';
+import { useDefaultCurrency } from '@/web/lib/preferences';
 import { useReference } from '@/web/lib/reference';
 import { candidatesQuery, type OwnSide } from './api';
 import {
@@ -92,9 +93,10 @@ export function TransferFields({
   ref,
 }: TransferFieldsProps) {
   const accounts = useReference().data?.accounts ?? [];
+  const usualCurrency = useDefaultCurrency();
   const other = accounts.find(({ id }) => id === value.accountId);
   const ownAccount = accounts.find(({ id }) => id === own.accountId);
-  const currency = ownAccount?.currency ?? defaultCurrency;
+  const currency = ownAccount?.currency ?? usualCurrency;
   const { data = [], isLoading } = useQuery(candidatesQuery(own, value.accountId));
   const candidates = data.filter(({ id }) => !part?.taken.includes(id));
   const [chosen = null] = chosenLines([{ own, value }], () => candidates, accounts);

@@ -40,9 +40,10 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   rules.ts             what a rule is, and the engine that runs rules; see "Rules"
   text-pattern.ts      regular expressions that somebody typed, matched in linear time
   exclusions.ts        what a new category does to the exclusions of a line
+  data.ts              the preferences, and what a backup and a restore say; see "Backup and restore"
   recurrence.ts        the dates on which something that repeats falls due; see "Recurring"
   notifications.ts     what a notice holds, and the settings of its kinds; see "Notices"
-  projection.ts        what accounts will hold, day by day; see "Projected balances"
+  projection.ts        what accounts will hold, day by day; see "Calendar"
   <feature>.ts         request/response schemas and types for one feature
 src/db/
   schema/<feature>.ts  Drizzle tables (complete schema lands in the foundation PR)
@@ -53,8 +54,8 @@ drizzle/               generated SQL migrations
 src/server/
   app.ts               mounts every feature router (pre-mounted; do not edit per feature)
   features/<feature>/  routes.ts, service.ts, *.test.ts
-  lib/                 ledger queries, transaction writes, merges, anchors, hooks, notices, fail(),
-                       validate(), test helpers
+  lib/                 the live database, ledger queries, transaction writes, merges, anchors, notices,
+                       preferences, hooks, fail(), validate(), test helpers
 src/web/
   routes/              TanStack file routes; thin, import from features
   features/<feature>/  components, queries, tests
@@ -150,7 +151,8 @@ Requests for any other host name are refused, and so are changes sent by another
   (too large), 422 (business rule). Use the `fail()` helper.
   `fail(404, 'No such account')` ends the request; pass `{ code, details }` when the web app must
   tell the error from others with that status.
-- Handlers read the database from `c.var.db`. There is no global connection.
+- Handlers read the database from `c.var.db`. There is no global connection, and no handler keeps
+  this one after its answer: a restore replaces it. See "Backup and restore".
 - Lists that can grow (transactions) are cursor-paginated: `{ items, nextCursor }`.
 - Money crosses the wire as integer minor units; formatting happens in the web layer with
   `formatMoney()`.
@@ -417,6 +419,7 @@ What is told, and when:
 | `bill_due` | The series and the due date | Open occurrences of the next 3 days (a setting), and those of the last 7 days (a setting) that were never told, because the server was off. Not what was due before the series was entered, nor from the day one of its accounts was closed |
 | `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
 | `goal_reached` | Each time what is saved comes to the target | Active goals, also right after a change to a goal or its entries. One that is completed or archived, or has money set aside in a closed account, is remembered without a word, so reopening it is no news |
+| `plan_low` | Low, and over: each once for a currency and month | What is left in the plan of this month (`readPlan`), against its income. Low is at 10 % (a setting) of the income or less, and over is below zero. A bill that passes both is told as over. Without income in the plan nothing is told. It also looks right after a change to the plan. A change to a goal, a series or an account waits for the next transaction or the daily look |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
@@ -642,8 +645,9 @@ are not replaced.
 
 *Two transactions that become one*, as when an import finds that a row is there twice: what points to the one that
 goes has to move to the one that stays before it is deleted. That includes the link of a goal's entry
-(`goal_entries.transaction_id`), which the database would otherwise only empty. **This is not done yet:**
-nothing merges transactions so far. The import is to do it where it merges them, with a test.
+(`goal_entries.transaction_id`), which the database would otherwise only empty. Nothing merges transactions so
+far: an import fills in the one that is there, so a link to it stays. Whatever merges two first has to do this,
+with a test.
 
 **Seed modules.** Add `src/db/seed/<feature>.ts` exporting `(context: SeedContext) => void` and list it
 in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.random`, never the clock
@@ -961,7 +965,8 @@ what it added, and deleting that without asking would lose work that no file can
 import may have posted a pending row that this one added, so the earlier values are only right once
 that one is undone. The answers are 409 `edited_since` and 409 `later_import`, with details. Whoever
 says what happens to the edited ones names them as they were shown (`editedPlan`), so nobody removes
-work that was done after the question. Rows that this import had brought back count too. What the
+work that was done after the question. Rows that this import had brought back count too, and so do rows that
+an entry of a goal names: `goalEntries` in the plan says how many entries that are. What the
 owner changed since on a matched row stays, and so does a payee, category or tag they have worked on.
 
 Everything else that an import leaves follows from the imports that are still in place: the profile
@@ -1014,6 +1019,10 @@ needs:
 - Accounts, categories, tags and payees for pickers and names come from `useReference()`, one query
   for the whole app; never fetch these lists again. It includes closed and hidden records, so that
   an old transaction can name them: leave those out wherever something new is chosen.
+- What the owner chose under Settings → Preferences is on the server, for every browser. The web app
+  reads it with `useDefaultCurrency()` for the currency of something new and `useAmountsHidden()`; the
+  calendars know the first day of the week themselves. On the server it is `readPreferences(db)`. In an
+  answer with several currencies the default one comes first: sort with `byCurrency`.
 - Forms: `react-hook-form` + zod resolver using the shared schema. The form of a rule is an exception and
   keeps its values itself: they are texts and choices that `readValues` turns into the nested conditions
   and actions of a rule, and the preview needs that whole rule after every keystroke.
@@ -1051,7 +1060,7 @@ invented data in all its states.
 | `Money` | Every amount on a page. `tone="direction"` colours money in |
 | `MoneyInput` | Typing an amount, with a button for in or out. `onDirectionChange` tells which, also before there is an amount. `signed={false}` for sizes such as a limit |
 | `DatePicker` | One date, typed or taken from a calendar |
-| `MonthSwitcher` | The month a page is about, within `min` and `max` |
+| `MonthSwitcher` | The month a page is about, within `min` and `max`. Give it `thisMonth` from the server's answer |
 | `DateRangePicker` | The dates a report or filter covers: presets, two dates, or a range that moves |
 | `AccountPicker`, `CategoryPicker`, `PayeePicker` | Choosing one record, or several with `multiple` |
 | `TagPicker`, `SingleTagPicker` | Choosing tags, shown as chips; `onCreate` lets the owner add one, with `useCreateTag()` from `features/tags/api.ts`; the form then blocks its Save with `useIsCreatingTag()`, as the tag is not in it until it is made. Choosing one tag |
@@ -1091,8 +1100,10 @@ invented data in all its states.
   its `currency`.
 - The value of `DateRangePicker` is a rule (`DateRangeSpec`), such as "the last 3 full quarters". Store
   the rule, and call `resolveRange(rule, today())` each time it is used. `describeRange` names it.
-- Amounts are hidden under a `PrivacyProvider`. An amount that `Money` cannot show, for example in a
-  chart, asks `useAmountsHidden()`.
+- Amounts are hidden under a `PrivacyProvider`, and until the preferences are known. An amount that
+  `Money` cannot show, for example in a chart, a label or a field, asks `useAmountsHidden()` and gives
+  `hiddenAmount` instead. Files that are downloaded always have the amounts. `e2e/privacy.spec.ts` opens
+  every page there is a route for, and `privacy.test.ts` finds code that writes an amount without asking.
 - `DataTable` selection is a `RowSelection`: either row ids, or `matching`, which means every row of
   the current query except some. Send the query and the exceptions to the server for the second kind.
   Give `matchingCount` once the total is known: the header box then selects `matching` as soon as all
@@ -1247,7 +1258,8 @@ takes one of the two out, also where a category above or below is the cause. It 
 out, unless the filter asks for all around that as well: then it would find more than it should. The answer
 to the merge names these filters and reports in `adjusted`, and the app tells the owner to look at them.
 What was under a part that goes stays left out by its own name: "Food but not Chips". Only lines that are now
-directly in the target can come back. Moving a category changes no filter, because the owner can move it
+directly in the target can come back. A filter that keeps all its parts and yet finds less, as "all but Snacks"
+does once it is "all but Food", is named with `findsLess`; one that finds more is not. Moving a category changes no filter, because the owner can move it
 back; the answer names in `emptied` those that find nothing any more, and the app says so.
 The page of one account does not offer them, because they are for all
 accounts. `NameDialog` in `src/web/components/` asks for the name of a filter or a report.
@@ -1397,6 +1409,29 @@ In place of an id there can be any other key of a group: `none`, or `own_<id>`. 
 - The shares of sub-categories, payees and categories inside it are of the item, not of everything.
 - `isDetailKey` checks a key. An account has no page: pressing one opens its lines.
 
+### The summary of a month or a year
+
+`/reports/summary` shows how one month or one year went. Without `period` in its URL it is the last month
+that is over, or with `per=year` the year so far, and a link moves with today. A period that was chosen is
+always in the URL and stays, also when it is the usual one. `/spending` does the same.
+
+- `GET /api/reports/summary` takes a `period` (`2026-05` or `2026`) and no filter. Without one the server
+  chooses (`summaryPeriod`): the page sends none, and shows the `period` and `today` of the answer, not
+  those of its own clock. `buildSummary` in
+  `src/shared/summary.ts` makes the answer from one read of the ledger (`summaryRange`): the net income,
+  the spending and the income of the period, as the reports of `summaryConfigs`. A section has these for
+  one currency. `reportIn(summary, 'spending')` puts one of them together again, for the components
+  that draw a report.
+- The period before is that of `comparePeriod`, set beside the figures by `compareReports`. So a year is
+  compared as on `/spending`: on its day N with the first N days.
+- `changes` has the three top categories that rose and the three that fell most, by the size of the
+  difference in money: against the period before, and for a month also against the average of the twelve
+  before it. Null means that there is nothing to compare with, and empty that nothing is different.
+- `savingsRate` is what was left of the income, as a share. There is none without income. Its difference
+  is in percentage points, and is not shown when the records cover only a part of either period.
+- The flow from income to spending is that of `/spending`. It is not drawn when a group is below zero.
+- A category, payee or source of income opens its page. A month, a total and "Everything else" open lines.
+
 ## Recurring
 
 A series is a schedule with an amount, a payee and an account. An occurrence is one due date of it.
@@ -1492,16 +1527,19 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   due, also after `to`, and dismissed ones by the day they were due.
 - `POST /api/recurring/occurrences/:id/unlink?transactionId` refuses with `other_payment` when another
   transaction pays it by now. Send it from an Undo, which can come late.
+- The card "Upcoming" on the overview has `GET /api/recurring/upcoming`: what is open and due in the next
+  `upcomingDays`, overdue ones first, with the first few and how many there are. The server says which day
+  it is.
 - `amount` is what to count, and `overdue` is worked out from the day it is read. `excludeFromPlan` and
   `excludeFromReports` are what the occurrence and its series say. Whoever counts them, such as the plan,
   also applies the exclusions of the account and of the transaction that paid it.
-- **Deleting an account** deletes the series from and into it for good, with their dates. There is no way to
-  restore an account. The transactions on other accounts stay and lose their link. Closing
+- **Deleting an account** deletes the series from and into it for good, with their dates, and what was
+  dismissed about its payments. There is no way to restore an account. The transactions on other accounts stay and lose their link. Closing
   one deletes nothing: see "Nothing is due on a closed account".
 - In the web app, `describeSeries` says in words when a series falls due, also when its schedule cannot
   be read, and `useRecurringDialogs` draws every dialog about a series or a date. Everything that changes a link invalidates `recurring` and `transactions`.
 
-## Projected balances
+## Calendar
 
 `GET /api/calendar/projection` takes a `span` (`2w`, `1m` to `12m`), `account` (ids with a dot between
 them) and `overdue=out`. It answers what those accounts will hold on each day from today, from what is
@@ -1543,6 +1581,37 @@ and the web app never works one out.
 - A request reads the balances once with `balancesOf(db, accountIds, dates)`, the occurrences once with
   `listOccurrences`, and the later transactions once. Use the same two functions for any other view of
   what is to come.
+
+`GET /api/calendar/month` takes a `month`, this one when it is left out, and `account`, all of them when it is
+left out. It gives full weeks from Sunday (there is no setting for the first day), with what is due and
+what happened on each day. It has the years of `isUsualYear` (`dates.ts`), 1900 to 2199, and answers
+another one with 422 (`unusual_year`): a mistyped year would ask for thousands of years of days.
+
+- **Each thing is there once.** An open or dismissed occurrence stands on its due date, also when it is
+  overdue. A paid one stands on the day it was paid, as its transaction, with the name of its series.
+- **Transactions** are those of the register for the same day and accounts, so the link to it shows exactly
+  them: a split once, nothing deleted, hidden and closed accounts included.
+- **Totals** are of transactions and open occurrences, per currency (`counted`). Those of transactions are
+  the register's: a split counts line by line, so 50.00 in and 3.00 out, not 47.00 in. Two things differ.
+  Dismissed occurrences do not count, nor does what moves between two of the chosen accounts and cancels
+  out there. Between currencies nothing cancels out, so there both sides count. Days outside the month have
+  totals of their own and are not in those of the month.
+- **A repeating transfer that is marked as paid** counts on the side that was recorded until the other is
+  entered. The page says so.
+- **A closed account** has nothing due from the day it was closed (`accountClosed`), on either side of a
+  transfer. What fell due before stays on its day and counts until it is linked or dismissed, unlike in a
+  projection.
+- **Known balances** are not in the month. They are no money in or out, only a level that a projection
+  starts from again.
+- **Without a choice of accounts** the month has all of them, because it stands beside the register, which
+  has them too. A projection has the cash accounts, because it asks how long the money lasts. So the picker
+  says "All accounts" in one tab and "Cash accounts" in the other.
+- **The URL** has no month while it is this one, so that the page turns with it. An open day comes with its
+  month, or it would close when the month turns. A day outside the weeks of the month in a link shows its
+  own month (`monthToShow`).
+- As above, nothing falls due when an account of the series is closed, only the side of the amount counts
+  when the accounts have different currencies, and the page says when `horizon` is before the end of the
+  month.
 
 ## Comparing periods
 
@@ -1642,8 +1711,32 @@ missing: a tracker with none of its items or accounts left has a problem instead
 never turns into one that counts everything. The form asks which accounts to use when none are left, and
 when the row is unreadable.
 
-`TrackersCard` in `src/web/features/trackers/trackers-card.tsx` is for the overview. It loads its own
-data.
+`TrackersCard` in `src/web/features/trackers/trackers-card.tsx` is for the overview: the first four, with
+what is spent in other currencies and what was deleted, so that no figure is lower than expected without
+a word. Each leads to its own page, which has the lines of this month and the way to the register.
+
+## Backup and restore
+
+`docs/data-export.md` describes the files for the owner. The code is in `src/server/features/data/`.
+
+- **The live database.** `LiveDatabase` in `src/server/lib/live-db.ts` holds the open database, and each
+  request borrows it through `use`. Work outside a request borrows it the same way, as the daily timer
+  does. Never keep a `Db` between two pieces of work, nor anything in memory that was read from it, unless
+  a `WeakMap` has the database as its key.
+- **A backup** is a copy that SQLite makes with its online backup, never a copy of the file: what was
+  written last can still be in the `-wal` file. It is a `.tar.gz` with a manifest, so that files can go
+  with it. A new kind of file raises the version of the format, which older versions of the app refuse.
+- **A restore has two steps.** The upload is unpacked and checked in a folder beside the database:
+  whether it is sound, has the tables, indexes and triggers that this app's own migrations make, and is
+  not from a newer version. An older one is brought up to date there. The second step waits up to ten
+  seconds for other work to end, keeps the current file under `<database>.replaced/` and renames the
+  checked one into its place. A server that is cut off at any moment starts with either the old records or the new ones.
+- **No name from an upload is ever used as a path**, and an id in a request is only looked up in a list.
+- **Open pages.** Every answer has the header `Open-Fin-Data`, which changes with a restore. A page that
+  sees another value forgets everything it loaded and starts again. A change sent by a page that has not
+  seen it yet is refused with a 409 and the code `data_replaced`.
+- **A new table** needs nothing for the backup. The JSON export has every table by itself; leave out what is secret in
+  `export.ts`, and add the table to the list in `docs/data-export.md`.
 
 ## Overview
 
@@ -1827,9 +1920,13 @@ transaction (`transactionId`), only to remember it by: a change to the transacti
 - A link starts in the goal's currency. When the transaction later moves to an account in another one, its
   `currency` says so: mark it as in another currency, and do not use its amount.
 - A whole transaction can be linked, not a single part of a split.
+- When the transaction goes for good, as with an import that is undone, the entry stays with its amount and date
+  and only loses the link, so no figure of the goal changes. Undo asks first (see "Importing"). If the
+  same purchase is imported again, it is not linked by itself: until the owner does that, the plan counts it as
+  other spending. A row that the owner had deleted before goes without a question.
 
-`GoalsCard` in `src/web/features/goals/goals-card.tsx` is the content of a card with the active goals, for the overview. It
-takes no props and loads its own data with one query; the frame, title and link are the overview's.
+The card `goals` on the overview (`GoalsCard`) shows the first four active goals, each in its own currency and never
+added up, with the figures of the goals page. It uses the query of that page.
 
 ## Plan
 
@@ -1940,6 +2037,10 @@ counts for, and they add up to it. Rows of planned items and groups of other spe
 It is `isExact` when the register shows just those lines with those amounts. It is not when the category also has
 a line that is out of the plan, counts as a bill, or was paid from a goal: show the lines in a panel then.
 
+**On the overview**, `PlanCard` shows `available` and `perDay` of this month, with the query of the page
+(`plan-query.ts`). Spending alone is no plan: without income, bills, goals and planned items it says that there is
+none yet.
+
 ## Testing and gates
 
 The six gates:
@@ -1953,6 +2054,11 @@ pnpm build        # vite build
 pnpm e2e          # playwright, against the built app and seeded scratch databases
 ```
 
+- **A new worktree has no `node_modules`**, and neither has one that was made again. Run
+  `pnpm install --frozen-lockfile` before anything else.
+- **Call every tool with `pnpm <script>` or `pnpm exec <tool>`, never with `npx` or `pnpm dlx`.** `pnpm exec`
+  stops when a tool is not installed. The other two download and run whatever package has that name: `biome` on
+  npm is not our linter, which is `@biomejs/biome`.
 - **Before a push**: typecheck, lint, `db:check` if the schema is touched, and only the unit tests and e2e specs of
   what the change touches, once: `pnpm test goals --maxWorkers=2`, `pnpm e2e goals.spec --workers=2`. A spec runs
   against `dist/`, so build first if you run one. No full suite and no fresh clone.

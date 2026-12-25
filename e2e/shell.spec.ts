@@ -47,9 +47,12 @@ test('a direct link to a settings page shows its place in the menu', async ({ pa
   await expect(menu.getByRole('link', { name: 'Preferences' })).toBeInViewport({ ratio: 1 });
 });
 
-test('the theme follows the system until one is chosen, then persists', async ({ page }) => {
+test('the theme follows the system until one is chosen, then persists', async ({
+  page,
+  freshApp,
+}) => {
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto('/');
+  await page.goto(freshApp.url);
   await expect(page.locator('html')).toHaveClass('dark');
   await page.getByRole('button', { name: 'Use light theme' }).click();
   await expect(page.locator('html')).not.toHaveClass('dark');
@@ -58,9 +61,9 @@ test('the theme follows the system until one is chosen, then persists', async ({
   await expect(page.locator('html')).not.toHaveClass('dark');
 });
 
-test('the theme follows a system change while the page is open', async ({ page }) => {
+test('the theme follows a system change while the page is open', async ({ page, freshApp }) => {
   await page.emulateMedia({ colorScheme: 'light' });
-  await page.goto('/');
+  await page.goto(freshApp.url);
   await expect(page.getByRole('button', { name: 'Use dark theme' })).toBeVisible();
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(page.locator('html')).toHaveClass('dark');
@@ -70,7 +73,7 @@ test('the theme follows a system change while the page is open', async ({ page }
   await expect(page.locator('html')).not.toHaveClass('dark');
 });
 
-test('the shell works when the browser blocks storage', async ({ page }) => {
+test('the shell works when the browser blocks storage', async ({ page, freshApp }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, 'localStorage', {
       get() {
@@ -78,7 +81,7 @@ test('the shell works when the browser blocks storage', async ({ page }) => {
       },
     });
   });
-  await page.goto('/');
+  await page.goto(freshApp.url);
   await page.getByRole('button', { name: 'Use dark theme' }).click();
   await expect(page.locator('html')).toHaveClass('dark');
 });

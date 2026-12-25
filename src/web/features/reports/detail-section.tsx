@@ -9,7 +9,7 @@ import { type Currency, formatMoney } from '@/shared/money';
 import type { Reference } from '@/shared/reference';
 import type { Drill, Report, ReportGroup } from '@/shared/reports';
 import { BarSeries } from '@/web/components/charts/charts';
-import { Money, useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { StatCard } from '@/web/components/stat-card';
 import { Button } from '@/web/components/ui/button';
 import { formatDate } from '@/web/lib/date-text';
@@ -153,9 +153,10 @@ export function DetailSection(props: SectionProps) {
 }
 
 /** With several currencies, each has a heading above those of its blocks. */
-const Level = createContext<'h2' | 'h3'>('h2');
+export const Level = createContext<'h2' | 'h3'>('h2');
 
-function Block({ title, children }: { title: string; children: ReactNode }) {
+/** A part of a section, under a heading of its own. */
+export function Block({ title, children }: { title: string; children: ReactNode }) {
   const Heading = useContext(Level);
   return (
     <div className="min-w-0 space-y-3">
@@ -224,7 +225,7 @@ function MonthChart({
       }))}
       color={item.color}
       target={span && average ? { label: 'Average', value: average.amount } : undefined}
-      formatValue={(amount) => (isHidden ? '••••' : formatMoney(amount, currency))}
+      formatValue={(amount) => (isHidden ? hiddenAmount : formatMoney(amount, currency))}
       formatTick={(amount) => (isHidden ? '••' : formatMoney(amount, currency, { cents: false }))}
       onSelect={({ key }) => onSelect(key)}
       canSelect={({ key }) => figures[months.indexOf(key)] != null}
@@ -239,7 +240,7 @@ interface LargestLinesProps {
   reference: Reference;
 }
 
-function LargestLines({ lines, currency, reference }: LargestLinesProps) {
+export function LargestLines({ lines, currency, reference }: LargestLinesProps) {
   const names = new Map(reference.categories.map(({ id, name }) => [id, name]));
   return (
     <ol

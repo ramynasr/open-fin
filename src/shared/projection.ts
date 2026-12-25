@@ -89,7 +89,7 @@ function changesByDay(events: readonly { day: string; amount: number }[]): Map<s
   return changes;
 }
 
-/** One projection for each currency among the accounts, the default currency first. */
+/** One projection for each currency among the accounts. */
 export function project<E extends ProjectionEvent>(
   range: DateRange,
   accounts: readonly ProjectionAccount[],

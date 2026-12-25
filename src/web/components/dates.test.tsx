@@ -200,6 +200,15 @@ describe('MonthSwitcher', () => {
     press('This month');
     expect(onChange).toHaveBeenLastCalledWith('2026-05');
   });
+
+  it('takes this month from the page, which has it from the server', async () => {
+    const onChange = vi.fn();
+    render(<MonthSwitcher value="2026-01" onChange={onChange} thisMonth="2026-06" />);
+    press(/^January 2026/);
+    await screen.findByRole('dialog');
+    press('This month');
+    expect(onChange).toHaveBeenLastCalledWith('2026-06');
+  });
 });
 
 describe('DateRangePicker', () => {

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { defaultCurrency, formatMoney } from '@/shared/money';
 import type { AccountRef } from '@/shared/reference';
 import type { TransferSide, TransferSuggestion } from '@/shared/transfers';
-import { Money } from '@/web/components/money';
+import { Money, useAmountsHidden } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { Badge } from '@/web/components/ui/badge';
@@ -194,7 +194,8 @@ function Pair({ pair: { out, in: into }, accounts, isLocked, onDecide }: PairPro
   const accountOf = ({ accountId }: TransferSide) => accounts.find(({ id }) => id === accountId);
   const [from, to] = [accountOf(out)?.name ?? '', accountOf(into)?.name ?? ''];
   const currency = accountOf(into)?.currency ?? defaultCurrency;
-  const amount = formatMoney(into.amount, currency, { sign: 'never' });
+  const isHidden = useAmountsHidden();
+  const amount = isHidden ? 'Hidden amount' : formatMoney(into.amount, currency, { sign: 'never' });
   const name = `${amount} from ${from} to ${to}, ${formatDate(out.date)}`;
   return (
     <li

@@ -11,14 +11,21 @@ interface MonthSwitcherProps {
   onChange: (month: string) => void;
   min?: string;
   max?: string;
+  /** Where "This month" leads: the month of the server, when the page knows it. */
+  thisMonth?: string;
 }
 
 /** The month a page is about: one step back or forward, or a jump to any other. */
-export function MonthSwitcher({ value, onChange, min = '', max = '9999' }: MonthSwitcherProps) {
+export function MonthSwitcher({
+  value,
+  onChange,
+  min = '',
+  max = '9999',
+  thisMonth = periodOf(today(), 'month'),
+}: MonthSwitcherProps) {
   const [open, setOpen] = useState(false);
   const [year, setYear] = useState('');
   const current = useRef<HTMLButtonElement>(null);
-  const thisMonth = periodOf(today(), 'month');
   const isAllowed = (month: string) => month >= min && month <= max;
   const [previous, next] = [addPeriods(value, -1), addPeriods(value, 1)];
   const [yearBefore, yearAfter] = year ? [addPeriods(year, -1), addPeriods(year, 1)] : ['', ''];

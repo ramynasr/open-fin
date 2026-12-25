@@ -10,6 +10,7 @@ import {
 import { formatMoney } from '@/shared/money';
 import { nameKey } from '@/shared/names';
 import type { CategoryRef, Reference } from '@/shared/reference';
+import { hiddenAmount } from '@/web/components/money';
 import { categoriesAbove } from './category-path';
 import { describeRange } from './date-text';
 import { kindLabels } from './kind-labels';
@@ -73,7 +74,8 @@ export function withoutFilter(filter: Filter, type: FilterType): Filter {
   return rest;
 }
 
-const plain = (amount: number) => formatMoney(amount, 'CAD').replace('$', '');
+const plain = (amount: number, isHidden: boolean) =>
+  isHidden ? hiddenAmount : formatMoney(amount, 'CAD').replace('$', '');
 
 /** "a, b or c", cut short when there are many. */
 function listOf(names: string[]): string {
@@ -133,10 +135,11 @@ export function unpickedParts(
   ];
 }
 
-/** Each active part of a filter in words. */
+/** Each active part of a filter in words, with the amounts masked if they are hidden. */
 export function filterChips(
   filter: Filter,
   reference: Reference | undefined,
+  isHidden = false,
 ): { type: FilterType; label: string }[] {
   const picked = (type: RecordType) => {
     const { wanted, left } = pickedIn(filter, recordLists[type]);
@@ -169,10 +172,10 @@ export function filterChips(
     amount: prefixed(
       'Amount',
       min === undefined
-        ? max !== undefined && `up to ${plain(max)}`
+        ? max !== undefined && `up to ${plain(max, isHidden)}`
         : max === undefined
-          ? `${plain(min)} or more`
-          : `${plain(min)} to ${plain(max)}`,
+          ? `${plain(min, isHidden)} or more`
+          : `${plain(min, isHidden)} to ${plain(max, isHidden)}`,
     ),
     direction: direction && (direction === 'in' ? 'Money in' : 'Money out'),
     kind: prefixed('Kind', !!kinds?.length && listOf(kinds.map((kind) => kindLabels[kind]))),

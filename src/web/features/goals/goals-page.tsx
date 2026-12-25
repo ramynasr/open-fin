@@ -4,7 +4,7 @@ import { Flag, Plus } from 'lucide-react';
 import { type FocusEvent, type ReactNode, useId, useRef, useState } from 'react';
 import type { Goal } from '@/shared/goals';
 import { formatMoney } from '@/shared/money';
-import { Money, useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { ProgressBar } from '@/web/components/progress-bar';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
@@ -170,7 +170,7 @@ export function GoalProgress({ goal, label = 'Saved' }: { goal: Goal; label?: st
       kind="goal"
       value={saved}
       target={targetAmount}
-      formatValue={(amount) => (isHidden ? '••••' : formatMoney(amount, currency))}
+      formatValue={(amount) => (isHidden ? hiddenAmount : formatMoney(amount, currency))}
     />
   );
 }

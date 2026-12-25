@@ -5,6 +5,7 @@ import type { DetailQuery } from '@/shared/detail';
 import { type Filter, filterToParams } from '@/shared/filters';
 import type { ExportLayout } from '@/shared/report-table';
 import { type Drill, drillToParams, type ReportConfig } from '@/shared/reports';
+import type { SummaryQuery } from '@/shared/summary';
 import { api, send } from '@/web/lib/api';
 import { featureQuery } from '@/web/lib/invalidation';
 
@@ -47,6 +48,19 @@ export function useDetail(own: DetailQuery, filter: Filter) {
       queryKey: ['reports', 'detail', query, today()],
       dependsOn,
       queryFn: () => send(api.reports.detail.$get({ query })),
+    }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** How a month or a year went. The last answer stays while another period is loading. */
+export function useSummary(query: SummaryQuery) {
+  return useQuery({
+    ...featureQuery({
+      // Not under 'summary', which is the name of a report's totals here.
+      queryKey: ['reports', 'review', query, today()],
+      dependsOn,
+      queryFn: () => send(api.reports.summary.$get({ query })),
     }),
     placeholderData: keepPreviousData,
   });

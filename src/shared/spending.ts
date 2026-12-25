@@ -117,7 +117,7 @@ export function spendingRange(
 }
 
 /** Puts beside each group what it is compared with: the average over the same group in `before`. */
-const compareGroups = (now: ReportGroup[], before: ReportGroup[][]): SpendingGroup[] =>
+export const compareGroups = (now: ReportGroup[], before: ReportGroup[][]): SpendingGroup[] =>
   alignGroups(now, before, 1).map(withAverage);
 
 const withAverage = ({ others, ...group }: AlignedGroup): SpendingGroup => ({
@@ -164,7 +164,7 @@ export function buildSpending(
   const isShown = (currency: Currency) =>
     hasFigure(sectionOf(daysNow, currency)?.periods) ||
     hasFigure(sectionOf(current, currency)?.groups);
-  const present = leadingFirst(isShown).filter(isIn);
+  const present = leadingFirst(isShown, records.defaultCurrency).filter(isIn);
   const lead = present.find(isShown) ?? null;
 
   return {

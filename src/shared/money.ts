@@ -4,16 +4,25 @@ import { z } from 'zod';
 export const currencies = ['CAD', 'USD'] as const;
 export type Currency = (typeof currencies)[number];
 export const currencySchema = z.enum(currencies);
+/** Until the owner chooses another one in the preferences. */
 export const defaultCurrency: Currency = 'CAD';
+
+/** Sorts currencies by name, with the owner's default first. */
+export const byCurrency =
+  (first: Currency = defaultCurrency) =>
+  (a: Currency, b: Currency): number =>
+    Number(b === first) - Number(a === first) || a.localeCompare(b);
 
 /**
  * The currencies in the order to show them: first those with something to show, and among equals the
- * default one, then by code. What is behind the first can be drawn large, and is never all zeros while
- * another has figures.
+ * owner's default, `first`, then by code. What is behind the first can be drawn large, and is never all
+ * zeros while another has figures.
  */
-export const leadingFirst = (has: (currency: Currency) => boolean): Currency[] => {
-  const rank = (currency: Currency) =>
-    2 * Number(has(currency)) + Number(currency === defaultCurrency);
+export const leadingFirst = (
+  has: (currency: Currency) => boolean,
+  first: Currency = defaultCurrency,
+): Currency[] => {
+  const rank = (currency: Currency) => 2 * Number(has(currency)) + Number(currency === first);
   return currencies.toSorted((a, b) => rank(b) - rank(a) || a.localeCompare(b));
 };
 

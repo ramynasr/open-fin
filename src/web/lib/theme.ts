@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react';
-import { readStored, writeStored } from './storage';
+import type { ThemeChoice } from '@/shared/data';
+import { readStored, removeStored, writeStored } from './storage';
 
-export type Theme = 'light' | 'dark';
+type Theme = 'light' | 'dark';
 
 const STORAGE_KEY = 'openfin.theme';
 
@@ -10,12 +11,12 @@ const root = document.documentElement;
 const listeners = new Set<() => void>();
 
 // Until a theme is chosen, follow the system, also when it changes while the app is open.
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', ({ matches }) => {
-  if (!readStored(STORAGE_KEY)) applyTheme(matches ? 'dark' : 'light');
-});
+const systemIsDark = matchMedia('(prefers-color-scheme: dark)');
+let choice = (readStored(STORAGE_KEY) ?? 'system') as ThemeChoice;
+systemIsDark.addEventListener('change', () => applyChoice());
 
-function applyTheme(theme: Theme) {
-  root.classList.toggle('dark', theme === 'dark');
+function applyChoice() {
+  root.classList.toggle('dark', choice === 'system' ? systemIsDark.matches : choice === 'dark');
   for (const listener of listeners) listener();
 }
 
@@ -24,10 +25,15 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
-/** Applies a theme and remembers it as this person's choice. */
-export function setTheme(theme: Theme) {
-  writeStored(STORAGE_KEY, theme);
-  applyTheme(theme);
+/**
+ * Applies a choice, and keeps it in this browser for the first paint of the next visit. The server
+ * keeps it for good: change it with `useSavePreferences`.
+ */
+export function setTheme(next: ThemeChoice) {
+  choice = next;
+  if (next === 'system') removeStored(STORAGE_KEY);
+  else writeStored(STORAGE_KEY, next);
+  applyChoice();
 }
 
 export function useTheme(): Theme {
