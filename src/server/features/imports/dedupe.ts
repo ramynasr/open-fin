@@ -288,7 +288,8 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
  * The same for the app's own export. Its ids name one transaction for ever, so a row with the id of
  * one that is here is that one, whatever was changed since and whichever account it is in now. A row
  * says so when it differs, and then brings back nothing that was deleted: whoever adds it gets what
- * the row says. All other rows go the usual way.
+ * the row says. All other rows go the usual way, but never for a transaction that came with another
+ * id of this kind: two that are alike are two.
  */
 export function compareOwn(rows: Incoming[], known: Known): Verdict[] {
   const plain = (id: string) => id.slice(id.indexOf('|') + 1);
@@ -305,12 +306,10 @@ export function compareOwn(rows: Incoming[], known: Known): Verdict[] {
     // Of a part, only the split has the amount.
     (row.isPartial || item.amount === row.amount);
   const [stored, tombstones] = [byId(known.stored), byId(known.tombstones)];
-  // Rows that somebody copied in the file have the same id and are not the same.
-  const times = Map.groupBy(rows, ({ externalId }) => externalId);
   const verdicts = new Map<Incoming, Verdict>();
   const settled = new Set<Stored | Tombstone>();
   for (const row of rows) {
-    if (row.externalId === null || times.get(row.externalId)?.length !== 1) continue;
+    if (row.externalId === null) continue;
     // One that was added for a row that differed has the id too.
     const found = (stored.get(row.externalId) ?? []).map(({ item }) => item);
     const existing =
@@ -333,13 +332,22 @@ export function compareOwn(rows: Incoming[], known: Known): Verdict[] {
       verdicts.set(row, { proposal: 'deleted', existing: null, notes, tombstone });
     }
   }
-  const open = rows.filter((row) => !verdicts.has(row));
-  const others = compareRows(open, {
-    ...known,
-    stored: known.stored.filter((item) => !settled.has(item)),
-    tombstones: known.tombstones.filter((item) => !settled.has(item)),
-  });
-  for (const [index, row] of open.entries()) verdicts.set(row, others[index] as Verdict);
+  const periods = coverage(rows, known);
+  for (const hasId of [true, false]) {
+    const open = rows.filter((row) => !verdicts.has(row) && (row.externalId !== null) === hasId);
+    const canBe = (item: Stored | Tombstone) =>
+      !settled.has(item) && !(hasId && item.externalIds.length > 0);
+    const others = compareRows(open, {
+      ...{ ...known, periods },
+      stored: known.stored.filter(canBe),
+      tombstones: known.tombstones.filter(canBe),
+    });
+    for (const [index, row] of open.entries()) {
+      const verdict = others[index] as Verdict;
+      verdicts.set(row, verdict);
+      for (const item of [verdict.existing, verdict.tombstone]) if (item) settled.add(item);
+    }
+  }
   return rows.map((row) => {
     const verdict = verdicts.get(row) as Verdict;
     // One that is here stays as it is, and one that was deleted comes back whole.

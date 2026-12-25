@@ -6,6 +6,7 @@ import {
   categories,
   importBatches,
   importTombstones,
+  payeeAliases,
   payees,
   tags,
   transactionExternalIds,
@@ -314,6 +315,161 @@ describe('in another database', () => {
   });
 });
 
+describe('a transaction that is in the file more than once', () => {
+  type Line = Record<string, string>;
+  const linesIn = async (query = '') =>
+    Papa.parse<Line>(textOf(await download(here, query)).trimEnd(), {
+      ...{ header: true, newline: '\r\n' },
+    }).data;
+  const write = (lines: Line[]) => new TextEncoder().encode(`${Papa.unparse(lines)}\r\n`);
+  const problemOf = async (lines: Line[]) => {
+    const response = await here.calls.send(write(lines), 'a.csv', null);
+    expect(response.status).toBe(422);
+    return (await response.json()).error.message as string;
+  };
+  /** The lines of the split, and one that is not of it. */
+  const split = async () => {
+    const all = await linesIn();
+    const [a, b, c] = all.filter((line) => line['Split ID'] === ids.split) as [Line, Line, Line];
+    return { a, b, c, other: all.find(({ ID }) => ID === ids.plain) as Line };
+  };
+
+  it('counts once when its lines are the same, as in two exports put together', async () => {
+    const lines = await linesIn();
+    const twice = write([...lines, ...lines]);
+    expect((await send(here, twice)).counts).toEqual({ ...nothing, duplicate: 7 });
+    const there = server();
+    for (const [name, currency] of [
+      ['=Joint, "ours"', 'CAD'],
+      ['Dollars', 'USD'],
+    ] as const) {
+      addAccount(there.db, { name, currency });
+    }
+    const { id, counts } = await send(there, twice);
+    expect(counts).toEqual({ ...nothing, added: 7 });
+    await there.calls.commit(id);
+    expect(linesOf(await download(there))).toEqual(linesOf(await download(here)));
+  });
+
+  it.each([
+    ['Amount', '-1.00'],
+    ['Date', '2026-01-01'],
+    ['Account ID', 'another'],
+    ['Category', 'Other'],
+  ])('is refused with the rows when its %s differs', async (name, value) => {
+    const { other, a } = await split();
+    expect(await problemOf([other, a, { ...other, [name]: value }])).toContain('rows 2 and 4');
+    // The same for a part of a split.
+    expect(await problemOf([a, other, { ...a, [name]: value }])).toContain('rows 2 and 4');
+  });
+
+  it('is refused when it was split, or split in another way, in between', async () => {
+    const { a, b, c, other } = await split();
+    const whole = { ...other, ID: ids.split, Amount: '-100.10' };
+    expect(await problemOf([whole, a, b, c])).toContain('rows 2, 3, 4 and 5');
+    const parts = [a, b, c].map((line) => ({ ...line, ID: `new ${line.ID}` }));
+    expect(await problemOf([a, b, c, other, ...parts])).toContain('rows 2, 3, 4, 6, 7 and 8');
+    expect(await problemOf([a, b, c, ...parts])).toContain('rows 2, 3, 4, 5, 6 and 7');
+    // An older export does not have the amount of the whole split.
+    const older = ([a, b, c, other, ...parts] as Line[]).map(
+      ({ 'Split amount': _, ...line }) => line,
+    );
+    expect(await problemOf(older)).toContain('rows 2, 3, 4, 6, 7 and 8');
+    const late = [a, b, c, whole].map(({ 'Split amount': _, ...line }: Line) => line);
+    expect(await problemOf(late)).toContain('rows 2, 3, 4 and 5');
+    // One part was given another account, or the split another amount.
+    expect(await problemOf([a, b, { ...c, 'Account ID': 'x' }])).toContain('rows 2, 3 and 4');
+    expect(await problemOf([a, b, { ...c, 'Split amount': '-1.00' }])).toContain('rows 2, 3 and 4');
+  });
+
+  it('names five of them at most, and how many more there are', async () => {
+    const { other } = await split();
+    const some = Array.from({ length: 7 }, (_, index) => ({ ...other, ID: `id ${index}` }));
+    const problem = await problemOf([
+      ...some,
+      ...some.map((line) => ({ ...line, Amount: '1.00' })),
+    ]);
+    expect(problem).toContain('rows 2 and 9; rows 3 and 10;');
+    expect(problem).toContain('rows 6 and 13; and 2 more');
+  });
+
+  it('can have its parts in two exports, when they are all of it', async () => {
+    const { a, b, c, other } = await split();
+    const { counts, splitParts } = await send(here, write([a, other, a, b, c]));
+    expect({ counts, splitParts }).toEqual({ counts: { ...nothing, duplicate: 2 }, splitParts: 0 });
+    // Some of them, one after another, are what a filter leaves.
+    expect(await send(here, write([a, b]))).toMatchObject({ counts: { duplicate: 1 } });
+  });
+});
+
+describe('two transactions that are alike', () => {
+  const dollars = async () => {
+    const text = textOf(await download(here, `?account=${ids.dollars}`));
+    const [names, one, two] = text.split('\r\n') as [string, string, string];
+    return [one, two].map((line) => new TextEncoder().encode([names, line, ''].join('\r\n')));
+  };
+
+  it('both come in, also when each is in a file of its own', async () => {
+    const [one, two] = (await dollars()) as [Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>];
+    const there = server();
+    addAccount(there.db, { name: 'Dollars', currency: 'USD' });
+    for (const file of [one, two]) {
+      const { id, counts } = await send(there, file);
+      expect(counts).toEqual({ ...nothing, added: 1 });
+      await there.calls.commit(id);
+    }
+    for (const file of [one, two, await download(here, `?account=${ids.dollars}`)]) {
+      const { counts } = await send(there, file);
+      expect(counts?.added).toBe(0);
+    }
+    expect(there.db.select().from(transactions).all()).toHaveLength(2);
+  });
+
+  it('are not one because the first of them was deleted for good', async () => {
+    const [one, two] = (await dollars()) as [Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>];
+    const there = server();
+    addAccount(there.db, { name: 'Dollars', currency: 'USD' });
+    const { id } = await send(there, one);
+    await there.calls.commit(id);
+    const [row] = there.db.select().from(transactions).all();
+    await there.app.request(`/api/transactions/${row?.id}`, { method: 'DELETE' });
+    await there.calls.undo(id);
+    expect(there.db.select().from(transactions).all()).toEqual([]);
+    expect((await send(there, one)).counts).toEqual({ ...nothing, deleted: 1 });
+    expect((await send(there, two)).counts).toEqual({ ...nothing, added: 1 });
+  });
+
+  it('are still found by what they say when the one here came from a bank', async () => {
+    const [one] = (await dollars()) as [Uint8Array<ArrayBuffer>];
+    const there = server();
+    const accountId = addAccount(there.db, { name: 'Dollars', currency: 'USD' }).id;
+    const day = here.db.select().from(transactions).all().at(-1)?.date;
+    addTransaction(there.db, { accountId, amount: 5000, date: day }, 'manual');
+    expect((await send(there, one)).counts).toEqual({ ...nothing, matched: 1 });
+  });
+});
+
+it('keeps the names of payees, whatever other names the payees here go by', async () => {
+  addTransaction(here.db, {
+    ...{ accountId: ids.dollars, amount: -100, payeeId: addPayee(here.db, 'Mill & Co').id },
+  });
+  const there = server();
+  addAccount(there.db, { name: 'Dollars', currency: 'USD' });
+  const payeeId = addPayee(there.db, 'Mills').id;
+  for (const [pattern, match] of [
+    ['mill &', 'contains'],
+    ['mill & co', 'exact'],
+  ] as const) {
+    there.db.insert(payeeAliases).values({ payeeId, pattern, match }).run();
+  }
+  const { id } = await send(there, await download(here, `?account=${ids.dollars}`));
+  const rows = await there.calls.rowsOf(id);
+  expect(rows.map(({ payeeName }) => payeeName)).toContain('Mill & Co');
+  await there.calls.commit(id);
+  const names = there.db.select().from(payees).all();
+  expect(names.map(({ name }) => name).sort()).toEqual(['Mill & Co', 'Mills']);
+});
+
 describe('the file', () => {
   const header = async () => textOf(await download(here)).split('\r\n')[0] as string;
 
@@ -366,7 +522,7 @@ describe('the file', () => {
 
   it('leaves out what a spreadsheet has written another way, and guesses nothing', async () => {
     const line = (date: string, amount: string) =>
-      `${date},Shop,,${amount},CAD,A,,,,cleared,no,,yes,yes,,,${date},,a,,`;
+      `${date},Shop,,${amount},CAD,A,,,,cleared,no,,yes,yes,,,${date} ${amount.length},,a,,`;
     const { rows } = parseOwn(
       [
         await header(),
