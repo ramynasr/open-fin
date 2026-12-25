@@ -1,6 +1,5 @@
 import {
   infiniteQueryOptions,
-  keepPreviousData,
   type QueryClient,
   useMutation,
   useQueryClient,
@@ -17,28 +16,16 @@ import type {
   SettingsUpdate,
 } from '@/shared/plan-api';
 import { api, send } from '@/web/lib/api';
-import { featureQuery, invalidate } from '@/web/lib/invalidation';
+import { invalidate } from '@/web/lib/invalidation';
 import { useIsHere } from '@/web/lib/use-is-here';
-
-const dependsOn = [
-  ...(['transactions', 'accounts', 'categories', 'payees', 'recurring', 'goals'] as const),
-];
-
-/** The plan of a month, or of this one. The day is in the key, because the figures move with it. */
-export const planQuery = (month?: string) =>
-  featureQuery({
-    queryKey: ['plan', 'month', month ?? null, today()],
-    dependsOn,
-    queryFn: () => send(api.plan.$get({ query: { month } })),
-    placeholderData: keepPreviousData,
-  });
+import { planDependsOn } from './plan-query';
 
 /** The lines behind one figure, page by page. */
 export const planLinesOptions = (month: string, { currency, section, key }: PlanDrill) => {
   const query = { month, currency, section, key };
   return infiniteQueryOptions({
     queryKey: ['plan', 'lines', query, today()],
-    meta: { dependsOn },
+    meta: { dependsOn: planDependsOn },
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) =>
       send(api.plan.lines.$get({ query: { ...query, cursor: pageParam } })),

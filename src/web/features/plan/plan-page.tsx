@@ -19,8 +19,9 @@ import { useOnePress } from '@/web/lib/use-one-press';
 import { usePlanDialogs } from './dialogs';
 import { useKeptPlace } from './kept-place';
 import { LinesPanel, type Opened } from './lines-panel';
+import { planQuery } from './plan-query';
 import { noDrill, type PlanSearch, usePlanSearch } from './plan-search';
-import { planQuery, usePlanChange } from './queries';
+import { usePlanChange } from './queries';
 import {
   BillsSection,
   GoalsSection,

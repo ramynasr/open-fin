@@ -2016,6 +2016,10 @@ adds nothing up itself. Every change goes through `usePlanChange` in `queries.ts
 when something was refused, because the page is usually out of date then. The dialogs keep the month they were opened
 in. The figures wait for the names of the categories.
 
+**On the overview**, `PlanCard` shows `available` and `perDay` of this month, with the query of the page
+(`plan-query.ts`). Spending alone is no plan: without income, bills, goals and planned items it says that there is
+none yet.
+
 ## Testing and gates
 
 The six gates:
