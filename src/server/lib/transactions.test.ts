@@ -117,6 +117,49 @@ describe('a split', () => {
     expect(part.amount).toBe(-700);
   });
 
+  it('is not replaced when it is no longer what the change was made from', () => {
+    const { id } = createTransaction(db, { ...base(), parts }, 'manual');
+    const { amount } = base();
+    const seen = partsOf(id).map((part) => ({ id: part.id, amount: part.amount }));
+    const [first, second] = seen.map((part) => part.id);
+    const others = [{ id: first, amount: -600 }, { id: second, amount: -300 }, { amount: -100 }];
+    // The order does not matter, only what is there.
+    setParts(db, id, others, 'manual', { expected: { amount, parts: seen.toReversed() } });
+    const now = partsOf(id);
+    const twice = [...now.slice(1), ...now.slice(1, 2)];
+    for (const expected of [
+      ...[seen, [], now.slice(1), twice].map((parts) => ({ amount, parts })),
+      { amount: amount - 1, parts: now },
+    ]) {
+      for (const wanted of [parts, []]) {
+        expect(() => setParts(db, id, wanted, 'manual', { expected })).toThrow(/changed/);
+      }
+    }
+    expect(partsOf(id)).toEqual(now);
+    setParts(db, id, parts, 'import');
+    expect(partsOf(id)).toHaveLength(2);
+  });
+
+  it('is added up exactly, also where numbers lose their last digit', () => {
+    const most = Number.MAX_SAFE_INTEGER;
+    const one = createTransaction(db, { ...base(), amount: 1 }, 'manual').id;
+    for (const wrong of [
+      [{ amount: most }, { amount: 1 }, { amount: 1 }, { amount: -most }],
+      [{ amount: most + 1 }, { amount: -most }],
+      [{ amount: 0.5 }, { amount: 0.5 }],
+    ]) {
+      expect(() => setParts(db, one, wrong, 'manual')).toThrow(/add up|whole/);
+    }
+    expect(partsOf(one)).toEqual([]);
+    setParts(
+      db,
+      one,
+      [{ amount: most }, { amount: 2 }, { amount: -most }, { amount: -1 }],
+      'manual',
+    );
+    expect(partsOf(one)).toHaveLength(4);
+  });
+
   it('refuses a part that is not its own, or is named twice', () => {
     const { id } = createTransaction(db, { ...base(), parts }, 'manual');
     const stranger = createTransaction(db, base(), 'manual').id;

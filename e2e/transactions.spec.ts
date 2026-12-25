@@ -138,7 +138,7 @@ test('every seeded row can be scrolled to, and few are drawn at once', async ({ 
   const text = (await totals(page).innerText()).replaceAll(',', '');
   const count = Number(/^\d+/.exec(text)?.[0]);
   expect(count).toBeGreaterThan(5000);
-  const grid = page.getByRole('grid', { name: 'Transactions' });
+  const grid = page.getByRole('treegrid', { name: 'Transactions' });
   await expect(async () => {
     await grid.evaluate((table) => {
       const frame = table.parentElement as HTMLElement;
@@ -444,7 +444,7 @@ test('category, tags and review are changed in the table with the keyboard', asy
   const account = addRows(app.databasePath, `Finch Garden ${test.info().project.name}`, 2);
   await page.goto(`/transactions?account=${account}`);
   await expect(rows(page)).toHaveCount(2);
-  const grid = page.getByRole('grid', { name: 'Transactions' });
+  const grid = page.getByRole('treegrid', { name: 'Transactions' });
   await grid.focus();
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('c');

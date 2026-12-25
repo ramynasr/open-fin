@@ -59,18 +59,63 @@ const fields = {
   excludeFromReports: z.boolean(),
 };
 
+/** Better than `tagIds` for a change to tags that may be out of date: it leaves the others alone. */
+const tagChanges = { addTagIds: z.array(idSchema), removeTagIds: z.array(idSchema) };
+
+const { categoryId, notes, excludeFromPlan, excludeFromReports } = fields;
+/**
+ * A part of a split. One that is there already comes with its `id`, and besides its amount only
+ * needs what changes.
+ */
+const partInput = z
+  .strictObject({
+    id: idSchema,
+    amount: fields.amount,
+    categoryId,
+    tagIds: fields.tagIds,
+    ...tagChanges,
+    notes,
+    excludeFromPlan,
+    excludeFromReports,
+  })
+  .partial()
+  .required({ amount: true });
+export type PartInput = z.infer<typeof partInput>;
+
+export const mostParts = 200;
+
+/** All parts of a split, which add up to its amount. None makes the transaction whole again. */
+const parts = z
+  .array(partInput)
+  .max(mostParts, `Use at most ${mostParts} parts`)
+  .refine(({ length }) => length !== 1, 'A split has at least two parts');
+
 /** `POST /api/transactions`. What the owner enters by hand counts as reviewed unless it says no. */
 export const transactionCreate = z
-  .strictObject(fields)
+  .strictObject({ ...fields, parts })
   .partial()
   .required({ date: true, accountId: true, amount: true });
 export type TransactionCreate = z.infer<typeof transactionCreate>;
 
-/** Better than `tagIds` for a change to tags that may be out of date: it leaves the others alone. */
-const tagChanges = { addTagIds: z.array(idSchema), removeTagIds: z.array(idSchema) };
-
-/** `PATCH /api/transactions/:id`: only what changes. `tagIds` replaces every tag. */
-export const transactionUpdate = z.strictObject({ ...fields, ...tagChanges }).partial();
+/**
+ * `PATCH /api/transactions/:id`: only what changes. `tagIds` replaces every tag. `parts` replaces the
+ * split, and existing parts that are left out go. The amount of a split changes along with them.
+ * With `parts` go `amountBefore` and `partsBefore`, what the owner saw before the change. It is
+ * refused with a 409 and the code `split_changed` when that is no longer what is stored.
+ */
+export const transactionUpdate = z
+  .strictObject({
+    ...fields,
+    ...tagChanges,
+    parts,
+    amountBefore: fields.amount,
+    partsBefore: z.array(z.strictObject({ id: idSchema, amount: fields.amount })),
+  })
+  .partial()
+  .refine(
+    ({ parts, amountBefore, partsBefore }) => !parts || (amountBefore !== undefined && partsBefore),
+    'Send what the parts were made from in amountBefore and partsBefore',
+  );
 export type TransactionUpdate = z.infer<typeof transactionUpdate>;
 
 /**
@@ -89,16 +134,14 @@ const bulkTarget = z.discriminatedUnion('kind', [
 ]);
 export type BulkTarget = z.infer<typeof bulkTarget>;
 
-const { payeeName, categoryId, notes, reviewed, flag, excludeFromPlan, excludeFromReports } =
-  fields;
 const bulkChanges = z
   .strictObject({
-    payeeName,
+    payeeName: fields.payeeName,
     categoryId,
     ...tagChanges,
     notes,
-    reviewed,
-    flag,
+    reviewed: fields.reviewed,
+    flag: fields.flag,
     excludeFromPlan,
     excludeFromReports,
   })
@@ -150,6 +193,8 @@ export interface TransactionPart {
   tagIds: string[];
   excludeFromPlan: boolean;
   excludeFromReports: boolean;
+  /** The exclusions that came with a transfer category and go when it does. */
+  derivedExclusions: ExclusionField[];
   /** The other side, when this is one half of a move between two accounts and that is not deleted. */
   transfer: TransferLink | null;
 }
@@ -174,8 +219,6 @@ export interface Transaction extends TransactionPart {
   status: (typeof transactionStatuses)[number];
   reviewed: boolean;
   flag: (typeof transactionFlags)[number] | null;
-  /** The exclusions that came with a transfer category and go when it does. */
-  derivedExclusions: ExclusionField[];
   recurringOccurrenceId: string | null;
   /** Empty unless it is split. The category of a split is null, and each part has its own. */
   parts: TransactionPart[];

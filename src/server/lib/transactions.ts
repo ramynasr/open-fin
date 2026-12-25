@@ -47,6 +47,9 @@ interface OnlyWhenNew {
 }
 export type NewPart = Partial<Omit<Editable, (typeof onlyOnParent)[number] | 'deletedAt'>> &
   OnlyWhenNew & {
+    addTagIds?: string[];
+    /** Only for an existing part. */
+    removeTagIds?: string[];
     amount: number;
     /** An existing part, which keeps its links and files. Left out, the part is a new one. */
     id?: string;
@@ -93,28 +96,67 @@ export function createTransaction(db: Db, values: NewTransaction, by: ChangedBy)
   });
 }
 
+interface SplitOptions {
+  /** What the transaction and its parts add up to from now on. */
+  amount?: number;
+  /** See `refuseOutdated`. Left out, whatever is stored is replaced. */
+  expected?: SeenSplit;
+}
+
+/** A transaction and its parts, if any, as someone saw them. */
+export interface SeenSplit {
+  amount: number;
+  parts: { id: string; amount: number }[];
+}
+
+/** Answers 409 `split_changed` when the amount or the parts are no longer what a change was made from. */
+export function refuseOutdated(db: Db, transactionId: string, { amount, parts }: SeenSplit) {
+  const { id, parentId, deletedAt } = transactions;
+  const whole = db.select().from(transactions).where(eq(id, transactionId)).get();
+  const stored = db
+    .select()
+    .from(transactions)
+    .where(and(eq(parentId, transactionId), isNull(deletedAt)))
+    .all();
+  const seen = new Map(parts.map((part) => [part.id, part.amount]));
+  const isSame =
+    whole?.amount === amount &&
+    // An id that is given twice is not what anyone saw.
+    parts.length === stored.length &&
+    stored.every((part) => seen.get(part.id) === part.amount);
+  if (!isSame) {
+    fail(409, 'This transaction was changed elsewhere meanwhile', { code: 'split_changed' });
+  }
+}
+
 /**
  * Splits a transaction into parts and returns it. Parts with an `id` are changed, the others added,
  * and those left out deleted; no parts makes the transaction whole again. A split has no category
  * of its own, so its category goes, with the exclusions that came from it.
  */
-export function setParts(db: Db, transactionId: string, parts: NewPart[], by: ChangedBy): Row {
+export function setParts(
+  db: Db,
+  transactionId: string,
+  parts: NewPart[],
+  by: ChangedBy,
+  { amount, expected }: SplitOptions = {},
+): Row {
   return db.transaction((tx) => {
     const isParent = eq(transactions.id, transactionId);
-    const parent = tx.select().from(transactions).where(isParent).get();
-    if (!parent) fail(404, 'No such transaction');
-    if (parent.parentId) fail(422, 'A part of a split cannot be split again');
-    const total = parts.reduce((sum, part) => sum + part.amount, 0);
-    if (parts.length > 0 && total !== parent.amount) {
-      fail(422, 'The parts of a split must add up to its amount', { code: 'unbalanced_split' });
-    }
-
+    const before = tx.select().from(transactions).where(isParent).get();
+    if (!before) fail(404, 'No such transaction');
+    if (before.parentId) fail(422, 'A part of a split cannot be split again');
+    if (expected) refuseOutdated(tx, transactionId, expected);
+    const parent = { ...before, amount: amount ?? before.amount };
     const old = tx
       .select()
       .from(transactions)
       .where(eq(transactions.parentId, transactionId))
       .all();
     const live = new Map(old.filter((row) => !row.deletedAt).map((row) => [row.id, row]));
+    if (parts.length > 0 && !addsUp(parent.amount, parts)) {
+      fail(422, 'The parts of a split must add up to its amount', { code: 'unbalanced_split' });
+    }
     const kept = parts.flatMap((part) => part.id ?? []);
     if (new Set(kept).size < kept.length || kept.some((id) => !live.has(id))) {
       fail(422, 'The split has no such part, or it is given twice');
@@ -131,12 +173,17 @@ export function setParts(db: Db, transactionId: string, parts: NewPart[], by: Ch
       const row = id && live.get(id);
       if (row) planned.push(planChange(row, tags.get(row.id), values, options));
       else {
+        const { addTagIds = [], removeTagIds: _, ...own } = values;
         const place = { accountId, date, parentId: transactionId };
-        insertRow(tx, { ...values, categorySource, ...place }, by, tree);
+        const tagIds = [...(own.tagIds ?? []), ...addTagIds];
+        insertRow(tx, { ...own, tagIds, categorySource, ...place }, by, tree);
       }
     }
     writeChanges(tx, planned);
 
+    if (parent.amount !== before.amount) {
+      tx.update(transactions).set({ amount: parent.amount }).where(isParent).run();
+    }
     if (parts.length === 0 || !parent.categoryId) return parent;
     return tx
       .update(transactions)
@@ -151,6 +198,14 @@ export function setParts(db: Db, transactionId: string, parts: NewPart[], by: Ch
       .returning()
       .get();
   });
+}
+
+/** Exact, also where a sum of plain numbers would lose its last digit on the way. */
+function addsUp(amount: number, parts: NewPart[]): boolean {
+  if (!parts.every((part) => Number.isSafeInteger(part.amount))) {
+    fail(422, 'An amount is a whole number of cents that is not too large');
+  }
+  return parts.reduce((sum, part) => sum + BigInt(part.amount), 0n) === BigInt(amount);
 }
 
 function insertRow(

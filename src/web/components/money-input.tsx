@@ -1,5 +1,5 @@
 import { Minus, Plus } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { type Currency, defaultCurrency, formatMoney, parseMoney } from '@/shared/money';
 import {
   InputGroup,
@@ -19,8 +19,11 @@ interface MoneyInputProps extends TypedFieldProps {
   /** Off for sizes that have no direction, such as a credit limit or a filter. */
   signed?: boolean;
   /** The direction of an amount typed without a sign, until the button changes it. */
-  defaultDirection?: 'out' | 'in';
+  defaultDirection?: Direction;
+  /** Told the direction at first and when it changes, also while there is no amount. */
+  onDirectionChange?: (direction: Direction) => void;
 }
+export type Direction = 'out' | 'in';
 
 /** The amount without sign or currency, which have their own places in the field. */
 const format = (amount: number) =>
@@ -36,12 +39,17 @@ export function MoneyInput({
   currency,
   signed = true,
   defaultDirection = 'out',
+  onDirectionChange,
   ...props
 }: MoneyInputProps) {
   const directionOf = (amount: number | null) =>
     amount ? (amount < 0 ? 'out' : 'in') : defaultDirection;
   // Outlives the amount, so that an amount typed over another one goes the same way.
   const [direction, setDirection] = useState(() => directionOf(value));
+  const tellDirection = useEffectEvent((next: Direction) => onDirectionChange?.(next));
+  useEffect(() => {
+    tellDirection(direction);
+  }, [direction]);
 
   const example = `${currency ? ` in ${currency}` : ''}${signed ? '' : ' without a sign'}, such as 12.50`;
   const field = useTypedValue(

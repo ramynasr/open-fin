@@ -34,6 +34,12 @@ function linksOf(db: Db, ids: string[]) {
 
 /** Transactions or parts by their id. A part is deleted when its split is. */
 function readSides(db: Db, ids: string[]) {
+  const splits = db
+    .select({ id: transactions.parentId })
+    .from(transactions)
+    .where(and(inIds(transactions.parentId, ids), isNull(transactions.deletedAt)))
+    .all();
+  const splitIds = new Set(splits.map(({ id }) => id));
   const parent = alias(transactions, 'parent');
   const rows = db
     .select({ row: transactions, parent })
@@ -49,6 +55,7 @@ function readSides(db: Db, ids: string[]) {
         partId: parent ? id : null,
         amount,
         accountId,
+        isSplit: splitIds.has(id),
         isDeleted: !!(deletedAt ?? parent?.deletedAt),
       },
     ]),
@@ -102,8 +109,8 @@ export function rememberLinks(db: Db, ids: string[]) {
 
 /**
  * Removes the links that no longer hold when these transactions come back, because the other side
- * has another amount by now or is in the same account. Call it before they are restored. Gives the
- * ids of those that lost one.
+ * has another amount by now, is split or is in the same account. Call it before they are restored.
+ * Gives the ids of those that lost one.
  */
 export function dropStaleLinks(db: Db, ids: string[]): Set<string> {
   const comingBack = new Set(ids);
@@ -122,6 +129,8 @@ export function dropStaleLinks(db: Db, ids: string[]): Set<string> {
     if (other.isDeleted && !comingBack.has(other.transactionId)) continue;
     const isSame =
       own.accountId !== other.accountId &&
+      !own.isSplit &&
+      !other.isSplit &&
       own.amount === (ownAmount ?? own.amount) &&
       other.amount === (otherAmount ?? other.amount);
     if (isSame) kept.push(id);
