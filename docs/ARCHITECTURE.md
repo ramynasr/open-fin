@@ -244,7 +244,8 @@ can add the other side too. Never insert into `transfers` directly.
   balance holds what happened up to the end of its day, that changes what the other account holds
   from then on, like moving the transaction there by hand does.
 - `transfer_rejections` holds the pairs that the owner turned down or unlinked, in the order they
-  had then. `undoLink` takes a link back without that, and is only for Undo.
+  had then. `undoLink` takes a link back without that, and is only for Undo. It brings the categories
+  back too, unless one was changed since.
 - `suggestTransfers` offers opposite amounts in one currency, on two accounts and at most five days
   apart, that are not linked and have no other category set by hand. Each line is in one suggestion
   at most: that of the closest date, whichever side came first, and then of the older line, which is
@@ -256,11 +257,20 @@ returns to `emit`. It then keeps what the owner decided:
 
 - A category set by hand stays, also when it is not one for transfers; the line then keeps counting
   as that category. Any other is replaced by the transfer category.
-- A pair in `transfer_rejections` is never linked, in either order: 422 `rejected_pair`.
 - Two lines that are linked to each other already are done. It returns no ids and changes nothing.
-- A line that is linked to another one is refused: 422 `already_linked`. So are two lines that cannot
-  be a transfer: `same_account`, `same_direction`, `other_amount` and `split_side`. A refusal changes
-  nothing, so catch it and go on with the next pair.
+
+It refuses any other pair that it does not link, always with a 422 and one of the codes below. A refusal
+changes nothing, also inside a larger database transaction, so catch it and go on with the next pair.
+
+| Code | The pair |
+| --- | --- |
+| `missing_side` | One of the two was deleted, or was never there |
+| `rejected_pair` | The owner turned it down or unlinked it, in either order. Only for `import` and `rule` |
+| `already_linked` | One of the two is linked to a third line |
+| `split_side` | One of the two is a whole split. Give the part instead |
+| `same_account` | Both are in one account |
+| `same_direction` | Both are money out or both money in, or one of them is zero |
+| `other_amount` | In one currency, the amounts are not each other's opposite |
 
 A bank's own ids go in `transaction_external_ids`, one row per source, because a transaction can
 have one from a file, one from a sync and a new one once it posts. Look rows up there by account,
@@ -374,7 +384,7 @@ invented data in all its states.
 | Component | Use it for |
 |---|---|
 | `DataTable` | Every list of records: sorting, selection, sections, sub-rows, loading on scroll, cards below 640 px |
-| `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list |
+| `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list. `pending` from the press on Save until the answer: after "Discard changes" nothing may be written, so a form that waits for something before it sends the record adds `formState.isSubmitting` |
 | `Field` | A control in a form with its label, a hint, and what is wrong with it |
 | `ConfirmDialog` | Asking before an action; `typeToConfirm` when it cannot be undone |
 | `StatCard`, `DeltaBadge` | One headline figure; how a figure compares, and whether that is good |
