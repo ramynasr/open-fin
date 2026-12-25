@@ -11,7 +11,6 @@ import {
 } from 'react';
 import { today } from '@/shared/dates';
 import { changeFilter, type Filter, filterToParams } from '@/shared/filters';
-import { searchNames } from '@/shared/search/names';
 import { parseSearch } from '@/shared/search/parse';
 import { printSearch } from '@/shared/search/print';
 import { suggest } from '@/shared/search/suggest';
@@ -22,14 +21,13 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from '@/web/components/ui/input-group';
-import { useReference } from '@/web/lib/reference';
 import { SearchHelp } from './search-help';
+import { useSearchNames } from './search-names';
 
 /** How long typing has to stop before the search runs, and before a mistake in it is pointed out. */
 const pause = 250;
 const patience = 1000;
 
-const noReference = { accounts: [], categories: [], tags: [], payees: [] };
 const keyOf = (filter: Filter) => JSON.stringify(filterToParams(filter));
 
 const shorten = (text: string) => (text.length > 80 ? `${text.slice(0, 80)}…` : text);
@@ -47,10 +45,7 @@ interface SearchBoxProps {
  * changes somewhere else. A search with a mistake in it does not run: the list stays as it was.
  */
 export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxProps) {
-  const reference = useReference();
-  const names = useMemo(() => searchNames(reference.data ?? noReference), [reference.data]);
-  // Without the names, the text would show ids for a moment.
-  const isReady = reference.data !== undefined || reference.isError;
+  const { names, isReady } = useSearchNames();
 
   /** What was typed, while it stands for the filter or is on its way there. */
   const [draft, setDraft] = useState<string | null>(null);
@@ -96,8 +91,8 @@ export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxPr
     onChange((previous) => changeFilter(previous, sent, filter));
   }
   const searchLater = useEffectEvent(search);
-  // A new record can also put a mistake right.
-  const isMistaken = problem !== undefined;
+  // A new record can put a mistake right, or give the same text another meaning.
+  const meaning = problem ? null : keyOf(filter);
   // biome-ignore lint/correctness/useExhaustiveDependencies: each change starts the pauses again
   useEffect(() => {
     const timers = [
@@ -105,7 +100,7 @@ export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxPr
       setTimeout(() => setIsTold(true), patience),
     ];
     return () => timers.forEach(clearTimeout);
-  }, [draft, isMistaken]);
+  }, [draft, meaning]);
 
   /** Where the caret goes once the text of a suggestion is in the field. */
   const nextCaret = useRef<number | null>(null);
@@ -189,7 +184,7 @@ export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxPr
                 <X aria-hidden />
               </InputGroupButton>
             )}
-            <SearchHelp />
+            <SearchHelp isOneAccount={isOneAccount} />
           </InputGroupAddon>
         </InputGroup>
         <OptionPopup label="Suggestions" empty={null}>

@@ -1,4 +1,4 @@
-import { and, eq, isNull, type SQL, sql } from 'drizzle-orm';
+import { and, eq, isNull, or, type SQL, sql } from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../db/client.ts';
 import {
@@ -18,12 +18,13 @@ import {
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
-import type { Filter } from '../../shared/filters.ts';
 import type { ManualField } from '../../shared/lists.ts';
 import { nameKey } from '../../shared/names.ts';
-import type { Usage } from '../../shared/records.ts';
+import type { AdjustedFilter, Usage } from '../../shared/records.ts';
 import { matchText, mostGroups, type RuleConditions, ruleConditions } from '../../shared/rules.ts';
+import { type CategoryTree, readCategoryTree } from './category-tree.ts';
 import { fail } from './errors.ts';
+import { ownCategories, withoutConflicts } from './filter-conflicts.ts';
 import { inIds } from './in-ids.ts';
 import { updateTransactions } from './transactions.ts';
 
@@ -49,6 +50,7 @@ export function reassignCategory(
   from: string,
   to: string | null,
   released: string[] = [],
+  { adjusted, before }: Pick<Replacing, 'adjusted' | 'before'> = {},
 ): string[] {
   if (from === to) return [];
   return db.transaction((tx) => {
@@ -65,7 +67,7 @@ export function reassignCategory(
     for (const table of [recurringSeries, expectedRefunds]) {
       tx.update(table).set({ categoryId }).where(eq(table.categoryId, from)).run();
     }
-    replaceStoredId(tx, from, to, released);
+    replaceStoredId(tx, from, to, { released, adjusted, before });
 
     const rows = tx
       .select({ id: transactions.id })
@@ -89,7 +91,12 @@ export function reassignCategory(
 const withoutMark = (field: ManualField) =>
   sql`(select json_group_array(value) from json_each(${transactions.manualFields}) where value <> ${field})`;
 
-export function reassignPayee(db: Db, from: string, to: string | null): string[] {
+export function reassignPayee(
+  db: Db,
+  from: string,
+  to: string | null,
+  adjusted?: AdjustedFilter[],
+): string[] {
   if (from === to) return [];
   return db.transaction((tx) => {
     const payeeId = to;
@@ -113,7 +120,7 @@ export function reassignPayee(db: Db, from: string, to: string | null): string[]
           ),
         )
       : [];
-    replaceStoredId(tx, from, to);
+    replaceStoredId(tx, from, to, { adjusted });
     const nameOf = (id: string) =>
       tx.select({ name: payees.name }).from(payees).where(eq(payees.id, id)).get()?.name ?? null;
     const name = nameOf(from);
@@ -203,7 +210,12 @@ function withPayee(stored: unknown, from: string, to: string): RuleConditions | 
   return ruleConditions.safeParse(next).data ?? null;
 }
 
-export function reassignTag(db: Db, from: string, to: string | null): string[] {
+export function reassignTag(
+  db: Db,
+  from: string,
+  to: string | null,
+  adjusted?: AdjustedFilter[],
+): string[] {
   if (from === to) return [];
   return db.transaction((tx) => {
     const { tagId, transactionId } = transactionTags;
@@ -219,10 +231,17 @@ export function reassignTag(db: Db, from: string, to: string | null): string[] {
       );
     }
     tx.delete(transactionTags).where(eq(tagId, from)).run();
-    replaceStoredId(tx, from, to);
+    replaceStoredId(tx, from, to, { adjusted });
     return [...new Set(rows.map((row) => row.parentId ?? row.id))];
   });
 }
+
+/**
+ * For deleting an account, which the database does with all that hangs on it. A stored filter goes on
+ * without the account, and one about no other account finds nothing.
+ */
+export const forgetAccount = (db: Db, id: string) =>
+  replaceStoredId(db, id, null, { places: storedIds.filter(({ isFilter }) => isFilter) });
 
 interface StoredIds {
   table: SQLiteTable;
@@ -235,6 +254,8 @@ interface StoredIds {
   keepsGone?: boolean;
   /** What `readUsage` counts a row as. A row with the id in two columns counts once. */
   countedAs: StoredUse | 'not counted';
+  /** For telling the owner which one a merge has changed. */
+  name?: SQLiteColumn;
 }
 export type StoredUse = keyof Pick<
   Usage,
@@ -253,6 +274,7 @@ export const storedIds: StoredIds[] = [
     table: notificationRules,
     column: notificationRules.settings,
     isFilter: true,
+    keepsGone: true,
     countedAs: 'notifications',
   },
   {
@@ -262,32 +284,81 @@ export const storedIds: StoredIds[] = [
     keepsGone: true,
     countedAs: 'trackers',
   },
-  { table: savedFilters, column: savedFilters.filter, isFilter: true, countedAs: 'savedFilters' },
-  { table: savedReports, column: savedReports.config, isFilter: true, countedAs: 'savedReports' },
+  {
+    table: savedFilters,
+    column: savedFilters.filter,
+    isFilter: true,
+    countedAs: 'savedFilters',
+    name: savedFilters.name,
+  },
+  {
+    table: savedReports,
+    column: savedReports.config,
+    isFilter: true,
+    countedAs: 'savedReports',
+    name: savedReports.name,
+  },
 ];
-
-/** The list of a filter that does not cover what is under its categories. */
-const ownCategories = 'ownCategoryIds' satisfies keyof Filter;
 
 /** Whether the JSON in a column has the id anywhere. */
 export const holdsId = (column: SQLiteColumn, id: string) => sql`instr(${column}, ${id}) > 0`;
 
+interface Replacing {
+  released?: string[];
+  places?: StoredIds[];
+  /** Gets the saved filters and reports that lost a part which contradicted another. */
+  adjusted?: AdjustedFilter[];
+  /** The categories as they were, when some have moved already. */
+  before?: CategoryTree;
+}
+
 /** The database does not check ids inside JSON, so nothing else keeps these up to date. */
-function replaceStoredId(db: Db, from: string, to: string | null, released: string[] = []) {
-  for (const { table, column, isFilter = false, keepsGone = false } of storedIds) {
+function replaceStoredId(
+  db: Db,
+  from: string,
+  to: string | null,
+  { released = [], places = storedIds, adjusted = [], before }: Replacing = {},
+) {
+  const after = readCategoryTree(db);
+  const merge = to ? { from, to, before: before ?? after, after } : null;
+  for (const place of places) {
+    const { table, column, isFilter = false, keepsGone = false, countedAs, name } = place;
     const instead = to ?? (keepsGone ? from : null);
     const inList = [...(instead ? [instead] : []), ...(isFilter ? released : [])];
     const rows = db
-      .select({ rowid: sql<number>`rowid`, value: sql<string>`${column}` })
+      .select({
+        rowid: sql<number>`rowid`,
+        value: sql<string>`${column}`,
+        name: sql<string>`${name ?? null}`,
+      })
       .from(table)
-      // One that is cut short holds no id that anything could still read.
-      .where(and(holdsId(column, from), sql`json_valid(${column})`))
+      // One that is cut short holds no id that anything could still read. What came under `to` can
+      // contradict a filter that names only that.
+      .where(
+        and(
+          or(holdsId(column, from), isFilter && to && before ? holdsId(column, to) : undefined),
+          sql`json_valid(${column})`,
+        ),
+      )
       .all();
-    for (const { rowid, value } of rows) {
-      const next = JSON.stringify(replaceId(JSON.parse(value), { from, to, inList, isFilter }));
+    for (const row of rows) {
+      let isAdjusted = false;
+      const next = replaceId(JSON.parse(row.value), {
+        ...{ from, to, inList, isFilter },
+        ...(merge && {
+          settle: (next, stored) => withoutConflicts(next, stored, merge),
+          onSettled: () => {
+            isAdjusted = true;
+          },
+        }),
+      });
+      if (isAdjusted && (countedAs === 'savedFilters' || countedAs === 'savedReports')) {
+        const isKnown = adjusted.some((item) => item.use === countedAs && item.name === row.name);
+        if (!isKnown) adjusted.push({ use: countedAs, name: row.name });
+      }
       db.update(table)
-        .set({ [column.name]: sql`${next}` })
-        .where(sql`rowid = ${rowid}`)
+        .set({ [column.name]: sql`${JSON.stringify(next)}` })
+        .where(sql`rowid = ${row.rowid}`)
         .run();
     }
   }
@@ -299,6 +370,9 @@ interface IdChange {
   to: string | null;
   inList: string[];
   isFilter: boolean;
+  /** Gives a filter without what contradicts itself now, or null when nothing does. */
+  settle?: (next: Record<string, unknown>, stored: Record<string, unknown>) => object | null;
+  onSettled?: () => void;
 }
 
 /**
@@ -316,10 +390,14 @@ function replaceId(value: unknown, change: IdChange): unknown {
   }
   if (value === null || typeof value !== 'object') return value;
   const entries = Object.entries(value).filter(([, item]) => isFilter || to || item !== from);
-  return Object.fromEntries(
+  const next = Object.fromEntries(
     entries.map(([key, item]) => {
       const inOwnList = key === ownCategories && { inList: to ? [to] : [] };
       return [key, replaceId(item, { ...change, ...inOwnList })];
     }),
   );
+  const settled = isFilter && change.settle?.(next, value as Record<string, unknown>);
+  if (!settled) return next;
+  change.onSettled?.();
+  return settled;
 }
