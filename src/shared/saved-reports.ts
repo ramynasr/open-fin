@@ -27,7 +27,7 @@ export const savedReportConfig = z.strictObject({
   /** Left out, the page picks the one that suits the dates. */
   chart: z.enum(chartKinds).optional(),
   /** Its dates have to be said, `{ kind: 'all' }` for all time: without them the page picks some. */
-  filter: filterSchema.and(z.object({ dates: dateRangeSpec })),
+  filter: filterSchema.safeExtend({ dates: dateRangeSpec }),
 });
 export type SavedReportConfig = z.infer<typeof savedReportConfig>;
 

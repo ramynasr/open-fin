@@ -23,9 +23,14 @@ function readLines(db: Db, { excluded }: ReportConfig, filter: Filter) {
   return { lines: ledgerLines(db, ledgerFilter), range: { from, to } };
 }
 
-export function readReport(db: Db, config: ReportConfig, filter: Filter): Report {
+export function readReport(
+  db: Db,
+  config: ReportConfig,
+  filter: Filter,
+  reference = readReference(db, true),
+): Report {
   const { lines, range } = readLines(db, config, filter);
-  return buildReport(lines, config, readReference(db, true), range);
+  return buildReport(lines, config, reference, range);
 }
 
 /** A report as a file, with the name to save it under. */
@@ -35,9 +40,10 @@ export function exportReport(
   filter: Filter,
   layout: ExportLayout,
 ): { name: string; text: string } {
-  const report = readReport(db, config, filter);
-  const { categories } = readReference(db, true);
-  return { name: reportFileName(report), text: reportCsv(report, layout, today(), categories) };
+  const reference = readReference(db, true);
+  const report = readReport(db, config, filter, reference);
+  const text = reportCsv(report, layout, today(), reference.categories);
+  return { name: reportFileName(report), text };
 }
 
 const cursorOf = ({ date, id }: LedgerLine) => `${date}_${id}`;

@@ -6,10 +6,19 @@ import { savedReports } from '../../../db/schema/index.ts';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import { today } from '../../../shared/dates.ts';
-import type { Filter } from '../../../shared/filters.ts';
+import { type Filter, filterFromParams, toLedgerFilter } from '../../../shared/filters.ts';
 import { averageOfRow, fullPeriods } from '../../../shared/report-table.ts';
-import type { Report, ReportGroup, ReportLinesPage } from '../../../shared/reports.ts';
+import {
+  type Drill,
+  drillToParams,
+  type Report,
+  type ReportGroup,
+  type ReportLinesPage,
+  registerFilter,
+  reportQuery,
+} from '../../../shared/reports.ts';
 import type { SavedReport, SavedReportConfig } from '../../../shared/saved-reports.ts';
+import { ledgerLines } from '../../lib/ledger.ts';
 import { reassignCategory, reassignPayee, reassignTag } from '../../lib/reassign.ts';
 import {
   addAccount,
@@ -21,6 +30,7 @@ import {
   requester,
   testApp,
 } from '../../lib/testing.ts';
+import { readReference } from '../reference/service.ts';
 
 const get = async <T>(app: ReturnType<typeof testApp>['app'], path: string): Promise<T> => {
   const response = await app.request(`/api/reports${path}`);
@@ -39,6 +49,7 @@ async function readCsv(app: ReturnType<typeof testApp>['app'], query: string) {
   });
   return { rows: data, headers: response.headers };
 }
+const clean = (params: object): Record<string, string> => JSON.parse(JSON.stringify(params));
 const cents = (text = '') => Math.round(Number(text) * 100);
 
 describe('the seeded records, against separate SQL', () => {
@@ -142,6 +153,44 @@ describe('the seeded records, against separate SQL', () => {
     );
     expect(page.total.count).toBe(count);
     expect(Math.round(page.total.amount / span.count)).toBe(amount);
+  });
+
+  it.each([
+    'by=category',
+    'type=net',
+    'by=payee&kind=expense',
+    'by=tag&kind=expense',
+    'by=category&kind=income.expense&refunds=separate',
+    'type=income&by=account',
+  ])('links to every line behind a figure, left out or not: %s', async (text) => {
+    const query = `${dates}&${text}&excluded=show`;
+    const params = Object.fromEntries(new URLSearchParams(query));
+    const about = {
+      ...{ filter: filterFromParams(params), config: reportQuery.parse(params) },
+      ...readReference(db, true),
+    };
+    const report = await get<Report>(app, `?${query}`);
+    const drills = report.currencies.flatMap(({ currency, groups }): Drill[] => [
+      { currency },
+      { currency, period: report.periods[2] },
+      ...groups.slice(0, 2).map(({ key }) => ({ currency, group: { keys: [key] } })),
+    ]);
+    let leftOut = 0;
+    for (const drill of drills) {
+      const figure = new URLSearchParams(clean(drillToParams(drill)));
+      const page = await get<ReportLinesPage>(app, `/lines?${query}&limit=200&${figure}`);
+      const link = registerFilter({ ...about, drill, kinds: page.kinds, range: page.range });
+      // The register lists what is left out of reports as well.
+      const found = ledgerLines(db, toLedgerFilter(link.filter, 'all', today()));
+      const ids = new Set(found.map(({ id }) => id));
+      const why = JSON.stringify([drill, link]);
+      const missing = page.items.filter(({ id }) => !ids.has(id));
+      expect(missing, why).toEqual([]);
+      // Otherwise the panel says that the list has more.
+      if (link.isExact) expect(ids.size, why).toBe(page.total.count);
+      leftOut += page.items.filter(({ inReports }) => !inReports).length;
+    }
+    expect(leftOut).toBeGreaterThan(0);
   });
 
   it.each([
@@ -414,8 +463,17 @@ describe('saved reports', () => {
     { name: 'A', config: configWith({ categoryIds: ['food'] }) },
     // The page would fill in dates of its own.
     { name: 'A', config: { ...configWith(), filter: { text: 'tea' } } },
+    // Dropped without a word, it would be a report of more than was asked for.
+    { name: 'A', config: configWith({ merchantIds: ['x'] } as Filter) },
+    { name: 'A', config: configWith({ minAmount: 2, maxAmount: 1 }) },
   ])('refuses %j', async (json) => {
     expect((await call('POST', '', json)).status).toBe(400);
+  });
+
+  it('lists one with a filter this version does not know without its settings', async () => {
+    const config = configWith({ merchantIds: ['x'] } as Filter);
+    db.insert(savedReports).values({ name: 'Newer', config }).run();
+    expect(await list()).toMatchObject([{ name: 'Newer', config: null }]);
   });
 
   it.each(['\'{"type":"profit"}\'', '\'{"type":\'', "''"])(
