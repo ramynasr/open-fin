@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from 'react';
 import { Controller, type Resolver, useForm } from 'react-hook-form';
 import { today } from '@/shared/dates';
 import {
+  type DetectedSeries,
   directionOf,
   type Occurrence,
   type OccurrenceUpdate,
@@ -25,7 +26,7 @@ import { useChangeOccurrence, useDeleteSeries, useEndSeries, usePay } from './qu
 import { SeriesForm } from './series-form';
 
 export type Asked =
-  | { name: 'add' }
+  | { name: 'add'; found?: DetectedSeries }
   | { name: 'edit' | 'end' | 'delete'; series: Series }
   | { name: 'pay' | 'link' | 'change'; occurrence: Occurrence };
 export type Ask = (asked: Asked) => void;
@@ -74,7 +75,7 @@ export function useRecurringDialogs({ restingPlace, onDeleted }: Options) {
     };
     switch (asked.name) {
       case 'add':
-        return <SeriesForm key={count} {...dialog} finalFocus={backToOpener} />;
+        return <SeriesForm key={count} {...dialog} finalFocus={backToOpener} found={asked.found} />;
       case 'edit':
         return <SeriesForm key={count} {...dialog} series={asked.series} />;
       case 'end':
@@ -163,7 +164,7 @@ function PayDialog({
       {...dialog}
       finalFocus={() => (isPaid.current ? focusOncePaid() : (dialog.finalFocus?.() ?? null))}
       title={`Mark ${name} as paid`}
-      description={`Adds the transaction for what is due on ${formatDate(dueDate)}. If your bank brings it in anyway, wait for it or link it instead.`}
+      description={`Adds the transaction for what is due on ${formatDate(dueDate)}${kind === 'transfer' ? ', and the one in the account it goes to unless it is there already' : ''}. If your bank brings it in anyway, wait for it or link it instead.`}
       submitLabel="Mark as paid"
       onSubmit={handleSubmit((values) =>
         pay.mutate(values as { date: string; amount: number }, {

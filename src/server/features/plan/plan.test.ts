@@ -28,7 +28,7 @@ let db: Db;
 let call: ReturnType<typeof requester>;
 let chequing = '';
 let dollars = '';
-const ids = { food: '', dining: '', cafes: '', fun: '', pay: '', moved: '' };
+const ids = { food: '', dining: '', cafes: '', fun: '', home: '', pay: '', moved: '' };
 beforeEach(() => {
   goTo('2026-05-17');
   expect(today()).toBe('2026-05-17');
@@ -41,6 +41,7 @@ beforeEach(() => {
   ids.dining = addCategory(db, 'Dining', { parentId: ids.food }).id;
   ids.cafes = addCategory(db, 'Cafes', { parentId: ids.dining }).id;
   ids.fun = addCategory(db, 'Fun').id;
+  ids.home = addCategory(db, 'Home').id;
   ids.pay = addCategory(db, 'Pay', { kind: 'income' }).id;
   ids.moved = addCategory(db, 'Moved', { kind: 'transfer' }).id;
 });
@@ -463,6 +464,42 @@ describe('planned items', () => {
     expect(db.select().from(plannedItems).all()).toEqual([]);
   });
 
+  it('end with all that several changes made of them, in months that follow each other as well', async () => {
+    const id = await addItem();
+    const june = await change(id, '2026-06', { target: 30_000 });
+    const july = await change(june, '2026-07', { target: 40_000 });
+    await change(july, '2026-08', { categoryId: ids.fun });
+    const once = await addItem({ categoryId: ids.home, once: true, startMonth: '2026-06' });
+    await ok('DELETE', `/plan/items/${id}`, { month: '2026-05', version: await versionOf(id) });
+    expect(
+      db
+        .select()
+        .from(plannedItems)
+        .all()
+        .map((each) => each.id),
+    ).toEqual([once]);
+  });
+
+  it('go on with what each had left after their categories are merged', async () => {
+    goTo('2026-04-20');
+    const dining = await addItem({ startMonth: '2026-04', rollover: true });
+    const fun = await addItem({ startMonth: '2026-04', rollover: true, categoryId: ids.fun });
+    spend('2026-04-21', -5_000, ids.dining);
+    spend('2026-04-21', -4_000, ids.fun);
+    goTo('2026-05-17');
+    const ownIds = [
+      await change(dining, '2026-05', { target: 21_000 }),
+      await change(fun, '2026-05', { target: 11_000 }),
+    ];
+    await ok('POST', `/categories/${ids.fun}/merge`, { toId: ids.dining });
+    const { planned } = await plan();
+    // The first of the two has all the spending of April now. Together they had 310.00 left before.
+    expect(planned.rows.map(({ id, rolloverIn }) => [id, rolloverIn])).toEqual([
+      [ownIds[0], 11_000],
+      [ownIds[1], 20_000],
+    ]);
+  });
+
   it('can be for one month only', async () => {
     const id = await addItem({ once: true });
     expect((await plan('2026-06')).planned.rows).toEqual([]);
@@ -562,6 +599,16 @@ describe('planned items', () => {
       { id: other, spent: 3_000, overlaps: null },
     ]);
   });
+});
+
+it('tells of what is overdue in a currency that has nothing else this month', async () => {
+  await addSeries({ startDate: '2026-04-02', accountId: dollars });
+  spend('2026-05-02', -3_000, ids.food);
+  const { currencies } = await read();
+  expect(currencies.map(({ currency, earlier }) => [currency, earlier?.bills])).toEqual([
+    ['CAD', { count: 0, amount: 0 }],
+    ['USD', { count: 1, amount: 5_000 }],
+  ]);
 });
 
 describe('what a goal paid', () => {

@@ -11,7 +11,13 @@ import {
   transactions,
 } from '../../../db/schema/index.ts';
 import { addPeriods, today } from '../../../shared/dates.ts';
-import { carriesOnFrom, doOverlap, type ItemMonth, type PlanItem } from '../../../shared/plan.ts';
+import {
+  carriesOnFrom,
+  doOverlap,
+  type ItemMonth,
+  isSameLine,
+  type PlanItem,
+} from '../../../shared/plan.ts';
 import type {
   itemCreate,
   itemEnd,
@@ -73,10 +79,6 @@ const isOwn = (id: string, month: string) =>
   and(eq(plannedItemMonths.plannedItemId, id), eq(plannedItemMonths.month, month));
 const isFrom = (id: string, month: string) =>
   and(eq(plannedItemMonths.plannedItemId, id), gte(plannedItemMonths.month, month));
-
-/** Planned for one month, and not a month of something that carries on. */
-const isSingle = ({ startMonth, endMonth, rollover }: PlanItem) =>
-  startMonth === endMonth && !rollover;
 
 /** Keeps a row only for a month that is different. */
 function saveMonth(db: Db, plannedItemId: string, { month, ...own }: ItemMonth) {
@@ -190,23 +192,16 @@ export function updateItemMonth(
 }
 
 /**
- * Takes an item out of the plan from a month on, with what carries straight on from it: a change from a
- * later month would otherwise bring it back.
+ * Takes an item out of the plan from a month on, with every row that changes from a later month on made
+ * of it: they would otherwise bring it back.
  */
 export function endItem(db: Db, id: string, { month, version }: z.output<typeof itemEnd>) {
   db.transaction((tx) => {
     const item = findItem(tx, id, month, version);
-    const items = readItems(tx);
-    let { endMonth } = item;
-    while (endMonth !== null) {
-      const next = addPeriods(endMonth, 1);
-      const later = items.find(
-        ({ startMonth, categoryId, currency }) =>
-          startMonth === next && categoryId === item.categoryId && currency === item.currency,
-      );
-      if (!later || isSingle(item) || isSingle(later)) break;
-      tx.delete(plannedItems).where(eq(plannedItems.id, later.id)).run();
-      endMonth = later.endMonth;
+    for (const each of readItems(tx)) {
+      if (isSameLine(each, item) && each.startMonth > item.startMonth) {
+        tx.delete(plannedItems).where(eq(plannedItems.id, each.id)).run();
+      }
     }
     if (month <= item.startMonth) {
       tx.delete(plannedItems).where(eq(plannedItems.id, id)).run();

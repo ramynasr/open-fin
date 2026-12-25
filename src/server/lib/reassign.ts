@@ -1,4 +1,4 @@
-import { and, eq, isNull, or, type SQL, sql } from 'drizzle-orm';
+import { and, eq, isNull, like, or, type SQL, sql } from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../db/client.ts';
 import {
@@ -8,6 +8,7 @@ import {
   payeeAliases,
   payees,
   plannedItems,
+  recurringDismissals,
   recurringOccurrences,
   recurringSeries,
   rules,
@@ -91,6 +92,7 @@ export function reassignCategory(
 const withoutMark = (field: ManualField) =>
   sql`(select json_group_array(value) from json_each(${transactions.manualFields}) where value <> ${field})`;
 
+/** The name of `from` becomes an alias of `to`, so that imports find it. */
 export function reassignPayee(
   db: Db,
   from: string,
@@ -102,6 +104,17 @@ export function reassignPayee(
     const payeeId = to;
     if (to) {
       tx.update(payeeAliases).set({ payeeId: to }).where(eq(payeeAliases.payeeId, from)).run();
+      // The next file may use the old name again, and must not bring the payee back.
+      const merged = tx.select().from(payees).where(eq(payees.id, from)).get();
+      if (merged) {
+        tx.insert(payeeAliases)
+          .values({ payeeId: to, match: 'exact', pattern: merged.nameKey })
+          .onConflictDoUpdate({
+            target: [payeeAliases.match, payeeAliases.pattern],
+            set: { payeeId: to },
+          })
+          .run();
+      }
     }
     tx.update(expectedRefunds).set({ payeeId }).where(eq(expectedRefunds.payeeId, from)).run();
     const moved = tx
@@ -120,6 +133,7 @@ export function reassignPayee(
           ),
         )
       : [];
+    moveDismissals(tx, from, to);
     replaceStoredId(tx, from, to, { adjusted });
     const nameOf = (id: string) =>
       tx.select({ name: payees.name }).from(payees).where(eq(payees.id, id)).get()?.name ?? null;
@@ -133,6 +147,19 @@ export function reassignPayee(
       .all();
     return [...new Set([...rows.map((row) => row.parentId ?? row.id), ...payable])];
   });
+}
+
+/** What was dismissed about the payments of a payee begins with its id. */
+function moveDismissals(db: Db, from: string, to: string | null) {
+  const { signature } = recurringDismissals;
+  const isOfPayee = like(signature, `${from}:%`);
+  if (to) {
+    // The other payee can have the same one already, and then its own is enough.
+    db.run(
+      sql`update or ignore ${recurringDismissals} set signature = ${to} || substr(signature, ${from.length + 1}) where ${isOfPayee}`,
+    );
+  }
+  db.delete(recurringDismissals).where(isOfPayee).run();
 }
 
 /**

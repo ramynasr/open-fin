@@ -1,0 +1,531 @@
+import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  accounts,
+  accountBalanceAnchors as anchors,
+  categories,
+  importBatches,
+  payees,
+  transactionExternalIds,
+  transactions,
+} from '../../../db/schema/index.ts';
+import type {
+  ImportBatch,
+  ImportPreview,
+  ImportProfile,
+  ImportRow,
+} from '../../../shared/imports.ts';
+import { named } from '../../../shared/names.ts';
+import { saveAnchor, setOpeningBalance } from '../../lib/anchors.ts';
+import { type HookEvents, registerListener } from '../../lib/hooks.ts';
+import { accountBalance } from '../../lib/ledger.ts';
+import { reassignPayee } from '../../lib/reassign.ts';
+import { addAccount, addCategory, addPayee, testApp } from '../../lib/testing.ts';
+import { createTransaction, setParts, updateTransactions } from '../../lib/transactions.ts';
+import { bytes, fixture, importCalls, nothing, openIn, simpleMapping } from './testing.ts';
+
+let { app, db } = testApp();
+let accountId: string;
+beforeEach(() => {
+  ({ app, db } = testApp());
+  accountId = addAccount(db, { name: 'Everyday' }).id;
+});
+
+const {
+  call,
+  send,
+  upload,
+  rowsOf,
+  planOf,
+  commit,
+  undo,
+  confirm,
+  importFile,
+  refused,
+  setUp,
+  decide,
+} = importCalls(() => ({ app, accountId }));
+
+const all = () => db.select().from(transactions).orderBy(transactions.date).all();
+const read = (id: string) =>
+  db.select().from(transactions).where(eq(transactions.id, id)).get() ?? expect.fail('gone');
+const add = (values: Partial<Parameters<typeof createTransaction>[1]>) =>
+  createTransaction(db, { accountId, date: '2026-03-04', amount: -8417, ...values }, 'manual');
+const header = 'Date,Description,Amount\n';
+
+describe('a file with a header', () => {
+  it('shows what will happen before anything is saved', async () => {
+    const preview = await upload('signed.csv');
+    expect(preview).toMatchObject({
+      ...{ status: 'preview', fileName: 'signed.csv', accountIds: [accountId] },
+      ...{ firstDate: '2026-03-02', lastDate: '2026-03-16', mappingFrom: 'detected' },
+      ...{ importedBefore: null, newTags: [], linesLeftOut: 0, slowRuleIds: [] },
+      // No balance says which way the oldest row went.
+      blockers: [{ about: 'sign', reason: 'unproven', lines: [2], rows: 1, waitsFor: [] }],
+      counts: { ...nothing, added: 7 },
+      proposed: { new: 7, duplicate: 0, match: 0, deleted: 0, invalid: 0 },
+      sums: [{ currency: 'CAD', moneyIn: 430_000, moneyOut: -22_127 }],
+      balances: [{ accountId, date: '2026-03-16', balance: 507_873, kept: false }],
+    });
+    expect((await rowsOf(preview.id))[2]).toMatchObject({
+      ...{ line: 4, date: '2026-03-05', amount: -475, description: 'TINY KETTLE CAFE #118' },
+      ...{ payeeName: 'Tiny Kettle Cafe', proposal: 'new', action: 'add' },
+      actions: ['add', 'skip'],
+    });
+    expect(all()).toEqual([]);
+  });
+
+  it('is saved as one import, with the balance of the file', async () => {
+    setOpeningBalance(db, accountId, '2026-01-01', 12_345);
+    const batch = await importFile('signed.csv');
+    expect(batch).toMatchObject({ status: 'committed', counts: { ...nothing, added: 7 } });
+    expect(all()).toHaveLength(7);
+    expect(all()[1]).toMatchObject({
+      ...{ amount: -8417, originalDescription: 'HOLLOW OAK GROCER 0042', status: 'cleared' },
+      ...{ clearedAt: null, reviewed: false, manualFields: [], importBatchId: batch.id },
+    });
+    expect(accountBalance(db, accountId, '2026-03-16')).toBe(507_873);
+    expect(db.select().from(anchors).where(eq(anchors.source, 'import')).get()).toMatchObject({
+      includesPending: false,
+    });
+    expect(db.select().from(accounts).get()?.importedThrough).toBe('2026-03-16');
+    // What was uploaded is not kept.
+    expect(db.select().from(importBatches).get()?.preview).toBeNull();
+  });
+
+  it('adds nothing the second time, and only what is new from the next file', async () => {
+    await importFile('signed.csv');
+    const again = await upload('signed.csv');
+    expect(again.counts).toEqual({ ...nothing, duplicate: 7 });
+    expect(again.importedBefore).not.toBeNull();
+    expect((await commit(again.id)).counts).toMatchObject({ added: 0 });
+    expect(all()).toHaveLength(7);
+
+    const later = await importFile('signed-later.csv');
+    expect(later.counts).toEqual({ ...nothing, added: 3, duplicate: 2 });
+    expect(accountBalance(db, accountId, '2026-03-23')).toBe(498_593);
+    // Among them two equal ones of the same day.
+    const same = all().filter(({ date, amount }) => date === '2026-03-05' && amount === -475);
+    expect(same).toHaveLength(2);
+  });
+
+  it('does not bring back what the owner deleted, unless asked', async () => {
+    await importFile('signed.csv');
+    const cafe = all()[2]?.id ?? '';
+    updateTransactions(db, [cafe], { deletedAt: '2026-04-01T00:00:00Z', notes: 'Mine' }, 'manual');
+    const { id, proposed } = await upload('signed.csv');
+    expect(proposed).toMatchObject({ duplicate: 6, deleted: 1 });
+    const [row] = await rowsOf(id, '?proposal=deleted');
+    expect(row).toMatchObject({ action: 'skip', actions: ['skip', 'add'], existing: { id: cafe } });
+
+    await decide(id, { action: 'add', rows: { lines: [row?.line] } });
+    expect((await commit(id)).counts).toMatchObject({ restored: 1, added: 0, duplicate: 6 });
+    expect(read(cafe)).toMatchObject({ deletedAt: null, notes: 'Mine' });
+    await undo(id);
+    expect(read(cafe).deletedAt).toBe('2026-04-01T00:00:00Z');
+  });
+
+  it('keeps a balance the owner set for the same day', async () => {
+    saveAnchor(db, { accountId, date: '2026-03-16', balance: 1, source: 'manual' });
+    const { id, balances } = await upload('signed.csv');
+    expect(balances).toMatchObject([{ kept: true }]);
+    await commit(id);
+    expect(accountBalance(db, accountId, '2026-03-16')).toBe(1);
+  });
+});
+
+describe('statements with ids', () => {
+  it('are recognised by them', async () => {
+    const batch = await importFile('bank-sgml.ofx');
+    expect(batch.counts).toMatchObject({ added: 4 });
+    expect(accountBalance(db, accountId, '2026-03-31')).toBe(284_050);
+    expect(db.select().from(transactionExternalIds).all()).toHaveLength(4);
+    expect(all()[3]).toMatchObject({ checkNumber: '17', date: '2026-03-14' });
+    expect(db.select().from(accounts).get()?.importedThrough).toBe('2026-03-31');
+    expect((await importFile('bank-sgml.ofx')).counts).toEqual({ ...nothing, duplicate: 4 });
+    expect(all()).toHaveLength(4);
+  });
+
+  it('go to the account that had the number before', async () => {
+    const card = addAccount(db, { name: 'Card', type: 'credit_card' }).id;
+    const { id, routes } = await upload('card-xml.qfx', null);
+    expect(routes).toEqual([{ key: '0000000000004242', currency: 'CAD', rows: 2 }]);
+    expect((await refused('POST', `/${id}/commit`, { expect: await planOf(id) })).code).toBe(
+      'no_account',
+    );
+    const [route] = routes;
+    const chosen = { key: route?.key, currency: route?.currency, accountId: card };
+    await setUp(id, { routes: [chosen] });
+    await commit(id);
+    expect(accountBalance(db, card, '2026-04-30')).toBe(-31_209);
+
+    // Also when the owner started from another account.
+    const again = await upload('card-xml.qfx', accountId);
+    expect(again).toMatchObject({ routes: [{ accountId: card }], counts: { duplicate: 2 } });
+  });
+
+  it('match the same period from another kind of file', async () => {
+    const { id, routes } = await upload('two-accounts.csv', null);
+    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
+    const to = (key: string) => (key.endsWith('1') ? accountId : dollars);
+    const chosen = routes.map(({ key, currency }) => ({ key, currency, accountId: to(key) }));
+    await confirm(id, { routes: chosen });
+    await commit(id);
+    expect(all()).toHaveLength(5);
+
+    const { counts } = await importFile('bank-sgml.ofx');
+    // One row reads the same in both files. The other has another text, but the same day and amount.
+    expect(counts).toEqual({ ...nothing, added: 2, matched: 1, duplicate: 1 });
+    expect((await importFile('bank-sgml.ofx')).counts).toEqual({ ...nothing, duplicate: 4 });
+  });
+
+  it('leave investments out', async () => {
+    const response = await send(
+      bytes('<OFX><INVSTMTMSGSRSV1><INVSTMTTRNRS><INVSTMTRS></INVSTMTRS></OFX>'),
+      'fund.ofx',
+      accountId,
+    );
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'unreadable_file', message: expect.stringContaining('investments') },
+    });
+  });
+});
+
+describe('several accounts in one file', () => {
+  it('are kept apart, with their currencies', async () => {
+    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
+    const { id, routes, counts } = await upload('two-accounts.csv', null);
+    expect(routes).toEqual([
+      { key: '00000-1110001', currency: 'CAD', rows: 3 },
+      { key: '00000-2220002', currency: 'USD', rows: 2 },
+    ]);
+    expect(counts, 'no account is chosen yet').toEqual(nothing);
+    const choose = (first: string | null, second: string | null) => [
+      { key: '00000-1110001', currency: 'CAD', accountId: first },
+      { key: '00000-2220002', currency: 'USD', accountId: second },
+    ];
+    const wrong = await refused('PUT', `/${id}/setup`, { routes: choose(accountId, accountId) });
+    expect(wrong.code).toBe('other_currency');
+    const setup = await confirm(id, { routes: choose(accountId, dollars) });
+    expect(setup.sums).toEqual([
+      { currency: 'CAD', moneyIn: 215_000, moneyOut: -30_475 },
+      { currency: 'USD', moneyIn: 52, moneyOut: -1840 },
+    ]);
+    expect((await commit(id)).accountIds.toSorted()).toEqual([accountId, dollars].toSorted());
+    expect(accountBalance(db, dollars, '2026-03-31')).toBe(-1788);
+
+    const next = await upload('two-accounts.csv', null);
+    expect(next).toMatchObject({ counts: { duplicate: 5 }, routes: [{ accountId }, {}] });
+  });
+
+  it('can be left out', async () => {
+    const { id, routes } = await upload('two-accounts.csv', null);
+    const chosen = routes.map(({ key, currency }, index) => ({
+      ...{ key, currency, accountId: index === 0 ? accountId : null },
+    }));
+    await confirm(id, { routes: chosen });
+    expect((await commit(id)).counts).toEqual({ ...nothing, added: 3 });
+  });
+});
+
+describe('rows entered by hand', () => {
+  it('are offered as a match, get the details of the bank and keep what the owner chose', async () => {
+    const [food, payee] = [addCategory(db, 'Food').id, addPayee(db, 'Grocer').id];
+    const mine = add({ categoryId: food, payeeId: payee, notes: 'For Friday', status: 'pending' });
+    const { id, counts } = await upload('signed.csv');
+    expect(counts).toEqual({ ...nothing, added: 6, matched: 1 });
+    const [row] = await rowsOf(id, '?proposal=match');
+    expect(row).toMatchObject({
+      ...{ action: 'match', actions: ['match', 'add', 'skip'], rowNotes: [] },
+      existing: { id: mine.id, date: '2026-03-04', payeeName: 'Grocer', byHand: true },
+    });
+    await commit(id);
+    expect(all()).toHaveLength(7);
+    const after = read(mine.id);
+    expect(after).toMatchObject({
+      // The bank had it a day before the owner's date, so it cannot be later than that.
+      ...{ date: '2026-03-03', clearedAt: '2026-03-03', status: 'cleared' },
+      ...{ categoryId: food, payeeId: payee, notes: 'For Friday', importBatchId: null },
+      originalDescription: 'HOLLOW OAK GROCER 0042',
+    });
+    expect((await upload('signed.csv')).counts).toEqual({ ...nothing, duplicate: 7 });
+
+    await undo(id);
+    expect(all()).toHaveLength(1);
+    expect(read(mine.id)).toEqual({ ...mine, updatedAt: expect.any(String) });
+    expect((await upload('signed.csv')).counts).toMatchObject({ matched: 1, added: 6 });
+  });
+
+  it('count in the balance of the bank from the day it posted them', async () => {
+    // Entered as cleared on the 15th; the bank only has it on the 19th.
+    add({ date: '2026-03-15', amount: -6105 });
+    await importFile('signed.csv');
+    expect(accountBalance(db, accountId, '2026-03-16')).toBe(507_873);
+    await importFile('signed-later.csv');
+    expect(accountBalance(db, accountId, '2026-03-16'), 'still out on the 16th').toBe(501_768);
+    expect(accountBalance(db, accountId, '2026-03-23')).toBe(498_593);
+  });
+
+  it('can be told apart from the row, or the row skipped', async () => {
+    add({});
+    const { id } = await upload('signed.csv');
+    const proposal = { proposal: 'match', except: [] };
+    const skip = await decide(id, {
+      action: 'skip',
+      rows: proposal,
+    });
+    expect(skip.counts).toEqual({ ...nothing, added: 6, skipped: 1 });
+    await decide(id, { action: 'add', rows: proposal });
+    const refusal = await refused('PATCH', `/${id}/rows`, {
+      action: 'match',
+      rows: { lines: [2] },
+    });
+    expect(refusal.code).toBe('not_possible');
+    await commit(id);
+    expect(all()).toHaveLength(8);
+  });
+});
+
+describe('pending rows', () => {
+  it('post later under another amount', async () => {
+    await importFile('pending.csv');
+    const [, meal, film] = all();
+    expect(meal).toMatchObject({ status: 'pending', amount: -6000, clearedAt: null });
+    const { id } = await upload('pending-posted.csv');
+    const matches = await rowsOf(id, '?proposal=match');
+    expect(matches.map(({ rowNotes }) => rowNotes)).toEqual([['amount_changed'], []]);
+    expect((await commit(id)).counts).toEqual({ ...nothing, matched: 2, duplicate: 1 });
+    expect(all()).toHaveLength(3);
+    const posted = {
+      status: 'cleared',
+      date: '2026-05-05',
+      clearedAt: '2026-05-07',
+      amount: -7150,
+    };
+    expect(read(meal?.id ?? '')).toMatchObject(posted);
+    for (const file of ['pending.csv', 'pending-posted.csv']) {
+      expect((await upload(file)).counts, file).toEqual({ ...nothing, duplicate: 3 });
+    }
+
+    await undo(id);
+    expect(read(meal?.id ?? '')).toEqual({ ...meal, updatedAt: expect.any(String) });
+    expect(read(film?.id ?? '').status).toBe('pending');
+  });
+
+  it('are left to the owner when they are split', async () => {
+    await importFile('pending.csv');
+    const meal = all()[1]?.id ?? '';
+    setParts(db, meal, [{ amount: -5000 }, { amount: -1000 }], 'manual');
+    const { id } = await upload('pending-posted.csv');
+    const [row] = await rowsOf(id, '?proposal=match');
+    expect(row).toMatchObject({ rowNotes: ['split'], action: 'skip', actions: ['skip', 'add'] });
+    await commit(id);
+    expect(read(meal)).toMatchObject({ amount: -6000, status: 'pending' });
+  });
+});
+
+describe('categories, tags and payees', () => {
+  it('finds, chooses or adds the categories of a file', async () => {
+    const food = addCategory(db, 'Food and drink').id;
+    const groceries = addCategory(db, 'Groceries', { parentId: food }).id;
+    const { id, categories: paths } = await upload('decimal-comma.csv');
+    const found = { path: 'Food and drink > Groceries', categoryId: groceries, create: false };
+    const missing = { path: 'Sorties > Cafés', categoryId: null, create: false, canCreate: true };
+    expect(paths).toEqual([
+      { ...found, rows: 1, canCreate: true },
+      { ...missing, rows: 1 },
+    ]);
+    const choice = { path: missing.path, categoryId: null, create: true };
+    await setUp(id, { categories: [choice] });
+    expect((await rowsOf(id))[2]).toMatchObject({ newCategory: 'Sorties > Cafés' });
+    await commit(id);
+    const cafes = db.select().from(categories).where(eq(categories.name, 'Cafés')).get();
+    const parent = db.select().from(categories).where(eq(categories.name, 'Sorties')).get();
+    expect(cafes).toMatchObject({ kind: 'expense', parentId: parent?.id });
+    expect(all().map((row) => row.categoryId)).toEqual([null, groceries, cafes?.id]);
+    expect(all()[2]?.categorySource).toBe('import');
+    await undo(id);
+    expect(db.select().from(categories).all()).toHaveLength(2);
+  });
+
+  it('uses the usual category of a payee, and the payee an old one was merged into', async () => {
+    const food = addCategory(db, 'Food').id;
+    const grocer = db
+      .insert(payees)
+      .values({ ...named('Grocer'), defaultCategoryId: food })
+      .returning()
+      .get().id;
+    const old = addPayee(db, 'Hollow Oak Grocer').id;
+    reassignPayee(db, old, grocer);
+    db.delete(payees).where(eq(payees.id, old)).run();
+    await importFile('signed.csv');
+    expect(all()[1]).toMatchObject({ payeeId: grocer, categoryId: food, categorySource: 'import' });
+  });
+
+  it('adds the tags of a file once', async () => {
+    const file =
+      'Date,Name,Tags,Amount\n2026-01-02,A,"Trip, Work",-1.00\n2026-01-03,B,trip,-2.00\n';
+    const { id, newTags } = await upload(file);
+    expect(newTags).toEqual(['Trip', 'Work']);
+    await confirm(id);
+    expect((await rowsOf(id))[1]?.tags).toEqual(['trip']);
+    await commit(id);
+    const tags = await db.query.tags.findMany();
+    expect(tags.map(({ name }) => name)).toEqual(['Trip', 'Work']);
+    await undo(id);
+    expect(await db.query.tags.findMany()).toEqual([]);
+  });
+
+  it('lets other features fill rows in, and tells them what was saved', async () => {
+    const events: HookEvents['transactions.changed'][] = [];
+    const food = addCategory(db, 'Food').id;
+    const stops = [
+      registerListener(
+        'import.normalise',
+        ({ drafts }) => {
+          for (const draft of drafts) {
+            if (!draft.originalDescription?.startsWith('TINY')) continue;
+            Object.assign(draft, { payeeName: 'Kettle', categoryId: food, reviewed: true });
+            draft.categorySource = 'rule';
+          }
+        },
+        { name: 'test', phase: 'rules' },
+      ),
+      registerListener('transactions.changed', (event) => void events.push(event), {
+        ...{ name: 'test', phase: 'notify' },
+      }),
+    ];
+    const { id } = await importFile('signed.csv');
+    const ids = all().map((row) => row.id);
+    await undo(id);
+    for (const stop of stops) stop();
+    expect(events.map(({ source, transactionIds }) => [source, transactionIds.toSorted()])).toEqual(
+      [
+        ['import', ids.toSorted()],
+        ['import', ids.toSorted()],
+      ],
+    );
+  });
+});
+
+describe('the mapping', () => {
+  it('can be corrected, and has to be when something is only a guess', async () => {
+    const file = `${header}01/02/2026,A,-1.00\n03/04/2026,B,-2.00\n`;
+    const preview = await upload(file);
+    expect(openIn(preview)).toEqual(['dateOrder unproven', 'sign unproven']);
+    expect(
+      (await refused('POST', `/${preview.id}/commit`, { expect: await planOf(preview.id) })).code,
+    ).toBe('open_questions');
+    const mapping = simpleMapping({ dateOrder: 'DMY', negate: true });
+    const next = await confirm(preview.id, { mapping });
+    expect(next).toMatchObject({ blockers: [], mappingFrom: 'owner', firstDate: '2026-02-01' });
+    await commit(preview.id);
+    expect(all().map(({ date, amount }) => [date, amount])).toEqual([
+      ['2026-02-01', 100],
+      ['2026-04-03', 200],
+    ]);
+  });
+
+  it('is remembered for files like it', async () => {
+    const mapping = simpleMapping({ balance: 3, memoAsPayee: true, memo: [1], payee: [] });
+    const { id } = await upload('signed.csv');
+    await setUp(id, { mapping });
+    await commit(id, { profileName: 'My bank' });
+    // The account comes with it.
+    const next = await upload('signed-later.csv', null);
+    expect(next).toMatchObject({
+      ...{ mappingFrom: 'profile', profileName: 'My bank', mapping },
+      ...{ accountIds: [accountId], counts: { added: 3, duplicate: 2 } },
+    });
+    await commit(next.id, { profileName: 'Everyday file' });
+    const { items } = await call<{ items: ImportProfile[] }>('GET', '/profiles');
+    expect(items).toMatchObject([{ name: 'Everyday file', accountId, mapping }]);
+    await call('DELETE', `/profiles/${items[0]?.id}`, undefined, 204);
+    expect((await upload('signed-later.csv')).mappingFrom).toBe('detected');
+  });
+
+  it('belongs to an account, so another one with the same header keeps its own', async () => {
+    const card = addAccount(db, { name: 'Card', type: 'credit_card' }).id;
+    const file = `${header}2026-01-02,A,1.00\n2026-01-03,B,2.00\n`;
+    const { id, mapping } = await upload(file, card);
+    expect(mapping).toMatchObject({ negate: true });
+    await confirm(id);
+    await commit(id, { profileName: 'Card' });
+    expect(await upload(file, card)).toMatchObject({ mappingFrom: 'profile', blockers: [] });
+    const other = await upload(file);
+    expect([other.mappingFrom, openIn(other)]).toEqual(['detected', ['sign unproven']]);
+  });
+
+  it('shows rows that cannot be read and leaves them out', async () => {
+    const { id, counts } = await upload(
+      `${header}2026-01-02,A,-1.00\n2026-01-03,B,oops\n2026-01-04,C,-1.00\n`,
+    );
+    expect(counts).toEqual({ ...nothing, added: 2, invalid: 1 });
+    expect(await rowsOf(id, '?proposal=invalid')).toMatchObject([
+      { line: 3, description: 'B', problem: 'amount', actions: ['skip'], action: 'skip' },
+    ]);
+  });
+
+  it('must fit the file', async () => {
+    const { id } = await upload('signed.csv');
+    const mapping = simpleMapping({ date: 9 });
+    expect((await refused('PUT', `/${id}/setup`, { mapping })).code).toBe('no_such_column');
+    const ofx = { format: 'ofx', negate: true, idsUnstable: false, memoAsPayee: false };
+    expect((await refused('PUT', `/${id}/setup`, { mapping: ofx })).code).toBe('other_format');
+  });
+});
+
+describe('the list and the pages', () => {
+  it('lists imports, latest first, without those thrown away', async () => {
+    const first = await importFile('signed.csv');
+    const waiting = await upload('signed-later.csv');
+    const gone = await upload('pending.csv');
+    await call('DELETE', `/${gone.id}`, undefined, 204);
+    const { items, nextCursor } = await call<{ items: ImportBatch[]; nextCursor: string }>(
+      'GET',
+      '?limit=1',
+    );
+    expect(items).toMatchObject([{ id: waiting.id, status: 'preview', accountIds: [accountId] }]);
+    const rest = await call<{ items: ImportBatch[] }>('GET', `?limit=5&cursor=${nextCursor}`);
+    expect(rest).toMatchObject({ items: [{ id: first.id }], nextCursor: null });
+    expect((await refused('DELETE', `/${first.id}`)).code).toBe('not_waiting');
+    await call('GET', `/${gone.id}`, undefined, 404);
+  });
+
+  it('gives the rows page by page', async () => {
+    const { id } = await upload('signed.csv');
+    const page = (query: string) =>
+      call<{ items: ImportRow[]; nextCursor: number | null }>('GET', `/${id}/rows${query}`);
+    const first = await page('?limit=5');
+    expect(first.items.map(({ line }) => line)).toEqual([2, 3, 4, 5, 6]);
+    const last = await page(`?limit=5&cursor=${first.nextCursor}`);
+    expect(last).toMatchObject({ items: [{ line: 7 }, { line: 8 }], nextCursor: null });
+  });
+
+  it('saves all or nothing', async () => {
+    const { id } = await upload('signed.csv');
+    await confirm(id);
+    const silent = vi.spyOn(console, 'error').mockImplementation(() => {});
+    db.run(
+      "create trigger stop before insert on transactions when new.amount = -9640 begin select raise(abort, 'no'); end",
+    );
+    await call('POST', `/${id}/commit`, { expect: await planOf(id) }, 500);
+    silent.mockRestore();
+    expect(all()).toEqual([]);
+    expect(db.select().from(payees).all()).toEqual([]);
+    expect(await call<ImportPreview>('GET', `/${id}`)).toMatchObject({ status: 'preview' });
+  });
+
+  it('refuses files that are too large, empty or not a file', async () => {
+    const large = await send(new Uint8Array(10 * 1024 * 1024 + 200_000), 'big.csv', accountId);
+    expect(large.status).toBe(413);
+    expect(await large.json()).toMatchObject({ error: { code: 'file_too_large' } });
+    expect((await send(bytes(''), 'empty.csv', accountId)).status).toBe(422);
+    const response = await app.request('/api/imports', { method: 'POST', body: new FormData() });
+    expect(response.status).toBe(400);
+    expect((await send(fixture('signed.csv'), 'a.csv', crypto.randomUUID())).status).toBe(404);
+    const named = await send(fixture('signed.csv'), '../../etc/\u0007pass.csv', accountId);
+    expect(await named.json()).toMatchObject({ fileName: 'pass.csv' });
+  });
+});

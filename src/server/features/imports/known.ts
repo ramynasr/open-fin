@@ -1,0 +1,118 @@
+import { and, eq, isNull, or, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
+import type { Db } from '../../../db/client.ts';
+import {
+  importTombstones,
+  payees,
+  transactionExternalIds,
+  transactions,
+} from '../../../db/schema/index.ts';
+import { addDays } from '../../../shared/dates.ts';
+import { inIds } from '../../lib/in-ids.ts';
+import { readLinked } from '../transactions/links.ts';
+import { type Incoming, keyLength, matchDays, type Stored, type Tombstone } from './dedupe.ts';
+
+/**
+ * Further content keys of a transaction are kept with its external ids, under this source, so that
+ * a file from before a pending row posted is still recognised.
+ */
+export const contentSource = 'content';
+
+/** Whether a column holds a stored content key of one of these contents. */
+export const hasContent = (column: SQLWrapper, keys: Iterable<string>) =>
+  inIds(sql`substr(${column}, 1, ${keyLength})`, keys);
+
+/** The transaction that a tombstone is about. */
+export const removedRow = sql<string>`coalesce(${importTombstones.rowId}, ${importTombstones.id})`;
+
+const parseList = (text: string): string[] => JSON.parse(text);
+
+/** Everything the rows could be the same as: by id, by content, and around their days. */
+export function loadKnown(
+  db: Db,
+  rows: Incoming[],
+  idSource: string,
+): { stored: Stored[]; tombstones: Tombstone[] } {
+  if (rows.length === 0) return { stored: [], tombstones: [] };
+  const accountIds = [...new Set(rows.map((row) => row.accountId))];
+  const externalIds = rows.flatMap(({ externalId }) => externalId ?? []);
+  const keys = [...new Set(rows.map((row) => row.key))];
+  const days = rows.map((row) => row.date).sort();
+  const [from, to] = [
+    addDays(days[0] as string, -matchDays),
+    addDays(days.at(-1) as string, matchDays),
+  ];
+
+  const known = transactionExternalIds;
+  const hasKey = (column: SQLWrapper) => hasContent(column, keys);
+  const ofSource = (source: string, match: SQL) =>
+    sql`${transactions.id} in (select ${known.transactionId} from ${known} where ${and(
+      inIds(known.accountId, accountIds),
+      eq(known.source, source),
+      match,
+    )})`;
+  const listOf = (value: SQL, source: string) =>
+    sql`(select json_group_array(${value}) from ${known} where ${known.transactionId} = ${transactions.id} and ${known.source} = ${source})`.mapWith(
+      parseList,
+    );
+  const exists = (rest: SQL) => sql`exists (select 1 from ${rest})`.mapWith(Boolean);
+  const { id, accountId, date, amount, originalDescription, status, deletedAt } = transactions;
+  const { importBatchId, fingerprint } = transactions;
+  const found = db
+    .select({
+      ...{ id, accountId, date, amount, status, deletedAt, importBatchId, fingerprint },
+      text: originalDescription,
+      payeeName: payees.name,
+      hasIds: exists(sql`${known} where ${known.transactionId} = ${id}`),
+      externalIds: listOf(sql`${known.accountId} || '|' || ${known.externalId}`, idSource),
+      fingerprints: listOf(sql`${known.externalId}`, contentSource),
+      hasParts: exists(
+        sql`${transactions} as part where part.parent_id = ${id} and part.deleted_at is null`,
+      ),
+    })
+    .from(transactions)
+    .leftJoin(payees, eq(payees.id, transactions.payeeId))
+    .where(
+      and(
+        isNull(transactions.parentId),
+        or(
+          and(inIds(accountId, accountIds), sql`${date} between ${from} and ${to}`),
+          ofSource(idSource, inIds(known.externalId, externalIds)),
+          ofSource(contentSource, hasKey(known.externalId)),
+          hasKey(fingerprint),
+        ),
+      ),
+    )
+    .orderBy(date, id)
+    .all();
+  const linked = readLinked(
+    db,
+    found.map((row) => row.id),
+  );
+  const stored = found.map(
+    ({ status, deletedAt, importBatchId, fingerprint, hasIds, fingerprints, ...row }): Stored => ({
+      ...row,
+      isLinked: linked.has(row.id),
+      pending: status === 'pending',
+      deleted: deletedAt !== null,
+      byHand: !importBatchId && !hasIds && !fingerprint,
+      fingerprints: fingerprint ? [fingerprint, ...fingerprints] : fingerprints,
+    }),
+  );
+  // A row that had moved to another account by the time it went still has its content.
+  const isFound = db
+    .select({ id: removedRow })
+    .from(importTombstones)
+    .where(or(inIds(importTombstones.accountId, accountIds), hasKey(importTombstones.fingerprint)));
+  const facts = db.select().from(importTombstones).where(sql`${removedRow} in ${isFound}`).all();
+  const byRow = Map.groupBy(facts, ({ id, rowId }) => rowId ?? id);
+  const tombstones = [...byRow].map(
+    ([id, own]): Tombstone => ({
+      id,
+      externalIds: own.flatMap(({ accountId, source, externalId }) =>
+        source === idSource && externalId ? [`${accountId}|${externalId}`] : [],
+      ),
+      fingerprints: own.flatMap(({ fingerprint }) => fingerprint ?? []),
+    }),
+  );
+  return { stored, tombstones };
+}
