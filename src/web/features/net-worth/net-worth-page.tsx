@@ -10,6 +10,7 @@ import { PageShell } from '@/web/components/page-shell';
 import { SegmentedControl } from '@/web/components/segmented-control';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
+import { findPage, useKeptFocus } from '@/web/features/accounts/use-kept-focus';
 import { Setting } from '@/web/features/reports/report-controls';
 import { currencyNames } from '@/web/features/reports/report-search';
 import { useChangeBadge } from '@/web/features/reports/use-change';
@@ -33,6 +34,8 @@ export function NetWorthPage() {
     ...netWorthQueryOptions(state.range),
     placeholderData: keepPreviousData,
   });
+  // For the button that goes once the figures are here again.
+  const keepsFocus = useKeptFocus([isError], findPage);
   const set = (change: Partial<typeof state>) =>
     void navigate({
       to: '/net-worth',
@@ -71,7 +74,11 @@ export function NetWorthPage() {
         </Setting>
       </section>
       {isError && data && (
-        <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 text-destructive">
+        <div
+          role="alert"
+          {...keepsFocus}
+          className="mb-4 flex flex-wrap items-center gap-3 text-destructive"
+        >
           These figures could not be refreshed, so they may be out of date.
           <Button variant="outline" size="sm" onClick={() => void refetch()}>
             Try again
