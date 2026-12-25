@@ -7,6 +7,7 @@ import { toIsoDate } from '@/shared/dates';
 import type { RuleItem } from '@/shared/rules';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
+import { useAmountsHidden } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
@@ -274,7 +275,8 @@ interface PartProps {
 
 function RuleCell({ rule, lookup }: PartProps) {
   const { conditions, problems } = rule;
-  const when = conditions && sayConditions(conditions, lookup);
+  const isHidden = useAmountsHidden();
+  const when = conditions && sayConditions(conditions, lookup, isHidden);
   const problem = problems.map((name) => problemTexts[name]).join(' ');
   return (
     <div className="wrap-anywhere md:py-1.5">

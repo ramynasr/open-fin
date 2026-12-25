@@ -147,6 +147,24 @@ test('panels and forms keep hidden amounts to themselves', async ({ page, freshA
   await page.getByRole('button', { name: /^See the \d+ lines?$/ }).click();
   await opened('the lines behind a figure');
 
+  // The rules of the seed data have no amounts.
+  const compare = { is: 'greater', value: 1234 };
+  const rule = {
+    name: 'Larger ones',
+    conditions: { amount: { direction: 'out', compare } },
+    actions: { reviewed: true },
+  };
+  const added = await page.request.post(`${freshApp.url}/api/rules`, { data: rule });
+  expect(added.ok()).toBe(true);
+  await page.goto(`${freshApp.url}/settings/rules`);
+  await settle(page);
+  await expect(page.getByText('Money out of more than ••••').first()).toBeVisible();
+  expect(await amountsOn(page), 'a rule about amounts').toEqual([]);
+  await page.getByRole('button', { name: 'Actions for Larger ones' }).click();
+  await page.getByRole('menuitem', { name: /^Edit/ }).click();
+  await expect(page.getByRole('list', { name: 'Some of the matches' })).toBeVisible();
+  await opened('editing a rule, with its matches');
+
   await page.goto(`${freshApp.url}/accounts/${accountId}`);
   await settle(page);
   await page
