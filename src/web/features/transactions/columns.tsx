@@ -1,3 +1,4 @@
+import { cn } from 'cn';
 import type { ReactNode } from 'react';
 import type { DataColumn } from '@/web/components/data-table';
 import { Money } from '@/web/components/money';
@@ -5,6 +6,7 @@ import { formatDate } from '@/web/lib/date-text';
 import {
   AmountCell,
   CategoryCell,
+  FilesMark,
   FlagMark,
   PartText,
   PendingMark,
@@ -83,7 +85,15 @@ const wholeColumns = ({
     id: 'payee',
     header: 'Payee',
     value: payeeText,
-    cell: (row) => row.payeeName ?? <span className="text-muted-foreground">{payeeText(row)}</span>,
+    cell: (row) => (
+      // A name that is cut short leaves the mark in sight.
+      <span className="flex items-center gap-1.5">
+        <span className={cn('truncate', row.payeeName === null && 'text-muted-foreground')}>
+          {payeeText(row)}
+        </span>
+        <FilesMark files={row.files} />
+      </span>
+    ),
     hideable: false,
   },
   {
@@ -168,6 +178,7 @@ export function TransactionCard({ row, lookup, isOneAccount, menu }: Transaction
           {formatDate(row.date)}
           {row.status === 'pending' && <PendingMark />}
           <FlagMark flag={row.flag} />
+          <FilesMark files={row.files} />
           {!row.reviewed && <ReviewedMark reviewed={false} />}
         </div>
       </div>

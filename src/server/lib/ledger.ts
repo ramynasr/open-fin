@@ -17,6 +17,7 @@ import type { Db } from '../../db/client.ts';
 import {
   accounts,
   accountBalanceAnchors as anchors,
+  attachments,
   payees,
   transactions,
   transactionTags,
@@ -69,6 +70,8 @@ const ownTags = sql`from ${transactionTags} where ${transactionTags.transactionI
 const tagIds = sql<
   string[]
 >`(select json_group_array(distinct ${transactionTags.tagId}) ${ownTags})`;
+
+const hasFiles = sql`exists (select 1 from ${attachments} where ${attachments.transactionId} in (${transactions.id}, ${parent.id}))`;
 
 const isLine = and(
   isNull(transactions.deletedAt),
@@ -226,6 +229,7 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
     filter.status && eq(status, filter.status),
     filter.reviewed === undefined ? undefined : eq(reviewed, Number(filter.reviewed)),
     filter.flagged === undefined ? undefined : (filter.flagged ? isNotNull : isNull)(flag),
+    filter.hasFiles === undefined ? undefined : filter.hasFiles ? hasFiles : not(hasFiles),
     filter.toReview ? or(eq(reviewed, 0), isNull(transactions.categoryId)) : undefined,
   ];
 }

@@ -15,6 +15,7 @@ export const fields = {
   kind: 'Income, spending or transfers',
   is: 'Only what is in this state',
   not: 'Only what is not in this state',
+  has: 'Only what has files',
 } as const;
 export type FieldName = keyof typeof fields;
 
@@ -28,6 +29,10 @@ export const readKind = (text: string): CategoryKind | undefined => {
   const word = text.toLowerCase().replace(/s$/, '');
   return categoryKinds.find((kind) => word === kind || word === kindWords[kind]);
 };
+
+/** What `has:` can be followed by. "Files" is read as well. */
+export const fileWord = 'file';
+export const isFileWord = (text: string) => /^files?$/i.test(text);
 
 interface State {
   label: string;

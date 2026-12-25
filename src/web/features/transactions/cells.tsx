@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import { CircleCheck, CircleDashed, Clock, Flag, Split } from 'lucide-react';
+import { CircleCheck, CircleDashed, Clock, Flag, Paperclip, Split } from 'lucide-react';
 import { formatMoney } from '@/shared/money';
 import type { TransactionRow } from '@/shared/transactions';
 import { Money, useAmountsHidden } from '@/web/components/money';
@@ -134,6 +134,20 @@ export const PendingMark = () => (
     className="inline size-3.5 shrink-0 text-muted-foreground"
   />
 );
+
+export function FilesMark({ files }: { files: number }) {
+  if (files === 0) return null;
+  return (
+    <span
+      role="img"
+      aria-label={files === 1 ? '1 file' : `${files} files`}
+      className="inline-flex shrink-0 items-center gap-0.5 text-xs/none text-muted-foreground"
+    >
+      <Paperclip aria-hidden className="size-3.5" />
+      {files}
+    </span>
+  );
+}
 
 export function ReviewedMark({ reviewed }: { reviewed: boolean }) {
   const Icon = reviewed ? CircleCheck : CircleDashed;

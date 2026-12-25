@@ -14,7 +14,16 @@ import {
 } from '../filters.ts';
 import { idSchema } from '../ids.ts';
 import { type CategoryKind, categoryKinds } from '../lists.ts';
-import { fields, isField, isRecordField, readKind, readState, states } from './fields.ts';
+import {
+  fields,
+  fileWord,
+  isField,
+  isFileWord,
+  isRecordField,
+  readKind,
+  readState,
+  states,
+} from './fields.ts';
 import type { SearchNames } from './names.ts';
 import { type Problem, scan, type Term, type Value } from './scan.ts';
 import { readAmounts, readDates } from './values.ts';
@@ -138,6 +147,12 @@ export function parseSearch(text: string, { names, today, isOneAccount }: Search
         if (list) addRecords(term, list, { ...noRecords, none: true }, !isTrue);
         else add(term, parts);
       }
+      return;
+    }
+    if (field === 'has') {
+      const other = values.find((item) => !isFileWord(textOf(item)));
+      if (other) report(other, `Write has:${fileWord}, for what has files.`);
+      else add(term, { hasFiles: !isNegated });
       return;
     }
     if (field === 'kind') {

@@ -37,6 +37,7 @@ const typeOf = {
   status: 'status',
   reviewed: 'reviewed',
   flagged: 'flagged',
+  hasFiles: 'files',
   countsAs: 'counted',
   inReports: 'reports',
 } as const satisfies Record<Exclude<keyof Filter, 'exclude' | 'except'>, string>;
@@ -157,6 +158,7 @@ export function filterChips(
     status,
     reviewed,
     flagged,
+    hasFiles,
     countsAs,
     inReports,
     direction,
@@ -182,6 +184,7 @@ export function filterChips(
     status: status && `Status: ${status === 'pending' ? 'Pending' : 'Cleared'}`,
     reviewed: reviewed === undefined ? undefined : reviewed ? 'Reviewed' : 'Not reviewed',
     flagged: flagged === undefined ? undefined : flagged ? 'Flagged' : 'Not flagged',
+    files: hasFiles === undefined ? undefined : hasFiles ? 'With files' : 'Without files',
     reports: inReports === undefined ? undefined : inReports ? 'In reports' : 'Left out of reports',
     counted: countsAs && `Counts as ${kindLabels[countsAs].toLowerCase()}`,
   };
