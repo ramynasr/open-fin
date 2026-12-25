@@ -427,9 +427,10 @@ this order:
 2. `const ruleIds = fillFromDraft(db, id, draft)` from `src/server/lib/drafts.ts`, also without any
    rules. It writes the category if there is none, as `import` or as `rule`, whichever it came from; the
    tags, added to those there are; `reviewed`; and the exclusions. Those that the draft has because of
-   its category only come along with that category, and one that a rule names always does. It leaves
-   alone what is set by hand, on the transaction or in the draft, and everything on a split or a part.
-   So an empty transaction ends up just like a new row from the same draft.
+   its category only come along with that category, and one that a rule names always does. A side of a
+   linked transfer gets no category, as in any run of the rules. It leaves alone what is set by hand,
+   on the transaction or in the draft, and everything on a split or a part. So an empty transaction
+   ends up just like a new row from the same draft.
 3. `updateTransactions(db, [id], …, 'import')` with the bank's own facts, and with a payee and a note
    where there is none.
 4. The bank's id: insert `{ source, externalId, accountId, transactionId: id }` into
