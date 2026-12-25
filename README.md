@@ -41,6 +41,7 @@ Production: `pnpm build && pnpm start`, then open http://localhost:8787.
 | `OPENFIN_HOST` | `127.0.0.1` | Address to listen on. There is no login yet, so keep the default |
 | `OPENFIN_ALLOWED_HOSTS` | | Extra host names to answer to, separated by commas |
 | `OPENFIN_DB` | `./data/openfin.db` | Database file |
+| `OPENFIN_DEMO_BANKS` | | `1` offers made-up banks in place of real ones. Development always does |
 
 ## Develop
 

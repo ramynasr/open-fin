@@ -75,6 +75,7 @@ outside that is a shared hotspot: change it only when the roadmap entry says so.
 | `OPENFIN_DB` | `./data/openfin.db` | Database file |
 | `OPENFIN_HOST` | `127.0.0.1` | Address to listen on |
 | `OPENFIN_ALLOWED_HOSTS` | none | Extra host names to answer to, separated by commas |
+| `OPENFIN_DEMO_BANKS` | none | `1` offers made-up banks in place of real ones. Outside production this is always so |
 
 Requests for any other host name are refused, and so are changes sent by another site's page.
 
@@ -280,6 +281,30 @@ in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.ran
 or `Math.random()`, and look up earlier records by name. A module may link the base transactions to
 its own records through `updateTransactions`, for example to a recurring occurrence, but may not
 change their amounts, dates or categories, because the other modules rely on them.
+
+## Bank connections
+
+`src/server/features/sync` fetches from a bank through a provider that the owner signed up for. The
+app never asks for a bank password and never signs in to a bank by itself.
+
+- **Providers** implement `SyncProvider` (`provider.ts`): `connect`, `listAccounts` and `fetchSince`.
+  A new one goes in `setup.ts` and in `syncProviderIds`. It gets its HTTP client handed in, calls
+  `count()` before each request, and throws a `ProviderError`, whose messages are fixed. Amounts
+  leave it as minor units with the bank-native sign.
+- **The network** is reachable only in production. Everywhere else `configureSync({ http: null })`
+  leaves just the `mock` provider, so no test and no development server can contact a bank. Its
+  tokens are in `mock.ts`. `http.ts` calls public `https` hosts only, and follows no redirect.
+- **The secret** is in `sync_connections.secret`. Only `readSecret` and `saveSecret` (`store.ts`)
+  touch it. Whatever handles it runs in `guarded`, because errors of the database, of `URL` and of
+  `JSON.parse` quote what they were given. `sync.test.ts` looks for it in every log line and answer.
+- **Requests** of the last 24 hours are counted per connection, before they are sent. A few are kept
+  for the daily sync, so syncs by hand cannot use them all.
+- **A sync** saves all of an answer or nothing. It asks again for the last days before the previous
+  sync, because banks post late, and leaves out the rows it had already. What it brings waits in
+  `sync_connections.state`; it is not in the ledger.
+- **The hand-over**: `nextHandover(db, connectionId)` gives the oldest waiting result as parsed rows
+  with their routes, for the accounts whose first rows the owner has agreed with. After the import
+  took them, call `finishHandover` with the id of its batch, in the same database transaction.
 
 ## Web conventions
 
