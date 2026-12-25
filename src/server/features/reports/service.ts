@@ -1,0 +1,52 @@
+import type { Db } from '../../../db/client.ts';
+import { today } from '../../../shared/dates.ts';
+import { type Filter, toLedgerFilter } from '../../../shared/filters.ts';
+import type { LedgerLine } from '../../../shared/ledger.ts';
+import { categoryKinds } from '../../../shared/lists.ts';
+import {
+  buildReport,
+  type Drill,
+  type Report,
+  type ReportConfig,
+  type ReportLinesPage,
+  reportLines,
+  sumLines,
+} from '../../../shared/reports.ts';
+import { ledgerLines } from '../../lib/ledger.ts';
+import { readReference } from '../reference/service.ts';
+
+/** The one read of a request: every line that counts, whatever the report is about. */
+function readLines(db: Db, filter: Filter) {
+  const ledgerFilter = toLedgerFilter(filter, 'reports', today());
+  const { from = null, to = null } = ledgerFilter;
+  return { lines: ledgerLines(db, ledgerFilter), range: { from, to } };
+}
+
+export function readReport(db: Db, config: ReportConfig, filter: Filter): Report {
+  const { lines, range } = readLines(db, filter);
+  return buildReport(lines, config, readReference(db, true), range);
+}
+
+const cursorOf = ({ date, id }: LedgerLine) => `${date}_${id}`;
+
+export function readReportLines(
+  db: Db,
+  config: ReportConfig,
+  filter: Filter,
+  drill: Drill,
+  { cursor, limit }: { cursor?: string; limit: number },
+): ReportLinesPage {
+  const { lines, range } = readLines(db, filter);
+  const found = reportLines(lines, config, readReference(db, true), drill).reverse();
+  // By value and not by position, so that a line that is gone since does not lose the place.
+  const rest = cursor ? found.filter((line) => cursorOf(line) < cursor) : found;
+  const items = rest.slice(0, limit);
+  const last = items.at(-1);
+  return {
+    items,
+    nextCursor: last && rest.length > limit ? cursorOf(last) : null,
+    total: { amount: sumLines(found, config, drill.part), count: found.length },
+    kinds: categoryKinds.filter((kind) => found.some((line) => line.kind === kind)),
+    range,
+  };
+}
