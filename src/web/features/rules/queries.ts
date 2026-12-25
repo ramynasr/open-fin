@@ -10,7 +10,7 @@ import type { Feature } from '@/shared/features';
 import type { RuleApplyRequest, RuleItem, RulePreviewRequest, RuleRunCounts } from '@/shared/rules';
 import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
-import { plural } from '../records/parts';
+import { plural } from '@/web/lib/plural';
 
 /** What a rule refers to. Deleting one of these can leave a rule with a problem. */
 const records = ['accounts', 'categories', 'tags', 'payees'] as const;

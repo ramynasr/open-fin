@@ -1,0 +1,336 @@
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { cn } from 'cn';
+import { FileInput, FileUp, Trash2 } from 'lucide-react';
+import { type DragEvent, useCallback, useId, useMemo, useRef, useState } from 'react';
+import { type ImportBatch, maxFileBytes } from '@/shared/imports';
+import { AccountPicker } from '@/web/components/account-picker';
+import { type DataColumn, DataTable } from '@/web/components/data-table';
+import { Field } from '@/web/components/field';
+import { PageShell } from '@/web/components/page-shell';
+import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { Badge } from '@/web/components/ui/badge';
+import { Button } from '@/web/components/ui/button';
+import { focusPage } from '@/web/features/accounts/use-kept-focus';
+import { useReference } from '@/web/lib/reference';
+import { describeCounts, describeDays, formatMoment, nameOf, statusLabels } from './labels';
+import { batchesQuery, profilesQuery, useDeleteProfile, useUpload } from './queries';
+import { useUndo } from './undo';
+
+/** `accountId` is the account the owner came from. */
+export function ImportsPage({ accountId }: { accountId?: string }) {
+  return (
+    <PageShell
+      title="Import"
+      description="Bring in a statement file from your bank. You see every row before anything is saved."
+    >
+      <div className="space-y-8">
+        <Upload key={accountId} startAccountId={accountId ?? null} />
+        <Batches />
+        <Profiles />
+      </div>
+    </PageShell>
+  );
+}
+
+function Upload({ startAccountId }: { startAccountId: string | null }) {
+  const navigate = useNavigate();
+  const [accountId, setAccountId] = useState(startAccountId);
+  const [isOver, setIsOver] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const hintId = useId();
+  const upload = useUpload();
+
+  function take(files: FileList | null) {
+    const [file, ...others] = files ?? [];
+    if (!file || upload.isPending) return;
+    upload.reset();
+    if (others.length > 0) setRefused('Choose one file at a time.');
+    else if (file.size > maxFileBytes) {
+      setRefused('This file is too large. Files can have 10 MB.');
+    } else {
+      setRefused(null);
+      upload.mutate(
+        { file, accountId },
+        {
+          // Only for someone who is still on this page.
+          onSuccess: ({ id }) =>
+            void navigate({ to: '/settings/import/$importId', params: { importId: id } }).then(
+              focusPage,
+            ),
+        },
+      );
+    }
+    // Choosing the same file again is a change too, for example after it was corrected.
+    if (input.current) input.current.value = '';
+  }
+  const drag = (over: boolean) => (event: DragEvent) => {
+    event.preventDefault();
+    setIsOver(over);
+  };
+  const error = refused ?? upload.error?.message;
+
+  return (
+    <section aria-label="Choose a file" className="space-y-3">
+      <div className="max-w-sm">
+        <Field label="Account">
+          <AccountPicker
+            label="Account"
+            placeholder="Decide after reading the file"
+            value={accountId}
+            onChange={setAccountId}
+          />
+        </Field>
+      </div>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: dropping is an extra, the button does the same */}
+      <div
+        onDragOver={drag(true)}
+        onDragLeave={drag(false)}
+        onDrop={(event) => {
+          drag(false)(event);
+          take(event.dataTransfer.files);
+        }}
+        className={cn(
+          'flex flex-col items-start gap-3 rounded-xl border border-dashed border-input bg-card px-5 py-8 sm:px-8',
+          isOver && 'border-ring bg-accent',
+        )}
+      >
+        <FileUp aria-hidden className="size-6 text-muted-foreground" strokeWidth={1.75} />
+        <p id={hintId} className="text-muted-foreground">
+          Drop a CSV, OFX or QFX file here, or choose one. It stays on your own server.
+        </p>
+        <input
+          ref={input}
+          type="file"
+          accept=".csv,.txt,.ofx,.qfx"
+          aria-label="Statement file"
+          tabIndex={-1}
+          className="sr-only"
+          onChange={(event) => take(event.target.files)}
+        />
+        <Button
+          aria-describedby={hintId}
+          disabled={upload.isPending}
+          focusableWhenDisabled
+          className="max-md:h-10"
+          onClick={() => input.current?.click()}
+        >
+          {upload.isPending ? 'Reading the file…' : 'Choose a file'}
+        </Button>
+        {error && (
+          <p role="alert" className="text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Batches() {
+  const { data, error, isPending, refetch, hasNextPage, isFetchingNextPage, fetchNextPage } =
+    useInfiniteQuery(batchesQuery);
+  const accounts = useReference().data?.accounts;
+  const rows = useMemo(() => data?.pages.flatMap(({ items }) => items) ?? [], [data]);
+  const navigate = useNavigate();
+  const { ask, isAsking, dialog } = useUndo();
+
+  const scopeOf = useCallback(
+    ({ accountIds, firstDate, lastDate }: ImportBatch) =>
+      [
+        accountIds.flatMap((id) => accounts?.find((item) => item.id === id)?.name ?? []).join(', '),
+        describeDays(firstDate, lastDate),
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    [accounts],
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `ask` does the same in every render
+  const columns = useMemo(
+    (): DataColumn<ImportBatch>[] => [
+      {
+        id: 'file',
+        header: 'File',
+        sortable: false,
+        cell: (batch) => (
+          <>
+            <BatchLink batch={batch} />
+            <span className="block truncate text-xs text-muted-foreground">{scopeOf(batch)}</span>
+          </>
+        ),
+      },
+      {
+        id: 'result',
+        header: 'Result',
+        sortable: false,
+        cell: (batch) => <Result batch={batch} />,
+      },
+      {
+        id: 'when',
+        header: 'Read on',
+        sortable: false,
+        width: 130,
+        cell: ({ createdAt }) => formatMoment(createdAt),
+      },
+      {
+        id: 'actions',
+        header: 'Actions',
+        sortable: false,
+        align: 'end',
+        width: 110,
+        cell: (batch) => <UndoButton batch={batch} disabled={isAsking} onAsk={ask} />,
+      },
+    ],
+    [scopeOf, isAsking],
+  );
+
+  return (
+    <section aria-labelledby="imports-heading" className="space-y-3">
+      <h2 id="imports-heading" className="text-base">
+        Earlier imports
+      </h2>
+      <DataTable
+        label="Earlier imports"
+        rows={rows}
+        columns={columns}
+        getRowId={({ id }) => id}
+        getRowLabel={nameOf}
+        density="comfortable"
+        className="max-h-128"
+        manualSort
+        loading={isPending}
+        error={
+          error &&
+          !data && (
+            <ErrorState
+              title="Your imports could not load"
+              description={error.message}
+              onRetry={() => void refetch()}
+            />
+          )
+        }
+        empty={
+          <EmptyState
+            icon={FileInput}
+            title="Nothing imported yet"
+            description="Download a statement from your bank as CSV, OFX or QFX, and choose it above."
+          />
+        }
+        more={hasNextPage ? (isFetchingNextPage ? 'loading' : error ? 'error' : 'idle') : undefined}
+        onEndReached={() => void fetchNextPage()}
+        onRowActivate={({ id }) =>
+          void navigate({ to: '/settings/import/$importId', params: { importId: id } })
+        }
+        renderCard={(batch) => (
+          <div className="flex items-center gap-3">
+            <div className="min-w-0 flex-1 space-y-1">
+              <BatchLink batch={batch} />
+              <span className="block text-xs text-muted-foreground">{scopeOf(batch)}</span>
+              <Result batch={batch} />
+            </div>
+            <UndoButton batch={batch} disabled={isAsking} onAsk={ask} />
+          </div>
+        )}
+      />
+      {dialog}
+    </section>
+  );
+}
+
+const BatchLink = ({ batch }: { batch: ImportBatch }) => (
+  <Link
+    to="/settings/import/$importId"
+    params={{ importId: batch.id }}
+    className="block truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+  >
+    {nameOf(batch)}
+  </Link>
+);
+
+const Result = ({ batch: { status, counts } }: { batch: ImportBatch }) => (
+  <span className="flex min-w-0 items-center gap-2">
+    {status !== 'committed' && (
+      <Badge variant={status === 'preview' ? 'default' : 'secondary'}>{statusLabels[status]}</Badge>
+    )}
+    {status === 'committed' && counts && (
+      <span className="truncate text-muted-foreground">{describeCounts(counts)}</span>
+    )}
+  </span>
+);
+
+function UndoButton({
+  batch,
+  disabled,
+  onAsk,
+}: {
+  batch: ImportBatch;
+  disabled: boolean;
+  onAsk: (batch: ImportBatch) => void;
+}) {
+  if (batch.status !== 'committed') return null;
+  return (
+    <Button
+      variant="outline"
+      className="max-md:h-10"
+      disabled={disabled}
+      focusableWhenDisabled
+      aria-label={`Undo ${nameOf(batch)}`}
+      onClick={() => onAsk(batch)}
+    >
+      Undo…
+    </Button>
+  );
+}
+
+function Profiles() {
+  const { data, error, refetch } = useQuery(profilesQuery);
+  const accounts = useReference().data?.accounts;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const remove = useDeleteProfile();
+  // The heading keeps the focus when the last one was removed.
+  if (data?.items.length === 0 && !remove.isSuccess) return null;
+  return (
+    <section aria-labelledby="profiles-heading" className="space-y-2">
+      <h2
+        id="profiles-heading"
+        ref={heading}
+        tabIndex={-1}
+        className="text-base outline-none focus-visible:underline"
+      >
+        Saved ways to read a file
+      </h2>
+      {!data && error && (
+        <ErrorState
+          title="Your saved ways could not load"
+          description={error.message}
+          onRetry={() => void refetch()}
+        />
+      )}
+      {!data && !error && <LoadingState label="Loading your saved ways" />}
+      {data?.items.length === 0 && <p className="text-muted-foreground">None are left.</p>}
+      <ul className="divide-y rounded-xl border bg-card empty:hidden">
+        {data?.items.map(({ id, name, accountId }) => (
+          <li key={id} className="flex items-center gap-3 px-4 py-2">
+            <span className="min-w-0 flex-1 truncate">
+              {name}
+              <span className="text-muted-foreground">
+                {' · '}
+                {accounts?.find((account) => account.id === accountId)?.name ?? 'Any account'}
+              </span>
+            </span>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="max-md:size-10"
+              aria-label={`Forget ${name}`}
+              onClick={() => remove.mutate(id, { onSuccess: () => heading.current?.focus() })}
+            >
+              <Trash2 />
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
