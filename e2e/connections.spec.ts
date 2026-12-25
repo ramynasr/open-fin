@@ -78,6 +78,8 @@ test('two accounts sync, and a second sync adds only what is new', async ({ page
   await agree.press('Enter');
   await expect(panel).toHaveCount(0);
   await expect(rowsOf(page, 'Day to Day 4821')).toHaveCount(0);
+  const amountsButton = { name: 'Change how the amounts of Day to Day' };
+  await expect(card(page).getByRole('button', amountsButton)).toBeFocused();
 
   // The checked account gets its new row at once, and the other one goes on waiting.
   await sync(page);
@@ -87,9 +89,7 @@ test('two accounts sync, and a second sync adds only what is new', async ({ page
   await expect(rowsOf(page, 'Day to Day 4821')).toHaveCount(0);
 
   // The answer can be changed later. What was imported stays, and is there to undo.
-  await card(page)
-    .getByRole('button', { name: 'Change how the amounts of Day to Day' })
-    .press('Enter');
+  await card(page).getByRole('button', amountsButton).press('Enter');
   const amounts = page.getByRole('dialog', { name: 'Amounts of Day to Day 4821' });
   await amounts.getByRole('radio', { name: 'Without a minus' }).press('Space');
   await amounts.getByRole('button', { name: 'Save' }).press('Enter');

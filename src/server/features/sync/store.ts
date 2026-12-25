@@ -112,6 +112,8 @@ type ConnectionState = {
   importedOtherwise: Record<string, string[]>;
   /** For each link, those in which a row has the sign from after a change by now, because it posted then. */
   importedBothWays: Record<string, string[]>;
+  /** For each link, the undone imports whose rows a sync was already told to bring again. */
+  broughtBack: Record<string, string[]>;
   /** What posted for pending transactions that the owner had deleted, until they decide. */
   posted: Posted;
 };
@@ -246,6 +248,7 @@ export function stateOf({ state }: Pick<Connection, 'state'>): ConnectionState {
     ...{ requests: [], checked: {}, moved: [], waiting: [] },
     ...{ sentFrom: {}, rowsAt: {}, replacedBy: {}, handedOver: {}, imported: {}, missing: {} },
     ...{ posted: {}, invertAmounts: {}, importedOtherwise: {}, importedBothWays: {} },
+    ...{ broughtBack: {} },
   };
   return { ...empty, ...(state as Partial<ConnectionState> | null) };
 }

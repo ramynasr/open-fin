@@ -387,6 +387,74 @@ describe('a later change', () => {
     expect(live().map(({ amount }) => amount)).toEqual([100, -3000, -500]);
   });
 
+  it('says what stays away when the owner undid the import first', async () => {
+    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' });
+    const { connection } = await connect();
+    const mapping = { to: 'account', accountId: dollars.id };
+    await ok('PUT', `${pathOf(connection, 'US')}/mapping`, mapping);
+    const undoneOf = (after: SyncConnection, name?: string) => linkOf(after, name).undoneImports;
+    const old = posted('T0', '2026-03-08', '1.00', 'KIOSK');
+    sends(old);
+    await sync(connection);
+    for (const name of ['Chequing', 'US']) {
+      await answerSigns(call, pathOf(connection, name));
+      await agree(connection, name);
+    }
+    const next = async (day: string, id: string) => {
+      days(1);
+      const usd = posted(`U${id}`, day, '-5.00', 'BOOKS');
+      bridge.set.accounts[1]?.transactions.push(usd as never);
+      bridge.set.accounts[0]?.transactions.push(posted(`T${id}`, day, '30.00') as never);
+      const after = await sync(connection);
+      const importBatchId = live(dollars.id).at(-1)?.importBatchId ?? '';
+      return { after, importBatchId };
+    };
+    const { after, importBatchId } = await next('2026-03-11', '2');
+    expect(undoneOf(after)).toEqual([]);
+    await undo(importBatchId);
+    const isIt = { id: importBatchId, committedAt: expect.any(String), hasOthers: true };
+    const undone = await sync(connection);
+    expect([undoneOf(undone), undoneOf(undone, 'US')]).toEqual([[isIt], [isIt]]);
+
+    const changed: SyncConnection = await answer(connection, true);
+    // Its rows are on their way, so only those of the dollars are left.
+    const alone = { ...isIt, hasOthers: false };
+    expect([undoneOf(changed), undoneOf(changed, 'US')]).toEqual([[], [alone]]);
+    days(1);
+    await sync(connection);
+    await agree(connection);
+    expect(amounts(), 'without the five dollars').toEqual([100, -999, -3000]);
+
+    // The first one is back, so only the next one is named. One undone after a change comes by itself.
+    const later = await next('2026-03-13', '3');
+    await undo(later.importBatchId);
+    expect(undoneOf(await sync(connection))).toMatchObject([{ id: later.importBatchId }]);
+    expect(undoneOf(await answer(connection, false))).toEqual([]);
+  });
+
+  it('names an undone import only for the account whose rows are gone, and at that host', async () => {
+    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' });
+    const { connection } = await started(false, posted('T1', '2026-03-09', '30.00'));
+    const [{ importBatchId } = expect.fail()] = live();
+    const mapping = { to: 'account', accountId: dollars.id };
+    await ok('PUT', `${pathOf(connection, 'US')}/mapping`, mapping);
+    await sync(connection);
+    await answerSigns(call, pathOf(connection, 'US'));
+    await agree(connection, 'US');
+    const dollarImport = live(dollars.id)[0]?.importBatchId;
+    await undo(importBatchId ?? '');
+    const undoneOf = (after: SyncConnection) =>
+      ['Chequing', 'US'].map((name) => linkOf(after, name).undoneImports);
+    const isIt = { id: importBatchId, hasOthers: false };
+    expect(undoneOf(await sync(connection))).toMatchObject([[isIt], []]);
+    await undo(dollarImport ?? '');
+    const both = undoneOf(await sync(connection));
+    expect(both[0]).toContainEqual(expect.objectContaining(isIt));
+    expect(both[1]?.map(({ id }) => id)).toEqual([dollarImport]);
+    await moveTo(connection, 'other.example');
+    expect(undoneOf(await sync(connection))).toEqual([[], []]);
+  });
+
   it('names the other imports when it is taken back', async () => {
     const { connection } = await started(false, ...first);
     await answer(connection, true);

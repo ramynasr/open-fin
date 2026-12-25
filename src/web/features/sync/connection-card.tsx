@@ -33,6 +33,13 @@ type Props = {
   ask: Ask;
 };
 
+const actionsId = (linkId: string) => `actions-${linkId}`;
+/** The first thing to do with an account at the bank besides checking its rows. */
+export const findNextAction = (linkId: string) =>
+  document
+    .getElementById(actionsId(linkId))
+    ?.querySelector<HTMLElement>('button:not([data-check])') ?? null;
+
 /** One connection: its state, the accounts at the bank and what earlier syncs did. */
 export function ConnectionCard({ connection, name, ask }: Props) {
   const { status, links, runs, budget, lastSyncedAt } = connection;
@@ -306,9 +313,10 @@ function LinkRow({ link, ask }: { link: SyncLink; ask: Ask }) {
         )}
       </div>
       {(isSupported(link) || account) && (
-        <div className="flex flex-wrap gap-2">
+        <div id={actionsId(linkId)} className="flex flex-wrap gap-2">
           {(waiting > 0 || needsCheck) && (
             <Button
+              data-check
               variant={needsCheck ? 'default' : 'outline'}
               className="max-md:h-10"
               aria-label={`${needsCheck ? 'Check' : 'See'} ${waiting > 0 ? rows : 'the balance'} of ${name}`}

@@ -145,6 +145,8 @@ export interface SyncLink {
   invertAmounts: boolean | null;
   /** Imports still in place from before the owner changed that, newest first. */
   importedOtherwise: OtherwiseImport[];
+  /** Undone imports whose rows of this account a change of that would bring back, newest first. */
+  undoneImports: UndoneImport[];
   /** What posted after the owner had deleted it as pending. It is in no figure until they decide. */
   posted: PostedRow[];
   lastSyncedAt: string | null;
@@ -153,6 +155,11 @@ export interface SyncLink {
 export interface OtherwiseImport {
   id: string;
   committedAt: string | null;
+}
+
+/** `hasOthers`: it had rows of other accounts too, which stay away. */
+export interface UndoneImport extends OtherwiseImport {
+  hasOthers: boolean;
 }
 
 export interface VanishedRow {

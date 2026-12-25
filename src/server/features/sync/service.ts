@@ -27,7 +27,7 @@ import { createAccount } from '../accounts/service.ts';
 import { readPosted } from './posted.ts';
 import { guarded, ProviderError } from './provider.ts';
 import { offeredProviders, providerOf, sendRequest } from './setup.ts';
-import { answerSign, asHere, invertsAmounts, readOtherwise, signed } from './signs.ts';
+import { answerSign, asHere, invertsAmounts, readOtherwise, readUndone, signed } from './signs.ts';
 import {
   accessFor,
   budgetOf,
@@ -166,6 +166,7 @@ function viewLink(db: Db, link: Link, connection: Connection): SyncLink {
     vanished: readVanished(db, connection, id),
     invertAmounts: invertsAmounts(connection, id, connection.name) ?? null,
     importedOtherwise: readOtherwise(db, connection, id),
+    undoneImports: readUndone(db, connection, link),
     posted: readPosted(db, connection, id),
   };
 }

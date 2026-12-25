@@ -756,6 +756,8 @@ app never asks for a bank password and never signs in to a bank by itself.
   same row whatever its text is now (`eitherSign`), and a row with a new id is also compared the other way round with what
   those imports added (`noteOtherwise`, and `findPosted` for what the owner deleted). An import that has rows of
   both signs, because one posted after the change, is in `importedBothWays` and stays named after a change back.
+  An import that was undone before the change is another matter: the change brings back its rows of that account only. The
+  dialog names it and says so (`readUndone`), until its rows were asked for again (`broughtBack`).
 - **Ids** of transactions are stored as `host/account at the bank/id`, because a provider's id is
   unique within one account only. Their `source` is `provider:host` (`idSourceOf`). So for the import each
   host is another source, and it knows a purchase that an earlier host sent by its day and amount. It then gets the
@@ -805,7 +807,8 @@ app never asks for a bank password and never signs in to a bank by itself.
 - **Not done yet**: a bank that writes some purchases above zero and others below it cannot be read. When purchases of nearly the same amount at one shop are
   pending just while the owner moves to another host, one can be taken for the other, and then one can be there twice. A transaction that the owner
   deleted comes again when another host sends it with another text. A bank that moves a row to another day under the
-  same id does not move the transaction.
+  same id does not move the transaction. Once no rows of an earlier host wait, the answer about how that one writes
+  money out cannot be changed.
 
 ## Adding a kind of notice
 

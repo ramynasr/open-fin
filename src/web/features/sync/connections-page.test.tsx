@@ -18,6 +18,7 @@ const link = (id: number, name: string, rest: Partial<SyncLink> = {}): SyncLink 
     vanished: [],
     invertAmounts: null,
     importedOtherwise: [],
+    undoneImports: [],
     posted: [],
     lastSyncedAt: null,
     ...rest,
@@ -376,7 +377,7 @@ describe('a connection', () => {
       return seen({ rows, signs: [{ host: HOST, isInverted }] });
     });
     fireEvent.click(await button('Check 1 row of Day to Day'));
-    await screen.findByText(/The amounts are as your bank sent them/);
+    await screen.findByText(/The amount below has no minus, as your bank sent it/);
     const group = screen.getByRole('group', { name: 'How your bank writes money out' });
     const answers = within(group).getAllByRole('radio') as HTMLInputElement[];
     expect(answers.map(({ checked }) => checked)).toEqual([false, false]);
@@ -426,6 +427,66 @@ describe('a connection', () => {
     expect(imports).toHaveLength(5);
     expect(imports[0]?.getAttribute('href')).toBe(`/settings/import/${testId(90)}`);
     within(list).getByText(/And 1 more/);
+  });
+
+  it.each([
+    [true, 'only the rows of Day to Day. Those of your other accounts in it stay away.'],
+    [false, 'the rows of Day to Day.'],
+  ])(
+    'names an import that was undone already (with other accounts: %s)',
+    async (hasOthers, what) => {
+      const undoneImports = [
+        { id: testId(90), committedAt: '2026-03-10T15:00:00.000Z', hasOthers },
+      ];
+      const checked = { account: everyday, invertAmounts: false, undoneImports };
+      open([connection({ links: [link(81, 'Day to Day', checked)] })]);
+      fireEvent.click(await button('Change how the amounts of Day to Day are read'));
+      const section = await screen.findByRole('region', { name: 'Undone already' });
+      expect(section.textContent).toContain(`the next sync brings back ${what}`);
+      expect(within(section).getAllByRole('link')).toHaveLength(1);
+      screen.getByText(/change this first and undo the import after/);
+    },
+  );
+
+  it.each([
+    [[-100, 100], /^Look for a purchase below/],
+    [
+      [100, 200],
+      /^All amounts below have no minus.*purchase, choose “Without.*pay, choose “With a/,
+    ],
+    [
+      [-100, -200, 0],
+      /^All amounts below have a minus.*purchase, choose “With a.*pay, choose “Without/,
+    ],
+    [[100], /^The amount below has no minus.*If it is money out/],
+  ])('says what to look for among %j', async (sent, expected) => {
+    const links = [link(81, 'Day to Day', { account: everyday, waiting: 1, needsCheck: true })];
+    const rows = sent.map((amount, index) => ({ ...row(`R${index}`, '2026-03-09', null), amount }));
+    open([connection({ links })], () => seen({ rows, signs: [{ host: HOST, isInverted: null }] }));
+    fireEvent.click(await button('Check 1 row of Day to Day'));
+    await screen.findByText(expected);
+  });
+
+  it.each([
+    [0, 'Change how the amounts of Day to Day are read'],
+    [2, 'See 2 rows of Day to Day'],
+  ])('keeps the focus on the card once the rows are right, with %i left', async (waiting, next) => {
+    const before = { account: everyday, waiting: 3, needsCheck: true, invertAmounts: false };
+    const connections = [connection({ links: [link(81, 'Day to Day', before)] })];
+    open(connections, ({ method }) => {
+      const signs = [{ host: HOST, isInverted: false }];
+      if (method === 'GET') return seen({ rows: [row('SHOP', '2026-03-09', null)], signs });
+      const now = { ...before, waiting, needsCheck: false };
+      connections[0] = connection({ links: [link(81, 'Day to Day', now)] });
+      return connections[0];
+    });
+    const opener = await button('Check 3 rows of Day to Day');
+    opener.focus();
+    fireEvent.click(opener);
+    await waitFor(async () => expect(await isDisabled('These are right')).toBe(false));
+    press('These are right');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(async () => expect(document.activeElement).toBe(await button(next)));
   });
 
   it('has nothing to change before the first answer', async () => {

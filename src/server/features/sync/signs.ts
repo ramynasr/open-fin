@@ -7,7 +7,7 @@ import {
   transactionExternalIds,
   transactions,
 } from '../../../db/schema/index.ts';
-import type { LinkUpdate, OtherwiseImport, SyncRow } from '../../../shared/sync.ts';
+import type { LinkUpdate, OtherwiseImport, SyncRow, UndoneImport } from '../../../shared/sync.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { compareRows, contentKey, type Incoming } from '../imports/dedupe.ts';
 import { loadKnown } from '../imports/known.ts';
@@ -97,7 +97,7 @@ export function answerSign(
   changeState(db, connection.id, () => ({
     importedOtherwise: { ...importedOtherwise, [link.id]: now },
   }));
-  if (hasUndone(db, connection.id)) readAgain(db, connection.id, [link]);
+  if (undoneOf(db, connection.id).length > 0) readAgain(db, connection.id, [link]);
 }
 
 /** Notes that a row of an earlier import now has the sign from after the change. */
@@ -181,36 +181,72 @@ export function noteOtherwise(
   }
 }
 
-const hasUndone = (db: Db, connectionId: string): boolean =>
-  db
-    .select({ id: syncRuns.id })
+/** The imports of a connection that the owner has undone, newest first. */
+const undoneOf = (db: Db, connectionId: string) => {
+  const { id, committedAt, accountIds, status } = importBatches;
+  return db
+    .select({ id, committedAt, accountIds })
     .from(syncRuns)
-    .innerJoin(importBatches, eq(importBatches.id, syncRuns.importBatchId))
-    .where(and(eq(syncRuns.connectionId, connectionId), eq(importBatches.status, 'undone')))
-    .get() !== undefined;
+    .innerJoin(importBatches, eq(id, syncRuns.importBatchId))
+    .where(and(eq(syncRuns.connectionId, connectionId), eq(status, 'undone')))
+    .orderBy(desc(committedAt), desc(id))
+    .all();
+};
+
+/** Of these rows of an account at the bank, the ids of those that have a transaction. */
+function idsHere(db: Db, { accountId }: Link, rows: SyncRow[]): Set<string> {
+  const { externalId } = transactionExternalIds;
+  const ids = rows.map((row) => row.externalId);
+  const isHere = and(eq(transactionExternalIds.accountId, accountId ?? ''), inIds(externalId, ids));
+  const known = db.select({ externalId }).from(transactionExternalIds).where(isHere).all();
+  return new Set(known.map((row) => row.externalId));
+}
+
+/** Whether the bank has rows of an account that were imported and are not here any more. */
+function lacksRows(db: Db, connection: Connection, link: Link): boolean {
+  const prefix = fullId(connection.name, link.remoteId, '');
+  const handedOver = stateOf(connection).handedOver[link.id] ?? [];
+  const rows = handedOver.filter(({ externalId }) => externalId.startsWith(prefix));
+  const here = idsHere(db, link, rows);
+  return rows.some(({ externalId }) => !here.has(externalId));
+}
+
+/**
+ * The undone imports whose rows of this account stay away for now, and come back once the owner changes
+ * how its amounts are read. Not those from before such a change: the next sync brings all of these.
+ */
+export function readUndone(db: Db, connection: Connection, link: Link): UndoneImport[] {
+  const { importedOtherwise, broughtBack } = stateOf(connection);
+  const others = [...Object.values(importedOtherwise).flat(), ...(broughtBack[link.id] ?? [])];
+  const undone = undoneOf(db, connection.id).filter(({ id }) => !others.includes(id));
+  if (undone.length === 0 || !lacksRows(db, connection, link)) return [];
+  // An import names all accounts of its sync, also those that it had no rows of.
+  const lacking = mappedLinks(db, connection.id).filter(
+    (one) => one.id !== link.id && lacksRows(db, connection, one),
+  );
+  return undone
+    .filter(({ accountIds }) => accountIds?.includes(link.accountId ?? ''))
+    .map(({ id, committedAt, accountIds }) => ({
+      ...{ id, committedAt },
+      hasOthers: lacking.some(({ accountId }) => accountIds?.includes(accountId)),
+    }));
+}
 
 /**
  * Has the next sync ask for all days again, and take rows that are not here any more for new ones. The
  * import knows by their ids those that still are, and those that the owner deleted.
  */
 function readAgain(db: Db, connectionId: string, links: Link[]) {
-  const { externalId } = transactionExternalIds;
   const linkIds = links.map(({ id }) => id);
-  const { handedOver, sentFrom } = stateOf(findConnection(db, connectionId));
-  const left = links.map(({ id, accountId }) => {
-    const rows = handedOver[id] ?? [];
-    const isHere = and(
-      eq(transactionExternalIds.accountId, accountId ?? ''),
-      inArray(
-        externalId,
-        rows.map((row) => row.externalId),
-      ),
-    );
-    const known = db.select({ externalId }).from(transactionExternalIds).where(isHere).all();
-    const here = new Set(known.map((row) => row.externalId));
-    return [id, rows.filter((row) => here.has(row.externalId))] as const;
+  const { handedOver, sentFrom, broughtBack } = stateOf(findConnection(db, connectionId));
+  const undone = undoneOf(db, connectionId).map(({ id }) => id);
+  const left = links.map((link) => {
+    const rows = handedOver[link.id] ?? [];
+    const here = idsHere(db, link, rows);
+    return [link.id, rows.filter((row) => here.has(row.externalId))] as const;
   });
   changeState(db, connectionId, () => ({
+    broughtBack: { ...broughtBack, ...Object.fromEntries(linkIds.map((id) => [id, undone])) },
     handedOver: { ...handedOver, ...Object.fromEntries(left) },
     sentFrom: Object.fromEntries(Object.entries(sentFrom).filter(([id]) => !linkIds.includes(id))),
   }));

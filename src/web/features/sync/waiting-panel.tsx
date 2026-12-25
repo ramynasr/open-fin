@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { SearchX } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { LinkUpdate, SyncLink, WaitingRows } from '@/shared/sync';
 import { Money } from '@/web/components/money';
@@ -11,6 +11,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/web/compone
 import { Switch } from '@/web/components/ui/switch';
 import { formatDate } from '@/web/lib/date-text';
 import type { DialogProps } from '../records/changes';
+import { findNextAction } from './connection-card';
 import { Outdated } from './outdated';
 import { connectionsQuery, isGone, plural, useUpdateLink, waitingQuery } from './queries';
 import { SignChoice } from './sign-choice';
@@ -32,11 +33,15 @@ export function WaitingPanel({ link, open, onOpenChange }: DialogProps & { link:
   }, [client, isMissing]);
   const update = useUpdateLink(link.id);
   const isUnanswered = data?.signs.some(({ isInverted }) => isInverted === null);
+  // The button that opened this goes once nothing is left to check, and the focus should not go with it.
+  const isOpenerGone = useRef(false);
   const agree = () =>
     update.mutate(
       { checkedFor: data?.reading },
       {
-        onSuccess: () => {
+        onSuccess: ({ links }) => {
+          const now = links.find(({ id }) => id === link.id);
+          isOpenerGone.current = !now?.needsCheck && !now?.waiting;
           onOpenChange(false);
           toast.success(`${link.name} is checked`);
         },
@@ -44,7 +49,10 @@ export function WaitingPanel({ link, open, onOpenChange }: DialogProps & { link:
     );
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
+      <SheetContent
+        finalFocus={() => (isOpenerGone.current ? findNextAction(link.id) : null)}
+        className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
+      >
         <div className="space-y-1 border-b px-5 py-4 pr-12">
           <SheetTitle>{link.name}</SheetTitle>
           <SheetDescription>
@@ -75,7 +83,7 @@ export function WaitingPanel({ link, open, onOpenChange }: DialogProps & { link:
               />
               {data.needsCheck && data.signs.length > 0 && (
                 <Signs
-                  signs={data.signs}
+                  {...data}
                   onAnswer={(amounts) => update.mutate({ amounts })}
                   asked={update.isPending ? update.variables.amounts : undefined}
                 />
@@ -178,10 +186,12 @@ type Sign = WaitingRows['signs'][number];
 /** Asks how the bank writes money out. Two hosts can do it in two ways. */
 function Signs({
   signs,
+  rows,
   asked,
   onAnswer,
 }: {
   signs: Sign[];
+  rows: WaitingRow[];
   /** The answer that is being saved. */
   asked: LinkUpdate['amounts'];
   onAnswer: (answer: NonNullable<LinkUpdate['amounts']>) => void;
@@ -194,8 +204,8 @@ function Signs({
           <p className="text-muted-foreground">
             {signs.length > 1 && `From ${host}: `}
             {isInverted === null
-              ? 'Look for a purchase below. The amounts are as your bank sent them.'
-              : 'The amounts below are as Open Fin adds them. A purchase should be below zero.'}
+              ? whatToLookFor(rowsOf(rows, host))
+              : 'The amounts below are as Open Fin adds them. Money out should be below zero.'}
           </p>
           <SignChoice
             label={`How your bank writes money out${signs.length > 1 ? `, from ${host}` : ''}`}
@@ -206,6 +216,29 @@ function Signs({
       ))}
     </section>
   );
+}
+
+/** The rows of the present host do not name it. */
+const rowsOf = (rows: WaitingRow[], host: string) => {
+  const isOld = rows.some(({ from }) => from === host);
+  return rows.filter(({ from }) => from === (isOld ? host : null));
+};
+
+/** There can be only money in among the first rows, and then no purchase to look for. */
+function whatToLookFor(rows: WaitingRow[]): string {
+  const amounts = rows.map(({ amount }) => amount).filter((amount) => amount !== 0);
+  const isBelow = amounts.every((amount) => amount < 0);
+  if (!isBelow && amounts.some((amount) => amount < 0)) {
+    return 'Look for a purchase below. The amounts are as your bank sent them.';
+  }
+  const what =
+    amounts.length === 1
+      ? `The amount below has ${isBelow ? 'a' : 'no'} minus, as your bank sent it. If it is`
+      : `All amounts below have ${isBelow ? 'a' : 'no'} minus, as your bank sent them. If they are`;
+  const [out, into] = isBelow
+    ? ['With a minus', 'Without a minus']
+    : ['Without a minus', 'With a minus'];
+  return `${what} money out, such as a purchase, choose “${out}”. If ${amounts.length === 1 ? 'it is' : 'they are'} money in, such as pay, choose “${into}”.`;
 }
 
 function Rows({ rows, currency, signs }: Pick<WaitingRows, 'rows' | 'currency' | 'signs'>) {
