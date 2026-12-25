@@ -7,9 +7,10 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
   const menu = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the current link changes with the path
   useEffect(() => {
     menu.current
-      ?.querySelector(`[href="${pathname}"]`)
+      ?.querySelector('[aria-current="page"]')
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [pathname]);
 
