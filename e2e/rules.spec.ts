@@ -1,0 +1,162 @@
+import type { Locator, Page } from '@playwright/test';
+import type { RulePreview } from '../src/shared/rules';
+import { expect, test } from './test';
+
+const rows = (page: Page) => page.locator('tr[data-row]');
+const samples = (page: Page) =>
+  page.getByRole('list', { name: 'Some of the matches' }).getByRole('listitem');
+const isPhone = () => test.info().project.name === 'phone';
+const sideways = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+/** Opens a picker, searches and takes the first match, all with the keyboard. */
+async function choose(page: Page, within: Locator | Page, label: string, query: string) {
+  await within.getByRole('combobox', { name: new RegExp(`^${label}`) }).press('Enter');
+  await page.getByRole('combobox', { name: `Search: ${label}`, exact: true }).fill(query);
+  await expect(page.getByRole('option').first()).toHaveAttribute('data-highlighted');
+  await page.keyboard.press('Enter');
+}
+
+async function find(page: Page, url: string, payee: string) {
+  await page.goto(`${url}/transactions`);
+  await page.getByRole('searchbox').fill(payee);
+  await expect(rows(page).first()).toContainText(payee);
+  await expect(rows(page).filter({ hasNotText: payee })).toHaveCount(0);
+}
+
+test('a rule from a transaction shows its matches and changes them', async ({ page, freshApp }) => {
+  await find(page, freshApp.url, 'Striped Curb Parking');
+  await rows(page).first().getByRole('button', { name: 'More for Striped Curb Parking' }).click();
+  await page.getByRole('menuitem', { name: 'Create rule from this transaction…' }).click();
+  const form = page.getByRole('dialog', { name: 'Add a rule' });
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(form.getByLabel('Name', { exact: true })).toBeFocused();
+  await expect(form.getByLabel('Text', { exact: true })).toHaveValue('STRIPED CURB PARKING');
+  await expect(form.getByRole('combobox', { name: 'Category: Parking' })).toBeVisible();
+  // It is filed like that already, so there is nothing to change yet.
+  await expect(form.getByText(/like that already/)).toBeVisible();
+
+  await choose(page, form, 'Category', 'getting around');
+  await expect(samples(page).first()).toContainText('Category: Parking → Getting around');
+  expect(await sideways(page)).toBe(0);
+  await form.getByRole('switch', { name: 'Also change the transactions so far' }).click();
+  const button = form.getByRole('button', { name: /^Save and change \d+ transactions$/ });
+  const count = /\d+/.exec((await button.textContent()) ?? '')?.[0];
+  await button.click();
+  await expect(form).toHaveCount(0);
+  await expect(page.getByText(`${count} transactions changed`)).toBeVisible();
+
+  // The list shows it without being loaded again. What was set by hand stays.
+  await expect(rows(page).filter({ hasText: 'Getting around' }).first()).toBeVisible();
+  const { items } = await (
+    await page.request.get(`${freshApp.url}/api/transactions?q=Striped+Curb+Parking&limit=200`)
+  ).json();
+  const { categories } = await (await page.request.get(`${freshApp.url}/api/reference`)).json();
+  const { id } = categories.find(({ name }: { name: string }) => name === 'Getting around');
+  const changed = items.filter((row: { categoryId: string }) => row.categoryId === id);
+  expect(changed).toHaveLength(Number(count));
+
+  await page.goto(`${freshApp.url}/settings/rules`);
+  const added = rows(page).filter({ hasText: 'Getting around' });
+  await expect(added).toContainText('Bank text contains “STRIPED … CURB … PARKING”');
+  await expect(added).toContainText(`${count} times`);
+  expect(await sideways(page)).toBe(0);
+});
+
+test('the order of the rules decides which one wins', async ({ page, freshApp }) => {
+  const { categories } = await (await page.request.get(`${freshApp.url}/api/reference`)).json();
+  const { id: categoryId } = categories.find(({ name }: { name: string }) => name === 'Trips');
+  await page.request.post(`${freshApp.url}/api/rules`, {
+    data: {
+      name: 'Days out',
+      conditions: {
+        payee: { field: 'original', match: 'contains', groups: [['acorn', 'transit']] },
+      },
+      actions: { categoryId },
+    },
+  });
+
+  await page.goto(`${freshApp.url}/settings/rules`);
+  const moveButtons = page.getByRole('button', { name: /^Move / });
+  const order = () => moveButtons.evaluateAll((all) => all.map((one) => one.ariaLabel?.slice(5)));
+  const before = ['Coffee places', 'Category: Groceries', 'Bus and train', 'Days out'];
+  await expect.poll(order).toEqual(before);
+
+  /** What a run of all rules would do to the fares, and which rules decide that. */
+  async function preview() {
+    const answer = page.waitForResponse(/api\/rules\/preview/);
+    await page.getByRole('button', { name: 'Run all rules…' }).click();
+    const found: RulePreview = await (await answer).json();
+    await expect(samples(page).first()).toBeVisible();
+    const text = (await samples(page).allTextContents()).join('\n');
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    return { changed: found.changed, text };
+  }
+  const first = await preview();
+  expect(first.text).toContain('(by “Bus and train”)');
+  expect(first.text).not.toContain('Trips');
+
+  await page.getByRole('button', { name: 'Move Days out' }).focus();
+  const saved = page.waitForResponse(/\/move$/);
+  await page.keyboard.press('ArrowUp');
+  expect((await saved).status()).toBe(204);
+  await expect(page.getByRole('button', { name: 'Move Days out' })).toBeFocused();
+  const after = ['Coffee places', 'Category: Groceries', 'Days out', 'Bus and train'];
+  await expect.poll(order).toEqual(after);
+  const second = await preview();
+  expect(second.text).toContain('Category: Transit → Trips');
+  expect(second.text).toContain('“Days out”');
+  expect(second.changed).toBeGreaterThan(first.changed);
+
+  // With the pointer, and still like that after loading the page again.
+  const from = await page.getByRole('button', { name: 'Move Days out' }).boundingBox();
+  const to = await page.getByRole('button', { name: 'Move Coffee places' }).boundingBox();
+  if (!from || !to) throw new Error('No handles');
+  await page.mouse.move(from.x + 8, from.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 8, to.y + 8, { steps: 8 });
+  const dropped = page.waitForResponse(/\/move$/);
+  await page.mouse.up();
+  await dropped;
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.reload();
+  await expect
+    .poll(order)
+    .toEqual(['Days out', 'Coffee places', 'Category: Groceries', 'Bus and train']);
+});
+
+test('a new category offers a rule for the payee', async ({ page, freshApp }) => {
+  await find(page, freshApp.url, 'Flannel Loaf Bakery');
+  if (isPhone()) {
+    // Cards have no cells to change, so it is done in the form.
+    await rows(page).first().getByText('Flannel Loaf Bakery').click();
+    const form = page.getByRole('dialog', { name: 'Edit transaction' });
+    await choose(page, form, 'Category', 'dining');
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toHaveCount(0);
+  } else {
+    await page.getByRole('grid', { name: 'Transactions' }).focus();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('c');
+    await page.getByRole('combobox', { name: 'Search: Category' }).fill('dining');
+    await expect(page.getByRole('option').first()).toHaveAttribute('data-highlighted');
+    await page.keyboard.press('Enter');
+  }
+  await expect(page.getByText('Always categorise “Flannel Loaf Bakery” as Dining?')).toBeVisible();
+  await page.getByRole('button', { name: 'Always', exact: true }).click();
+  await expect(page.getByText('“Flannel Loaf Bakery” is always Dining from now on')).toBeVisible();
+
+  await page.goto(`${freshApp.url}/settings/rules`);
+  const added = rows(page).first();
+  await expect(added).toContainText('Payee is exactly “Flannel Loaf Bakery”');
+  await added.getByRole('button', { name: /^Actions for / }).click();
+  await page.getByRole('menuitem', { name: 'Run on transactions so far…' }).click();
+  const run = page.getByRole('dialog', { name: 'Run “Category: Dining”' });
+  const button = run.getByRole('button', { name: /^Change \d+ transactions$/ });
+  await expect(run).toContainText('stay as you set them');
+  await button.click();
+  await expect(run).toHaveCount(0);
+  await expect(page.getByText(/^\d+ transactions changed$/)).toBeVisible();
+  expect(await sideways(page)).toBe(0);
+});

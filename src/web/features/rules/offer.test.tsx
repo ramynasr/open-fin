@@ -28,6 +28,8 @@ const forBakery = (rest: Partial<RuleItem> = {}): RuleItem => ({
 });
 const fromBank = { originalDescription: 'HARBOUR BAKERY 12' };
 
+let client: QueryClient;
+
 /** Offers a rule for a row, with these rules there already. Returns what is sent. */
 async function offer(row: TransactionRow, rules: RuleItem[] = [], answer?: () => Response) {
   const sent: { method: string; path: string; body: unknown }[] = [];
@@ -37,7 +39,7 @@ async function offer(row: TransactionRow, rules: RuleItem[] = [], answer?: () =>
     sent.push({ method, path, body: JSON.parse(String(body)) });
     return answer?.() ?? Response.json(forBakery());
   });
-  const client = new QueryClient();
+  client = new QueryClient();
   renderWithReference(<Toaster />, client);
   await offerRule(client, row);
   return sent;
@@ -106,6 +108,17 @@ describe('the offer of a rule', () => {
     expect(screen.queryByText(/^Always/)).toBeNull();
   });
 
+  it('takes the place of the one before, and stays', async () => {
+    await offer(testRow(100, fromBank));
+    await screen.findByText(always);
+    await offerRule(client, testRow(101, { ...fromBank, categoryId: testId(14) }));
+    await screen.findByText('Always categorise “Harbour Bakery” as Fuel?');
+    await waitFor(() => expect(screen.queryByText(always)).toBeNull());
+    // Longer than a message needs to fade out.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(screen.getByText('Always categorise “Harbour Bakery” as Fuel?')).toBeTruthy();
+  });
+
   it('does not take a rule with more conditions for the one of that payee', async () => {
     const conditions = { ...forBakery().conditions, accountIds: [testId(1)] };
     await offer(testRow(100, fromBank), [
@@ -156,12 +169,13 @@ describe('in the register', () => {
       'Harbour Bakery',
     );
     expect(screen.getByRole('combobox', { name: 'Category: Groceries' })).toBeTruthy();
+    // The menu is gone by now, and has not taken the focus out of the form.
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(document.activeElement?.closest('[role=dialog]')).toBeTruthy();
     press('Cancel');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(table));
 
-    press('More for Market Hall');
-    const item = await screen.findByRole('menuitem', { name: /^Create rule/ });
-    expect(item.getAttribute('aria-disabled')).toBe('true');
+    expect(screen.queryByRole('button', { name: 'More for Market Hall' })).toBeNull();
   });
 });

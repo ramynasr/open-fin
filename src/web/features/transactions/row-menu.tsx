@@ -12,18 +12,23 @@ import { payeeText } from './cells';
 
 interface TransactionMenuProps {
   row: TransactionRow;
-  onOpen: (row: TransactionRow) => void;
   onCreateRule: (row: TransactionRow) => void;
 }
 
-/** What can be done with a transaction besides changing its cells. */
-export function TransactionMenu({ row, onOpen, onCreateRule }: TransactionMenuProps) {
-  // Rules pass over a split, and the text of one without a name says nothing to look for.
-  const canCreateRule =
-    row.parts.length === 0 && !!(row.originalDescription?.trim() || row.payeeName);
+/** What can be done with a transaction besides opening it and changing its cells. */
+export function TransactionMenu({ row, onCreateRule }: TransactionMenuProps) {
   const button = useRef<HTMLButtonElement>(null);
+  const opensDialog = useRef(false);
+  // Rules pass over a split, and one without any text says nothing to look for.
+  if (row.parts.length > 0 || !(row.originalDescription?.trim() || row.payeeName)) {
+    return <span className="block size-7 max-sm:size-10" />;
+  }
   return (
-    <DropdownMenu>
+    <DropdownMenu
+      onOpenChange={(isOpen) => {
+        if (isOpen) opensDialog.current = false;
+      }}
+    >
       <DropdownMenuTrigger
         render={
           <Button
@@ -43,12 +48,17 @@ export function TransactionMenu({ row, onOpen, onCreateRule }: TransactionMenuPr
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
-        // The table, whose arrow keys go on from this row.
-        finalFocus={() => button.current?.closest('table') ?? null}
+        // The table, whose arrow keys go on from this row. A dialog has the focus by the time the
+        // menu is gone, and must keep it.
+        finalFocus={() => (opensDialog.current ? false : button.current?.closest('table'))}
         className="w-64 max-md:[&_[role=menuitem]]:min-h-10"
       >
-        <DropdownMenuItem onClick={() => onOpen(row)}>Edit transaction…</DropdownMenuItem>
-        <DropdownMenuItem disabled={!canCreateRule} onClick={() => onCreateRule(row)}>
+        <DropdownMenuItem
+          onClick={() => {
+            opensDialog.current = true;
+            onCreateRule(row);
+          }}
+        >
           Create rule from this transaction…
         </DropdownMenuItem>
       </DropdownMenuContent>

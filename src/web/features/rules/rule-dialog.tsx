@@ -141,7 +141,9 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
       submitDisabled={appliesNow && !!draft && !current}
       dirty={JSON.stringify(values) !== JSON.stringify(initial)}
       extraActions={
-        current && (
+        // The button has a count of its own once it changes something, and a phone room for one.
+        current &&
+        !(appliesNow && changed > 0) && (
           <span className="self-center text-muted-foreground">
             Finds {countTransactions(current.matched)}
           </span>

@@ -9,8 +9,13 @@ import { invalidate } from '@/web/lib/invalidation';
 import { referenceQueryOptions } from '@/web/lib/reference';
 import { rulesQuery } from './queries';
 
-/** One at a time, so that filing many transactions does not pile them up. */
-const toastId = 'rule-offer';
+/**
+ * The offer that shows, or is being made. There is one at a time, so that filing many transactions
+ * does not pile them up. Each has an id of its own: a message is only taken away in the next frame,
+ * and one with the same id would go with it.
+ */
+let latest = 0;
+const nameOffer = (number: number) => `rule-offer-${number}`;
 const offerTime = 10_000;
 
 const onlyPayee = (name: string): RuleConditions => ({
@@ -33,7 +38,8 @@ function isForPayee({ conditions }: RuleItem, name: string) {
  */
 export async function offerRule(client: QueryClient, saved: Transaction) {
   const { payeeName, categoryId, parts, transfer, originalDescription } = saved;
-  toast.dismiss(toastId);
+  toast.dismiss(nameOffer(latest));
+  const offer = ++latest;
   if (!payeeName || !categoryId || parts.length > 0 || transfer) return;
   const reference = client.getQueryData<Reference>(referenceQueryOptions.queryKey);
   const category = reference?.categories.find(({ id }) => id === categoryId);
@@ -53,6 +59,7 @@ export async function offerRule(client: QueryClient, saved: Transaction) {
     // The category is saved, so that is nothing to bother the owner with.
     return;
   }
+  if (offer !== latest) return;
 
   // First, because it was asked for after all the others, and the first rule that fits decides.
   async function accept() {
@@ -84,7 +91,7 @@ export async function offerRule(client: QueryClient, saved: Transaction) {
   }
 
   toast(`Always categorise “${payeeName}” as ${category.name}?`, {
-    id: toastId,
+    id: nameOffer(offer),
     duration: offerTime,
     description: 'This makes a rule for what comes in from now on.',
     action: { label: 'Always', onClick: () => void accept() },

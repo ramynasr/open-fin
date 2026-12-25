@@ -230,7 +230,7 @@ function RuleCell({ rule, lookup }: PartProps) {
   const when = conditions && sayConditions(conditions, lookup);
   const problem = problems.map((name) => problemTexts[name]).join(' ');
   return (
-    <>
+    <div className="md:py-1.5">
       <span className="block truncate font-medium">{ruleTitle(rule, lookup)}</span>
       {problem ? (
         <span className="flex items-center gap-1.5 text-xs text-destructive" title={problem}>
@@ -245,7 +245,7 @@ function RuleCell({ rule, lookup }: PartProps) {
           {when}
         </span>
       )}
-    </>
+    </div>
   );
 }
 

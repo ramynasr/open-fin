@@ -109,15 +109,12 @@ export function Register({
   const { mutate: editRow } = useEditRow();
   const box = useRef<HTMLDivElement>(null);
   const rule = useRuleFrom(() => box.current?.querySelector<HTMLElement>('[role=grid]') ?? null);
-  const open = useRef({ onOpen, onCreateRule: rule.create });
-  open.current = { onOpen, onCreateRule: rule.create };
+  // Always the same function, or every render would make the columns anew.
+  const createRule = useRef(rule.create);
+  createRule.current = rule.create;
   const renderMenu = useCallback(
     (row: TransactionRow) => (
-      <TransactionMenu
-        row={row}
-        onOpen={(row) => open.current.onOpen(row)}
-        onCreateRule={(row) => open.current.onCreateRule(row)}
-      />
+      <TransactionMenu row={row} onCreateRule={(row) => createRule.current(row)} />
     ),
     [],
   );

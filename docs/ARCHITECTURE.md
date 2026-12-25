@@ -289,6 +289,11 @@ already (`src/server/features/rules/run.ts`) all use it, so a run does exactly w
   the owner agrees to the counts first.
 - `match_count` counts the transactions a rule decided something about, in real runs only.
 
+In the browser, `src/web/features/rules/` has the page, the form and the preview. `useRuleFrom` opens
+the form for a rule like a transaction, and `offerRule(client, saved)` offers one after the owner has
+given a transaction another category. Whatever changes existing transactions shows a preview first,
+and its button states the count; there is no undo.
+
 What an import or a sync can rely on:
 
 - Emitting `import.normalise` runs the rules, in the phase `rules`, over the drafts as earlier phases
