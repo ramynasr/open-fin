@@ -109,8 +109,11 @@ Requests for any other host name are refused, and so are changes sent by another
   while neither side, nor the split a side is part of, is deleted. Restoring brings the link back,
   in one currency and between two, unless an amount has changed since the first side was deleted or
   both sides are in one account by now; then the row goes. Other changes keep it. The row remembers
-  the amounts (`rememberLinks`), so delete through `src/server/features/transactions`. Whoever links
-  a side that has such a dormant row removes that row first.
+  the amounts (`rememberLinks`), so delete through `src/server/features/transactions`; one without
+  amounts, from before migration `0001_transfer-amounts`, comes back without that check. Whoever
+  links a side that has such a dormant row removes that row first.
+  Note: today a side that moved to a third account keeps its link also when that account has another
+  currency. F10 (splits and transfers) will treat a change of currency like a change of amount.
 - **Balances**: derived. `balance(account, D)` = latest anchor on or before D plus the
   transactions after the anchor up to D. An anchor is the balance at the end of its day.
   Before the first anchor the balance is worked out backwards from it. Pending transactions
