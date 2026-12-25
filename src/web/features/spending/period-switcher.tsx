@@ -1,9 +1,9 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { addPeriods, periodOf, periodUnit } from '@/shared/dates';
+import { LabelledSelect } from '@/web/components/labelled-select';
 import { MonthSwitcher } from '@/web/components/month-switcher';
 import { Button } from '@/web/components/ui/button';
 import { periodLabel } from '@/web/features/reports/report-search';
-import { LabelledSelect } from './labelled-select';
 
 interface PeriodSwitcherProps {
   value: string;
