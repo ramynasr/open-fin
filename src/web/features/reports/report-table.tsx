@@ -9,6 +9,9 @@ import { groupingLabels, partLabels, periodLabel, typeLabels } from './report-se
 const percent = new Intl.NumberFormat('en-CA', { style: 'percent', minimumFractionDigits: 1 });
 export const shareText = (share: number | null) =>
   share === null ? '–' : percent.format(share / 10_000);
+/** What a column of shares sorts by: rounded, two that differ can be the same. A blank stays one. */
+export const shareOrder = ({ amount, share }: Pick<ReportGroup, 'amount' | 'share'>) =>
+  share === null ? null : amount;
 
 /** A figure in a row that opens lines of its own, other than those of the row. */
 function DrillCell({ onClick, children }: { onClick: () => void; children: ReactNode }) {
@@ -60,7 +63,7 @@ export function GroupTable({ report, section, onDrill }: FigureProps) {
       id: 'share',
       header: 'Share of total',
       numeric: true,
-      value: ({ share }) => share,
+      value: shareOrder,
       cell: ({ share }) => shareText(share),
     },
     {
