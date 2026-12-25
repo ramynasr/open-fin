@@ -26,6 +26,7 @@ const demo: Demo[] = [
     averageMonths: 3,
   },
   { name: 'Getting around', kind: 'category', items: ['Getting around'], averageMonths: 12 },
+  { name: 'Shared costs', kind: 'tag', items: ['Shared costs'] },
 ];
 
 /** Demo trackers over the categories and payees of the base data. */

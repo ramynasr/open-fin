@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { closeDatabase, openDatabase } from '../src/db/client';
 import { categories } from '../src/db/schema';
+import { addAccount, addTransaction } from '../src/server/lib/testing';
 import { addPeriods, periodOf, periodRange, today } from '../src/shared/dates';
 import { filterToParams } from '../src/shared/filters';
 import { formatMoney } from '../src/shared/money';
@@ -107,11 +108,17 @@ test('two categories with a target: this month, the average, the year and the li
   }
 });
 
-test('the lines of this month open in the register', async ({ page, app }) => {
-  const { inMonth } = readTracked(app.databasePath, ['Dining', 'Coffee and treats']);
-  test.skip(inMonth(thisMonth).length === 0, 'Nothing is spent on this yet this month');
-  await page.goto('/trackers');
+test('the lines of this month open in the register', async ({ page, freshApp }) => {
+  // On the first days of a month the demo data may have none yet.
+  const { ids } = readTracked(freshApp.databasePath, ['Dining']);
+  const db = openDatabase(freshApp.databasePath);
+  const accountId = addAccount(db, { name: 'Pocket' }).id;
+  addTransaction(db, { accountId, amount: -1234, date: today(), categoryId: ids[0] as string });
+  closeDatabase(db);
+  const { inMonth } = readTracked(freshApp.databasePath, ['Dining', 'Coffee and treats']);
+  await page.goto(`${freshApp.url}/trackers`);
   await page.getByRole('link', { name: 'Eating out' }).click();
+  await expect(page.getByRole('main')).toContainText(cad(spent(inMonth(thisMonth))));
   await page.getByRole('link', { name: 'Open in Transactions' }).click();
   await expect(page).toHaveURL(/\/transactions\?/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Transactions');
