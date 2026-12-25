@@ -476,7 +476,7 @@ function textMatcher({ match, groups }: NonNullable<RuleConditions['payee']>): F
     });
 }
 
-function fitsAmount(
+export function fitsAmount(
   amount: number,
   { direction, compare }: NonNullable<RuleConditions['amount']>,
 ): boolean {

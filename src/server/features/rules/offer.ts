@@ -17,6 +17,7 @@ import {
   textsOf,
 } from '../../../shared/rules.ts';
 import type { DraftTransaction } from '../../lib/hooks.ts';
+import { findOverruled } from './overruled.ts';
 import { readRows, runOnDrafts } from './run.ts';
 import { listRules, readKnown } from './service.ts';
 
@@ -86,7 +87,11 @@ export async function planOffer(
   const added = { conditions, actions: { categoryId }, applyToManual: isManual };
   const trial = { ...added, id: 'new', enabled: true, stopProcessing: false };
   if (rules.length < mostRules && (await isRight(about, [trial, ...rules]))) {
-    return { kind: 'add', rule: { ...added, place: 'first' }, over: findOverruled(about, rules) };
+    return {
+      kind: 'add',
+      rule: { ...added, place: 'first' },
+      over: await findOverruled(about, rules),
+    };
   }
   return { kind: 'form' };
 }
@@ -124,52 +129,19 @@ function isRightForAny({ known, next, names, categoryId }: Case, rules: Rule[]):
       const [ready] = prepareRules([{ ...rule, conditions }], known).rules;
       // An import has a bank text, and nothing is known of it when the entry was by hand.
       const isNewText = !next.isManual && !next.originalDescription && payee?.field === 'original';
-      const isUnsure = isNewText || canFitNewName(next, payee);
-      if (!ready || (!isUnsure && !ready.matches(row, texts, { done: 0 }))) continue;
+      const isPattern = !next.isManual && payee?.field === 'payee' && payee.match === 'regex';
+      // It can fit a name that the import makes of the text, and that nobody knows yet.
+      const canFit = isNewText || (isPattern && !!next.originalDescription);
+      if (!ready || (!canFit && !ready.matches(row, texts, { done: 0 }))) continue;
       const given = ready.actions.categoryId;
       if (given) {
         if (given !== categoryId) return false;
-        if (!accountIds && !amount && !isUnsure) return true;
+        if (!accountIds && !amount && !isNewText && !isPattern) return true;
       } else if (ready.stops) return false;
     }
     return false;
   });
 }
-
-/**
- * The rules for some amounts or accounts that gave such a one another category, or none by stopping
- * the others, and will not once there is a rule above them. The owner made them for that, so the
- * offer names them.
- */
-function findOverruled({ known, next, names, categoryId }: Case, rules: RuleItem[]) {
-  const over = new Map<RuleItem, { isUnsure: boolean }>();
-  for (const payeeName of names) {
-    const row = { ...next, payeeName };
-    const texts = textsOf(row, { done: 0 });
-    for (const rule of rules.filter(({ enabled }) => enabled)) {
-      const { payee, accountIds, amount } = rule.conditions ?? {};
-      const conditions = { payee, accountIds: [next.accountId] };
-      const [ready] = prepareRules([{ ...rule, conditions }], known).rules;
-      if (!ready) continue;
-      const isFound = ready.matches(row, texts, { done: 0 });
-      if (!isFound && !canFitNewName(next, payee)) continue;
-      const given = ready.actions.categoryId;
-      const decides = given ? given !== categoryId : ready.stops;
-      if (accountIds || amount) {
-        if (decides && (isFound || !over.has(rule))) over.set(rule, { isUnsure: !isFound });
-      } else if (isFound && (given || ready.stops)) break;
-    }
-  }
-  return rules.flatMap((rule) => {
-    const { name, actions } = rule;
-    const how = over.get(rule);
-    return how ? [{ name, actions, ...how }] : [];
-  });
-}
-
-/** A pattern can fit a name that the import makes of the text, and that nobody knows yet. */
-const canFitNewName = ({ isManual }: Case['next'], payee: RuleConditions['payee']) =>
-  !isManual && payee?.field === 'payee' && payee.match === 'regex';
 
 /**
  * The payees an import can give this text. It takes the name from the text, without what the bank
