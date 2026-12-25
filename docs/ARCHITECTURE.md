@@ -582,8 +582,10 @@ In place of an id there can be any other key of a group: `none`, or `own_<id>`. 
   `src/shared/detail.ts` makes the answer from one read of the ledger, with `buildReport` for every
   figure. The item itself is no part of the filter: the share needs everything beside it.
 - The figures are for the chosen dates. The bars are whole months: those of the dates, but at least
-  twelve that are over, and the month in progress when the dates reach it (`historyRange`). The average
-  is over the full months among them from the day the records begin; `span` says which they are.
+  twelve that are over, and the month in progress when the dates reach it. Dates without a first day, or
+  of more than 240 months, have the months from the day the records begin. The answer has them as
+  `months` and, as dates, `bars`: do not work them out again in the browser. The average is over the full
+  months among them from the day the records begin, those without lines included; `span` says which.
 - A category has its sub-categories in it, and each of them has a page as well. Its kind says whether it
   is about spending or income. For a payee, a tag or no category, `type` does, and is spending without.
 - Refunds always come off here, also when the report it was opened from has them apart.

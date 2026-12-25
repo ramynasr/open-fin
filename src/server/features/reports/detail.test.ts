@@ -3,6 +3,7 @@ import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import {
   addPeriods,
+  countPeriods,
   type DateRange,
   periodOf,
   periodRange,
@@ -73,13 +74,17 @@ async function expectAsInSql(by: DetailGrouping, key: string, type: string, date
   // Every month from the first to the last, and at least twelve that are over.
   expect(detail.months.at(-1)).toBe(periodOf(range.to, 'month'));
   expect(detail.months.filter((month) => month < thisMonth).length).toBeGreaterThanOrEqual(12);
-  expect(detail.months).toEqual(
-    detail.months.map((_, index) => addPeriods(detail.months[0] as string, index)),
-  );
-
   const [{ since }] = query(`select min(t.date) as since from transactions t
     join accounts a on a.id = t.account_id
     where a.exclude_from_reports = 0 and t.deleted_at is null`) as [{ since: string }];
+  // The first is that of the dates, or that of the records, or twelve over before the last.
+  const last = periodOf(range.to, 'month');
+  const twelve = last < thisMonth ? addPeriods(last, -11) : addPeriods(thisMonth, -12);
+  const [first] = [periodOf(range.from ?? since, 'month'), twelve].sort() as [string];
+  const count = countPeriods({ from: `${first}-01`, to: range.to }, 'month');
+  expect(detail.months, about).toEqual(
+    Array.from({ length: count }, (_, index) => addPeriods(first, index)),
+  );
   const full = detail.months.filter((month) => {
     const { from, to } = periodRange(month);
     return from >= since && to < today() && month < thisMonth;
@@ -93,7 +98,7 @@ async function expectAsInSql(by: DetailGrouping, key: string, type: string, date
     expect({ amount: total.amount, count: total.count }, here).toEqual(expected);
     const whole = sum(`${side} and ${within(span)}`, currency).amount;
     expect(section.share, here).toBe(
-      total.count === 0 || whole <= 0 ? null : Math.round((expected.amount * 10_000) / whole),
+      total.count === 0 || whole <= 0 ? null : Math.round((expected.amount * 1000) / whole) * 10,
     );
 
     const byMonth = detail.months.map((month) =>
@@ -175,6 +180,7 @@ describe('the seeded records, against separate SQL', () => {
     'last-1-year',
     'all',
     `${twoAgo}-10..${lastMonth}-20`,
+    `${thisMonth}-01..${addPeriods(thisMonth, 7)}-28`,
   ];
   const keysOf = (sql: string) => query(sql).map(({ key }) => String(key ?? 'none'));
 
@@ -202,6 +208,23 @@ describe('the seeded records, against separate SQL', () => {
       and payee_id is not null group by 1 order by count(*) desc limit 1`);
     await expectAsInSql('category', food as string, 'spending', date);
     await expectAsInSql('payee', shop as string, 'spending', date);
+  });
+
+  it('counts the months before the first line of a payee, over all time', async () => {
+    // Those whose first line is well after the records begin, with a filter as well.
+    const late = query(`select payee_id as key, top from line where side = 'expense'
+      and payee_id is not null and top is not null group by payee_id
+      having min(date) > date((select min(date) from line), '+70 days') order by payee_id limit 3`);
+    expect(late.length).toBeGreaterThan(0);
+    for (const { key, top } of late) {
+      await expectAsInSql('payee', String(key), 'spending', 'all');
+      const path = (item: string) => `detail?${item}&type=spending&date=all`;
+      const whole = await get<Detail>(path(`by=payee&key=${key}`));
+      const part = await get<Detail>(path(`by=category&key=${top}&payee=${key}`));
+      expect([part.months, part.span]).toEqual([whole.months, whole.span]);
+      const averageOf = ({ currencies }: Detail) => currencies[0]?.average?.amount ?? 0;
+      expect(averageOf(part)).toBeLessThanOrEqual(averageOf(whole));
+    }
   });
 
   it('has the figures of payees and tags, and of the lines without one', async () => {

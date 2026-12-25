@@ -229,6 +229,28 @@ describe('a category', () => {
     await waitFor(() => expect(page.search().month).toBeUndefined());
   });
 
+  it('opens the lines of a month over all time, and of none that has no bar', async () => {
+    const asked = serve(base);
+    openFood('?date=all&currency=CAD&month=2025-05');
+    const panel = await screen.findByRole('dialog', { name: 'Food' });
+    expect(await within(panel).findByText('$60.00', { selector: 'p *' })).toBeTruthy();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // The bars begin with the records.
+    expect(rowsOf(await chart())[1]).toBe('Jan 2025 | $0.00');
+    const dates = asked
+      .filter(({ path, query }) => path === '/api/reports/lines' && query.period)
+      .map(({ query }) => query.date);
+    expect(dates).toEqual(['2025-01-01..2026-05-17']);
+    cleanup();
+    const later = serve(base);
+    openFood('?date=last-1-month&currency=CAD&month=2019-01');
+    await chart();
+    await table('Lines of Food, CAD');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(later.some(({ query }) => query.period === '2019-01')).toBe(false);
+  });
+
   it('shows one sub-category alone, and leads back up', async () => {
     serve(base);
     const page = openFood();

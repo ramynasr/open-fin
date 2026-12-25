@@ -118,8 +118,88 @@ describe('the months of the chart', () => {
       '2025-05-01',
       '2026-05-31',
     ],
+    [
+      'twelve that are over for a year that is not',
+      { kind: 'fixed', from: '2026-01-01', to: '2026-12-31' },
+      '2025-05-01',
+      '2026-12-31',
+    ],
+    [
+      'twelve that are over before dates that are all to come',
+      { kind: 'fixed', from: '2026-06-01', to: '2026-08-15' },
+      '2025-05-01',
+      '2026-08-15',
+    ],
   ])('has %s', (_, dates, from, to) => {
     expect(historyRange(resolveRange(dates, on), on)).toEqual({ from, to });
+  });
+});
+
+describe('the months of the answer', () => {
+  /** Two lines of one payee, long after the records began with a line that the filter leaves out. */
+  const few = [
+    line('2026-03-05', -12000, ['food'], by('Corner')),
+    line('2026-04-05', -12000, ['food'], by('Corner')),
+  ];
+  const all: DateRangeSpec = { kind: 'all' };
+  const monthsOf = (dates: DateRangeSpec, since: string | null, own = few) => {
+    const { months, bars } = build(own, {}, { dates, since });
+    expect([bars.from.slice(0, 7), bars.to.slice(0, 7)]).toEqual([months[0], months.at(-1)]);
+    return [months[0], months.at(-1), months.length];
+  };
+
+  it('begin with the records when the dates have no first day, and count months without lines', () => {
+    expect(monthsOf(all, '2020-02-01')).toEqual(['2020-02', '2026-05', 76]);
+    const detail = build(few, {}, { dates: all, since: '2020-02-01' });
+    expect(detail.span).toEqual({ key: '2020-02..2026-04', count: 75 });
+    expect(cad(detail).average).toEqual({ amount: 320, count: 2 });
+    expect(cad(detail).total.amount).toBe(24000);
+    expect(detail.range).toEqual({ from: null, to: on });
+    // The same as with these dates written out.
+    const dates: DateRangeSpec = { kind: 'fixed', from: '2020-02-01', to: on };
+    const written = build(few, {}, { dates, since: '2020-02-01' });
+    expect(written.currencies).toEqual(detail.currencies);
+    expect([written.months, written.span]).toEqual([detail.months, detail.span]);
+  });
+
+  it('begin twelve full months back when the records are younger, or with an older line', () => {
+    expect(monthsOf(all, '2026-02-10')).toEqual(['2025-05', '2026-05', 13]);
+    expect(monthsOf(all, null, [])).toEqual(['2025-05', '2026-05', 13]);
+    // What is left out of reports can be older than the records.
+    const older = [line('2024-07-30', -100, ['food']), ...few];
+    expect(monthsOf(all, '2025-01-10', older)).toEqual(['2024-07', '2026-05', 23]);
+  });
+
+  it('are those with records for dates of more than twenty years', () => {
+    const fixed = (from: string, to: string) => ({ kind: 'fixed' as const, from, to });
+    expect(monthsOf(fixed('1990-01-01', '2026-04-30'), '2024-12-01')).toEqual([
+      ...['2024-12', '2026-04', 17],
+    ]);
+    expect(monthsOf(fixed('0001-01-01', '9999-12-31'), '2024-12-01')).toEqual([
+      ...['2024-12', '2026-05', 18],
+    ]);
+    // Only a little too long, and in no case before the dates begin.
+    expect(monthsOf(fixed('2005-03-10', '2026-05-17'), '2005-01-01')).toEqual([
+      ...['2005-03', '2026-05', 255],
+    ]);
+    expect(monthsOf(all, '2001-01-01')).toEqual(['2001-01', '2026-05', 305]);
+    const later = [...few, line('2027-02-03', -100, ['food'])];
+    expect(monthsOf(fixed('2000-01-01', '2099-12-31'), '2025-01-01', later)).toEqual([
+      ...['2025-01', '2027-02', 26],
+    ]);
+  });
+
+  it('have the average of twelve in a year that is not over', () => {
+    const dates: DateRangeSpec = { kind: 'fixed', from: '2026-01-01', to: '2026-12-31' };
+    const detail = build(few, {}, { dates });
+    expect(detail.span).toEqual({ key: '2025-05..2026-04', count: 12 });
+    expect(cad(detail).average?.amount).toBe(2000);
+    expect(detail.months.at(-1)).toBe('2026-12');
+  });
+
+  it('are given once, and not for every payee and sub-category', () => {
+    const { parts, inside } = cad(build(lines));
+    expect([...parts, ...inside].map(({ periods }) => periods.length)).toEqual([0, 0, 0, 0]);
   });
 });
 
@@ -131,12 +211,12 @@ describe('one category', () => {
     // 50 + 9 - 4 + 5, of that and 50 for the home.
     expect(cad(detail)).toMatchObject({
       total: { amount: 6000, refunds: 400, count: 4 },
-      share: 5455,
+      share: 5450,
     });
     // The parts are shares of the category, and not of everything.
     expect(cad(detail).parts.map(({ name, amount, share }) => [name, amount, share])).toEqual([
-      ['Groceries', 5500, 9167],
-      ['Food, no sub-category', 500, 833],
+      ['Groceries', 5500, 9170],
+      ['Food, no sub-category', 500, 830],
     ]);
   });
 
@@ -174,8 +254,8 @@ describe('one category', () => {
   it('has the payees in it, and the largest lines, which are no refunds', () => {
     const { inside, largest } = cad(build(lines));
     expect(inside.map(({ name, amount, share }) => [name, amount, share])).toEqual([
-      ['Market', 4600, 7667],
-      ['Corner', 1400, 2333],
+      ['Market', 4600, 7670],
+      ['Corner', 1400, 2330],
     ]);
     expect(largest.map(({ amount }) => amount)).toEqual([-5000, -900, -500]);
   });
@@ -225,7 +305,7 @@ describe('one category', () => {
 describe('a payee, a tag, or none', () => {
   it('has the categories of a payee', () => {
     const detail = build(lines, { by: 'payee', key: 'Corner' });
-    expect(cad(detail)).toMatchObject({ total: { amount: 6400 }, share: 5818, parts: [] });
+    expect(cad(detail)).toMatchObject({ total: { amount: 6400 }, share: 5820, parts: [] });
     expect(amounts(cad(detail).inside)).toEqual([
       ['Home', 5000],
       ['Food', 1400],
@@ -234,7 +314,7 @@ describe('a payee, a tag, or none', () => {
 
   it('counts a line once for its tag, against every line of the dates', () => {
     const section = cad(build(lines, { by: 'tag', key: 'gift' }));
-    expect(section).toMatchObject({ total: { amount: 5000, count: 1 }, share: 4545 });
+    expect(section).toMatchObject({ total: { amount: 5000, count: 1 }, share: 4550 });
     expect(amounts(section.inside)).toEqual([['Home', 5000]]);
   });
 

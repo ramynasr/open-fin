@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { addPeriods, type DateRange, periodOf, periodRange } from './dates.ts';
+import {
+  addPeriods,
+  countPeriods,
+  type DateRange,
+  periodOf,
+  periodRange,
+  periodsIn,
+} from './dates.ts';
 import { none } from './filters.ts';
 import { idSchema } from './ids.ts';
 import type { LedgerLine } from './ledger.ts';
@@ -9,6 +16,7 @@ import { averageOfRow, fullPeriods, type PeriodSpan } from './report-table.ts';
 import {
   buildReport,
   type Figure,
+  manyPeriods,
   ownPart,
   ownPrefix,
   type Report,
@@ -58,7 +66,7 @@ export interface DetailSection {
   months: (Figure | null)[];
   /** Per month, over the months of `span`, with the number of lines behind it. */
   average: { amount: number; count: number } | null;
-  /** The sub-categories within the dates, largest first, as shares of this category. */
+  /** The sub-categories within the dates, largest first, as shares of this category. No periods. */
   parts: ReportGroup[];
   /** The payees in a category, or the categories of a payee or tag, within the dates. */
   inside: ReportGroup[];
@@ -75,8 +83,10 @@ export interface Detail {
   insideBy: 'payee' | 'category';
   /** The dates of everything but the months. */
   range: Report['range'];
-  /** At least twelve full months, the last of which is the last of the dates. */
+  /** At least twelve that are over, up to the last of the dates. */
   months: string[];
+  /** The dates of the bars: those of the months, up to today or the end of the dates. */
+  bars: DateRange;
   /** The months behind the averages: those that are over, and that the records cover in full. */
   span: PeriodSpan | null;
   /** The day the records begin. Null without any. */
@@ -97,22 +107,49 @@ const fullMonths = 12;
 const largestShown = 5;
 const nothing: Figure = { amount: 0, income: 0, spending: 0, refunds: 0, count: 0 };
 
+const firstDay = (date: string) => periodRange(periodOf(date, 'month')).from;
+const earliestOf = (...dates: (string | null | undefined)[]) =>
+  dates.filter((date) => date != null).sort()[0] as string;
+
+/** The first day of the twelve months that are over, by the last of the dates or by today. */
+function twelveBack(to: string, on: string): string {
+  const [last, current] = [periodOf(to, 'month'), periodOf(on, 'month')];
+  return periodRange(
+    last < current ? addPeriods(last, 1 - fullMonths) : addPeriods(current, -fullMonths),
+  ).from;
+}
+
 /**
- * The months to show for some dates: every one that they touch, whole, and as many before that there
- * are twelve full ones. A month in progress comes on top of those, and stops today or at the end of
- * the dates. This is also the one read of the ledger that `buildDetail` needs.
+ * The one read of the ledger that `buildDetail` needs: every month that the dates touch, whole, and
+ * as many before that there are twelve that are over. A month in progress comes on top of those, and
+ * stops today or at the end of the dates.
  */
 export function historyRange({ from, to }: Dates, on: string): Dates {
-  const last = periodOf(to, 'month');
-  const isOver = last < periodOf(on, 'month');
-  const earliest = periodRange(addPeriods(last, isOver ? 1 - fullMonths : -fullMonths)).from;
-  const first = from && periodRange(periodOf(from, 'month')).from;
-  const isLonger = first !== null && first < earliest;
-  const end = periodRange(last).to;
+  const end = periodRange(periodOf(to, 'month')).to;
   const stop = end < on ? end : on;
   return {
-    from: isLonger ? first : first && earliest,
+    from: from && earliestOf(firstDay(from), twelveBack(to, on)),
     to: to > stop ? to : stop,
+  };
+}
+
+/**
+ * The dates of the bars. Mostly those of `historyRange`. Without a first day, or with more months than
+ * anyone has records of, they begin with the records and end with today or the last line, so that a
+ * month without lines counts in the average as it does for dates that are written out.
+ */
+function barsOf(range: Dates, lines: readonly LedgerLine[], on: string, since: string | null) {
+  const { from, to } = historyRange(range, on);
+  if (from && countPeriods({ from, to }, 'month') <= manyPeriods) return { from, to };
+  // What is left out of reports can be older than `since`.
+  const first = earliestOf(
+    firstDay(earliestOf(since, lines[0]?.date, on)),
+    twelveBack(range.to, on),
+  );
+  const last = lines.at(-1)?.date ?? on;
+  return {
+    from: from && from > first ? from : first,
+    to: earliestOf(to, last > on ? last : on),
   };
 }
 
@@ -163,19 +200,19 @@ export function buildDetail(
     ...{ by, level: 1, bucket: 'month', refunds: 'net', excluded },
   };
 
-  const shown = historyRange(range, on);
-  const history = buildReport(lines, config, records, shown);
-  const now = buildReport(lines, config, records, range);
-  const covered = since && (!shown.from || since > shown.from) ? since : shown.from;
-  const span = since ? fullPeriods({ ...history, range: { ...shown, from: covered } }, on) : null;
+  const bars = barsOf(range, lines, on, since);
+  const months = periodsIn(bars, 'month');
+  const history = buildReport(lines, config, records, bars, months);
+  const now = buildReport(lines, config, records, range, []);
+  const covered = since && since > bars.from ? since : bars.from;
+  const span = since ? fullPeriods({ ...history, range: { ...bars, from: covered } }, on) : null;
   const insideBy = by === 'category' ? 'payee' : 'category';
   /** The groups of a report about only these lines, so that they are shares of nothing else. */
   const groupsOf = (own: readonly LedgerLine[], groupedBy: DetailGrouping) =>
-    buildReport(own, { ...config, by: groupedBy }, records, range).currencies[0]?.groups ?? [];
+    buildReport(own, { ...config, by: groupedBy }, records, range, []).currencies[0]?.groups ?? [];
 
   return {
-    ...{ key, config, insideBy, range, span, since },
-    months: history.periods,
+    ...{ key, config, insideBy, range, months, bars, span, since },
     currencies: history.currencies.flatMap(({ currency, groups }) => {
       const past = groupWith(groups, key);
       if (!past) return [];
@@ -188,7 +225,7 @@ export function buildDetail(
         total: group ? figureOf(group) : nothing,
         share: group?.share ?? null,
         months: past.periods,
-        average: span && averageOfRow(past.periods, history.periods, span),
+        average: span && averageOfRow(past.periods, months, span),
         parts: by === 'category' ? (groupWith(groupsOf(own, by), key)?.children ?? []) : [],
         inside: groupsOf(own, insideBy),
         largest: largestOf(own, config),

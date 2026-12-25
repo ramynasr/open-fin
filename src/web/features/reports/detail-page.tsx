@@ -1,14 +1,7 @@
 import { Link, useSearch } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { ArrowLeft, ChartColumn, SearchX } from 'lucide-react';
-import { type DateRangeSpec, today } from '@/shared/dates';
-import {
-  type Detail,
-  type DetailGrouping,
-  type DetailType,
-  detailTypes,
-  historyRange,
-} from '@/shared/detail';
+import { type DetailGrouping, type DetailType, detailTypes } from '@/shared/detail';
 import { none } from '@/shared/filters';
 import type { Reference } from '@/shared/reference';
 import { ownPrefix } from '@/shared/reports';
@@ -151,9 +144,12 @@ function ItemPage({ item, reference }: { item: DetailItem; reference: Reference 
           title={name}
           config={data.config}
           // A bar can be of a month that the dates do not have, or have only a part of.
-          filter={{ ...filter, dates: chartDates(data) }}
+          filter={{ ...filter, dates: { kind: 'fixed', ...data.bars } }}
           drill={
-            open && { currency: open.currency, period: open.month, group: { keys: [data.key] } }
+            // An old link can name a month that no longer has a bar.
+            open && data.months.includes(open.month)
+              ? { currency: open.currency, period: open.month, group: { keys: [data.key] } }
+              : null
           }
           onClose={() => show(noneOpen)}
         />
@@ -169,12 +165,6 @@ function describe(by: DetailGrouping, key: string, type: DetailType): string {
   if (by === 'category') return `${what} in this category, with everything under it.`;
   if (by === 'tag') return `${what} with this tag.`;
   return type === 'income' ? 'Income from this payee.' : 'Spending at this payee.';
-}
-
-/** The dates of all the bars. */
-function chartDates({ range }: Detail): DateRangeSpec {
-  const { from, to } = historyRange({ from: range.from, to: range.to ?? today() }, today());
-  return from ? { kind: 'fixed', from, to } : { kind: 'all' };
 }
 
 interface DetailControlsProps {

@@ -202,7 +202,7 @@ export const ownPart = (group: ReportGroup): ReportGroup => ({
 });
 
 /** A range with more periods than this is shown from its first line to its last: it may be "since year 1". */
-const manyPeriods = 240;
+export const manyPeriods = 240;
 const manyDays = 366;
 
 const bucketOf = (date: string, bucket: ReportBucket) =>
@@ -317,6 +317,8 @@ export function buildReport<Bucket extends ReportBucket>(
   config: ReportConfig<Bucket>,
   records: ReportRecords,
   { from = null, to = null }: ReportRange,
+  /** The buckets to show, in place of those of the range. None for figures of the whole range alone. */
+  shownPeriods?: string[],
 ): Report<Bucket> {
   const parents = parentsIn(records.categories);
   const tallies = new Map<Currency, Tally>();
@@ -341,7 +343,7 @@ export function buildReport<Bucket extends ReportBucket>(
     }
   }
 
-  const periods = periodsOf(dates.sort(), { from, to }, config.bucket);
+  const periods = shownPeriods ?? periodsOf(dates.sort(), { from, to }, config.bucket);
   const label = labeller(lines, config, records);
   return {
     ...config,
