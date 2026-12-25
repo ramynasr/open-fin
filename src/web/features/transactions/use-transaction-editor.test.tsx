@@ -16,8 +16,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function Page() {
-  const editor = useTransactionEditor();
+function Page({ finalFocus }: NonNullable<Parameters<typeof useTransactionEditor>[0]>) {
+  const editor = useTransactionEditor({ finalFocus });
   const list = useInfiniteQuery(transactionsQuery({}, { id: 'date', desc: true }));
   const rows = list.data?.pages.flatMap(({ items }) => items) ?? [];
   return (
@@ -28,6 +28,10 @@ function Page() {
       <button type="button" onClick={() => editor.open(testId(100))}>
         Open by id
       </button>
+      <button type="button" onClick={editor.forget}>
+        Forget
+      </button>
+      <p>{editor.isOpen ? 'Open now' : 'Closed now'}</p>
       <ul>
         {rows.map((row) => (
           <li key={row.id}>
@@ -104,6 +108,46 @@ it('says so when a transaction of which only the id is known is gone', async () 
   press('Open by id');
   await waitFor(() => expect(error).toHaveBeenCalledWith('No such transaction'));
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it.each([
+  ['a transaction', () => testRow(100)],
+  ['an error', () => refusal(404, 'not_found', 'No such transaction')],
+])(
+  'shows nothing of %s that arrives once it is forgotten or the page is left',
+  async (_, answer) => {
+    const error = vi.spyOn(toast, 'error');
+    let arrive = () => {};
+    stubServer(({ path }) => {
+      if (path === 'transactions') return { items: [testRow(100)], nextCursor: null };
+      return new Promise<object>((resolve) => {
+        arrive = () => resolve(answer());
+      });
+    });
+    const { unmount } = renderWithReference(<Page />, createQueryClient());
+    await screen.findByText('Harbour Bakery');
+    const settle = () => act(async () => arrive());
+    press('Open by id');
+    press('Forget');
+    await settle();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    press('Open by id');
+    unmount();
+    await settle();
+    expect(error).not.toHaveBeenCalled();
+  },
+);
+
+it('says whether it is open, and gives the focus to where the page wants it', async () => {
+  stubServer(() => ({ items: [testRow(100)], nextCursor: null }));
+  const finalFocus = () => screen.getByRole('button', { name: 'Add' });
+  renderWithReference(<Page finalFocus={finalFocus} />, createQueryClient());
+  fireEvent.click(await screen.findByText('Harbour Bakery'));
+  expect(screen.getByText('Open now')).toBeTruthy();
+  press('Cancel');
+  await isClosed();
+  expect(screen.getByText('Closed now')).toBeTruthy();
+  expect(document.activeElement).toBe(finalFocus());
 });
 
 it('offers to load a split again that was changed elsewhere, and saves nothing over it', async () => {
