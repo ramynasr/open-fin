@@ -714,7 +714,11 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - Lines outside the range are left out, so several reports can come from one read of a longer range.
   Give `reportLines` the same range then, as its last argument.
 - A range of more than 240 periods is shown from its first line to its last. By day, that is more than
-  366.
+  366. A report with averages takes its periods from `periodsShown` instead: without a limit, or with
+  too many, they go from the day the records begin until today, so that months before the first line
+  of a filter count as zero. An older line, from an account that is left out of reports but shown,
+  makes them begin earlier, and a line dated after today makes them end later. The limits that the
+  range does have still cut them off.
 - Code can also ask for the bucket `day`, for a running total. The API and `/reports` do not offer it.
 - A `Report` has a section per currency, the default one first and none for a currency without lines.
   Each has a `total`, one figure per period, and `groups` with a figure per period and their
@@ -744,8 +748,9 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   away from zero. Never round it on the way. Only the donut works out its own, in whole percents, also
   rounded once. A column of shares sorts by `shareOrder`, as two that differ can look the same.
 - Averages come from `src/shared/report-table.ts`, for the screen, the file and paper alike.
-  `fullPeriods` gives the periods that are over and that the dates cover from the first day to the last:
-  a month in progress, or cut short by the dates, is not in an average. A period without lines counts as
+  `fullPeriods` gives the periods that are over, and that both the dates and the records cover from the
+  first day to the last: a month in progress, cut short by the dates, or from before the records begin
+  is not in an average. The day they begin is `since` in the answer. A period without lines counts as
   zero. The result is rounded to the nearest cent, halves away from zero.
 - The `period` of a drill-down may be several, `2026-01..2026-11`. That opens the lines behind an average.
 - `GET /api/reports/export` takes the same query with a `layout`. `flat` has a row per group and period,

@@ -5,7 +5,7 @@ import type { Db } from '../../../db/client.ts';
 import { savedReports } from '../../../db/schema/index.ts';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
-import { today } from '../../../shared/dates.ts';
+import { addPeriods, periodOf, periodRange, periodsIn, today } from '../../../shared/dates.ts';
 import { type Filter, filterFromParams, toLedgerFilter } from '../../../shared/filters.ts';
 import { averageOfRow, fullPeriods } from '../../../shared/report-table.ts';
 import {
@@ -90,6 +90,15 @@ describe('the seeded records, against separate SQL', () => {
     )`;
   type Row = Record<string, string | number | null>;
   const query = (sql: string) => db.$client.prepare(`${lines} ${sql}`).all() as Row[];
+  const since = () =>
+    (
+      db.$client
+        .prepare(
+          `select min(t.date) as since from transactions t join accounts a on a.id = t.account_id
+            where a.exclude_from_reports = 0 and t.parent_id is null and t.deleted_at is null`,
+        )
+        .get() as { since: string }
+    ).since;
   const topName = "coalesce((select name from categories where id = top), 'Uncategorised')";
 
   it.each([
@@ -97,7 +106,7 @@ describe('the seeded records, against separate SQL', () => {
     ['&excluded=show', 'true'],
   ])('totals and averages of the matrix%s', async (params, where) => {
     const report = await get<Report>(app, `?${dates}${params}`);
-    const span = fullPeriods(report, today());
+    const span = fullPeriods(report, today(), since());
     if (!span) throw new Error('No full month');
     const months = `month > '${from.slice(0, 7)}' and month < '${today().slice(0, 7)}'`;
     const [{ count }] = query(
@@ -142,7 +151,7 @@ describe('the seeded records, against separate SQL', () => {
 
   it('opens exactly the lines behind an average', async () => {
     const report = await get<Report>(app, `?${dates}`);
-    const span = fullPeriods(report, today());
+    const span = fullPeriods(report, today(), since());
     const [section] = report.currencies;
     const [group] = section?.groups ?? [];
     if (!span || !section || !group) throw new Error('Nothing was spent');
@@ -260,6 +269,119 @@ describe('the seeded records, against separate SQL', () => {
         (outline(groups) as unknown[][]).map((row) => row.slice(0, 4)),
       ),
     );
+  });
+});
+
+describe('averages when the records begin', () => {
+  const month = (back: number) => addPeriods(periodOf(today(), 'month'), -back);
+  const range = `${month(6)}-01..${today()}`;
+
+  /** The average per month in the sheet and in the file, and by SQL over the months that count. */
+  async function averages(first: string, date: string) {
+    const db = createTestDb();
+    const { app } = testApp({ db });
+    const accountId = addAccount(db).id;
+    const [food, home] = [addCategory(db, 'Food').id, addCategory(db, 'Home').id];
+    // The records begin with something else than the spending of the report.
+    addTransaction(db, { accountId, date: first, amount: 5000, categoryId: null });
+    const add = (back: number, amount: number, categoryId = food) =>
+      addTransaction(db, { accountId, date: `${month(back)}-28`, amount, categoryId });
+    add(2, -12_000);
+    add(1, -12_000);
+    add(1, -700, home);
+    const params = `date=${date}&category=${food}.${home}`;
+    const report = await get<Report>(app, `?${params}`);
+    expect(report.since).toBe(first);
+    const span = fullPeriods(report, today(), first);
+    const { rows } = await readCsv(app, `${params}&layout=nested`);
+    const net = await readCsv(app, `${params}&type=net&layout=nested`);
+    const whole = periodsIn({ from: first, to: `${month(1)}-01` }, 'month').filter(
+      (key) => key >= month(6) || date !== range,
+    );
+    const covered = whole.filter((key) => periodRange(key).from >= first);
+    const sum = (where: string) =>
+      (
+        db.$client
+          .prepare(
+            `select coalesce(-sum(amount), 0) as sum from transactions
+              where substr(date, 1, 7) in (${covered.map((key) => `'${key}'`).join()}) and ${where}`,
+          )
+          .get() as { sum: number }
+      ).sum;
+    const perMonth = (where: string) => Math.round(sum(where) / covered.length);
+    const expected = [
+      perMonth(`category_id = '${food}'`),
+      perMonth(`category_id = '${home}'`),
+      perMonth('category_id is not null'),
+    ];
+    const [section] = report.currencies;
+    if (!span || !section) throw new Error('No average');
+    expect(span.count).toBe(covered.length);
+    expect(
+      [...section.groups, section].map(({ periods }) => {
+        return averageOfRow(periods, report.periods, span).amount;
+      }),
+    ).toEqual(expected);
+    expect(rows.map((row) => cents(row['Average per full month']))).toEqual(expected);
+    const spending = net.rows.find((row) => row.Group === 'Spending');
+    expect(cents(spending?.['Average per full month'])).toBe(expected[2]);
+    return { count: span.count, periods: report.periods };
+  }
+
+  it('are over the months from their first day, wherever that is', async () => {
+    // Inside a month of the dates, on the first of one, and before all of them.
+    expect((await averages(`${month(4)}-02`, range)).count).toBe(3);
+    expect((await averages(`${month(4)}-01`, range)).count).toBe(4);
+    expect((await averages(`${month(9)}-15`, range)).count).toBe(6);
+  });
+
+  it('are over every month of them for all dates, also before the first line', async () => {
+    const { count, periods } = await averages(`${month(9)}-15`, 'all');
+    expect(count).toBe(8);
+    expect([periods[0], periods.at(-1), periods.length]).toEqual([month(9), month(0), 10]);
+    expect((await averages(`${month(9)}-01`, 'all')).count).toBe(9);
+  });
+
+  it('are over the months of the records when the dates have more than 240', async () => {
+    const { count, periods } = await averages(`${month(9)}-15`, `1990-01-01..${today()}`);
+    expect(count).toBe(8);
+    expect([periods[0], periods.at(-1), periods.length]).toEqual([month(9), month(0), 10]);
+  });
+
+  it('leave out the older months of an account that only counts when it is shown', async () => {
+    const { app, db } = testApp();
+    const everyday = addAccount(db).id;
+    const apart = addAccount(db, { name: 'Apart', excludeFromReports: true }).id;
+    addTransaction(db, { accountId: apart, date: `${month(5)}-10`, amount: -90_000 });
+    addTransaction(db, { accountId: apart, date: `${month(2)}-10`, amount: -600 });
+    addTransaction(db, { accountId: everyday, date: `${month(3)}-01`, amount: -300 });
+    const params = 'date=all&excluded=show';
+    const report = await get<Report>(app, `?${params}`);
+    // They have a column, and are in the total.
+    expect(report.since).toBe(`${month(3)}-01`);
+    expect(report.periods).toEqual([5, 4, 3, 2, 1, 0].map(month));
+    expect(report.currencies[0]?.periods[0]?.amount).toBe(90_000);
+    expect(report.currencies[0]?.total.amount).toBe(90_900);
+    // Of the three months since then: (3.00 + 6.00 + 0) / 3.
+    expect(fullPeriods(report, today(), report.since ?? null)).toEqual({
+      key: `${month(3)}..${month(1)}`,
+      count: 3,
+    });
+    const { rows } = await readCsv(app, `${params}&layout=nested`);
+    const total = rows.find((row) => row.Row === 'Total');
+    expect([total?.Total, total?.['Average per full month']]).toEqual(['909.00', '3.00']);
+  });
+
+  it('are none before there is a full month', async () => {
+    const { app, db } = testApp();
+    addTransaction(db, { accountId: addAccount(db).id, date: `${month(1)}-02`, amount: -100 });
+    const { rows } = await readCsv(app, `date=${range}&layout=nested`);
+    expect(rows.map((row) => [row.Total, row['Average per full month']])).toEqual([
+      ['1.00', ''],
+      ['1.00', ''],
+    ]);
+    const empty = await get<Report>(testApp().app, '?date=all');
+    expect([empty.since, empty.periods]).toEqual([null, []]);
   });
 });
 
