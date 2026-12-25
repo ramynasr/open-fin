@@ -109,6 +109,9 @@ describe('a file in the folder', () => {
     expect((await status()).files).toEqual([
       { name: 'rbc (1).csv', state: 'copy', message: 'It is already imported.' },
     ]);
+    utimesSync(join(path, 'rbc (1).csv'), 1_000_000, 1_000_000);
+    await settle();
+    expect((await status()).files).toMatchObject([{ state: 'copy' }]);
 
     // Another file of the same days has other bytes. Its accounts are known by now.
     dropFixture('rbc.qfx');
@@ -230,6 +233,18 @@ describe('a file in the folder', () => {
     drop('march.ofx', month([['c', '2026-03-04', '-1.00', 'TINY KETTLE']]));
     await settle();
     expect(await imports()).toHaveLength(2);
+  });
+
+  it('still belongs to its preview when only its time has changed', async () => {
+    await watch();
+    drop('march.ofx', month([['a', '2026-03-02', '-4.75', 'TINY KETTLE']]));
+    await settle();
+    utimesSync(join(path, 'march.ofx'), 1_000_000, 1_000_000);
+    await settle();
+    expect((await status()).files).toEqual([]);
+    drop('march.ofx', month([['b', '2026-03-03', '-9.00', 'COPPER KITE']]));
+    await settle();
+    expect(await imports()).toHaveLength(1);
   });
   const pickKey = ([route]: ImportPreview['routes']) => ({
     key: route?.key,
@@ -477,6 +492,19 @@ describe('moving imported files', () => {
     drop('rbc.csv', 'Something else');
     await look();
     expect(readdirSync(path)).toEqual(['rbc.csv']);
+  });
+
+  it('leaves a file that took the place of an imported one and cannot be read', async () => {
+    await watch();
+    dropFixture('rbc.csv');
+    await settle();
+    await agree((await imports())[0]?.id ?? '');
+    await watch({ moveDone: true });
+    drop('rbc.csv', new Uint8Array(maxFileBytes + 1));
+    await settle();
+    await look();
+    expect(readdirSync(path)).toEqual(['rbc.csv']);
+    expect((await status()).files).toMatchObject([{ name: 'rbc.csv', state: 'failed' }]);
   });
 
   it('does not follow a link out of the folder', async () => {

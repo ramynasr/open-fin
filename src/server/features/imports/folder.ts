@@ -224,7 +224,8 @@ export async function scanFolder(db: Db, now = Date.now()) {
   const isMoved = new Set<string>();
   for (const [index, { fileName }] of found.entries()) {
     const file = known.files[index];
-    if (!file || file.since !== null || statusOf(db, file) !== 'committed') continue;
+    if (!file || file.since !== null || file.problem) continue;
+    if (statusOf(db, file) !== 'committed') continue;
     try {
       if (await moveAway(path, fileName, file)) isMoved.add(file.id);
       file.isStuck = false;
@@ -244,8 +245,9 @@ function follow({ fileName, ...file }: Found, before: Seen | undefined, now: num
   }
   return {
     ...file,
-    ...{ name: maskNumbers(fileName), since: now, isCopy: false, problem: null, isStuck: false },
+    ...{ name: maskNumbers(fileName), since: now, problem: null, isStuck: false },
     ...{ batchId: before?.batchId ?? null, batchAt: before?.batchAt ?? null },
+    isCopy: before?.isCopy ?? false,
   };
 }
 
@@ -273,9 +275,10 @@ async function take(db: Db, path: string, file: Seen, now: number): Promise<bool
   const earlier = file.batchId ? { ...file } : null;
   const twin = findTwin(db, createHash('sha256').update(bytes).digest('hex'));
   if (twin) {
-    Object.assign(file, { since: null, problem: null, batchId: twin.id, batchAt: null });
-    file.isCopy = twin.id !== earlier?.batchId;
-    if (file.isCopy) discardUntouched(db, earlier);
+    Object.assign(file, { since: null, problem: null });
+    if (twin.id === earlier?.batchId) return false;
+    Object.assign(file, { isCopy: true, batchId: twin.id, batchAt: null });
+    discardUntouched(db, earlier);
     return false;
   }
   try {
@@ -284,7 +287,7 @@ async function take(db: Db, path: string, file: Seen, now: number): Promise<bool
     discardUntouched(db, earlier);
     if (readFolder(db).autoSave) await saveIfClear(db, id);
     const batchAt = findBatch(db, id).updatedAt;
-    Object.assign(file, { since: null, problem: null, batchId: id, batchAt });
+    Object.assign(file, { since: null, problem: null, isCopy: false, batchId: id, batchAt });
     return true;
   } catch (error) {
     const isRefused = error instanceof HTTPException;
