@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import type { ChartGroup, ChartPeriod } from '@/web/lib/chart-groups';
 import { type ChartProps, chartPlaceholder } from './chart-frame';
 import type { ChartSelection } from './charts';
@@ -58,7 +58,13 @@ export function Heatgrid({
   onSelect,
   onSelectGroup,
 }: HeatgridProps) {
+  const frame = useRef<HTMLDivElement>(null);
   const isEmpty = groups.length === 0 || periods.length === 0;
+  const last = isEmpty ? undefined : periods.at(-1)?.key;
+  useEffect(() => {
+    // The latest period and what is added up come first to the eye; older ones are a scroll away.
+    if (last && frame.current) frame.current.scrollLeft = frame.current.scrollWidth;
+  }, [last]);
   const state = { label, status, onRetry, emptyText, className: cn('h-56', className), isEmpty };
   const placeholder = chartPlaceholder(state);
   if (placeholder) return placeholder;
@@ -72,7 +78,7 @@ export function Heatgrid({
     <tr key={group.key} className={cn(isTotal && 'font-semibold *:border-t')}>
       <th
         scope="row"
-        className="sticky left-0 z-10 max-w-36 min-w-28 truncate bg-card px-2.5 text-left font-medium"
+        className="sticky left-0 z-10 max-w-36 min-w-28 truncate sm:max-w-44 sm:min-w-40 bg-card px-2.5 text-left font-medium"
       >
         {onSelectGroup && !isTotal ? (
           <button
@@ -120,7 +126,11 @@ export function Heatgrid({
   );
 
   return (
-    <div className={cn('overflow-x-auto rounded-xl border bg-card', className)}>
+    // Positioned, so that text for screen readers in a cell scrolls with it and does not widen the page.
+    <div
+      ref={frame}
+      className={cn('relative scroll-pl-40 overflow-x-auto rounded-xl border bg-card', className)}
+    >
       <table aria-label={label} className="w-full border-separate border-spacing-0">
         <thead>
           <tr>
