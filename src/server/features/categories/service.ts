@@ -216,7 +216,8 @@ function replaceCategory(
       among: and(isUnder(parentId), ne(categories.id, id)),
       isArriving: true,
     });
-    // It keeps the look it had from the ones above it, as far as the new one gives another.
+    // It keeps the look it had from the ones above it where the new one gives another. But in a merge
+    // one that had no colour takes that of the target, and one under a hidden target is hidden too.
     const look = {
       ...(child.colour !== (parent?.colour ?? null) && { colour: child.colour }),
       ...(child.hidden && !parent?.hidden && { hidden: true }),

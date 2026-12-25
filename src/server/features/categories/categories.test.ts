@@ -429,6 +429,17 @@ describe('merging', () => {
     });
   });
 
+  it('gives what is under it the look of the target where it had none', async () => {
+    const trips = addCategory(db, 'Trips', { colour: 'rose', hidden: true }).id;
+    const eating = addCategory(db, 'Eating').id;
+    const { id } = under(eating, 'Dining');
+    expect((await merge(eating, trips)).status).toBe(204);
+    expect((await list()).find((category) => category.id === id)).toMatchObject({
+      ...{ colour: 'rose', hidden: true },
+      ...{ ownColour: null, ownHidden: false },
+    });
+  });
+
   it('changes nothing when a name is taken after others have moved', async () => {
     const food = addCategory(db, 'Food').id;
     under(food, 'Groceries');
