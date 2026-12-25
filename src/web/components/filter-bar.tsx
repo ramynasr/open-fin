@@ -1,7 +1,15 @@
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
 import { ListFilter } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
-import { changeFilter, type Filter, filterSchema, filterToParams, none } from '@/shared/filters';
+import {
+  changeFilter,
+  type Filter,
+  filterSchema,
+  filterToParams,
+  none,
+  recordLists,
+  tooMuchFor,
+} from '@/shared/filters';
 import { categoryKinds } from '@/shared/lists';
 import { Button } from '@/web/components/ui/button';
 import { Checkbox } from '@/web/components/ui/checkbox';
@@ -9,7 +17,6 @@ import { Input } from '@/web/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/web/components/ui/popover';
 import {
   allFilterTypes,
-  excludeNames,
   type FilterType,
   filterChips,
   filterTypes,
@@ -120,6 +127,8 @@ export function FilterBar({ value, onChange, types = filterTypes, extra = [] }: 
   function apply() {
     const { error } = filterSchema.safeParse(draft);
     if (error) return setErrors(error.issues.map(({ message }) => message));
+    const tooMuch = tooMuchFor(draft);
+    if (tooMuch) return setErrors([tooMuch]);
     setOpen(false);
     // Only what was edited: the page may not show an earlier change yet, which has to stay.
     const own = Object.entries(ownDraft).filter(([key, text]) => text !== ownValues[key]);
@@ -401,7 +410,7 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
         .filter((type) => types.includes(type))
         .map((type) => {
           const [label, control] = controls[type];
-          const name = type in excludeNames && excludeNames[type as keyof typeof excludeNames];
+          const name = type in recordLists && recordLists[type as keyof typeof recordLists];
           return (
             <FilterField key={type} label={label}>
               {control}

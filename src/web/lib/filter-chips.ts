@@ -4,6 +4,7 @@ import {
   noRecords,
   type Picked,
   pickedIn,
+  recordLists,
   withPicked,
 } from '@/shared/filters';
 import { formatMoney } from '@/shared/money';
@@ -15,7 +16,7 @@ import { kindLabels } from './kind-labels';
 
 /**
  * The type of filter each field belongs to, in the order they are shown. A field that is missing
- * here is a type error. `exclude` and `except` belong to several, see `excludeNames`.
+ * here is a type error. `exclude` and `except` belong to several, see `recordLists` in `src/shared/filters.ts`.
  */
 const typeOf = {
   text: 'text',
@@ -47,16 +48,8 @@ export const allFilterTypes: readonly FilterType[] = [...new Set(Object.values(t
 const listTypes: readonly FilterType[] = ['direction', 'counted', 'reports'];
 export const filterTypes = allFilterTypes.filter((type) => !listTypes.includes(type));
 
-/** What the types that can be turned around are called in `Filter.exclude`. */
-export const excludeNames = {
-  account: 'accounts',
-  category: 'categories',
-  tag: 'tags',
-  payee: 'payees',
-} as const;
-
-type RecordType = keyof typeof excludeNames;
-const isRecordType = (type: FilterType): type is RecordType => type in excludeNames;
+type RecordType = keyof typeof recordLists;
+const isRecordType = (type: FilterType): type is RecordType => type in recordLists;
 
 /** Turns one list of ids around, or back: everything but these. */
 export function setExcluded(
@@ -72,7 +65,7 @@ export function setExcluded(
 /** The filter without one of its parts. */
 export function withoutFilter(filter: Filter, type: FilterType): Filter {
   const rest = isRecordType(type)
-    ? withPicked(filter, excludeNames[type], { wanted: noRecords, left: noRecords })
+    ? withPicked(filter, recordLists[type], { wanted: noRecords, left: noRecords })
     : { ...filter };
   for (const field of Object.keys(typeOf) as Field[]) {
     if (typeOf[field] === type) delete rest[field];
@@ -110,7 +103,7 @@ function namesOf(
   const nameOf = (id: string) =>
     (type === 'category'
       ? categoryName(id, reference?.categories ?? [])
-      : reference?.[excludeNames[type]].find((record) => record.id === id)?.name) ?? 'Unknown';
+      : reference?.[recordLists[type]].find((record) => record.id === id)?.name) ?? 'Unknown';
   return [
     ...ids.map(nameOf),
     ...own.map((id) => `${nameOf(id)} itself`),
@@ -125,7 +118,7 @@ export function unpickedParts(
   reference: Reference | undefined,
 ): { label: string; without: Filter }[] {
   if (!isRecordType(type)) return [];
-  const list = excludeNames[type];
+  const list = recordLists[type];
   const { except = {}, ...rest } = filter;
   const { wanted: left } = pickedIn(except, list);
   const kept = withPicked(except, list, { wanted: noRecords, left: noRecords });
@@ -146,7 +139,7 @@ export function filterChips(
   reference: Reference | undefined,
 ): { type: FilterType; label: string }[] {
   const picked = (type: RecordType) => {
-    const { wanted, left } = pickedIn(filter, excludeNames[type]);
+    const { wanted, left } = pickedIn(filter, recordLists[type]);
     const [names, others] = [wanted, left].map((records) =>
       listOf(namesOf(type, records, reference)),
     );
