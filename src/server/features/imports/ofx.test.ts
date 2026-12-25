@@ -1,0 +1,87 @@
+import { expect, it } from 'vitest';
+import { decode } from './decode.ts';
+import { parseOfx } from './ofx.ts';
+import { fixture } from './testing.ts';
+
+const wrap = (inner: string) =>
+  `OFXHEADER:100\n\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>CAD<BANKACCTFROM><ACCTID>1</BANKACCTFROM>${inner}</STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`;
+
+it('reads the SGML form, where tags are left open', () => {
+  const { rows, balances, periods } = parseOfx(decode(fixture('bank-sgml.ofx')).text);
+  const account = { accountKey: '000001110001', currency: 'CAD' };
+  expect(rows).toHaveLength(4);
+  expect(rows[0]).toEqual({
+    ...{ line: 1, ...account, date: '2026-03-02', amount: 215_000, externalId: 'T-0001' },
+    ...{ name: 'PUFFIN PAYROLL', description: 'PUFFIN PAYROLL DEPOSIT & THANKS' },
+    ...{ checkNumber: null, pending: false, category: null, tags: [], notes: null },
+  });
+  expect(rows[1]).toMatchObject({ description: 'TINY KETTLE CAFE #118', amount: -475 });
+  expect(rows[3]).toMatchObject({ checkNumber: '17', externalId: 'T-0004' });
+  expect(balances).toEqual([{ ...account, date: '2026-03-31', balance: 284_050 }]);
+  expect(periods).toEqual([{ ...account, from: '2026-03-01', to: '2026-03-31' }]);
+});
+
+it('reads the XML form and card statements', () => {
+  const { rows, balances } = parseOfx(decode(fixture('card-xml.qfx')).text);
+  expect(rows).toMatchObject([
+    {
+      accountKey: '0000000000004242',
+      amount: -7150,
+      description: 'CRIMSON FERN BISTRO Café étoile',
+    },
+    { externalId: 'C-78', amount: 20_000 },
+  ]);
+  expect(balances).toMatchObject([{ date: '2026-04-30', balance: -31_209 }]);
+});
+
+it('reads several accounts in one file', () => {
+  const text = wrap('<STMTTRN><DTPOSTED>20260101<TRNAMT>1,50<FITID>A</STMTTRN>');
+  const second = text.replace('OFXHEADER:100', '').replace('<ACCTID>1', '<ACCTID>2');
+  const { rows } = parseOfx(text.replace('</OFX>', '') + second.replace('<OFX>', ''));
+  expect(rows.map(({ accountKey, amount }) => [accountKey, amount])).toEqual([
+    ['1', 150],
+    ['2', 150],
+  ]);
+});
+
+it('takes the account of the statement, not the one a payment went to', () => {
+  const to = '<BANKACCTTO><ACCTID>999</BANKACCTTO>';
+  const { rows } = parseOfx(
+    wrap(`<STMTTRN><DTPOSTED>20260101<TRNAMT>-1<FITID>A${to}<NAME>X</STMTTRN>`),
+  );
+  expect(rows).toMatchObject([{ accountKey: '1', name: 'X' }]);
+});
+
+it('leaves investments out and says so', () => {
+  const invested =
+    '<INVSTMTMSGSRSV1><INVSTMTTRNRS><INVSTMTRS><CURDEF>CAD<INVACCTFROM><ACCTID>9</INVACCTFROM><INVTRANLIST><INVBANKTRAN><STMTTRN><DTPOSTED>20260101<TRNAMT>5<FITID>I</STMTTRN></INVBANKTRAN></INVTRANLIST></INVSTMTRS></INVSTMTTRNRS></INVSTMTMSGSRSV1>';
+  const both = wrap('<STMTTRN><DTPOSTED>20260101<TRNAMT>1<FITID>A</STMTTRN>');
+  const parsed = parseOfx(both.replace('</OFX>', `${invested}</OFX>`));
+  expect(parsed).toMatchObject({ hasInvestments: true, rows: [{ externalId: 'A' }] });
+  expect(() => parseOfx(`<OFX>${invested}</OFX>`)).toThrow('investments');
+});
+
+it('keeps rows it cannot read, and refuses files without a statement', () => {
+  const { rows } = parseOfx(wrap('<STMTTRN><DTPOSTED>soon<TRNAMT>lots<FITID>A<NAME>X</STMTTRN>'));
+  expect(rows).toMatchObject([{ date: null, amount: null, description: 'X' }]);
+  expect(() => parseOfx('<OFX></OFX>')).toThrow('no transactions');
+});
+
+it('survives hostile files quickly', () => {
+  const start = performance.now();
+  for (const text of [
+    `<OFX>${'<'.repeat(1_000_000)}`,
+    `<OFX>${'<A'.repeat(500_000)}`,
+    `<OFX>${'<STMTRS>'.repeat(200_000)}`,
+    `<OFX><__proto__>x${'&'.repeat(500_000)}`,
+  ]) {
+    expect(() => parseOfx(text)).toThrow('no transactions');
+  }
+  // Entities stay text: nothing is ever expanded or fetched.
+  const entity = '<!DOCTYPE x [<!ENTITY a SYSTEM "file:///etc/hosts">]>';
+  const { rows } = parseOfx(
+    entity + wrap('<STMTTRN><DTPOSTED>20260101<TRNAMT>1<FITID>A<NAME>&a;&#x110000;</STMTTRN>'),
+  );
+  expect(rows[0]?.name).toBe('&a;&#x110000;');
+  expect(performance.now() - start).toBeLessThan(2000);
+});

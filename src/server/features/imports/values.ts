@@ -1,0 +1,106 @@
+import type { DateOrder } from '../../../shared/imports.ts';
+import { foldText } from '../../../shared/names.ts';
+
+/* Reads the dates and amounts that banks write. Null is text that is not clearly one. */
+
+/** The beginnings of month names, in English and French without accents. */
+const monthNames = [
+  /^jan/,
+  /^fe/,
+  /^mar/,
+  /^a[pv]r/,
+  /^ma[iy]/,
+  /^jui?n/,
+  /^jui?l/,
+  /^a[ou]/,
+  /^sep/,
+  /^oct/,
+  /^nov/,
+  /^dec/,
+];
+const pad = (value: number) => String(value).padStart(2, '0');
+
+function toIso(year: number, month: number, day: number): string | null {
+  const full = year < 100 ? year + (year < 70 ? 2000 : 1900) : year;
+  if (full < 1970 || full > 2100 || month < 1 || month > 12 || day < 1) return null;
+  if (day > new Date(Date.UTC(full, month, 0)).getUTCDate()) return null;
+  return `${full}-${pad(month)}-${pad(day)}`;
+}
+
+export function parseDate(input: string, order: DateOrder): string | null {
+  if (input.length > 40) return null;
+  const text = input.trim().replace(/[T\s,]+\d{1,2}:\d{2}.*$/i, '');
+  if (/^\d{8}$/.test(text) && order === 'YMD') {
+    return toIso(Number(text.slice(0, 4)), Number(text.slice(4, 6)), Number(text.slice(6)));
+  }
+
+  const [, first, second, third] = /^(\d{1,4})[-/. ](\d{1,2})[-/. ](\d{1,4})$/.exec(text) ?? [];
+  if (first && second && third) {
+    if (order === 'YMD') return first.length === 4 ? toIso(+first, +second, +third) : null;
+    if (first.length > 2 || third.length % 2 === 1) return null;
+    return order === 'DMY' ? toIso(+third, +second, +first) : toIso(+third, +first, +second);
+  }
+
+  const words = foldText(text)
+    .split(/[\s,./-]+/)
+    .filter(Boolean);
+  const name = words.find((word) => /^[a-z]{3,}$/.test(word));
+  const [one, other] = words.filter((word) => /^\d+$/.test(word));
+  if (words.length !== 3 || !name || !one || !other) return null;
+  const month = monthNames.findIndex((pattern) => pattern.test(name)) + 1;
+  return one.length === 4 ? toIso(+one, month, +other) : toIso(+other, month, +one);
+}
+
+/** Reads an amount in cents. Brackets, a minus on either side and "DR" are money out. */
+export function parseAmount(input: string, decimal: '.' | ','): number | null {
+  if (input.length > 40) return null;
+  const plain = input
+    .replaceAll(/[\u2212\u2013]/g, '-')
+    .replaceAll(/(?:CAD|CA|C|USD|US)?\s?\$|CAD|USD/gi, '')
+    .replaceAll(/[\s']/g, '');
+  const inner = /^\((.*)\)$/.exec(plain)?.[1];
+  const [, before, digits, after, side = ''] =
+    /^([+-]?)([\d.,]+)([+-]?)(CR|DR)?$/i.exec(inner ?? plain) ?? [];
+  if (!digits || !/\d/.test(digits)) return null;
+  const [whole = '', cents = '', ...rest] = digits.split(decimal);
+  const isWhole = /^(?:\d*|\d{1,3}(?:[.,]\d{3})+)$/.test(whole);
+  const kept = cents.replace(/^(\d\d)0+$/, '$1');
+  if (rest.length > 0 || !isWhole || !/^\d{0,2}$/.test(kept)) return null;
+  const minor = Number(whole.replaceAll(/[.,]/g, '') + kept.padEnd(2, '0'));
+  if (!Number.isSafeInteger(minor)) return null;
+  const isOut = inner !== undefined || before === '-' || after === '-' || /^dr$/i.test(side);
+  return isOut && minor !== 0 ? -minor : minor;
+}
+
+/** The mark most amounts of a column can be read with. */
+export function detectDecimal(values: string[]): '.' | ',' {
+  const readable = (decimal: '.' | ',') =>
+    values.filter((value) => parseAmount(value, decimal) !== null).length;
+  return readable(',') > readable('.') ? ',' : '.';
+}
+
+/**
+ * The order of day, month and year in a column, or null when it does not hold dates. `sure` is false
+ * when another order fits just as well. The guess is then the one with the fewest days still to
+ * come, and after that the one with the shorter steps from row to row.
+ */
+export function detectDateOrder(
+  values: string[],
+  today: string,
+): { order: DateOrder; sure: boolean } | null {
+  const fits = (['YMD', 'DMY', 'MDY'] as const).flatMap((order) => {
+    const dates = values.flatMap((value) => parseDate(value, order) ?? []);
+    if (dates.length === 0 || dates.length < values.length * 0.9) return [];
+    const times = dates.map((date) => Date.parse(date));
+    const steps = times.reduce((sum, time, i) => sum + Math.abs(time - (times[i - 1] ?? time)), 0);
+    return [{ order, dates, toCome: dates.filter((date) => date > today).length, steps }];
+  });
+  // An order that reads more of the column than the others is not a guess.
+  const most = Math.max(...fits.map(({ dates }) => dates.length));
+  const [best, ...others] = fits
+    .filter(({ dates }) => dates.length === most)
+    .sort((a, b) => a.toCome - b.toCome || a.steps - b.steps);
+  if (!best) return null;
+  const isSame = others.every(({ dates }) => dates.every((date, i) => date === best.dates[i]));
+  return { order: best.order, sure: isSame };
+}
