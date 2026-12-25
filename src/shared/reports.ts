@@ -1,12 +1,5 @@
 import { z } from 'zod';
-import {
-  type DateRangeSpec,
-  type PeriodUnit,
-  periodOf,
-  periodRange,
-  periodsIn,
-  type resolveRange,
-} from './dates.ts';
+import { type DateRangeSpec, type PeriodUnit, periodOf, periodRange, periodsIn } from './dates.ts';
 import { type Filter, none } from './filters.ts';
 import type { LedgerLine } from './ledger.ts';
 import type { CategoryKind, colourNames } from './lists.ts';
@@ -137,7 +130,7 @@ export interface CurrencyReport {
 }
 
 /** The dates of a report as `resolveRange` gives them; null or missing where it has no limit. */
-export type ReportRange = Partial<{ from: string | null; to: string | null }>;
+export type ReportRange = Partial<Report['range']>;
 
 export interface Report extends ReportConfig {
   range: { from: string | null; to: string | null };
@@ -384,9 +377,10 @@ export function reportLines(
 export function registerFilter({
   filter,
   config: { by },
-  drill: { period, group },
+  drill: { currency, period, group },
   kinds,
   categories,
+  accounts,
   range,
 }: {
   filter: Filter;
@@ -395,11 +389,22 @@ export function registerFilter({
   /** The kinds of category among the lines, which tell included transfers from spending. */
   kinds: CategoryKind[];
   categories: readonly Pick<ReportCategory, 'id' | 'parentId'>[];
-  range?: ReturnType<typeof resolveRange> | Report['range'];
+  accounts: readonly { id: string; currency: Currency }[];
+  range?: Report['range'];
 }): Filter {
   const next: Filter = { ...filter, kinds };
   if (period) next.dates = datesWithin(period, range);
-  if (!group) return tidy(next);
+  if (by === 'account' || accounts.some((account) => account.currency !== currency)) {
+    const isKept = (id: string, ids: string[] | undefined, isExcluded = false) =>
+      !ids?.length || ids.includes(id) !== isExcluded;
+    next.accountIds = accounts
+      .filter((account) => account.currency === currency)
+      .map(({ id }) => id)
+      .filter((id) => isKept(id, filter.accountIds, filter.exclude?.includes('accounts')))
+      .filter((id) => by !== 'account' || isKept(id, group?.keys, group?.except));
+    next.exclude = filter.exclude?.filter((name) => name !== 'accounts');
+  }
+  if (!group || by === 'account') return tidy(next);
 
   const [idsKey, name, noneKey] = filterFields[by];
   const isExcluded = filter.exclude?.includes(name);
@@ -414,7 +419,7 @@ export function registerFilter({
     if (!isSayable || ids?.length || (noneKey && filter[noneKey])) return tidy(next);
     next[idsKey] = groupIds;
     if (noneKey && hasNone) next[noneKey] = true;
-    next.exclude = [...(filter.exclude ?? []), name];
+    next.exclude = [...(next.exclude ?? []), name];
     return tidy(next);
   }
 
@@ -428,7 +433,7 @@ export function registerFilter({
     : (ids ?? []).filter((id) => wanted.some((top) => id !== top && isUnder(id, top)));
   next[idsKey] = by === 'category' && inside.length > 0 ? inside : wanted;
   if (noneKey) next[noneKey] = hasNone || undefined;
-  next.exclude = filter.exclude?.filter((other) => other !== name);
+  next.exclude = next.exclude?.filter((other) => other !== name);
   return tidy(next);
 }
 
@@ -436,7 +441,6 @@ const filterFields = {
   category: ['categoryIds', 'categories', 'uncategorised'],
   tag: ['tagIds', 'tags', 'untagged'],
   payee: ['payeeIds', 'payees', undefined],
-  account: ['accountIds', 'accounts', undefined],
 } as const;
 
 function datesWithin(period: string, range?: Report['range']): DateRangeSpec {

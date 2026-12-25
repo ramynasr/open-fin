@@ -412,6 +412,10 @@ describe('the filter for the same lines in the register', () => {
       drill: { currency: 'CAD', ...drill },
       kinds: ['expense'],
       categories: records.categories,
+      accounts: [
+        { id: 'chequing', currency: 'CAD' },
+        { id: 'card', currency: 'CAD' },
+      ],
     });
   const last = { kind: 'last-full', count: 2, unit: 'month' } as const;
 
@@ -437,6 +441,34 @@ describe('the filter for the same lines in the register', () => {
     expect(filterFor({}, group('card'), 'account')).toMatchObject({ accountIds: ['card'] });
     // The register cannot look for a missing payee, so it shows more than the group.
     expect(filterFor({}, group('none'), 'payee')).toEqual({ kinds: ['expense'] });
+  });
+
+  it('keeps to the accounts in the currency, when there are others', () => {
+    const accounts = [
+      { id: 'chequing', currency: 'CAD' as const },
+      { id: 'card', currency: 'CAD' as const },
+      { id: 'dollars', currency: 'USD' as const },
+    ];
+    const accountsFor = (
+      filter: { accountIds?: string[]; exclude?: ['accounts'] },
+      drill: Drill,
+      by: ReportConfig['by'] = 'category',
+    ) => {
+      const config = { ...defaults, by };
+      const found = registerFilter({ filter, config, drill, kinds: [], categories: [], accounts });
+      expect(found.exclude).toBeUndefined();
+      return found.accountIds;
+    };
+    expect(accountsFor({}, { currency: 'CAD' })).toEqual(['chequing', 'card']);
+    expect(accountsFor({}, { currency: 'USD' })).toEqual(['dollars']);
+    expect(accountsFor({ accountIds: ['card', 'dollars'] }, { currency: 'CAD' })).toEqual(['card']);
+    expect(
+      accountsFor({ accountIds: ['card'], exclude: ['accounts'] }, { currency: 'CAD' }),
+    ).toEqual(['chequing']);
+    const rest = { currency: 'CAD', group: { keys: ['card'], except: true } } as const;
+    expect(
+      accountsFor({}, { ...rest, group: { ...rest.group, keys: ['card'] } }, 'account'),
+    ).toEqual(['chequing']);
   });
 
   it('narrows a filter by category to the part inside the group', () => {
@@ -483,6 +515,7 @@ describe('the filter for the same lines in the register', () => {
         drill: { currency: 'CAD', period },
         kinds: ['expense'],
         categories: [],
+        accounts: [],
         range: { from: dates?.from ?? null, to: dates?.to ?? null },
       });
     expect(on('2026-01', fixed)).toEqual(between('2026-01-15', '2026-01-31'));

@@ -18,11 +18,12 @@ import { ownSearch } from '@/web/lib/search-params';
 export const chartKinds = ['bars', 'donut', 'time'] as const;
 export type ChartKind = (typeof chartKinds)[number];
 
+const { level } = reportQuery.shape;
 const { period, group } = drillQuery.shape;
 const ownParams = ownSearch({
   type: reportTypes,
   by: reportGroupings,
-  level: ['1', '2', '3', '4', '5', '6', '7', '8', '9'],
+  level: (text) => level.safeParse(text).success,
   bucket: reportBuckets,
   refunds: refundPolicies,
   chart: chartKinds,

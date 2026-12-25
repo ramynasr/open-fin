@@ -70,14 +70,15 @@ function Lines({ title, config, filter, drill }: LinesProps) {
 
   const inRegister =
     first &&
+    reference &&
     registerFilter({
       filter,
       config,
       drill,
       kinds: first.kinds,
       range: first.range,
-      categories: reference?.categories ?? [],
-      accounts: reference?.accounts ?? [],
+      categories: reference.categories,
+      accounts: reference.accounts,
     });
 
   return (
