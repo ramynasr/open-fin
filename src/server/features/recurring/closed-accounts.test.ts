@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../../db/client.ts';
+import type { Projection } from '../../../shared/calendar.ts';
 import type {
   Occurrence,
   OccurrenceQuery,
@@ -7,7 +8,14 @@ import type {
   Series,
   SeriesCreate,
 } from '../../../shared/recurring.ts';
-import { addAccount, addCategory, requester, testApp } from '../../lib/testing.ts';
+import {
+  addAccount,
+  addCategory,
+  addPayee,
+  addTransaction,
+  requester,
+  testApp,
+} from '../../lib/testing.ts';
 import { keepUp } from './series.ts';
 
 let app: ReturnType<typeof testApp>['app'];
@@ -163,4 +171,167 @@ it('leaves a bill that was due once meanwhile dismissed, for the owner to restor
   expect(await until('9999-12-31')).toEqual(['2026-03-20 dismissed']);
   const { status, body } = await call('POST', `/occurrences/${await at('2026-03-20')}/restore`);
   expect([status, body.overdue]).toEqual([200, true]);
+});
+
+describe('a bill that falls due once, on a closed account', () => {
+  const once = { schedule: { every: 'once' }, startDate: '2026-03-20' } as const;
+  let id: string;
+  const edit = async (changes: object) => {
+    const { status, body } = await call('PATCH', `/${id}`, changes);
+    expect(status, JSON.stringify(body)).toBe(200);
+  };
+  beforeEach(async () => {
+    ({ id } = await create(once));
+    await setClosed(everyday, true);
+    goTo('2026-04-01');
+  });
+
+  it('is due on the new day when it gets an open account and that day in one save', async () => {
+    await edit({ accountId: savings, startDate: '2026-04-10' });
+    expect(await until('9999-12-31')).toEqual(['2026-04-10 open']);
+    expect((await overview()).series[0]?.next?.dueDate).toBe('2026-04-10');
+  });
+
+  it.each([
+    ['the day first', '2026-04-10', ['startDate', 'accountId']],
+    ['a day that has passed', '2026-03-25', ['startDate accountId']],
+  ])('is due with %s', async (_, dueDate, steps) => {
+    const all: Record<string, string> = { startDate: dueDate, accountId: savings };
+    for (const step of steps) {
+      await edit(Object.fromEntries(step.split(' ').map((name) => [name, all[name]])));
+    }
+    expect(await until('9999-12-31')).toEqual([`${dueDate} open`]);
+  });
+
+  it('keeps the first new date when it repeats from now on', async () => {
+    const monthly = { every: 'month', interval: 1, days: [2] };
+    await edit({ accountId: savings, startDate: '2026-04-02', schedule: monthly });
+    expect(await until('2026-05-31')).toEqual(['2026-04-02 open', '2026-05-02 open']);
+  });
+
+  it('is dismissed when it only gets an open account', async () => {
+    await edit({ accountId: savings });
+    expect(await until('9999-12-31')).toEqual(['2026-03-20 dismissed']);
+  });
+});
+
+it('loses no date when its days change while the account is closed', async () => {
+  const monthly = (day: number) => ({ every: 'month' as const, interval: 1, days: [day] });
+  goTo('2026-02-20');
+  const { id } = await create({ schedule: monthly(1) });
+  await setClosed(everyday, true);
+  goTo('2026-03-02');
+  await call('PATCH', `/${id}`, { schedule: monthly(5) });
+  await setClosed(everyday, false);
+  expect(await until('2026-04-30')).toEqual(['2026-03-05 open', '2026-04-05 open']);
+});
+
+it('leaves nothing of the days that passed when it falls due only once from now on', async () => {
+  const { id } = await create({ startDate: '2026-03-15' });
+  await setClosed(everyday, true);
+  goTo('2026-04-01');
+  await call('PATCH', `/${id}`, { schedule: { every: 'once' }, startDate: '2026-04-20' });
+  await setClosed(everyday, false);
+  expect(await until('9999-12-31')).toEqual(['2026-04-20 open']);
+});
+
+it('gives a late payment to a date that was due, and else to one that is left out', async () => {
+  const payeeId = addPayee(db, 'Brick Parsnip Rentals').id;
+  await create();
+  await call('POST', `/occurrences/${await at('2026-03-01')}/dismiss`);
+  goTo('2026-03-13');
+  await setClosed(everyday, true);
+  const pay = async (date: string) => {
+    const { id } = addTransaction(db, { accountId: everyday, payeeId, date, amount: -1000 });
+    await requester(app, '/api/transactions')('PATCH', `/${id}`, { notes: 'Seen' });
+    return id;
+  };
+  const first = await pay('2026-03-12');
+  const before = ['2026-03-01 dismissed', '2026-03-08 paid'];
+  expect(await until('2026-03-31')).toEqual(before);
+  await pay('2026-03-14');
+  expect(await until('2026-03-31')).toEqual([...before, '2026-03-15 paid']);
+  // It comes back to its own date when it is deleted and restored.
+  const register = requester(app, '/api/transactions');
+  await register('DELETE', `/${first}`);
+  await register('POST', `/${first}/restore`);
+  expect(await until('2026-03-31')).toEqual([...before, '2026-03-15 paid']);
+});
+
+describe('a date from the closing day on', () => {
+  let paid: string;
+  let dismissed: string;
+  beforeEach(async () => {
+    await create();
+    paid = (await at('2026-03-15')) as string;
+    dismissed = (await at('2026-03-22')) as string;
+    await call('POST', `/occurrences/${paid}/pay`, { date: '2026-03-10', amount: -1000 });
+    await call('POST', `/occurrences/${dismissed}/dismiss`);
+    await setClosed(everyday, true);
+  });
+  const left = ['2026-03-01 open', '2026-03-08 open'];
+
+  it('is not restored until the account is open again', async () => {
+    expect((await list({ from: '2026-03-22' }))[0]).toMatchObject({ accountClosed: true });
+    const refused = await call('POST', `/occurrences/${dismissed}/restore`);
+    expect([refused.status, refused.body.error.code]).toEqual([409, 'account_closed']);
+    await setClosed(everyday, false);
+    expect((await call('POST', `/occurrences/${dismissed}/restore`)).body).toMatchObject({
+      ...{ status: 'open', accountClosed: false },
+    });
+  });
+
+  it('is dismissed when its payment is taken away, and gets it back', async () => {
+    const transactionId = (await list({ status: 'paid' }))[0]?.transaction?.id;
+    expect((await call('POST', `/occurrences/${paid}/unlink`)).body.status).toBe('dismissed');
+    expect(await until('2026-03-15')).toEqual([...left, '2026-03-15 dismissed']);
+    const { status } = await call('POST', `/occurrences/${paid}/link`, { transactionId });
+    expect(status).toBe(200);
+    expect(await until('2026-03-15')).toEqual([...left, '2026-03-15 paid']);
+  });
+});
+
+it('takes no closed account that it did not have', async () => {
+  await setClosed(savings, true);
+  const { id } = await create();
+  const refusal = async (method: string, path: string, body: object) => {
+    const answer = await call(method, path, body);
+    return [answer.status, answer.body.error?.code];
+  };
+  const values = { kind: 'bill', payeeName: 'Tin Radish Water', amount: -10, accountId: savings };
+  const when = { schedule: { every: 'week', interval: 1 }, startDate: '2026-03-01' };
+  const refused = [422, 'account_closed'];
+  expect(await refusal('POST', '', { ...values, ...when })).toEqual(refused);
+  expect(await refusal('PATCH', `/${id}`, { accountId: savings })).toEqual(refused);
+  // What it has already is no reason to refuse another change.
+  await setClosed(everyday, true);
+  expect((await call('PATCH', `/${id}`, { notes: 'Ask about it' })).status).toBe(200);
+});
+
+it.each([
+  ['leaves', () => everyday],
+  ['goes to', () => savings],
+])('is no money to come while the account it %s is closed', async (_, closing) => {
+  await create({ kind: 'transfer', toAccountId: savings });
+  /** The days that the projected balances count something of it, on both accounts. */
+  const projected = async () => {
+    const query = `span=2w&account=${everyday}.${savings}`;
+    const { body } = await requester(app, '/api/calendar')('GET', `/projection?${query}`);
+    const { currencies, overdue } = body as Projection;
+    const dates = currencies.flatMap(({ events }) => events.map(({ date }) => date));
+    return { overdue, dates: [...new Set(dates)] };
+  };
+  goTo('2026-03-15');
+  await setClosed(closing(), true);
+  // It is still in the lists that the 8th is overdue.
+  expect(await until('2026-12-31')).toEqual(['2026-03-01 open', '2026-03-08 open']);
+  expect(await projected()).toEqual({ overdue: 0, dates: [] });
+  goTo('2026-04-10');
+  keepUp(db, '2026-04-10');
+  expect(await projected()).toEqual({ overdue: 0, dates: [] });
+  await setClosed(closing(), false);
+  expect(await projected()).toEqual({
+    overdue: 2,
+    dates: ['2026-03-01', '2026-03-08', '2026-04-12', '2026-04-19'],
+  });
 });

@@ -27,19 +27,20 @@ import { expectedAmount } from './settle.ts';
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 
-/** In the order they are due, without what is not due any more; see `closed-accounts.ts`. */
-export function readOccurrences(db: Db, where: SQL | undefined, on: string): Occurrence[] {
-  const closedFrom = readClosings(db);
-  return readAll(db, where, on).filter((each) => {
-    const closed = each.status === 'open' && closedFrom(each);
-    return !closed || each.dueDate < closed;
-  });
+export interface ListedOccurrence extends Occurrence {
+  /** It can well be another amount: its series takes any, or some more or less. */
+  isEstimate: boolean;
 }
 
-function readAll(db: Db, where: SQL | undefined, on: string): Occurrence[] {
+/** In the order they are due, without what is not due any more; see `closed-accounts.ts`. */
+export const readOccurrences = (db: Db, where: SQL | undefined, on: string): ListedOccurrence[] =>
+  readAll(db, where, on).filter(({ status, accountClosed }) => status !== 'open' || !accountClosed);
+
+function readAll(db: Db, where: SQL | undefined, on: string): ListedOccurrence[] {
   const own = getTableColumns(occurrences);
   // Without the schedule, which would be read and checked again for each date.
   const { schedule: _, ...of } = getTableColumns(series);
+  const closedFrom = readClosings(db);
   return db
     .select({
       own,
@@ -65,6 +66,8 @@ function readAll(db: Db, where: SQL | undefined, on: string): Occurrence[] {
         ...{ id, seriesId, name, kind, accountId, toAccountId, categoryId, currency },
         ...{ status, scheduledDate, dueDate, expected, notes },
         amount: payment?.amount ?? expected,
+        isEstimate:
+          !payment && own.amount === null && (of.matchMode === 'any' || of.matchMode === 'range'),
         overdue: status === 'open' && dueDate < on,
         edited:
           // A new amount of the series leaves the old one with what was due before; see `keepPastAmounts`.
@@ -73,6 +76,7 @@ function readAll(db: Db, where: SQL | undefined, on: string): Occurrence[] {
           notes !== null ||
           dueDate !== scheduledDate,
         afterEnd: isOver(own, of),
+        accountClosed: dueDate >= (closedFrom(of) ?? '9999-99-99'),
         excludeFromPlan: own.excludeFromPlan ?? of.excludeFromPlan,
         excludeFromReports: of.excludeFromReports,
         transaction: payment && {
@@ -90,7 +94,7 @@ export function listOccurrences(
   db: Db,
   { from, to, settledFrom, status, seriesId }: OccurrenceQuery,
   on: string,
-): OccurrenceList {
+): Omit<OccurrenceList, 'occurrences'> & { occurrences: ListedOccurrence[] } {
   const isDue = and(
     from ? gte(occurrences.dueDate, from) : undefined,
     to ? lte(occurrences.dueDate, to) : undefined,

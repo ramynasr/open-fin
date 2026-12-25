@@ -90,7 +90,7 @@ export function LinkPaymentDialog({
     return () => clearTimeout(timer);
   }, [typed]);
   const payments = useQuery({ ...paymentsQuery(id, text), enabled: dialog.open });
-  const link = useSendOnce(useLink());
+  const link = useSendOnce(useLink(name));
   // What was chosen may not be among what a new search finds.
   const transactionId = payments.data?.some((each) => each.id === chosen) ? chosen : null;
 

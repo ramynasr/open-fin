@@ -313,6 +313,57 @@ describe('a change that the server refuses', () => {
     await waitFor(() => expect(reads()).toBe(2));
   });
 
+  const notes = async () =>
+    fireEvent.change(await screen.findByLabelText('Notes'), { target: { value: 'New' } });
+  it.each([
+    ['Rent is not marked as paid', () => press('Mark Rent as paid, Mar 6, 2026'), 'Mark as paid'],
+    [
+      'The transaction is not linked to Rent',
+      async () => {
+        await act(/^Actions for Rent, Apr 6/, 'Link a transaction…');
+        fireEvent.click(await screen.findByRole('radio', { name: /^Harbour Bakery/ }));
+      },
+      'Link',
+    ],
+    [
+      'Rent is not changed',
+      async () => {
+        await act(/^Actions for Rent, Apr 6/, 'Change this date only…');
+        await notes();
+      },
+      'Save',
+    ],
+    [
+      'Rent is not changed',
+      async () => {
+        await press('Edit');
+        await notes();
+      },
+      'Save',
+      `/recurring/${testId(200)}`,
+    ],
+  ])(
+    'says "%s" to an owner who has left the page',
+    async (message, fill, button, path = '/recurring') => {
+      const { promise, answer } = later();
+      const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
+      const { changes } = open(
+        path,
+        {},
+        ({ method }) => (method === 'GET' ? [payment] : promise),
+        router,
+      );
+      await ready();
+      await fill();
+      await inDialog(button);
+      await waitFor(() => expect(changes()).toHaveLength(1));
+      router.history.push('/goals');
+      await screen.findByRole('heading', { name: 'Goals' });
+      answer(refusal(409, 'is_paid', 'This one is paid'));
+      await screen.findByText(`${message}. This one is paid`);
+    },
+  );
+
   it('does the same for a series', async () => {
     const { reads } = open(`/recurring/${testId(200)}`, {}, refuse);
     await ready();
@@ -391,6 +442,39 @@ describe('while an answer is on its way', () => {
     fireEvent.click(screen.getByRole('radio', { name: '60 days' }));
     await waitFor(() => expect(screen.queryByText(/^Nothing is due/)).toBeNull());
   });
+});
+
+it('shows nothing again that was dismissed while a first answer was on its way', async () => {
+  const { promise, answer } = later();
+  const router = createAppRouter(createMemoryHistory({ initialEntries: ['/recurring'] }));
+  open('/recurring', {}, () => testOccurrence(210, '2026-03-06'), router);
+  await ready();
+  const { fetch } = globalThis;
+  const old = { horizon: '9999-12-31', occurrences: everyOccurrence() };
+  const reads: string[] = [];
+  vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
+    if (!input.includes('/occurrences?')) return fetch(input, init);
+    reads.push(input);
+    if (reads.length === 1) return Response.json(await promise);
+    return Response.json({ ...old, occurrences: old.occurrences.slice(1) });
+  });
+  fireEvent.click(screen.getByRole('radio', { name: '60 days' }));
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await act(/^Actions for Rent, Mar 6/, 'Dismiss');
+  await screen.findByText('Rent is dismissed for this date');
+  answer(old);
+  await waitFor(() => expect(lines()[0]).not.toBe('Overdue'));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(lines()[0]).not.toBe('Overdue');
+});
+
+it('says that a date is dismissed when nothing is due on it without its payment', async () => {
+  open('/recurring', {}, () => testOccurrence(214, '2026-02-05', { status: 'dismissed' }));
+  await ready();
+  await act(/^Actions for Rent, Feb 5/, 'Unlink the transaction');
+  await screen.findByText(
+    'The transaction is no longer linked to Rent, and this date is dismissed',
+  );
 });
 
 it('undoes a link of the transaction that was linked, and of no other', async () => {
@@ -495,14 +579,17 @@ describe('one series', () => {
     expect(lines()[1]).toContain('None open');
   });
 
-  it('says why a date after its end cannot be restored', async () => {
-    const over = { status: 'dismissed', afterEnd: true } as const;
+  it.each([
+    [{ afterEnd: true }, /the series ends before this date$/],
+    [{ accountClosed: true }, /an account of the series is closed$/],
+  ])('says why a date cannot be restored: %o', async (why, reason) => {
+    const over = { status: 'dismissed', ...why } as const;
     const { changes } = open(path, { occurrences: [testOccurrence(215, '2026-05-06', over)] });
     await ready();
     fireEvent.click(screen.getByRole('button', { name: /^Actions for Rent, May 6/ }));
     const item = await screen.findByRole('menuitem', { name: /^Restore/ });
     expect(item.getAttribute('aria-disabled')).toBe('true');
-    expect(item.textContent).toMatch(/the series ends before this date$/);
+    expect(item.textContent).toMatch(reason);
     fireEvent.click(item);
     expect(changes()).toEqual([]);
   });

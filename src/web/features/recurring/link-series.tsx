@@ -9,8 +9,11 @@ import type { DialogState } from './dialogs';
 import { Choices } from './link-payment';
 import { linksQuery, useLink, useOccurrenceActions, useSendOnce } from './queries';
 
-/** For the register: `open` shows what a row pays or could pay, in `dialog`, drawn once beside it. */
-export function useLinkSeries() {
+/**
+ * For the register: `open` shows what a row pays or could pay, in `dialog`, drawn once beside it.
+ * Closing it gives the focus to `finalFocus`.
+ */
+export function useLinkSeries(finalFocus: () => HTMLElement | null) {
   const [state, setState] = useState<{ row: TransactionRow; isOpen: boolean; count: number }>();
   const open = useCallback(
     (row: TransactionRow) =>
@@ -24,6 +27,7 @@ export function useLinkSeries() {
         key={state.count}
         row={state.row}
         open={state.isOpen}
+        finalFocus={finalFocus}
         onOpenChange={(isOpen) => setState({ ...state, isOpen })}
       />
     ),
@@ -34,7 +38,9 @@ export function useLinkSeries() {
 function LinkTransactionDialog({ row, ...dialog }: DialogState & { row: TransactionRow }) {
   const [chosen, setChosen] = useState<string | null>(null);
   const links = useQuery({ ...linksQuery(row.id), enabled: dialog.open });
-  const link = useSendOnce(useLink());
+  const link = useSendOnce(
+    useLink(links.data?.open.find(({ id }) => id === chosen)?.name ?? 'a series'),
+  );
   const { unlink } = useOccurrenceActions();
   const paid = links.data?.paid;
   const close = () => dialog.onOpenChange(false);

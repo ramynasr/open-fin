@@ -20,7 +20,7 @@ import {
   DropdownMenuTrigger,
 } from '@/web/components/ui/dropdown-menu';
 
-const plural = (count: number, one: string, many = `${one}s`) =>
+export const plural = (count: number, one: string, many = `${one}s`) =>
   `${count.toLocaleString('en-CA')} ${count === 1 ? one : many}`;
 
 /** How often a record is used, as a link to the transactions that use it. */
@@ -78,11 +78,16 @@ export function RowMenu({
   autoFocus = false,
   onAutoFocus,
   isBusy = false,
-  isInTable = false,
+  shortcut,
   id,
   children,
 }: {
   name: string;
+  /**
+   * Opens the menu of the active row, for a table whose `keyHelp` says so. It is then no Tab stop, and
+   * the focus goes back afterwards to where it was: to the table after the key, or else to the button.
+   */
+  shortcut?: string;
   /**
    * Takes the focus once this is true, or as the row appears, when the row that had it is gone. For
    * a record that was put elsewhere, or that others were merged into.
@@ -92,8 +97,6 @@ export function RowMenu({
   onAutoFocus?: () => void;
   /** While the rows are out of date after a change, nothing can be done to them. */
   isBusy?: boolean;
-  /** In a `DataTable`, where M opens it in the active row and the table is the only Tab stop. */
-  isInTable?: boolean;
   /** Of the button. */
   id?: string;
   children: ReactNode;
@@ -113,7 +116,7 @@ export function RowMenu({
   }, [autoFocus]);
 
   const openedFrom = useRef<HTMLElement>(null);
-  /** M leaves the focus on the table, whose keys go on working once the menu is closed again. */
+  /** The key leaves the focus on the table, whose keys go on working once the menu is closed again. */
   const noteOpener = () => {
     const table = button.current?.closest('table') ?? null;
     openedFrom.current = document.activeElement === table ? table : null;
@@ -140,11 +143,11 @@ export function RowMenu({
             size="icon"
             className="max-md:size-10"
             aria-label={`Actions for ${name}`}
-            {...(isInTable && {
+            {...(shortcut && {
               onClick: noteOpener,
               tabIndex: -1,
-              title: 'More actions (M)',
-              'aria-keyshortcuts': 'M',
+              'aria-keyshortcuts': shortcut,
+              title: `Actions (${shortcut})`,
             })}
           />
         }
@@ -157,7 +160,7 @@ export function RowMenu({
         ref={(element) => {
           if (element) menu.current = element;
         }}
-        finalFocus={isInTable ? backToOpener : undefined}
+        finalFocus={shortcut ? backToOpener : undefined}
         className="w-56 max-md:[&_[role=menuitem]]:min-h-10"
       >
         <IsBusy value={isBusy}>{children}</IsBusy>

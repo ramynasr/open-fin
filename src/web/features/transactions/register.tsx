@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { CircleCheck, ReceiptText, SearchX } from 'lucide-react';
-import { useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { type Filter, filterToParams } from '@/shared/filters';
 import { onlyAccount, type RegisterFilter, type TransactionRow } from '@/shared/transactions';
 import { DataTable, type SortState } from '@/web/components/data-table';
@@ -21,6 +21,7 @@ import { filterTypes } from '@/web/lib/filter-chips';
 import type { FilterChange, OwnParams } from '@/web/lib/url-filter';
 import { useMediaQuery } from '@/web/lib/use-media-query';
 import { useLinkSeries } from '../recurring/link-series';
+import { useRuleFrom } from '../rules/use-rule-from';
 import { BulkBar } from './bulk-bar';
 import { payeeText } from './cells';
 import { registerColumns, TransactionCard } from './columns';
@@ -34,6 +35,7 @@ import {
   useEditRow,
 } from './queries';
 import { QuickSearch } from './quick-search';
+import { TransactionMenu } from './row-menu';
 import { RegisterTotals } from './totals';
 import { readSelection, useSelection } from './use-selection';
 
@@ -107,17 +109,33 @@ export function Register({
   const isGrouped = sort.id === 'date';
   const isOneAccount = onlyAccount(query) !== undefined;
   const { mutate: editRow } = useEditRow();
-  const { open: linkSeries, dialog: linkDialog } = useLinkSeries();
+  const box = useRef<HTMLDivElement>(null);
+  const toTable = () => box.current?.querySelector('table') ?? null;
+  const rule = useRuleFrom(toTable);
+  const { open: linkSeries, dialog: linkDialog } = useLinkSeries(toTable);
+  // Always the same function, or every render would make the columns anew.
+  const createRule = useRef(rule.create);
+  createRule.current = rule.create;
+  const renderMenu = useCallback(
+    (row: TransactionRow) => (
+      <TransactionMenu
+        row={row}
+        onCreateRule={(row) => createRule.current(row)}
+        onLinkSeries={linkSeries}
+      />
+    ),
+    [linkSeries],
+  );
   const columns = useMemo(
     () =>
       registerColumns({
         lookup,
         onEdit: (row, changes) => editRow({ row, changes }),
-        onLinkSeries: linkSeries,
         isGrouped,
         isOneAccount,
+        renderMenu,
       }),
-    [lookup, editRow, linkSeries, isGrouped, isOneAccount],
+    [lookup, editRow, isGrouped, isOneAccount, renderMenu],
   );
 
   const queryKey = queryName(query, sort);
@@ -131,7 +149,11 @@ export function Register({
   const more = isFetching ? 'loading' : list.isFetchNextPageError ? 'error' : 'idle';
 
   return (
-    <div aria-busy={isPlaceholderData} className={cn(isPlaceholderData && '**:[tbody]:opacity-60')}>
+    <div
+      ref={box}
+      aria-busy={isPlaceholderData}
+      className={cn(isPlaceholderData && '**:[tbody]:opacity-60')}
+    >
       <DataTable<RegisterRow>
         label="Transactions"
         rows={rows}
@@ -146,7 +168,7 @@ export function Register({
         manualSort
         getSubRows={partRows}
         onRowActivate={(row) => onOpen(row.part?.whole ?? row)}
-        keyHelp="C changes the category, T the tags, and R whether it is reviewed. The right arrow shows the parts of a split, and the left arrow hides them. M opens its actions."
+        keyHelp="C changes the category, T the tags, and R whether it is reviewed. M opens a menu of actions. The right arrow shows the parts of a split, and the left arrow hides them."
         selection={{
           value: selection.value,
           onChange: selection.set,
@@ -222,14 +244,10 @@ export function Register({
         }
         footer={<RegisterTotals filter={query} />}
         renderCard={(row) => (
-          <TransactionCard
-            row={row}
-            lookup={lookup}
-            isOneAccount={isOneAccount}
-            onLinkSeries={linkSeries}
-          />
+          <TransactionCard {...{ row, lookup, isOneAccount }} menu={renderMenu(row)} />
         )}
       />
+      {rule.dialog}
       {linkDialog}
     </div>
   );

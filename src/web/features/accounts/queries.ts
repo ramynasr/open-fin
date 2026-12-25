@@ -107,8 +107,6 @@ export function useUpdateAccount({ id: accountId, name }: Pick<Account, 'id' | '
         });
       }
       void invalidate(client, 'accounts', 'reference');
-      // Nothing that repeats is due on a closed account.
-      if (changes.closed !== undefined) void invalidate(client, 'recurring');
     },
     onError: showError,
   });

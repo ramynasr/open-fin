@@ -13,7 +13,7 @@ interface SeriesMenuProps {
 
 export function SeriesMenu({ series, onAsk, isInTable }: SeriesMenuProps) {
   return (
-    <RowMenu id={menuId(series.id)} name={series.name} isInTable={isInTable}>
+    <RowMenu id={menuId(series.id)} name={series.name} shortcut={isInTable ? 'M' : undefined}>
       <DropdownMenuItem onClick={() => onAsk({ name: 'edit', series })}>Edit…</DropdownMenuItem>
       {/* For what falls due once, dismissing its only date says the same. */}
       {!series.ended && series.schedule?.every !== 'once' && (
@@ -42,8 +42,11 @@ export interface OccurrenceMenuProps {
 /** What can be done with one date. Marking it as paid has a button of its own beside it. */
 export function OccurrenceMenu({ occurrence, onAsk, ...on }: OccurrenceMenuProps) {
   const { id, name, dueDate, status, transaction } = occurrence;
+  const reason = occurrence.afterEnd
+    ? 'the series ends before this date'
+    : occurrence.accountClosed && 'an account of the series is closed';
   return (
-    <RowMenu id={menuId(id)} name={`${name}, ${formatDate(dueDate)}`} isInTable>
+    <RowMenu id={menuId(id)} name={`${name}, ${formatDate(dueDate)}`} shortcut="M">
       {status === 'open' && (
         <>
           <DropdownMenuItem onClick={() => onAsk({ name: 'link', occurrence })}>
@@ -57,14 +60,12 @@ export function OccurrenceMenu({ occurrence, onAsk, ...on }: OccurrenceMenuProps
       )}
       {status === 'dismissed' && (
         <DropdownMenuItem
-          disabled={occurrence.afterEnd}
+          disabled={Boolean(reason)}
           onClick={() => on.onRestore(occurrence)}
           className="flex-col items-start gap-0 data-disabled:text-muted-foreground data-disabled:opacity-100"
         >
           Restore
-          {occurrence.afterEnd && (
-            <span className="text-xs">Not possible: the series ends before this date</span>
-          )}
+          {reason && <span className="text-xs">Not possible: {reason}</span>}
         </DropdownMenuItem>
       )}
       {transaction && (

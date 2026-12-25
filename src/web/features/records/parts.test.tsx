@@ -5,14 +5,14 @@ import { RowMenu } from './parts';
 
 afterEach(cleanup);
 
-function draw(isInTable?: boolean) {
+function draw(shortcut?: string) {
   const onRename = vi.fn();
   render(
     <table aria-label="Records" tabIndex={-1}>
       <tbody>
         <tr>
           <td>
-            <RowMenu id="actions-1" name="Hosting" isInTable={isInTable}>
+            <RowMenu id="actions-1" name="Hosting" shortcut={shortcut}>
               <DropdownMenuItem onClick={onRename}>Rename</DropdownMenuItem>
             </RowMenu>
           </td>
@@ -50,13 +50,13 @@ it.each([undefined, 'actions-1'])('names its menu after the button, with the id 
 });
 
 it('leaves the Tab stop to the table it is in, and names the key that opens it', () => {
-  const { button } = draw(true);
+  const { button } = draw('M');
   expect(button.tabIndex).toBe(-1);
   expect(button.getAttribute('aria-keyshortcuts')).toBe('M');
 });
 
 it('gives the focus back to the table when its key opened the menu, and else to the button', async () => {
-  const { button, onRename, table } = draw(true);
+  const { button, onRename, table } = draw('M');
   await rename(table, button);
   await waitFor(() => expect(document.activeElement).toBe(table));
   await rename(button, button);
@@ -84,7 +84,7 @@ it('does not take the focus from a menu that was opened while it faded out', asy
         {['Hosting', 'Rent'].map((name) => (
           <tr key={name}>
             <td>
-              <RowMenu name={name} isInTable>
+              <RowMenu name={name} shortcut="M">
                 <DropdownMenuItem>{`Rename ${name}`}</DropdownMenuItem>
               </RowMenu>
             </td>

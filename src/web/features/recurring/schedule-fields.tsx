@@ -260,10 +260,13 @@ interface SchedulePreviewProps {
   startDate: string | null;
   endDate: string | null;
   today: string;
+  /** An account of the series is closed, so nothing is due whatever the schedule says. */
+  isClosed: boolean;
 }
 
 /** The schedule in words, and the next three dates it gives. */
-export function SchedulePreview({ draft, startDate, endDate, today }: SchedulePreviewProps) {
+export function SchedulePreview(props: SchedulePreviewProps) {
+  const { draft, startDate, endDate, today, isClosed } = props;
   const schedule = toSchedule(draft);
   const isKnown = schedule && startDate;
   const dates = isKnown ? nextOccurrences({ schedule, startDate, endDate }, today, 3) : [];
@@ -273,9 +276,11 @@ export function SchedulePreview({ draft, startDate, endDate, today }: SchedulePr
         <>
           <span className="block font-medium">{describeSchedule(schedule, startDate)}</span>
           <span className="block text-muted-foreground">
-            {dates.length > 0
-              ? `Next: ${dates.map(formatDate).join(' · ')}`
-              : 'Nothing falls due from today on'}
+            {isClosed
+              ? 'Nothing is due while its account is closed'
+              : dates.length > 0
+                ? `Next: ${dates.map(formatDate).join(' · ')}`
+                : 'Nothing falls due from today on'}
           </span>
         </>
       ) : (
