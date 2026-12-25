@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { compareQuery } from '../../../shared/comparison.ts';
-import { filterQuery } from '../../../shared/filters.ts';
+import { type Filter, filterQuery } from '../../../shared/filters.ts';
 import { idSchema } from '../../../shared/ids.ts';
 import { exportLayouts } from '../../../shared/report-table.ts';
 import { drillQuery, pageQuery, type ReportConfig, reportQuery } from '../../../shared/reports.ts';
@@ -21,11 +21,20 @@ function split<Query extends ReportConfig>(query: Query) {
   return { config: { type, by, level, bucket, refunds, excluded }, rest };
 }
 
+/** Without dates a report also counts what is still to come, which no other dates can be set beside. */
+const hasDates = ({ compare, dates }: Filter & z.infer<typeof compareQuery>) => !compare || !!dates;
+const datesMissing = {
+  message: 'Give the dates of the report too, such as date=recent-1-month, or date=all',
+  path: ['date'],
+};
+
+const reportRequest = reportQuery.and(compareQuery).and(filterQuery).refine(hasDates, datesMissing);
 const exportQuery = compareQuery.extend({ layout: z.enum(exportLayouts) });
+const exportRequest = reportQuery.and(exportQuery).and(filterQuery).refine(hasDates, datesMissing);
 const param = validate('param', z.object({ id: idSchema }));
 
 export const reportsRoutes = new Hono()
-  .get('/', validate('query', reportQuery.and(compareQuery).and(filterQuery)), (c) => {
+  .get('/', validate('query', reportRequest), (c) => {
     const { config, rest } = split(c.req.valid('query'));
     const { compare, ...filter } = rest;
     return c.json(readReport(c.var.db, config, filter, compare));
@@ -40,7 +49,7 @@ export const reportsRoutes = new Hono()
       return c.json(readReportLines(c.var.db, config, filter, drill, { cursor, limit }));
     },
   )
-  .get('/export', validate('query', reportQuery.and(exportQuery).and(filterQuery)), (c) => {
+  .get('/export', validate('query', exportRequest), (c) => {
     const { config, rest } = split(c.req.valid('query'));
     const { layout, compare, ...filter } = rest;
     const { name, text } = exportReport(c.var.db, config, filter, layout, compare);

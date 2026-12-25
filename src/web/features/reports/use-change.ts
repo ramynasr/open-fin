@@ -7,9 +7,10 @@ import { shareText } from './report-table';
 /**
  * What `DeltaBadge` needs for a figure and the one it is compared with. More is bad news, as it is for
  * spending, unless `goodWhen` says otherwise. With `isPartly`, the records cover only a part of
- * either period: there is no percentage, and nothing is new.
+ * either period, and there is no percentage. `marksNew` says "new" where there was nothing before,
+ * though never with `isPartly`.
  */
-export function useChange(currency: Currency, isPartly: boolean) {
+export function useChange(currency: Currency, isPartly: boolean, { marksNew = false } = {}) {
   const isHidden = useAmountsHidden();
   return (
     amount: number,
@@ -20,7 +21,7 @@ export function useChange(currency: Currency, isPartly: boolean) {
     const share =
       change?.share != null
         ? shareText(Math.abs(change.share))
-        : !isPartly && before === 0 && amount > 0 && 'new';
+        : marksNew && !isPartly && before === 0 && amount > 0 && 'new';
     return {
       change: change?.amount ?? null,
       formatValue: (value) => (isHidden ? '••••' : formatMoney(value, currency)),

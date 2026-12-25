@@ -251,8 +251,8 @@ goes through `refuseTakenName` from `src/server/lib/names.ts` first, which does 
 never refused: `payeeIdFor(db, name)` in `src/server/lib/payees.ts` finds the one with its key, or adds
 one.
 
-**Periods.** "Prior period" always comes from `priorRange` or `comparePeriod`, which compare finished
-periods whole and the one in progress with the same days of its counterpart; see "Comparing periods".
+**Periods.** "Prior period" always comes from `comparePeriod`, or `compareRange` for the dates of a
+filter, which compare finished periods whole and the one in progress with the same days of its counterpart; see "Comparing periods".
 Move a date with `addMonths` and a period key with `addPeriods`. Stored date ranges are a
 `DateRangeSpec`, resolved when read.
 
@@ -344,6 +344,7 @@ invented data in all its states.
 | `StatCard`, `DeltaBadge` | One headline figure; how a figure compares, and whether that is good |
 | `ProgressBar` | A figure against a target: a `limit` such as a tracker, or a `goal` |
 | `SegmentedControl` | Switching between two to five views of the same thing |
+| `LabelledSelect` | One choice out of a list too long for that, without a search |
 | `InlineEdit` | Editing one piece of text in place, for example in a table cell |
 | `ColorSwatchPicker`, `IconPicker` | The colour and icon of a category or tag. Store the keys they return |
 | `Money` | Every amount on a page. `tone="direction"` colours money in |
@@ -531,8 +532,14 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   it cannot say what the figure is of, such as "no payee" or refunds only.
 - `GET /api/reports` takes the config and the shared filter as its query and gives a `Report`.
   `GET /api/reports/lines` takes a drill-down as well (`currency`, `period`, `part`, `group`), with
-  `cursor` and `limit`. Both read the ledger once, and a comparison once more. Without a `date` they cover every date; the page
-  fills in last month, or the last 12 for net income.
+  `cursor` and `limit`. Both read the ledger once. Without a `date` they cover every date, also those to
+  come; the page fills in last month, or the last 12 for net income.
+- `GET /api/reports` and its export also take `compare`, and then read the ledger once more for the other
+  dates. That needs a `date`, which may be `all`: without one it answers 400, because a report of every
+  date also counts what is still to come, and a comparison stops at today.
+- The server says which dates a figure covers, and the browser never works them out again: its day or time
+  zone may be another. To open the lines of a compared figure, take `range` or `comparison.other` of
+  the report, as `drillFilter` does.
 - `excluded: 'show'` counts what is normally left out as well: lines of accounts or transactions that are
   out of reports, transfers among them. A transfer counts as spending when money goes out and as income
   when it comes in. Only then does a figure have `leftOut`, the number of such lines among those of its
@@ -683,13 +690,17 @@ const { range, other, missing } = compareRange(filter.dates, 'prior', today(), s
   their first day. Name the periods it did take. The rule for a single other period is symmetric: when
   records only partly cover **either** period, this one or the other, show both amounts and the
   difference in money, but no percentage, and say from which day there are records; nothing is marked
-  "new". `partlySince` is that day, and null otherwise. Only dates of the owner's choice can lie after
-  this period: for `prior`, `last-year` and averages, records that begin inside this period leave
-  nothing to compare with.
+  "new". `partlySince` is that day, and null otherwise. When records begin inside this period, `prior`
+  and averages have nothing to compare with, because their periods were over before. Dates of the
+  owner's choice can, and so can `last-year` for a range longer than a year, which overlaps the one a
+  year earlier.
   A period counts as covered from its first day when there is a transaction on or before that day, so
   a first transaction on 2 January leaves January out of averages and without a percentage.
-  Callers of `changeFrom` see to "new" themselves, as `useChange` does.
+  A report never says "new". The spending page does, with `marksNew` of `useChange`, for a group that had
+  nothing in a covered period.
 - A covered period without lines counts as zero.
+- Groups that only the other dates have come last: by their exact amount there, in all the periods of an
+  average together, largest first, and equal ones by name (`alignGroups`).
 - For the dates of a filter, "recent 3 months" is compared by months and "year to date" by its year. Fixed
   dates that start on the first of a month are taken as months, and the last of them may be cut short:
   1 to 15 March goes with 1 to 15 February. Any other dates go with as many days just before them.
@@ -701,7 +712,8 @@ const { range, other, missing } = compareRange(filter.dates, 'prior', today(), s
 - `useChange` in `src/web/features/reports/use-change.ts` makes the `DeltaBadge` for all of this.
 - Without spans there is nothing to compare with, which is not the same as zero. `missing` says why:
   `no-records`, `first-of-year` for a `year-average` in January or the first quarter, `not-begun` for
-  a period that is still to come, or `all-time` for a filter without a beginning. Say it on the page.
+  a period that is still to come, on either side, or `all-time` for a filter without a beginning. Say
+  it on the page.
 
 ## Spending
 

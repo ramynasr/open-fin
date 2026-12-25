@@ -3,7 +3,6 @@ import {
   compareQuery,
   type RangeComparison,
   rangeComparison,
-  rangesToCompare,
 } from '@/shared/comparison';
 import { type DateRangeSpec, periodOf, resolveRange, today } from '@/shared/dates';
 import { type Filter, filterFromParams, filterSearch, filterToParams } from '@/shared/filters';
@@ -95,28 +94,27 @@ export function readSearch(search: ReportSearch) {
   );
   const chart =
     charts.find((kind) => kind === search.chart) ?? (isOneMonth ? 'bars' : ('time' as ChartKind));
-  const ranges = compare ? rangesToCompare(filter.dates, compare, today()) : null;
   const isOther = search.of === 'other';
-  const drill = search.currency && !(isOther && !ranges?.other) ? drillQuery.parse(search) : null;
+  const drill = search.currency && (compare || !isOther) ? drillQuery.parse(search) : null;
   /** For saving it. The dates are a rule, and the chart is only named when the owner chose one. */
   const saved: SavedReportConfig = { ...config, view, chart: search.chart, compare, filter };
   return {
     ...{ config, filter, view, charts, chart, compare, isOneMonth, saved },
-    drill,
-    drillFilter: drillFilter(filter, ranges, isOther),
+    ...{ drill, isOther },
   };
 }
 
-/** The filter for the lines of a figure, with the very dates that are compared. */
-function drillFilter(
-  filter: Filter & { dates: DateRangeSpec },
-  ranges: ReturnType<typeof rangesToCompare> | null,
-  isOther: boolean,
-): Filter {
-  const { from, to } = (isOther ? ranges?.other : ranges?.range) ?? {};
-  // The rule says more than its dates, as long as they are the same.
-  const isWhole = !isOther && (!to || to === resolveRange(filter.dates, today()).to);
-  return isWhole || !from || !to ? filter : { ...filter, dates: { kind: 'fixed', from, to } };
+/**
+ * The filter for the lines of a figure in a report that compares. Its dates are those that the server
+ * counted: worked out again here, on another day or in another time zone, they could be others. Null
+ * when the report has no such dates.
+ */
+export function drillFilter(filter: Filter, report: Report, isOther: boolean): Filter | null {
+  const range = isOther ? report.comparison?.other : report.range;
+  if (!range) return null;
+  const { from, to } = range;
+  // All time has no first day to name. The server counts it up to its own today both times.
+  return from && to ? { ...filter, dates: { kind: 'fixed', from, to } } : filter;
 }
 
 export type ReportState = ReturnType<typeof readSearch>;
@@ -140,6 +138,9 @@ export const compareLabels = {
 } as const;
 export const compareLabel = (compare: RangeComparison) =>
   compare === 'prior' || compare === 'last-year' ? compareLabels[compare] : compareLabels.chosen;
+
+/** For the middle of a sentence. The rest may hold names of months. */
+export const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
 /** For example "Spending by category, per month". With a comparison there are no periods. */
 export function describeReport({

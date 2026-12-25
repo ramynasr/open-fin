@@ -33,7 +33,7 @@ export function SpendingTable({
   onOpenGroup,
 }: SpendingTableProps) {
   const { currency, groups, total, compared } = section;
-  const change = useChange(currency, isPartly);
+  const change = useChange(currency, isPartly, { marksNew: true });
   const money = (amount: number) => <Money amount={amount} currency={currency} />;
   const shareIn = ({ amount, share }: SpendingGroup) =>
     income === undefined ? share : income > 0 ? shareOf(amount, income) : null;

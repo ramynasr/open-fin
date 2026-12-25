@@ -131,6 +131,15 @@ function PaperTables({ report, section, view }: PaperProps) {
   const money = (amount: number) => <Money amount={amount} currency={currency} />;
   const rows = reportRows(report, section);
   const { comparison } = report;
+  const isNet = type === 'net';
+  // Beside totals refunds are a column, and in a table by period a row, as on screen.
+  const isApart =
+    type === 'spending' &&
+    refunds === 'separate' &&
+    (view !== 'matrix' || Boolean(comparison?.other));
+  const withoutRefunds = isApart ? rows.filter(({ kind }) => kind !== 'Refunds') : rows;
+  const shareOfRow = ({ total }: ReportRow) =>
+    shareText('share' in total ? (total as ReportGroup).share : null);
   const label = `${describeReport({ ...report, view, compare: comparison?.other ? comparison.compare : undefined })}, ${currency}`;
 
   if (comparison?.other) {
@@ -139,14 +148,16 @@ function PaperTables({ report, section, view }: PaperProps) {
         <PaperTable
           label={label}
           headings={[
-            type === 'net' ? 'Net income' : groupingLabels[by],
+            isNet ? 'Net income' : groupingLabels[by],
             'This period',
+            ...(isNet || isApart ? [] : ['Share of total']),
             compareLabel(comparison.compare),
             'Difference',
             'In percent',
-            ...(type === 'net' ? [] : ['Lines', 'Lines, other period']),
+            ...(isApart ? ['Refunds', 'Refunds, other period'] : []),
+            ...(isNet ? [] : ['Lines', 'Lines, other period']),
           ]}
-          rows={rows.map((row) => {
+          rows={withoutRefunds.map((row) => {
             const { total, other, amountOf, hasCount } = row;
             const change = changeOfRow(row, report);
             const lines = [total, other].map((figure) =>
@@ -163,6 +174,7 @@ function PaperTables({ report, section, view }: PaperProps) {
               isTotal: row.kind === 'Total',
               cells: [
                 money(amountOf(total)),
+                ...(isNet || isApart ? [] : [shareOfRow(row)]),
                 money(other ? amountOf(other) : 0),
                 <Money
                   key="change"
@@ -171,17 +183,18 @@ function PaperTables({ report, section, view }: PaperProps) {
                   sign="always"
                 />,
                 changeText(change?.share ?? null),
-                ...(type === 'net' ? [] : lines),
+                ...(isApart ? [money(total.refunds), money(other?.refunds ?? 0)] : []),
+                ...(isNet ? [] : lines),
               ],
             };
           })}
         />
-        {by === 'tag' && type !== 'net' && <TagNote />}
+        {by === 'tag' && !isNet && <TagNote />}
       </>
     );
   }
 
-  if (type === 'net') {
+  if (isNet) {
     const averages = span && {
       name: `Average per full ${bucket}`,
       cells: rows.map(({ periods, amountOf }) =>
@@ -215,9 +228,7 @@ function PaperTables({ report, section, view }: PaperProps) {
   }
 
   const isMatrix = view === 'matrix';
-  // Beside the totals refunds are a column, and in a table by period a row, as on screen.
-  const isApart = !isMatrix && type === 'spending' && refunds === 'separate';
-  const shown = isMatrix ? rows : rows.filter(({ kind }) => kind !== 'Refunds');
+  const shown = isMatrix ? rows : withoutRefunds;
   const leftOutOf = ({ kind, total }: ReportRow) => {
     if (!isMatrix) return leftOutIn(total);
     return kind === 'Refunds' ? total.leftOutRefunds : total.leftOut;
@@ -250,7 +261,7 @@ function PaperTables({ report, section, view }: PaperProps) {
             ? span
               ? money(averageOfRow(row.periods, report.periods, span, row.amountOf).amount)
               : '–'
-            : shareText('share' in row.total ? (row.total as ReportGroup).share : null),
+            : shareOfRow(row),
           ...(isApart ? [money(row.total.refunds)] : []),
           row.hasCount ? row.total.count.toLocaleString() : '',
         ],

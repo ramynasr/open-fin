@@ -137,7 +137,10 @@ function CurrencySection({ state, spending, section, show }: SectionProps) {
   const { query, unit, filter, view } = state;
   const { range, comparison: other, current } = spending;
   const { currency, total, compared } = section;
-  const change = useChange(currency, other.partlySince !== null)(total.amount, compared);
+  const change = useChange(currency, other.partlySince !== null, { marksNew: true })(
+    total.amount,
+    compared,
+  );
   const suffix = current.currencies.length > 1 ? `, ${currency}` : '';
   const isCompared = query.compare !== 'none';
   const comparison = compareLabel(query.compare, unit);

@@ -238,8 +238,9 @@ describe('a small set of records', () => {
     for (const [query, missing] of [
       ['date=recent-1-month&compare=last-year', 'no-records'],
       ['date=recent-1-month&compare=2024-01-01..2026-03-11', 'no-records'],
-      ['compare=prior', 'all-time'],
+      ['date=all&compare=prior', 'all-time'],
       ['date=2026-06-01..2026-06-30&compare=prior', 'not-begun'],
+      ['date=recent-1-month&compare=2026-05-18..2026-05-31', 'not-begun'],
     ]) {
       const report = await get<Report>(app, `?${query}`);
       expect(report.comparison, query).toMatchObject({ other: null, missing, partlySince: null });
@@ -307,6 +308,21 @@ describe('a small set of records', () => {
     const section = spending.current.currencies.find(({ currency }) => currency === 'CAD');
     expect([section?.total.amount, section?.compared]).toEqual([spent(report.range), before]);
     expect([cad?.total.amount, cad?.other?.amount ?? null]).toEqual([spent(report.range), before]);
+  });
+
+  it('needs dates to compare, because without them it counts what is still to come', async () => {
+    for (const path of ['?compare=prior', '/export?layout=flat&compare=2026-04-01..2026-04-30']) {
+      const response = await app.request(`/api/reports${path}`);
+      expect(response.status, path).toBe(400);
+      expect(await response.text()).toContain('Give the dates of the report too');
+    }
+    const [plain, whole] = [await get<Report>(app, ''), await get<Report>(app, '?date=all')];
+    expect(
+      (plain.currencies[0]?.total.amount ?? 0) - (whole.currencies[0]?.total.amount ?? 0),
+    ).toBe(7700);
+    // Chosen dates that go on after today have begun.
+    const query = '?date=2026-04-01..2026-04-30&compare=2026-05-17..2026-05-31';
+    expect((await get<Report>(app, query)).currencies[0]?.other?.amount).toBe(8000);
   });
 
   it.each([

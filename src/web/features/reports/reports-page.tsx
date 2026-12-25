@@ -24,7 +24,9 @@ import {
   datesOf,
   describeFilter,
   describeReport,
+  drillFilter,
   drillTitle,
+  lowerFirst,
   noDrill,
   readSearch,
   typeLabels,
@@ -37,8 +39,12 @@ export function ReportsPage() {
   const state = readSearch(search);
   const { saved, isMissing } = useOpenReport(search.saved);
   const [, change] = useUrlFilter();
-  const { config, filter, compare, drill, drillFilter } = state;
+  const { config, filter, compare, isOther } = state;
   const report = useReport(config, filter, compare);
+  // Only the report itself says which dates it compares, so its lines have to wait for it.
+  const loaded = report.isPlaceholderData ? undefined : report.data;
+  const linesOf = compare ? loaded && drillFilter(filter, loaded, isOther) : filter;
+  const drill = linesOf ? state.drill : null;
   // Until the report is there, it is not known whether there are records to compare with.
   const isCompared = Boolean(compare && (!report.data?.comparison || report.data.comparison.other));
   const { data: reference } = useReference();
@@ -59,7 +65,7 @@ export function ReportsPage() {
       title={saved?.name ?? 'Reports'}
       description={
         saved
-          ? `Saved report: ${describeReport(saved.config ?? state.saved).toLowerCase()}.`
+          ? `Saved report: ${lowerFirst(describeReport(saved.config ?? state.saved))}.`
           : 'Spending, income and net income over any period.'
       }
       actions={
@@ -135,7 +141,7 @@ export function ReportsPage() {
       <LinesPanel
         title={drill ? drillTitle(drill, report.data, typeLabels[config.type]) : ''}
         config={config}
-        filter={drillFilter}
+        filter={linesOf ?? filter}
         drill={drill}
         onClose={() => open(null)}
       />
@@ -192,7 +198,8 @@ function CurrencySection({ chart, view, ...props }: SectionProps) {
         {isCompared ? <ComparisonChart {...props} /> : <ReportChart {...props} chart={chart} />}
       </div>
       <div ref={table} className="print:hidden">
-        <Table {...props} />
+        {/* The column a table was sorted by is not one of another type of report. */}
+        <Table key={report.type} {...props} />
       </div>
     </section>
   );

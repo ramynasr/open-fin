@@ -48,7 +48,7 @@ export function SpendingGrid({
   const isHidden = useAmountsHidden();
   const [isAll, setIsAll] = useState(false);
   const { currency } = section;
-  const change = useChange(currency, isPartly);
+  const change = useChange(currency, isPartly, { marksNew: true });
   const now = new Map(section.groups.map((group) => [group.key, group]));
   const format = (amount: number) => (isHidden ? '••••' : formatMoney(amount, currency));
   const extraColumns: HeatgridColumn[] = [

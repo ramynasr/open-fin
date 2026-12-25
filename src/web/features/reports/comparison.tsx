@@ -12,7 +12,7 @@ import { describeRange, formatDate } from '@/web/lib/date-text';
 import { LeftOutMark, leftOutInBoth } from './left-out';
 import { type FigureProps, shownGroups, toSeries } from './report-chart';
 import { compareLabel, datesOf, groupingLabels, partLabels, typeLabels } from './report-search';
-import { DrillCell, shareText } from './report-table';
+import { DrillCell, shareOrder, shareText } from './report-table';
 import { useChange } from './use-change';
 
 /** Which dates a report is compared with, what to know about them, or why there are none. */
@@ -25,7 +25,7 @@ export function ComparisonNote({ report }: { report: Report }) {
   if (!other) {
     return (
       <p role="note" className="rounded-lg border bg-card px-3 py-2">
-        There is nothing to compare with: {missingTexts[missing ?? 'no-records']}
+        There is nothing to compare with: {whyMissing(report, missing ?? 'no-records')}
         {cut}
       </p>
     );
@@ -59,6 +59,14 @@ const missingTexts = {
   'not-begun': 'these dates have not begun.',
   'no-records': 'there are no records from those days.',
 } as const;
+
+function whyMissing({ range, comparison }: Report, missing: keyof typeof missingTexts): string {
+  const chosen = comparison && chosenDates(comparison.compare);
+  // Of two ranges of which one has not begun, it is the later one.
+  return missing === 'not-begun' && chosen && chosen.from > (range.from ?? '')
+    ? `${describeRange({ kind: 'fixed', ...chosen })} has not begun.`
+    : missingTexts[missing];
+}
 
 /** The totals of both periods, with how they differ. */
 export function ComparisonCards({ report, section }: FigureProps) {
@@ -273,7 +281,7 @@ export function ComparisonTable({ report, section, onDrill }: FigureProps) {
       },
       {
         id: 'other-refunds',
-        header: 'Other refunds',
+        header: 'Refunds, other period',
         numeric: true,
         value: ({ group }) => group?.other?.refunds,
         cell: (row) => refundsOf(row, true),
@@ -285,7 +293,7 @@ export function ComparisonTable({ report, section, onDrill }: FigureProps) {
       id: 'share',
       header: 'Share of total',
       numeric: true,
-      value: ({ group }) => group?.share,
+      value: ({ group }) => group && shareOrder(group),
       cell: ({ group }) => shareText(group?.share ?? null),
     });
   }

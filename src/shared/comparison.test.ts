@@ -389,9 +389,16 @@ describe('the dates of a filter', () => {
     });
   });
 
-  it.each<[string, DateRangeSpec, 'prior' | 'last-year', string | null, string]>([
+  it.each<[string, DateRangeSpec, RangeComparison, string | null, string]>([
     ['all time', { kind: 'all' }, 'prior', '2020-01-01', 'all-time'],
     ['days to come', fixed('2026-06-01', '2026-06-30'), 'last-year', '2020-01-01', 'not-begun'],
+    [
+      'chosen days to come',
+      recent(1, 'month'),
+      '2026-05-18..2026-06-20',
+      '2020-01-01',
+      'not-begun',
+    ],
     ['no records', recent(1, 'month'), 'prior', null, 'no-records'],
     ['records that begin later', recent(1, 'month'), 'prior', '2026-04-18', 'no-records'],
     ['before the year 1', fixed('0001-01-01', '2026-01-31'), 'prior', '2020-01-01', 'no-records'],

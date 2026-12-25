@@ -155,7 +155,10 @@ export interface ComparedRanges {
   cutFrom: string | null;
   /** What they are compared with. */
   other: DateRange | null;
-  /** Why there is no `other`: all time has nothing before it. */
+  /**
+   * Why there is no `other`. All time has nothing before it, and dates that have not begun, these or
+   * those of the owner's choice, have nothing to compare.
+   */
   missing: 'all-time' | 'not-begun' | 'no-records' | null;
 }
 
@@ -179,7 +182,9 @@ export function rangesToCompare(
   });
   if (from && from > on) return nothing('not-begun');
   const chosen = chosenDates(comparison);
-  if (chosen) return { ...nothing(null), other: chosen };
+  if (chosen) {
+    return chosen.from > on ? nothing('not-begun') : { ...nothing(null), other: chosen };
+  }
   if (!from) return nothing('all-time');
 
   const unit = 'unit' in spec ? spec.unit : from.endsWith('-01') ? 'month' : null;

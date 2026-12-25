@@ -188,6 +188,16 @@ export interface ReportComparison
   compare: RangeComparison;
 }
 
+/** A report with the same figures of other dates beside its own, as `compareReports` makes it. */
+export interface ComparedReport extends Report {
+  comparison: ReportComparison;
+  currencies: (CurrencyReport & { groups: ComparedGroup[]; other: Figure })[];
+}
+export interface ComparedGroup extends ReportGroup {
+  children: ComparedGroup[];
+  other: Figure;
+}
+
 /** Some of the lines behind a figure, newest first. All but `items` is about all of them. */
 export interface ReportLinesPage {
   items: LedgerLine[];
