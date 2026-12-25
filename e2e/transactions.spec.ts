@@ -122,7 +122,9 @@ test('a deleted transaction comes back with Undo', async ({ page, app }) => {
   await expect(totals(page)).toContainText('1 transaction');
   await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe(payee.toLowerCase());
 
-  await row(page, payee).click();
+  // The second click of a double click lands beside the editor, which stays open.
+  await row(page, payee).dblclick();
+  await expect(page.getByRole('dialog', { name: 'Edit transaction' })).toBeVisible();
   await page.getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByText('Nothing matches')).toBeVisible();
   await page.getByRole('button', { name: 'Undo' }).click();

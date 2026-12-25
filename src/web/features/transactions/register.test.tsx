@@ -155,6 +155,33 @@ it('asks for the next page after the last row, once', async () => {
   expect(listed(sent).map(({ cursor }) => cursor)).toEqual([undefined, 'next']);
 });
 
+it('stops saying that the next page failed while it asks for it again', async () => {
+  let isBroken = true;
+  stubServer(({ path, query }) => {
+    if (path !== 'transactions') return noTotals;
+    if (!query.cursor) return { items: [testRow(100)], nextCursor: 'next' };
+    return isBroken ? refusal(400, 'validation', 'Not valid') : new Promise(() => {});
+  });
+  show();
+  const retry = await screen.findByRole('button', { name: 'Try again' });
+  isBroken = false;
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull());
+  await rowOf('Harbour Bakery');
+});
+
+it('does not call the register empty while the next answer is on its way', async () => {
+  stubServer(({ path, query }) => {
+    if (path !== 'transactions') return noTotals;
+    return query.q ? { items: [], nextCursor: null } : new Promise(() => {});
+  });
+  show({ text: 'rope' });
+  await screen.findByText('Nothing matches');
+  fireEvent.click(screen.getByRole('button', { name: 'Clear the search and filters' }));
+  await waitFor(() => expect(screen.queryByText('Nothing matches')).toBeNull());
+  expect(screen.queryByText('No transactions yet')).toBeNull();
+});
+
 it('tells an empty register from a filter that finds nothing', async () => {
   serve({});
   show();

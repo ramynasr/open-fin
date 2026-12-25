@@ -39,7 +39,7 @@ export interface SentRequest {
 
 /**
  * Stands in for the server and keeps what it was sent, apart from requests for the reference data.
- * An answer of null is a 204.
+ * An answer of null is a 204, and a promise that never settles is a slow network.
  */
 export function stubServer(answer: (request: SentRequest) => object | null) {
   const sent: SentRequest[] = [];
@@ -53,7 +53,7 @@ export function stubServer(answer: (request: SentRequest) => object | null) {
       body: init.body ? JSON.parse(String(init.body)) : undefined,
     };
     sent.push(request);
-    const result = answer(request);
+    const result = await answer(request);
     if (result instanceof Response) return result;
     return result === null ? new Response(null, { status: 204 }) : Response.json(result);
   });

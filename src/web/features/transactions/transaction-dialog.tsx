@@ -7,10 +7,17 @@ import { none } from '@/shared/filters';
 import { type ExclusionField, exclusionFields } from '@/shared/lists';
 import { type Currency, defaultCurrency } from '@/shared/money';
 import type { PayeeRef } from '@/shared/reference';
-import { type Transaction, type TransactionCreate, transactionCreate } from '@/shared/transactions';
+import {
+  type Transaction,
+  type TransactionCreate,
+  type TransactionUpdate,
+  transactionCreate,
+  transactionUpdate,
+} from '@/shared/transactions';
 import { AccountPicker } from '@/web/components/account-picker';
 import { CategoryPicker } from '@/web/components/category-picker';
 import { DatePicker } from '@/web/components/date-picker';
+import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
 import { Money } from '@/web/components/money';
 import { MoneyInput } from '@/web/components/money-input';
@@ -22,7 +29,6 @@ import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
 import { useReference } from '@/web/lib/reference';
 import { useCreateTag } from './create-tag';
-import { Field } from './field';
 import { useDeleteTransaction, useSaveTransaction } from './queries';
 
 /** What the form holds. A field that has to be filled in is null until it is. */
@@ -55,23 +61,37 @@ const ownExclusions = (row?: Transaction): Record<ExclusionField, boolean> => {
   };
 };
 
+/** Text as the server stores it. */
+const stored = (text: string | null) => text?.trim() || null;
+
 /**
- * The values that differ from those the form opened with. The server takes the exclusions as they
- * should end up, and a new category may change them, so they go along with it.
+ * What the owner changed. It is compared before it is checked, so that a value from elsewhere that
+ * the form would not take does not stop the others from being saved. The row may be older than what
+ * is stored, so tags go as additions and removals, and exclusions only if they were changed here or
+ * `crossesTransfer`: a category on the other side of that line would change them by itself.
  */
-function changesTo(row: Transaction, values: TransactionCreate): Partial<TransactionCreate> {
-  const before: Record<string, unknown> = transactionCreate.parse(valuesOf(row));
-  const isChanged = (key: string, value: unknown) =>
-    JSON.stringify(value) !== JSON.stringify(before[key]);
-  const hasNewCategory = isChanged('categoryId', values.categoryId);
-  return Object.fromEntries(
-    Object.entries(values).filter(
-      ([key, value]) =>
-        isChanged(key, value) ||
-        (hasNewCategory && exclusionFields.includes(key as ExclusionField)),
+function changesTo(row: Transaction, values: Values, crossesTransfer: boolean) {
+  const { tagIds, ...rest } = values;
+  const before = valuesOf(row);
+  const isChanged = (key: keyof typeof rest) => {
+    if (key === 'payeeName' || key === 'notes') return stored(rest[key]) !== stored(before[key]);
+    if (crossesTransfer && exclusionFields.includes(key as ExclusionField)) return true;
+    return rest[key] !== before[key];
+  };
+  const addTagIds = tagIds.filter((id) => !row.tagIds.includes(id));
+  const removeTagIds = row.tagIds.filter((id) => !tagIds.includes(id));
+  return {
+    ...Object.fromEntries(
+      Object.entries(rest).filter(([key]) => isChanged(key as keyof typeof rest)),
     ),
-  );
+    ...(addTagIds.length > 0 && { addTagIds }),
+    ...(removeTagIds.length > 0 && { removeTagIds }),
+  };
 }
+
+// They turn the values of the form, or some of them, into those of the API.
+const checkCreate = zodResolver(transactionCreate) as unknown as Resolver<Values>;
+const checkUpdate = zodResolver(transactionUpdate) as unknown as Resolver<Values>;
 
 const exclusionLabels = {
   excludeFromPlan: 'Leave out of the plan',
@@ -96,6 +116,11 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
   const createTag = useCreateTag();
   const save = useSaveTransaction(row?.id);
   const remove = useDeleteTransaction();
+  const isTransfer = (categoryId: string | null) =>
+    reference?.categories.find(({ id }) => id === categoryId)?.kind === 'transfer';
+  const crossesTransfer = (from: string | null, to: string | null) =>
+    isTransfer(from) !== isTransfer(to);
+
   const {
     control,
     formState,
@@ -108,7 +133,11 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
     watch,
   } = useForm<Values>({
     defaultValues: { ...valuesOf(row), ...(!row && accountId && { accountId }) },
-    resolver: zodResolver(transactionCreate) as unknown as Resolver<Values>,
+    resolver: (values, context, options) => {
+      if (!row) return checkCreate(values, context, options);
+      const crosses = crossesTransfer(row.categoryId, values.categoryId);
+      return checkUpdate(changesTo(row, values, crosses) as Values, context, options);
+    },
   });
   const own = useRef(ownExclusions(row));
   /** The category that was filled in because of the payee, and not chosen. */
@@ -141,9 +170,7 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
     // Read now, because checking the values takes a moment.
     const another = addsAnother.current;
     void handleSubmit((checked) => {
-      // The resolver has turned the values of the form into those of the API.
-      const values = checked as TransactionCreate;
-      const json = row ? changesTo(row, values) : values;
+      const json = checked as TransactionCreate | TransactionUpdate;
       if (Object.keys(json).length === 0) return onOpenChange(false);
       save.mutate(json, {
         onSuccess: () => {
@@ -161,13 +188,10 @@ export function TransactionDialog({ open, onOpenChange, row, accountId }: Transa
     addsAnother.current = false;
   }
 
-  const isTransfer = (categoryId: string | null) =>
-    reference?.categories.find(({ id }) => id === categoryId)?.kind === 'transfer';
-
   /** Shows the exclusions that the server will give the new category. */
   function changeCategory(categoryId: string | null) {
     const becomesTransfer = isTransfer(categoryId);
-    if (becomesTransfer !== isTransfer(getValues('categoryId'))) {
+    if (crossesTransfer(getValues('categoryId'), categoryId)) {
       for (const field of exclusionFields) {
         setValue(field, own.current[field] || becomesTransfer, { shouldDirty: true });
       }

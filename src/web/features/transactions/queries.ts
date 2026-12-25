@@ -1,4 +1,5 @@
 import {
+  type InfiniteData,
   infiniteQueryOptions,
   keepPreviousData,
   type QueryClient,
@@ -11,6 +12,8 @@ import type {
   sortKeys,
   Transaction,
   TransactionCreate,
+  TransactionPage,
+  TransactionRow,
   TransactionUpdate,
 } from '@/shared/transactions';
 import { api, send } from '@/web/lib/api';
@@ -56,6 +59,18 @@ export const totalsQuery = (filter: Filter) => {
 /** A change may have added a payee as well. */
 const refresh = (client: QueryClient) => invalidate(client, 'transactions', 'payees');
 
+/** Changes the rows of every list that was loaded, so that they are right before the refresh is. */
+function updateRows(client: QueryClient, update: (rows: TransactionRow[]) => TransactionRow[]) {
+  client.setQueriesData<InfiniteData<TransactionPage>>(
+    { queryKey: ['transactions', 'list'] },
+    (list) =>
+      list && {
+        ...list,
+        pages: list.pages.map((page) => ({ ...page, items: update(page.items) })),
+      },
+  );
+}
+
 /** Adds a transaction, or changes the one with this id. */
 export function useSaveTransaction(id: string | undefined) {
   const client = useQueryClient();
@@ -64,22 +79,48 @@ export function useSaveTransaction(id: string | undefined) {
       id
         ? send(api.transactions[':id'].$patch({ param: { id }, json }))
         : send(api.transactions.$post({ json: json as TransactionCreate })),
-    onSuccess: () => void refresh(client),
+    onSuccess: (saved) => {
+      updateRows(client, (rows) =>
+        rows.map((row) => (row.id === saved.id ? merge(row, saved) : row)),
+      );
+      void refresh(client);
+    },
   });
 }
+
+/** Which parts of a split a filter finds is not in the answer, but a save does not change them. */
+const merge = (row: TransactionRow, saved: Transaction): TransactionRow => ({
+  ...row,
+  ...saved,
+  matchedAmount: saved.parts.length > 0 ? row.matchedAmount : saved.amount,
+});
 
 /** Names a transaction in a message. */
 export const nameOf = ({ payeeName, originalDescription }: Transaction): string =>
   payeeName ?? originalDescription ?? 'The transaction';
 
+/** How long a message with a way back stays, in milliseconds. */
+const undoTime = 10_000;
+
 export function useDeleteTransaction() {
   const client = useQueryClient();
 
-  async function restore(id: string) {
+  async function restore(transaction: Transaction) {
+    const { id } = transaction;
     try {
-      await send(api.transactions[':id'].restore.$post({ param: { id } }));
+      const { unlinked } = await send(api.transactions[':id'].restore.$post({ param: { id } }));
+      if (unlinked) {
+        toast(
+          `${nameOf(transaction)} is back, but no longer linked to its transfer: the other side has changed since.`,
+          { duration: undoTime },
+        );
+      }
     } catch (error) {
-      toast.error((error as Error).message);
+      // Nothing else in the app brings a deleted transaction back.
+      toast.error((error as Error).message, {
+        duration: undoTime,
+        action: { label: 'Try again', onClick: () => void restore(transaction) },
+      });
     }
     await refresh(client);
   }
@@ -88,9 +129,10 @@ export function useDeleteTransaction() {
     mutationFn: ({ id }: Transaction) => send(api.transactions[':id'].$delete({ param: { id } })),
     onSuccess: (_, transaction) => {
       toast(`${nameOf(transaction)} is deleted`, {
-        duration: 10_000,
-        action: { label: 'Undo', onClick: () => void restore(transaction.id) },
+        duration: undoTime,
+        action: { label: 'Undo', onClick: () => void restore(transaction) },
       });
+      updateRows(client, (rows) => rows.filter(({ id }) => id !== transaction.id));
       void refresh(client);
     },
   });

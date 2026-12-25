@@ -71,8 +71,9 @@ export function Register({
 
   const params = filterToParams(filter);
   const isFiltered = Object.keys(params).length > 0;
-  // While the list refreshes, the next page has to wait: asking for it would stop the refresh.
-  const more = list.isFetchNextPageError ? 'error' : isFetching ? 'loading' : 'idle';
+  // While the list refreshes, the next page has to wait: asking for it would stop the refresh. A
+  // failed page counts as failed until its next answer, also while that is on its way.
+  const more = isFetching ? 'loading' : list.isFetchNextPageError ? 'error' : 'idle';
 
   return (
     <div aria-busy={isPlaceholderData} className={cn(isPlaceholderData && '**:[tbody]:opacity-60')}>
@@ -91,7 +92,9 @@ export function Register({
         onRowActivate={onOpen}
         more={list.hasNextPage ? more : undefined}
         onEndReached={() => void list.fetchNextPage()}
-        loading={list.isPending}
+        // The rows of the filter before stay until the answer is there. If it had none, saying so
+        // would be about the wrong filter.
+        loading={list.isPending || (isPlaceholderData && rows.length === 0)}
         error={
           list.isError &&
           !data && (

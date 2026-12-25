@@ -104,6 +104,32 @@ it('sends only what was changed, and nothing when nothing was', async () => {
   expect((await changes())?.body).toEqual({ notes: null });
 });
 
+it('sends the tags that were added and taken away, and not the whole set', async () => {
+  open(testRow(100, { tagIds: [testId(30)] }));
+  await choose('Tags', /Cottage/);
+  fireEvent.click(await screen.findByRole('option', { name: /Work/ }));
+  press('Save');
+  expect((await changes())?.body).toEqual({
+    addTagIds: [testId(31)],
+    removeTagIds: [testId(30)],
+  });
+});
+
+it('saves other changes when stored text is longer than the form takes', async () => {
+  open(testRow(100, { notes: ` ${'n'.repeat(2500)} `, payeeName: 'P'.repeat(300) }));
+  type('Date', '2026-03-10');
+  press('Save');
+  expect((await changes())?.body).toEqual({ date: '2026-03-10' });
+});
+
+it('says when changed text is too long', async () => {
+  open(testRow(100));
+  type('Notes', 'n'.repeat(2500));
+  press('Save');
+  expect(await screen.findByText('Use at most 2000 characters')).toBeTruthy();
+  expect(sent).toEqual([]);
+});
+
 it('starts again after saving, with the same account and date', async () => {
   const onOpenChange = open(undefined, testId(1));
   type('Date', '2026-03-04');
@@ -129,6 +155,26 @@ it('fills in the usual category of a payee, until the owner chooses one', async 
   await choose('Category', /Fuel/);
   act(() => typeInto(field('Payee'), 'harbour bakery'));
   expect(picker('Category').textContent).toContain('Fuel');
+});
+
+it('leaves the exclusions alone when the category stays outside transfers', async () => {
+  open(testRow(100, { excludeFromReports: true }));
+  await choose('Category', /^Fuel/);
+  press('Save');
+  expect((await changes())?.body).toEqual({ categoryId: testId(14) });
+});
+
+it('drops only the exclusions that came with a transfer when it gets another category', async () => {
+  const transfer = { categoryId: testId(17), excludeFromPlan: true, excludeFromReports: true };
+  open(testRow(100, { ...transfer, derivedExclusions: ['excludeFromPlan'] }));
+  await choose('Category', /^Fuel/);
+  expect([isOn('Leave out of the plan'), isOn('Leave out of reports')]).toEqual([false, true]);
+  press('Save');
+  expect((await changes())?.body).toEqual({
+    categoryId: testId(14),
+    excludeFromPlan: false,
+    excludeFromReports: true,
+  });
 });
 
 it('leaves a transfer out of the totals, and brings it back with another category', async () => {
@@ -173,7 +219,12 @@ it('shows the parts of a split, and edits what belongs to the whole', async () =
 });
 
 it('locks what a linked transfer shares with its other side', () => {
-  const transfer = { id: testId(200), transactionId: testId(101), partId: null, accountId: testId(2) };
+  const transfer = {
+    id: testId(200),
+    transactionId: testId(101),
+    partId: null,
+    accountId: testId(2),
+  };
   open(testRow(100, { transfer }));
   expect(field('Amount').readOnly).toBe(true);
   expect(field('Date').readOnly).toBe(true);
@@ -202,4 +253,30 @@ it('deletes at once and offers to undo it', async () => {
       `POST transactions/${testId(100)}/restore`,
     ]),
   );
+});
+
+it('tries to undo again when that failed', async () => {
+  let isOffline = true;
+  sent = stubServer(({ method }) => {
+    if (method === 'DELETE') return null;
+    return isOffline ? refusal(500, 'internal', 'Something went wrong') : testRow(100);
+  });
+  open(testRow(100));
+  press('Delete');
+  fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+  expect(await screen.findByText('Something went wrong')).toBeTruthy();
+  isOffline = false;
+  press('Try again');
+  await waitFor(() => expect(sent.map(({ method }) => method)).toEqual(['DELETE', 'POST', 'POST']));
+  await waitFor(() => expect(screen.queryByText('Something went wrong')).toBeNull());
+});
+
+it('says when a transfer comes back without its link', async () => {
+  sent = stubServer(({ method }) =>
+    method === 'DELETE' ? null : { ...testRow(100), unlinked: true },
+  );
+  open(testRow(100));
+  press('Delete');
+  fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+  expect(await screen.findByText(/Harbour Bakery is back.*no longer linked/)).toBeTruthy();
 });
