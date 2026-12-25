@@ -376,6 +376,8 @@ function changesOf(
     else if (!before.clearedAt && clearedAt && clearedAt > before.date)
       wanted.clearedAt = clearedAt;
   }
+  // Otherwise the row that posts, often with another id, would not find it.
+  else if (existing.byHand && before.status === 'cleared') wanted.status = 'pending';
   if (before.status === 'pending' && before.amount !== amount) wanted.amount = amount;
   return wanted;
 }

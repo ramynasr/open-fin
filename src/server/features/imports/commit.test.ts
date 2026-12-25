@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  accountBalanceAnchors,
   accounts,
   categories,
   importBatches,
@@ -17,7 +18,7 @@ import { deleteAccount } from '../accounts/service.ts';
 import { commitBatch } from './commit.ts';
 import type { ParsedRow } from './parsed.ts';
 import { createFromSource } from './service.ts';
-import { importCalls, nothing, openIn, statement } from './testing.ts';
+import { bytes, importCalls, nothing, openIn, statement } from './testing.ts';
 
 let { app, db } = testApp();
 let accountId: string;
@@ -434,9 +435,10 @@ describe('questions about a file', () => {
     const missing = { about: 'amount', reason: 'missing' };
     expect(openIn(await setUp(id, { answers: [missing] }))).toContain('amount missing');
     const amount = { kind: 'signed', column: 2 };
-    // Two of its rows have a word there, and are left out if nobody says otherwise.
+    // Two of its rows have a word there, and are left out if nobody says otherwise. A name that says
+    // nothing leaves open whether it is the right column.
     const now = await setUp(id, { mapping: { ...mapping, amount } });
-    expect(openIn(now)).toEqual(['rows unread', 'sign unproven']);
+    expect(openIn(now)).toEqual(['rows unread', 'amount several', 'sign unproven']);
   });
 
   it('are asked about words that nobody placed', async () => {
@@ -491,6 +493,68 @@ it('keeps decisions on rows that stay what they were, and says how many it dropp
   const change = (changes: object) => setUp(id, { mapping: { ...mapping, ...changes } });
   expect(await change({ idsUnstable: true })).toMatchObject({ lapsed: 0, counts: { skipped: 2 } });
   expect(await change({ negate: true })).toMatchObject({ lapsed: 2, counts: { skipped: 0 } });
+});
+
+describe('a balance in the file that is not kept', () => {
+  const names = 'Date,Description,Amount,Available Balance,Balance';
+  const both = `${names}\n2026-01-02,PAY,90.00,1485.00,985.00\n2026-01-03,SHOP,-20.00,1465.00,965.00\n`;
+  const alone = both.replace(',Balance', '').replaceAll(/,\d+\.00$/gm, '');
+
+  it('is named, with the reason, when it can be what a card has left', async () => {
+    const card = addAccount(db, { name: 'Card', type: 'credit_card' }).id;
+    const text = (last: string) =>
+      `Date,Description,Amount,Balance\n2026-01-02,SHOP,-20.00,20.00\n2026-01-03,CAFE,-30.00,${last}\n`;
+    const left = text('4950.00').replace(',20.00', ',4980.00');
+    const { id, ...preview } = await upload(left, card);
+    const reason = [{ accountId: card, reason: 'left' }];
+    expect(preview).toMatchObject({ balances: [], balancesLeftOut: reason });
+    expect((await confirm(id)).balancesLeftOut).toEqual(reason);
+    const owed = await upload(text('50.00'), card);
+    expect(owed).toMatchObject({ balances: [{ balance: -5000 }], balancesLeftOut: [] });
+    // The same file for an account that holds money.
+    const held = await upload(left);
+    expect(held).toMatchObject({ balances: [{ balance: 495_000 }], balancesLeftOut: [] });
+  });
+
+  it('is none of an OFX file, which says what it is', async () => {
+    const card = addAccount(db, { name: 'Card', type: 'credit_card' }).id;
+    const text = statement([['1', '2026-03-02', '30.00', 'REFUND']], { balance: '25.00' });
+    expect(await upload(text, card)).toMatchObject({
+      ...{ balances: [{ balance: 2500 }], balancesLeftOut: [] },
+    });
+  });
+
+  it('is named when the only one is what is available, and still checks the amounts', async () => {
+    expect(await upload(both)).toMatchObject({
+      ...{ balances: [{ date: '2026-01-03', balance: 96_500 }], balancesLeftOut: [] },
+    });
+    const { id, ...preview } = await upload(alone);
+    expect(preview).toMatchObject({
+      ...{ balances: [], balancesLeftOut: [{ accountId, reason: 'available' }] },
+      blockers: [{ about: 'sign', lines: [2], rows: 1 }],
+    });
+    await commit(id);
+    expect(db.select().from(accountBalanceAnchors).all()).toEqual([]);
+  });
+
+  it('goes with its account when that is deleted', async () => {
+    const other = addAccount(db, { name: 'Other' }).id;
+    const rows = ['AA-1', 'BB-2'].flatMap((key) => [
+      `${key},2026-01-02,PAY,90.00,1485.00`,
+      `${key},2026-01-03,SHOP,-20.00,1465.00`,
+    ]);
+    const text = ['Account,Date,Description,Amount,Available Balance', ...rows, ''].join('\n');
+    const { id, routes } = await upload(text, null);
+    const chosen = routes.map(({ key, currency }, index) => ({
+      ...{ key, currency, accountId: index ? other : accountId },
+    }));
+    const { balancesLeftOut } = await confirm(id, { routes: chosen });
+    expect(balancesLeftOut.map((left) => left.accountId)).toEqual([accountId, other]);
+    deleteAccount(db, other, 'Other');
+    expect(await call('GET', `/${id}`)).toMatchObject({
+      ...{ balances: [], balancesLeftOut: [{ accountId, reason: 'available' }] },
+    });
+  });
 });
 
 describe('what the owner said about a file', () => {
@@ -632,12 +696,39 @@ it('refuses a column for a currency there is none of', async () => {
   }
 });
 
+it('says which rows are skipped for an id that the bank can have used again', async () => {
+  const first = statement([['1', '2026-03-02', '-5.00', 'TINY KETTLE']]);
+  const later = statement([['1', '2026-03-20', '-5.00', 'TINY KETTLE']]);
+  await importFile(first);
+  expect(await upload(first)).toMatchObject({ counts: { duplicate: 1 }, reusedIds: 0 });
+  const next = await upload(later);
+  expect(next).toMatchObject({ counts: { duplicate: 1 }, reusedIds: 1 });
+  expect(await rowsOf(next.id)).toMatchObject([{ proposal: 'duplicate', rowNotes: ['id_reused'] }]);
+  // Nothing is skipped for it once the owner adds the row.
+  expect(await decide(next.id, { action: 'add', rows: { lines: [1] } })).toMatchObject({
+    ...{ counts: { added: 1 }, reusedIds: 0 },
+  });
+  for (const { id } of all()) remove(id);
+  expect(await upload(later)).toMatchObject({ counts: { deleted: 1 }, reusedIds: 1 });
+});
+
 it('refuses a file of a byte too many', async () => {
   const { send } = importCalls(() => ({ app, accountId }));
   const large = await send(new Uint8Array(10 * 1024 * 1024 + 1).fill(65), 'big.csv', accountId);
   expect(large.status).toBe(413);
   const allowed = await send(new Uint8Array(10 * 1024 * 1024).fill(65), 'big.csv', accountId);
   expect(allowed.status).toBe(422);
+});
+
+it('takes 50,000 rows and not one more', { timeout: 180_000 }, async () => {
+  const { send } = importCalls(() => ({ app, accountId }));
+  const text = (count: number) =>
+    `Date,Description,Amount\n${Array.from({ length: count }, (_, i) => `2026-01-02,ROW ${i} X,-1.00\n`).join('')}`;
+  const over = await send(bytes(text(50_001)), 'own.csv', accountId);
+  expect(over.status).toBe(422);
+  expect(await over.text()).toContain('more than 50,000 lines');
+  expect(await call('GET', '')).toMatchObject({ items: [] });
+  expect(await upload(text(50_000))).toMatchObject({ counts: { added: 50_000 } });
 });
 
 it('throws the text of a file away with its import', async () => {

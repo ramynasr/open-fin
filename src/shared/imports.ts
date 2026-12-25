@@ -169,9 +169,10 @@ export type RowProblem = 'date' | 'amount' | 'currency';
 /**
  * `amount_changed`: the match will get the bank's amount. `split`, `transfer`: the amount differs
  * but is not changed, because it is split or mirrored in another account; the owner has to.
- * `id_repeated`: the bank's id also belongs to another transaction, so it was not used.
+ * `id_repeated`: the bank's id also belongs to another transaction, so it was not used. `id_reused`:
+ * it was used and the row is skipped, but its day, text or amount could be of another transaction.
  */
-export type RowNote = 'amount_changed' | 'split' | 'transfer' | 'id_repeated';
+export type RowNote = 'amount_changed' | 'split' | 'transfer' | 'id_repeated' | 'id_reused';
 
 export interface ImportRow {
   /** Its line in the file, or its place in an OFX file, counted from 1. Names the row. */
@@ -244,6 +245,16 @@ export interface ImportBalance {
   kept: boolean;
 }
 
+/**
+ * A balance in the file that is not kept, because it can be something else than what the account
+ * holds. `left`: for a card or a loan it is above zero, as what is left to spend is. `available`: it
+ * is the only one, and the bank calls it that.
+ */
+export interface BalanceLeftOut {
+  accountId: string;
+  reason: 'left' | 'available';
+}
+
 /** Counts of rows. `restored` ones were deleted before, and `skipped` ones the owner left out. */
 export interface ImportCounts {
   added: number;
@@ -294,6 +305,9 @@ export interface ImportPreview extends ImportBatch {
   categories: ImportCategory[];
   newTags: string[];
   balances: ImportBalance[];
+  balancesLeftOut: BalanceLeftOut[];
+  /** Rows that are skipped because of a bank's id that may since be of another transaction. */
+  reusedIds: number;
   sums: ImportSums[];
   proposed: Record<Proposal, number>;
   /** Lines without a date, such as totals. */

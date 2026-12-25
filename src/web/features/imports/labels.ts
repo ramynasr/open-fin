@@ -1,5 +1,6 @@
 import { toIsoDate } from '@/shared/dates';
 import type {
+  BalanceLeftOut,
   DateOrder,
   Delimiter,
   ImportAction,
@@ -24,12 +25,15 @@ export const proposalLabels: Record<Proposal, string> = {
   invalid: 'Cannot be read',
 };
 
-export const actionLabel = (action: ImportAction, { proposal }: Pick<ImportRow, 'proposal'>) =>
+export const actionLabel = (
+  action: ImportAction,
+  { proposal, rowNotes }: Pick<ImportRow, 'proposal' | 'rowNotes'>,
+) =>
   action === 'match'
     ? 'Match'
     : action === 'skip'
       ? 'Leave out'
-      : proposal === 'deleted'
+      : proposal === 'deleted' && !rowNotes.includes('id_reused')
         ? 'Bring back'
         : proposal === 'new'
           ? 'Add'
@@ -46,6 +50,8 @@ export const noteLabels: Record<Exclude<RowNote, 'amount_changed'>, string> = {
   split: 'You split it, and the amount is different now. Change the split yourself.',
   transfer: 'It is linked to a transfer, and the amount is different now. Change it yourself.',
   id_repeated: 'The bank gave its id to another row too, so the id is not used.',
+  id_reused:
+    'It has the id of a transaction that is already here, but not all else is the same. Add it if it is another one.',
 };
 
 /** What the owner is asked about the file, by subject and reason. */
@@ -148,6 +154,12 @@ export function sourceText({
     ? 'This kind of file says itself what everything is.'
     : 'The columns were recognised by what is in them.';
 }
+
+/** Why a balance in the file is not used. */
+export const balanceLabels: Record<BalanceLeftOut['reason'], string> = {
+  left: 'is above zero, so it can be what is left to spend',
+  available: 'is only what is available, which can differ from what is there',
+};
 
 export const roleLabels: Record<ColumnRole, string> = {
   none: 'Not used',

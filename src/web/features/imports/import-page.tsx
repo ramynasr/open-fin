@@ -18,6 +18,7 @@ import { formatDate } from '@/web/lib/date-text';
 import { plural } from '@/web/lib/plural';
 import { useReference } from '@/web/lib/reference';
 import {
+  balanceLabels,
   describeCounts,
   describeDays,
   formatMoment,
@@ -30,6 +31,7 @@ import {
   batchQuery,
   isPreview,
   rulesQuery,
+  useCatchUp,
   useCommit,
   useDiscard,
   useRefresh,
@@ -43,9 +45,11 @@ import { type Changes, useChanges } from './use-changes';
 
 /** Give it the import as its `key`. */
 export function ImportPage({ importId }: { importId: string }) {
-  const { data, error, refetch } = useQuery(batchQuery(importId));
+  const { data, error, refetch, isFetchedAfterMount } = useQuery(batchQuery(importId));
   const status = error instanceof ApiError ? error.status : null;
-  if (data && isPreview(data)) return <Preview preview={data} error={error} />;
+  if (data && isPreview(data)) {
+    return <Preview preview={data} error={error} isFresh={isFetchedAfterMount && !error} />;
+  }
   if (data) return <Finished batch={data} />;
   return (
     <PageShell title="Import">
@@ -77,10 +81,19 @@ const AllImports = () => (
 );
 
 /** `error` says why the preview could not be asked for again. */
-function Preview({ preview, error }: { preview: ImportPreview; error: Error | null }) {
+function Preview({
+  preview,
+  error,
+  isFresh,
+}: {
+  preview: ImportPreview;
+  error: Error | null;
+  isFresh: boolean;
+}) {
   const { id, routes, categories, firstDate, lastDate, proposed } = preview;
   const navigate = useNavigate();
   const changes = useChanges(preview);
+  useCatchUp(preview, isFresh, changes.catchUp);
   const [chosen, setChosen] = useState<Shown>('all');
   // Another account or mapping can leave no row of the kind that was chosen.
   const shownRows = chosen !== 'all' && proposed[chosen] === 0 ? 'all' : chosen;
@@ -148,6 +161,8 @@ function useSlowRules({ slowRuleIds }: { slowRuleIds: string[] }): string | null
 /** What the owner should know about the file as a whole. */
 function Remarks({ preview }: { preview: ImportPreview }) {
   const { importedBefore, linesLeftOut, hasInvestments, balanceDisagrees, newTags } = preview;
+  const { balancesLeftOut, reusedIds } = preview;
+  const accounts = useReference().data?.accounts;
   const { duplicate, deleted, match } = preview.proposed;
   const known = duplicate + deleted + match;
   const slow = useSlowRules(preview);
@@ -167,13 +182,21 @@ function Remarks({ preview }: { preview: ImportPreview }) {
       `${plural(linesLeftOut, 'line')} without a date ${linesLeftOut === 1 ? 'was' : 'were'} left out, such as a total.`,
     balanceDisagrees &&
       'The balances in the file do not agree with its amounts, so they are not used.',
+    ...balancesLeftOut.map(({ accountId, reason }) => {
+      const name = accounts?.find(({ id }) => id === accountId)?.name;
+      return (
+        name && `The balance in the file ${balanceLabels[reason]}, so ${name} does not get it.`
+      );
+    }),
+    reusedIds > 0 &&
+      `${plural(reusedIds, 'row')} ${reusedIds === 1 ? 'has' : 'have'} the bank id of a transaction that differs, and ${reusedIds === 1 ? 'is' : 'are'} left out. Look at ${reusedIds === 1 ? 'it' : 'them'} below.`,
     slow,
     newTags.length > 0 && `These tags will be added: ${newTags.join(', ')}.`,
   ].filter((remark) => typeof remark === 'string');
   if (remarks.length === 0) return null;
   return (
     <ul className="space-y-1 rounded-xl border bg-card px-4 py-3 sm:px-5">
-      {remarks.map((remark) => (
+      {[...new Set(remarks)].map((remark) => (
         <li key={remark}>{remark}</li>
       ))}
     </ul>

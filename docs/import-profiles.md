@@ -47,7 +47,7 @@ Columns are counted from 0. A field with a default can be left out.
 | `externalId` | The bank's id for the row | none |
 | `checkNumber` | | none |
 | `status` | Rows with a word such as "pending", "hold" or "en attente" are pending | none |
-| `balance` | The balance after each row. It is only used when it agrees with every amount | none |
+| `balance` | The balance after each row. It is only used when it agrees with every amount. With two of them, the one that is not called available is proposed | none |
 
 `amount` has one of four kinds:
 

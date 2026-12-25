@@ -343,7 +343,38 @@ describe('reading the rows', () => {
         'too many lines',
       );
     });
-    expect(readTable(`2026-01-02,"${'a,'.repeat(4000)}",-5.00\n`, ',')[0]).toHaveLength(3);
+    withinTime(500, () => {
+      expect(() => readTable(`Date,Name,Amount\n${'\r'.repeat(10_000_000)}`, ',')).toThrow(
+        'too many lines',
+      );
+    });
+    // Two characters can be one line end.
+    expect(() => readTable('\r\n'.repeat(300_000), ',')).toThrow('more than 50,000 lines');
+  });
+
+  it('counts the text in quotes as one cell, however many commas it has', () => {
+    for (const note of ['a,'.repeat(6000), `${'a,'.repeat(3000)}""b"",${'a,'.repeat(6000)}`]) {
+      const text = `Date,Name,Amount\n2026-01-02,"${note}",-5.00\n2026-01-03,B,-6.00\n`;
+      expect(readTable(text, ',')[1]).toHaveLength(3);
+      expect(parseText(text, detect(text).mapping).rows).toMatchObject([
+        { amount: -500 },
+        { amount: -600 },
+      ]);
+    }
+    // With another mark between the cells, commas are only text.
+    const text = `Date;Name;Amount\n2026-01-02;${'a,'.repeat(6000)};-5.00\n`;
+    expect(detect(text).mapping).toMatchObject({ delimiter: ';' });
+    expect(() => readTable(text, ',')).toThrow('too many columns');
+    // A quote within a cell does not open one.
+    expect(() => readTable(`A" ${'a,'.repeat(6000)}"\n`, ',')).toThrow('too many columns');
+  });
+
+  it('reads as many rows as the limit says, and not one more', () => {
+    const rows = (count: number) =>
+      `Date,Name,Amount\n${'2026-01-02,A,-5.00\n'.repeat(count)}\nTotal,,-5.00\n`;
+    expect(parseText(rows(50_000), simpleMapping()).rows).toHaveLength(50_000);
+    expect(() => parseText(rows(50_001), simpleMapping())).toThrow('more than 50,000 lines');
+    expect(() => detect(rows(50_001))).toThrow('more than 50,000 lines');
   });
 
   it('follows the balance of each account in time that grows with the rows', () => {
@@ -495,6 +526,24 @@ describe('every line with money is read or named', () => {
     });
   });
 
+  it('when an amount and its balance change places and still add up', () => {
+    const rows = [
+      '2026-01-02|CAFE|400.00|469.06|89.25|',
+      '2026-01-03|SHOP| INC|336.88|132.18|612.67|',
+    ];
+    const text = file('Date|Name|Money out|Balance|Original amount|Notes', ...rows);
+    const amount = { kind: 'signed', column: 4 } as const;
+    const mapping = { ...detect(text).mapping, amount, balance: 3 };
+    const about = (some: string) =>
+      examine(readTable(some, '|'), mapping, today, 'cash').questions.filter(
+        (question) => question.about === 'amount' && question.lines.includes(3),
+      );
+    expect(about(text).map(({ reason }) => reason)).toContain('contradicted');
+    // One more mark at the end of every row moves nothing.
+    const longer = ['2026-01-02|CAFE||469.06|89.25||', '2026-01-03|SHOP||336.88|132.18||'];
+    expect(about(file(text.split('\n')[0] ?? '', ...longer))).toEqual([]);
+  });
+
   it('when another column holds it', () => {
     // Cheques as numbers, a type that is not given, and a word for an amount.
     const cheques = ['2026-01-02,A,20,,80', '2026-01-03,B,,30,110', '2026-01-04,C,,5,115'];
@@ -504,7 +553,98 @@ describe('every line with money is read or named', () => {
     const typed = ['2026-01-02,A,Debit,5.00', '2026-01-03,B,,6.00', '2026-01-04,C,Credit,7.00'];
     expect(unread(file('Date,Name,Type,Amount', ...typed))).toMatchObject({ lines: [3], count: 1 });
     const words = ['2026-01-02,A,tbd', '2026-01-03,B,6.00', '2026-01-04,C,'];
-    expect(unread(file('Date,Name,Amount', ...words))).toMatchObject({ lines: [2], count: 1 });
+    expect(unread(file('Date,Name,Amount', ...words))).toMatchObject({ lines: [2, 4], count: 2 });
+  });
+
+  it('when the cell with the amount is damaged, whatever its column is called', () => {
+    for (const cell of ['tbd', 'N/A', '#REF!', '?', 'unknown', '1.2.3']) {
+      const rows = [
+        `2026-01-02,A,${cell},,`,
+        `2026-01-03,B,${cell},,1097.46`,
+        '2026-01-04,C,,541.94,',
+      ];
+      // No name says that the third column has money too.
+      for (const text of [file(...rows), file('When,What,Gone,Came,Then', ...rows)]) {
+        const first = text.startsWith('2026') ? 1 : 2;
+        const found = unread(text);
+        expect(found.lines, text).toContain(first);
+        expect(found.amounts[0], text).toBeNull();
+      }
+      // Most of them can be damaged, and the balance is the only number then.
+      const most = [
+        `2026-01-05,A,#REF!,75.00`,
+        `2026-01-04,B,${cell},80.00`,
+        '2026-01-03,C,-4.00,',
+      ];
+      const { questions } = detect(file('When,What,Size,After', ...most));
+      const named = questions.filter(({ about }) => about === 'amount' || about === 'rows');
+      expect(named.flatMap(({ lines }) => lines)).toEqual(expect.arrayContaining([2, 3]));
+    }
+  });
+
+  it('or the whole column is, and the balance is the only number', () => {
+    const several = (text: string, change: Partial<CsvMapping> = {}) => {
+      const mapping = { ...detect(text).mapping, ...change };
+      const { questions } = examine(readTable(text, ','), mapping, today, 'cash');
+      return questions.find(({ about }) => about === 'amount')?.reason;
+    };
+    const all = ['2026-01-05,A,#REF!,75.00', '2026-01-04,B,#REF!,80.00'];
+    expect(several(file(...all))).toBe('several');
+    expect(several(file('When,What,Size,After', ...all))).toBe('several');
+    // The balance can even be called an amount, next to columns with a few numbers.
+    const rows = ['2026-01-05,A,0.00,1250.00,', '2026-01-04,B,x,x,3921.80', '2026-01-03,C,x,x,'];
+    expect(several(file('When,What,Left,Came,Amount', ...rows))).toBe('several');
+    // Or to one above the start.
+    const above = ['2026-01-05,A,-5.00,75.00', '2026-01-04,B,tbd,80.00', '2026-01-03,C,tbd,82.00'];
+    const value = file('When,What,Reference,Value', ...above);
+    expect(several(value, { skipRows: 1, amount: { kind: 'signed', column: 3 } })).toBe('several');
+    // Where that column has nothing, the balance is still not what the row moved.
+    const half = ['2026-01-05,A,,75.00', '2026-01-04,B,-5.00,'];
+    const then = { amount: { kind: 'signed', column: 3 }, balance: null } as const;
+    expect(several(file('When,What,Size,After', ...half), then)).toBe('several');
+    // The only column with numbers is the one, when every other column has a use.
+    expect(several(file('When,What,Size', '2026-01-05,A,5.00', '2026-01-04,B,6.00'))).toBe(
+      undefined,
+    );
+  });
+
+  it('when a row with a day has no amount at all, but for a balance', () => {
+    const rows = ['2026-01-02,A,-5.00,95.00', '2026-01-03,B,,', '2026-01-04,Interest,-,95.00'];
+    const text = file(
+      ...['Date,Name,Amount,Balance', '2026-01-01,Opening balance,,100.00', ...rows],
+      ...['2026-01-05,BALANCE FORWARD,,95.00', '2026-01-05,Closing balance,,95.00'],
+    );
+    expect(unread(text)).toMatchObject({ lines: [4, 5], count: 2, linesLeftOut: 0 });
+    // Also when the day does not exist, or not in the order that was chosen.
+    expect(unread(text.replace('01-03', '02-30'))).toMatchObject({ lines: [4, 5] });
+    expect(unread(text, { dateOrder: 'DMY' }).lines).toContain(4);
+    // The days can be words, and other texts can come first.
+    const worded = text.replaceAll('2026-01-0', 'Jan 0').replaceAll(/^(Jan 0\d)/gm, 'Main,$1 2026');
+    expect(unread(worded.replace('Date', 'Branch,Date'))).toMatchObject({ lines: [4, 5] });
+  });
+
+  it('when another column than the one with the days was chosen', () => {
+    const rows = ['2026-01-02,PUFFIN 12,n.a.,,Credit', '2026-01-03,CAFE,,-5.00,Credit'];
+    const text = file('Date,Name,Spent,Amount,Type', ...rows, 'As of,,,,');
+    const amount = { kind: 'signed', column: 3 } as const;
+    for (const date of [1, 4]) expect(unread(text, { date, amount }).lines).toEqual([2, 3]);
+  });
+
+  it('when the first row of a file without names has no day', () => {
+    const rows = ['2026-01-03,B,-6.00', '2026-01-04,C,-7.00'];
+    for (const first of ['tbd,A,-5.00', ',A,-5.00', 'tbd,SHOP, INC,-5.00', 'A,-5.00']) {
+      const text = file('Statement of transactions', first, ...rows);
+      expect(unread(text), first).toMatchObject({ lines: [2], amounts: [-600, -700] });
+    }
+    // Two of them, or one whose amount is damaged as well.
+    const two = file('tbd,SHOP, INC,-5.00', 'tbd,SHOP, INC,-4.00', ...rows);
+    expect(unread(two)).toMatchObject({ lines: [1, 2] });
+    const both = file('3 May 2026,"SHOP, INC",N/A', '3 May 2026,SHOP, INC,N/A', ...rows);
+    expect(unread(both)).toMatchObject({ lines: [1, 2] });
+    // What is no day is no second one either.
+    expect(unread(both.replaceAll('N/A', '1.2.3'))).toMatchObject({ lines: [1, 2] });
+    expect(unread(file('From,2026-01-01,to,2026-01-31', ...rows))).toMatchObject({ lines: [] });
+    expect(unread(file('For the owner,2026', 'Statement', ...rows))).toMatchObject({ lines: [] });
   });
 
   it('when only the name of a column says that it holds the money', () => {
@@ -568,6 +708,39 @@ describe('every line with money is read or named', () => {
     expect(unread(text, { skipRows: 2 })).toMatchObject({ lines: [2, 3], linesLeftOut: 2 });
     const only = file('Date,Name,Amount,Fee', '2026-01-02,A,,5.00');
     expect(unread(only, { skipRows: 1 })).toMatchObject({ lines: [2], amounts: [] });
+    for (const day of ['Jan 5, 2026', '"January 5, 2026"', '2026-01-02 14:05', '5-Jan-2026']) {
+      const written = text.replace(
+        '2026-01-02',
+        day.includes(', ') ? `"${day.replaceAll('"', '')}"` : day,
+      );
+      expect(unread(written, { skipRows: 1 }), day).toMatchObject({ lines: [2], linesLeftOut: 1 });
+    }
+    // Damaged rows are named too, whether they stand in for the names or above those.
+    for (const row of ['2026-01-02,A,tbd', 'tbd,A,-5.00', ',A,-5.00']) {
+      const damaged = file('Date,Name,Amount', row, '2026-01-03,B,-6.00', '2026-01-04,C,-7.00');
+      expect(unread(damaged, { skipRows: 1 }).lines, row).toEqual([2]);
+      const wider = damaged.replaceAll('\n', ',x\n');
+      expect(unread(wider, { skipRows: 2 }).lines, row).toEqual([2, 3]);
+    }
+    // Rows that are out of their places are as wide as no other.
+    const torn = file('Date,Name,Amount', 'tbd,SHOP, INC,-5.00', '2026-01-03,B,-6.00');
+    expect(unread(torn, { skipRows: 1 }).lines).toEqual([2]);
+    for (const cell of ['5', 'tbd']) {
+      const text = file(
+        'Date,Name,Amount',
+        `"Jan 2, 2026",SHOP, INC,${cell}`,
+        'Jan 3 2026,B,-6.00',
+      );
+      expect(unread(text, { skipRows: 2, hasHeader: false }).lines, cell).toEqual([2]);
+    }
+    const twice = file(
+      ...['Date,Posted,Name,Amount', '2026-01-02,2026-01-03,A,tbd', '2026-01-03,2026-01-04,B,tbd'],
+      ...['2026-01-04,2026-01-05,C,-6.00', '2026-01-05,2026-01-06,D,-7.00'],
+      '2026-01-06,2026-01-07,E,-8.00',
+    );
+    expect(unread(twice, { skipRows: 2 }).lines).toEqual([2, 3]);
+    const plain = file('Date,Name,Amount,Fee', '?,A,400,1', '2026-01-03,B,500,1');
+    expect(unread(plain, { skipRows: 1 }).lines).toEqual([2]);
     // Titles are not rows, and neither is a period.
     const titled = file(
       'Period,2026-01-01,2026-01-31',

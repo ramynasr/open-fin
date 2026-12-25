@@ -59,6 +59,8 @@ export interface Verdict {
   notes: RowNote[];
   /** What says that the row was deleted, when the transaction itself is gone. */
   tombstone?: Tombstone;
+  /** The bank used the id of a deleted transaction again, for something else. */
+  isOther?: true;
 }
 
 /** What makes two rows the same when there is no id: account, day, amount and text. */
@@ -98,6 +100,28 @@ function saysOther(row: Incoming, { payeeName, text }: Stored) {
   const [own, other] = [row.text, text ?? payeeName].map((value) => foldText(value ?? '').trim());
   if (!own || !other || own === other) return false;
   return !sharesWords(wordsOf(row.text), wordsOf(payeeName, text));
+}
+
+const isElsewhere = (row: Incoming, item: Stored) =>
+  daysBetween(item.date, row.date) > matchDays || saysOther(row, item);
+
+const hasPrint = (row: Incoming, { fingerprints }: Pick<Stored, 'fingerprints'>) =>
+  fingerprints.some((fingerprint) => keyOf(fingerprint) === row.key);
+
+/**
+ * Whether the bank used the id of a deleted transaction again, for something else. That goes by what
+ * the bank sent then and not by what the owner made of it. The content key says so exactly, and
+ * nothing else keeps it. So a row that differs a little, as a day or the text can, is only taken for
+ * the same one while the transaction still is as the bank sent it. Whoever adds any other row gets it
+ * as a new one, never a transaction that they did not mean.
+ */
+function isOtherPurchase(row: Incoming, existing: Stored) {
+  if (hasPrint(row, existing)) return false;
+  const { text, fingerprints } = existing;
+  const now = contentKey({ ...existing, description: text });
+  if (fingerprints.length === 0) return now !== row.key;
+  const isAsSent = fingerprints.some((fingerprint) => keyOf(fingerprint) === now);
+  return !isAsSent || existing.amount !== row.amount || isElsewhere(row, existing);
 }
 
 /** Whether most words of the shorter text are in the other one. */
@@ -156,17 +180,28 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
           : 'amount_changed';
       notes.unshift(reason);
     }
-    verdicts.set(row, { proposal, existing, notes });
+    const isOther = existing.deleted && isOtherPurchase(row, existing);
+    if (isOther || (proposal === 'duplicate' && isReused(row, existing))) notes.push('id_reused');
+    verdicts.set(row, { proposal, existing, notes, ...(isOther && { isOther }) });
   };
+  /**
+   * Whether only the id says that they are the same, while the day, the text or the amount says
+   * otherwise. What is not posted yet can still change its amount.
+   */
+  const isReused = (row: Incoming, existing: Stored) =>
+    !hasPrint(row, existing) &&
+    (isElsewhere(row, existing) || (row.amount !== existing.amount && !row.pending));
   const isKnown = (row: Incoming, existing: Stored) =>
     (!known.idsUnstable &&
       row.externalId !== null &&
       existing.externalIds.includes(`${row.accountId}|${row.externalId}`)) ||
-    existing.fingerprints.some((fingerprint) => keyOf(fingerprint) === row.key) ||
+    hasPrint(row, existing) ||
     (row.pending && existing.pending);
   const bury = (row: Incoming, tombstone: Tombstone) => {
     used.add(tombstone);
     const notes: RowNote[] = distrusted.has(row) ? ['id_repeated'] : [];
+    // Of a removed row, only the content says whether it is the same.
+    if (!hasPrint(row, tombstone)) notes.push('id_reused');
     verdicts.set(row, { proposal: 'deleted', existing: null, notes, tombstone });
   };
   const open = () => sorted.filter((row) => !verdicts.has(row));
@@ -178,13 +213,13 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
       ({ id }) => id,
     );
     const withId = sorted.filter((row) => row.externalId !== null);
+    const contents = new Set(stored.flatMap(({ fingerprints }) => fingerprints.map(keyOf)));
     const groups = Map.groupBy(withId, (row) => `${row.accountId}|${row.externalId}`);
     for (const [id, same] of groups) {
       const [row] = same;
       const existing = byId.get(id);
       const isOther = (row: Incoming, item: Stored) =>
-        item.amount !== row.amount &&
-        (daysBetween(item.date, row.date) > matchDays || saysOther(row, item));
+        item.amount !== row.amount && isElsewhere(row, item);
       if (!row) continue;
       // Several removed rows can have had the id. The one with the same content is this one.
       const gone = (buried.get(id) ?? []).map(({ item }) => item);
@@ -193,6 +228,9 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
         gone[0];
       if (same.length > 1 || (existing && isOther(row, existing)))
         for (const each of same) distrusted.add(each);
+      // The other purchase was added since, and the next step finds it by its content.
+      else if (existing?.deleted && isOtherPurchase(row, existing) && contents.has(row.key))
+        continue;
       else if (existing && !claimed.has(existing)) settle(row, existing);
       // A file can have a row both as pending and as posted. The bank's ids say that it is one.
       else if (existing) verdicts.set(row, { proposal: 'duplicate', existing, notes: [] });

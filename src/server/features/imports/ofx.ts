@@ -2,7 +2,7 @@ import { type ImportMapping, type ImportQuestion, maxFileRows } from '../../../s
 import { refuseFile } from './decode.ts';
 import { keyShower } from './keys.ts';
 import type { ParsedRow, ParsedSource } from './parsed.ts';
-import { parseDate, parseOfxAmount } from './values.ts';
+import { parseDate, parseOfxAmount, parseOfxBalance } from './values.ts';
 
 const entities: Record<string, string> = {
   amp: '&',
@@ -123,10 +123,7 @@ export function parseOfx(
     refuseFile(hasInvestments ? only : 'There are no transactions in this file');
   }
 
-  const readMoney = (value: string | undefined) => {
-    const amount = parseOfxAmount(value ?? '');
-    return amount && negate ? -amount : amount;
-  };
+  const turn = (amount: number | null) => (amount && negate ? -amount : amount);
   const keyOf = keyShower();
   for (const own of statements) own.accountKey = keyOf(own.accountKey);
   const rows = found.map(({ fields, statement }, index): ParsedRow => {
@@ -138,7 +135,7 @@ export function parseOfx(
       // CURRENCY says that the amount was not converted, and ORIGCURRENCY that it was.
       currency: fields.get('CURRENCY.CURSYM')?.toUpperCase() ?? statement.currency,
       date: readDay(fields.get('DTPOSTED')),
-      amount: readMoney(fields.get('TRNAMT')),
+      amount: turn(parseOfxAmount(fields.get('TRNAMT') ?? '')),
       description: texts.join(' ') || null,
       name: memoAsPayee ? (memo ?? name) : (name ?? memo),
       externalId: fields.get('FITID') ?? null,
@@ -178,7 +175,7 @@ export function parseOfx(
     rows,
     balances: statements.flatMap(({ accountKey, currency, values }) => {
       const date = readDay(values.get('DTASOF'));
-      const balance = readMoney(values.get('BALAMT'));
+      const balance = turn(parseOfxBalance(values.get('BALAMT') ?? ''));
       return date && balance !== null ? [{ accountKey, currency, date, balance }] : [];
     }),
     periods: statements.flatMap(({ accountKey, currency, values }) => {

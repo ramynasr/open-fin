@@ -56,12 +56,28 @@ describe('ids of the bank', () => {
     stored(name, { externalIds: [`a|${externalId}`], ...values });
 
   it('recognise a row whatever the owner changed on it', () => {
-    const changed = known('x', '1', { date: '2026-01-01', fingerprints: [] });
-    expect(compare([id('1')], [changed])).toEqual(['duplicate x']);
+    const fingerprints = [`${contentKey(base)}:0`];
+    for (const changed of [{ date: '2026-01-01' }, { amount: -700 }]) {
+      const existing = known('x', '1', { ...changed, fingerprints });
+      expect(compare([id('1')], [existing])).toEqual(['duplicate x']);
+    }
     expect(compare([id('1')], [known('x', '1', { deleted: true })])).toEqual(['deleted x']);
-    expect(compare([id('1')], [], { tombstones: [gone({ externalIds: ['a|1'] })] })).toEqual([
-      'deleted',
+    const tombstones = [gone({ externalIds: ['a|1'], fingerprints })];
+    expect(compare([id('1')], [], { tombstones })).toEqual(['deleted']);
+  });
+
+  it('say so when a row is skipped for them alone', () => {
+    const later = { date: '2026-04-10' };
+    expect(compare([id('1', later)], [known('x', '1')])).toEqual(['duplicate x id_reused']);
+    expect(compare([id('1', later)], [known('x', '1', { deleted: true })])).toEqual([
+      'deleted x id_reused',
     ]);
+    const tombstones = [gone({ externalIds: ['a|1'], fingerprints: [`${contentKey(base)}:0`] })];
+    expect(compare([id('1', later)], [], { tombstones })).toEqual(['deleted id_reused']);
+    // A day later is what banks do, and so is a hold that changes.
+    expect(compare([id('1', { date: '2026-03-11' })], [known('x', '1')])).toEqual(['duplicate x']);
+    const hold = known('x', '1', { pending: true });
+    expect(compare([id('1', { amount: -600, pending: true })], [hold])).toEqual(['duplicate x']);
   });
 
   it('belong to one account', () => {
@@ -85,9 +101,10 @@ describe('ids of the bank', () => {
     const hydro = { amount: -9900, description: 'MOSSY PINE HYDRO' };
     expect(compare([id('1', hydro)], [cafe])).toEqual(['new id_repeated']);
     // One of the two is enough, and so is a text that says nothing.
-    expect(compare([id('1', { ...hydro, amount: -500 })], [cafe])).toEqual(['duplicate x']);
-    expect(compare([id('1', { amount: -9900 })], [cafe])).toEqual(['duplicate x']);
-    expect(compare([id('1', { ...hydro, description: '' })], [cafe])).toEqual(['duplicate x']);
+    const skipped = ['duplicate x id_reused'];
+    expect(compare([id('1', { ...hydro, amount: -500 })], [cafe])).toEqual(skipped);
+    expect(compare([id('1', { amount: -9900 })], [cafe])).toEqual(skipped);
+    expect(compare([id('1', { ...hydro, description: '' })], [cafe])).toEqual(skipped);
   });
 
   it('do not decide anything when they are said to be unstable', () => {

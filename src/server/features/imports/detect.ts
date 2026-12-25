@@ -17,7 +17,6 @@ import {
   nameWay,
   postedNames,
   readsAsDate,
-  readsAsNumber,
   sampleSize,
   type Way,
   wordWay,
@@ -25,6 +24,7 @@ import {
 import {
   type CsvReading,
   followBalance,
+  hasManyColumns,
   isBlank,
   looksLikeRow,
   markOf,
@@ -34,7 +34,7 @@ import {
 } from './csv.ts';
 import { refuseFile } from './decode.ts';
 import { type Examined, examine, isOneWay, type Kinds } from './examine.ts';
-import { detectDateOrder, detectDecimal, parseAmount, parseDate } from './values.ts';
+import { detectDateOrder, detectDecimal, parseAmount, parseDate, readsAsNumber } from './values.ts';
 
 export interface Detection extends Examined {
   /** The best guess at how to read the file. What it takes for granted is in `questions`. */
@@ -177,12 +177,16 @@ function guessDirections(
 
 /** The mark that gives the most lines with a date and an amount, and then the most cells. */
 function detectDelimiter(text: string): Delimiter {
-  const scores = delimiters.map((delimiter) => {
+  // A long text can have thousands of commas in a file with other marks between its cells.
+  const usable = delimiters.filter((delimiter) => !hasManyColumns(text, delimiter));
+  const scores = usable.map((delimiter) => {
     const lines = readTable(text, delimiter, 60).filter((cells) => cells.length > 1);
     const rows = lines.filter(looksLikeRow).length;
     return { delimiter, rows, cells: lines.reduce((sum, cells) => sum + cells.length, 0) };
   });
   scores.sort((a, b) => b.rows - a.rows || b.cells - a.cells);
+  const isRefused = usable.length < delimiters.length && !scores[0]?.rows;
+  if (isRefused) refuseFile('This file has too many columns');
   return scores[0]?.delimiter ?? ',';
 }
 
@@ -249,7 +253,9 @@ function findRoles(columns: Column[], body: string[][], today: string): Roles {
 
   const date = take(postedNames, isDate) ?? take(dayNames, isDate);
   const anyDate = date ?? take(/(?:)/, isDate);
-  const balance = take(balanceNames, isAmount);
+  // What is available can have credit or money on hold in it.
+  const isOwn = (column: Column) => isAmount(column) && !/available|disponible/.test(column.header);
+  const balance = take(balanceNames, isOwn) ?? take(balanceNames, isAmount);
   const named = findAmount(take, isAmount, body);
   const guess = named
     ? { amount: named, balance }

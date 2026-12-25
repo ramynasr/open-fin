@@ -7,7 +7,7 @@ import {
   useMutationState,
   useQueryClient,
 } from '@tanstack/react-query';
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { toast } from 'sonner';
 import type {
   ImportBatch,
@@ -122,12 +122,16 @@ const showError = (error: Error) => toast.error(error.message);
 const show = (client: QueryClient, batch: SavedImport | ImportPreview) =>
   client.setQueryData(batchQuery(batch.id).queryKey, batch);
 
+/** The imports of which the page was not opened yet since they were uploaded. */
+const uploaded = new Set<string>();
+
 export function useUpload() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ file, accountId }: { file: File; accountId: string | null }) =>
       send(api.imports.$post({ form: { file, ...(accountId && { accountId }) } })),
     onSuccess: (preview) => {
+      uploaded.add(preview.id);
       show(client, preview);
       void invalidate(client, 'imports');
     },
@@ -161,7 +165,9 @@ function showRefusal(client: QueryClient, id: string, error: Error) {
 export type SetupChange = (latest: ImportPreview) => Omit<ImportSetup, 'expect'>;
 export type Decision = Omit<ImportDecision, 'expect'>;
 /** `seen` is the plan that the owner had in view: of the preview, or of the rows for a decision. */
-type Change = { seen: string } & ({ setup: SetupChange } | { decision: Decision });
+type Change = { seen: string } & ({ setup: SetupChange } | { decision: Decision } | typeof again);
+/** Works the preview out again, with nothing changed by the owner. */
+const again = { setup: (): ReturnType<SetupChange> => ({}), isAgain: true };
 
 /** Plans that the owner's own changes led to, each with the one before. The latest leads nowhere. */
 class Steps {
@@ -244,6 +250,7 @@ export function useChangePreview(preview: ImportPreview) {
       // An answer that is still on its way is older than this one.
       await client.cancelQueries({ queryKey });
       show(client, next);
+      if ('isAgain' in change && next.plan === change.seen) return;
       void client.invalidateQueries({ queryKey: ['imports', 'rows', id] });
     },
     onError: (error) => showRefusal(client, id, error),
@@ -267,6 +274,7 @@ export function useChangePreview(preview: ImportPreview) {
     [client, id, mutate, plan],
   );
   return {
+    catchUp: useCallback(() => change({ ...again, seen: plan }), [change, plan]),
     setUp: useCallback((setup: SetupChange) => change({ setup, seen: plan }), [change, plan]),
     /** `seen` is the plan of the rows that the decision is about. */
     decide: useCallback((decision: Decision, seen: string) => change({ decision, seen }), [change]),
@@ -274,6 +282,20 @@ export function useChangePreview(preview: ImportPreview) {
     shown: pending.reduce(withChange, preview),
     isPending: pending.length > 0,
   };
+}
+
+/**
+ * Has a waiting import worked out again when somebody comes back to it. The rules run when a file is
+ * read, so one that was added or changed since would be left out without a word. `isFresh` says that
+ * the preview is the one of now, as the server refuses a change to an older one.
+ */
+export function useCatchUp({ id, mapping }: ImportPreview, isFresh: boolean, catchUp: () => void) {
+  const isDone = useRef(false);
+  useEffect(() => {
+    if (!isFresh || isDone.current) return;
+    isDone.current = true;
+    if (!uploaded.delete(id) && mapping) catchUp();
+  }, [id, isFresh, mapping, catchUp]);
 }
 
 /** What an import or its undoing touches. */

@@ -98,6 +98,20 @@ it('reads the balance of a list whose last transaction is not closed', () => {
   expect([rows, balances]).toMatchObject([[{ amount: -500 }], [{ balance: 1000 }]]);
 });
 
+it('reads a balance with marks between its thousands', () => {
+  const read = (amount: string) =>
+    parseOfx(wrap(`<LEDGERBAL><BALAMT>${amount}<DTASOF>20260131</LEDGERBAL>`)).balances;
+  for (const [amount, balance] of [
+    ...[['1,234.56', 123_456] as const, ['-1.234,56', -123_456] as const],
+    ...[['1,234,567', 123_456_700] as const, ['1.234.567,89', 123_456_789] as const],
+    // One mark is before the cents, as in every other amount.
+    ['20,000', 2000] as const,
+  ]) {
+    expect(read(amount), amount).toMatchObject([{ balance }]);
+  }
+  expect(read('1,23.4.5')).toEqual([]);
+});
+
 it('refuses a file that stops in the middle', () => {
   const whole = wrap('<STMTTRN><DTPOSTED>20260101<TRNAMT>-1234.56<FITID>A<NAME>X</STMTTRN>');
   for (const end of ['-12', '<NAME>X', '</STMTTRN>']) {

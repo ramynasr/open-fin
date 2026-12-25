@@ -35,6 +35,8 @@ export interface ParsedBalance {
   currency: string | null;
   date: string;
   balance: number;
+  /** The bank calls it that, so it can leave out what is on hold or add a credit limit. */
+  isAvailable?: true;
 }
 
 export interface ParsedSource {

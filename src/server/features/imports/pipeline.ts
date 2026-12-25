@@ -11,6 +11,7 @@ import {
 import { kindOf } from '../../../shared/accounts.ts';
 import { addDays, type DateRange, today } from '../../../shared/dates.ts';
 import type {
+  BalanceLeftOut,
   FileAccount,
   ImportAction,
   ImportBalance,
@@ -110,7 +111,9 @@ export interface PreviewState {
   decisions: Decision[];
   rows: DraftRow[];
   categories: ImportCategory[];
-  balances: (Omit<ImportBalance, 'kept'> & { currency: string | null })[];
+  balances: (Omit<ImportBalance, 'kept'> & { currency: string | null; isAvailable?: true })[];
+  /** Missing in a preview from before this was looked at. */
+  balancesLeftOut?: BalanceLeftOut[];
   periods: (DateRange & { accountId: string })[];
   linesLeftOut: number;
   hasInvestments: boolean;
@@ -238,11 +241,11 @@ export async function prepare(
     routes: [...routes.values()],
     ...{ rows, slowRuleIds },
     categories: [...paths.values()],
-    balances: source.balances.flatMap(({ accountKey, currency, date, balance }) => {
+    balances: source.balances.flatMap(({ accountKey, currency, date, ...rest }) => {
       const accountId = accountOf({ accountKey, currency });
       // A bank ahead of this clock may date it tomorrow. Any later day is a mistake.
       const day = date === addDays(today(), 1) ? today() : date;
-      return accountId && day <= today() ? [{ accountId, currency, date: day, balance }] : [];
+      return accountId && day <= today() ? [{ accountId, currency, date: day, ...rest }] : [];
     }),
     periods: source.periods.flatMap(({ accountKey, currency, from, to }) => {
       const accountId = accountOf({ accountKey, currency });
@@ -396,9 +399,9 @@ export function countRows(rows: ReviewedRow[]): ImportCounts {
   return counts;
 }
 
-/** A row that is only marked as deleted comes back as it was. */
+/** A row that is only marked as deleted comes back as it was, unless this is another one. */
 export const isRestored = (proposal: Proposal, verdict: Verdict | null) =>
-  proposal === 'deleted' && verdict?.existing != null;
+  proposal === 'deleted' && verdict?.existing != null && !verdict.isOther;
 
 /** What the whole preview says besides its rows. */
 export function summarise(db: Db, state: PreviewState, rows: ReviewedRow[]) {
@@ -428,6 +431,10 @@ export function summarise(db: Db, state: PreviewState, rows: ReviewedRow[]) {
     lapsed: state.decisions.length - rows.filter(({ isDecided }) => isDecided).length,
     newTags: newTags(db, rows),
     balances: readBalances(db, state),
+    balancesLeftOut: state.balancesLeftOut ?? [],
+    reusedIds: rows.filter(
+      ({ action, verdict }) => action === 'skip' && verdict?.notes.includes('id_reused'),
+    ).length,
   };
 }
 
