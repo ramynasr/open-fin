@@ -13,7 +13,7 @@ export function useLookup() {
   return useMemo(() => toLookup(data), [data]);
 }
 
-const toLookup = (reference?: Reference) => ({
+export const toLookup = (reference?: Reference) => ({
   accounts: byId(reference?.accounts),
   categories: byId(reference?.categories),
   tags: byId(reference?.tags),

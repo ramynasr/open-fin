@@ -6,10 +6,12 @@ import { saveAnchor, setOpeningBalance } from './anchors.ts';
 import {
   accountBalance,
   balanceSeries,
+  balancesOf,
   countsIn,
   type LedgerFilter,
   ledgerLines,
   matchedTransactions,
+  readBalances,
   recordsBegin,
   sumByAccount,
   sumByCategory,
@@ -151,6 +153,7 @@ describe('the day the records begin', () => {
     const hidden = addAccount(db, { name: 'Shared', excludeFromReports: true }).id;
     spend(-1, { date: '2024-01-01', accountId: hidden });
     expect(recordsBegin(db)).toBeNull();
+    expect(recordsBegin(db, 'all')).toBe('2024-01-01');
     const { id } = spend(-2, { date: '2025-02-01' });
     spend(-3, { date: '2025-03-01', parts: [{ amount: -1 }, { amount: -2 }] });
     expect(recordsBegin(db)).toBe('2025-02-01');
@@ -191,6 +194,9 @@ describe('inclusion', () => {
     spend(-3, { excludeFromPlan: true });
     spend(-4, { accountId: hidden });
     expect(amounts({ scope: 'reports' })).toEqual([-1, -3]);
+    expect(amounts({ inReports: true })).toEqual([-1, -3]);
+    expect(amounts({ inReports: false })).toEqual([-2, -4]);
+    expect(amounts({ scope: 'reports', inReports: false })).toEqual([]);
     expect(amounts({ scope: 'plan' })).toEqual([-1, -2, -4]);
     expect(ledgerLines(db, { scope: 'all' }).map((l) => [l.inReports, l.inPlan])).toEqual([
       [true, true],
@@ -204,6 +210,7 @@ describe('inclusion', () => {
     spend(-30, { parts: [{ amount: -10, excludeFromReports: true }, { amount: -20 }] });
     spend(-70, { excludeFromReports: true, parts: [{ amount: -30 }, { amount: -40 }] });
     expect(amounts({ scope: 'reports' })).toEqual([-20]);
+    expect(amounts({ inReports: false })).toEqual([-10, -30, -40]);
     expect(amounts({ scope: 'plan' })).toEqual([-10, -20, -30, -40]);
   });
 
@@ -270,7 +277,35 @@ describe('inclusion', () => {
       expect(amounts({ scope: 'reports', countsAs: 'expense' })).toEqual([-700, -40]);
       expect(amounts({ scope: 'reports', kinds: ['expense'] })).toEqual([-40]);
       expect(amounts({ scope: 'plan', countsAs: 'income' })).toEqual([300]);
+      // With every line in scope it is about the reports.
+      expect(amounts({ countsAs: 'expense' })).toEqual([-700, -40]);
+      expect(amounts({ countsAs: 'income' })).toEqual([]);
     });
+  });
+
+  it('of an amount of zero goes by its category, and is spending for a transfer or without one', () => {
+    const kinds = ['expense', 'income', 'transfer'] as const;
+    for (const kind of kinds) {
+      const categoryId = addCategory(db, kind, { kind }).id;
+      spend(0, { categoryId, notes: kind, excludeFromReports: false, excludeFromPlan: false });
+    }
+    spend(0, { notes: 'none' });
+    const found = (filter: Partial<LedgerFilter>) =>
+      ledgerLines(db, { scope: 'reports', ...filter }).map(({ notes }) => notes);
+    for (const scope of ['reports', 'plan'] as const) {
+      const lines = ledgerLines(db, { scope });
+      expect(lines.map(({ notes, countsAs }) => [notes, countsAs])).toEqual([
+        ['expense', 'expense'],
+        ['income', 'income'],
+        ['transfer', 'expense'],
+        ['none', 'expense'],
+      ]);
+      expect(totalsOf(lines)).toMatchObject([{ income: 0, spending: 0, refunds: 0, count: 4 }]);
+      expect(found({ scope, countsAs: 'expense' })).toEqual(['expense', 'transfer', 'none']);
+      expect(found({ scope, countsAs: 'income' })).toEqual(['income']);
+      expect(found({ scope, countsAs: 'expense', direction: 'out' })).toHaveLength(3);
+      expect(found({ scope, direction: 'in' })).toEqual([]);
+    }
   });
 });
 
@@ -350,6 +385,17 @@ describe('filters', () => {
     spend(-9, { reviewed: true, parts });
     expect(amounts({ toReview: true })).toEqual([-2, -3, -5]);
     expect(amounts({ toReview: false })).toEqual([-1, -2, -3, -4, -5]);
+  });
+
+  it('find refunds, and spending without them', () => {
+    const clothing = addCategory(db, 'Clothing').id;
+    spend(-900, { categoryId: clothing });
+    spend(400, { categoryId: clothing });
+    spend(0, { categoryId: clothing });
+    spend(500);
+    expect(amounts({ direction: 'in' })).toEqual([400, 500]);
+    expect(amounts({ countsAs: 'expense', direction: 'in' })).toEqual([400]);
+    expect(amounts({ countsAs: 'expense', direction: 'out' })).toEqual([-900, 0]);
   });
 
   it('match nothing for an unknown id', () => {
@@ -555,6 +601,21 @@ describe('balances', () => {
     expect(accountBalance(db, chequing, '2026-03-08'), 'worked out backwards').toBe(5000);
   });
 
+  it('keep what is pending in one account out of the others', () => {
+    const [other, third] = [addAccount(db, { name: 'Other' }).id, addAccount(db).id];
+    const ids = [chequing, other, third];
+    for (const [index, accountId] of ids.entries()) {
+      const amount = -(10 ** index);
+      spend(amount, { accountId, date: '2026-03-09', status: 'pending' });
+      const balance = 1000 * (index + 1);
+      saveAnchor(db, { accountId, date: '2026-03-10', balance, source: 'sync' });
+    }
+    const dates = ['2026-03-10'];
+    const together = balancesOf(db, ids, dates);
+    expect(ids.map((id) => together.get(id)?.[0]?.balance)).toEqual([999, 1990, 2900]);
+    for (const id of ids) expect(together.get(id)).toEqual(balanceSeries(db, id, dates));
+  });
+
   it('do not jump when a pending row clears after the bank reported its balance', () => {
     vi.useFakeTimers({ now: new Date(2026, 2, 10, 20) });
     const { id } = spend(-30, { date: '2026-03-09', status: 'pending' });
@@ -616,6 +677,36 @@ describe('balances', () => {
     expect(accountBalance(db, chequing, '2026-03-09')).toBe(5);
     setOpeningBalance(db, chequing, '2026-03-10', 6);
     expect(accountBalance(db, chequing, '2026-03-09'), 'an opening balance is its own').toBe(6);
+  });
+
+  it('of several accounts come from one read, each from its own records', () => {
+    const [bank, empty, unasked] = ['Bank', 'Empty', 'Unasked'].map(
+      (name) => addAccount(db, { name }).id,
+    ) as [string, string, string];
+    anchor('2026-03-02', 1000);
+    spend(-100, { status: 'pending' });
+    spend(-30, { date: '2026-02-01' });
+    // A balance from a bank leaves out what is pending.
+    saveAnchor(db, { accountId: bank, date: '2026-03-10', balance: 500, source: 'sync' });
+    spend(-7, { accountId: bank, status: 'pending' });
+    spend(-9, { accountId: unasked });
+
+    const balances = readBalances(db, [bank, chequing, empty]);
+    expect([...balances.keys()]).toEqual([bank, chequing, empty]);
+    const on = (id: string, day: string) => balances.get(id)?.on(day);
+    expect(['2026-01-31', '2026-02-01', '2026-03-10'].map((day) => on(chequing, day))).toEqual([
+      null,
+      1000,
+      900,
+    ]);
+    expect(on(bank, '2026-03-10')).toBe(493);
+    expect(on(empty, '2026-03-10')).toBe(0);
+    expect([...balances.values()].map(({ since }) => since)).toEqual([
+      '2026-03-10',
+      '2026-02-01',
+      null,
+    ]);
+    expect(readBalances(db, []).size).toBe(0);
   });
 
   it('can be asked for in any order', () => {

@@ -1029,3 +1029,123 @@ describe('thousands of files in all the ways banks write them', () => {
     expect(count).toBeGreaterThan(4000);
   });
 });
+
+describe('another reading is never passed over', () => {
+  const askedOf = (text: string) => read(text, 'cash').asked;
+  const several = expect.stringMatching(/^amount several/);
+
+  it('when each of two amounts has a balance of its own', () => {
+    const signed = [
+      ...[
+        '2026-03-01,PAY,137.00,137.00,100.00,100.00',
+        '2026-03-02,SHOP,-27.40,109.60,-20.00,80.00',
+      ],
+      '2026-03-03,RENT,-41.10,68.50,-30.00,50.00',
+    ];
+    const pairs = [
+      ...[
+        '2026-03-01,PAY,,137.00,137.00,,100.00,100.00',
+        '2026-03-02,SHOP,27.40,,109.60,20.00,,80.00',
+      ],
+      '2026-03-03,PAY,,13.70,123.30,,10.00,90.00',
+    ];
+    for (const names of [
+      'Amount (CAD),Balance (CAD),Amount (USD),Balance (USD)',
+      'Billed,Balance,Amount,New balance',
+      'Amount,Balance,Foreign amount,Foreign balance',
+    ]) {
+      expect(askedOf(file(`Date,Description,${names}`, ...signed)), names).toContainEqual(several);
+    }
+    const names = 'Debit,Credit,Balance,Withdrawals,Deposits,Closing balance';
+    expect(askedOf(file(`Date,Description,${names}`, ...pairs))).toContainEqual(several);
+    // One balance is too few to check the other amounts by, and they could be the right ones.
+    const once = [
+      '2026-03-01,PAY,137.00,137.00,100.00,',
+      '2026-03-02,SHOP,-27.40,109.60,-20.00,80.00',
+    ];
+    const both = 'Date,Description,Amount,Balance,Billed,New balance';
+    expect(askedOf(file(both, ...once))).toContainEqual(several);
+    // What is available moves by the same amounts.
+    const available = [
+      '2026-03-01,PAY,,150.00,150.00,170.00',
+      '2026-03-02,SHOP,20.00,,130.00,150.00',
+    ];
+    const plain = 'Date,Description,Debit,Credit,Balance,Available balance';
+    expect(askedOf(file(plain, ...available, '2026-03-03,PAY,,5.00,135.00,155.00'))).toEqual([]);
+  });
+
+  it('but one before each row says nothing about the other amounts', () => {
+    const text = file(
+      ...[
+        'Date,Description,Amount,Opening balance,Balance,Total',
+        '2026-03-01,A,-5.00,90.00,85.00,-6.00',
+      ],
+      ...['2026-03-02,B,-7.00,85.00,78.00,-8.00', '2026-03-03,C,3.00,78.00,81.00,3.00'],
+    );
+    expect(askedOf(text)).toEqual(['sign unproven: 2 of 1']);
+  });
+
+  it('when a balance stays as it is beside a row that is pending', () => {
+    const rows = ['2026-04-17,WIRE,0.00,-20.00,75.00', '2026-04-16,PAY,5.00,0.00,75.00'];
+    const text = file(
+      'Date,Details,Amount,Pending amount,Balance',
+      ...rows,
+      '2026-04-14,PAY,70.00,0.00,70.00',
+    );
+    expect(askedOf(text)).toContain('amount several: 2 of 1');
+  });
+
+  it('when only rows of another width have it, or the row that was checked is cut off', () => {
+    const odd = [
+      '2026-06-10,PAY,41.10,30.00',
+      '2026-06-09,SHOP,-27.40,-20.00',
+      '2026-06-05,WIRE,,-3.65,x',
+    ];
+    expect(askedOf(file('Date,Details,Billed,Amount,Notes', ...odd))).toContainEqual(several);
+    const cut = ['2026-08-26,3613.13,TRANSFER,854.49', '2026-08-25,2758.64,STORE,982.16,1345.42'];
+    const text = file('Posted date,Balance,Payee,Foreign Amount,Billed', ...cut);
+    expect(askedOf(text)).toContain('amount several: 2, 3 of 2');
+  });
+
+  it('when a row lost a cell and its balance adds up as the amount', () => {
+    const rows = [
+      '2026-03-03,PAY,x,0.00,0.00,-36.00,10.00',
+      '2026-03-04,PAY,0.00,-53.00,17.00,17.00,',
+    ];
+    const text = file('Date,Details,Note,In,Out,Balance,Settled', ...rows);
+    const mapping = simpleMapping({ amount: { kind: 'signed', column: 4 }, balance: 5 });
+    const short = text.replace('17.00,17.00,', '53.00,17.00');
+    const { questions } = examine(readTable(short, ','), mapping, today, 'cash');
+    expect(questions.find(({ about }) => about === 'amount')).toMatchObject({ lines: [3] });
+  });
+
+  it('when the days of the other column cannot be read', () => {
+    const names = 'Posting Date,Transaction Date,Description,Amount';
+    const rows = (day: string) => [`${day},2026-03-14,PAY,100.00`, `${day},2026-03-15,SHOP,-20.00`];
+    for (const day of ['30/02/2026', '?', '#REF!']) {
+      expect(askedOf(file(names, ...rows(day))), day).toContain('date several: 2, 3 of 2');
+    }
+    // Nothing is posted yet, so there is no other day.
+    expect(askedOf(file(names, ...rows('Pending')))).toEqual(['sign unproven: 2, 3 of 2']);
+  });
+
+  it('when the commas in days and amounts look like marks between cells', () => {
+    const rows = [
+      'Sep 21, 2026\tSep 22, 2026\tSHOP\t-1,069.92',
+      'Sep 23, 2026\tSep 24, 2026\tRENT\t-1,900.00',
+    ];
+    expect(read(file(...rows), 'cash')).toMatchObject({
+      ...{ mapping: { delimiter: '\t' }, amounts: [-106_992, -190_000] },
+      asked: ['date several: 1, 2 of 2', 'sign unproven: 1 of 2'],
+    });
+  });
+
+  it('and a row whose cells are out of their places does not have a proven sign', () => {
+    const text = file(
+      ...['Date,Details,Total,Running Balance,Paid out,Paid in', '2026-06-10,RENT,11.30 CR,,10.00'],
+      ...['2026-06-08,WIRE,5.00 DR,-56.73,5.00,', '2026-06-06,SAVE,11.30 CR,-51.73,,10.00'],
+      ...['2026-06-05,WIRE,5.00 CR,-61.73,,5.00', '2026-06-04,WIRE,5.00 CR,-66.73,,5.00'],
+    );
+    expect(signOf(read(text, 'cash'))).not.toEqual([]);
+  });
+});

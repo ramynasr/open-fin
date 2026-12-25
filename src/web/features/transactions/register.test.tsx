@@ -2,9 +2,10 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Filter } from '@/shared/filters';
+import type { SavedFilter } from '@/shared/saved-filters';
 import type { TransactionPage, TransactionRow, TransactionTotals } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
-import { renderWithReference, testId } from '@/web/lib/testing';
+import { renderWithReference, testId, typeInto } from '@/web/lib/testing';
 import { AccountTransactions } from './account-transactions';
 import type { RegisterSort } from './queries';
 import { Register } from './register';
@@ -38,13 +39,16 @@ afterEach(() => {
 
 function Harness({ initial, onOpen }: { initial: Filter; onOpen: (row: TransactionRow) => void }) {
   const [filter, setFilter] = useState(initial);
+  const [view, setView] = useState<'review'>();
   const [sort, setSort] = useState<RegisterSort>({ id: 'date', desc: true });
   return (
     <Register
       filter={filter}
-      onFilterChange={(change) =>
-        setFilter((old) => (typeof change === 'function' ? change(old) : change))
-      }
+      view={view}
+      onFilterChange={(change, own) => {
+        setFilter((old) => (typeof change === 'function' ? change(old) : change));
+        if (own) setView(own.view as typeof view);
+      }}
       sort={sort}
       onSortChange={setSort}
       onOpen={onOpen}
@@ -218,7 +222,9 @@ it('drops a request for rows that nobody waits for any more', async () => {
   await rowOf('Harbour Bakery');
   const searches = () => sent.filter(({ path, query }) => path === 'transactions' && query.q);
   const search = (text: string) =>
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: text } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search transactions' }), {
+      target: { value: text },
+    });
   search('rope');
   await waitFor(() => expect(searches()).toHaveLength(1));
   expect(searches()[0]?.signal?.aborted).toBe(false);
@@ -315,4 +321,130 @@ it('does not repeat the name of the account on the cards of its own page', async
   const card = await rowOf('Harbour Bakery');
   expect(card.textContent).toContain('-$12.50');
   expect(card.textContent).not.toContain('Everyday');
+});
+
+it('never leaves the account of its page, whatever the filter or the search says', async () => {
+  const filters: Filter[] = [
+    { exclude: ['accounts'] },
+    { accountIds: [testId(3)] },
+    { accountIds: [testId(1), testId(3)], exclude: ['accounts'] },
+    { accountIds: [testId(3)], except: { accountIds: [testId(1)] } },
+  ];
+  for (const filter of filters) {
+    const sent = serve({ items: [testRow(100)] });
+    renderWithReference(
+      <Register
+        accountId={testId(1)}
+        filter={{ ...filter, flagged: true }}
+        onFilterChange={() => {}}
+        sort={{ id: 'date', desc: true }}
+        onSortChange={() => {}}
+        onOpen={() => {}}
+        onAdd={() => {}}
+      />,
+      createQueryClient(),
+    );
+    await rowOf('Harbour Bakery');
+    const paths = ['transactions', 'transactions/totals'];
+    await waitFor(() => expect([...new Set(sent.map(({ path }) => path))]).toEqual(paths));
+    for (const { query } of sent)
+      expect(query).toMatchObject({ account: testId(1), flagged: 'yes' });
+    // Neither a chip nor the text of the search names an account.
+    expect(screen.queryByRole('button', { name: /Remove.*Account/ })).toBeNull();
+    const search = screen.getByRole<HTMLInputElement>('combobox', { name: 'Search transactions' });
+    expect(search.value).toBe('is:flagged');
+    cleanup();
+  }
+});
+
+it('does not run a search for another account on the page of one', async () => {
+  const sent = serve({ items: [testRow(100)] });
+  renderWithReference(<AccountTransactions accountId={testId(1)} />, createQueryClient());
+  await rowOf('Harbour Bakery');
+  const search = screen.getByRole('combobox', { name: 'Search transactions' });
+  for (const text of ['-account:Everyday', 'account:"Travel card"', '-account:none']) {
+    fireEvent.change(search, { target: { value: text } });
+    fireEvent.blur(search);
+    expect(await screen.findByText(/This search has not run/)).toBeTruthy();
+  }
+  fireEvent.change(search, { target: { value: 'rope' } });
+  await waitFor(() => expect(listed(sent)).toHaveLength(2));
+  expect(listed(sent).map(({ account }) => account)).toEqual([testId(1), testId(1)]);
+});
+
+const saved: SavedFilter[] = [
+  { id: testId(50), name: 'Flagged', pinned: true, filter: { flagged: true } },
+  {
+    id: testId(51),
+    name: 'Tea to do',
+    pinned: false,
+    filter: { text: 'tea', view: 'review' },
+  },
+];
+const searchBox = () => screen.getByRole<HTMLInputElement>('combobox', { name: /^Search/ });
+
+it('applies a saved filter with its view of what is left to review', async () => {
+  const sent = stubServer(
+    ({ path }) => (path === 'transactions' ? { items: [], nextCursor: null } : noTotals),
+    saved,
+  );
+  show({ flagged: true });
+  const pin = await screen.findByRole('button', { name: 'Flagged' });
+  expect(pin.getAttribute('aria-current')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: 'Saved' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Tea to do' }));
+  const query = { q: 'tea', view: 'review', sort: 'date', order: 'desc', limit: '200' };
+  await waitFor(() => expect(listed(sent).at(-1)).toEqual(query));
+  expect(sent.at(-1)?.query).toMatchObject({ q: 'tea', view: 'review' });
+  expect(searchBox().value).toBe('tea');
+  expect(pin.getAttribute('aria-current')).toBeNull();
+  // One without a view takes it away again.
+  fireEvent.click(pin);
+  await waitFor(() => expect(listed(sent).at(-1)).not.toHaveProperty('view'));
+});
+
+it('drops what is being typed when a saved filter is applied', async () => {
+  const sent = stubServer(
+    ({ path }) => (path === 'transactions' ? { items: [], nextCursor: null } : noTotals),
+    saved,
+  );
+  show({ text: 'milk' });
+  const pin = await screen.findByRole('button', { name: 'Flagged' });
+  await waitFor(() => expect(searchBox().value).toBe('milk'));
+  typeInto(searchBox(), 'milk bread');
+  fireEvent.click(pin);
+  expect(searchBox().value).toBe('is:flagged');
+  expect(pin.getAttribute('aria-current')).toBe('true');
+  // Longer than the pause after which a search runs.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+  expect(listed(sent).at(-1)).toMatchObject({ flagged: 'yes' });
+  expect(listed(sent).at(-1)).not.toHaveProperty('q');
+  expect(pin.getAttribute('aria-current')).toBe('true');
+});
+
+it('does not wait for the list and its totals to save a filter', async () => {
+  let isSlow = false;
+  const names: string[] = [];
+  const list = [...saved];
+  stubServer(({ path, body }) => {
+    if (body) {
+      const { name } = body as SavedFilter;
+      names.push(name);
+      list.push({ id: testId(60), name, pinned: false, filter: { flagged: true } });
+      isSlow = true;
+      return { id: testId(60) };
+    }
+    // Whatever the page asks for after this never comes.
+    if (isSlow) return new Promise(() => {});
+    return path === 'transactions' ? { items: [], nextCursor: null } : noTotals;
+  }, list);
+  show({ flagged: true });
+  await screen.findByRole('button', { name: 'Flagged' });
+  fireEvent.click(screen.getByRole('button', { name: 'Saved' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Save this filter…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Save this filter' });
+  fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Again' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(names).toEqual(['Again']);
 });

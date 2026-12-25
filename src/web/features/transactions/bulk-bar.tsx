@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, Ellipsis, FlagOff, Shapes, Tags, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import { none } from '@/shared/filters';
 import { transactionFlags } from '@/shared/lists';
@@ -22,7 +22,8 @@ import {
   DropdownMenuTrigger,
 } from '@/web/components/ui/dropdown-menu';
 import { Textarea } from '@/web/components/ui/textarea';
-import { useCreateTag } from '../tags/api';
+import { useIsHere } from '@/web/lib/use-is-here';
+import { useCreateTag, useIsCreatingTag } from '../tags/api';
 import { useLinkLines } from '../transfers/api';
 import { FlagMark, flagColours } from './cells';
 import {
@@ -31,6 +32,7 @@ import {
   describeLeftSides,
   useBulkChange,
   useBulkDelete,
+  useExport,
 } from './queries';
 import type { Selected } from './use-selection';
 
@@ -74,6 +76,7 @@ export function BulkBar({ selected, onDone }: BulkBarProps) {
   const onSaved = isEverything ? onDone : undefined;
   const change = useBulkChange();
   const remove = useBulkDelete();
+  const save = useExport();
   const link = useLinkLines();
   const [form, setForm] = useState<FormName | null>(null);
   const [isConfirming, setConfirming] = useState(false);
@@ -125,7 +128,7 @@ export function BulkBar({ selected, onDone }: BulkBarProps) {
         <DropdownMenuTrigger render={<Button variant="outline" size="sm" disabled={isBusy} />}>
           <Ellipsis aria-hidden /> More
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuContent align="end" className="w-56" data-bottom-bar>
           <DropdownMenuItem onClick={() => openForm('payee')}>Change payee</DropdownMenuItem>
           <DropdownMenuItem onClick={() => openForm('notes')}>Change notes</DropdownMenuItem>
           <DropdownMenuItem onClick={() => apply({ reviewed: false })}>
@@ -166,6 +169,10 @@ export function BulkBar({ selected, onDone }: BulkBarProps) {
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => apply({ excludeFromReports: false })}>
             Count in reports
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem disabled={save.isPending} onClick={() => save.mutate(target)}>
+            Export as CSV
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onClick={() => void askOrDelete()}>
@@ -261,13 +268,7 @@ function BulkForm({
   onSubmit,
   onClose,
 }: BulkFormProps) {
-  const isHere = useRef(false);
-  useEffect(() => {
-    isHere.current = true;
-    return () => {
-      isHere.current = false;
-    };
-  }, []);
+  const isHere = useIsHere();
   const [draft, setDraft] = useState<BulkChanges>({});
   const [isMissing, setMissing] = useState(false);
   const createTag = useCreateTag();
@@ -289,10 +290,11 @@ function BulkForm({
       submitLabel={submit}
       size="sm"
       pending={pending}
+      submitDisabled={useIsCreatingTag()}
       errors={[isMissing ? missing : error].flatMap((message) => message ?? [])}
       onSubmit={() => {
         const changes = readyChanges(name, draft);
-        if (changes) onSubmit(changes, () => isHere.current);
+        if (changes) onSubmit(changes, isHere);
         else setMissing(true);
       }}
     >

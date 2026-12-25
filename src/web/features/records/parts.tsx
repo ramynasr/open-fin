@@ -20,7 +20,7 @@ import {
   DropdownMenuTrigger,
 } from '@/web/components/ui/dropdown-menu';
 
-const plural = (count: number, one: string, many = `${one}s`) =>
+export const plural = (count: number, one: string, many = `${one}s`) =>
   `${count.toLocaleString('en-CA')} ${count === 1 ? one : many}`;
 
 /** How often a record is used, as a link to the transactions that use it. */
@@ -78,9 +78,16 @@ export function RowMenu({
   autoFocus = false,
   onAutoFocus,
   isBusy = false,
+  shortcut,
+  id,
   children,
 }: {
   name: string;
+  /**
+   * Opens the menu of the active row, for a table whose `keyHelp` says so. It is then no Tab stop, and
+   * the focus goes back afterwards to where it was: to the table after the key, or else to the button.
+   */
+  shortcut?: string;
   /**
    * Takes the focus once this is true, or as the row appears, when the row that had it is gone. For
    * a record that was put elsewhere, or that others were merged into.
@@ -90,6 +97,8 @@ export function RowMenu({
   onAutoFocus?: () => void;
   /** While the rows are out of date after a change, nothing can be done to them. */
   isBusy?: boolean;
+  /** Of the button. */
+  id?: string;
   children: ReactNode;
 }) {
   const button = useRef<HTMLButtonElement>(null);
@@ -106,9 +115,27 @@ export function RowMenu({
     if (autoFocus) takeFocus();
   }, [autoFocus]);
 
+  const openedFrom = useRef<HTMLElement>(null);
+  /** The key leaves the focus on the table, whose keys go on working once the menu is closed again. */
+  const noteOpener = () => {
+    const table = button.current?.closest('table') ?? null;
+    openedFrom.current = document.activeElement === table ? table : null;
+  };
+  const menu = useRef<HTMLElement>(null);
+  /**
+   * Only while nothing else has the focus: the menu fades out, and by the time it is gone a dialog
+   * that it opened may have it, or the menu of another row, which would close without it.
+   */
+  const backToOpener = () => {
+    const { activeElement } = document;
+    const isFree = activeElement === document.body || menu.current?.contains(activeElement);
+    return isFree && !document.querySelector('[role$=dialog]') ? openedFrom.current : false;
+  };
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
+        id={id}
         render={
           <Button
             ref={button}
@@ -116,12 +143,26 @@ export function RowMenu({
             size="icon"
             className="max-md:size-10"
             aria-label={`Actions for ${name}`}
+            {...(shortcut && {
+              onClick: noteOpener,
+              tabIndex: -1,
+              'aria-keyshortcuts': shortcut,
+              title: `Actions (${shortcut})`,
+            })}
           />
         }
       >
         <Ellipsis />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56 max-md:[&_[role=menuitem]]:min-h-10">
+      <DropdownMenuContent
+        align="end"
+        // Kept once it is gone, as that is when it is asked for.
+        ref={(element) => {
+          if (element) menu.current = element;
+        }}
+        finalFocus={shortcut ? backToOpener : undefined}
+        className="w-56 max-md:[&_[role=menuitem]]:min-h-10"
+      >
         <IsBusy value={isBusy}>{children}</IsBusy>
       </DropdownMenuContent>
     </DropdownMenu>

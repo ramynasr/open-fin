@@ -32,11 +32,15 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   reference.ts         the lists of accounts, categories, tags and payees behind the pickers
   reports.ts           report data from ledger lines; see "Reports"
   comparison.ts        what a period is compared with; see "Comparing periods"
+  goals.ts             the arithmetic of goals; see "Goals"
+  search/              the text of the search box, to and from a filter; see "Search"
+  csv.ts               writes CSV files that a spreadsheet reads safely
   names.ts             the keys that keep names unique, and accent-free text for searching
   rules.ts             what a rule is, and the engine that runs rules; see "Rules"
   text-pattern.ts      regular expressions that somebody typed, matched in linear time
   exclusions.ts        what a new category does to the exclusions of a line
   recurrence.ts        the dates on which something that repeats falls due; see "Recurring"
+  projection.ts        what accounts will hold, day by day; see "Projected balances"
   <feature>.ts         request/response schemas and types for one feature
 src/db/
   schema/<feature>.ts  Drizzle tables (complete schema lands in the foundation PR)
@@ -100,13 +104,16 @@ Requests for any other host name are refused, and so are changes sent by another
   reviewed state, flag and recurring link are the parent's; tags and exclusions of the parent
   apply to every row as well.
 - **Category kind**: `income`, `expense` or `transfer`; children inherit from the root.
-  Uncategorized lines take their kind from their sign.
+  Uncategorized lines take their kind from their sign, and one of zero is spending. The category
+  decides first, and the sign only where there is no category to decide: a line of zero in an income
+  category still counts as income.
 - **Inclusion flags**: accounts and lines each carry `exclude_from_plan` and
   `exclude_from_reports`. A line counts in reports when neither its own nor its account's
   reports flag is set; same for the plan. A line gets both flags with a transfer category, whether
   it is created, recategorised, linked or imported, and loses those again, but no others, when it
   stops being a transfer. The parent of a split has no category, so it gets none of this.
-  When the owner clears one, the line counts there by its direction: out as spending, in as income.
+  When the owner clears one, the line counts there by its direction: out as spending, in as income. One
+  of zero counts as spending, because `direction` finds it with `out`.
 - **Netting**: spending for a group is `-sum(amount)` over expense-kind lines, so refunds reduce
   spending. Income is `sum(amount)` over income-kind lines.
 - **Transfers**: two lines on two accounts linked through `transfers`, one with money out and one
@@ -197,7 +204,9 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
 - `text` finds accents and capitals either way: "epicerie" finds "ÉPICERIE". Other searches do the
   same with the SQL function `fold(column)` and `foldText(text)`.
 - Compare a column with a list of ids through `inIds`, not `inArray`, which fails on long lists.
-- Balances come from `accountBalance` and `balanceSeries`, which ignore exclusions.
+- Balances come from `accountBalance` and `balanceSeries`, which ignore exclusions. For several
+  accounts, `readBalances(db, accountIds)` reads all of them at once and then gives the balance of any
+  day, and the day the records of each account begin. `balancesOf` is the same for a list of days.
 - The register lists transactions, not lines: `parent_id is null and deleted_at is null`. A filter
   finds lines, so it may find only some parts of a split: the row then shows what those parts add up
   to (`matchedAmount`). `matchedTransactions(db, filter)` is that list as a subquery, to sort and page
@@ -251,7 +260,9 @@ can add the other side too. Never insert into `transfers` directly.
   from then on, like moving the transaction there by hand does.
 - `transfer_rejections` holds the pairs that the owner turned down or unlinked, in the order they
   had then. `undoLink` takes a link back without that, and is only for Undo. It brings the categories
-  back too, unless one was changed since.
+  back too, unless one was changed since. `linkWithUndo` links and returns what `undoLink` needs: the
+  category each line had, and the one that linking gave it, which cannot be worked out later because
+  the amounts may have turned round.
 - `suggestTransfers` offers opposite amounts in one currency, on two accounts and at most five days
   apart, that are not linked and have no other category set by hand. Each line is in one suggestion
   at most: that of the closest date, whichever side came first, and then of the older line, which is
@@ -308,8 +319,8 @@ goes through `refuseTakenName` from `src/server/lib/names.ts` first, which does 
 never refused: `payeeIdFor(db, name)` in `src/server/lib/payees.ts` finds the one with its key, or adds
 one.
 
-**Periods.** "Prior period" always comes from `priorRange` or `comparePeriod`, which compare finished
-periods whole and the one in progress with the same days of its counterpart; see "Comparing periods".
+**Periods.** "Prior period" always comes from `comparePeriod`, or `compareRange` for the dates of a
+filter, which compare finished periods whole and the one in progress with the same days of its counterpart; see "Comparing periods".
 Move a date with `addMonths` and a period key with `addPeriods`. Stored date ranges are a
 `DateRangeSpec`, resolved when read.
 
@@ -359,13 +370,50 @@ preview showed. `runRules` does the same for a single row, without the pauses an
 - `match_count` counts the transactions a rule decided something about, in real runs only, never in a
   preview. The demo data makes these counts up, like everything else in it.
 
+In the browser, `src/web/features/rules/` has the page, the form and the preview. `useRuleFrom` opens
+the form for a rule like a transaction, as does `/settings/rules?like=<transaction id>`, and
+`/settings/rules?rule=<id>` opens that of a stored one. Whatever
+changes existing transactions shows a preview first, and its button states the count; there is no undo.
+
+- Every rule comes with a `version`, which stands for what its form holds. A change, a switch and a move
+  send the one they were shown, and get a 409 `rule_changed` when the rule is another by now, so a form
+  that is out of date never takes back what another window did. It keeps what was typed and offers to
+  load the rule again. Moving a rule, using it or turning it on or off leaves its version as it is.
+- The form never drops a condition by itself: when all accounts of a rule are gone, it asks which to look
+  in now.
+- `useOfferRule` gives a function to call after the owner has given a transaction another category, or
+  taken it away. It asks `GET /api/rules/offer`, where `planOffer` in
+  `src/server/features/rules/offer.ts` says what to offer.
+
+**What an offer promises.** "Always" is only offered for a rule that was tried: `runOnDrafts`, the same
+step an import goes through, runs with it over the bank's text of the transaction, once with each payee
+that an import can give that text. A rule above it that also looks at the amount or the account must
+not be able to decide otherwise for another amount. When nothing passes, the offer is the filled-in
+form, and no message says "always".
+
+- A rule there is only gets another category, and only when it is on, looks for a text alone, does not
+  stop the others and does nothing else than give a category, or a name to the payee, which the message
+  then says. Otherwise there is a new rule above all others. "Always" never turns a rule on or moves one.
+- The new rule also wins over an older one for some amounts or accounts. The message says that it goes to
+  the top, and names those rules (`over`).
+- A rule with a pattern is never changed, because a large import may leave it out. One that looks for a
+  pattern in the payee is taken to fit, because the import can give a name that no one knows yet.
+- With a bank text the rule looks for that. One for the payee is only made where there is no text.
+- After an entry by hand the offer is about entries by hand, and says so. It changes no rule that names
+  payees for imports; the next import that files such a row otherwise has an offer of its own.
+  The rule also looks at imports that come with that name, and the message says that too.
+- An imported row without any text gets the form: the next one like it has no payee to go by.
+- It is worked out again when the owner says yes. If another rule is needed by then, it asks once more.
+
 **Rules never hold up the server.** They run over every transaction, on the one thread there is.
 
 - What a rule costs is counted in steps (`Work`), not in time, so it does not depend on how busy the
   machine is. After every slice of about 20 ms other requests get their turn.
-- One rule may take a second or two and all of them together some ten. Beyond that a preview or a run
-  answers 422 `rule_too_slow` and names the rule in `details.ruleId`. An import leaves that rule out for
-  all of its rows, not only for those that were left, and goes on.
+- One rule may take a second or two and all of them together some ten. A rule that needs more is left
+  out for all rows, not only for those that were left, and the others go on: in an import, a preview
+  and a run alike. `slowRuleIds` names it. Only when it is the one that is previewed or run by itself is
+  the answer 422 `rule_too_slow`, with its id in `details.ruleId`; that one always gets its own second
+  or two, whatever the others took.
 - A preview stops when whoever asked for it has left. Give `previewRules` the signal of the request.
 - A rule is refused when it is saved with patterns that are too large, by themselves or together. There
   is room for 300 rules, and the lists in a rule have limits too. It adds at most 10 tags, because each
@@ -477,6 +525,11 @@ sending the old one. An account that is deleted
 stays in the rules for it: such a rule finds nothing there, and the owner is told. Tell others with
 `emitChanged(db, ids)`. Ids inside longer text, such as a `dedupe_key`,
 are not replaced.
+
+*Two transactions that become one*, as when an import finds that a row is there twice: what points to the one that
+goes has to move to the one that stays before it is deleted. That includes the link of a goal's entry
+(`goal_entries.transaction_id`), which the database would otherwise only empty. **This is not done yet:**
+nothing merges transactions so far. The import is to do it where it merges them, with a test.
 
 **Seed modules.** Add `src/db/seed/<feature>.ts` exporting `(context: SeedContext) => void` and list it
 in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.random`, never the clock
@@ -700,11 +753,15 @@ needs:
   show, a `code`, the `details` if there are any, and the `status`, which is 0 (`unreachable`) when
   the server did not answer. Queries try again by themselves, except after a 4xx. Requests are also
   sent while the browser is offline, because the server is often the same machine. A download is a
-  plain link to the endpoint, `<a href="/api/…" download>`, not a `send()`.
+  plain link to the endpoint, `<a href="/api/…" download>`, not a `send()`. Only one that has to say
+  more than a URL holds, such as the selected rows, is a POST: see `useExport` in the queries of the
+  register.
 - Accounts, categories, tags and payees for pickers and names come from `useReference()`, one query
   for the whole app; never fetch these lists again. It includes closed and hidden records, so that
   an old transaction can name them: leave those out wherever something new is chosen.
-- Forms: `react-hook-form` + zod resolver using the shared schema.
+- Forms: `react-hook-form` + zod resolver using the shared schema. The form of a rule is an exception and
+  keeps its values itself: they are texts and choices that `readValues` turns into the nested conditions
+  and actions of a rule, and the preview needs that whole rule after every keystroke.
 - Search params are text: `?page=2` gives `'2'`, and nothing is taken for JSON. Keep them as text in
   `validateSearch` too, and convert them in the page: after a conversion there, a `Link` to the same
   URL is no longer marked as active. A page declares its own params with `ownSearch`
@@ -724,13 +781,14 @@ invented data in all its states.
 
 | Component | Use it for |
 |---|---|
-| `DataTable` | Every list of records: sorting, selection, sections, sub-rows, loading on scroll, cards below 640 px |
-| `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list. `pending` from the press on Save until the answer: after "Discard changes" nothing may be written, so a form that waits for something before it sends the record adds `formState.isSubmitting` |
+| `DataTable` | Every list of records: sorting, selection, sections, sub-rows, loading on scroll, cards below 640 px. When the selected rows go and none are left, the focus goes to the first link or button of its empty state |
+| `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list. One press counts at a time (`useOnePress`), if `onSubmit` returns the promise of `handleSubmit`. `pending` from the press on Save until the answer: after "Discard changes" nothing may be written, so a form that waits for something before it sends the record adds `formState.isSubmitting` |
 | `Field` | A control in a form with its label, a hint, and what is wrong with it |
 | `ConfirmDialog` | Asking before an action; `typeToConfirm` when it cannot be undone |
 | `StatCard`, `DeltaBadge` | One headline figure; how a figure compares, and whether that is good |
 | `ProgressBar` | A figure against a target: a `limit` such as a tracker, or a `goal` |
 | `SegmentedControl` | Switching between two to five views of the same thing |
+| `LabelledSelect` | One choice out of a list too long for that, without a search |
 | `InlineEdit` | Editing one piece of text in place, for example in a table cell |
 | `ColorSwatchPicker`, `IconPicker` | The colour and icon of a category or tag. Store the keys they return |
 | `Money` | Every amount on a page. `tone="direction"` colours money in |
@@ -739,7 +797,7 @@ invented data in all its states.
 | `MonthSwitcher` | The month a page is about, within `min` and `max` |
 | `DateRangePicker` | The dates a report or filter covers: presets, two dates, or a range that moves |
 | `AccountPicker`, `CategoryPicker`, `PayeePicker` | Choosing one record, or several with `multiple` |
-| `TagPicker`, `SingleTagPicker` | Choosing tags, shown as chips; `onCreate` lets the owner add one, with `useCreateTag()` from `features/tags/api.ts`. Choosing one tag |
+| `TagPicker`, `SingleTagPicker` | Choosing tags, shown as chips; `onCreate` lets the owner add one, with `useCreateTag()` from `features/tags/api.ts`; the form then blocks its Save with `useIsCreatingTag()`, as the tag is not in it until it is made. Choosing one tag |
 | `PayeeInput` | The payee of a transaction: completes known names, accepts new ones |
 | `FilterBar` | The filters of a page, with a chip for each active one. See "Filters" below |
 | `ChipRow` | Chosen things, each with a button to take it off |
@@ -757,7 +815,7 @@ invented data in all its states.
 - The pickers load their own records. They leave out closed and hidden ones unless `includeHidden` is
   set, but always show one that is already chosen. `CategoryPicker` adds transfer categories with
   `includeTransfers`; with `withDescendants` a chosen category covers everything under it. `allowNone`
-  offers "Uncategorised" or "Untagged", whose value is `none` from `src/shared/filters.ts`.
+  offers "Uncategorised", "Untagged" or "No payee", whose value is `none` from `src/shared/filters.ts`.
   `offers` leaves out more, for example the record that is being replaced.
   They take all that a `Controller` gives, like the fields below. To let one take the place of a
   text that was pressed, for example in a table cell, give it `defaultOpen` and `onClose`; a
@@ -784,7 +842,8 @@ invented data in all its states.
   rows are loaded, and before that the table offers it.
 - A control in a cell gets a key with `aria-keyshortcuts="T"`, which presses it in the active row, and
   `tabIndex={-1}`, because the table is one Tab stop. Say what the keys do in `keyHelp`, which screen
-  readers read out with the table, and in the control's `title`.
+  readers read out with the table, and in the control's `title`. The cards of a narrow screen have
+  controls of their own, so say in `cardKeyHelp` which keys those take.
   Reset the selection when the query changes, and call `pruneSelection` when a complete list
   refreshes without some of its rows. A list with pages may do so too if a refresh loads as many pages
   as before. Give the query as `queryKey` too, so that the table goes back to
@@ -802,6 +861,8 @@ invented data in all its states.
 One model, `Filter` in `src/shared/filters.ts`, serves the register, reports, spending and trackers. Its
 fields are those of `LedgerFilter`, except that `dates` is a rule and `toReview` is missing. Parts combine with AND, values
 inside a part with OR. `exclude` names the lists of ids that are turned around: everything but these.
+`except` leaves out records beside the ones a list includes. Read and change both through `pickedIn` and
+`withPicked`, which hide the two ways to say it.
 
 A page keeps its filter in the URL:
 
@@ -826,23 +887,36 @@ validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 're
 |---|---|---|
 | `q` | `coffee` | Text in the payee, notes or bank text |
 | `account`, `category`, `tag`, `payee` | `<id>.<id>` | Any of these; a category includes all under it |
-| | `<id>.none` | Also what has no category or tag. `category` and `tag` only |
-| | `not.<id>` | Everything but these |
+| | `<id>.none` | Also what has no category, tag or payee. Not for `account` |
+| | `own_<id>` | Only what is directly in the category. `category` only |
+| | `not.<id>`, `<id>.not.<id>` | Everything but these; the first but not the second |
 | `date` | `2026-01-01..2026-03-31`, `2026-01-01..` | Between two dates; since a date |
 | | `last-3-month`, `recent-2-quarter`, `all` | Full periods; the current one and those before it; up to today |
 | `amount` | `1000..5000`, `1000..`, `..5000` | Size in minor units, whichever way the money went |
 | `status`, `kind` | `pending`, `income.transfer` | |
 | `reviewed`, `flagged` | `yes`, `no` | |
+| `direction` | `in`, `out` | Above zero, or not |
+| `counts` | `income`, `expense` | What a line counts as in reports, so nothing that is left out of them |
+| `reports` | `yes`, `no` | Whether a line is in reports |
 
 - A page must not use these names for anything else. The same filter always gives the same text.
 - The page leaves out a part it cannot read. The API refuses it with a 400, because without it the
   request would match more records than were asked for. Use `filterQuery` for a query and
   `filterSchema` for a body or a stored filter; never `filterFromParams` on the server.
-- `types` chooses what the panel offers. A chip shows every active part all the same, so nothing
-  filters a page unseen.
+- The register says which parts it left out, from `unreadableParams`: a link with dates the wrong way
+  round must not pass for a list of every date. Its route keeps their names in a param `ignored`.
+- `types` chooses what the panel offers. Without it, that is everything but Direction, Counts in
+  reports as, and In reports, which are in `allFilterTypes`. A chip shows every active part all the
+  same, so nothing filters a page unseen.
 - No `date` means every date, also future ones; `all` ends today.
-- A URL holds about 420 ids, because the server refuses headers over 16 KB. Longer lists of ids, for
-  example the rows of a bulk action, go in the body of a request.
+- A filter in a query names at most 300 records and has 300 characters of text, so that it fits in a
+  URL. Over that, `filterQuery` answers 400 with the reason, and `tooMuchFor(filter)` gives it to a form
+  beforehand. A schema for a filter to store has the same limit, with `.superRefine(refuseTooMuch)`. What
+  is stored is read whatever its length: deleting a category puts the ones under it in its place.
+  Longer lists of ids, for example the rows of a bulk action, go in the body of a request. The server
+  takes headers up to 64 KB, or Node would drop such a request without a word.
+- On the page of an account, `inAccount(filter, id)` puts the account in every request, whatever the
+  filter says about accounts. The panel, the chips and the search do not offer any there.
 
 A new field of `Filter` needs a param in `src/shared/filters.ts`, and a type, a chip and a control in
 `filter-chips.ts` and `filter-bar.tsx`. It is a type error until it has them. What only one page
@@ -876,6 +950,51 @@ validate('query', ownQuery.and(filterQuery));
 `onChange` of `FilterBar` gets a filter or a function that makes one from the filter there is by then,
 like the setter of `useState`. The changed values of `extra` are its second argument.
 
+### Search
+
+The search box of the register is the whole filter as text, for example
+`tea category:groceries amount:>50 date:this-month`. The box, the chips and the URL are three views of
+one `Filter`. `src/shared/search/` has no state and no requests:
+
+- `parseSearch(text, { names, today })` takes any text and gives `{ filter, problems }`. A problem has a
+  `start`, an `end` and a message. What it does not understand is always a problem, never left out or
+  searched for as text. That goes for what is next to a term as well: `(category:food)`,
+  `category :food`, `amount:1 234`, `amount:50 to 100` and `amount:>50 <100`. In quotation marks, all of
+  these are text. Do not run a search that has problems.
+- `printSearch(filter, names)` writes a filter, and reading that gives the same filter. A name that is
+  not unique gets the category above it, or `#<id>` when that does not help either. A closed or hidden
+  record is only meant when no visible one can be.
+- `searchNames(reference)` is the index of names. `suggest(text, caret, …)` completes what is typed.
+
+| Term | Meaning |
+|---|---|
+| `tea`, `"note: tea"` | Text, found as one piece. A quotation mark inside quotes is written twice |
+| `category:`, `payee:`, `tag:`, `account:` | Names, with commas for any of them. `none` is without one, but not for `account:` |
+| `category:"Food > Other"`, `category:=food` | By its place in the tree; only what is directly in it |
+| `-category:fuel` | Everything but these. It can stand beside `category:` |
+| `amount:50`, `>50`, `<=20`, `50..100` | A size without a sign. Several terms narrow each other. `12,50` is 12.50 |
+| `date:this-month`, `last-3-months`, `recent-3-months`, `ytd`, `all` | Stored as a rule that moves with today |
+| `date:today`, `2026-03`, `2026-q1`, `2026`, `>2026-03-01`, `2026-01-15..` | Stored as dates. An open end is today, or has no limit when it starts later than that |
+| `kind:income`, `spending`, `transfer` | The kind of category |
+| `is:pending`, `not:reviewed` | The states in `states` of `fields.ts`, which has every word there is |
+
+A new field of `Filter` needs a term here too, or `printSearch` would lose it. Add it to `randomFilter` in
+`search.test.ts`, which then fails until the parser and the printer agree.
+
+**Saved filters** are kept in `saved_filters` as `registerFilterSchema` has them: dates as a rule, and with
+the view of what is left to review. One that can no longer be read is listed with `filter: null`, to be
+replaced or deleted. `storedIds` in `src/server/lib/reassign.ts` keeps their ids up to date; a deleted
+account goes from them with `forgetAccount`. A merge can make a filter ask for what it leaves out, as in
+"Food but not Food", which finds nothing. `withoutConflicts` in `src/server/lib/filter-conflicts.ts` then
+takes one of the two out, also where a category above or below is the cause. It is what the filter leaves
+out, unless the filter asks for all around that as well: then it would find more than it should. The answer
+to the merge names these filters and reports in `adjusted`, and the app tells the owner to look at them.
+The page of one account does not offer them, because they are for all
+accounts. `NameDialog` in `src/web/components/` asks for the name of a filter or a report.
+
+**The export** is described in `docs/transaction-export.md`. `exportTransactions` takes a filter and
+`exportTarget` the target of a bulk action. `src/shared/csv.ts` writes every CSV file of the app.
+
 ## Reports
 
 `src/shared/reports.ts` turns ledger lines into report data. It is pure, so any feature can use it, on
@@ -902,9 +1021,8 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - A range of more than 240 periods is shown from its first line to its last. By day, that is more than
   366. A report with averages takes its periods from `periodsShown` instead: without a limit, or with
   too many, they go from the day the records begin until today, so that months before the first line
-  of a filter count as zero. An older line, from an account that is left out of reports but shown,
-  makes them begin earlier, and a line dated after today makes them end later. The limits that the
-  range does have still cut them off.
+  of a filter count as zero. A line from before that day makes them begin earlier, and one dated after
+  today makes them end later. The limits that the range does have still cut them off.
 - Code can also ask for the bucket `day`, for a running total. The API and `/reports` do not offer it.
 - A `Report` has a section per currency, the default one first and none for a currency without lines.
   Each has a `total`, one figure per period, and `groups` with a figure per period and their
@@ -918,17 +1036,29 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   the category above, it could not be told apart from its neighbours.
 - A `Drill` names one figure. `reportLines` gives exactly its lines and `sumLines` their amount.
   `registerFilter` makes the `filter` that shows them in the register. The register always lists
-  excluded rows as well, and splits whole. `isExact` is false when the filter finds still more, because
-  it cannot say what the figure is of, such as "no payee" or refunds only.
+  splits whole. `isExact` is false when the filter finds other lines still: for two conditions on tags
+  that do not fit in one list, and for a figure without lines because the filter contradicts it. True
+  is a promise: the list has exactly the lines behind the figure. It gives null, and there is no link to
+  offer, for a figure the report cannot have (a quarter in a report by month, refunds of income), for a
+  period outside its range, and for a filter with more records than the API takes. Offer no link for a
+  figure without lines either. `register-links.test.ts` checks this for every kind of figure.
 - `GET /api/reports` takes the config and the shared filter as its query and gives a `Report`.
   `GET /api/reports/lines` takes a drill-down as well (`currency`, `period`, `part`, `group`), with
-  `cursor` and `limit`. Both read the ledger once. Without a `date` they cover every date; the page
-  fills in last month, or the last 12 for net income.
+  `cursor` and `limit`. Both read the ledger once. Without a `date` they cover every date, also those to
+  come; the page fills in last month, or the last 12 for net income.
+- `GET /api/reports` and its export also take `compare`, and then read the ledger once more for the other
+  dates. That needs a `date`, which may be `all`: without one it answers 400, because a report of every
+  date also counts what is still to come, and a comparison stops at today.
+- The server says which dates a figure covers, and the browser never works them out again: its day or time
+  zone may be another. To open the lines of a compared figure, take `range` or `comparison.other` of
+  the report, as `drillFilter` does.
 - `excluded: 'show'` counts what is normally left out as well: lines of accounts or transactions that are
   out of reports, transfers among them. A transfer counts as spending when money goes out and as income
   when it comes in. Only then does a figure have `leftOut`, the number of such lines among those of its
   `amount`, and `leftOutRefunds`, the same for refunds shown apart. The page says so above the figures
-  and beside each group.
+  and beside each group. `registerFilter` then finds what is left out too: by the `kinds` of the lines, so
+  give it those of `ReportLinesPage`. With transfers on one side of a report it is only exact when the
+  filter also says which way the money went.
 - A share or a change in percent comes from `shareOf` in `src/shared/rounding.ts`, and is shown with
   `shareText`. It is rounded once, from the exact ratio to the tenth of a percent that is shown, halves
   away from zero. Never round it on the way. Only the donut works out its own, in whole percents, also
@@ -936,16 +1066,18 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - Averages come from `src/shared/report-table.ts`, for the screen, the file and paper alike.
   `fullPeriods` gives the periods that are over, and that both the dates and the records cover from the
   first day to the last: a month in progress, cut short by the dates, or from before the records begin
-  is not in an average. The day they begin is `since` in the answer. A period without lines counts as
-  zero. The result is rounded to the nearest cent, halves away from zero.
+  is not in an average. The day they begin is `since` in the answer: that of the first line in the
+  accounts that the report counts, so with `excluded=show` also in those left out of reports. A period
+  without lines counts as zero. The result is rounded to the nearest cent, halves away from zero.
 - The `period` of a drill-down may be several, `2026-01..2026-11`. That opens the lines behind an average.
 - `GET /api/reports/export` takes the same query with a `layout`. `flat` has a row per group and period,
   `nested` a row per group and sub-category with a column per period. Files are UTF-8 with a byte order
   mark, so that spreadsheets read accents, with CRLF line ends (RFC 4180), ISO dates, plain decimals and
   the currency in a column. `src/shared/csv.ts` puts an apostrophe before text that a spreadsheet would
-  run as a formula; amounts are written as numbers and never get one. The apostrophe stays in the file:
-  a payee called "-Fees" comes back as "'-Fees" when the file is imported again. Use `toCsv` from there
-  for any other CSV file the app writes, or `csvStart` and `csvLine` for one written bit by bit.
+  run as a formula; amounts are written as numbers and never get one. A spreadsheet shows the apostrophe:
+  a payee called "-Fees" is "'-Fees" there. `readCsvText` takes it off again when the app reads such a
+  file. Use `toCsv` from there for any other CSV file the app writes, or `csvStart` and `csvLine` for one
+  written bit by bit.
 - Two sub-categories can have one name, so both layouts have a `Parent` and a `Group id` beside `Group`.
   Net income has no groups, so there both are empty on every row, as they are on `Refunds` and `Total`.
   Refunds shown apart are a row of their own in `nested`, of the kind `Refunds`, and a column in `flat`.
@@ -959,11 +1091,48 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   as `/reports`. Anything in a `.paper` is light whatever the theme, and prints on landscape pages.
   `/reports` itself prints its totals, what they cover and a line that points there, because its tables only draw the
   rows in sight.
+- `compare` sets a report beside one of other dates: `prior`, `last-year`, or two dates of the owner's
+  choice, `2025-01-01..2025-03-31`. The API, the URL and a saved report write it the same way
+  (`rangeComparison`), so the first two move along with the dates. Two dates in the wrong order are a 400.
+  The answer then has a `comparison`, with the `other` dates or why there are none (`missing`), and every
+  group and total has the same figure of those dates as `other`. Groups and currencies that only the
+  other dates have are there too. Without `compare` the answer is as it always was.
+- `compareReports` in `src/shared/compared-report.ts` puts two reports of the same settings together, and
+  `alignGroups` in `aligned-groups.ts` the groups of any number of them. The spending page uses it too.
+- A drill-down is always about one period. For the other one, ask for the lines with its dates as the
+  filter; the page has `of=other` in its URL then. So `registerFilter` works for both alike.
+- While two periods are compared, one chart and one table show both, and the settings for other charts,
+  tables and periods are not offered. They come back with the comparison off, or when there is nothing
+  to compare with. In a file, `flat` has a row per group and period, `nested` both in one row.
 - `/reports` keeps all of this in its URL under the same names, with `chart` for the drawing,
   `view=matrix` for a table with a column per period and `saved` for the saved report it came from.
   `src/web/features/reports/` has `useReport` and `reportLinesOptions` in `queries.ts`, `LinesPanel` in
-  `lines-panel.tsx`, and `ReportChart`, `GroupTable`, `ReportMatrix` and `NetTable`, which draw one
-  currency of a report.
+  `lines-panel.tsx` with the `RegisterLink` from a figure to the register, and `ReportChart`,
+  `GroupTable`, `ReportMatrix` and `NetTable`, which draw one currency of a report. `ComparisonChart`,
+  `ComparisonTable`, `ComparisonCards` and `ComparisonNote` in `comparison.tsx` do the same for one that
+  is compared. There a figure opens its lines, also that of a whole group: the page of a group has no
+  comparison.
+
+### One category, payee or tag
+
+`/reports/category/<id>`, `/reports/payee/<id>` and `/reports/tag/<id>` show everything about one group.
+In place of an id there can be any other key of a group: `none`, or `own_<id>`. To open the page use
+`useOpenDetail` from `src/web/features/reports/detail-search.ts`, which remembers where it came from in
+`back`, or `detailLink` for a link on the page itself.
+
+- `GET /api/reports/detail` takes `by`, `key`, `type`, `excluded` and the shared filter. `buildDetail` in
+  `src/shared/detail.ts` makes the answer from one read of the ledger, with `buildReport` for every
+  figure. The item itself is no part of the filter: the share needs everything beside it.
+- The figures are for the chosen dates. The bars are whole months: those of the dates, but at least
+  twelve that are over, and the month in progress when the dates reach it. Dates without a first day, or
+  of more than 240 months, have the months from the day the records begin. The answer has them as
+  `months` and, as dates, `bars`: do not work them out again in the browser. The average is over the full
+  months among them from the day the records begin, those without lines included; `span` says which.
+- A category has its sub-categories in it, and each of them has a page as well. Its kind says whether it
+  is about spending or income. For a payee, a tag or no category, `type` does, and is spending without.
+- Refunds always come off here, also when the report it was opened from has them apart.
+- The shares of sub-categories, payees and categories inside it are of the item, not of everything.
+- `isDetailKey` checks a key. An account has no page: pressing one opens its lines.
 
 ## Recurring
 
@@ -998,6 +1167,17 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   Ending a series removes every open occurrence that is due after the end; the due date counts, and not
   the scheduled one. A payment for a date after the end can still be unlinked or deleted: that date is
   then dismissed instead of open.
+- **Nothing is due on a closed account**, on either side of a transfer, from the day it was closed. Lists,
+  `next` and totals leave those dates out, and the `problem` is `account_closed`. A closed account's
+  dates from before the closing stay open and count in their month until they are linked or dismissed.
+  Later ones are kept and only left out when they are read (`closed-accounts.ts`), so opening the account
+  again brings them back with what the owner changed about them. The ones whose day passed meanwhile are
+  dropped then, and also when the series moves to another account or gets another schedule, so that no new
+  date gives way to them. A bill that fell due once meanwhile is dismissed, and the owner can restore it;
+  a day chosen in the same save as an open account is due, even when it has passed.
+  A date from the closing day on cannot be restored (409 `account_closed`, and `accountClosed` says so
+  beforehand). Unlinking its payment dismisses it. A series cannot be given a closed account that it did
+  not have (422 `account_closed`).
 - **Kind and exclusions are not kept per date.** An occurrence reads them from its series, so changing them
   there also changes how the past ones read, paid ones included. Only an `excludeFromPlan` of its own stays.
 - **A date moved by hand past the end** of its series stays until the schedule, the start or the end of the
@@ -1016,7 +1196,8 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   all open occurrences, so it needs no list of what changed and may run at any time. Rules are in
   `matching.ts` and in `amountFits` of `src/shared/recurring.ts`: same payee, same account, 10 days, the
   amount of the occurrence. A split is matched by its total. The closest date goes first, then the closest
-  amount, the oldest occurrence and the oldest payment. What is still equal goes by id, older first.
+  amount, the oldest occurrence and the oldest payment. What is still equal goes by id, older first. What is
+  left out because an account is closed only gets a payment that nothing else can have.
 - The link is `transactions.recurring_occurrence_id`, written with `linkOccurrences`. `status` is `paid`
   exactly when a live transaction has the link. The owner takes a link away, which the whole series
   remembers, and so does deleting the transaction. **Matching itself only adds links**, with one exception:
@@ -1025,23 +1206,73 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
 - A linked transaction changes in nothing else: its category and exclusions stay what they were.
 - Totals per month and year count occurrences by due date, with the real amount once paid.
   `totalRanges` says which: this month, and the 12 full months after it.
-- Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&status&seriesId`. The
-  answer is `{ horizon, occurrences }`. No dates are made after `horizon`, so a list for a later range is
+- Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&settledFrom&status&seriesId`.
+  The answer is `{ horizon, occurrences }`. No dates are made after `horizon`, so a list for a later range is
   incomplete: work those dates out with `occurrencesBetween`. Ask for what is overdue without `from`,
   because it can be from any time before.
+  `settledFrom` limits only what is settled: paid ones by the day they were paid, whatever day they were
+  due, also after `to`, and dismissed ones by the day they were due.
+- `POST /api/recurring/occurrences/:id/unlink?transactionId` refuses with `other_payment` when another
+  transaction pays it by now. Send it from an Undo, which can come late.
 - `amount` is what to count, and `overdue` is worked out from the day it is read. `excludeFromPlan` and
   `excludeFromReports` are what the occurrence and its series say. Whoever counts them, such as the plan,
   also applies the exclusions of the account and of the transaction that paid it.
 - **Deleting an account** deletes the series from and into it for good, with their dates. There is no way to
-  restore an account. The transactions on other accounts stay and lose their link. Closing an account
-  changes nothing about its series except `problem`, so opening it again leaves them as they were.
+  restore an account. The transactions on other accounts stay and lose their link. Closing
+  one deletes nothing: see "Nothing is due on a closed account".
+- In the web app, `describeSeries` says in words when a series falls due, also when its schedule cannot
+  be read, and `useRecurringDialogs` draws every dialog about a series or a date. Everything that changes a link invalidates `recurring` and `transactions`.
+
+## Projected balances
+
+`GET /api/calendar/projection` takes a `span` (`2w`, `1m` to `12m`), `account` (ids with a dot between
+them) and `overdue=out`. It answers what those accounts will hold on each day from today, from what is
+known to come. Everyday spending is not in it. The dates are the server's: the answer carries the range,
+and the web app never works one out.
+
+- **The engine** is `project(range, accounts, events)` in `src/shared/projection.ts`: pure, without a
+  clock, and blind to where an event comes from. `lowestPoint` gives the first of the lowest days. Each
+  currency has a projection of its own, and nothing is added up across them.
+- **It starts** from the balance at the end of today, as the accounts pages show it, so what is dated
+  today or earlier is in it already. Balances are signed as everywhere: what is owed is below zero. A
+  month ends the day before the same date.
+- **An open occurrence** counts on its due date, with its own amount or else that of its series. It is
+  marked as an estimate (`isEstimate`) when the amount is that of a series that accepts any amount or a
+  range. Paid ones count through their transaction only, and dismissed ones not at all.
+- **An overdue one** counts as due today and comes first (`day` is today, `date` keeps the real one),
+  unless `overdue=out`.
+- **A transaction dated after today** counts on its date, a split once with its total, a deleted one not.
+- **A transfer** that repeats gives an event on both sides. In a group with both they cancel, and the list
+  shows the pair. When either account is closed it counts on neither side, like any series of a closed
+  account: the series then has the `problem` `account_closed`, which means that nothing falls due
+  any more. That includes what was overdue before the closing: it stays open in the lists, but is no
+  money to come. The dates still to come count again once the account is open. When the accounts no
+  longer have the same currency, only the side that the amount belongs to counts: what arrives is not
+  known. Once a transfer is marked as paid ahead, only the side that was recorded counts until the other
+  is entered, because marking creates no other. The page says so.
+- **A known balance** for a day to come is an event with the source `balance` when it differs from what
+  leads up to it. The owner cannot give one (`future_date`), but a bank can report one ahead of its day.
+  So each day is what the accounts pages will show, plus what is only expected: an amount expected by
+  then still counts on top of that balance.
+- **Which accounts**: the open cash accounts, or all open ones when there is none. Hidden and closed ones
+  count only when asked for by id. Being left out of the plan or reports makes no difference here.
+- **Running short** (`shortfall`) is the first day an account ends below zero, or a credit account past
+  its limit. A loan, and a card without a limit, never does.
+- When `horizon` is before the end of the range, repeating items are missing after it. The page says so.
+- **To add a source**, such as refunds that are expected: add a member to `ExpectedEvent` in
+  `src/shared/calendar.ts`, read its events in `readProjection`, and say what it is in
+  `src/web/features/calendar/event-text.tsx`. The engine stays as it is.
+- A request reads the balances once with `balancesOf(db, accountIds, dates)`, the occurrences once with
+  `listOccurrences`, and the later transactions once. Use the same two functions for any other view of
+  what is to come.
 
 ## Comparing periods
 
 One rule holds everywhere in the app: a finished period is compared with whole periods, and one in
 progress on its day N with the first N days of the others. `src/shared/comparison.ts` has it for a month,
-quarter or year, and `priorRange` in `dates.ts` for the ranges of a filter. Both take the dates from
-`sameDays`. Neither reads the clock: the caller gives today.
+quarter or year, and `compareRange` there for the dates of a filter, on top of `priorRange` and
+`lastYearRange` in `dates.ts`. All take the dates from `sameDays`. None reads the clock: the caller gives
+today.
 
 ```ts
 const since = recordsBegin(db); // the day the records begin, or null
@@ -1049,23 +1280,43 @@ currentSpan('2026-05', '2026-05-17'); // { from: '2026-05-01', to: '2026-05-17' 
 const { spans, partlySince, missing } = comparePeriod('2026-05', 'prior', today(), since);
 const before = averageOf(spans.map(amountIn)); // null without spans
 changeFrom(amount, before, { isPartly: partlySince !== null }); // { amount, share }, or null
+// the same for the dates of a filter, with one other range
+const { range, other, missing } = compareRange(filter.dates, 'prior', today(), since);
 ```
 
 - A `Comparison` is `prior`, `last-year`, `year-average` (the earlier periods of the same year),
   `average-3`, `-6` or `-12`, or `none`. `comparisonsFor(unit)` lists those that a length of period has.
 - Averages follow the rule too: day N of a month is compared with the average of the first N days.
 - **Records that begin inside a period.** An average takes only the periods that the records cover from
-  their first day. Name the periods it did take. A single other period (`prior`, `last-year`) that is
-  covered only partly is still compared: show both amounts and the difference in money, but no
-  percentage, and say from which day there are records. `partlySince` is that day, and null otherwise.
+  their first day. Name the periods it did take. The rule for a single other period is symmetric: when
+  records only partly cover **either** period, this one or the other, show both amounts and the
+  difference in money, but no percentage, and say from which day there are records; nothing is marked
+  "new". `partlySince` is that day, and null otherwise. When records begin inside this period, `prior`
+  and averages have nothing to compare with, because their periods were over before. Dates of the
+  owner's choice can, and so can `last-year` for a range longer than a year, which overlaps the one a
+  year earlier.
   A period counts as covered from its first day when there is a transaction on or before that day, so
-  a first transaction on 2 January leaves January out of averages and without a percentage. Nothing is
-  marked "new" against a partly covered period: callers of `changeFrom` see to that themselves, as
-  `useChange` of the spending page does.
+  a first transaction on 2 January leaves January out of averages and without a percentage.
+  A report never says "new". The spending page does, with `marksNew` of `useChange`, for a group that had
+  nothing in a covered period.
 - A covered period without lines counts as zero.
+- Groups that only the other dates have come last: by their exact amount there, in all the periods of an
+  average together, largest first, and equal ones by name (`alignGroups`).
+- For the dates of a filter, "recent 3 months" is compared by months and "year to date" by its year. Fixed
+  dates that start on the first of a month are taken as months, and the last of them may be cut short:
+  1 to 15 March goes with 1 to 15 February. Any other dates go with as many days just before them.
+  `range` is what to count on this side: fixed dates that go on after today are cut there, `cutFrom` is
+  the last day that was asked for, and the page says that the period was cut.
+- Two dates of the owner's choice are compared as they are, whole, also with a period in progress. Then
+  `inProgress` says which of the two is not over on the day of the server, and the page says it as well:
+  on 25 December, less in December than in November need not be a drop.
+- The page says so whenever the two are not equally long: 1 to 31 March goes with the whole of February.
+- A report that shows what is left out takes `recordsBegin(db, 'all')`, the first day in any account.
+- `useChange` in `src/web/features/reports/use-change.ts` makes the `DeltaBadge` for all of this.
 - Without spans there is nothing to compare with, which is not the same as zero. `missing` says why:
-  `no-records`, `first-of-year` for a `year-average` in January or the first quarter, or `not-begun` for
-  a period that is still to come. Say it on the page.
+  `no-records`, `first-of-year` for a `year-average` in January or the first quarter, `not-begun` for
+  a period that is still to come, on either side, or `all-time` for a filter without a beginning. Say
+  it on the page.
 
 ## Spending
 
@@ -1078,7 +1329,9 @@ in the comparison. Each also has what it is compared with, the running total per
 uncategorised or not reviewed.
 
 `/spending` keeps its settings in its URL. Without `period` a link moves with today. Pressing a group
-goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in.
+goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in,
+and opens [its page](#one-category-payee-or-tag) with the dates of the period, or of all twelve from the
+grid. Everything else, and figures of a single one of the twelve, open their lines.
 
 ## Trackers
 
@@ -1113,6 +1366,139 @@ when the row is unreadable.
 
 `TrackersCard` in `src/web/features/trackers/trackers-card.tsx` is for the overview. It loads its own
 data.
+
+## Net worth
+
+`GET /api/net-worth?range=1y` (`1m`, `3m`, `6m`, `1y`, `5y`, `ytd`, `all`) gives, for each currency, what
+the accounts held and owed at the end of each day to draw, and each account at both ends of the range.
+Two currencies are never added together. `buildNetWorth` in `src/shared/net-worth.ts` makes the whole
+answer from one read of the balances.
+
+- It covers cash, cards, lines of credit and loans. Investments, property and other valued assets are
+  not part of the app yet.
+- An account is an asset or a debt by its kind, not by the sign of its balance, so an overdrawn account
+  lowers the assets, below zero if need be. Debts leave `buildNetWorth` as what is owed, so a card with
+  300 to pay is 300, and one that was paid ahead is below zero. Nothing changes sign after.
+- `exclude_from_net_worth` of the account decides what counts. The flags for reports and the plan, and
+  hiding an account, do not matter here.
+- A range starts at the end of a day: "past month" on 17 May compares with the end of 17 April, and
+  "year to date" with the end of 31 December. So the change holds every transaction since.
+- History begins for each currency on its own, on the day of the first balance or transaction of an
+  account that counts. That is not `recordsBegin`, which looks only at transactions, and only in accounts
+  that reports include. An account whose records begin later counts from that day, and the page names it
+  with that day. For an opening balance this is the day the owner entered, although the balance is known
+  from the end of the day before.
+- `partlySince` of a currency says that its records cover only part of the range: they begin after the
+  day that was asked for, or an account that counts begins later than the range. That holds also when it
+  was closed since, because its money can be in another account by now. It is the day from which they are
+  complete. The page, the table and the card then show both amounts and the
+  difference, no percentage, and a note.
+- A closed account counts up to the day before it was closed, whatever balance it was closed with.
+- Points are a day apart for up to 3 months, a week for up to a year, the ends of months for up to 20
+  years, and a year beyond, always with the first and the last day.
+
+`NetWorthCard` in `src/web/features/net-worth/net-worth-card.tsx` shows the past year on the
+overview, or since the records begin. It takes no props and loads its own figures in one request. The frame, the title and the link
+to the page belong to the card it is put in.
+
+## Goals
+
+A goal is an amount to save in one currency, that of its accounts. Its entries set money aside in an
+account or free it again. Nothing here moves money: no entry creates or changes a transaction, and
+balances, reports and spending do not know about goals. `src/shared/goals.ts` has the arithmetic, all of
+it pure and given today by the caller.
+
+| Entry | Set aside | Saved |
+|---|---|---|
+| `opening` (already saved), `contribute` | more | more |
+| `withdraw_spent`: spent on the goal | less | same |
+| `withdraw_released`: back for something else | less | less |
+
+**Available.** `available` = balance − what all goals have set aside in the account. `/api/accounts` gives
+`setAside`, `available` and the names of the `goals` for each account.
+
+- Money goes only into an active goal, an open account of the kind `cash` in the goal's currency, and never
+  more than the account has available. What comes out needs neither an active goal nor an open account.
+- Every change that sets more aside in an account follows the rules of a new entry. So does undoing a
+  withdrawal: to lower, move or delete one of a completed goal or from a closed account, the owner first
+  reopens the goal or the account, and the refusal says so.
+- A withdrawal can change into the other kind, for money that was taken back and then spent on the goal after
+  all, or grow, whatever the state of either. No other kind changes.
+- An account that goals use keeps its currency and kind, until another usual account or none (null) is
+  chosen and no entry is left there. An archived goal blocks nothing.
+- When the balance later falls below what is set aside, no entry changes. `available` is negative, the goal
+  says how much is missing, and more can go in only when there is money again. Taking out always works.
+- An entry is not in the future nor before the goal starts, and on no day does a goal have less than
+  nothing in an account. `opening` entries are always on the day the goal starts, and move with it.
+
+**The amount a month** is the owner's own (`manual`), or is worked out (`auto`): what was missing as the month
+began, shared over the months up to that of the target date, both included, and rounded up. So
+it stays the same during a month, however much goes in, and is worked out again for the next.
+
+**Ahead, on track or behind** (`goalPace`) compares two months: that of the target date, and the one in which the
+goal gets there at an even amount a month, from what is still missing this month. For `auto` the even amount is
+the target without the opening amount, shared over all months from the start to the target date.
+
+- The same month is on track, an earlier one ahead and a later one behind, by the months between.
+- It is worked out from the terms as they are now. A target that doubles halfway asks more of the months before
+  too, so the goal may be months behind at once, and that is right.
+- Past its target date a goal is behind by at least one month. At or over its target it is `reached`, also
+  without a target date. Otherwise it is null without one, and always null once the goal has ended.
+- A withdrawal for the goal itself changes nothing, and one for something else puts it back.
+
+**When it gets there** (`goalFinish`) takes it that the owner puts in what is due from now on. For `auto` that
+always is the month of the target date, until it has passed, also for a goal that is behind. The two do not
+disagree: `goalPace` says how the past went, and `goalFinish` where the amount that is due now leads. A goal that
+missed a month stays behind while the owner pays what is due, until the last payment, because it never has what the
+even amount would have saved by then. Where both are shown, the page has to say so: "from now on" with the
+amount of a goal that is behind.
+
+**In the plan.** `goalMonth(goal, entries, month, on)` gives one month of one goal:
+`{ due, contributed, released, counted }`. `counted` is what the plan takes off.
+
+| Month | `counted`, never below zero |
+|---|---|
+| over | `contributed` − `released`, what really went in |
+| this one and later | the larger of `due` and `contributed`, − `released` |
+
+- **A month that is over is a fact.** No change to the target, a date, the monthly amount or the state of a goal
+  changes it, and nothing is due in it any more. What a missed month left out is part of what is due later.
+- Only its entries are the facts, so a month that is over still changes in two ways: when one of its entries is
+  corrected, deleted or added with an earlier date, and when an account is deleted, which takes the entries
+  there along: six months of 100.00 are then 0.00.
+- **Releases** come off in full, not only up to the amount of the month: with 200.00 due, 500.00 in and 350.00 out,
+  150.00 counts. They do not have to go in again in the same month; the months after it make up for them.
+- For months to come, those before are taken to go as planned. The opening amount is in no month.
+
+`goalsInPlan(db, month, on)` in `src/server/lib/goals.ts` gives that of every goal with `includeInPlan`, and its
+`purchases` in the month.
+
+- **Spending from a goal.** The plan took the money off when it was set aside, so a purchase paid from it must
+  not count as spending again. `purchases` has the transactions that `withdraw_spent` entries are linked to, by
+  the date of the transaction, each with the amount to leave out of other spending. A purchase without a link
+  counts twice; nothing else can tell. Neither a deleted transaction nor one in another currency is in it.
+- **Never more than was spent.** All amounts of one transaction together, over all goals in the plan, are at
+  most what it counts as spending in the plan: 30.00 for a purchase of 30.00 with 100.00 linked to it, and
+  50.00 for one of 50.00 linked to two entries of 50.00, of which the first has it all. A transfer, income
+  and what is left out of the plan are not in it at all.
+- **A split** is named as a whole, with at most what its spending parts add up to. The plan has to choose
+  which of those parts, and so which categories, to reduce by the amount. That is for F23 to decide.
+- **Only the switch of the goal decides** whether it is part of the plan, for past months too. The switch only
+  changes what is shown: off and on again gives the same figures. That the account of a goal is left out of
+  the plan (`excludeFromPlan`) changes nothing in what the goal takes.
+
+**The end of a goal.** A completed goal keeps what is set aside until it is withdrawn, and takes no more.
+Archiving needs nothing set aside, and closes the entries. Reopening undoes either.
+
+**What goals refer to.** Deleting an account deletes its entries, after a question that names the goals with
+entries there; a goal that only took its money from there stays, without a usual account. An entry may point to a
+transaction (`transactionId`), only to remember it by: a change to the transaction never changes the entry.
+
+- `transaction` has `deleted` while it is in the bin. The link stays and is good again once it is restored, so a
+  form sends `transactionId` only when the owner chose another.
+- A link starts in the goal's currency. When the transaction later moves to an account in another one, its
+  `currency` says so: mark it as in another currency, and do not use its amount.
+- A whole transaction can be linked, not a single part of a split.
 
 ## Testing and gates
 

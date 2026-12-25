@@ -7,6 +7,7 @@ import type { Schedule } from '../../../shared/recurrence.ts';
 import type {
   Occurrence,
   OccurrenceQuery,
+  PaymentCandidate,
   RecurringList,
   Series,
   SeriesCreate,
@@ -487,6 +488,57 @@ describe('one occurrence', () => {
     ]);
   });
 
+  it('is listed while it is open, and once it is settled only from a given date', async () => {
+    await create();
+    const settledFrom = '2026-04-01';
+    const early = ['2026-03-15', '2026-04-15'];
+    expect(await dates({ settledFrom, to: '2026-04-30' })).toEqual(early);
+    for (const date of early) await call('POST', `/occurrences/${(await at(date)).id}/dismiss`);
+    expect(await dates({ settledFrom, to: '2026-05-31' })).toEqual(['2026-04-15', '2026-05-15']);
+  });
+
+  it('is listed by the day it was paid, however long before or after that it was due', async () => {
+    goTo('2025-12-10');
+    await create({ startDate: '2025-12-15' });
+    goTo(today);
+    const settledFrom = addDays(today, -30);
+    const due = ['2025-12-15', '2026-01-15', '2026-05-15'];
+    const paidOn = [today, addDays(today, -31), addDays(today, -30)];
+    for (const [index, date] of due.entries()) {
+      const values = { date: paidOn[index], amount: -100_000 };
+      const { status } = await call('POST', `/occurrences/${(await at(date)).id}/pay`, values);
+      expect(status).toBe(200);
+    }
+    const shown = await list({ settledFrom, to: '2026-04-30' });
+    expect(shown.filter(({ status }) => status === 'paid').map(({ dueDate }) => dueDate)).toEqual([
+      '2025-12-15',
+      '2026-05-15',
+    ]);
+  });
+
+  it('is unlinked from the transaction that was meant, or not at all', async () => {
+    await create({ matchMode: 'exact' });
+    const { id } = await at('2026-03-15');
+    const [first, second] = [1, 2].map(
+      (amount) => addTransaction(db, { accountId, date: today, amount: -amount }).id,
+    );
+    await call('POST', `/occurrences/${id}/link`, { transactionId: first });
+    await call('POST', `/occurrences/${id}/unlink`);
+    await call('POST', `/occurrences/${id}/link`, { transactionId: second });
+    const late = await call('POST', `/occurrences/${id}/unlink?transactionId=${first}`);
+    expect(late).toMatchObject({ status: 409, body: { error: { code: 'other_payment' } } });
+    expect((await at('2026-03-15')).transaction?.id).toBe(second);
+    const meant = await call('POST', `/occurrences/${id}/unlink?transactionId=${second}`);
+    expect(meant.body.status).toBe('open');
+  });
+
+  it('is not found when its series is not', async () => {
+    const { id } = await create();
+    expect((await call('GET', `/occurrences?seriesId=${id}&to=2020-01-01`)).status).toBe(200);
+    await call('DELETE', `/${id}`);
+    expect((await call('GET', `/occurrences?seriesId=${id}`)).status).toBe(404);
+  });
+
   it('is dismissed and restored, and is then matched again', async () => {
     await create();
     const { id } = await at('2026-03-15');
@@ -568,6 +620,49 @@ describe('one occurrence', () => {
     expect((await link(split))[0]).toBe(200);
     expect(await link(split, next.id)).toEqual([409, 'already_linked']);
     expect(await link(add({}))).toEqual([409, 'is_paid']);
+  });
+
+  it('offers what can be linked to it, the nearest first, with a lead for its payee', async () => {
+    await create({ matchMode: 'exact' });
+    const { id } = await at('2026-03-15');
+    const other = addPayee(db, 'Épicerie du Coin').id;
+    const add = (name: string, values: object) =>
+      [name, addTransaction(db, { accountId, amount: -5, ...values }).id] as const;
+    const usd = addAccount(db, { name: 'US', currency: 'USD' }).id;
+    const savings = addAccount(db, { name: 'Savings' }).id;
+    const names = new Map(
+      [
+        add('far, same payee', { date: '2024-01-01', payeeId }),
+        add('same payee', { date: '2026-04-04', payeeId }),
+        add('nearest', { date: '2026-03-14', payeeId: other }),
+        add('near, bank text', { date: '2026-03-18', originalDescription: 'PARSNIP 12' }),
+        add('other account', { date: '2026-03-20', accountId: savings }),
+        add('split', { date: '2026-02-01', parts: [{ amount: -2 }, { amount: -3 }] }),
+        add('dollars', { accountId: usd }),
+        add('money in', { amount: 5 }),
+        add('deleted', { deletedAt: '2026-01-01T00:00:00Z' }),
+      ].map(([name, transaction]) => [transaction, name]),
+    );
+    const offered = async (query = '') => {
+      const { body } = await call('GET', `/occurrences/${id}/payments${query}`);
+      return (body as PaymentCandidate[]).map((each) => names.get(each.id));
+    };
+    const everything = [
+      ...['same payee', 'nearest', 'near, bank text', 'other account', 'split'],
+      'far, same payee',
+    ];
+    expect(await offered()).toEqual(everything);
+    expect(await offered('?text=EPICERIE')).toEqual(['nearest']);
+    expect(await offered('?text=parsnip')).toEqual([
+      'same payee',
+      'near, bank text',
+      'far, same payee',
+    ]);
+    const [first] = (await call('GET', `/occurrences/${id}/payments`)).body;
+    expect(first).toMatchObject({ name: 'Brick Parsnip Rentals', amount: -5, accountId });
+
+    await call('POST', `/occurrences/${id}/link`, { transactionId: first.id });
+    expect(await offered()).toEqual(everything.slice(1));
   });
 });
 
