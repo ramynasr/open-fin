@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  chmodSync,
   closeSync,
   constants,
   copyFileSync,
@@ -10,6 +11,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -130,19 +132,24 @@ export class LiveDatabase {
     closeDatabase(this.#db);
     let isKept = false;
     let isReplaced = false;
+    const mode = statSync(this.path).mode & 0o777;
     try {
+      // Whoever could read the records before still can. What is kept is for this user alone.
+      chmodSync(next, mode);
       mkdirSync(dirname(keepAs), { recursive: true, mode: 0o700 });
       keep(this.path, keepAs);
       isKept = true;
       flush(next);
       renameSync(next, this.path);
       isReplaced = true;
+      chmodSync(keepAs, 0o600);
       flush(dirname(this.path));
       this.#db = openDatabase(this.path);
     } catch (error) {
       if (isReplaced) {
         for (const suffix of ['-wal', '-shm']) rmSync(this.path + suffix, { force: true });
         renameSync(keepAs, this.path);
+        chmodSync(this.path, mode);
       } else if (isKept) rmSync(keepAs);
       this.#db = openDatabase(this.path);
       throw error;

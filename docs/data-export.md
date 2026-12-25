@@ -18,7 +18,17 @@ A gzipped tar file, with these files in this order. `tar xzf` opens it.
 - `openfin.db`: the SQLite database
 
 A reader refuses a `version` above the ones it knows, and any file it does not know. The backup is not
-encrypted, and holds the keys to your bank connections: keep it where only you can read it.
+encrypted. **The secret of each bank connection is in it as plain text**, and whoever has that can read
+those accounts too. Keep the file where only you can read it. Your browser decides who may
+read what it saves, so on a machine that others use, run this on it:
+
+```sh
+chmod 600 open-fin-backup-*.tar.gz
+```
+
+On the server, every copy of the database that a backup or a restore makes can be read only by the user that
+runs Open Fin (file mode 600, in folders with mode 700). That goes for the records that a restore replaced as
+well, which are kept beside the database until you delete them.
 
 ## The JSON file
 

@@ -1,4 +1,4 @@
-import { copyFileSync, createWriteStream, rmSync } from 'node:fs';
+import { copyFileSync, createWriteStream, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -33,6 +33,8 @@ async function takeSnapshot(databasePath: string, db: Database) {
   const remove = () => removeFolder(folder);
   try {
     const file = join(folder, 'copy.db');
+    // SQLite would make a file that others on this machine may read.
+    writeFileSync(file, '', { flag: 'wx', mode: 0o600 });
     await db.$client.backup(file);
     const copy = new SqliteDatabase(file);
     copy.pragma('journal_mode = DELETE');

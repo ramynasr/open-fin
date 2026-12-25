@@ -46,7 +46,7 @@ export function DataPage() {
       <div className="max-w-3xl space-y-6">
         <Section
           title="Back up"
-          text="One file with everything Open Fin knows, to restore here or on another machine. It is not encrypted, and holds the keys to your bank connections. Keep it where only you can read it."
+          text="One file with everything Open Fin knows, to restore here or on another machine. It is not encrypted, and holds the keys to your bank connections as plain text. Keep it where only you can read it."
         >
           <FileLink href="/api/data/backup">Download a backup</FileLink>
         </Section>

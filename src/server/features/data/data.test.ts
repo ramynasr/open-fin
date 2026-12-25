@@ -1,4 +1,13 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -105,6 +114,26 @@ describe('a backup', () => {
     await body?.cancel();
     await vi.waitFor(() => expect(leftovers()).toEqual([]));
   });
+});
+
+it('lets nobody else on the machine read a copy of the records', async () => {
+  const { app, path, call, upload, backup, leftovers } = fileApp();
+  const modeOf = (file: string) => (statSync(file).mode & 0o777).toString(8);
+  // As the owner had it before.
+  chmodSync(path, 0o640);
+  const { body } = await app.request('/api/data/backup');
+  const [job = ''] = leftovers();
+  const folder = join(`${path}.work`, job);
+  expect(modeOf(folder)).toBe('700');
+  expect(readdirSync(folder).map((name) => modeOf(join(folder, name)))).toEqual(['600']);
+  await body?.cancel();
+
+  const { id } = await (await upload(await backup())).json();
+  expect((await call('POST', `/restore/${id}`)).status).toBe(204);
+  const [kept = ''] = readdirSync(`${path}.replaced`);
+  expect(modeOf(`${path}.replaced`)).toBe('700');
+  expect(modeOf(join(`${path}.replaced`, kept))).toBe('600');
+  expect(modeOf(path)).toBe('640');
 });
 
 describe('restoring', () => {
