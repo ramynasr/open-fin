@@ -347,7 +347,7 @@ describe('rows on their way in', () => {
   });
 });
 
-it('changes more rows at once than SQLite takes parameters', { timeout: 30_000 }, async () => {
+it('changes more rows at once than SQLite takes parameters', async () => {
   const db = createTestDb();
   const accountId = addAccount(db).id;
   const categoryId = addCategory(db, 'Food').id;
@@ -415,7 +415,7 @@ describe('rules that take long', () => {
   };
 
   // The limits are generous, for a busy machine. By itself, it takes about a tenth of them.
-  it('are refused in a run, and let others through until then', { timeout: 30_000 }, async () => {
+  it('are refused in a run, and let others through until then', async () => {
     const start = performance.now();
     const waited = await longestWait(async () => {
       const { app } = testApp({ db });
