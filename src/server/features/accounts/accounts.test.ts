@@ -251,6 +251,22 @@ describe('one account', () => {
     }
   });
 
+  it('starts with the first record that a balance is made of', async () => {
+    const accountId = await create();
+    const split = { accountId, amount: -500, date: '2026-01-10' };
+    const deletedAt = '2026-02-01T12:00:00.000Z';
+    const { id: parentId } = addTransaction(db, { ...split, deletedAt });
+    // Left behind by its deleted split, so no balance has it.
+    const part = addTransaction(db, split);
+    db.update(transactions).set({ parentId }).where(eq(transactions.id, part.id)).run();
+    addTransaction(db, { accountId, amount: -200, date: '2026-03-10' });
+    const { range, series } = await detail(accountId, '?to=2026-03-11');
+    expect(range).toEqual({ from: '2026-03-10', to: '2026-03-11' });
+    expect(series.map(({ balance }) => balance)).toEqual([-200, -200]);
+    // Asked for days before all of it, the last of them is the range.
+    expect((await detail(accountId, '?to=2026-03-01')).range.from).toBe('2026-03-01');
+  });
+
   it('starts today when the account has no records', async () => {
     const id = await create();
     expect((await detail(id)).series).toEqual([{ date: today(), balance: 0 }]);

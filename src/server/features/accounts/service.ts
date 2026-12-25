@@ -1,4 +1,4 @@
-import { and, count, desc, eq, isNull, lte, max, min, ne, or } from 'drizzle-orm';
+import { and, count, desc, eq, isNull, lte, max, ne, or } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
@@ -27,7 +27,7 @@ import { accountKinds } from '../../../shared/lists.ts';
 import { saveAnchor, setOpeningBalance } from '../../lib/anchors.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
-import { accountBalance, balanceSeries } from '../../lib/ledger.ts';
+import { accountBalance, balanceSeries, readBalances } from '../../lib/ledger.ts';
 
 type Row = typeof accounts.$inferSelect;
 
@@ -135,17 +135,8 @@ export function readDetail(db: Db, id: string, query: Partial<DateRange>): Accou
 
 /** The day of the first balance or transaction, or `latest` when there is none before it. */
 function firstRecord(db: Db, id: string, latest: string): string {
-  const anchor = db
-    .select({ date: min(anchors.date) })
-    .from(anchors)
-    .where(eq(anchors.accountId, id))
-    .get();
-  const transaction = db
-    .select({ date: min(transactions.date) })
-    .from(transactions)
-    .where(and(eq(transactions.accountId, id), isNull(transactions.deletedAt)))
-    .get();
-  return [anchor?.date ?? latest, transaction?.date ?? latest, latest].sort()[0] as string;
+  const since = readBalances(db, [id]).get(id)?.since;
+  return since && since < latest ? since : latest;
 }
 
 export function createAccount(db: Db, values: AccountCreate): Account {
