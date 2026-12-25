@@ -328,6 +328,14 @@ describe('the notification settings', () => {
     expect(screen.getByText(/never what was already so/)).toBeTruthy();
   });
 
+  it('writes a percentage without a space', async () => {
+    const percent = { type: 'number', label: 'Near from', unit: '% of the target' } as const;
+    const fields = { percent: { ...percent, min: 1, max: 100, default: 80 } };
+    const near = { ...low, fields, settings: { percent: 80 } };
+    openPage(path, serveSettings({ kinds: [near] }).answer);
+    expect(await setting('80% of the target')).toBeTruthy();
+  });
+
   it('pauses everything, and switches one kind', async () => {
     const changes = openPage(path, serveSettings().answer);
     const pause = await toggle('Pause all notifications');

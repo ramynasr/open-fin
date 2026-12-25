@@ -103,7 +103,7 @@ function KindRow({ kind, onEdit }: { kind: NoticeKindSettings; onEdit: () => voi
             </dl>
             <Button
               variant="outline"
-              className="max-md:h-11"
+              className="ml-auto max-md:h-11"
               aria-label={`Change ${kind.name}`}
               onClick={onEdit}
             >
@@ -170,7 +170,10 @@ function SettingWords({ field, value }: { field: NoticeField; value: FieldValue 
       </Fragment>
     ));
   }
-  if (field.type === 'number') return `${(value as number).toLocaleString('en-CA')} ${field.unit}`;
+  if (field.type === 'number') {
+    const gap = field.unit.startsWith('%') ? '' : ' ';
+    return `${(value as number).toLocaleString('en-CA')}${gap}${field.unit}`;
+  }
   if (value === null) return 'All that hold money';
   // Until the names are here there is nothing to say about them.
   if (!data) return '…';
