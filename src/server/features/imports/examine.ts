@@ -103,13 +103,17 @@ export function examine(
       return {
         index,
         name: header[index]?.trim() || null,
-        samples: [...new Set(filled)]
-          .slice(0, 5)
-          .map((sample) => (isNumber ? shownKey(sample) : sample.slice(0, 200))),
+        samples: [...new Set(filled)].slice(0, 5).map((sample) => {
+          if (isNumber) return shownKey(sample);
+          // A moment is as long as a number of a card.
+          return (isDate ? sample : reading.hide(sample, index)).slice(0, 200);
+        }),
         words:
           isDate || hasNumbers || isNumber
             ? []
-            : [...countWords(body, index).keys()].filter((word) => word.length <= 80),
+            : [...countWords(body, index).keys()].filter(
+                (word) => word.length <= 80 && reading.hide(word, index) === word,
+              ),
       };
     }),
   };

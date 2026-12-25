@@ -8,7 +8,7 @@ import {
 } from '../../../shared/imports.ts';
 import { foldText } from '../../../shared/names.ts';
 import { refuseFile } from './decode.ts';
-import { keyShower } from './keys.ts';
+import { hideNumber, keyShower } from './keys.ts';
 import type { ParsedBalance, ParsedRow, ParsedSource } from './parsed.ts';
 import { isMoneyText, parseAmount, parseDate, readsAsNumber } from './values.ts';
 
@@ -105,6 +105,8 @@ export interface CsvReading {
   accounts: AccountReading[];
   /** The lines that are no rows, because they have no day or stand above the first row. */
   leftOut: number[];
+  /** A cell without the whole number of an account, whatever its column is read as. */
+  hide: (text: string, column: number) => string;
 }
 
 type Way = 'out' | 'in';
@@ -132,7 +134,12 @@ export interface AccountReading extends FileAccount {
   run: Run | null;
 }
 
-export function readCsv(table: Cells[], mapping: CsvMapping): CsvReading {
+/** `accountColumns` are known to hold numbers of accounts, also when the mapping says otherwise. */
+export function readCsv(
+  table: Cells[],
+  mapping: CsvMapping,
+  accountColumns: number[] = [],
+): CsvReading {
   const { currency, status, category, tags, notes, externalId, checkNumber } = mapping;
   const rows: ParsedRow[] = [];
   const traces: Trace[] = [];
@@ -143,6 +150,7 @@ export function readCsv(table: Cells[], mapping: CsvMapping): CsvReading {
   const shapeOf = findShapes(mapping.hasHeader ? (table[first - 1] ?? []) : null, body);
   const usual = usualSigns(body, mapping);
   const keyOf = keyShower();
+  const hide = (text: string, column: number) => hideNumber(text, accountColumns.includes(column));
   const { width } = usualWidth(body);
   /** What stands above the rows and looks like them, though its day or its amount is damaged. */
   const isLikeRows = (cells: Cells, index: number) => {
@@ -161,7 +169,13 @@ export function readCsv(table: Cells[], mapping: CsvMapping): CsvReading {
     if (isBlank(cells)) continue;
     const cell = (column: number | null) =>
       column === null ? null : (cells[column] ?? '').trim() || null;
-    const texts = (columns: number[]) => columns.flatMap((column) => cell(column) ?? []);
+    const shown = (column: number | null) => {
+      const text = cell(column);
+      return text === null || column === null ? null : hide(text, column);
+    };
+    const texts = (columns: number[]) => columns.flatMap((column) => shown(column) ?? []);
+    // The ids of a bank can be as long as the number of a card.
+    const isAccount = externalId !== null && accountColumns.includes(externalId);
     const day = cell(mapping.date) ?? '';
     // Totals and remarks have words or nothing where the date should be.
     if (index < first || !/\d/.test(day)) {
@@ -173,7 +187,7 @@ export function readCsv(table: Cells[], mapping: CsvMapping): CsvReading {
     const names = mapping.memoAsPayee
       ? [...texts(mapping.memo), ...bankText]
       : texts(mapping.payee);
-    const keys = texts(mapping.accountKey);
+    const keys = mapping.accountKey.flatMap((column) => cell(column) ?? []);
     // Several cards are the same number then, and their rows would go to one account.
     if (keys.some((key) => /^\d(?:[.,]\d+)?E\+?\d+$/i.test(key))) {
       refuseFile(
@@ -185,18 +199,18 @@ export function readCsv(table: Cells[], mapping: CsvMapping): CsvReading {
     rows.push({
       line: index + 1,
       accountKey: keyOf(keys.join(' ')),
-      accountName: cell(mapping.accountName),
-      currency: read?.currency ?? cell(currency)?.toUpperCase() ?? null,
+      accountName: shown(mapping.accountName),
+      currency: read?.currency ?? shown(currency)?.toUpperCase() ?? null,
       date: parseDate(day, mapping.dateOrder),
       amount: read?.amount ?? null,
       description: bankText.join(' ') || null,
       name: names[0] ?? null,
-      externalId: cell(externalId),
-      checkNumber: cell(checkNumber),
+      externalId: isAccount ? null : cell(externalId),
+      checkNumber: shown(checkNumber),
       pending: pendingWords.test(foldText(cell(status) ?? '')),
-      category: cell(category),
-      tags: (cell(tags) ?? '').split(/[,;]/).flatMap((tag) => tag.trim() || []),
-      notes: cell(notes),
+      category: shown(category),
+      tags: (shown(tags) ?? '').split(/[,;]/).flatMap((tag) => tag.trim() || []),
+      notes: shown(notes),
     });
     traces.push({ ...(read?.trace ?? { column: null, way: null, written: 0 }), shape });
     const balance = shape === 'wide' ? null : cell(mapping.balance);
@@ -214,7 +228,7 @@ export function readCsv(table: Cells[], mapping: CsvMapping): CsvReading {
       hasInvestments: false,
       balanceDisagrees: followed.some(({ run }) => run && run.compared > 0 && !run.fits.length),
     },
-    ...{ traces, leftOut },
+    ...{ traces, leftOut, hide },
     accounts: followed.map(({ closing: _, ...account }) => account),
   };
 }

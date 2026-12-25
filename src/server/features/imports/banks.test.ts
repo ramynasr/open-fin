@@ -402,6 +402,29 @@ describe('an account in the file', () => {
     }
   });
 
+  it('is not shown or kept whole either when its column has no name and another role', async () => {
+    const whole = /0000000000004242|0000000000015151|1110001|2220002|3330003|9000005780874242/;
+    const roles = [{ notes: 1 }, { memo: [1] }, { payee: [1] }, { category: 1 }, { tags: 1 }];
+    for (const role of [{}, ...roles, { externalId: 1 }, { currency: 1 }, { accountName: 1 }]) {
+      const { id, mapping } = await upload('ca/rbc-no-names.csv');
+      const none = { accountKey: [], accountName: null, payee: [4], memo: [] };
+      const shown = await setUp(id, { mapping: { ...mapping, ...none, ...role } });
+      const { preview } =
+        db.select().from(importBatches).where(eq(importBatches.id, id)).get() ?? {};
+      const { content: _, ...kept } = preview as { content: string };
+      const all = JSON.stringify([shown, await rowsOf(id), kept]);
+      expect(all, JSON.stringify(role)).not.toMatch(whole);
+    }
+    // No bank is known by these, but the number of a card is as long as no other is.
+    const plain = file(...['1', '2'].map((day) => `3/1${day}/2026,CAFE,9000-0057-8087-4242,-4.75`));
+    const { id, mapping, columns } = await upload(plain.split('\n').slice(1).join('\n'));
+    expect(columns[2]).toMatchObject({ samples: ['4242#EML'], words: [] });
+    await confirm(id, { mapping: { ...mapping, notes: 2, memo: [] } });
+    await commit(id);
+    const notes = db.select({ notes: transactions.notes }).from(transactions).all();
+    expect(notes).toEqual([{ notes: '4242#EML' }, { notes: '4242#EML' }]);
+  });
+
   it('is never written down with its whole number, and is not logged', async () => {
     const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((name) =>
       vi.spyOn(console, name).mockImplementation(() => {}),
