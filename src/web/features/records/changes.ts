@@ -15,21 +15,22 @@ export const holders = [
   ...(['plan', 'recurring', 'refunds', 'notifications', 'imports'] as const),
 ];
 
-const adjustedAnswer = z.object({
-  adjusted: z.array(z.object({ use: z.enum(['savedFilters', 'savedReports']), name: z.string() })),
-}) satisfies z.ZodType<{ adjusted: AdjustedFilter[] }>;
+const named = z.array(
+  z.object({ use: z.enum(['savedFilters', 'savedReports']), name: z.string() }),
+) satisfies z.ZodType<AdjustedFilter[]>;
+const filterAnswer = z.object({ adjusted: named.default([]), emptied: named.default([]) });
 
 const useNames = { savedFilters: 'filter', savedReports: 'report' } as const;
 const listed = new Intl.ListFormat('en-CA', { type: 'conjunction' });
 
-/** Names the saved filters and reports that a merge took a part from, for longer than other messages. */
-function tellAdjusted(adjusted: AdjustedFilter[]) {
+/** Names the saved filters and reports that a change was not good for, for longer than other messages. */
+function tellFilters(filters: AdjustedFilter[], description: string) {
+  if (filters.length === 0) return;
   const names = listed.format(
-    adjusted.map(({ use, name }) => `the saved ${useNames[use]} “${name}”`),
+    filters.map(({ use, name }) => `the saved ${useNames[use]} “${name}”`),
   );
   toast.warning(`Have a look at ${names}`, {
-    description:
-      'What it asks for and what it leaves out became the same, so one of the two is gone from it.',
+    description,
     duration: 20_000,
     closeButton: true,
   });
@@ -42,8 +43,15 @@ export function useRecordChange(feature: RecordFeature, onDone?: () => void) {
     mutationFn: (request: () => Promise<unknown>) => request(),
     onSuccess: (answer) => {
       onDone?.();
-      const { data } = adjustedAnswer.safeParse(answer);
-      if (data) tellAdjusted(data.adjusted);
+      const { adjusted = [], emptied = [] } = filterAnswer.safeParse(answer).data ?? {};
+      tellFilters(
+        adjusted,
+        'What it asks for and what it leaves out became the same, so one of the two is gone from it.',
+      );
+      tellFilters(
+        emptied,
+        'It finds nothing now, because what it asks for is under something that it leaves out.',
+      );
       void invalidate(client, feature, ...holders);
     },
     onError: (error) => {
