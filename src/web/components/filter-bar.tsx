@@ -13,6 +13,7 @@ import {
   type FilterType,
   filterChips,
   filterTypes,
+  ownCategories,
   setExcluded,
   withoutFilter,
 } from '@/web/lib/filter-chips';
@@ -235,6 +236,7 @@ interface FilterFieldsProps {
 }
 
 function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
+  const { data } = useReference();
   const set = (part: Filter) => onChange({ ...draft, ...part });
 
   /** A picker takes "none" as one of its values; the filter has a field of its own for it. */
@@ -403,6 +405,12 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
           return (
             <FilterField key={type} label={label}>
               {control}
+              {type === 'category' && !!draft.ownCategoryIds?.length && (
+                <Extra
+                  text={`Also ${ownCategories(draft, data).join(', ')}`}
+                  onRemove={() => set({ ownCategoryIds: undefined })}
+                />
+              )}
               {name && isActive.has(type) && (
                 <CheckField
                   label="All except these"
@@ -416,6 +424,20 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
         })}
       {children}
     </div>
+  );
+}
+
+/** A part of the filter that the control above it cannot show, only take off. */
+function Extra({ text, onRemove }: { text: string; onRemove: () => void }) {
+  return (
+    <p className="flex items-center justify-between gap-2 text-muted-foreground">
+      <span className="min-w-0 truncate" title={text}>
+        {text}
+      </span>
+      <Button variant="ghost" size="sm" aria-label={`Take off: ${text}`} onClick={onRemove}>
+        Take off
+      </Button>
+    </p>
   );
 }
 

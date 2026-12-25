@@ -156,6 +156,22 @@ describe('a category', () => {
     db.delete(categories).where(eq(categories.id, old)).run();
   });
 
+  it('gives a filter about the category itself nothing of what was under it', () => {
+    const under = addCategory(db, 'Under', { parentId: old }).id;
+    const filter = { categoryIds: [old], ownCategoryIds: [old] };
+    const save = (name: string, position: number) =>
+      db.insert(savedFilters).values({ name, filter, position }).run();
+    save('Moved', 0);
+    reassignCategory(db, old, next, [under]);
+    save('Dropped', 1);
+    reassignCategory(db, old, null, [under]);
+    const saved = db.select().from(savedFilters).orderBy(savedFilters.position).all();
+    expect(saved.map((row) => row.filter)).toEqual([
+      { categoryIds: [next, under], ownCategoryIds: [next] },
+      { categoryIds: [under], ownCategoryIds: [old] },
+    ]);
+  });
+
   it('leaves nothing behind that would stop a rule from choosing another', () => {
     const values = { accountId, amount: -1, categoryId: old, notes: 'Mine' };
     const { id } = addTransaction(db, values, 'manual');

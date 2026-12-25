@@ -1,13 +1,7 @@
 import { type CsvCell, toCsv } from './csv.ts';
 import { periodOf, periodRange } from './dates.ts';
-import {
-  type CurrencyReport,
-  type Figure,
-  ownPrefix,
-  type Report,
-  type ReportGroup,
-  type ReportRecords,
-} from './reports.ts';
+import { ownPrefix } from './filters.ts';
+import type { CurrencyReport, Figure, Report, ReportGroup, ReportRecords } from './reports.ts';
 
 /** The periods an average is taken over. */
 export interface PeriodSpan {

@@ -180,6 +180,7 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
     pick(
       'categories',
       anyOf(transactions.categoryId, withDescendants(tree, filter.categoryIds)),
+      anyOf(transactions.categoryId, filter.ownCategoryIds),
       filter.uncategorised && isNull(transactions.categoryId),
     ),
     pick(

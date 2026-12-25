@@ -114,6 +114,16 @@ describe('FilterBar', () => {
     expect(field.value).toBe('5x');
   });
 
+  it('shows a category without those under it beside the picker, and takes it off', async () => {
+    const onChange = setUp({ categoryIds: [testId(14)], ownCategoryIds: [testId(10)] });
+    press(/^Filters/);
+    await panel();
+    expect(screen.getByText('Also Food itself')).toBeTruthy();
+    press('Take off: Also Food itself');
+    press('Apply');
+    expect(onChange).toHaveBeenCalledWith({ categoryIds: [testId(14)] });
+  });
+
   it('picks categories with those under them, or none at all, and can turn that around', async () => {
     const onChange = setUp({ categoryIds: [testId(10)] });
     press(/^Filters/);

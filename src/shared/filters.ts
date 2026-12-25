@@ -23,6 +23,7 @@ export const filterSchema = z
       .optional(),
     accountIds: ids,
     categoryIds: ids,
+    ownCategoryIds: ids,
     uncategorised: z.boolean().optional(),
     tagIds: ids,
     untagged: z.boolean().optional(),
@@ -49,6 +50,9 @@ export type Filter = z.infer<typeof filterSchema>;
 /** Stands for "without a category", tag or payee among ids, in URLs and in pickers. */
 export const none = 'none';
 
+/** Goes before the id of a category to mean only what is directly in it, in URLs and in reports. */
+export const ownPrefix = 'own_';
+
 /**
  * How one part is written in the URL. Values are joined with dots, because commas and most other
  * signs would be escaped. `fields` are the parts of the filter in it. `read` gives null for text it
@@ -63,15 +67,18 @@ interface Param<Field extends keyof Filter = keyof Filter> {
 function picked<
   Key extends 'accountIds' | 'categoryIds' | 'tagIds' | 'payeeIds',
   NoneKey extends 'uncategorised' | 'untagged' | 'noPayee' = never,
+  OwnKey extends 'ownCategoryIds' = never,
 >(
   name: (typeof excludable)[number],
   key: Key,
   noneKey?: NoneKey,
-): Param<Key | NoneKey | 'exclude'> {
+  ownKey?: OwnKey,
+): Param<Key | NoneKey | OwnKey | 'exclude'> {
   return {
-    fields: [key, ...(noneKey ? [noneKey] : []), 'exclude'],
+    fields: [key, ...(noneKey ? [noneKey] : []), ...(ownKey ? [ownKey] : []), 'exclude'],
     write(filter) {
       const values = [...new Set(filter[key])].sort();
+      if (ownKey) values.push(...[...new Set(filter[ownKey])].sort().map((id) => ownPrefix + id));
       if (noneKey && filter[noneKey]) values.push(none);
       if (values.length === 0) return undefined;
       return [...(filter.exclude?.includes(name) ? ['not'] : []), ...values].join('.');
@@ -83,8 +90,11 @@ function picked<
       const hasNone = noneKey !== undefined && values.at(-1) === none;
       if (hasNone) values.pop();
       if (values.length === 0 && !hasNone) return null;
+      const isOwn = (value: string) => ownKey !== undefined && value.startsWith(ownPrefix);
+      const [own, whole] = [values.filter(isOwn), values.filter((value) => !isOwn(value))];
       return {
-        ...(values.length > 0 && { [key]: values }),
+        ...(whole.length > 0 && { [key]: whole }),
+        ...(own.length > 0 && { [ownKey as OwnKey]: own.map((id) => id.slice(ownPrefix.length)) }),
         ...(hasNone && { [noneKey]: true }),
         ...(isExcluded && { exclude: [name] }),
       };
@@ -133,7 +143,7 @@ const params = {
     read: (text) => ({ text }),
   },
   account: picked('accounts', 'accountIds'),
-  category: picked('categories', 'categoryIds', 'uncategorised'),
+  category: picked('categories', 'categoryIds', 'uncategorised', 'ownCategoryIds'),
   tag: picked('tags', 'tagIds', 'untagged'),
   payee: picked('payees', 'payeeIds', 'noPayee'),
   date: {

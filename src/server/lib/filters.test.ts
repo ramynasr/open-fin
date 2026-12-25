@@ -80,6 +80,10 @@ describe('the lines found for a URL', () => {
     // A category stands for all under it, however deep.
     ['category={food}', ['bread', 'toffee', 'parcel']],
     ['category={snacks}', ['toffee']],
+    ['category=own_{food}', ['bread', 'parcel']],
+    ['category=own_{snacks}', []],
+    ['category={snacks}.own_{food}.none', ['bread', 'toffee', 'refund', 'parcel']],
+    ['category=not.own_{food}', but('bread', 'parcel')],
     ['category={car}.{sweets}', ['toffee', 'fuel']],
     ['category=not.{food}', ['fuel', 'refund', 'payment']],
     ['category=not.{food}.none', ['fuel', 'payment']],

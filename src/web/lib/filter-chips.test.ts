@@ -11,6 +11,7 @@ describe('filter chips', () => {
     ['Account: Everyday or Old savings', { accountIds: [testId(1), testId(2)] }],
     ['Category: Food, Fuel, Pay or 2 more', { categoryIds: [10, 14, 16, 11, 12].map(testId) }],
     ['Category: Uncategorised', { uncategorised: true }],
+    ['Category: Fuel or Food itself', { categoryIds: [testId(14)], ownCategoryIds: [testId(10)] }],
     [
       'Tag: all except Work or Untagged',
       { tagIds: [testId(31)], untagged: true, exclude: ['tags'] },
@@ -62,6 +63,7 @@ describe('filter chips', () => {
   it('takes one part off with everything that belongs to it', () => {
     const filter: Filter = {
       categoryIds: [testId(10)],
+      ownCategoryIds: [testId(13)],
       uncategorised: true,
       tagIds: [testId(30)],
       exclude: ['categories', 'tags'],

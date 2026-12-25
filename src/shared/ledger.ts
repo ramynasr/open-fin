@@ -64,6 +64,8 @@ export interface LedgerFilter {
   accountIds?: string[];
   /** Each category includes everything under it. */
   categoryIds?: string[];
+  /** Adds the lines directly in these categories, without what is under them. */
+  ownCategoryIds?: string[];
   /** Adds lines without a category to the ones `categoryIds` finds. */
   uncategorised?: boolean;
   tagIds?: string[];

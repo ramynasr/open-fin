@@ -10,7 +10,7 @@ import {
   periodRange,
   periodsIn,
 } from './dates.ts';
-import { type Filter, none } from './filters.ts';
+import { type Filter, none, ownPrefix } from './filters.ts';
 import { countsIn, type LedgerLine } from './ledger.ts';
 import type { CategoryKind, colourNames } from './lists.ts';
 import { type Currency, currencies, currencySchema, defaultCurrency } from './money.ts';
@@ -185,8 +185,6 @@ export interface ReportLinesPage {
 }
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
-/** Starts the key of the lines directly in a category that has others under it. */
-export const ownPrefix = 'own_';
 const ownName = (name: string) => `${name}, no sub-category`;
 
 /**

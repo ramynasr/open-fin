@@ -17,6 +17,7 @@ import {
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
+import type { Filter } from '../../shared/filters.ts';
 import type { ManualField } from '../../shared/lists.ts';
 import { nameKey } from '../../shared/names.ts';
 import type { Usage } from '../../shared/records.ts';
@@ -38,7 +39,8 @@ import { updateTransactions } from './transactions.ts';
  * Sub-categories stay where they are. Without a replacement, no planned item may be left.
  *
  * A filter with a category also finds what is under it. Give what does not come under `to` as
- * `released`, and the filters go on finding that too.
+ * `released`, and the filters go on finding that too. One that names a category without what is
+ * under it is about the same category afterwards, and gets none of those.
  */
 export function reassignCategory(
   db: Db,
@@ -181,6 +183,9 @@ export const storedIds: StoredIds[] = [
   { table: savedReports, column: savedReports.config, isFilter: true, countedAs: 'savedReports' },
 ];
 
+/** The list of a filter that does not cover what is under its categories. */
+const ownCategories = 'ownCategoryIds' satisfies keyof Filter;
+
 /** Whether the JSON in a column has the id anywhere. */
 export const holdsId = (column: SQLiteColumn, id: string) => sql`instr(${column}, ${id}) > 0`;
 
@@ -227,5 +232,10 @@ function replaceId(value: unknown, change: IdChange): unknown {
   }
   if (value === null || typeof value !== 'object') return value;
   const entries = Object.entries(value).filter(([, item]) => isFilter || to || item !== from);
-  return Object.fromEntries(entries.map(([key, item]) => [key, replace(item)]));
+  return Object.fromEntries(
+    entries.map(([key, item]) => {
+      const inOwnList = key === ownCategories && { inList: to ? [to] : [] };
+      return [key, replaceId(item, { ...change, ...inOwnList })];
+    }),
+  );
 }

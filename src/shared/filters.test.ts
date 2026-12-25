@@ -19,6 +19,7 @@ const everything: Required<Filter> = {
   text: 'café & co, "50%" off',
   accountIds: [a],
   categoryIds: [a, b],
+  ownCategoryIds: [b],
   uncategorised: true,
   tagIds: [b],
   untagged: true,
@@ -63,6 +64,8 @@ describe('a filter in the URL', () => {
     ['amount=..500', { maxAmount: 500 }],
     [`category=not.${a}.none`, { categoryIds: [a], uncategorised: true, exclude: ['categories'] }],
     ['tag=none', { untagged: true }],
+    [`category=${b}.own_${a}.none`, { categoryIds: [b], ownCategoryIds: [a], uncategorised: true }],
+    [`category=not.own_${a}`, { ownCategoryIds: [a], exclude: ['categories'] }],
     [`payee=not.${a}.none`, { payeeIds: [a], noPayee: true, exclude: ['payees'] }],
     ['reviewed=yes&flagged=no', { reviewed: true, flagged: false }],
     ['kind=income', { kinds: ['income'] }],
@@ -82,6 +85,9 @@ describe('a filter in the URL', () => {
 
   it.each([
     'account=everyday',
+    `account=own_${a}`,
+    'category=own_',
+    `category=none.${a}`,
     'date=2026-02-30..',
     'date=2026-02-01..2026-01-01',
     'date=recent-0-month',

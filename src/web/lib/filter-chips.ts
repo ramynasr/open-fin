@@ -14,6 +14,7 @@ const typeOf = {
   text: 'text',
   accountIds: 'account',
   categoryIds: 'category',
+  ownCategoryIds: 'category',
   uncategorised: 'category',
   tagIds: 'tag',
   untagged: 'tag',
@@ -89,6 +90,12 @@ function categoryName(id: string, categories: CategoryRef[]): string | undefined
   return [...categoriesAbove(category, byId), category].map(({ name }) => name).join(' › ');
 }
 
+/** Names the categories a filter has without what is under them, which no picker shows. */
+export const ownCategories = ({ ownCategoryIds = [] }: Filter, reference?: Reference): string[] =>
+  ownCategoryIds.map(
+    (id) => `${categoryName(id, reference?.categories ?? []) ?? 'Unknown'} itself`,
+  );
+
 /** Each active part of a filter in words. Records that are gone, or not loaded yet, are unknown. */
 export function filterChips(
   filter: Filter,
@@ -104,6 +111,7 @@ export function filterChips(
         ? categoryName(id, reference?.categories ?? [])
         : reference?.[excludeNames[type]].find((record) => record.id === id)?.name;
     const names = ids.map((id) => nameOf(id) ?? 'Unknown');
+    if (type === 'category') names.push(...ownCategories(filter, reference));
     if (noneLabel) names.push(noneLabel);
     const isExcluded = filter.exclude?.includes(excludeNames[type]);
     return names.length > 0 && `${isExcluded ? 'all except ' : ''}${listOf(names)}`;
