@@ -1,0 +1,328 @@
+import { and, count, desc, eq, isNull, lte, max, min, ne, or } from 'drizzle-orm';
+import type { Db } from '../../../db/client.ts';
+import {
+  accounts,
+  accountBalanceAnchors as anchors,
+  transactions,
+  transfers,
+} from '../../../db/schema/index.ts';
+import {
+  type Account,
+  type AccountCreate,
+  type AccountDetail,
+  type AccountKind,
+  type AccountList,
+  type AccountOrder,
+  type AccountUpdate,
+  type BalanceCorrection,
+  type CorrectionCreate,
+  kindOf,
+  type ListedAccount,
+} from '../../../shared/accounts.ts';
+import { addDays, type DateRange, daysInRange, today } from '../../../shared/dates.ts';
+import { accountKinds } from '../../../shared/lists.ts';
+import { currencies } from '../../../shared/money.ts';
+import { saveAnchor, setOpeningBalance } from '../../lib/anchors.ts';
+import { fail } from '../../lib/errors.ts';
+import { inIds } from '../../lib/in-ids.ts';
+import { accountBalance, balanceSeries } from '../../lib/ledger.ts';
+
+type Row = typeof accounts.$inferSelect;
+
+const TREND_DAYS = 90;
+const SERIES_POINTS = 180;
+
+const { compare } = new Intl.Collator('en-CA', { numeric: true });
+
+/** In the order of the pickers; see `readReference`. */
+const readRows = (db: Db): Row[] =>
+  db
+    .select()
+    .from(accounts)
+    .all()
+    .sort(
+      (a, b) =>
+        accountKinds.indexOf(a.kind) - accountKinds.indexOf(b.kind) ||
+        a.sortOrder - b.sortOrder ||
+        compare(a.name, b.name),
+    );
+
+function findRow(db: Db, id: string): Row {
+  return (
+    db.select().from(accounts).where(eq(accounts.id, id)).get() ?? fail(404, 'No such account')
+  );
+}
+
+const readOpening = (db: Db, accountId: string) =>
+  db
+    .select()
+    .from(anchors)
+    .where(and(eq(anchors.accountId, accountId), eq(anchors.source, 'opening')))
+    .get();
+
+function toAccount(db: Db, row: Row, balance: number | null): Account {
+  const { id, name, type, kind, institution, currency, creditLimit, interestRateBps } = row;
+  const { excludeFromPlan, excludeFromReports, excludeFromNetWorth, closedAt, hidden } = row;
+  const opening = readOpening(db, id);
+  const isCounted = and(
+    eq(transactions.accountId, id),
+    isNull(transactions.parentId),
+    isNull(transactions.deletedAt),
+  );
+  const counted = db.select({ value: count() }).from(transactions).where(isCounted).get();
+  return {
+    ...{ id, name, type, kind, institution, currency, creditLimit, interestRateBps },
+    ...{ excludeFromPlan, excludeFromReports, excludeFromNetWorth, hidden },
+    closed: closedAt !== null,
+    openingBalance: opening?.balance ?? null,
+    // The anchor holds the end of the day before; see `setOpeningBalance`.
+    openingDate: opening ? addDays(opening.date, 1) : null,
+    transactionCount: counted?.value ?? 0,
+    // Null is an account whose first record is still to come.
+    balance: balance ?? 0,
+  };
+}
+
+const readAccount = (db: Db, id: string): Account =>
+  toAccount(db, findRow(db, id), accountBalance(db, id, today()));
+
+export function listAccounts(db: Db, includeHidden: boolean): AccountList {
+  const rows = readRows(db);
+  const isOpen = (row: Row) => !row.hidden && row.closedAt === null;
+  const on = today();
+  const days = Array.from({ length: TREND_DAYS }, (_, index) =>
+    addDays(on, index + 1 - TREND_DAYS),
+  );
+  const listed = rows
+    .filter((row) => includeHidden || isOpen(row))
+    .map((row): ListedAccount => {
+      const trend = balanceSeries(db, row.id, days).map(({ balance }) => balance);
+      return { ...toAccount(db, row, trend.at(-1) ?? null), trend };
+    });
+  const groups = [...Map.groupBy(listed, ({ kind }) => kind)].map(([kind, members]) => ({
+    kind,
+    accounts: members,
+    subtotals: currencies.flatMap((currency) => {
+      const same = members.filter((account) => account.currency === currency);
+      const balance = same.reduce((sum, account) => sum + account.balance, 0);
+      return same.length > 0 ? [{ currency, balance }] : [];
+    }),
+  }));
+  return { groups, hiddenCount: rows.filter((row) => !isOpen(row)).length };
+}
+
+export function readDetail(db: Db, id: string, query: Partial<DateRange>): AccountDetail {
+  const account = readAccount(db, id);
+  const to = query.to ?? today();
+  const from = query.from ?? firstRecord(db, id, to);
+  if (from > to) fail(400, 'The range ends before it starts');
+  const range = { from, to };
+  // Counted back from the last day, so that the newest balance is always there.
+  const step = Math.ceil(daysInRange(range) / SERIES_POINTS);
+  const days: string[] = [];
+  for (let day = to; day >= from; day = addDays(day, -step)) days.unshift(day);
+  const corrections = db
+    .select({ id: anchors.id, date: anchors.date, balance: anchors.balance })
+    .from(anchors)
+    .where(and(eq(anchors.accountId, id), eq(anchors.source, 'manual')))
+    .orderBy(desc(anchors.date))
+    .all();
+  return { account, range, series: balanceSeries(db, id, days), corrections };
+}
+
+/** The day of the first balance or transaction, or `latest` when there is none before it. */
+function firstRecord(db: Db, id: string, latest: string): string {
+  const anchor = db
+    .select({ date: min(anchors.date) })
+    .from(anchors)
+    .where(eq(anchors.accountId, id))
+    .get();
+  const transaction = db
+    .select({ date: min(transactions.date) })
+    .from(transactions)
+    .where(and(eq(transactions.accountId, id), isNull(transactions.deletedAt)))
+    .get();
+  return [anchor?.date ?? latest, transaction?.date ?? latest, latest].sort()[0] as string;
+}
+
+export function createAccount(db: Db, values: AccountCreate): Account {
+  const { openingBalance, openingDate, ...details } = values;
+  return db.transaction((tx) => {
+    const kind = kindOf(details.type);
+    checkLimit(kind, details.creditLimit);
+    const { id } = tx
+      .insert(accounts)
+      .values({
+        ...details,
+        institution: details.institution || null,
+        sortOrder: nextPosition(tx, kind),
+      })
+      .returning()
+      .get();
+    changeOpening(tx, id, openingBalance, openingDate);
+    return readAccount(tx, id);
+  });
+}
+
+export function updateAccount(db: Db, id: string, changes: AccountUpdate): Account {
+  const { openingBalance, openingDate, closed, ...details } = changes;
+  return db.transaction((tx) => {
+    const row = findRow(tx, id);
+    // Drizzle refuses an update without values, which a new opening balance alone would be.
+    const next: Partial<typeof accounts.$inferInsert> = {
+      ...details,
+      updatedAt: new Date().toISOString(),
+    };
+    if (details.institution !== undefined) next.institution = details.institution || null;
+    if (closed !== undefined) {
+      next.closedAt = closed ? (row.closedAt ?? new Date().toISOString()) : null;
+    }
+    const kind = kindOf(details.type ?? row.type);
+    checkLimit(kind, details.creditLimit);
+    if (kind !== row.kind) {
+      next.sortOrder = nextPosition(tx, kind);
+      if (kind !== 'credit') next.creditLimit = null;
+    }
+    tx.update(accounts).set(next).where(eq(accounts.id, id)).run();
+    changeOpening(tx, id, openingBalance, openingDate);
+    return readAccount(tx, id);
+  });
+}
+
+function checkLimit(kind: AccountKind, limit: number | null | undefined) {
+  if (kind !== 'credit' && typeof limit === 'number') {
+    fail(422, 'Only a credit card or a line of credit has a limit', { code: 'no_credit_limit' });
+  }
+}
+
+function nextPosition(db: Db, kind: AccountKind): number {
+  const last = db
+    .select({ position: max(accounts.sortOrder) })
+    .from(accounts)
+    .where(eq(accounts.kind, kind))
+    .get();
+  return (last?.position ?? -1) + 1;
+}
+
+function checkNotFuture(date: string) {
+  if (date > today()) fail(422, 'Choose today or an earlier day', { code: 'future_date' });
+}
+
+/** Undefined leaves the opening balance as it is, null takes it away. */
+function changeOpening(
+  db: Db,
+  accountId: string,
+  balance: number | null | undefined,
+  date: string | null | undefined,
+) {
+  if (balance === undefined) return;
+  const current = readOpening(db, accountId);
+  if (balance === null || !date) {
+    if (current) db.delete(anchors).where(eq(anchors.id, current.id)).run();
+    return;
+  }
+  const day = addDays(date, -1);
+  // A form sends every field, and what is already stored needs no permission.
+  if (current?.date === day && current.balance === balance) return;
+  checkNotFuture(date);
+  const known = db
+    .select()
+    .from(anchors)
+    .where(
+      and(eq(anchors.accountId, accountId), ne(anchors.source, 'opening'), lte(anchors.date, day)),
+    )
+    .orderBy(anchors.date)
+    .get();
+  if (known) {
+    fail(422, `The balance on ${known.date} is already known. Choose that day or an earlier one.`, {
+      code: 'balance_known',
+    });
+  }
+  setOpeningBalance(db, accountId, date, balance);
+}
+
+export function reorderAccounts(db: Db, { kind, accountIds }: AccountOrder) {
+  db.transaction((tx) => {
+    const group = readRows(tx).filter((row) => row.kind === kind);
+    const moved = new Set(accountIds);
+    if (group.filter(({ id }) => moved.has(id)).length < moved.size) {
+      fail(422, 'These accounts are not all in the same group', { code: 'wrong_group' });
+    }
+    const next = accountIds.values();
+    group.forEach(({ id }, sortOrder) => {
+      const here = moved.has(id) ? (next.next().value as string) : id;
+      tx.update(accounts).set({ sortOrder }).where(eq(accounts.id, here)).run();
+    });
+  });
+}
+
+export function addCorrection(
+  db: Db,
+  accountId: string,
+  { date, balance }: CorrectionCreate,
+): BalanceCorrection {
+  return db.transaction((tx) => {
+    findRow(tx, accountId);
+    checkNotFuture(date);
+    const opening = readOpening(tx, accountId);
+    if (opening && date <= opening.date) {
+      const message = `This account opens on ${addDays(opening.date, 1)}. For an earlier day, change its opening balance.`;
+      fail(422, message, { code: 'before_opening' });
+    }
+    const isThatDay = and(eq(anchors.accountId, accountId), eq(anchors.date, date));
+    const known = tx.select().from(anchors).where(isThatDay).get();
+    if (known && known.source !== 'manual') {
+      fail(422, 'Your bank already reported a balance for this day. Choose another one.', {
+        code: 'balance_known',
+      });
+    }
+    saveAnchor(tx, { accountId, date, balance, source: 'manual' });
+    const saved = tx.select().from(anchors).where(isThatDay).get();
+    return { id: saved?.id ?? fail(404, 'No such correction'), date, balance };
+  });
+}
+
+export function removeCorrection(db: Db, accountId: string, id: string) {
+  const { changes } = db
+    .delete(anchors)
+    .where(and(eq(anchors.id, id), eq(anchors.accountId, accountId), eq(anchors.source, 'manual')))
+    .run();
+  if (changes === 0) fail(404, 'No such correction');
+}
+
+/**
+ * Deletes an account with everything the database hangs on it: transactions, split parts, balances
+ * and recurring series. The other side of a transfer stays, because the money did leave or reach that
+ * account. It keeps its transfer category, so it does not turn into spending or income.
+ *
+ * Returns the ids for `emit('transactions.changed')`: the removed transactions, and those that lost
+ * the link to one.
+ */
+export function deleteAccount(db: Db, id: string, name: string): string[] {
+  return db.transaction((tx) => {
+    if (findRow(tx, id).name !== name) {
+      fail(422, 'That is not the name of this account', { code: 'name_mismatch' });
+    }
+    const rows = tx
+      .select({ id: transactions.id, parentId: transactions.parentId })
+      .from(transactions)
+      .where(eq(transactions.accountId, id))
+      .all();
+    const removed = rows.map((row) => row.id);
+    const links = tx
+      .select()
+      .from(transfers)
+      .where(
+        or(inIds(transfers.outTransactionId, removed), inIds(transfers.inTransactionId, removed)),
+      )
+      .all();
+    const sides = links.flatMap((link) => [link.outTransactionId, link.inTransactionId]);
+    const linked = tx
+      .select({ id: transactions.id, parentId: transactions.parentId })
+      .from(transactions)
+      .where(inIds(transactions.id, sides))
+      .all();
+    tx.delete(accounts).where(eq(accounts.id, id)).run();
+    return [...new Set([...rows, ...linked].map((row) => row.parentId ?? row.id))];
+  });
+}
