@@ -27,7 +27,7 @@ import {
 import type { PlanAnswer, PlanLinesPage, PlanLinesQuery } from '../../../shared/plan-api.ts';
 import { readCategoryTree } from '../../lib/category-tree.ts';
 import { fail } from '../../lib/errors.ts';
-import { goalsInPlan, purchasesFromGoals } from '../../lib/goals.ts';
+import { goalsInPlan, purchasesFromGoals, transfersToGoals } from '../../lib/goals.ts';
 import { ledgerLines, recordsBegin } from '../../lib/ledger.ts';
 import { readPreferences } from '../../lib/preferences.ts';
 import { versionOf } from '../../lib/version.ts';
@@ -134,6 +134,7 @@ function readSource(db: Db, when: PlanWhen): { source: PlanSource; horizon: stri
     items,
     goals: goalsInPlan(db, month, on).map(({ purchases: _, ...goal }) => goal),
     purchases: purchasesFromGoals(db, range),
+    movedToGoals: transfersToGoals(db, range),
     settings,
     customIncome: new Map(
       custom.flatMap(({ currency, customIncome }): [Currency, number][] =>
@@ -193,7 +194,7 @@ export function readPlanLines(db: Db, query: PlanLinesQuery): PlanLinesPage {
   // Of an average, a mark would change another month than the one that is shown.
   const isSpending = section === 'planned' || section === 'other';
   const found = planLines(source, when, { currency, section, key })
-    .map(({ line, counted, fromGoals }) => ({ ...line, counted, fromGoals }))
+    .map(({ line, counted, fromGoals, toGoals }) => ({ ...line, counted, fromGoals, toGoals }))
     .sort((a, b) => (cursorOf(a) < cursorOf(b) ? 1 : -1));
   // By value and not by position, so that a line that is gone since does not lose the place.
   const rest = cursor ? found.filter((line) => cursorOf(line) < cursor) : found;

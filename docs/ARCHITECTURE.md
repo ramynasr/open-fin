@@ -991,8 +991,11 @@ that one is undone. The answers are 409 `edited_since` and 409 `later_import`, w
 says what happens to the edited ones names them as they were shown (`editedPlan`), so nobody removes
 work that was done after the question. Rows that this import had brought back count too, and so do rows that
 an entry of a goal names or that are the credit of a refund: `goalEntries` and `refunds` in the plan say how
-many. Those count also when the owner had deleted the row, because restoring it brings the link back. What the
-owner changed since on a matched row stays, and so does a payee, category or tag they have worked on.
+many. `payments` counts those that pay an occurrence which matching would not give them again
+(`linksToLose`), such as one that was linked by hand to the bill of another payee. A link that the next
+import would make by itself is no reason to ask. All of these count also when the owner had deleted the
+row, because restoring it brings the link back. What the owner changed since on a matched row stays, and
+so does a payee, category or tag they have worked on.
 
 Everything else that an import leaves follows from the imports that are still in place: the profile
 (a wrong mapping is a good reason to undo), how far an account is imported, and its numbers. When all
@@ -2046,6 +2049,11 @@ in planned items, other spending and bills alike. Of a split, it comes off the p
 order they are stored, each to nothing before the next. Income and refunds among the parts stay as they are:
 with 50.00 linked to a split of -50.00 for food and +20.00 of income, food counts nothing and the income is
 still 20.00. `fromGoals` says how much it was.
+
+**A transfer into a goal** that the owner counts in is one thing with the contribution that names it, by either
+side (`transfersToGoals`). The goal counts it, so it comes off the transfer: of 500.00 with 200.00 for a goal,
+300.00 is a bill. `toGoals` says how much it was. What the goal released in that month stays with the transfer.
+Nothing is guessed: a contribution without a link, or a transfer with both sides in the plan, changes nothing.
 
 **A planned item** covers its category and everything under it, for one currency, from its first month to its last.
 
