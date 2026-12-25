@@ -4,11 +4,14 @@ import {
   type Comparison,
   changeFrom,
   comparePeriod,
+  compareRange,
   comparisonsFor,
   currentSpan,
   isInProgress,
+  rangeComparison,
+  rangesToCompare,
 } from './comparison.ts';
-import { addPeriods, priorRange } from './dates.ts';
+import { addPeriods, type DateRangeSpec, periodRange, priorRange } from './dates.ts';
 
 const spans = (period: string, comparison: Comparison, on: string, since = '2000-01-01') =>
   comparePeriod(period, comparison, on, since).spans.map(({ from, to }) => `${from}..${to}`);
@@ -212,4 +215,157 @@ it('gives a change with its share of what it is compared with', () => {
   expect(changeFrom(300, null)).toBeNull();
   // Records of a part of the other period are no base either.
   expect(changeFrom(600, 400, { isPartly: true })).toEqual({ amount: 200, share: null });
+});
+
+describe('the dates of a filter', () => {
+  const recent = (count: number, unit: 'month' | 'quarter' | 'year'): DateRangeSpec => ({
+    kind: 'recent',
+    count,
+    unit,
+  });
+  const fixed = (from: string, to: string): DateRangeSpec => ({ kind: 'fixed', from, to });
+  const text = (range: { from: string | null; to: string } | null) =>
+    range && `${range.from}..${range.to}`;
+
+  it('are compared as a month, quarter or year is, on every day of three years', () => {
+    const since = '2027-02-10';
+    for (let day = Date.UTC(2027, 0, 1); day < Date.UTC(2030, 0, 1); day += 86_400_000) {
+      const on = new Date(day).toISOString().slice(0, 10);
+      const quarter = `${on.slice(0, 4)}-Q${Math.ceil(Number(on.slice(5, 7)) / 3)}`;
+      for (const [period, unit] of [
+        [on.slice(0, 7), 'month'],
+        [quarter, 'quarter'],
+        [on.slice(0, 4), 'year'],
+      ] as const) {
+        for (const comparison of ['prior', 'last-year'] as const) {
+          for (const [spec, key] of [
+            [recent(1, unit), period],
+            [{ kind: 'last-full', count: 1, unit }, addPeriods(period, -1)],
+          ] as const) {
+            const expected = comparePeriod(key, comparison, on, since);
+            const [span] = expected.spans;
+            expect(compareRange(spec, comparison, on, since)).toEqual({
+              range: currentSpan(key, on),
+              other: span ? { from: span.from, to: span.to } : null,
+              missing: expected.missing,
+              partlySince: expected.partlySince,
+            });
+          }
+        }
+      }
+    }
+  });
+
+  it.each<[string, DateRangeSpec, string, string, string]>([
+    [
+      'several months, the last by days',
+      recent(3, 'month'),
+      '2026-03-01..2026-05-17',
+      '2025-12-01..2026-02-17',
+      '2025-03-01..2025-05-17',
+    ],
+    [
+      'a finished month',
+      fixed('2026-03-01', '2026-03-31'),
+      '2026-03-01..2026-03-31',
+      '2026-02-01..2026-02-28',
+      '2025-03-01..2025-03-31',
+    ],
+    [
+      'half a month that is over',
+      fixed('2026-03-01', '2026-03-15'),
+      '2026-03-01..2026-03-15',
+      '2026-02-01..2026-02-15',
+      '2025-03-01..2025-03-15',
+    ],
+    [
+      'a year in progress, by its dates',
+      fixed('2026-01-01', '2026-12-31'),
+      '2026-01-01..2026-05-17',
+      '2025-01-01..2025-05-17',
+      '2025-01-01..2025-05-17',
+    ],
+    [
+      'any days',
+      fixed('2026-04-05', '2026-04-14'),
+      '2026-04-05..2026-04-14',
+      '2026-03-26..2026-04-04',
+      '2025-04-05..2025-04-14',
+    ],
+    [
+      'any days, in progress',
+      fixed('2026-05-15', '2026-05-24'),
+      '2026-05-15..2026-05-17',
+      '2026-05-05..2026-05-07',
+      '2025-05-15..2025-05-17',
+    ],
+    [
+      'since a day',
+      { kind: 'since', from: '2026-05-10' },
+      '2026-05-10..2026-05-17',
+      '2026-05-02..2026-05-09',
+      '2025-05-10..2025-05-17',
+    ],
+  ])('have a prior range and one a year before: %s', (_, spec, range, prior, lastYear) => {
+    const on = '2026-05-17';
+    expect(text(rangesToCompare(spec, 'prior', on).range)).toBe(range);
+    expect(text(rangesToCompare(spec, 'prior', on).other)).toBe(prior);
+    expect(text(rangesToCompare(spec, 'last-year', on).other)).toBe(lastYear);
+  });
+
+  it('are compared whole with two dates of choice, also when they are in progress or all time', () => {
+    const chosen = '2024-02-03..2024-04-05';
+    const other = { from: '2024-02-03', to: '2024-04-05' };
+    const may = fixed('2026-05-01', '2026-05-31');
+    expect(compareRange(may, chosen, '2026-05-17', '2024-03-01')).toEqual({
+      range: periodRange('2026-05'),
+      other,
+      missing: null,
+      partlySince: '2024-03-01',
+    });
+    expect(compareRange(may, chosen, '2026-05-17', '2024-02-03').partlySince).toBeNull();
+    expect(compareRange({ kind: 'all' }, chosen, '2026-05-17', '2020-01-01')).toMatchObject({
+      range: { from: null, to: '2026-05-17' },
+      other,
+    });
+  });
+
+  it.each<[string, DateRangeSpec, 'prior' | 'last-year', string | null, string]>([
+    ['all time', { kind: 'all' }, 'prior', '2020-01-01', 'all-time'],
+    ['days to come', fixed('2026-06-01', '2026-06-30'), 'last-year', '2020-01-01', 'not-begun'],
+    ['no records', recent(1, 'month'), 'prior', null, 'no-records'],
+    ['records that begin later', recent(1, 'month'), 'prior', '2026-04-18', 'no-records'],
+    ['before the year 1', fixed('0001-01-01', '2026-01-31'), 'prior', '2020-01-01', 'no-records'],
+    ['the year 1', { kind: 'since', from: '0001-03-05' }, 'last-year', '0001-01-01', 'no-records'],
+  ])('can have nothing to be compared with: %s', (_, spec, comparison, since, missing) => {
+    expect(compareRange(spec, comparison, '2026-05-17', since)).toMatchObject({
+      other: null,
+      missing,
+      partlySince: null,
+    });
+  });
+
+  it('name two dates in order, and nothing else', () => {
+    const accepts = (value: string) => rangeComparison.safeParse(value).success;
+    for (const right of [
+      'prior',
+      'last-year',
+      '2025-01-01..2025-03-31',
+      '2025-01-01..2025-01-01',
+    ]) {
+      expect(accepts(right), right).toBe(true);
+    }
+    for (const wrong of [
+      '2025-03-31..2025-01-01',
+      '2025-02-29..2025-03-31',
+      '2025-01-01',
+      '2025-01-01..',
+      'x2025-01-01..2025-03-31',
+      '2025-01-01..2025-03-31..2025-04-01',
+      'none',
+      '',
+    ]) {
+      expect(accepts(wrong), wrong).toBe(false);
+    }
+  });
 });
