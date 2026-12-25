@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { closeDatabase, openDatabase } from '../src/db/client';
 import { today } from '../src/shared/dates';
 import { formatMoney } from '../src/shared/money';
+import { addGroceries } from './groceries';
 import { expect, test } from './test';
 
 const box = (page: Page) => page.getByRole('combobox', { name: 'Search transactions' });
@@ -20,6 +21,7 @@ test('a search by category, amount and date narrows the list, and comes back aft
   page,
   app,
 }) => {
+  addGroceries(app.databasePath);
   const db = openDatabase(app.databasePath);
   const expected = db.$client
     .prepare(
@@ -77,7 +79,9 @@ test('a search is written with the keyboard alone, and a mistake leaves the list
   await box(page).focus();
   await page.keyboard.press('End');
   await page.keyboard.type(' category:foo');
-  await expect(page.getByText('No category is called “foo”.')).toBeVisible();
+  await expect(page.getByText('No category is called “foo”.')).toContainText(
+    'This search has not run. The list is still the one for “turnip”.',
+  );
   await expect(box(page)).toHaveAttribute('aria-invalid', 'true');
   // The first Escape closes the suggestions, and the rest of the page is there again.
   await page.keyboard.press('Escape');
