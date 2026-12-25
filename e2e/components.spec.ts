@@ -48,7 +48,7 @@ test('the gallery shows every component within the width of the page', async ({ 
       await page.getByRole('group', { name: group }).getByRole('radio', { name: state }).check();
     }
   }
-  await expect(page.getByRole('alert')).toHaveCount(12);
+  await expect(page.getByRole('alert')).toHaveCount(13);
 });
 
 test('table rows can be selected with the pointer, up to the whole query', async ({ page }) => {
