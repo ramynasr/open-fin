@@ -17,8 +17,15 @@ describe('fullPeriods', () => {
     to: string | null,
     on: string,
     bucket: 'month' | 'quarter' | 'year' = 'month',
-    shown = { from: from ?? '2026-01-01', to: to ?? on },
-  ) => fullPeriods({ periods: periodsIn(shown, bucket), range: { from, to }, bucket }, on);
+    since: string | null = '2020-01-01',
+  ) => {
+    const shown = { from: from ?? '2026-01-01', to: to ?? on };
+    return fullPeriods(
+      { periods: periodsIn(shown, bucket), range: { from, to }, bucket },
+      on,
+      since,
+    );
+  };
 
   it('leaves out the period in progress, up to its last day', () => {
     expect(spanOf('2026-01-01', '2026-04-10', '2026-04-10')).toEqual({
@@ -51,12 +58,35 @@ describe('fullPeriods', () => {
     expect(spanOf('2026-04-01', '2026-04-10', '2026-04-10')).toBeNull();
     expect(spanOf('9999-11-01', '9999-12-31', '2026-04-10')).toBeNull();
     expect(
-      fullPeriods({ periods: [], range: { from: null, to: null }, bucket: 'month' }, '2026-04-10'),
+      fullPeriods(
+        { periods: [], range: { from: null, to: null }, bucket: 'month' },
+        '2026-04-10',
+        '2020-01-01',
+      ),
     ).toBeNull();
   });
 
-  it('counts the first period of all time whole', () => {
-    expect(spanOf(null, '2026-04-10', '2026-04-10')?.key).toBe('2026-01..2026-03');
+  it.each([
+    ['before the dates', '2025-11-20', '2026-01..2026-03', 3],
+    ['on the first day of the dates', '2026-01-01', '2026-01..2026-03', 3],
+    ['inside a month', '2026-01-02', '2026-02..2026-03', 2],
+    ['on the first of a later month', '2026-02-01', '2026-02..2026-03', 2],
+    ['on the last day of a month', '2026-02-28', '2026-03', 1],
+  ])('has only what the records cover when they begin %s', (_, since, key, count) => {
+    for (const from of ['2026-01-01', null]) {
+      expect(spanOf(from, '2026-04-10', '2026-04-10', 'month', since)).toEqual({ key, count });
+    }
+  });
+
+  it('has none without a full period of records', () => {
+    for (const since of ['2026-03-02', '2026-04-05', null]) {
+      expect(spanOf('2026-01-01', '2026-04-10', '2026-04-10', 'month', since)).toBeNull();
+    }
+    const quarter = spanOf('2025-01-01', '2026-05-10', '2026-05-10', 'quarter', '2025-04-02');
+    expect(quarter).toEqual({ key: '2025-Q3..2026-Q1', count: 3 });
+    expect(spanOf('2024-01-01', '2026-05-10', '2026-05-10', 'year', '2024-02-01')?.key).toBe(
+      '2025',
+    );
   });
 });
 
