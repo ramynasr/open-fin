@@ -9,7 +9,16 @@ describe('readEnv', () => {
       webPort: 5173,
       apiPort: 8787,
       databasePath: './data/openfin.db',
+      demoBanks: false,
     });
+  });
+
+  it('uses demo banks when told to, and always outside production', () => {
+    const production = { NODE_ENV: 'production' };
+    expect(readEnv({ ...production, OPENFIN_DEMO_BANKS: '1' }).demoBanks).toBe(true);
+    expect(readEnv({ ...production, OPENFIN_DEMO_BANKS: '0' }).demoBanks).toBe(false);
+    expect(readEnv({ OPENFIN_DEMO_BANKS: '0' }).demoBanks).toBe(true);
+    expect(readEnv({ NODE_ENV: 'test' }).demoBanks).toBe(true);
   });
 
   it('keeps the development API off the port of an installed copy', () => {
@@ -31,6 +40,7 @@ describe('readEnv', () => {
       webPort: 5201,
       apiPort: 5301,
       databasePath: '/tmp/a.db',
+      demoBanks: true,
     });
   });
 

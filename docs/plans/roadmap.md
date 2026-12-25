@@ -68,7 +68,8 @@ Dev ports: feature `Fnn` uses web port `52nn` and API port `53nn` (`PORT`/`API_P
 
 ## Status
 
-As of 25 December 2026, `main` at `4dbd7e3`. Update it when a feature merges.
+As of 25 December 2026, `main` at `d8267ed`. Update it when a feature merges.
+All six gates passed on `main` at `stable-2026-12-25-3` (`e88f281`) and `stable-2026-12-25-4` (`35df87f`).
 
 | id | slug | wave | deps | status | PR | merge sha |
 |----|------|------|------|--------|----|-----------|
@@ -80,23 +81,23 @@ As of 25 December 2026, `main` at `4dbd7e3`. Update it when a feature merges.
 | F05 | categories-tags-payees | 1 | F03 | merged | #11, #12 | `21c1c6c`, `ac488ce` |
 | F06 | register | 1 | F03 | merged | #10, #14 | `68bda8c`, `1f6c71c` |
 | F07 | rules | 2 | F06 | merged | #27, #30, #49, #63 | `4f060df`, `9b4cce3`, `f9b16cf`, `4dbd7e3` |
-| F08 | import | 2 | F06 | part A1 merged, A2 and B open | #16, #17, #18 | `19c92ac` |
+| F08 | import | 2 | F06 | merged | #16, #17, #18, #68 | `19c92ac`, `ca6570b`, `8ac3689`, `c1e74e6` |
 | F09 | reports-core | 2 | F06 | merged | #15 | `cea6da0` |
 | F10 | splits-transfers | 2 | F06 | merged | #23, #26, #45 | `6354638`, `bcacc16`, `be8b4cf` |
 | F11 | search-export | 2 | F06 | merged | #24, #25 | `f0cb1d7`, `24979c4` |
 | F12 | reports-advanced | 3 | F09 | merged | #20, #31 | `2d0b5c8`, `8b1f474` |
 | F13 | reports-insights | 3 | F09 | part 1 merged, part 2 open | #35, #51 | `0255ade` |
 | F14 | spending | 3 | F09 | merged | #19, #21 | `8cd9843`, `c54cb82` |
-| F15 | trackers | 3 | F06 | merged | #34 | `04e139f` |
-| F16 | overview | 3 | F09, F14, F15 | open | #48 | |
-| F17 | import-profiles-ca | 4 | F08 | part 1 open | #58 | |
-| F18 | bank-sync | 4 | F08 | part 1 open | #37 | |
-| F19 | bank-sync-provider-2 | 4 | F18 | decided when F18 merges | | |
-| F20 | recurring | 5 | F06 | parts A and B merged, part C open | #28, #32, #53 | `37f40c2`, `dee4b94` |
-| F21 | calendar-projection | 5 | F20 | part A merged, part B open | #40, #43 | `3d8d28c` |
-| F22 | goals | 5 | F04 | merged | #38, #39 | `fecf2f8`, `799c0dc` |
-| F23 | plan | 5 | F20, F22 | part 1 open | #60 | |
-| F24 | notifications | 5 | F15 | part A merged, part B open | #47, #59 | `5e00ea2` |
+| F15 | trackers | 3 | F06 | merged | #34, #74 | `04e139f`, `18913d1` |
+| F16 | overview | 3 | F09, F14, F15 | merged | #48 | `e34b0a5` |
+| F17 | import-profiles-ca | 4 | F08 | part 1 merged | #58 | `1bdb7ea` |
+| F18 | bank-sync | 4 | F08 | part 1 merged | #37 | `9b07c0f` |
+| F19 | bank-sync-provider-2 | 4 | F18 | dropped for this run: neither candidate provider can be tested without the owner's own account; the `SyncProvider` interface is where one is added | | |
+| F20 | recurring | 5 | F06 | merged | #28, #32, #53, #66, #70 | `37f40c2`, `dee4b94`, `c3f7d12`, `9402cc3`, `752c94e` |
+| F21 | calendar-projection | 5 | F20 | merged | #40, #43 | `3d8d28c`, `7b9c380` |
+| F22 | goals | 5 | F04 | merged; overview card open | #38, #39, #64, #73 | `fecf2f8`, `799c0dc`, `54ae4a9` |
+| F23 | plan | 5 | F20, F22 | part 1 merged, part 2 open | #60, #72 | `a0c0c77` |
+| F24 | notifications | 5 | F15 | merged | #47, #59, #64 | `5e00ea2`, `5ba272c`, `54ae4a9` |
 | F25 | data-preferences | 5 | F08 | part 1 open | #55 | |
 | F26 | refunds | 5 | F10 | in progress | | |
 | F27 | net-worth | 5 | F04 | merged | #42 | `e88f281` |
@@ -108,7 +109,8 @@ As of 25 December 2026, `main` at `4dbd7e3`. Update it when a feature merges.
 
 Merged outside a feature: #13 (`44c031a`), #29 (`670ce1c`), #33 (`a396a94`), #36 (`6604e55`), #41
 (`7f67ea6`), #46 (`9f2908b`), #50 (`b403983`), #54 (`306f52c`), #56 (`a18d32c`), #57 (`36ef094`), #61 (`cb81555`),
-#62 (`35df87f`). They are repairs, a faster ledger, test limits, the time limit of a CI run and docs.
+#62 (`35df87f`), #65 (`3d6770f`), #67 (`55eab9f`),
+#69 (`2c8dd03`), #75 (`d8267ed`). They are repairs, a faster ledger, test limits, the time limit of a CI run and docs.
 
 ---
 

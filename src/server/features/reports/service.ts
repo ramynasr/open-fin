@@ -23,6 +23,12 @@ import {
   reportLines,
   sumLines,
 } from '../../../shared/reports.ts';
+import {
+  buildSummary,
+  type Summary,
+  type SummaryQuery,
+  summaryRange,
+} from '../../../shared/summary.ts';
 import { ledgerLines, recordsBegin } from '../../lib/ledger.ts';
 import { readReference } from '../reference/service.ts';
 
@@ -60,7 +66,7 @@ export function readReport(
   if (!found.other) return { ...now, comparison };
   const { lines } = readLines(db, config, { ...filter, dates: { kind: 'fixed', ...found.other } });
   const before = buildReport(lines, config, reference, found.other);
-  return compareReports(now, before, comparison);
+  return compareReports(now, before, comparison, reference.defaultCurrency);
 }
 
 /** All about one category, payee or tag, from one read of its months. */
@@ -74,6 +80,14 @@ export function readDetail(db: Db, query: DetailQuery, { dates, ...filter }: Fil
     ...historyRange(range, on),
   });
   return buildDetail(lines, query, readReference(db, true), { range, on, since });
+}
+
+/** How a month or a year went, from one read of it and of all that it is compared with. */
+export function readSummary(db: Db, query: SummaryQuery): Summary {
+  const on = today();
+  const since = recordsBegin(db);
+  const lines = ledgerLines(db, { scope: 'reports', ...summaryRange(query, on, since) });
+  return buildSummary(lines, query, readReference(db, true), { on, since });
 }
 
 /** A report as a file, with the name to save it under. */

@@ -8,7 +8,14 @@ import {
   isInProgress,
   type PeriodComparison,
 } from './comparison.ts';
-import { addPeriods, type DateRange, daysInRange, periodRange, periodUnit } from './dates.ts';
+import {
+  addPeriods,
+  type DateRange,
+  daysInRange,
+  periodOf,
+  periodRange,
+  periodUnit,
+} from './dates.ts';
 import type { LedgerLine } from './ledger.ts';
 import { type Currency, leadingFirst } from './money.ts';
 import {
@@ -24,14 +31,31 @@ import {
 
 export const spendingGroupings = ['category', 'payee', 'tag'] as const;
 
+export const spendingUnits = ['month', 'quarter', 'year'] as const;
+
 /** `GET /api/spending`, together with the shared filter. The period takes the place of its dates. */
 export const spendingQuery = z.object({
   /** A month, quarter or year. Not before 1900, because the periods before it are looked at too. */
-  period: z.string().regex(/^(19|2\d)\d{2}(-Q[1-4]|-(0[1-9]|1[0-2]))?$/, 'Expected a period'),
+  period: z
+    .string()
+    .regex(/^(19|2\d)\d{2}(-Q[1-4]|-(0[1-9]|1[0-2]))?$/, 'Expected a period')
+    .optional(),
+  /** Without a `period`: how long the current one is to be. */
+  per: z.enum(spendingUnits).optional(),
   by: z.enum(spendingGroupings).default('category'),
   compare: z.enum(comparisons).default('prior'),
 });
-export type SpendingQuery = z.infer<typeof spendingQuery>;
+export type SpendingRequest = z.infer<typeof spendingQuery>;
+export type SpendingQuery = SpendingRequest & { period: string };
+
+/** The period a request is about on the day `on`: the current one without any, or before it begins. */
+export function spendingPeriod(
+  { period, per = 'month' }: Pick<SpendingRequest, 'period' | 'per'>,
+  on: string,
+): string {
+  const current = periodOf(on, period ? periodUnit(period) : per);
+  return period && period < current ? period : current;
+}
 
 export interface SpendingGroup extends ReportGroup {
   /** What it is compared with, in minor units. Null when there is nothing to compare with. */
@@ -58,6 +82,10 @@ export interface SpendingSection extends CurrencyReport {
 }
 
 export interface Spending {
+  /** That of `spendingPeriod`. */
+  period: string;
+  /** The day it is to the server. */
+  today: string;
   /** Up to today while the period is in progress. */
   range: DateRange;
   isInProgress: boolean;
@@ -107,17 +135,19 @@ export const incomeConfig = (query: Pick<SpendingQuery, 'period' | 'by'>): Repor
 
 /** The dates of all the lines that `buildSpending` needs, so that one read is enough. */
 export function spendingRange(
-  { period, compare }: SpendingQuery,
+  request: SpendingRequest,
   on: string,
   since: string | null,
 ): DateRange {
+  const { compare } = request;
+  const period = spendingPeriod(request, on);
   const range = historyRange(period, on);
   const earliest = comparePeriod(period, compare, on, since).spans.at(-1);
   return earliest && earliest.from < range.from ? { ...range, from: earliest.from } : range;
 }
 
 /** Puts beside each group what it is compared with: the average over the same group in `before`. */
-const compareGroups = (now: ReportGroup[], before: ReportGroup[][]): SpendingGroup[] =>
+export const compareGroups = (now: ReportGroup[], before: ReportGroup[][]): SpendingGroup[] =>
   alignGroups(now, before, 1).map(withAverage);
 
 const withAverage = ({ others, ...group }: AlignedGroup): SpendingGroup => ({
@@ -134,10 +164,11 @@ const nothing = emptyFigure();
  */
 export function buildSpending(
   lines: readonly LedgerLine[],
-  query: SpendingQuery,
+  request: SpendingRequest,
   records: ReportRecords,
   { on, since }: { on: string; since: string | null },
 ): Spending {
+  const query = { ...request, period: spendingPeriod(request, on) };
   const { period, compare } = query;
   const config = spendingConfig(query);
   const range = currentSpan(period, on);
@@ -164,10 +195,12 @@ export function buildSpending(
   const isShown = (currency: Currency) =>
     hasFigure(sectionOf(daysNow, currency)?.periods) ||
     hasFigure(sectionOf(current, currency)?.groups);
-  const present = leadingFirst(isShown).filter(isIn);
+  const present = leadingFirst(isShown, records.defaultCurrency).filter(isIn);
   const lead = present.find(isShown) ?? null;
 
   return {
+    period,
+    today: on,
     range,
     isInProgress: isInProgress(period, on),
     comparison,

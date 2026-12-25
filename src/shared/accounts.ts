@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { type DateRange, isoDate } from './dates.ts';
 import { idSchema } from './ids.ts';
 import { accountKinds, accountTypes } from './lists.ts';
-import { type Currency, currencies, currencySchema, moneySchema } from './money.ts';
+import { byCurrency, type Currency, currencies, currencySchema, moneySchema } from './money.ts';
 
 export type AccountType = (typeof accountTypes)[number];
 export type AccountKind = (typeof accountKinds)[number];
@@ -151,11 +151,11 @@ export interface AccountGroup {
   subtotals: { currency: Currency; balance: number }[];
 }
 
-/** Puts accounts under their kind, in the order given, and adds them up. */
-export const groupAccounts = (accounts: ListedAccount[]): AccountGroup[] =>
+/** Puts accounts under their kind, in the order given, and adds them up, `first` before other currencies. */
+export const groupAccounts = (accounts: ListedAccount[], first?: Currency): AccountGroup[] =>
   accountKinds.flatMap((kind) => {
     const members = accounts.filter((account) => account.kind === kind);
-    const subtotals = currencies.flatMap((currency) => {
+    const subtotals = currencies.toSorted(byCurrency(first)).flatMap((currency) => {
       const same = members.filter((account) => account.currency === currency);
       const balance = same.reduce((sum, account) => sum + account.balance, 0);
       return same.length > 0 ? [{ currency, balance }] : [];

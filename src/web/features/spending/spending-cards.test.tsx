@@ -57,6 +57,13 @@ describe('spending this month', () => {
     expect(text).toMatch(/Also US\$45\.00 in USD/);
   });
 
+  it('is the month it is to the server, whatever the clock of the page says', async () => {
+    const sent = serve(base, { on: '2026-05-31' });
+    vi.setSystemTime(new Date(2026, 5, 1, 0, 5));
+    expect(await textOf('spending-month')).toMatch(/May 2026, CAD/);
+    expect(sent.map(({ path }) => path)).toEqual(['/api/spending?by=category&compare=prior']);
+  });
+
   it('says that the month before is shorter, when all of it is compared', async () => {
     const lines = [testLine('2026-02-28', -4000, [food]), testLine('2026-03-31', -5000, [food])];
     serve(lines, { on: '2026-03-31' });

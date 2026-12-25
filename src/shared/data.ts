@@ -1,0 +1,57 @@
+import { z } from 'zod';
+import { currencySchema, defaultCurrency } from './money.ts';
+
+/** On every answer, and on every change a page sends: which set of records it is about. */
+export const dataVersionHeader = 'Open-Fin-Data';
+
+export const weekStarts = ['sunday', 'monday', 'saturday'] as const;
+export type WeekStart = (typeof weekStarts)[number];
+export const themeChoices = ['system', 'light', 'dark'] as const;
+export type ThemeChoice = (typeof themeChoices)[number];
+
+/** `GET /api/data/preferences`. A stored value that no longer fits counts as not chosen. */
+export const preferencesSchema = z.object({
+  /** Of a new account. Where there are figures in several currencies, it comes first. */
+  currency: currencySchema.catch(defaultCurrency),
+  weekStart: z.enum(weekStarts).catch('sunday'),
+  theme: z.enum(themeChoices).catch('system'),
+  /** Shows dots in place of every amount. */
+  hideAmounts: z.boolean().catch(false),
+});
+export type Preferences = z.infer<typeof preferencesSchema>;
+export const initialPreferences: Preferences = preferencesSchema.parse({});
+
+/** Send only what changes. */
+export const preferencesUpdate = z
+  .strictObject({
+    currency: currencySchema,
+    weekStart: z.enum(weekStarts),
+    theme: z.enum(themeChoices),
+    hideAmounts: z.boolean(),
+  })
+  .partial();
+export type PreferencesUpdate = z.infer<typeof preferencesUpdate>;
+
+/** What a backup is sent as. A form of another site cannot send this type. */
+export const backupType = 'application/octet-stream';
+
+/** A backup that was checked and can take the place of the current records. */
+export interface CheckedBackup {
+  id: string;
+  /** When it was made. Null for a bare database file, which does not say. */
+  createdAt: string | null;
+  accounts: number;
+  transactions: number;
+  /** The first and last date of its transactions. Null without any. */
+  from: string | null;
+  to: string | null;
+  /** It came from an older version of the app and was brought up to date. */
+  isUpgraded: boolean;
+}
+
+/** The records that a restore replaced, kept in a file beside the database. */
+export interface ReplacedDatabase {
+  id: string;
+  replacedAt: string;
+  bytes: number;
+}

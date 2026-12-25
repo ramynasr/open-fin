@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useState } from 'react';
 import { Controller, type Resolver, useForm } from 'react-hook-form';
-import { type Currency, currencies, defaultCurrency } from '@/shared/money';
+import { type Currency, currencies } from '@/shared/money';
 import type { Reference } from '@/shared/reference';
 import {
   averageMonths,
@@ -49,7 +49,7 @@ function valuesOf(tracker: Tracker | undefined, reference: Reference): TrackerSe
     itemIds: [],
     // Nobody knows whether one that cannot be read counted every account, so the form asks.
     accountIds: tracker ? [] : null,
-    currency: defaultCurrency,
+    currency: reference.defaultCurrency,
     monthlyTarget: null,
     averageMonths: 6,
   };

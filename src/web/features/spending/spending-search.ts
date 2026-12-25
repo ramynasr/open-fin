@@ -21,17 +21,19 @@ import { type Drill, drillQuery, drillToParams } from '@/shared/reports';
 import {
   historyRange,
   type Spending,
+  type SpendingRequest,
   type SpendingSection,
   shownPeriods,
   spendingGroupings,
+  spendingPeriod,
   spendingQuery,
+  spendingUnits,
 } from '@/shared/spending';
 import type { DetailTarget } from '@/web/features/reports/detail-search';
 import { periodLabel } from '@/web/features/reports/report-search';
 import { ownSearch } from '@/web/lib/search-params';
 import type { OwnParams } from '@/web/lib/url-filter';
 
-export const units = ['month', 'quarter', 'year'] as const satisfies PeriodUnit[];
 export const views = ['bars', 'shares', 'flow', 'grid', 'list'] as const;
 export type View = (typeof views)[number];
 
@@ -40,8 +42,8 @@ const { group } = drillQuery.shape;
 const isPeriod = (text: string) => period.safeParse(text).success;
 const ownParams = ownSearch({
   /** The length of the current period, which a link without `period` keeps moving with today. */
-  per: units,
-  /** Any other period. Its key says how long it is. */
+  per: spendingUnits,
+  /** A period that was chosen. Its key says how long it is. */
   period: isPeriod,
   by: spendingGroupings,
   compare: comparisons,
@@ -74,34 +76,41 @@ export const nothingOpen: OwnParams = {
   until: undefined,
 };
 
-/** The search params for a period. Those of the current one do not name it, and move with today. */
-export const periodParams = (key: string, on: string): OwnParams => {
-  const unit = periodUnit(key);
-  const isCurrent = key === periodOf(on, unit);
-  return {
-    per: isCurrent && unit !== 'month' ? unit : undefined,
-    period: isCurrent ? undefined : key,
-  };
-};
+/** The search params for a period that was chosen. It stays, also when it is the current one. */
+export const periodParams = (period: string): OwnParams => ({ per: undefined, period });
+/** Those for whichever period is the current one, which move with today. */
+export const currentParams = (unit: PeriodUnit): OwnParams => ({
+  per: unit === 'month' ? undefined : unit,
+  period: undefined,
+});
 
 /** The period of another length to show in the place of this one: the last that it reaches. */
 export const samePlace = (key: string, unit: PeriodUnit, on: string): string =>
   periodOf(currentSpan(key, on).to, unit);
 
-/** What the search params ask for on the day `on`, with the defaults filled in. */
-export function readSearch(search: SpendingSearch, on: string) {
-  const unit = search.period ? periodUnit(search.period) : (search.per ?? 'month');
-  const current = periodOf(on, unit);
-  const period = search.period && search.period < current ? search.period : current;
-  const compare = search.compare ?? 'prior';
-  const query = {
-    period,
-    by: search.by ?? 'category',
+/** What to ask the server for. It names a period only when one was chosen. */
+export function readRequest(search: SpendingSearch) {
+  const { period, per = 'month', by = 'category', compare = 'prior' } = search;
+  const unit = period ? periodUnit(period) : per;
+  const request: SpendingRequest = {
+    ...(period ? { period } : per !== 'month' && { per }),
+    by,
     // Another length of period may not have it.
-    compare: comparisonsFor(unit).includes(compare) ? compare : ('prior' as const),
+    compare: comparisonsFor(unit).includes(compare) ? compare : 'prior',
   };
-  const filter = filterFromParams(search);
-  return { query, unit, filter, view: search.view ?? 'bars', open: readOpen(search, query, on) };
+  return { request, unit, filter: filterFromParams(search) };
+}
+
+/** What the search params ask for on the day `on`, which is the `today` of the answer once there is one. */
+export function readSearch(search: SpendingSearch, on: string) {
+  const { request, unit, filter } = readRequest(search);
+  const query = { ...request, period: spendingPeriod(request, on) };
+  return {
+    ...{ query, unit, filter },
+    isChosen: search.period !== undefined,
+    view: search.view ?? 'bars',
+    open: readOpen(search, query, on),
+  };
 }
 
 export type SpendingState = ReturnType<typeof readSearch>;
@@ -137,7 +146,13 @@ export const openFigure = ({ period, ...drill }: Drill, until?: string): OwnPara
  * The `type` is that of a source of income.
  */
 export function groupTarget(
-  { query: { by, period }, unit, filter }: Pick<SpendingState, 'query' | 'unit' | 'filter'>,
+  {
+    query: { by, period },
+    unit,
+    filter,
+  }: Pick<SpendingState, 'unit' | 'filter'> & {
+    query: Pick<SpendingState['query'], 'by' | 'period'>;
+  },
   key: string,
   on: string,
   { type = 'spending', isAllPeriods }: { type?: DetailType; isAllPeriods?: boolean } = {},

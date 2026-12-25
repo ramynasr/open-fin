@@ -8,6 +8,8 @@ export interface Env {
   webPort: number;
   apiPort: number;
   databasePath: string;
+  /** Connections go to invented banks, and nothing is ever sent to a real one. */
+  demoBanks: boolean;
 }
 
 export function readEnv(source: NodeJS.ProcessEnv): Env {
@@ -20,6 +22,9 @@ export function readEnv(source: NodeJS.ProcessEnv): Env {
     // Development has its own port, so it never talks to an installed copy with real records.
     apiPort: readPort(source, 'API_PORT', source.NODE_ENV === 'production' ? 8787 : 8788),
     databasePath: source.OPENFIN_DB || './data/openfin.db',
+    // Development has no way to turn this off, so that code being worked on never reaches a bank.
+    demoBanks:
+      source.NODE_ENV !== 'production' || !['', '0'].includes(source.OPENFIN_DEMO_BANKS ?? ''),
   };
 }
 

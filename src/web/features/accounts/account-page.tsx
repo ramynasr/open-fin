@@ -7,7 +7,7 @@ import { type DateRangeSpec, dateRangePresets, resolveRange, today } from '@/sha
 import { formatMoney } from '@/shared/money';
 import { LineSeries } from '@/web/components/charts/charts';
 import { DateRangePicker } from '@/web/components/date-range-picker';
-import { Money, useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { Badge } from '@/web/components/ui/badge';
@@ -150,7 +150,7 @@ function BalanceChart({ account, series }: Pick<AccountDetail, 'account' | 'seri
     { key: 'balance', label: 'Balance', color: 'blue', values: series.map((day) => day.balance) },
   ] as const;
   const format = (cents: boolean) => (value: number) =>
-    isHidden ? '••••' : formatMoney(value, account.currency, { cents });
+    isHidden ? hiddenAmount : formatMoney(value, account.currency, { cents });
   return (
     <LineSeries
       label="Balance over time"

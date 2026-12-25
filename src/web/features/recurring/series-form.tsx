@@ -4,7 +4,6 @@ import { Controller, type Resolver, useForm } from 'react-hook-form';
 import { isoDate, today } from '@/shared/dates';
 import { none } from '@/shared/filters';
 import { type ExclusionField, exclusionFields } from '@/shared/lists';
-import { defaultCurrency } from '@/shared/money';
 import {
   type DetectedSeries,
   directionOf,
@@ -298,7 +297,9 @@ export function SeriesForm({ series, found, ...dialog }: SeriesFormProps) {
                     {...field}
                     {...props}
                     signed={false}
-                    currency={currencyOf(accountId) ?? series?.currency ?? defaultCurrency}
+                    currency={
+                      currencyOf(accountId) ?? series?.currency ?? reference?.defaultCurrency
+                    }
                   />
                 )}
               </Field>

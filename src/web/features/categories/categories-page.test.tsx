@@ -29,6 +29,8 @@ const open = (usage: Partial<Usage> = {}, change: () => unknown = () => null) =>
   });
 const rowOf = async (name: string) =>
   (await screen.findByRole('button', { name: `Actions for ${name}` })).closest('li') as HTMLElement;
+const clashWith = (name: string) =>
+  refusal(409, 'name_taken', `“${name}” already exists`, { id: car, name });
 const dialog = (name: string) => screen.findByRole('dialog', { name });
 
 describe('the tree', () => {
@@ -142,9 +144,6 @@ describe('the form', () => {
       expect(changes).toMatchObject([{ body: { ...look, parentId: null, kind: 'income' } }]),
     );
   });
-
-  const clashWith = (name: string) =>
-    refusal(409, 'name_taken', `“${name}” already exists`, { id: car, name });
 
   it('says why a merge was refused until the name is refused again', async () => {
     let answer: unknown = clashWith('Car');
@@ -418,7 +417,7 @@ it('merges into a category that has room for what comes along', async () => {
 });
 
 it('says before a merge what the plan has for the category, and after it what covers more', async () => {
-  const planned = [{ name: 'Days out', overlaps: false }];
+  const planned = [{ name: 'Days out', overlaps: false, carriesOn: false }];
   open({ planned: 1 }, () => ({ planned }));
   await act('Groceries', 'Merge into another…');
   const note =
@@ -430,10 +429,56 @@ it('says before a merge what the plan has for the category, and after it what co
   expect(screen.getByText(/^It covers more spending now/)).toBeTruthy();
 });
 
+describe('a category that was merged away', () => {
+  /** Counts the questions about its usage, and those for the list, which every change asks for again. */
+  const serve = (refuseFirst = false) => {
+    const asked = { usage: 0, list: 0 };
+    let isRefused = refuseFirst;
+    openPage('/settings/categories', ({ method, path }) => {
+      if (method === 'GET') {
+        if (path.endsWith('/usage')) asked.usage += 1;
+        if (path === '/api/categories') asked.list += 1;
+        return path.endsWith('/usage') ? { ...unused, planned: 1 } : list;
+      }
+      if (!isRefused) return null;
+      isRefused = false;
+      return clashWith('Car');
+    });
+    return asked;
+  };
+
+  it('is not asked for again after "Merge into another…"', async () => {
+    const asked = serve();
+    await act('Groceries', 'Merge into another…');
+    await screen.findByText(/^.*1 item in your plan is for Groceries/);
+    await choose(/^Category/, /^Fuel/);
+    press('Merge');
+    await waitFor(() => expect(asked.list).toBe(2));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(asked.usage).toBe(1);
+  });
+
+  it('is not asked for again after a merge from its form', async () => {
+    const asked = serve(true);
+    await act('Food', 'Edit…');
+    const name = await screen.findByRole('textbox', { name: 'Name' });
+    fireEvent.change(name, { target: { value: 'càr' } });
+    press('Save');
+    await screen.findByText('“Car” already exists');
+    await waitFor(() => expect(asked.usage).toBe(1));
+    press('Merge into Car…');
+    await screen.findByRole('alertdialog', { name: 'Merge Food into Car?' });
+    press('Merge');
+    await waitFor(() => expect(asked.list).toBe(2));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(asked.usage).toBe(1);
+  });
+});
+
 it('says after a merge that two items are for the same spending', async () => {
   const planned = [
-    { name: 'Days out', overlaps: true },
-    { name: 'Fuel', overlaps: true },
+    { name: 'Days out', overlaps: true, carriesOn: false },
+    { name: 'Fuel', overlaps: true, carriesOn: false },
   ];
   open({ planned: 1 }, () => ({ planned }));
   await act('Groceries', 'Merge into another…');
@@ -441,6 +486,17 @@ it('says after a merge that two items are for the same spending', async () => {
   press('Merge');
   expect(await screen.findByText('Have a look at “Days out” and “Fuel” in your plan')).toBeTruthy();
   expect(screen.getByText(/^Two items are now for the same spending/)).toBeTruthy();
+});
+
+it('says after a merge that an item goes on from one that had ended', async () => {
+  const planned = [{ name: 'Days out', overlaps: false, carriesOn: true }];
+  open({ planned: 1 }, () => ({ planned }));
+  await act('Groceries', 'Merge into another…');
+  await choose(/^Category/, /^Fuel/);
+  press('Merge');
+  expect(
+    await screen.findByText(/“Days out” goes on with what it had left or was over/),
+  ).toBeTruthy();
 });
 
 it('moves a category only to where it fits', async () => {

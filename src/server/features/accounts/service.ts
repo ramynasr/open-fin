@@ -34,6 +34,7 @@ import {
 } from '../../lib/goals.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { accountBalance, balanceSeries, readBalances } from '../../lib/ledger.ts';
+import { readPreferences } from '../../lib/preferences.ts';
 import { forgetAccount } from '../../lib/reassign.ts';
 import { readProgress } from '../imports/progress.ts';
 import { afterReopening } from '../recurring/closed-accounts.ts';
@@ -131,7 +132,10 @@ export function listAccounts(db: Db, includeHidden: boolean): AccountList {
       const trend = balanceSeries(db, row.id, days).map(({ balance }) => balance);
       return { ...toAccount(db, row, trend.at(-1) ?? null, goals.get(row.id)), trend };
     });
-  return { groups: groupAccounts(listed), hiddenCount: rows.filter((row) => !isOpen(row)).length };
+  return {
+    groups: groupAccounts(listed, readPreferences(db).currency),
+    hiddenCount: rows.filter((row) => !isOpen(row)).length,
+  };
 }
 
 export function readDetail(db: Db, id: string, query: Partial<DateRange>): AccountDetail {

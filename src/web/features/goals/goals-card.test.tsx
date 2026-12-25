@@ -1,19 +1,14 @@
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRouter,
-  RouterProvider,
-} from '@tanstack/react-router';
-import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { cleanup, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Goal } from '@/shared/goals';
-import { renderWithReference, testId } from '@/web/lib/testing';
-import { refusal, stubServer } from '../accounts/testing';
-import { GoalsCard } from './goals-card';
+import { testId } from '@/web/lib/testing';
+import { stubServer } from '../accounts/testing';
+import { anyAmount, loadCard } from '../overview/testing';
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const goal = (number: number, changes: Partial<Goal> = {}) => ({
@@ -21,33 +16,47 @@ const goal = (number: number, changes: Partial<Goal> = {}) => ({
   ...{ saved: 20_000, targetAmount: 60_000, pace: { state: 'behind', months: 2 } },
   ...changes,
 });
+const barsIn = (card: HTMLElement) =>
+  within(card)
+    .queryAllByRole('progressbar')
+    .map((bar) => [bar.getAttribute('aria-label'), bar.getAttribute('aria-valuetext')]);
 
-function open(answer: () => object) {
-  stubServer(answer);
-  const router = createRouter({
-    routeTree: createRootRoute({ component: GoalsCard }),
-    history: createMemoryHistory(),
-  });
-  // The app's own router is the registered type.
-  renderWithReference(<RouterProvider router={router as never} />);
-}
-
-it('shows the first active goals, and says how many more there are', async () => {
-  const goals = [1, 2, 3, 4, 5, 6].map((number) => goal(number));
-  open(() => ({ goals: [goal(9, { status: 'completed' }), ...goals] }));
-  const first = await screen.findByRole('progressbar', { name: 'Goal 1' });
-  expect(first.getAttribute('aria-valuetext')).toBe('$200.00 of $600.00');
-  expect(screen.getAllByRole('progressbar')).toHaveLength(4);
-  expect(screen.queryByText('Goal 9')).toBeNull();
-  expect(screen.getAllByText('2 months behind')).toHaveLength(4);
-  expect(screen.getByRole('link', { name: 'See 2 more' }).getAttribute('href')).toBe('/goals');
+it('shows the first active goals, each in its own currency, and leads to every one', async () => {
+  stubServer(() => ({
+    goals: [
+      goal(9, { status: 'completed' }),
+      ...[goal(1), goal(2, { currency: 'USD', pace: null }), goal(8, { status: 'archived' })],
+      ...[goal(3), goal(4), goal(5), goal(6)],
+    ],
+  }));
+  const card = await loadCard('goals');
+  const [first, second, ...rest] = barsIn(card);
+  expect(first).toEqual(['Goal 1', '$200.00 of $600.00']);
+  expect(second).toEqual(['Goal 2', 'US$200.00 of US$600.00']);
+  expect(rest.map(([name]) => name)).toEqual(['Goal 3', 'Goal 4']);
+  expect(within(card).getAllByText('2 months behind')).toHaveLength(3);
+  const links = within(card).getAllByRole('link');
+  expect(links.slice(1).map((link) => link.getAttribute('href'))).toEqual([
+    ...[1, 2, 3, 4].map((number) => `/goals/${testId(number)}`),
+    '/goals',
+  ]);
+  expect(links.at(-1)?.textContent).toBe('All 6 active goals');
 });
 
-it('says so when there is no active goal, or when it cannot load', async () => {
-  let fails = true;
-  open(() => (fails ? refusal(422, 'broken', 'No luck') : { goals: [] }));
-  expect((await screen.findByRole('alert')).textContent).toContain('Your goals could not load.');
-  fails = false;
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  expect(await screen.findByText('You are not saving for anything right now.')).toBeTruthy();
+it('says so when there is no active goal', async () => {
+  stubServer(() => ({ goals: [goal(1, { status: 'completed' })] }));
+  const card = await loadCard('goals');
+  expect(card.textContent).toContain('You are not saving for anything right now.');
+  expect(within(card).getByRole('link', { name: 'Add a goal' }).getAttribute('href')).toBe(
+    '/goals',
+  );
+  expect(barsIn(card)).toEqual([]);
+});
+
+it('hides every amount when amounts are hidden', async () => {
+  stubServer(() => ({ goals: [goal(1)] }));
+  const card = await loadCard('goals', { isHidden: true });
+  expect(barsIn(card)).toHaveLength(1);
+  const [, text] = barsIn(card)[0] ?? [];
+  expect(`${card.textContent} ${text}`).not.toMatch(anyAmount);
 });
