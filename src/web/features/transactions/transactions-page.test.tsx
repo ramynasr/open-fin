@@ -5,6 +5,8 @@ import { App } from '@/web/app';
 import { testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { stubServer } from './testing';
+// The route loads its page on demand, which takes longer than the first test waits on a busy machine.
+import './transactions-page';
 
 afterEach(() => {
   cleanup();
