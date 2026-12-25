@@ -501,6 +501,36 @@ describe('every line with money is read or named', () => {
     expect(unread(file('Date,Name,Amount', ...words))).toMatchObject({ lines: [2], count: 1 });
   });
 
+  it('when only the name of a column says that it holds the money', () => {
+    // Commas without quotes move the cells of all other rows, so words stand under "Amount".
+    const moved = ['1,50,2026-01-04,A,Purchase,12,00', '0,00,2026-01-03,B,Deposit,99,00'];
+    const text = file('Fee,Date,Name,Type,Amount', '"1,00",2026-01-05,C,Purchase,tbd', ...moved);
+    const typed: CsvMapping['amount'] = {
+      kind: 'typed',
+      column: 0,
+      type: 3,
+      out: ['Purchase'],
+      in: ['Deposit'],
+    };
+    const mapping = simpleMapping({ date: 1, payee: [2], amount: typed, decimal: ',' });
+    expect(examine(readTable(text, ','), mapping, today).questions).toContainEqual(
+      expect.objectContaining({ about: 'amount', reason: 'several', lines: [2] }),
+    );
+    const perCurrency = ['2026-01-05,C,tbd,', '2026-01-04,A,12,00,', '2026-01-03,B,99,00,'];
+    const amount = { kind: 'perCurrency', columns: { USD: 3 } } as const;
+    expect(unread(file('Date,Name,CAD,USD', ...perCurrency), { amount }).lines).toContain(2);
+    // The word for a direction is not an amount that is missing.
+    const bill: CsvMapping['amount'] = { kind: 'typed', column: 3, type: 2, out: ['Bill'], in: [] };
+    const placed = file('Date,Name,Debit or credit,Amount', '2026-01-05,C,Bill,5.00');
+    const asked = examine(readTable(placed, ','), simpleMapping({ amount: bill }), today).questions;
+    expect(asked.map(({ about }) => about)).toEqual(['sign']);
+    const words = file('Date,Name,Debit or credit,Amount', '2026-01-05,C,Debit,5.00');
+    const plain = simpleMapping({ amount: { kind: 'signed', column: 3 } });
+    expect(examine(readTable(words, ','), plain, today).questions).not.toContainEqual(
+      expect.objectContaining({ about: 'amount' }),
+    );
+  });
+
   it('when there is no day', () => {
     const rows = [
       ...['2026-01-02,A,-5.00', 'Pending,B,-6.00', '2026-02-30,C,-7.00', ',D,-8.00'],

@@ -1,9 +1,10 @@
 import type { AccountKind } from '../../../shared/accounts.ts';
-import type {
-  CsvMapping,
-  FileAccount,
-  ImportColumn,
-  ImportQuestion,
+import {
+  type CsvMapping,
+  dateOrders,
+  type FileAccount,
+  type ImportColumn,
+  type ImportQuestion,
 } from '../../../shared/imports.ts';
 import { foldText } from '../../../shared/names.ts';
 import {
@@ -131,7 +132,10 @@ function examineDates({ table, mapping, reading, columns }: File, today: string)
     found.push({ about: 'date', reason: 'several', lines: linesOf(differing) });
   }
 
-  const days = rows.map(({ line }) => ({ line, day: cell(line, chosen) }));
+  // Rows without a day are named elsewhere. They do not keep the others from being looked at.
+  const days = rows
+    .map(({ line }) => ({ line, day: cell(line, chosen) }))
+    .filter(({ day }) => dateOrders.some((order) => parseDate(day, order)));
   const dates = detectDateOrder(
     days.map(({ day }) => day),
     today,
@@ -169,13 +173,20 @@ function findRivals({ body, mapping, columns }: File) {
     const isSame = isNamed ? isAmount : readsAsNumber;
     const isOther = isDate || isCode || (texts.has(index) && !hasNumbers);
     const holdsMoney = isOther ? isMoneyText : isSame;
-    if (!body.some((cells) => holdsMoney(cells[index] ?? ''))) return [];
-    // In a column of numbers, anything else stands for one that is not known yet.
-    const isUnclear = (text: string) => hasNumbers && isFilled(text) && !readsAsNumber(text);
-    return [{ index, holdsMoney: (text: string) => holdsMoney(text) || isUnclear(text) }];
+    // In a column of numbers, anything else stands for one that is not known yet. A name for the
+    // amount says that it is one, also where the cells of most rows are out of their places.
+    const isExpected = hasNumbers || (isAmountName(header) && index !== typeOf(amount));
+    const isUnclear = (text: string) =>
+      isExpected && isFilled(text) && !readsAsNumber(text) && (hasNumbers || !wordWay(text));
+    const isRival = (text: string) => holdsMoney(text) || isUnclear(text);
+    return body.some((cells) => isRival(cells[index] ?? ''))
+      ? [{ index, holdsMoney: isRival }]
+      : [];
   });
 }
 type Rivals = ReturnType<typeof findRivals>;
+
+const typeOf = (amount: CsvMapping['amount']) => (amount?.kind === 'typed' ? amount.type : null);
 
 const isRival = (rivals: Rivals, cells: string[]) =>
   rivals.some(({ index, holdsMoney }) => holdsMoney(cells[index] ?? ''));

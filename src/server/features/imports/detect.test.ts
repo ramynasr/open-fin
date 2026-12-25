@@ -4,6 +4,7 @@ import { parseCsv, readTable } from './csv.ts';
 import { detectCsv } from './detect.ts';
 import { examine, type Kinds } from './examine.ts';
 import { changeMapping, createRandom, judge, today, writeFile } from './generator.ts';
+import { simpleMapping } from './testing.ts';
 
 /** What a file says once it is read as detected, and what is asked about it. */
 function read(text: string, kinds?: Kinds) {
@@ -611,6 +612,13 @@ describe('dates and decimals', () => {
     // Dates that need different orders do not settle it either.
     const torn = file('Date,Name,Amount', '13/05/2026,A,-1.00', '05/13/2026,B,-1.00');
     expect(read(torn).asked[0]).toMatch('dateOrder unproven');
+    // Neither does one row with a day among many that have none.
+    const moved = ['Date,Name,Fee,Amount', '3/8/2024,A,,5', '61,3/6/2024,B,7', '97,3/6/2024,C,8'];
+    const table = readTable(file(...moved), ',');
+    const mapping = simpleMapping({ dateOrder: 'MDY', amount: { kind: 'signed', column: 3 } });
+    expect(examine(table, mapping, today).questions).toContainEqual({
+      ...{ about: 'dateOrder', reason: 'unproven', lines: [2], rows: 1 },
+    });
   });
 
   it('asks whether "1.000" is one or a thousand', () => {
