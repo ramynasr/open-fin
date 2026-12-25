@@ -940,6 +940,14 @@ it('asks about another pair of columns when all of one half is damaged', () => {
   for (const name of ['Debit', 'Settled']) {
     expect(read(text(name), 'cash').asked, name).toEqual(['amount several: 4 of 1']);
   }
+  // With both halves damaged only their names tell, and two columns with notes are no pair.
+  const broken = (names: string) =>
+    text('Debit')
+      .replace('Debit,Credit', names)
+      .replace(',400.00,2', ',?,2')
+      .replace(',99.00', ',');
+  expect(read(broken('Debit,Credit'), 'cash').asked).toEqual(['amount several: 4 of 1']);
+  expect(read(broken('Remark,Hint'), 'cash').asked).toEqual([]);
   // A note beside a column that is always filled is no half of anything.
   const noted = text('Remark').replace('N/A,,', 'N/A,20.00,').replace('99.00', '133.65');
   expect(read(noted, 'cash').asked).toEqual([]);
