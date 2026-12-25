@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { closeDatabase, openDatabase } from '../db/client.ts';
+import { addDefaultCategories } from '../db/default-categories.ts';
 import { createApp } from './app.ts';
 import { apiUrl, readEnv } from './env.ts';
 import { startDailyTimer } from './lib/hooks.ts';
@@ -31,7 +32,9 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 
 function open(path: string) {
   try {
-    return openDatabase(path);
+    const db = openDatabase(path);
+    addDefaultCategories(db);
+    return db;
   } catch (error) {
     return stopWith(error as Error);
   }

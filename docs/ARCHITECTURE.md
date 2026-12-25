@@ -33,6 +33,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
 src/db/
   schema/<feature>.ts  Drizzle tables (complete schema lands in the foundation PR)
   client.ts            open DB, pragmas, migrate()
+  default-categories.ts  the category tree a new database starts with
   seed/<feature>.ts    synthetic demo data, one module per feature, registered in seed/index.ts
 drizzle/               generated SQL migrations
 src/server/
@@ -216,6 +217,10 @@ replacement or null. They change every record that refers to it, soft-deleted tr
 included, and also the ids kept in JSON (rules, trackers, saved filters and reports, settings,
 import batches), which the database does not check. A new JSON column that keeps ids goes in the
 list there. Ids inside longer text, such as a `dedupe_key`, are not replaced.
+
+**Seed modules.** Add `src/db/seed/<feature>.ts` exporting `(context: SeedContext) => void` and list it
+in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.random`, never the clock
+or `Math.random()`, and look up earlier records by name. Leave base records as they are.
 
 ## Web conventions
 

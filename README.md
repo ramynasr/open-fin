@@ -28,7 +28,7 @@ Requires Node 26 and pnpm 10.
 
 ```
 pnpm install
-pnpm seed      # optional: build a demo database with synthetic data
+pnpm seed      # optional: build a demo database with synthetic data; --force replaces one
 pnpm dev       # web on http://localhost:5173, API on http://localhost:8788
 ```
 

@@ -273,6 +273,9 @@ function changeRow(
   const next: Partial<Row> = { ...given };
 
   // A row that was never pending counts as cleared on its own date, also after a round trip.
+  // So a row entered as cleared and corrected to pending keeps its own date as the clearing day when
+  // it clears later without a day given. Accepted: the app cannot tell a mistake from a correction,
+  // and the register may ask the owner for the day.
   if (given.status === 'cleared') next.clearedAt ??= row.clearedAt ?? today();
   else if (given.status === 'pending') next.clearedAt ??= row.clearedAt ?? row.date;
 
