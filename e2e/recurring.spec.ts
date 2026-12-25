@@ -458,3 +458,23 @@ test('a transfer that is marked as paid arrives too, and undoing takes both away
   await expect(rows(register).first()).toBeVisible();
   await expect(row(register, '468.13')).toHaveCount(0);
 });
+
+test('the link dialog of the register has the keyboard, and gives it back', async ({
+  page,
+  app,
+}) => {
+  await page.goto(`${app.url}/transactions`);
+  const grid = page.getByRole('treegrid', { name: 'Transactions' });
+  const dialog = page.getByRole('dialog', { name: 'Link to a recurring series' });
+  await grid.focus();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('m');
+  await expect(page.getByRole('menuitem', { name: 'Link to a recurring series…' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  await expect(page.locator('[role=menu]')).toHaveCount(0);
+  await expect(dialog.locator(':focus')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(grid).toBeFocused();
+});
