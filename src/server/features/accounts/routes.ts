@@ -29,7 +29,8 @@ const param = validate('param', z.object({ accountId: idSchema }));
 const correctionParam = validate('param', z.object({ accountId: idSchema, id: idSchema }));
 
 /** A balance can go below the owner's limit without a transaction, too. */
-const balancesChanged = (db: Db) => void checkNotices(db, { only: ['low_balance'] });
+const balancesChanged = (db: Db) =>
+  void checkNotices(db, { only: ['low_balance', 'projected_low_balance'] });
 
 export const accountsRoutes = new Hono()
   .get('/', validate('query', accountListQuery), (c) =>

@@ -14,6 +14,7 @@ import { checkNotices, registerNoticeKind } from '../../lib/notices.ts';
 import { validate } from '../../lib/validate.ts';
 import { largeDeposit, largeExpense } from './kinds/large-amounts.ts';
 import { lowBalance } from './kinds/low-balance.ts';
+import { projectedLowBalance } from './kinds/projected-low-balance.ts';
 import { uncategorised } from './kinds/uncategorised.ts';
 import {
   countUnread,
@@ -28,6 +29,7 @@ import {
 registerNoticeKind(largeExpense);
 registerNoticeKind(largeDeposit);
 registerNoticeKind(lowBalance);
+registerNoticeKind(projectedLowBalance);
 registerNoticeKind(uncategorised);
 
 registerListener(

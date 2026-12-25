@@ -67,6 +67,8 @@ export interface NoticeKind<Fields extends NoticeFields = NoticeFields> {
   tells: 'each' | 'change';
   /** What the owner can set, with the defaults. An empty object for nothing. */
   fields: Fields;
+  /** Another kind whose settings it goes by as well, see `settingsOf`. It looks again when those change. */
+  goesBy?: string;
   /** Finds what there is to tell, the most important first. It must not write. */
   look: (context: Look<Fields>) => Finding[];
   /**
@@ -122,6 +124,15 @@ export function registerNoticeKind<Fields extends NoticeFields>(kind: NoticeKind
 export const noticeKinds = (): NoticeKind[] =>
   [...kinds.values()].toSorted((a, b) => a.name.localeCompare(b.name, 'en-CA'));
 export const noticeKind = (id: string): NoticeKind | undefined => kinds.get(id);
+
+/** The settings of a kind, for another one that goes by them too. */
+export function settingsOf<Fields extends NoticeFields>(
+  db: Db,
+  { id, fields }: Pick<NoticeKind<Fields>, 'id' | 'fields'>,
+): SettingsOf<Fields> {
+  const rule = db.select().from(rules).where(eq(rules.kind, id)).get();
+  return readSettings(fields, rule?.settings);
+}
 
 const pausedKey = 'notifications.paused';
 

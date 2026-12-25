@@ -227,11 +227,11 @@ test('the list works with the keyboard, and long words stay on the page', async 
 
 test('the settings keep the focus and the place on the page', async ({ page, freshApp }) => {
   await page.goto(`${freshApp.url}/settings/notifications`);
-  const opener = page.getByRole('button', { name: 'Change Low balance' });
+  const opener = page.getByRole('button', { name: 'Change Low balance', exact: true });
   await tabTo(page, opener);
   const place = await page.evaluate(() => window.scrollY);
   await page.keyboard.press('Enter');
-  const dialog = page.getByRole('dialog', { name: 'Low balance' });
+  const dialog = page.getByRole('dialog', { name: 'Low balance', exact: true });
   await expectNoSidewaysScroll(page, dialog);
   await dialog.getByLabel('Below this amount, CAD').fill('1');
   await page.keyboard.press('Escape');
@@ -240,7 +240,7 @@ test('the settings keep the focus and the place on the page', async ({ page, fre
   await expect(opener).toBeFocused();
   expect(Math.abs((await page.evaluate(() => window.scrollY)) - place)).toBeLessThan(2);
 
-  const toggle = page.getByRole('switch', { name: 'Low balance' });
+  const toggle = page.getByRole('switch', { name: 'Low balance', exact: true });
   await toggle.focus();
   await page.keyboard.press('Space');
   await expect(toggle).not.toBeChecked();

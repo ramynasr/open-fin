@@ -182,6 +182,7 @@ export function updateKind(db: Db, kindId: string, { isOn, settings, version }: 
       .where(eq(rules.id, rule.id))
       .run();
   });
-  checkNotices(db, { only: [kindId] });
+  const followers = noticeKinds().filter(({ goesBy }) => goesBy === kindId);
+  checkNotices(db, { only: [kindId, ...followers.map(({ id }) => id)] });
   return describeKind(db, kind);
 }

@@ -19,6 +19,7 @@ import {
   maxOwnFileBytes,
 } from '../../../shared/imports.ts';
 import { fail } from '../../lib/errors.ts';
+import { checkNotices } from '../../lib/notices.ts';
 import { commitBatch } from './commit.ts';
 import { maskNumbers, routeKey } from './keys.ts';
 import { createFromFile, discard, findBatch, tooLargeText, viewPreview } from './service.ts';
@@ -32,6 +33,8 @@ import { createFromFile, discard, findBatch, tooLargeText, viewPreview } from '.
 const lookEvery = 5000;
 /** A file is whole when nothing about it changed for this long. Less than the time between looks. */
 const settledAfter = 4000;
+/** What may pass by itself, such as a drive that is away, is told once it has lasted this long. */
+const lastsFrom = 10 * 60_000;
 /** More than this many files are not what this folder is for. */
 export const maxFolderFiles = 500;
 const extensions = ['.csv', '.ofx', '.qfx'];
@@ -56,11 +59,15 @@ interface Seen {
   isCopy: boolean;
   /** Why it could not be read. */
   problem: string | null;
+  /** The problem does not pass by itself, so the owner has to know. */
+  isLasting?: boolean;
   isStuck: boolean;
 }
 interface Known {
   path: string;
   error: string | null;
+  /** When the folder could first not be read, as long as that is so. */
+  fault?: { since: number; isLasting: boolean };
   files: Seen[];
   /** Files that were read and are not there now. A drive can be empty for a moment. */
   gone?: Seen[];
@@ -101,6 +108,27 @@ export function viewFolder(db: Db): ImportFolderStatus {
     return state ? [{ name: file.name, state, message: message ?? null }] : [];
   });
   return { ...folder, error, files: shown, changedAt };
+}
+
+/** What the owner has to do something about, in so far as it does not pass by itself. */
+export function readFolderNeeds(db: Db) {
+  const { path } = readFolder(db);
+  const { error, fault, files } = readKnown(db, path ?? '');
+  const batches = db
+    .select({ id: importBatches.id, fileHash: importBatches.fileHash })
+    .from(importBatches)
+    .where(eq(importBatches.status, 'preview'))
+    .all();
+  const waits = new Map(batches.map((batch) => [batch.id, batch]));
+  return {
+    fault: error && fault?.isLasting ? { text: error, since: fault.since } : null,
+    unread: files.filter(({ problem, isLasting }) => problem && isLasting),
+    // A copy of a file that waits is not another one.
+    waiting: files.flatMap(({ name, since, isCopy, batchId }) => {
+      const batch = since === null && !isCopy && waits.get(batchId ?? '');
+      return batch ? [{ name, ...batch }] : [];
+    }),
+  };
 }
 
 /** Null when the list of imports says all there is to say. */
@@ -204,6 +232,13 @@ const isAsBefore = (
  * preview. `now` is only compared with earlier ones.
  */
 export async function scanFolder(db: Db, now = Date.now()) {
+  const known = () => JSON.stringify(readSetting(db, filesKey));
+  const before = known();
+  await readNewFiles(db, now);
+  if (known() !== before) checkNotices(db, { only: ['import_folder'] });
+}
+
+async function readNewFiles(db: Db, now: number) {
   const { path } = readFolder(db);
   if (!path) return;
   const known = readKnown(db, path);
@@ -220,10 +255,13 @@ export async function scanFolder(db: Db, now = Date.now()) {
   } catch (error) {
     // The files stay known: a drive can come back.
     known.error = folderProblem(error);
+    const since = known.fault?.since ?? now;
+    known.fault = { since, isLasting: now - since >= lastsFrom };
     keep();
     return;
   }
   known.error = null;
+  delete known.fault;
   const before = new Map(known.files.map((file) => [file.id, file]));
   const gone = new Map(known.gone?.map((file) => [file.id, file]));
   // A backup leaves out the text of what waits, so after a restore those files are read again.
@@ -280,7 +318,7 @@ function follow({ fileName, ...file }: Found, before: Seen | undefined, now: num
   }
   return {
     ...file,
-    ...{ name: maskNumbers(fileName), since: now, problem: null, isStuck: false },
+    ...{ name: maskNumbers(fileName), since: now, problem: null, isLasting: false, isStuck: false },
     ...{ batchId: before?.batchId ?? null, batchAt: before?.batchAt ?? null },
     isCopy: before?.isCopy ?? false,
   };
@@ -298,7 +336,7 @@ async function take(
   if (file.size === 0) return false;
   // Which of the two limits is its own shows when it is read.
   if (file.size > maxOwnFileBytes) {
-    Object.assign(file, { since: null, problem: tooLargeText });
+    Object.assign(file, { since: null, problem: tooLargeText, isLasting: true });
     return false;
   }
   let bytes: Uint8Array | null;
@@ -306,8 +344,10 @@ async function take(
     bytes = await readWhole(join(folder, fileName), file);
   } catch (error) {
     // What is in the way now may be gone later, so this is tried again.
-    if (codeOf(error) !== 'ENOENT')
+    if (codeOf(error) !== 'ENOENT') {
       file.problem = 'Open Fin cannot open this file. It keeps trying.';
+      file.isLasting = now - (file.since ?? now) >= lastsFrom;
+    }
     return false;
   }
   if (!bytes) {
@@ -340,7 +380,7 @@ async function take(
     const isRefused = error instanceof HTTPException;
     if (!isRefused) console.error('A file from the folder could not be read:', error);
     const problem = isRefused ? error.message : 'Something went wrong while reading this file.';
-    Object.assign(file, { since: null, problem });
+    Object.assign(file, { since: null, problem, isLasting: true });
     return false;
   }
 }
