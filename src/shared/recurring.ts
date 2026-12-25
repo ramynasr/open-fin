@@ -200,6 +200,11 @@ export interface Occurrence {
    * restored (409 `after_end`).
    */
   afterEnd: boolean;
+  /**
+   * An account of its series was closed by this day, so nothing is due. It cannot be restored either
+   * (409 `account_closed`), until that account is open again.
+   */
+  accountClosed: boolean;
   /** Its own choice, or that of the series. Neither knows about the account or the transaction. */
   excludeFromPlan: boolean;
   /** That of the series. */

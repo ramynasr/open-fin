@@ -32,6 +32,7 @@ function readOccurrences(db: Db, where: SQL | undefined, on: string): Occurrence
   const own = getTableColumns(occurrences);
   // Without the schedule, which would be read and checked again for each date.
   const { schedule: _, ...of } = getTableColumns(series);
+  const closedFrom = readClosings(db);
   return db
     .select({
       own,
@@ -65,6 +66,7 @@ function readOccurrences(db: Db, where: SQL | undefined, on: string): Occurrence
           notes !== null ||
           dueDate !== scheduledDate,
         afterEnd: isOver(own, of),
+        accountClosed: dueDate >= (closedFrom(of) ?? '9999-99-99'),
         excludeFromPlan: own.excludeFromPlan ?? of.excludeFromPlan,
         excludeFromReports: of.excludeFromReports,
         transaction: payment && {
@@ -103,11 +105,9 @@ export function listOccurrences(
     status && eq(occurrences.status, status),
     seriesId ? eq(occurrences.seriesId, seriesId) : undefined,
   );
-  const closedFrom = readClosings(db);
-  const found = readOccurrences(db, where, on).filter((each) => {
-    const closed = each.status === 'open' && closedFrom(each);
-    return !closed || each.dueDate < closed;
-  });
+  const found = readOccurrences(db, where, on).filter(
+    ({ status, accountClosed }) => status !== 'open' || !accountClosed,
+  );
   // A series has dates until it is deleted, so mostly there is nothing to look up.
   if (seriesId && found.length === 0) {
     const row = db.select({ id: series.id }).from(series).where(eq(series.id, seriesId)).get();
