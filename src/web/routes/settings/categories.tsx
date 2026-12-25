@@ -1,6 +1,4 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { PlaceholderPage } from '@/web/components/placeholder-page';
+import { CategoriesPage } from '@/web/features/categories/categories-page';
 
-export const Route = createFileRoute('/settings/categories')({
-  component: () => <PlaceholderPage section="/settings/categories" />,
-});
+export const Route = createFileRoute('/settings/categories')({ component: CategoriesPage });

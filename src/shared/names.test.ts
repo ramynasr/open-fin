@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { foldText, named, nameKey } from './names.ts';
+import { foldName, foldText, named, nameKey } from './names.ts';
 
 it('gives names that differ only in case or in how accents are stored one key', () => {
   expect(nameKey('ÉTÉ')).toBe(nameKey('été'));
@@ -18,4 +18,18 @@ it('keeps the name as it was typed, without the space around it', () => {
 it('drops case and accents from text to search in', () => {
   expect(foldText('ÉPICERIE MONTRÉAL')).toBe('epicerie montreal');
   expect(foldText('Garçon, Noël, où')).toBe('garcon, noel, ou');
+});
+
+it('takes names for alike without their accents, but not without the marks of other scripts', () => {
+  for (const name of ['Été', 'ETE ', 'E\u0301te\u0301']) expect(foldName(name)).toBe('ete');
+  expect(foldName('Phở'), 'two marks on one letter').toBe('pho');
+  for (const [one, other] of [
+    ['かき', 'かぎ'],
+    ['Мои', 'Мой'],
+    ['कल', 'कला'],
+  ] as const) {
+    expect(foldName(one)).not.toBe(foldName(other));
+  }
+  expect(foldName('МОЙ'), 'case').toBe(foldName('мой'));
+  expect(foldText('かぎ'), 'a search still finds both').toBe(foldText('かき'));
 });

@@ -38,7 +38,7 @@ function readAccounts(db: Db): Reference['accounts'] {
 }
 
 /** Depth first, with what a category takes from the ones above it filled in. */
-function readCategories(db: Db): CategoryRef[] {
+export function readCategories(db: Db): CategoryRef[] {
   const { id, name, parentId, kind, colour, icon, hidden, systemKey, sortOrder } = categories;
   const rows = db
     .select({ id, name, parentId, kind, colour, icon, hidden, systemKey, sortOrder })

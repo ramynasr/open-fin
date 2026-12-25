@@ -59,7 +59,7 @@ describe('errors raised by a feature', () => {
   app.get('/api/conflict', () => {
     throw new HTTPException(409, { message: 'That name is taken' });
   });
-  app.post('/api/tags', validate('json', z.object({ name: z.string() })), (c) =>
+  app.post('/api/echo', validate('json', z.object({ name: z.string() })), (c) =>
     c.json(c.req.valid('json')),
   );
   app.get('/api/locked', () =>
@@ -67,7 +67,7 @@ describe('errors raised by a feature', () => {
   );
   app.get('/api/gone', () => fail(404, 'No such account'));
   const post = (body: string) =>
-    app.request('/api/tags', {
+    app.request('/api/echo', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body,

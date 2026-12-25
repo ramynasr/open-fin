@@ -100,6 +100,12 @@ export async function emit<E extends Exclude<HookEvent, 'daily'>>(
   }
 }
 
+/** `transactions.changed` for what the owner did, unless it changed none. */
+export async function emitChanged(db: Db, transactionIds: string[]) {
+  if (transactionIds.length === 0) return;
+  await emit('transactions.changed', { db, transactionIds, source: 'manual' });
+}
+
 const dailyKey = 'server.daily';
 const minute = 60 * 1000;
 const hour = 60 * minute;

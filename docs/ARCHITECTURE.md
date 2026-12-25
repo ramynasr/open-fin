@@ -200,7 +200,11 @@ from the bank or the owner for that day unless `replace` is set.
 
 **Writing names.** Payees, tags and categories have a unique `name_key` next to their `name`. Write
 both with `named(name)` from `src/shared/names.ts`, for changes as well: `set(named(name))`. Look a
-name up by `nameKey(name)`. Category names are unique within their parent.
+name up by `nameKey(name)`. Category names are unique within their parent. The key tells accents
+apart, because bank files can hold both "Été" and "Ete". Adding or renaming one of these records
+goes through `refuseTakenName` from `src/server/lib/names.ts` first, which does not: it answers 409
+`name_taken` with the record that has the name in the details. A payee typed on a transaction is
+never refused: use the payee with its key, or add one.
 
 **Periods.** "Prior period" always comes from `priorRange`, which compares finished periods whole
 and the one in progress with the same days of its counterpart. Move a date with `addMonths` and a
@@ -217,8 +221,14 @@ runs again within the hour, so it must be safe to repeat.
 call `reassignCategory`, `reassignPayee` or `reassignTag` from `src/server/lib/reassign.ts`, with the
 replacement or null. They change every record that refers to it, soft-deleted transactions
 included, and also the ids kept in JSON (rules, trackers, saved filters and reports, settings,
-import batches), which the database does not check. A new JSON column that keeps ids goes in the
-list there. Ids inside longer text, such as a `dedupe_key`, are not replaced.
+import batches), which the database does not check. A new JSON column that keeps ids goes in
+`storedIds` there, which also says what `readUsage` of `src/server/lib/usage.ts` counts it as: that
+tells the owner what refers to a record before it goes. Merge a category only into one of the same
+kind, because the exclusions of a transfer differ, and never take a transfer category away without
+another in its place. A filter with a category also covers what is under it. When that moves
+elsewhere, give its ids as `released`, and the filters name them from then on. Rules hold a payee's name, not its id: call `renamePayeeInRules` when
+it changes. Tell others with `emitChanged(db, ids)`. Ids inside longer text, such as a `dedupe_key`,
+are not replaced.
 
 **Seed modules.** Add `src/db/seed/<feature>.ts` exporting `(context: SeedContext) => void` and list it
 in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.random`, never the clock
@@ -283,6 +293,7 @@ invented data in all its states.
 |---|---|
 | `DataTable` | Every list of records: sorting, selection, sections, sub-rows, loading on scroll, cards below 640 px |
 | `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list |
+| `Field` | A control in a form with its label, a hint, and what is wrong with it |
 | `ConfirmDialog` | Asking before an action; `typeToConfirm` when it cannot be undone |
 | `StatCard`, `DeltaBadge` | One headline figure; how a figure compares, and whether that is good |
 | `ProgressBar` | A figure against a target: a `limit` such as a tracker, or a `goal` |
@@ -440,7 +451,8 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
   with worked examples.
 - API routes are tested in-process with `app.request()` against an in-memory database that runs
   the real migrations: `const { app, db } = testApp()` from `src/server/lib/testing.ts`, which also
-  has `createTestDb()` and helpers that add accounts, categories, payees, tags and transactions.
+  has `createTestDb()` and helpers that add accounts, categories, payees, tags and transactions, and
+  `requester(app, '/api/tags')` for sending JSON.
 - Each feature adds one Playwright spec covering its acceptance checks with seeded data.
 - Specs import `test` and `expect` from `e2e/test.ts`, never from `@playwright/test`. It gives each
   Playwright worker its own server on a free port and its own copy of the seeded database, so

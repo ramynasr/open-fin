@@ -13,6 +13,8 @@ export interface FormDialogProps {
   /** Takes `form.handleSubmit(save)`. Close the dialog yourself once the record is saved. */
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   submitLabel?: string;
+  /** For a form that removes something. */
+  destructive?: boolean;
   /** While saving, the dialog can be neither closed nor submitted. */
   pending?: boolean;
   /** Asks before closing would lose changes. Takes `form.formState.isDirty`. */
@@ -54,6 +56,7 @@ export function FormDialog({
   description,
   onSubmit,
   submitLabel = 'Save',
+  destructive = false,
   pending = false,
   dirty = false,
   errors = [],
@@ -103,7 +106,7 @@ export function FormDialog({
         <Button variant="outline" disabled={pending} onClick={requestClose}>
           Cancel
         </Button>
-        <Button type="submit" disabled={pending}>
+        <Button type="submit" variant={destructive ? 'destructive' : 'default'} disabled={pending}>
           {pending ? 'Saving…' : submitLabel}
         </Button>
       </div>

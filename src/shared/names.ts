@@ -7,6 +7,17 @@ export const nameKey = (name: string): string => name.trim().normalize('NFC').to
  */
 export const named = (name: string) => ({ name: name.trim(), nameKey: nameKey(name) });
 
+/**
+ * A name without what is easily left out: "Été" and "ETE" are alike. Marks only go from Latin
+ * letters. In other scripts they make another word, as in "かき" and "かぎ".
+ */
+export const foldName = (name: string): string =>
+  name
+    .trim()
+    .normalize('NFD')
+    .replaceAll(/(\p{Script=Latin})\p{M}+/gu, '$1')
+    .toLowerCase();
+
 /** Text to search in, or for: without case or accents, so that "epicerie" finds "ÉPICERIE". */
 export const foldText = (text: string): string =>
   text.normalize('NFD').replaceAll(/\p{M}/gu, '').toLowerCase();
