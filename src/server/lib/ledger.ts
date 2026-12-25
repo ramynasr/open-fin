@@ -15,14 +15,15 @@ export * from '../../shared/ledger.ts';
 
 const parent = alias(transactions, 'parent');
 /** What a part of a split takes from its parent. */
-const shared = <K extends 'date' | 'payeeId' | 'status' | 'reviewed' | 'flag'>(key: K) =>
-  sql<(typeof transactions.$inferSelect)[K]>`coalesce(${parent[key]}, ${transactions[key]})`;
+const shared = <K extends 'accountId' | 'date' | 'payeeId' | 'status' | 'reviewed' | 'flag'>(
+  key: K,
+) => sql<(typeof transactions.$inferSelect)[K]>`coalesce(${parent[key]}, ${transactions[key]})`;
+const accountId = shared('accountId');
 const date = shared('date');
 const payeeId = shared('payeeId');
 const status = shared('status');
 const reviewed = shared('reviewed').mapWith(transactions.reviewed);
 const flag = shared('flag');
-const accountId = sql<string>`coalesce(${parent.accountId}, ${transactions.accountId})`;
 
 const included = (key: 'excludeFromPlan' | 'excludeFromReports') =>
   sql`not (${transactions[key]} or coalesce(${parent[key]}, 0) or ${accounts[key]})`.mapWith(
