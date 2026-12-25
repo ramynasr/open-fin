@@ -157,6 +157,11 @@ test('what is left out of reports can be counted, clearly marked', async ({ page
   );
   await expect(page).toHaveURL(/excluded=show/);
   await expect(page.getByText(/^Has \d+ lines? normally left out$/).first()).toBeAttached();
+  // The lines behind a figure say so too, in the table and on the cards of a phone.
+  await page.goto('/reports?date=recent-12-month&excluded=show&kind=transfer&currency=CAD');
+  await expect(
+    page.getByRole('dialog').getByText('Normally left out', { exact: true }).first(),
+  ).toBeVisible();
 });
 
 test('the link to Transactions has the lines that are normally left out', async ({ page, app }) => {
