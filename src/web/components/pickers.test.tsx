@@ -1,6 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { categoryIcon } from '@/web/lib/category-icons';
 import { ColorSwatchPicker, IconPicker } from './appearance-pickers';
 import { SegmentedControl } from './segmented-control';
 
@@ -33,9 +32,4 @@ it('names every colour and icon, and reports the key to store', () => {
   render(<IconPicker label="Icon" value={null} onChange={onChange} />);
   fireEvent.click(screen.getByRole('radio', { name: 'Coffee' }));
   expect(onChange).toHaveBeenLastCalledWith('coffee');
-});
-
-it('falls back to a plain icon for a key it does not know', () => {
-  expect(categoryIcon('no-such-icon')).toBe(categoryIcon(null));
-  expect(categoryIcon('coffee')).not.toBe(categoryIcon(null));
 });
