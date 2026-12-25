@@ -1,8 +1,12 @@
+import { QueryClient } from '@tanstack/react-query';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Feature } from '@/shared/features';
 import type { Notice, NoticeKindSettings, NoticeSettings } from '@/shared/notifications';
+import { invalidate } from '@/web/lib/invalidation';
 import { testId } from '@/web/lib/testing';
 import { openPage, press, refusal } from '../records/testing';
+import { noticesQuery, unreadQuery } from './queries';
 
 afterEach(() => {
   cleanup();
@@ -288,6 +292,29 @@ const setting = (words: string) =>
   screen.findByText((_, element) => element?.tagName === 'DD' && element.textContent === words);
 const toggle = (name: string) => screen.findByRole('switch', { name });
 
+it('asks for the count again after what can cause a notice, and not all the time', async () => {
+  const client = new QueryClient();
+  const isStale = async (feature: Feature) => {
+    client.setQueryData(unreadQuery.queryKey, { count: 1 });
+    client.setQueryData(noticesQuery.queryKey, { pages: [], pageParams: [] });
+    // A client gives the options to a query when something uses it.
+    for (const options of [unreadQuery, noticesQuery]) {
+      client
+        .getQueryCache()
+        .build(client, options as never)
+        .setOptions(options as never);
+    }
+    await invalidate(client, feature);
+    return [unreadQuery.queryKey, noticesQuery.queryKey].map(
+      (key) => client.getQueryState(key)?.isInvalidated,
+    );
+  };
+  const causes = ['transactions', 'transfers', 'accounts', 'trackers', 'recurring'] as const;
+  for (const cause of causes) expect(await isStale(cause), cause).toEqual([true, true]);
+  expect(await isStale('payees')).toEqual([false, false]);
+  expect(unreadQuery.refetchInterval).toBeGreaterThanOrEqual(60_000);
+});
+
 describe('the notification settings', () => {
   const path = '/settings/notifications';
 
@@ -344,6 +371,21 @@ describe('the notification settings', () => {
     fireEvent.click(pause);
     expect(await screen.findByText('That did not work')).toBeTruthy();
     expect(pause.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('moves a switch once it is saved, and says so until then', async () => {
+    const { answer } = serveSettings();
+    const saved = Promise.withResolvers<void>();
+    openPage(path, async (request) => {
+      if (request.method === 'PATCH') await saved.promise;
+      return answer(request);
+    });
+    const pause = await toggle('Pause all notifications');
+    fireEvent.click(pause);
+    await screen.findByText('Saving…');
+    expect(pause.getAttribute('aria-checked')).toBe('false');
+    saved.resolve();
+    await waitFor(() => expect(pause.getAttribute('aria-checked')).toBe('true'));
   });
 
   async function change(name: string) {
@@ -410,5 +452,34 @@ describe('the notification settings', () => {
     press('Save');
     await waitFor(() => expect(changes).toHaveLength(1));
     expect(changes[0]?.body).toEqual({ settings: { accountIds: [testId(1)] } });
+  });
+
+  it('does not count an account that was deleted since as chosen', async () => {
+    const some = { ...low, settings: { accountIds: [testId(1), testId(99)] } };
+    const changes = openPage(path, serveSettings({ kinds: [some] }).answer);
+    await setting('Everyday, A deleted account');
+    await change('Low balance');
+    fireEvent.click(screen.getByRole('combobox', { name: /Accounts/ }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Everyday' }));
+    press('Save');
+    expect(await screen.findByText('Choose at least one account')).toBeTruthy();
+    expect(changes).toEqual([]);
+  });
+
+  it('locks the fields while they are saved', async () => {
+    const { answer } = serveSettings();
+    const saved = Promise.withResolvers<void>();
+    openPage(path, async (request) => {
+      if (request.method === 'PATCH') await saved.promise;
+      return answer(request);
+    });
+    const dialog = await change('Large expense');
+    type('Dated within the last', '14');
+    press('Save');
+    const days = within(dialog).getByLabelText('Dated within the last');
+    await waitFor(() => expect(days.closest('fieldset')?.disabled).toBe(true));
+    saved.resolve();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await setting('14 days')).toBeTruthy();
   });
 });
