@@ -1,5 +1,6 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { toast } from 'sonner';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TransactionRow } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
@@ -22,6 +23,9 @@ function Page() {
     <>
       <button type="button" onClick={() => editor.add()}>
         Add
+      </button>
+      <button type="button" onClick={() => editor.open(testId(100))}>
+        Open by id
       </button>
       <ul>
         {rows.map((row) => (
@@ -84,6 +88,21 @@ it('starts each time from what it was opened for', async () => {
   expect(screen.getByRole('dialog', { name: 'Add a transaction' })).toBeTruthy();
   expect(['Payee', 'Amount', 'Notes'].map((name) => field(name).value)).toEqual(['', '', '']);
   expect(screen.getByLabelText(/^Account: /).textContent).not.toContain('Travel card');
+});
+
+it('opens a transaction of which only the id is known', async () => {
+  await show([testRow(100)], () => testRow(100, { notes: 'From the server' }));
+  press('Open by id');
+  expect(await screen.findByRole('dialog', { name: 'Edit transaction' })).toBeTruthy();
+  expect(field('Notes').value).toBe('From the server');
+});
+
+it('says so when a transaction of which only the id is known is gone', async () => {
+  const error = vi.spyOn(toast, 'error');
+  await show([testRow(100)], () => refusal(404, 'not_found', 'No such transaction'));
+  press('Open by id');
+  await waitFor(() => expect(error).toHaveBeenCalledWith('No such transaction'));
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 it('offers to load a split again that was changed elsewhere, and saves nothing over it', async () => {

@@ -4,7 +4,7 @@ import type { Transaction } from '@/shared/transactions';
 import { api, send } from '@/web/lib/api';
 import { TransactionDialog, type TransactionDialogProps } from './transaction-dialog';
 
-/** The dialog for one page: render `dialog` once, and open it with `add` or `edit`. */
+/** The dialog for one page: render `dialog` once, and open it with `add`, `edit` or `open`. */
 export function useTransactionEditor() {
   const [{ opened, ...props }, setState] = useState<
     Pick<TransactionDialogProps, 'open' | 'row' | 'accountId'> & { opened: number }
@@ -31,6 +31,8 @@ export function useTransactionEditor() {
   return {
     add: (accountId?: string) => show({ accountId }),
     edit: (row: Transaction) => show({ row }),
+    /** For a page that knows only the id of a transaction. */
+    open: (id: string) => void open(id),
     dialog: (
       <TransactionDialog
         {...props}
