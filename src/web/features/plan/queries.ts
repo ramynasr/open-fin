@@ -15,7 +15,7 @@ import type {
   MonthUpdate,
   SettingsUpdate,
 } from '@/shared/plan-api';
-import { api, send } from '@/web/lib/api';
+import { ApiError, api, send } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
 import { useIsHere } from '@/web/lib/use-is-here';
 import { planDependsOn } from './plan-query';
@@ -81,6 +81,12 @@ function request(change: Change): Promise<unknown> {
       );
   }
 }
+
+/** Says in a dialog why a change was refused, and what to do when its own figures are from before. */
+export const whyRefused = (error: Error): string =>
+  error instanceof ApiError && error.code === 'plan_changed'
+    ? `${error.message}. Close this and open it again to see how it is now.`
+    : error.message;
 
 /**
  * Sends a change of the plan. With `onDone` it is for a dialog, which closes and shows itself why

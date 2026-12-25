@@ -10,7 +10,7 @@ import { MoneyInput } from '@/web/components/money-input';
 import { SegmentedControl } from '@/web/components/segmented-control';
 import { formatMonth } from '@/web/lib/date-text';
 import type { PlanDialogProps } from './item-forms';
-import { usePlanChange } from './queries';
+import { usePlanChange, whyRefused } from './queries';
 
 type MonthFormProps = PlanDialogProps & { plan: MonthPlan };
 
@@ -37,7 +37,7 @@ export function IncomeForm({ plan, month, currency, ...dialog }: MonthFormProps)
       onSubmit={submit}
       pending={save.isPending}
       dirty={formState.isDirty}
-      errors={save.error ? [save.error.message] : []}
+      errors={save.error ? [whyRefused(save.error)] : []}
     >
       <Controller
         control={control}
@@ -97,7 +97,7 @@ export function EstimateForm({ plan, month: _, currency, ...dialog }: MonthFormP
       onSubmit={submit}
       pending={save.isPending}
       dirty={formState.isDirty}
-      errors={save.error ? [save.error.message] : []}
+      errors={save.error ? [whyRefused(save.error)] : []}
     >
       <Field label="Expect">
         <SegmentedControl

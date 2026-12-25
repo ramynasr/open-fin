@@ -22,12 +22,14 @@ import {
   planRange,
   planReach,
   planState,
+  wholeOf,
 } from '../../../shared/plan.ts';
 import type { PlanAnswer, PlanLinesPage, PlanLinesQuery } from '../../../shared/plan-api.ts';
 import { readCategoryTree } from '../../lib/category-tree.ts';
 import { fail } from '../../lib/errors.ts';
 import { goalsInPlan, purchasesFromGoals } from '../../lib/goals.ts';
 import { ledgerLines, recordsBegin } from '../../lib/ledger.ts';
+import { readPreferences } from '../../lib/preferences.ts';
 import { versionOf } from '../../lib/version.ts';
 import { listOccurrences } from '../recurring/read.ts';
 
@@ -162,8 +164,7 @@ export function readPlan(db: Db, asked?: string, on = today()): PlanAnswer {
   };
   const covers =
     since === null || since > range.to ? 'none' : since <= range.from ? 'all' : 'partly';
-  // Someone with only dollars has an empty plan in dollars.
-  const plans = buildPlan(source, { month, on }, source.accounts[0]?.currency);
+  const plans = buildPlan(source, { month, on }, readPreferences(db).currency);
   return {
     ...{ month, today: on, state: planState(month, on), range, ...reachOf(on) },
     records: { since, covers },
@@ -188,12 +189,18 @@ export function readPlanLines(db: Db, query: PlanLinesQuery): PlanLinesPage {
   const { month, currency, section, key, cursor, limit } = query;
   const when = { month, on: today() };
   checkReach(month, when.on);
-  const found = planLines(readSource(db, when).source, when, { currency, section, key })
+  const { source } = readSource(db, when);
+  // Of an average, a mark would change another month than the one that is shown.
+  const isSpending = section === 'planned' || section === 'other';
+  const found = planLines(source, when, { currency, section, key })
     .map(({ line, counted, fromGoals }) => ({ ...line, counted, fromGoals }))
     .sort((a, b) => (cursorOf(a) < cursorOf(b) ? 1 : -1));
   // By value and not by position, so that a line that is gone since does not lose the place.
   const rest = cursor ? found.filter((line) => cursorOf(line) < cursor) : found;
-  const items = rest.slice(0, limit);
+  const items = rest.slice(0, limit).map((line) => ({
+    ...line,
+    canBeBill: isSpending && line.amount < 0 && wholeOf(source, line.transactionId) < 0,
+  }));
   const last = items.at(-1);
   const amount = found.reduce((sum, { counted }) => sum + counted, 0);
   return {
