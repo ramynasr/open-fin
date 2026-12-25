@@ -115,6 +115,8 @@ it('keeps what is overdue on the day it was due', async () => {
 
 it('shows a paid one once, on the day it was paid and with that amount', async () => {
   const id = await addSeries({ startDate: on15(next) });
+  // Older than the payment, and yet after it.
+  addTransaction(db, { accountId: everyday, amount: -1, date: `${next}-12` });
   await call('POST', `/recurring/occurrences/${id}/pay`, { date: `${next}-12`, amount: -5100 });
   const month = await read({ month: next });
   expect(dayOf(month, on15(next)).entries).toEqual([]);
@@ -123,8 +125,9 @@ it('shows a paid one once, on the day it was paid and with that amount', async (
       ...{ source: 'transaction', amount: -5100, counted: -5100 },
       paid: { name: 'Gentle Turnip Hydro', dueDate: on15(next) },
     },
+    { amount: -1, paid: null },
   ]);
-  expect(month.totals).toEqual([{ currency: 'CAD', in: 0, out: -5100 }]);
+  expect(month.totals).toEqual([{ currency: 'CAD', in: 0, out: -5101 }]);
 });
 
 it('shows a dismissed one without counting it', async () => {

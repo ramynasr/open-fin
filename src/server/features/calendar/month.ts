@@ -26,6 +26,8 @@ import { inIds } from '../../lib/in-ids.ts';
 import { listOccurrences } from '../recurring/read.ts';
 import { readTransfers } from '../transactions/links.ts';
 
+type EnteredEntry = Extract<CalendarEntry, { source: 'transaction' }>;
+
 /** What happened, is due and was dismissed on each day of a month, with the weeks around it full. */
 export function readMonth(db: Db, query: CalendarMonthQuery, on: string): CalendarMonth {
   const month = query.month ?? periodOf(on, 'month');
@@ -38,9 +40,10 @@ export function readMonth(db: Db, query: CalendarMonthQuery, on: string): Calend
   const closed = new Set(all.filter(({ closedAt }) => closedAt !== null).map(({ id }) => id));
 
   const { horizon, entries: due } = dueEntries(db, grid, { chosen, closed, on });
+  const entered = enteredEntries(db, grid, chosen);
   const byDay = Map.groupBy(
-    // What is still to happen first, as that may need something done.
-    [...due, ...enteredEntries(db, grid, chosen)],
+    // What repeats comes first, and of that what is still to happen: a day may not show everything.
+    [...due, ...entered.filter(({ paid }) => paid), ...entered.filter(({ paid }) => !paid)],
     ({ date }) => date,
   );
   const days = Array.from({ length: daysInRange(grid) }, (_, index) => {
@@ -88,7 +91,7 @@ function dueEntries(
 }
 
 /** Transactions as the register lists them: a split once, and nothing that is deleted. */
-function enteredEntries(db: Db, { from, to }: DateRange, chosen: Set<string>): CalendarEntry[] {
+function enteredEntries(db: Db, { from, to }: DateRange, chosen: Set<string>): EnteredEntry[] {
   const rows = db
     .select({
       row: transactions,
@@ -136,7 +139,7 @@ function enteredEntries(db: Db, { from, to }: DateRange, chosen: Set<string>): C
     return link !== undefined && chosen.has(link.accountId);
   };
 
-  return rows.map(({ row, currency, payee, dueDate, series }): CalendarEntry => {
+  return rows.map(({ row, currency, payee, dueDate, series }): EnteredEntry => {
     const { id, date, accountId, amount, originalDescription, notes } = row;
     const moved = (parts.get(id) ?? [row])
       .filter(staysInside)
