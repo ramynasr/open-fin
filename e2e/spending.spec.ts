@@ -147,7 +147,9 @@ test('the flow relates the spending to the income', async ({ page, app }) => {
   expect(income).toBeGreaterThan(0);
   const [largest] = spentBy(expenses(lines), groupings.category.keysOf);
   if (!largest) throw new Error('Nothing was spent last month');
-  const share = (amount: number) => `${((amount * 100) / income).toFixed(1)}%`;
+  /** Rounded once, to a tenth of a percent, halves up. The numbers are whole, so nothing is lost. */
+  const share = (amount: number) =>
+    `${(Math.floor((amount * 2000 + income) / (income * 2)) / 10).toFixed(1)}%`;
 
   await page.goto(`/spending?period=${lastMonth}&view=flow`);
   const flow = page.getByRole('figure', { name: 'From income to spending by category, CAD' });
@@ -233,6 +235,26 @@ for (const [by, { keysOf }] of Object.entries(groupings)) {
     expect(await overflow(page)).toBe(0);
   });
 }
+
+test('the grid stays where it was scrolled to when the comparison changes', async ({ page }) => {
+  await page.goto(`/spending?period=${lastMonth}&view=grid`);
+  const grid = page.getByRole('table', { name: 'Last 12 months by category, CAD' });
+  const heads = grid.getByRole('columnheader');
+  await expect(heads).toHaveCount(16);
+  const position = () => grid.locator('..').evaluate((frame) => frame.scrollLeft);
+  await expect.poll(position).toBeGreaterThan(60);
+  await grid.locator('..').evaluate((frame) => {
+    frame.scrollLeft = 60;
+  });
+  await compareWith(page, 'Nothing');
+  await expect(heads).toHaveCount(15);
+  await settled(page);
+  expect(await position()).toBe(60);
+  await compareWith(page, 'Prior month');
+  await expect(heads).toHaveCount(16);
+  await settled(page);
+  expect(await position()).toBe(60);
+});
 
 test('the difference follows what the month is compared with', async ({ page, app }) => {
   const days = daysInRange({ from: `${thisMonth}-01`, to: today() });

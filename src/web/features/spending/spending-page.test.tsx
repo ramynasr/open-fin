@@ -85,7 +85,7 @@ function serve(lines: LedgerLine[], since: string | null = '2025-01-01') {
       items,
       nextCursor: null,
       total: { amount: sumLines(items, config, drill.part), count: items.length },
-      kinds: ['expense'],
+      kinds: [...new Set(items.map(({ kind }) => kind))],
       range: { from: dates.from, to: dates.to },
     };
     return Response.json(page);
@@ -650,6 +650,79 @@ it.each([
   panel = await screen.findByRole('dialog', { name: `Spending: ${group}` });
   expect(within(panel).getByText('Jun 1, 2025 to May 17, 2026')).toBeTruthy();
   expect(search().bar).toBe('all');
+});
+
+it('has nothing to open in the total of a month without lines', async () => {
+  serve(base);
+  open('?view=grid');
+  const grid = await screen.findByRole('table', { name: 'Last 12 months by category, CAD' });
+  const total = within(within(grid).getAllByRole('row').at(-1) as HTMLElement);
+  expect(total.getAllByRole('cell')[9]?.textContent).toBe('–');
+  expect(total.getAllByRole('button').map((cell) => cell.getAttribute('aria-label'))).toEqual([
+    'Total, Apr 2026: $200.00',
+    'Total, May 2026: $120.00',
+  ]);
+});
+
+const thisMonth = '2026-05-01..2026-05-17';
+it.each([
+  ['a source of income', 'flow', /^Pay \$/, { date: thisMonth, kind: 'income', category: pay }],
+  [
+    'the income that is not shown one by one',
+    'flow',
+    /^Everything else \$/,
+    // Without the five that are shown.
+    {
+      date: thisMonth,
+      kind: 'income',
+      category: `not.${[pay, ...[0, 1, 2, 3].map((n) => testId(700 + n))].join('.')}`,
+    },
+  ],
+  [
+    'a cell of the grid',
+    'grid',
+    /^Food, Apr 2026/,
+    { date: '2026-04-01..2026-04-30', kind: 'expense', category: food },
+  ],
+  [
+    'a group over all months',
+    'grid',
+    /^Car$/,
+    { date: '2025-06-01..2026-05-17', kind: 'expense', category: car },
+  ],
+  [
+    'a month in total',
+    'grid',
+    /^Total, Apr 2026/,
+    { date: '2026-04-01..2026-04-30', kind: 'expense' },
+  ],
+  [
+    'the days up to one',
+    'shares',
+    /^\$90\.00$/,
+    { date: '2026-05-01..2026-05-02', kind: 'expense' },
+  ],
+])('leads from %s to the same lines in the register', async (_, view, button, expected) => {
+  const others = [0, 1, 2, 3].map((n) => earned('2026-05-02', 1000 * (n + 1), [testId(700 + n)]));
+  const small = [4, 5].map((n) => earned('2026-05-02', 100 * n, [testId(700 + n)]));
+  serve([...base, earned('2026-05-01', 40000, [pay]), ...others, ...small]);
+  open(`?view=${view}`);
+  const [figure] = await screen.findAllByRole('button', { name: button });
+  fireEvent.click(figure as HTMLElement);
+  const panel = within(await screen.findByRole('dialog'));
+  const link = await panel.findByRole('link', { name: 'Open in Transactions' });
+  const { pathname, searchParams } = new URL(link.getAttribute('href') ?? '', 'http://localhost');
+  expect(pathname).toBe('/transactions');
+  const account = `${testId(1)}.${testId(2)}`;
+  expect(Object.fromEntries(searchParams)).toEqual({ account, ...expected });
+});
+
+it('rounds a share of the income once', async () => {
+  // 92.447%, which is 92.45% to two decimals.
+  serve([spent('2026-05-02', 92447, [food]), earned('2026-05-01', 100000, [pay])]);
+  open('?view=flow');
+  expect((await listed('Went to'))[0]).toBe('Food $924.47 92.4%');
+  expect(screen.getByRole('main').textContent).toContain('92.4% of the $1,000.00');
 });
 
 it('leaves the difference out of the grid without a comparison, and shows many groups on request', async () => {

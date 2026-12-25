@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { formatMoney } from '@/shared/money';
-import type { CurrencyReport, Drill, ReportGroup } from '@/shared/reports';
+import type { CurrencyReport, Drill } from '@/shared/reports';
 import type { SpendingSection } from '@/shared/spending';
 import { Heatgrid, type HeatgridColumn } from '@/web/components/charts/heatgrid';
 import { Sparkline } from '@/web/components/charts/sparkline';
 import { DeltaBadge } from '@/web/components/delta-badge';
 import { Money, useAmountsHidden } from '@/web/components/money';
 import { Button } from '@/web/components/ui/button';
+import { toSeries } from '@/web/features/reports/report-chart';
 import { periodLabel } from '@/web/features/reports/report-search';
-import type { ChartGroup } from '@/web/lib/chart-groups';
 import { useChange } from './spending-table';
 
 interface SpendingGridProps {
@@ -99,21 +99,15 @@ export function SpendingGrid({
   // The comparison can be with a time before these periods. Without what was spent only then, the
   // differences would not add up to that of the total.
   const gone = isCompared ? section.groups.filter(({ key }) => !known.has(key)) : [];
-  const toRow = ({ key, name, colour }: ReportGroup, values: ChartGroup['values']): ChartGroup => ({
-    key,
-    label: name,
-    color: colour ?? undefined,
-    values,
-  });
   const groups = [
     ...history.groups.map((group) =>
-      toRow(
+      toSeries(
         group,
         group.periods.map((figure) => figure?.amount ?? null),
       ),
     ),
     ...gone.map((group) =>
-      toRow(
+      toSeries(
         group,
         periods.map(() => null),
       ),
@@ -129,7 +123,8 @@ export function SpendingGrid({
         totals={{
           key: totalKey,
           label: 'Total',
-          values: history.periods.map(({ amount }) => amount),
+          // Nothing, not zero, before the records begin: there are no lines to open.
+          values: history.periods.map(({ amount, count }) => (count > 0 ? amount : null)),
         }}
         extraColumns={extraColumns}
         formatValue={format}

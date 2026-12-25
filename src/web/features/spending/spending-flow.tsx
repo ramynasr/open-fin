@@ -1,19 +1,24 @@
 import { formatMoney } from '@/shared/money';
+import { perPeriod } from '@/shared/report-table';
 import type { CurrencyReport, ReportGroup } from '@/shared/reports';
 import type { SpendingSection } from '@/shared/spending';
 import { Flow, type FlowEnd } from '@/web/components/charts/flow';
 import { Money, useAmountsHidden } from '@/web/components/money';
+import { toSeries } from '@/web/features/reports/report-chart';
 import { shareText } from '@/web/features/reports/report-table';
-import { type ChartGroup, foldGroups } from '@/web/lib/chart-groups';
+import { foldGroups } from '@/web/lib/chart-groups';
 
 const shownSources = 5;
 const shownGroups = 9;
 /** The end of what was spent beyond the income, which is no share of it. */
 const shortfall = 'shortfall';
 
-/** A share of the income, in hundredths of a percent. Null without any. */
+/**
+ * A share of the income, in hundredths of a percent. Null without any. Rounded once, to the tenth
+ * of a percent that is shown: 92.447% would otherwise become 92.45% and then 92.5%.
+ */
 export const shareOf = (amount: number, income: number) =>
-  income > 0 ? Math.round((amount * 10_000) / income) : null;
+  income > 0 ? perPeriod(amount * 1000, income) * 10 : null;
 
 /** Whether the income can be drawn as flowing into the groups: nothing on either side is below zero. */
 export const canFlow = (groups: readonly ReportGroup[], sources: readonly ReportGroup[]) =>
@@ -71,7 +76,10 @@ export function SpendingFlow({ label, section, income, onSelect }: SpendingFlowP
   const earned = income?.total.amount ?? 0;
   const difference = earned - total.amount;
   const fold = (groups: readonly ReportGroup[], topN: number) =>
-    foldGroups(groups.filter(({ amount }) => amount > 0).map(toSeries), topN);
+    foldGroups(
+      groups.filter(({ amount }) => amount > 0).map((group) => toSeries(group, [group.amount])),
+      topN,
+    );
   const sources = fold(income?.groups ?? [], shownSources);
   const groups = fold(section.groups, shownGroups);
   const endsOf = ({ shown, other }: typeof sources, rest: FlowEnd): FlowEnd[] => [
@@ -103,10 +111,3 @@ export function SpendingFlow({ label, section, income, onSelect }: SpendingFlowP
     />
   );
 }
-
-const toSeries = ({ key, name, colour, amount }: ReportGroup): ChartGroup => ({
-  key,
-  label: name,
-  color: colour ?? undefined,
-  values: [amount],
-});
