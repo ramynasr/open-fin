@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isoDate } from './dates.ts';
 import { idSchema } from './ids.ts';
 import { type Currency, currencies } from './money.ts';
 
@@ -471,3 +472,6 @@ export interface ImportProfile {
   mapping: ImportMapping;
   updatedAt: string;
 }
+
+/** Dismisses the reminder to import again, for as long as `through` is the last day imported. */
+export const importReminder = z.strictObject({ through: isoDate });

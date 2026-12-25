@@ -633,4 +633,33 @@ describe('how far an account is imported', () => {
       'Your bank may only let you download the last 90 days, so the days after Mar 31, 2026 may not all be there any more. Import what you can get, and correct the balance if it is off.',
     );
   });
+
+  it('has a reminder that can be dismissed, in the list and on the page', async () => {
+    for (const path of ['/accounts', `/accounts/${testId(1)}`]) {
+      let state: 'late' | 'fine' = 'late';
+      const sent = open((request) => {
+        if (request.method === 'PUT') {
+          state = 'fine';
+          return null;
+        }
+        const account = importedAs(state);
+        return path === '/accounts'
+          ? listWith(account)
+          : {
+              ...{ account: testAccount(1, 'Everyday', account), series: [], corrections: [] },
+              range: { from: '2026-01-01', to: today() },
+            };
+      }, path);
+      const name = 'Dismiss the import reminder of Everyday';
+      const button = await screen.findByRole('button', { name });
+      button.focus();
+      fireEvent.click(button);
+      await waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull());
+      expect(sent.filter(({ method }) => method === 'PUT')).toMatchObject([
+        { path: `/api/imports/reminders/${testId(1)}`, body: { through: '2026-03-31' } },
+      ]);
+      expect(document.activeElement).toBe(document.querySelector('main'));
+      cleanup();
+    }
+  });
 });
