@@ -145,11 +145,13 @@ export function changeInBulk(
       return new Set(having);
     };
     const inSplits = [...splitIds, ...meant];
-    const addToAll: string[] = [];
-    for (const tagId of addTagIds) {
-      const having = havingAlready(tagged(tx, inSplits, tagId));
-      if (having.size === 0) addToAll.push(tagId);
-      else update(without(highest, having), { addTagIds: [tagId] });
+    const havingTag = new Map(
+      addTagIds.map((tagId) => [tagId, havingAlready(tagged(tx, inSplits, tagId))]),
+    );
+    // Those that lack only some of the tags. They are few, and get each tag by itself.
+    const special = new Set([...havingTag.values()].flatMap((having) => [...having]));
+    for (const [tagId, having] of havingTag) {
+      update(without([...special], having), { addTagIds: [tagId] });
     }
     for (const field of exclusionFields) {
       if (!changes[field]) continue;
@@ -165,8 +167,9 @@ export function changeInBulk(
       ...Object.fromEntries(cleared.map((field) => [field, false])),
     };
     // Tags that come and go together are one change, because each reads and writes every row.
-    update(highest, { ...taken, ...(addToAll.length > 0 && { addTagIds: addToAll }) });
-    update(without(everyLevel, new Set(highest)), taken);
+    const regular = without(highest, special);
+    update(regular, { ...taken, ...(addTagIds.length > 0 && { addTagIds }) });
+    update(without(everyLevel, new Set(regular)), taken);
 
     const changedIds = [...new Set([...whole, ...inLines])];
     const keepsCategory = categoryId === undefined ? new Set() : picked;

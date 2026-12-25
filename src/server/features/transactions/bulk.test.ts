@@ -19,6 +19,7 @@ import {
   addPayee,
   addTag,
   addTransaction,
+  type createTestDb,
   testApp,
 } from '../../lib/testing.ts';
 import { updateTransactions } from '../../lib/transactions.ts';
@@ -383,6 +384,70 @@ describe('what a split holds for its parts', () => {
       result(0, { unchanged: 1 }),
     );
     expect(await read(split)).toMatchObject({ tagIds: [work], excludeFromReports: true });
+  });
+});
+
+describe('tags that some splits have on every part', () => {
+  /** Runs it, and counts the statements that were given more than half of the rows. */
+  async function countPasses(rowCount: number, run: () => Promise<unknown>) {
+    const client = (db as ReturnType<typeof createTestDb>).$client;
+    let passes = 0;
+    const watch = <T extends object>(statement: T): T =>
+      new Proxy(statement, {
+        get(target, key) {
+          const value = Reflect.get(target, key);
+          if (typeof value !== 'function') return value;
+          return (...given: unknown[]) => {
+            const isLong = (text: unknown) =>
+              typeof text === 'string' && text.length > (rowCount / 2) * newId().length;
+            if (['all', 'get', 'run'].includes(String(key)) && given.some(isLong)) passes += 1;
+            const answer = value.apply(target, given);
+            return answer === target ? watch(target) : answer;
+          };
+        },
+      });
+    const prepare = client.prepare.bind(client);
+    const spy = vi
+      .spyOn(client, 'prepare')
+      .mockImplementation(((source: string) => watch(prepare(source))) as typeof client.prepare);
+    await run();
+    spy.mockRestore();
+    return passes;
+  }
+
+  it('do not make a change of all rows go over them once more for each tag', async () => {
+    const [old, older] = [addTag(db, 'Old').id, addTag(db, 'Older').id];
+    const plain = Array.from({ length: 300 }, () => add({ tagIds: [old, older] }));
+    const changes = { addTagIds: [trip, work], removeTagIds: [old, older] };
+    const without = await countPasses(plain.length, async () => {
+      expect(await change(matching(), changes)).toEqual(result(plain.length));
+    });
+    expect(without).toBeGreaterThan(0);
+
+    await change(matching(), { addTagIds: [old, older], removeTagIds: [trip, work] });
+    const splits = [addSplit(), addSplit(), addSplit()];
+    const parts = await Promise.all(splits.map(async (id) => (await read(id)).parts));
+    const idsOf = (index: number) => parts[index]?.map((part) => part.id) ?? [];
+    // One has the first new tag on every part, one the second and an old one, and one has both.
+    updateTransactions(db, idsOf(0), { addTagIds: [trip] }, 'manual');
+    updateTransactions(db, idsOf(1), { addTagIds: [work, old] }, 'manual');
+    updateTransactions(db, idsOf(2), { addTagIds: [trip, work] }, 'manual');
+    const withSplits = await countPasses(plain.length, async () => {
+      expect(await change(matching(), changes)).toEqual(result(plain.length + 2, { unchanged: 1 }));
+    });
+    expect(withSplits).toBe(without);
+
+    const tagsOf = async (id: string) => {
+      const row = await read(id);
+      return [row, ...row.parts].map(({ tagIds }) =>
+        tagIds.map((tag) => (tag === trip ? 'trip' : tag === work ? 'work' : 'old')).toSorted(),
+      );
+    };
+    expect(await tagsOf(splits[0] as string)).toEqual([['work'], ['trip'], ['trip'], ['trip']]);
+    expect(await tagsOf(splits[1] as string)).toEqual([['trip'], ['work'], ['work'], ['work']]);
+    const both = ['trip', 'work'];
+    expect(await tagsOf(splits[2] as string)).toEqual([[], both, both, both]);
+    expect(await tagsOf(plain[7] as string)).toEqual([both]);
   });
 });
 
