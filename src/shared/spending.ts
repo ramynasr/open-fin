@@ -10,7 +10,6 @@ import {
 } from './comparison.ts';
 import { addPeriods, type DateRange, daysInRange, periodRange, periodUnit } from './dates.ts';
 import type { LedgerLine } from './ledger.ts';
-import { type CategoryKind, categoryKinds } from './lists.ts';
 import { type Currency, currencies, defaultCurrency } from './money.ts';
 import {
   buildReport,
@@ -39,10 +38,9 @@ export interface SpendingGroup extends ReportGroup {
   children: SpendingGroup[];
 }
 
-/** Lines that need the owner's attention. The kinds are for `registerFilter`. */
+/** Lines that need the owner's attention. */
 export interface Unsettled {
   count: number;
-  kinds: CategoryKind[];
 }
 
 export interface SpendingSection extends CurrencyReport {
@@ -173,10 +171,7 @@ export function buildSpending(
       currencies: present.map((currency): SpendingSection => {
         const section = sectionOf(current, currency);
         const others = before.map((report) => sectionOf(report, currency));
-        const unsettled = (found: LedgerLine[]): Unsettled => ({
-          count: found.length,
-          kinds: categoryKinds.filter((kind) => found.some((line) => line.kind === kind)),
-        });
+        const unsettled = (found: LedgerLine[]): Unsettled => ({ count: found.length });
         const own = reportLines(lines, config, records, { currency }, range);
         const runningOf = (report: Report<'day'>) => {
           let sum = 0;

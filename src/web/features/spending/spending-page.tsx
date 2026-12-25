@@ -347,28 +347,26 @@ function Callouts({
   const { data: reference } = useReference();
   const config = spendingConfig({ period, by: 'category' });
   if (!reference || uncategorised.count + unreviewed.count === 0) return null;
-  const link = ({ count, kinds }: Unsettled, text: string, own: Filter, drill: Partial<Drill>) =>
-    count > 0 && (
+  const link = ({ count }: Unsettled, text: string, own: Filter, drill: Partial<Drill>) => {
+    const found = registerFilter({
+      filter: { ...filter, ...own },
+      config,
+      drill: { currency, ...drill },
+      categories: reference.categories,
+      accounts: reference.accounts,
+    });
+    if (count === 0 || !found) return null;
+    return (
       <Link
         to="/transactions"
         // The register keeps its filter under the same names.
-        search={
-          filterToParams(
-            registerFilter({
-              filter: { ...filter, ...own },
-              config,
-              drill: { currency, ...drill },
-              kinds,
-              categories: reference.categories,
-              accounts: reference.accounts,
-            }).filter,
-          ) as never
-        }
+        search={filterToParams(found.filter) as never}
         className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'whitespace-normal')}
       >
         {text} <ArrowUpRight aria-hidden />
       </Link>
     );
+  };
   const lines = (count: number) => (count === 1 ? 'line' : 'lines');
   return (
     <div className="flex flex-wrap gap-2">
