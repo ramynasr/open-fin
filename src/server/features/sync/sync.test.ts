@@ -59,8 +59,12 @@ const waitingFor = async (connection: SyncConnection, name: string) =>
 
 /** The owner agrees with what they see for an account. */
 const agree = async (connection: SyncConnection, name: string) => {
+  const { id } = linkOf(connection, name);
+  for (const { host } of (await waitingFor(connection, name)).signs) {
+    updateOnly(db, id, { amounts: { host, isInverted: false } });
+  }
   const { reading } = await waitingFor(connection, name);
-  return updateOnly(db, linkOf(connection, name).id, { checkedFor: reading });
+  return updateOnly(db, id, { checkedFor: reading });
 };
 /** Gives the connection a new token, which leads to an access URL. */
 const relink = async ({ id }: SyncConnection, url: string) => {
@@ -450,6 +454,7 @@ describe('the hand-over to the import', () => {
     expect(nextHandover(db, connection.id)).toEqual({
       runId: (await now()).runs[0]?.id,
       idSource: 'simplefin:bridge.example',
+      eitherSign: [],
       routes: [{ key, currency: 'CAD', rows: 2, accountId: chequing.id }],
       readings: { [key]: expect.any(String) },
       known: { rows: 0, live: 0 },
@@ -766,6 +771,8 @@ describe('a connection that is linked again', () => {
     await agree(connection, 'Chequing');
     chequingHas(bought('D2', 2));
     await sync(connection);
+    // These are the first amounts of the new one to look at.
+    await agree(connection, 'Chequing');
     expect(await idsWaiting(connection)).toEqual([ofNew('D2'), idOf('D3'), idOf('D50')]);
   });
 

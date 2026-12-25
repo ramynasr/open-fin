@@ -21,6 +21,7 @@ import { readLinked } from '../transactions/links.ts';
 import { restoreTransactions } from '../transactions/write.ts';
 import { type Handover, refuseOutdated } from './handover.ts';
 import { findLink, hostOf, idSourceOf } from './service.ts';
+import { asHere, noteTurned, otherwiseOf, turned } from './signs.ts';
 import {
   type Connection,
   changeState,
@@ -67,8 +68,9 @@ function findPosted(
     }
   }
   // Or another host sends it. One of another day or amount is not it for sure, and takes no question away.
-  for (const [transactionId, { row }] of Object.entries(posted)) {
-    if (hostOf(row.externalId) === connection.name) continue;
+  for (const [transactionId, { linkId, row: sent }] of Object.entries(posted)) {
+    if (hostOf(sent.externalId) === connection.name) continue;
+    const row = asHere(connection, linkId, sent);
     const same = open.find(
       ({ externalId, date, amount }) =>
         externalId && !found.has(externalId) && date === row.date && amount === row.amount,
@@ -112,14 +114,28 @@ function findPosted(
     const isGone = own.length > 0 && !own.some(({ externalId }) => there.has(externalId));
     return isGone ? [{ ...item, deleted: false }] : [];
   });
-  const verdicts = compareRows(rows, {
-    ...{ stored, tombstones: [], periods: new Map(), idsUnstable: false },
-  });
-  for (const [index, { externalId }] of rows.entries()) {
-    const existing = verdicts[index]?.existing;
-    if (existing && externalId) found.set(externalId, existing.id);
-  }
+  const find = (rows: Incoming[], stored: Stored[]) => {
+    const verdicts = compareRows(rows, {
+      ...{ stored, tombstones: [], periods: new Map(), idsUnstable: false },
+    });
+    for (const [index, { externalId }] of rows.entries()) {
+      const existing = verdicts[index]?.existing;
+      if (existing && externalId) found.set(externalId, existing.id);
+    }
+  };
+  find(rows, stored);
   findLate(rows, stored, found);
+  // From before the owner changed how the amounts are read, they have the other sign.
+  const linkIds = routes.map(({ key }) => key);
+  const isOtherwise = otherwiseOf(
+    ...([db, connection, linkIds] as const),
+    stored.map(({ id }) => id),
+  );
+  const asked = new Set(found.values());
+  const otherRows = rows.filter(({ externalId }) => !found.has(externalId ?? '')).map(turned);
+  const others = stored.filter(({ id }) => isOtherwise.has(id) && !asked.has(id));
+  find(otherRows, others);
+  findLate(otherRows, others, found);
   return found;
 }
 
@@ -203,7 +219,7 @@ export const readPosted = (db: Db, connection: Connection, linkId: string): Post
   Object.entries(stateOf(connection).posted).flatMap(([id, one]) => {
     const transaction = findTransaction(db, id);
     if (one.linkId !== linkId || (transaction && transaction.deletedAt === null)) return [];
-    const { date, amount, payee, description } = one.row;
+    const { date, amount, payee, description } = asHere(connection, linkId, one.row);
     return [{ id, date, amount, name: payee ?? description }];
   });
 
@@ -223,20 +239,22 @@ export function settlePosted(
       });
     }
     changeState(tx, connectionId, () => ({ posted }));
-    const { row, runId } = held;
+    const { runId } = held;
+    const row = asHere(connection, linkId, held.row);
     const host = hostOf(row.externalId);
     const was = findTransaction(tx, transactionId);
     if (!was) {
       // Its import was undone since, so there is nothing to bring back: the row is a new one.
       if (action === 'leave') return [];
       const period = { since: row.date, until: row.date, balance: null };
-      const account = { linkId, host, currency: currency ?? '', ...period, rows: [row] };
+      const account = { linkId, host, currency: currency ?? '', ...period, rows: [held.row] };
       changeState(tx, connectionId, ({ waiting }) => ({
         waiting: [...waiting, { runId, accounts: [account] }],
       }));
       return [];
     }
     const isAdded = action === 'add';
+    if (Math.sign(was.amount) === -Math.sign(row.amount)) noteTurned(tx, connectionId, linkId, was);
     const back = isAdded ? restoreTransactions(tx, [transactionId]).changedIds : [];
     // From now on it is known as the bank has it, also at another host.
     const own = { accountId, transactionId };

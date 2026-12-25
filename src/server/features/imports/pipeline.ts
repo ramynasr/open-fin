@@ -106,6 +106,8 @@ export interface PreviewState {
   content: string | null;
   /** Whose ids the rows have, as in `transaction_external_ids`: `file` or the provider's name. */
   idSource: string;
+  /** See `Known`. Only for a sync. */
+  eitherSign?: string[];
   mapping: ImportMapping | null;
   mappingFrom: 'detected' | 'profile' | 'owner';
   profileName: string | null;
@@ -433,7 +435,10 @@ export function review(db: Db, state: PreviewState): ReviewedRow[] {
   );
   const known = loadKnown(db, incoming, state.idSource);
   const compare = isOwn ? compareOwn : compareRows;
-  const verdicts = compare(incoming, { ...known, periods, idsUnstable });
+  const verdicts = compare(incoming, {
+    ...{ ...known, periods, idsUnstable },
+    eitherSign: state.eitherSign ?? [],
+  });
   const byLine = new Map(incoming.map((row, index) => [row.line, verdicts[index]]));
   const decisions = new Map(state.decisions.map((decision) => [decision.line, decision]));
   return state.rows.map((row) => {

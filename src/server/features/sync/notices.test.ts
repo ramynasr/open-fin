@@ -5,7 +5,7 @@ import { checkNotices } from '../../lib/notices.ts';
 import { addAccount, createTestDb, requester, testApp } from '../../lib/testing.ts';
 import { syncAndImportDaily } from './import.ts';
 import { configureSync } from './setup.ts';
-import { fakeBridge, secrets, setupToken } from './testing.ts';
+import { answerSigns, fakeBridge, secrets, setupToken } from './testing.ts';
 
 let db: ReturnType<typeof createTestDb>;
 let call: ReturnType<typeof requester>;
@@ -88,6 +88,7 @@ it('says nothing about failures of syncs by hand, which the owner sees', async (
 it('comes when what the bank sent cannot be imported', async () => {
   await syncNow();
   const { id = '' } = connection.links.find(({ name }) => name.startsWith('Chequing')) ?? {};
+  await answerSigns(call, `/sync/links/${id}`);
   const { reading } = (await call('GET', `/sync/links/${id}/waiting`)).body;
   db.$client.exec(`create trigger broken before update of import_batch_id on sync_runs
     begin select raise(abort, 'no room'); end`);

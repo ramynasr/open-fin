@@ -6,10 +6,12 @@ import type { SyncConnection, SyncOverview, WaitingRows } from '../../../shared/
 import { addAccount, requester, testApp } from '../../lib/testing.ts';
 import { configureSync } from './setup.ts';
 import { simplefin } from './simplefin.ts';
-import { accessUrl, accountSet, fakeBridge, setupToken } from './testing.ts';
+import { accessUrl, accountSet, answerSigns, fakeBridge, setupToken } from './testing.ts';
 
 const dayMs = 86_400_000;
 const hosts = ['bridge.example', 'other.example', 'third.example'];
+/** One of them writes money out above zero. */
+const writesInverted = (host = '') => host === 'other.example';
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-03-10T17:00:00Z'), toFake: ['Date'] });
@@ -116,7 +118,11 @@ it.each(
         bridge.set = accountSet();
         Object.assign(bridge.set.accounts[0] ?? {}, {
           transactions: sent.map((row) => ({
-            ...{ id: row.id, amount: (row.cents / 100).toFixed(2), description: 'ROW' },
+            ...{
+              id: row.id,
+              amount: ((writesInverted(hosts[host]) ? -row.cents : row.cents) / 100).toFixed(2),
+              description: 'ROW',
+            },
             posted: row.pending ? 0 : row.day / 1000,
             ...(row.pending && { pending: true, transacted_at: row.day / 1000 }),
           })),
@@ -129,6 +135,7 @@ it.each(
         const first = Math.floor(Date.now() / dayMs) - simplefin.firstSyncDays;
         for (const row of sent) if (Math.floor(row.day / dayMs) >= first) row.isSent = true;
         if (isLast || chance(0.6)) {
+          await answerSigns(call, `/links/${link.id}`, writesInverted);
           const { body } = await call('GET', `/links/${link.id}/waiting`);
           const { needsCheck, reading } = body as WaitingRows;
           if (needsCheck) await call('PATCH', `/links/${link.id}`, { checkedFor: reading });

@@ -70,9 +70,16 @@ test('two accounts sync, and a second sync adds only what is new', async ({ page
   const panel = page.getByRole('dialog', { name: 'Day to Day 4821' });
   await expect(panel.getByText('Gentle Turnip Grocer').first()).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Balance' })).toContainText('3,182.45');
-  await panel.getByRole('button', { name: 'These are right' }).press('Enter');
+  const agree = panel.getByRole('button', { name: 'These are right' });
+  await expect(agree).toBeDisabled();
+  const signs = panel.getByRole('group', { name: 'How your bank writes money out' });
+  await signs.getByRole('radio', { name: 'With a minus', exact: true }).press('Space');
+  await expect(panel.getByText('The amounts below are as Open Fin adds them.')).toBeVisible();
+  await agree.press('Enter');
   await expect(panel).toHaveCount(0);
   await expect(rowsOf(page, 'Day to Day 4821')).toHaveCount(0);
+  const amountsButton = { name: 'Change how the amounts of Day to Day' };
+  await expect(card(page).getByRole('button', amountsButton)).toBeFocused();
 
   // The checked account gets its new row at once, and the other one goes on waiting.
   await sync(page);
@@ -80,6 +87,17 @@ test('two accounts sync, and a second sync adds only what is new', async ({ page
   // The message can be there just before the list has the new numbers.
   await expect.poll(() => countOf(page, 'US Dollars 7730')).toBe(dollars + 1);
   await expect(rowsOf(page, 'Day to Day 4821')).toHaveCount(0);
+
+  // The answer can be changed later. What was imported stays, and is there to undo.
+  await card(page).getByRole('button', amountsButton).press('Enter');
+  const amounts = page.getByRole('dialog', { name: 'Amounts of Day to Day 4821' });
+  await amounts.getByRole('radio', { name: 'Without a minus' }).press('Space');
+  await amounts.getByRole('button', { name: 'Save' }).press('Enter');
+  const others = amounts.getByRole('region', { name: 'Imported the other way round' });
+  await expect(others.getByRole('link')).toHaveCount(2);
+  await amounts.getByRole('radio', { name: 'With a minus', exact: true }).press('Space');
+  await amounts.getByRole('button', { name: 'Save' }).press('Enter');
+  await expect(amounts).toHaveCount(0);
 
   await card(page).getByText('History').click();
   const runs = card(page).getByRole('list', { name: 'Earlier syncs' }).getByRole('listitem');

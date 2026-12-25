@@ -6,14 +6,8 @@ import type { SyncRow } from '../../../shared/sync.ts';
 import { fail } from '../../lib/errors.ts';
 import { contentKey, keyOf } from '../imports/dedupe.ts';
 import { contentSource } from '../imports/known.ts';
-import {
-  idSourceOf,
-  isChecked,
-  type MappedLink,
-  mappedLinks,
-  readingOf,
-  signed,
-} from './service.ts';
+import { idSourceOf, isChecked, type MappedLink, mappedLinks, readingOf } from './service.ts';
+import { asHere, invertsAmounts, signed } from './signs.ts';
 import {
   type Connection,
   changeState,
@@ -51,6 +45,8 @@ export interface Handover {
   /** Whose ids the rows have, as in `transaction_external_ids`; see `idSourceOf`. */
   idSource: string;
   routes: { key: string; currency: string | null; rows: number; accountId: string }[];
+  /** The accounts whose earlier rows can have the other sign; see signs.ts. */
+  eitherSign: string[];
   /** For each key, what the owner agreed with. `finishHandover` refuses when it has changed since. */
   readings: Record<string, string>;
   /**
@@ -128,7 +124,7 @@ const readyLinks = (db: Db, connection: Connection): Map<string, MappedLink> =>
 export function nextHandover(db: Db, connectionId: string): Handover | null {
   const connection = findConnection(db, connectionId);
   const links = readyLinks(db, connection);
-  const { waiting, sentFrom } = stateOf(connection);
+  const { waiting, sentFrom, importedOtherwise } = stateOf(connection);
   for (const { runId, accounts } of waiting) {
     const host = accounts[0]?.host ?? connection.name;
     const ready = accounts.flatMap((account) => {
@@ -136,9 +132,11 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
       // One that was pending can have posted since, which an answer without rows does not show.
       const canTell = sentFrom[account.linkId] || !account.rows.some(({ pending }) => pending);
       const isSettled = account.host === connection.name || (link?.lastSyncedAt && canTell);
-      return link && isSettled && account.currency === link.currency
-        ? [{ ...account, link, of: { accountKey: link.id, currency: link.currency } }]
-        : [];
+      if (!link || !isSettled || account.currency !== link.currency) return [];
+      const read = (rows: SyncRow[] = []) => rows.map((row) => asHere(connection, link.id, row));
+      const { rows, stillThere } = account;
+      const of = { accountKey: link.id, currency: link.currency };
+      return [{ ...account, rows: read(rows), stillThere: read(stillThere), link, of }];
     });
     if (ready.length === 0) continue;
     const idSource = idSourceOf(connection, host);
@@ -168,6 +166,7 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
           ...{ rows: rows.length, accountId: link.accountId },
         };
       }),
+      eitherSign: ready.flatMap(({ link }) => (importedOtherwise[link.id] ? link.accountId : [])),
       readings: Object.fromEntries(ready.map(({ link }) => [link.id, readingOf(connection, link)])),
       parsed: {
         rows: [...rows, ...known.flatMap((one) => one.rows)].map((row, index) => ({
@@ -175,7 +174,8 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
           ...row,
         })),
         balances: ready.flatMap(({ link, of, ...account }) => {
-          const known = dayBefore(account, link);
+          const isInverted = invertsAmounts(connection, link.id, account.host);
+          const known = dayBefore(account, link, isInverted);
           return known ? [{ ...of, ...known }] : [];
         }),
         periods: ready.map(({ since, until, of }) => ({ ...of, from: since, to: until })),
@@ -191,11 +191,15 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
  * from the middle of a day: what posts later that day would be missing from it. Null when it is not
  * certain that all rows of that day came.
  */
-function dayBefore({ balance, postedThatDay }: WaitingAccount, link: MappedLink) {
+function dayBefore(
+  { balance, postedThatDay }: WaitingAccount,
+  { invertBalance }: MappedLink,
+  invertAmounts: boolean | undefined,
+) {
   if (!balance || postedThatDay === undefined) return null;
   return {
     date: addDays(balance.date, -1),
-    balance: signed(balance.amount, link) - postedThatDay,
+    balance: signed(balance.amount, invertBalance) - signed(postedThatDay, invertAmounts),
   };
 }
 

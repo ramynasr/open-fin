@@ -24,7 +24,7 @@ import { nextHandover } from './handover.ts';
 import { importWaiting, syncAndImportDaily } from './import.ts';
 import { readConnection } from './service.ts';
 import { configureSync } from './setup.ts';
-import { accessUrl, fakeBridge, seconds, setupToken, syncOnly } from './testing.ts';
+import { accessUrl, answerSigns, fakeBridge, seconds, setupToken, syncOnly } from './testing.ts';
 
 let db: Database;
 let app: ReturnType<typeof testApp>['app'];
@@ -77,6 +77,7 @@ const sync = async ({ id }: SyncConnection) => {
 };
 const agree = async (connection: SyncConnection, name?: string) => {
   const path = `/links/${linkOf(connection, name).id}`;
+  await answerSigns(call, path);
   const { reading } = (await call('GET', `${path}/waiting`)).body as WaitingRows;
   const { status, body } = await call('PATCH', path, { checkedFor: reading });
   expect(status).toBe(200);

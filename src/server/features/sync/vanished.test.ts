@@ -8,7 +8,7 @@ import { ledgerLines } from '../../lib/ledger.ts';
 import { addAccount, addTransaction, createTestDb, requester, testApp } from '../../lib/testing.ts';
 import { setParts, updateTransactions } from '../../lib/transactions.ts';
 import { configureSync } from './setup.ts';
-import { accessUrl, fakeBridge, seconds, setupToken } from './testing.ts';
+import { accessUrl, answerSigns, fakeBridge, seconds, setupToken } from './testing.ts';
 
 let db: Database;
 let call: ReturnType<typeof requester>;
@@ -50,6 +50,7 @@ const sync = ({ id }: SyncConnection): Promise<SyncConnection> =>
   ok('POST', `/sync/connections/${id}/sync`);
 const agree = async (connection: SyncConnection) => {
   const path = `/sync/links/${linkOf(connection).id}`;
+  await answerSigns(call, path);
   const { reading }: WaitingRows = await ok('GET', `${path}/waiting`);
   return ok('PATCH', path, { checkedFor: reading });
 };

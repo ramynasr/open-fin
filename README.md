@@ -29,7 +29,11 @@ On `main` today:
   Canada are recognised. None of that was checked with a real file yet, so the first import for each account asks
   whether the rows are right. New files can also be read from a folder you choose.
 - **Bank connections** through a provider you sign up for, which works with the SimpleFIN protocol. You check the
-  first rows of each account, and from then on a daily sync adds what is new.
+  first rows of each account and say how your bank writes money out, and from then on a daily sync adds what is new.
+  A pending transaction that the bank drops is removed, or you are asked when you have worked on it. None of this was
+  tried with a real bank yet. A bank that writes some purchases above zero and others below it cannot be read, and
+  pending purchases can come twice, or rarely get lost, when you move to another provider.
+  [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) lists what is not done yet.
 - **Overview and notices**: cards you can arrange, and news such as a large expense or a low balance.
 - **Backups** that can be restored from inside the app, an export of everything, and a switch that hides amounts.
 

@@ -9,7 +9,7 @@ import { setParts, updateTransactions } from '../../lib/transactions.ts';
 import { removeTransaction, restoreTransactions } from '../transactions/write.ts';
 import { configureSync } from './setup.ts';
 import { changeState } from './store.ts';
-import { accessUrl, fakeBridge, seconds, setupToken } from './testing.ts';
+import { accessUrl, answerSigns, fakeBridge, seconds, setupToken } from './testing.ts';
 
 let db: Database;
 let call: ReturnType<typeof requester>;
@@ -51,6 +51,7 @@ const sync = ({ id }: SyncConnection): Promise<SyncConnection> =>
   ok('POST', `/sync/connections/${id}/sync`);
 const agree = async (connection: SyncConnection) => {
   const path = `/sync/links/${linkOf(connection).id}`;
+  await answerSigns(call, path);
   const { reading }: WaitingRows = await ok('GET', `${path}/waiting`);
   return ok('PATCH', path, { checkedFor: reading });
 };
@@ -201,6 +202,16 @@ describe('a pending transaction that the owner deleted', () => {
     expect(linkOf(await next(connection, paid('N1'))).posted).toEqual([]);
     expect(only()).toMatchObject({ id, status: 'cleared' });
     expect(live()).toHaveLength(2);
+  });
+
+  it('is no question any more once the rows go to another account here', async () => {
+    const { connection, id } = await deleted();
+    const link = linkOf(await next(connection, paid('N1')));
+    expect(link.posted).toMatchObject([{ id }]);
+    const { id: accountId } = addAccount(db, { name: 'Other' });
+    await ok('PUT', `/sync/links/${link.id}/mapping`, { to: 'account', accountId });
+    const { connections }: SyncOverview = await ok('GET', '/sync');
+    expect(connections.map((one) => linkOf(one).posted)).toEqual([[]]);
   });
 
   it('can be added after its import was undone', async () => {

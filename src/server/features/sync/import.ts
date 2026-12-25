@@ -23,6 +23,7 @@ import { finishHandover, type Handover, nextHandover } from './handover.ts';
 import { syncFailure } from './notices.ts';
 import { hasParts, holdPosted, nextPrint, settleRestored } from './posted.ts';
 import { syncDaily } from './run.ts';
+import { asHere, noteOtherwise, noteTurned, signed } from './signs.ts';
 import {
   addProblem,
   changeState,
@@ -90,13 +91,14 @@ async function importOne(db: Db, connectionId: string, handover: Handover) {
     return;
   }
   const batchId = await createFromSource(db, parsed, {
-    ...{ source: 'sync', idSource },
+    ...{ source: 'sync', idSource, eitherSign: handover.eitherSign },
     routes: routes.map((route) => ({ ...route, name: null })),
   });
   let corrected: string[] = [];
   let leftOut = 0;
   let notes: string[] = [];
   try {
+    noteOtherwise(db, connectionId, handover, batchId);
     const held = holdPosted(db, connectionId, handover, batchId);
     if (held > 0) {
       dropPreview(db, batchId);
@@ -195,7 +197,8 @@ function correctRows(
   { parsed, routes, idSource }: Handover,
   reviewed: ReviewedRow[],
 ) {
-  const { handedOver } = stateOf(findConnection(db, connectionId));
+  const connection = findConnection(db, connectionId);
+  const { handedOver, importedOtherwise } = stateOf(connection);
   const accountOf = new Map(routes.map(({ key, accountId }) => [key, accountId]));
   // With nothing alike but the id, the import adds it as another purchase by itself.
   const isAdded = new Set(
@@ -206,7 +209,8 @@ function correctRows(
   );
   const changedRows = once.flatMap((row) => {
     if (isAdded.has(row.externalId)) return [];
-    const was = only(handedOver[row.accountKey]?.filter((one) => isSameId(one, row)) ?? []);
+    const sent = only(handedOver[row.accountKey]?.filter((one) => isSameId(one, row)) ?? []);
+    const was = sent && asHere(connection, row.accountKey, sent);
     if (!was || (was.amount === row.amount && was.date === row.date)) return [];
     // One that posts is matched by the import, with all that changed.
     return was.pending === row.pending ? [{ row, was }] : [];
@@ -232,17 +236,24 @@ function correctRows(
       .get()?.row;
     if (!found) continue;
     const { id, accountId, amount, date } = found;
-    if (amount === row.amount) continue;
-    const isWhole = amount === was.amount && !readLinked(db, [id]).has(id) && !hasParts(db, id);
+    // From before the owner changed how amounts are read, and it stays as it was read then. One that
+    // posted since, or that the owner turned round, is as the others.
+    const isOtherwise =
+      amount !== was.amount &&
+      importedOtherwise[row.accountKey]?.includes(found.importBatchId ?? '');
+    const [before, after] = [was.amount, row.amount].map((one) => signed(one, isOtherwise));
+    if (before === undefined || after === undefined) continue;
+    if (amount === after || before === after) continue;
+    const isWhole = amount === before && !readLinked(db, [id]).has(id) && !hasParts(db, id);
     if (!isWhole) {
       leftOut += 1;
-      if (row.pending && amount !== was.amount) noteContent(db, id, { ...row, accountId });
+      if (row.pending && amount !== before) noteContent(db, id, { ...row, accountId });
     }
     // With another text too, the bank may have used the id again for something else.
     else if (row.description !== was.description) renamed += 1;
     else {
       const moves = date === was.date && row.date !== was.date;
-      const changes = { amount: row.amount, ...(moves && { date: row.date }) };
+      const changes = { amount: after, ...(moves && { date: row.date }) };
       correctedRows.push(found);
       wanted.push({ id, changes: { ...changes, ...printOf(db, found, changes) } });
     }
@@ -273,7 +284,8 @@ function settleAmounts(
   { routes }: Handover,
   reviewed: ReviewedRow[],
 ): { changed: string[]; notes: string[] } {
-  const { handedOver } = stateOf(findConnection(db, connectionId));
+  const connection = findConnection(db, connectionId);
+  const { handedOver, importedOtherwise } = stateOf(connection);
   const linkOf = new Map(routes.map(({ key, accountId }) => [accountId, key]));
   const notes: string[] = [];
   const kept: { id: string; changes: TransactionChanges }[] = [];
@@ -285,9 +297,11 @@ function settleAmounts(
     const found = db.select().from(transactions).where(eq(transactions.id, existing.id)).get();
     if (!found) continue;
     const ids = new Set(existing.externalIds.map((id) => id.slice(id.indexOf('|') + 1)));
-    const was = handedOver[linkOf.get(accountId) ?? '']?.findLast(
+    const linkId = linkOf.get(accountId) ?? '';
+    const last = handedOver[linkId]?.findLast(
       ({ externalId, pending }) => pending && ids.has(externalId),
     );
+    const was = last && asHere(connection, linkId, last);
     const sent = was?.amount;
     // After some days only the content that the import stored tells what the bank sent.
     const contents = new Set(existing.fingerprints.map(keyOf));
@@ -299,8 +313,14 @@ function settleAmounts(
       sent === undefined
         ? contents.has(contentKey({ ...found, amount, description: found.originalDescription }))
         : sent === amount;
-    if (wasSent(existing.amount)) continue;
     const [name] = namesOf(db, [found]);
+    const isOtherwise = importedOtherwise[linkId]?.includes(found.importBatchId ?? '');
+    if (isOtherwise && (existing.amount === -amount || wasSent(-existing.amount))) {
+      noteTurned(db, connectionId, linkId, found);
+      notes.push(`Your bank posted ${name}. Its amount is read the way you chose since.`);
+      continue;
+    }
+    if (wasSent(existing.amount)) continue;
     if (wasSent(amount) && !isLater) {
       // One that is no longer pending keeps its amount in the import.
       kept.push({ id: existing.id, changes: { status: 'cleared', clearedAt } });

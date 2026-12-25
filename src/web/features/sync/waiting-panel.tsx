@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { SearchX } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import type { SyncLink, WaitingRows } from '@/shared/sync';
+import type { LinkUpdate, SyncLink, WaitingRows } from '@/shared/sync';
 import { Money } from '@/web/components/money';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { Badge } from '@/web/components/ui/badge';
@@ -11,8 +11,10 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/web/compone
 import { Switch } from '@/web/components/ui/switch';
 import { formatDate } from '@/web/lib/date-text';
 import type { DialogProps } from '../records/changes';
+import { findNextAction } from './connection-card';
 import { Outdated } from './outdated';
 import { connectionsQuery, isGone, plural, useUpdateLink, waitingQuery } from './queries';
+import { SignChoice } from './sign-choice';
 
 const ROWS_SHOWN = 50;
 type WaitingRow = WaitingRows['rows'][number];
@@ -30,11 +32,16 @@ export function WaitingPanel({ link, open, onOpenChange }: DialogProps & { link:
     if (isMissing) void client.invalidateQueries({ queryKey: connectionsQuery.queryKey });
   }, [client, isMissing]);
   const update = useUpdateLink(link.id);
+  const isUnanswered = data?.signs.some(({ isInverted }) => isInverted === null);
+  // The button that opened this goes once nothing is left to check, and the focus should not go with it.
+  const isOpenerGone = useRef(false);
   const agree = () =>
     update.mutate(
       { checkedFor: data?.reading },
       {
-        onSuccess: () => {
+        onSuccess: ({ links }) => {
+          const now = links.find(({ id }) => id === link.id);
+          isOpenerGone.current = !now?.needsCheck && !now?.waiting;
           onOpenChange(false);
           toast.success(`${link.name} is checked`);
         },
@@ -42,7 +49,10 @@ export function WaitingPanel({ link, open, onOpenChange }: DialogProps & { link:
     );
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
+      <SheetContent
+        finalFocus={() => (isOpenerGone.current ? findNextAction(link.id) : null)}
+        className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
+      >
         <div className="space-y-1 border-b px-5 py-4 pr-12">
           <SheetTitle>{link.name}</SheetTitle>
           <SheetDescription>
@@ -71,7 +81,14 @@ export function WaitingPanel({ link, open, onOpenChange }: DialogProps & { link:
                 isSaving={update.isPending}
                 onInvert={(invertBalance) => update.mutate({ invertBalance })}
               />
-              <Rows rows={data.rows} currency={data.currency} />
+              {data.needsCheck && data.signs.length > 0 && (
+                <Signs
+                  {...data}
+                  onAnswer={(amounts) => update.mutate({ amounts })}
+                  asked={update.isPending ? update.variables.amounts : undefined}
+                />
+              )}
+              <Rows {...data} />
             </>
           ) : error ? (
             <ErrorState title="These rows could not load" onRetry={() => void refetch()} />
@@ -82,13 +99,15 @@ export function WaitingPanel({ link, open, onOpenChange }: DialogProps & { link:
         {data?.needsCheck && !isMissing && (
           <div data-bottom-bar className="space-y-3 border-t bg-muted/50 px-5 py-3">
             <p>
-              Is money out below zero, and money in above? Once you agree, these rows go to{' '}
-              {link.account?.name}, and what later syncs bring follows by itself. What is there
-              already is not added twice. If the signs are wrong, close this and import a file
-              instead.
+              {isUnanswered
+                ? 'First say above how your bank writes money out. Open Fin cannot know, and would mix up what you spend and what you earn.'
+                : `Is all this right${data.signs.length > 0 ? ', with money out below zero' : ''}? Once you agree, these rows go to ${link.account?.name}, and what later syncs bring follows by itself. What is there already is not added twice.`}
             </p>
             {/* A change to the switch has to be seen before anyone can agree with it. */}
-            <Button disabled={update.isPending || isFetching || error !== null} onClick={agree}>
+            <Button
+              disabled={isUnanswered || update.isPending || isFetching || error !== null}
+              onClick={agree}
+            >
               These are right
             </Button>
           </div>
@@ -162,7 +181,71 @@ function Balances({
   );
 }
 
-function Rows({ rows, currency }: Pick<WaitingRows, 'rows' | 'currency'>) {
+type Sign = WaitingRows['signs'][number];
+
+/** Asks how the bank writes money out. Two hosts can do it in two ways. */
+function Signs({
+  signs,
+  rows,
+  asked,
+  onAnswer,
+}: {
+  signs: Sign[];
+  rows: WaitingRow[];
+  /** The answer that is being saved. */
+  asked: LinkUpdate['amounts'];
+  onAnswer: (answer: NonNullable<LinkUpdate['amounts']>) => void;
+}) {
+  return (
+    <section aria-label="Money in and out" className="space-y-3">
+      <h3 className="font-medium">How does your bank write money out?</h3>
+      {signs.map(({ host, isInverted }) => (
+        <div key={host} className="space-y-2">
+          <p className="text-muted-foreground">
+            {signs.length > 1 && `From ${host}: `}
+            {isInverted === null
+              ? whatToLookFor(rowsOf(rows, host))
+              : 'The amounts below are as Open Fin adds them. Money out should be below zero.'}
+          </p>
+          <SignChoice
+            label={`How your bank writes money out${signs.length > 1 ? `, from ${host}` : ''}`}
+            isInverted={asked?.host === host ? asked.isInverted : isInverted}
+            onChange={(answer) => onAnswer({ host, isInverted: answer })}
+          />
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/** The rows of the present host do not name it. */
+const rowsOf = (rows: WaitingRow[], host: string) => {
+  const isOld = rows.some(({ from }) => from === host);
+  return rows.filter(({ from }) => from === (isOld ? host : null));
+};
+
+/** There can be only money in among the first rows, and then no purchase to look for. */
+function whatToLookFor(rows: WaitingRow[]): string {
+  const amounts = rows.map(({ amount }) => amount).filter((amount) => amount !== 0);
+  const isBelow = amounts.every((amount) => amount < 0);
+  if (!isBelow && amounts.some((amount) => amount < 0)) {
+    return 'Look for a purchase below. The amounts are as your bank sent them.';
+  }
+  const what =
+    amounts.length === 1
+      ? `The amount below has ${isBelow ? 'a' : 'no'} minus, as your bank sent it. If it is`
+      : `All amounts below have ${isBelow ? 'a' : 'no'} minus, as your bank sent them. If they are`;
+  const [out, into] = isBelow
+    ? ['With a minus', 'Without a minus']
+    : ['Without a minus', 'With a minus'];
+  return `${what} money out, such as a purchase, choose “${out}”. If ${amounts.length === 1 ? 'it is' : 'they are'} money in, such as pay, choose “${into}”.`;
+}
+
+function Rows({ rows, currency, signs }: Pick<WaitingRows, 'rows' | 'currency' | 'signs'>) {
+  const [present] = signs.filter(({ host }) => rows.every(({ from }) => from !== host));
+  /** Nothing looks like money in or out before the owner said which it is. */
+  const isKnown = ({ from }: WaitingRow) =>
+    (from ? signs.find(({ host }) => host === from) : present)?.isInverted !== null;
   const [showsAll, setShowsAll] = useState(false);
   if (rows.length === 0) return <p className="text-muted-foreground">No transactions wait.</p>;
   const shown = showsAll ? rows : rows.slice(0, ROWS_SHOWN);
@@ -172,7 +255,7 @@ function Rows({ rows, currency }: Pick<WaitingRows, 'rows' | 'currency'>) {
       <ul className="divide-y">
         {shown.map((row, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: a row that changed can be in the list twice
-          <Row key={index} row={row} currency={currency} />
+          <Row key={index} row={row} currency={currency} isSignKnown={isKnown(row)} />
         ))}
       </ul>
       {shown.length < rows.length && (
@@ -184,7 +267,15 @@ function Rows({ rows, currency }: Pick<WaitingRows, 'rows' | 'currency'>) {
   );
 }
 
-function Row({ row, currency }: { row: WaitingRow; currency: WaitingRows['currency'] }) {
+function Row({
+  row,
+  currency,
+  isSignKnown,
+}: {
+  row: WaitingRow;
+  currency: WaitingRows['currency'];
+  isSignKnown: boolean;
+}) {
   const { date, description, payee, pending, amount, from } = row;
   return (
     <li className="flex items-baseline gap-3 py-2">
@@ -197,7 +288,7 @@ function Row({ row, currency }: { row: WaitingRow; currency: WaitingRows['curren
         {from && <div className="truncate text-xs text-muted-foreground">From {from}</div>}
       </div>
       {pending && <Badge variant="outline">Pending</Badge>}
-      <Money amount={amount} currency={currency} tone="direction" />
+      <Money amount={amount} currency={currency} tone={isSignKnown ? 'direction' : 'plain'} />
     </li>
   );
 }

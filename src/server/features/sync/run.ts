@@ -22,6 +22,7 @@ import {
   refuse,
 } from './service.ts';
 import { isUsable, providerOf } from './setup.ts';
+import { asHere, otherwiseOf, readUndoneAgain, signed } from './signs.ts';
 import {
   accessFor,
   type Connection,
@@ -56,6 +57,7 @@ type Run = typeof syncRuns.$inferSelect;
  */
 export async function runSync(db: Db, connectionId: string, trigger: Trigger): Promise<Run | null> {
   settleRequests(db, connectionId);
+  readUndoneAgain(db, connectionId);
   const connection = findConnection(db, connectionId);
   const provider = providerOf(connection);
   if (!isUsable(provider)) refuse(new ProviderError('demo_only'));
@@ -350,12 +352,18 @@ function postedLate(
   if (gone.length === 0) return new Set();
   const own = new Set(gone.flatMap(({ ids }) => ids));
   // Not older ones: they can be of an import that the owner undid. A day less, as banks count days apart.
-  const isAlike = ({ date, amount, description }: SyncRow) =>
-    gone.some(
+  const goneIds = gone.map(({ row }) => row.id);
+  const isOtherwise = otherwiseOf(db, connection, [link.id], goneIds);
+  const isAlike = (sent: SyncRow) => {
+    const { date, amount, description } = asHere(connection, link.id, sent);
+    return gone.some(
       ({ row }) =>
         date >= addDays(row.date, -1) &&
-        (row.amount === amount || row.originalDescription === description),
+        (row.amount === signed(amount, isOtherwise.has(row.id)) ||
+          row.amount === amount ||
+          row.originalDescription === description),
     );
+  };
   const posted = all.filter((row) => !row.pending && (own.has(row.externalId) || isAlike(row)));
   const known = transactionExternalIds;
   const isKnown = and(

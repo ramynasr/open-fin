@@ -125,9 +125,14 @@ export async function createFromFile(
 export async function createFromSource(
   db: Db,
   parsed: ParsedSource,
-  { source, idSource, routes }: { source: Source } & Pick<PreviewState, 'idSource' | 'routes'>,
+  {
+    source,
+    idSource,
+    routes,
+    eitherSign = [],
+  }: { source: Source } & Pick<PreviewState, 'idSource' | 'routes' | 'eitherSign'>,
 ): Promise<string> {
-  const state = { ...emptyState(idSource), routes };
+  const state = { ...emptyState(idSource), routes, eitherSign };
   Object.assign(state, facts(parsed), await prepare(db, parsed, state));
   return saveNew(db, source, state, {});
 }

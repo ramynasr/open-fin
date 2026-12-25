@@ -7,6 +7,7 @@ import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { type DialogProps, useDialogs } from '../records/changes';
+import { AmountsDialog } from './amounts-dialog';
 import { type Ask, ConnectionCard } from './connection-card';
 import { MapDialog } from './map-dialog';
 import { Outdated } from './outdated';
@@ -146,6 +147,9 @@ function ConnectionDialog({
   if (!('linkId' in asked)) return null;
   const link = connection.links.find(({ id }) => id === asked.linkId);
   if (!link) return null;
+  if (asked.name === 'amounts') {
+    return <AmountsDialog link={link} host={connection.host} {...props} />;
+  }
   if (asked.name === 'waiting') return <WaitingPanel link={link} {...props} />;
   return <MapDialog link={link} taken={taken} {...props} />;
 }

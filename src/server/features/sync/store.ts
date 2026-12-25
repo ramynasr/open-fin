@@ -106,6 +106,17 @@ type ConnectionState = {
    * owner is asked about it or said to keep it.
    */
   missing: Record<string, { linkId: string; since: string; is: 'missing' | 'asked' | 'kept' }>;
+  /**
+   * For each link and host, whether the owner said that money out is above zero there. See signs.ts.
+   * Without an answer nothing is imported.
+   */
+  invertAmounts: Record<string, Record<string, boolean>>;
+  /** For each link whose answer the owner changed, the imports from before that. */
+  importedOtherwise: Record<string, string[]>;
+  /** For each link, those in which a row has the sign from after a change by now, because it posted then. */
+  importedBothWays: Record<string, string[]>;
+  /** For each link, the undone imports whose rows a sync was already told to bring again. */
+  broughtBack: Record<string, string[]>;
   /** What posted for pending transactions that the owner had deleted, until they decide. */
   posted: Posted;
 };
@@ -238,15 +249,9 @@ export const inOneStep = <T>(db: Db, change: (tx: Db) => T): T =>
 export function stateOf({ state }: Pick<Connection, 'state'>): ConnectionState {
   const empty = {
     ...{ requests: [], checked: {}, moved: [], waiting: [] },
-    ...{
-      sentFrom: {},
-      rowsAt: {},
-      replacedBy: {},
-      handedOver: {},
-      imported: {},
-      missing: {},
-      posted: {},
-    },
+    ...{ sentFrom: {}, rowsAt: {}, replacedBy: {}, handedOver: {}, imported: {}, missing: {} },
+    ...{ posted: {}, invertAmounts: {}, importedOtherwise: {}, importedBothWays: {} },
+    ...{ broughtBack: {} },
   };
   return { ...empty, ...(state as Partial<ConnectionState> | null) };
 }

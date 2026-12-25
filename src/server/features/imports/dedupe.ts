@@ -53,6 +53,8 @@ export interface Known {
   /** The days the source covers, by account, when they are more than those of its rows. */
   periods: Map<string, DateRange>;
   idsUnstable: boolean;
+  /** Accounts that can have the rows of a bank with the other sign, from before the owner changed it. */
+  eitherSign?: string[];
 }
 
 export interface Verdict {
@@ -227,8 +229,10 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
     for (const [id, same] of groups) {
       const [row] = same;
       const existing = byId.get(id);
+      const isTurned = (row: Incoming, item: Stored) =>
+        item.amount === -row.amount && !!known.eitherSign?.includes(row.accountId);
       const isOther = (row: Incoming, item: Stored) =>
-        item.amount !== row.amount && isElsewhere(row, item);
+        item.amount !== row.amount && !isTurned(row, item) && isElsewhere(row, item);
       if (!row) continue;
       // Several removed rows can have had the id. The one with the same content is this one.
       const gone = (buried.get(id) ?? []).map(({ item }) => item);

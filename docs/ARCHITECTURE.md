@@ -693,7 +693,7 @@ app never asks for a bank password and never signs in to a bank by itself.
 - **Providers** implement `SyncProvider` (`provider.ts`): `connect`, `listAccounts` and `fetchSince`.
   A new one goes in `setup.ts` and in `syncProviderIds`. It sends every request through the
   `access.http` it is given, which counts it, and throws a `ProviderError`, whose messages are
-  fixed. Amounts leave it as minor units with the bank-native sign.
+  fixed. Amounts leave it as minor units with the sign that the bank sent.
 - **The network** is reachable only in production. Everywhere else `configureSync({ http: null })`
   leaves just the `mock` provider, so no test and no development server can contact a bank. Its
   tokens are in `mock.ts`. `http.ts` calls public `https` hosts only, and follows no redirect.
@@ -743,6 +743,21 @@ app never asks for a bank password and never signs in to a bank by itself.
   currency and switches. Whatever changes any of them calls `dropCheck`, and the owner is asked again.
   An account whose currency at the bank differs from the one here gets nothing until it is mapped
   again.
+- **How the bank writes money out** (`signs.ts`): some write it above zero, and nothing that they send proves it. So the
+  owner is asked with the first rows of each account, and until then nothing is imported (`sign_unknown`). It is never
+  guessed. The answer is kept in `invertAmounts` for each link and host, since a new host can do it the other way.
+  State (`waiting`, `handedOver`, `posted`) has each amount as the bank sent it. `asHere` gives it as Open Fin has it, and every
+  place that shows an amount, imports it or compares it with one of another host or of a transaction must use it.
+- **When the owner changes that answer**, it holds for what comes next, and the next rows are checked again. No transaction is
+  turned round. The imports from before are in `importedOtherwise`, and the Amounts dialog leads to them, to be undone. After
+  that, the next sync asks for all days again and brings the rows back the right way round (`readUndoneAgain`). A correction
+  of a row from before is read as that row was. A pending one from before posts the new way, and the run says so.
+  Rows from before have the other sign, so they are found by it too: a known id with exactly the opposite amount is the
+  same row whatever its text is now (`eitherSign`), and a row with a new id is also compared the other way round with what
+  those imports added (`noteOtherwise`, and `findPosted` for what the owner deleted). An import that has rows of
+  both signs, because one posted after the change, is in `importedBothWays` and stays named after a change back.
+  An import that was undone before the change is another matter: the change brings back its rows of that account only. The
+  dialog names it and says so (`readUndone`), until its rows were asked for again (`broughtBack`).
 - **Ids** of transactions are stored as `host/account at the bank/id`, because a provider's id is
   unique within one account only. Their `source` is `provider:host` (`idSourceOf`). So for the import each
   host is another source, and it knows a purchase that an earlier host sent by its day and amount. It then gets the
@@ -794,13 +809,13 @@ app never asks for a bank password and never signs in to a bank by itself.
   the row is another purchase. The import looks a week around a row, but for a deleted one `findLate` looks up to 31 days
   (`HOLD_DAYS`) after its day, because holds of hotels and car rentals last that long. Each is asked about once: after the
   answer, or once it posts under its own id, it is no longer pending.
-- **Not done yet**: a bank that
-  gives amounts with the opposite sign cannot be used. When purchases of nearly the same amount at one shop are
+- **Not done yet**: a bank that writes some purchases above zero and others below it cannot be read. When purchases of nearly the same amount at one shop are
   pending just while the owner moves to another host, one can be taken for the other, and then one can be there twice. With
   three amounts at one shop, one can also be lost: in 2 of 200 made-up histories. A transaction that the owner
   deleted comes again when another host sends it with another text. A bank that moves a row to another day under the
   same id does not move the transaction. When the owner moves a pending transaction to a later day than the bank has, the
-  bank is not asked as far back as it needs to be, and the owner can be asked about one that the bank still has.
+  bank is not asked as far back as it needs to be, and the owner can be asked about one that the bank still has. Once no rows of
+  an earlier host wait, the answer about how that one writes money out cannot be changed.
 
 ## Adding a kind of notice
 
