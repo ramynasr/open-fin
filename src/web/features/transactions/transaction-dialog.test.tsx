@@ -217,6 +217,28 @@ it('deletes at once and offers to undo it', async () => {
   );
 });
 
+it('deletes once for two presses in one moment, and keeps the focus when that failed', async () => {
+  let answer = (_: object) => {};
+  sent = stubServer(() => new Promise((resolve) => (answer = resolve)));
+  open(testRow(100));
+  const button = screen.getByRole('button', { name: 'Delete' });
+  await waitFor(() => expect(document.activeElement).toBe(field('Payee')));
+  button.focus();
+  // In one task, so before anything is drawn.
+  act(() => {
+    button.click();
+    button.click();
+  });
+  await waitFor(() => expect(button.getAttribute('aria-disabled')).toBe('true'));
+  expect(sent.map(({ method }) => method)).toEqual(['DELETE']);
+  expect(document.activeElement).toBe(button);
+  answer(refusal(500, 'internal', 'Something went wrong'));
+  await waitFor(() => expect(button.getAttribute('aria-disabled')).not.toBe('true'));
+  expect(document.activeElement).toBe(button);
+  press('Delete');
+  await waitFor(() => expect(sent).toHaveLength(2));
+});
+
 it('tries to undo again when that failed', async () => {
   let isOffline = true;
   sent = stubServer(({ method }) => {
