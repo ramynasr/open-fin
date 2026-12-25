@@ -26,7 +26,8 @@ import { FilterDemo, PickerDemo } from './records-demo';
 import { TableDemo } from './table-demo';
 
 /**
- * Every shared component with invented data; the pickers offer the records of the database. Development only: see routes/dev/components.tsx.
+ * Every shared component with invented data; the pickers offer the records of the database.
+ * Development only: see routes/dev/components.tsx.
  */
 export default function Gallery() {
   return (

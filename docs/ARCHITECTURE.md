@@ -262,6 +262,8 @@ change their amounts, dates or categories, because the other modules rely on the
   for the whole app; never fetch these lists again. It includes closed and hidden records, so that
   an old transaction can name them: leave those out wherever something new is chosen.
 - Forms: `react-hook-form` + zod resolver using the shared schema.
+- Search params are text: `?page=2` gives `'2'`, and a route's `validateSearch` reads a number from it
+  (`src/web/lib/search-params.ts`). Nothing in a URL is taken for JSON.
 - Every page renders inside `PageShell` (title, actions, content) and must work at 390 px width.
 - Empty states, loading states and error states are required for every list and chart.
 - Charts use the shared `chart` wrapper and theme tokens; no hard-coded colours.
@@ -290,7 +292,7 @@ invented data in all its states.
 | `MonthSwitcher` | The month a page is about, within `min` and `max` |
 | `DateRangePicker` | The dates a report or filter covers: presets, two dates, or a range that moves |
 | `AccountPicker`, `CategoryPicker`, `PayeePicker` | Choosing one record, or several with `multiple` |
-| `TagPicker` | Choosing tags, shown as chips; `onCreate` lets the owner add one |
+| `TagPicker`, `SingleTagPicker` | Choosing tags, shown as chips; `onCreate` lets the owner add one. Choosing one tag |
 | `PayeeInput` | The payee of a transaction: completes known names, accepts new ones |
 | `FilterBar` | The filters of a page, with a chip for each active one. See "Filters" below |
 | `ChipRow` | Chosen things, each with a button to take it off |
@@ -308,6 +310,7 @@ invented data in all its states.
   set, but always show one that is already chosen. `CategoryPicker` adds transfer categories with
   `includeTransfers`; with `withDescendants` a chosen category covers everything under it. `allowNone`
   offers "Uncategorised" or "Untagged", whose value is `none` from `src/shared/filters.ts`.
+  `offers` leaves out more, for example the record that is being replaced.
   They take all that a `Controller` gives, like the fields below.
 - `MoneyInput` and `DatePicker` give null for an empty field and for text they cannot read. In the
   second case the browser also refuses to submit the form around them, so do not set `noValidate`.
@@ -378,6 +381,26 @@ validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 're
 - `types` chooses what the panel offers. A chip shows every active part all the same, so nothing
   filters a page unseen.
 - No `date` means every date, also future ones; `all` ends today.
+- A URL holds about 420 ids, because the server refuses headers over 16 KB. Longer lists of ids, for
+  example the rows of a bulk action, go in the body of a request.
+
+A new field of `Filter` needs a param in `src/shared/filters.ts`, and a type, a chip and a control in
+`filter-chips.ts` and `filter-bar.tsx`. It is a type error until it has them. What only one page
+filters by stays out of `Filter`. It is a search param of that page, which `FilterBar` shows, applies
+and clears with the others:
+
+```tsx
+validateSearch: (search) => ({ ...filterSearch(search), ...ownParams(search) }), // `paid` is in there
+<FilterBar
+  value={filter}
+  onChange={setFilter} // of useUrlFilter: it stores `paid` in the same step
+  extra={[{ key: 'paid', label: 'Paid with', value: paid, chip: (paid) => `Paid with ${paid}`,
+    control: (value, onChange) => <PaidPicker value={value} onChange={onChange} /> }]}
+/>
+```
+
+`onChange` of `FilterBar` gets a filter or a function that makes one from the filter there is by then,
+like the setter of `useState`. The new values of `extra` are its second argument.
 
 ## Testing and gates
 
