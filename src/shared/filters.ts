@@ -36,6 +36,7 @@ export const filterSchema = z
     flagged: z.boolean().optional(),
     kinds: z.array(z.enum(categoryKinds)).optional(),
     countsAs: z.enum(countedSides).optional(),
+    inReports: z.boolean().optional(),
   })
   .refine(({ minAmount = 0, maxAmount = Number.MAX_SAFE_INTEGER }) => minAmount <= maxAmount, {
     message: 'The largest amount is below the smallest',
@@ -89,7 +90,7 @@ function picked<
   };
 }
 
-const yesOrNo = <Key extends 'reviewed' | 'flagged'>(key: Key): Param<Key> => ({
+const yesOrNo = <Key extends 'reviewed' | 'flagged' | 'inReports'>(key: Key): Param<Key> => ({
   fields: [key],
   write: ({ [key]: value }) => (value === undefined ? undefined : value ? 'yes' : 'no'),
   read: (text) => (text === 'yes' || text === 'no' ? { [key]: text === 'yes' } : null),
@@ -168,6 +169,7 @@ const params = {
     write: ({ countsAs }) => countsAs,
     read: (text) => ({ countsAs: text as Filter['countsAs'] }),
   },
+  reports: yesOrNo('inReports'),
 } satisfies Record<string, Param>;
 
 /** `never`, so a type error below, while a field of `Filter` is in no param and would be lost. */

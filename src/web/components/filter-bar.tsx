@@ -252,7 +252,12 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
       }),
   });
 
-  const either = (key: 'reviewed' | 'flagged', label: string, yes: string, no: string) => (
+  const either = (
+    key: 'reviewed' | 'flagged' | 'inReports',
+    label: string,
+    yes: string,
+    no: string,
+  ) => (
     <SegmentedControl
       label={label}
       options={yesNo(yes, no)}
@@ -353,6 +358,7 @@ function FilterFields({ types, draft, onChange, children }: FilterFieldsProps) {
     ],
     reviewed: ['Reviewed', either('reviewed', 'Reviewed', 'Reviewed', 'Not yet')],
     flagged: ['Flag', either('flagged', 'Flag', 'Flagged', 'No flag')],
+    reports: ['In reports', either('inReports', 'In reports', 'In reports', 'Left out')],
     counted: [
       'Counts in reports as',
       <SegmentedControl

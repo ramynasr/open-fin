@@ -119,6 +119,8 @@ describe('the lines found for a URL', () => {
     ['kind=income.transfer', ['refund', 'payment']],
     ['counts=expense', ['bread', 'toffee', 'fuel', 'parcel']],
     ['counts=income', ['refund']],
+    ['reports=yes', but('payment')],
+    ['reports=no', ['payment']],
     ['category={food}&amount=1000..&date=recent-6-month', ['toffee']],
   ])('%s', async (url, lines) => {
     const response = await app.request(

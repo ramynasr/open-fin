@@ -85,6 +85,8 @@ export interface LedgerFilter {
    * income total is made of.
    */
   countsAs?: 'income' | 'expense';
+  /** What `line.inReports` says. */
+  inReports?: boolean;
   reviewed?: boolean;
   flagged?: boolean;
   /** What is not reviewed, or has no category. */

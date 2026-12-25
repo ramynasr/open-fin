@@ -56,7 +56,7 @@ const flag = shared('flag');
 const originalDescription = shared('originalDescription');
 
 const included = (key: 'excludeFromPlan' | 'excludeFromReports') =>
-  sql`not (${transactions[key]} or coalesce(${parent[key]}, 0) or ${accounts[key]})`.mapWith(
+  sql`(not (${transactions[key]} or coalesce(${parent[key]}, 0) or ${accounts[key]}))`.mapWith(
     Boolean,
   );
 const inPlan = included('excludeFromPlan');
@@ -195,6 +195,7 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
     maxAmount === undefined ? undefined : lte(size, maxAmount),
     filter.kinds?.length ? or(...filter.kinds.map((kind) => isOfKind(kind, tree))) : undefined,
     filter.countsAs && isCountedAs(filter.countsAs, scope, tree),
+    filter.inReports === undefined ? undefined : eq(inReports, Number(filter.inReports)),
     filter.status && eq(status, filter.status),
     filter.reviewed === undefined ? undefined : eq(reviewed, Number(filter.reviewed)),
     filter.flagged === undefined ? undefined : (filter.flagged ? isNotNull : isNull)(flag),

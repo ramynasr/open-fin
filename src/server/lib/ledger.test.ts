@@ -191,6 +191,9 @@ describe('inclusion', () => {
     spend(-3, { excludeFromPlan: true });
     spend(-4, { accountId: hidden });
     expect(amounts({ scope: 'reports' })).toEqual([-1, -3]);
+    expect(amounts({ inReports: true })).toEqual([-1, -3]);
+    expect(amounts({ inReports: false })).toEqual([-2, -4]);
+    expect(amounts({ scope: 'reports', inReports: false })).toEqual([]);
     expect(amounts({ scope: 'plan' })).toEqual([-1, -2, -4]);
     expect(ledgerLines(db, { scope: 'all' }).map((l) => [l.inReports, l.inPlan])).toEqual([
       [true, true],
@@ -204,6 +207,7 @@ describe('inclusion', () => {
     spend(-30, { parts: [{ amount: -10, excludeFromReports: true }, { amount: -20 }] });
     spend(-70, { excludeFromReports: true, parts: [{ amount: -30 }, { amount: -40 }] });
     expect(amounts({ scope: 'reports' })).toEqual([-20]);
+    expect(amounts({ inReports: false })).toEqual([-10, -30, -40]);
     expect(amounts({ scope: 'plan' })).toEqual([-10, -20, -30, -40]);
   });
 
