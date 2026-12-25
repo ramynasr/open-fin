@@ -285,6 +285,15 @@ function remember(db: Db, kind: NoticeKind, findings: Finding[]) {
 }
 const marksAtOnce = 500;
 
+/** For what the owner has just made so, and knows: a kind that tells `each` does not tell it any more. */
+export function markAsTold(
+  db: Db,
+  kind: Pick<NoticeKind, 'id'>,
+  { subject, period = '' }: Pick<Finding, 'subject' | 'period'>,
+) {
+  db.insert(marks).values({ kind: kind.id, subject, period }).onConflictDoNothing().run();
+}
+
 /** Notices stay for `daysKept` days, and the newest `mostKept` also after that. */
 export const mostKept = 500;
 export const daysKept = 90;

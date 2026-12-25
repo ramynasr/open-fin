@@ -76,3 +76,13 @@ export function hideNumbers(text: string, keys: string[]): string {
   }
   return text;
 }
+
+/**
+ * Leaves the last four digits of every number that is long enough to be one of an account, for a
+ * text from a file whose accounts are not known. Days stay.
+ */
+export const maskNumbers = (text: string) =>
+  text.replaceAll(
+    /(?<day>(?<!\d)(?:19|20)\d\d([-_. ]?)(?:0[1-9]|1[0-2])\2(?:0[1-9]|[12]\d|3[01])(?!\d))|\d(?:[\s._-]*\d){6,}/g,
+    (found, day) => day ?? digitsOf(found).slice(-4),
+  );

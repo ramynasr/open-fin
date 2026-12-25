@@ -435,6 +435,7 @@ export function summarise(db: Db, state: PreviewState, rows: ReviewedRow[]) {
     reusedIds: rows.filter(
       ({ action, verdict }) => action === 'skip' && verdict?.notes.includes('id_reused'),
     ).length,
+    notedRows: rows.filter(({ verdict }) => verdict?.notes.length).length,
   };
 }
 

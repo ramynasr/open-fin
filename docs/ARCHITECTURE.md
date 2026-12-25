@@ -422,7 +422,7 @@ What is told, and when:
 | `goal_reached` | Each time what is saved comes to the target | Active goals, also right after a change to a goal or its entries. One that is completed or archived, or has money set aside in a closed account, is remembered without a word, so reopening it is no news |
 | `plan_low` | Low, and over: each once for a currency and month | What is left in the plan of this month (`readPlan`), against its income. Low is at 10 % (a setting) of the income or less, and over is below zero. A bill that passes both is told as over. Without income in the plan nothing is told. It also looks right after a change to the plan. A change to a goal, a series or an account waits for the next transaction or the daily look |
 | `sync_failure` | The connection and when its failures began | The syncs since the last one that worked. At once when only the owner can help: sign in again, link again or choose an account. Else after three daily tries, as a provider can be away for a day. Failures of syncs by hand are not counted, because the owner sees those. Also when what came cannot be imported |
-| `refund_overdue` | The refund and its expected day, so a later day is news again | Refunds still expected 1 day (a setting) or more after their day, in open accounts. Not one whose day was over before it was entered |
+| `refund_overdue` | The refund and its expected day, so a later day is news again | Refunds still expected 1 day (a setting) or more after their day, in open accounts. Not one whose day was over when it was entered, or when it was moved to that day (`markAsTold`) |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
@@ -979,6 +979,33 @@ while a question that it depends on is open, which the blocker says in `waitsFor
 the answers in the profile. Insisting against proof is never kept, or it would silence the proof in
 every file to come.
 [`import-profiles.md`](import-profiles.md) says what a profile keeps.
+
+**The watched folder does what an owner who uploads each file would do** (`folder.ts`). Every five
+seconds `scanFolder` lists the `.csv`, `.ofx` and `.qfx` files in the folder itself, and gives each new
+one to `createFromFile`. It looks rather than wait to be told, because a network drive tells nothing.
+
+- A file is read once two looks in a row find it with the same size and time, so not while it is
+  still written. The folder's state is in `settings` (`imports.folder` and `imports.folderFiles`), so
+  a restart or a drive that was away reads nothing twice. Files that are gone stay known for a while,
+  as a drive can look empty for a moment. A name is kept with its long numbers cut.
+- A file with the bytes of an import that waits or is in place becomes no import. One that was undone
+  or thrown away comes back only when its time or its name is another one, and then waits for the
+  owner whatever the switches say. A file that changed takes the place of
+  its own preview, unless the owner has been there.
+- It saves by itself only when the owner has switched that on *and* there is nothing left to agree to:
+  no blocker; the way it is read comes from a saved profile or a verified one; the columns have names;
+  the file gives every account by a number that is known for it, as two banks can both have an account
+  called "Chequing"; a CSV file ends with a whole line, as a copy can stop within an amount; and there
+  is nothing that the page would point out, such as a row that cannot be read, a match, a remark on a
+  row, or a category or tag that is not here. A match only says that two rows are probably the same, so
+  somebody has to look.
+- Files stay where they are. When the owner wants that, an imported one is moved to `Imported` in the
+  folder, under a name that is free. Links are followed neither to files nor to that folder.
+- The folder that holds the database is refused. One inside it is fine, as a container may share no other.
+- A folder or a file that cannot be opened is an error on the import page, and is tried again.
+- Each look takes the database anew, and not before the folder has answered: a drive that hangs would
+  keep a restore waiting. A restore brings back what was known about the folder at the time, so files
+  that came since and are still in it come in again.
 
 An account that was deleted, or that has another currency by now, is no longer chosen. Its rows leave
 the preview until someone chooses another one.
@@ -1721,6 +1748,8 @@ contract is `src/shared/refunds.ts`.
   it. Undo of a link sends `isUndo`, which remembers nothing.
 - **Linking changes nothing in the credit**, with one exception: with `fileCredit` one without a category gets
   that of the refund, as a choice of the owner. Unlinking leaves it.
+- **A linked credit can still be filed as a transfer**, by hand or by a rule. The refund stays received, and
+  `isLeftOut` says that reports do not count its credit. The page shows that on the row.
 - **A `version`** goes with each change, link and deletion. An outdated one is a 409 `refund_changed`. One that
   was received has to be unlinked before it can be changed, but not before it can be deleted.
 - **The credit of a refund is left alone** by what works by itself: it pays no recurring item, is not proposed as
