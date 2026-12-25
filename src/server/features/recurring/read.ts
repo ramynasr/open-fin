@@ -9,7 +9,7 @@ import {
   transactions,
 } from '../../../db/schema/index.ts';
 import { addDays } from '../../../shared/dates.ts';
-import { currencies } from '../../../shared/money.ts';
+import { byCurrency, currencies } from '../../../shared/money.ts';
 import { nextOccurrences } from '../../../shared/recurrence.ts';
 import {
   type KindTotals,
@@ -24,6 +24,7 @@ import {
   upcomingDays,
 } from '../../../shared/recurring.ts';
 import { fail } from '../../lib/errors.ts';
+import { readPreferences } from '../../lib/preferences.ts';
 import { readClosings } from './closed-accounts.ts';
 import { isOver, readHorizon, recurrenceOf, type SeriesRow } from './generate.ts';
 import { expectedAmount } from './settle.ts';
@@ -200,7 +201,8 @@ export function listSeries(db: Db, on: string): RecurringList {
         (a.id < b.id ? -1 : 1),
     );
 
-  const totals = currencies.flatMap((currency): KindTotals[] => {
+  const inOrder = currencies.toSorted(byCurrency(readPreferences(db).currency));
+  const totals = inOrder.flatMap((currency): KindTotals[] => {
     const own = counted.filter((each) => each.currency === currency);
     if (!rows.some((row) => row.currency === currency)) return [];
     const byKind = (list: Occurrence[]) =>

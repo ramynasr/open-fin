@@ -14,12 +14,13 @@ const withOther =
 /**
  * Puts beside every figure of a report the same one of `before`, a report with the same settings about
  * the dates compared with. Groups and currencies that only `before` has are there too. A currency with
- * something to show in either comes first.
+ * something to show in either comes first, and among equals `first`, the owner's default.
  */
 export function compareReports(
   now: Report,
   before: Report,
   comparison: ReportComparison,
+  first?: Currency,
 ): ComparedReport {
   const sectionOf = (report: Report, currency: Currency) =>
     report.currencies.find((section) => section.currency === currency);
@@ -27,7 +28,7 @@ export function compareReports(
   const leadOf = (side: keyof Report['leads']) => {
     const has = (currency: Currency) =>
       now.leads[side] === currency || before.leads[side] === currency;
-    const order = leadingFirst(has);
+    const order = leadingFirst(has, first);
     return { order, lead: order.find(has) ?? null };
   };
   const { order, lead } = leadOf('amount');

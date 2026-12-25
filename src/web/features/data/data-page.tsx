@@ -1,0 +1,212 @@
+import { useQuery } from '@tanstack/react-query';
+import { cn } from 'cn';
+import { Download, Upload } from 'lucide-react';
+import { type ReactNode, useId, useRef, useState } from 'react';
+import type { CheckedBackup, ReplacedDatabase } from '@/shared/data';
+import { ConfirmDialog } from '@/web/components/confirm-dialog';
+import { PageShell } from '@/web/components/page-shell';
+import { Button, buttonVariants } from '@/web/components/ui/button';
+import { formatDate } from '@/web/lib/date-text';
+import {
+  giveUpRestore,
+  replacedQuery,
+  useCheckBackup,
+  useDeleteReplaced,
+  useRestore,
+} from './queries';
+
+const time = new Intl.DateTimeFormat('en-CA', { dateStyle: 'medium', timeStyle: 'short' });
+const whole = new Intl.NumberFormat('en-CA');
+const amountOf = (count: number, one: string) =>
+  `${whole.format(count)} ${one}${count === 1 ? '' : 's'}`;
+const sizeOf = (bytes: number) =>
+  bytes < 1024 ** 2 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+
+export function DataPage() {
+  const check = useCheckBackup();
+  const restore = useRestore();
+  const chooser = useRef<HTMLInputElement>(null);
+  const chooserButton = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [isAsking, setIsAsking] = useState(false);
+  const { data: replaced = [] } = useQuery(replacedQuery);
+  const [toDelete, setToDelete] = useState<ReplacedDatabase | null>(null);
+  /** The one that the question was about last. */
+  const asked = useRef<string | null>(null);
+  const remove = useDeleteReplaced(() => setToDelete(null));
+
+  const ask = { onSuccess: () => setIsAsking(true) };
+  function close() {
+    setIsAsking(false);
+    giveUpRestore();
+  }
+
+  return (
+    <PageShell title="Data" description="Back up, restore or export your records.">
+      <div className="max-w-3xl space-y-6">
+        <Section
+          title="Back up"
+          text="One file with everything Open Fin knows, to restore here or on another machine. It is not encrypted, and holds the keys to your bank connections as plain text. Keep it where only you can read it."
+        >
+          <FileLink href="/api/data/backup">Download a backup</FileLink>
+        </Section>
+
+        <Section
+          title="Restore"
+          text="Puts the records of a backup in place of those you have now. The backup is checked first, and the records it replaces are kept, so that you can go back."
+        >
+          <input
+            ref={chooser}
+            type="file"
+            aria-label="Backup file"
+            accept=".gz,.tgz,.db,.sqlite"
+            className="sr-only"
+            tabIndex={-1}
+            onChange={({ target }) => {
+              const file = target.files?.[0];
+              // So that choosing the same file again is a change too.
+              target.value = '';
+              if (file) check.mutate({ file }, ask);
+            }}
+          />
+          <Button
+            ref={chooserButton}
+            variant="outline"
+            className="data-disabled:opacity-50"
+            disabled={check.isPending}
+            // It has the focus, and gets it back when the question after the check is closed.
+            focusableWhenDisabled
+            onClick={() => chooser.current?.click()}
+          >
+            <Upload aria-hidden />
+            {check.isPending ? 'Checking the backup…' : 'Choose a backup…'}
+          </Button>
+          {check.isError && (
+            <p role="alert" className="w-full text-destructive">
+              Nothing was restored. {check.error.message}
+            </p>
+          )}
+        </Section>
+
+        {replaced.length > 0 && (
+          <section className="space-y-3 rounded-xl border bg-card p-4 sm:p-5">
+            <div className="space-y-1">
+              <h2 ref={heading} tabIndex={-1} className="text-base outline-none">
+                Replaced records
+              </h2>
+              <p className="max-w-prose text-muted-foreground">
+                What a restore replaced stays on the server until you delete it.
+              </p>
+            </div>
+            <ul className="divide-y">
+              {replaced.map((kept) => {
+                const when = time.format(new Date(kept.replacedAt));
+                return (
+                  <li key={kept.id} className="flex flex-wrap items-center gap-2 py-2">
+                    <span className="mr-auto">
+                      {when} <span className="text-muted-foreground">({sizeOf(kept.bytes)})</span>
+                    </span>
+                    <Button
+                      variant="outline"
+                      className="data-disabled:opacity-50"
+                      disabled={check.isPending}
+                      focusableWhenDisabled
+                      aria-label={`Go back to the records replaced ${when}`}
+                      onClick={() => check.mutate({ replacedId: kept.id }, ask)}
+                    >
+                      Go back…
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      aria-label={`Delete the records replaced ${when}`}
+                      onClick={() => {
+                        asked.current = kept.id;
+                        setToDelete(kept);
+                      }}
+                    >
+                      Delete…
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+
+        <Section
+          title="Export"
+          text="Your records as text, to read or to take elsewhere. These files cannot be restored. They always have the amounts, also while amounts are hidden on the screen."
+        >
+          <FileLink href="/api/data/export">Everything, as JSON</FileLink>
+          <FileLink href="/api/transactions/export">Transactions, as CSV</FileLink>
+        </Section>
+      </div>
+
+      <ConfirmDialog
+        open={isAsking}
+        onOpenChange={(open) => !open && close()}
+        title="Replace all your records?"
+        description={check.data && <Summary found={check.data} />}
+        confirmLabel="Replace my records"
+        typeToConfirm="replace"
+        destructive
+        pending={restore.isPending}
+        onConfirm={() => check.data && restore.mutate(check.data.id)}
+      />
+      <ConfirmDialog
+        open={toDelete !== null}
+        onOpenChange={(open) => !open && setToDelete(null)}
+        finalFocus={() => {
+          const deleted = remove.data?.id;
+          if (!deleted || deleted !== asked.current) return null;
+          // Its button goes, and with the last one the whole list, now or in a moment.
+          const isLast = replaced.every(({ id }) => id === deleted);
+          return isLast ? chooserButton.current : heading.current;
+        }}
+        title="Delete these replaced records?"
+        description="You can no longer go back to them after this."
+        confirmLabel="Delete them"
+        destructive
+        pending={remove.isPending}
+        onConfirm={() => toDelete && remove.mutate(toDelete.id)}
+      />
+    </PageShell>
+  );
+}
+
+function Summary({ found }: { found: CheckedBackup }) {
+  const { createdAt, accounts, transactions, from, to, isUpgraded } = found;
+  const dates = from && to && `, from ${formatDate(from)} to ${formatDate(to)}`;
+  return (
+    <>
+      {createdAt ? `This backup from ${time.format(new Date(createdAt))}` : 'This file'} has{' '}
+      {amountOf(accounts, 'account')} and {amountOf(transactions, 'transaction')}
+      {dates}.{isUpgraded && ' It is from an older version of Open Fin and was brought up to date.'}{' '}
+      Everything you have now is replaced, on every device, and kept under “Replaced records”.
+    </>
+  );
+}
+
+function Section(props: { title: string; text: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="space-y-3 rounded-xl border bg-card p-4 sm:p-5">
+      <div className="space-y-1">
+        <h2 id={id} className="text-base">
+          {props.title}
+        </h2>
+        <p className="max-w-prose text-muted-foreground">{props.text}</p>
+      </div>
+      <div className="flex flex-wrap gap-2">{props.children}</div>
+    </section>
+  );
+}
+
+function FileLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a href={href} download className={cn(buttonVariants({ variant: 'outline' }))}>
+      <Download aria-hidden />
+      {children}
+    </a>
+  );
+}

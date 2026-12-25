@@ -42,7 +42,10 @@ it('leaves out closed and hidden records unless they are asked for', async () =>
   addAccount(db, { name: 'Hidden', hidden: true });
   const old = addCategory(db, 'Old', { hidden: true });
   addCategory(db, 'Under old', { parentId: old.id });
-  expect(await read(app)).toEqual({ accounts: [], categories: [], tags: [], payees: [] });
+  expect(await read(app)).toEqual({
+    ...{ accounts: [], categories: [], tags: [], payees: [] },
+    defaultCurrency: 'CAD',
+  });
 
   const all = await read(app, '?include=hidden');
   expect(all.accounts.map(({ name, closed, hidden }) => [name, closed, hidden])).toEqual([

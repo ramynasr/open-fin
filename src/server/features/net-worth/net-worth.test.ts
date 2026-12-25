@@ -9,6 +9,7 @@ import {
   netWorthRanges,
 } from '../../../shared/net-worth.ts';
 import { saveAnchor, setOpeningBalance } from '../../lib/anchors.ts';
+import { changePreferences } from '../../lib/preferences.ts';
 import { addAccount, addTransaction, createTestDb, requester, testApp } from '../../lib/testing.ts';
 
 let db: ReturnType<typeof createTestDb>;
@@ -97,6 +98,14 @@ const expectNetSql = async (...days: string[]) => {
 };
 
 describe('net worth', () => {
+  it('starts with the default currency of the owner', async () => {
+    addAccount(db, { name: 'US', currency: 'USD' });
+    const inOrder = async () => (await read()).currencies.map(({ currency }) => currency);
+    expect(await inOrder()).toEqual(['CAD', 'USD']);
+    changePreferences(db, { currency: 'USD' });
+    expect(await inOrder()).toEqual(['USD', 'CAD']);
+  });
+
   it('takes one of the ranges, a year without one', async () => {
     setOpeningBalance(db, chequing, '2020-01-01', 10_00);
     const year = await call('GET', '/net-worth');

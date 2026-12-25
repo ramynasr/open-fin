@@ -2,8 +2,10 @@ import { eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { accountBalanceAnchors as anchors } from '../../../db/schema/index.ts';
 import { addDays, toIsoDate } from '../../../shared/dates.ts';
+import { byCurrency } from '../../../shared/money.ts';
 import { buildNetWorth, type NetWorth, type NetWorthRange } from '../../../shared/net-worth.ts';
 import { readBalances } from '../../lib/ledger.ts';
+import { readPreferences } from '../../lib/preferences.ts';
 import { readRows } from '../accounts/service.ts';
 
 /** What the accounts that count held and owed up to a day, from one read of all their balances. */
@@ -36,5 +38,7 @@ export function readNetWorth(db: Db, range: NetWorthRange, today: string): NetWo
       on: (day: string) => (firstDay ? on(day) : null),
     };
   });
-  return buildNetWorth(accounts, range, today);
+  const order = byCurrency(readPreferences(db).currency);
+  const { asked, currencies } = buildNetWorth(accounts, range, today);
+  return { asked, currencies: currencies.toSorted((a, b) => order(a.currency, b.currency)) };
 }

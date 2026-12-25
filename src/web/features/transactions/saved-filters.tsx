@@ -7,6 +7,7 @@ import type { SearchNames } from '@/shared/search/names';
 import { printSearch } from '@/shared/search/print';
 import type { RegisterFilter } from '@/shared/transactions';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
+import { useAmountsHidden } from '@/web/components/money';
 import { NameDialog } from '@/web/components/name-dialog';
 import { Button } from '@/web/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/web/components/ui/dialog';
@@ -19,6 +20,7 @@ import {
 } from '@/web/components/ui/dropdown-menu';
 import { api, send } from '@/web/lib/api';
 import { paramsOf, savedFiltersQuery } from './queries';
+import { withoutAmounts } from './search-box';
 import { useSearchNames } from './search-names';
 
 const keyOf = (filter: RegisterFilter) => JSON.stringify(paramsOf(filter));
@@ -165,7 +167,8 @@ function SaveDialog({ open, saved, filter, ...dialog }: SaveDialogProps) {
 /** What a filter finds, as it is typed in the search box. The view is not something to type. */
 function FilterText({ filter, names }: { filter: RegisterFilter; names: SearchNames }) {
   const { view, ...rest } = filter;
-  const search = printSearch(rest, names);
+  const printed = printSearch(rest, names);
+  const search = useAmountsHidden() ? withoutAmounts(printed) : printed;
   return (
     <span className="text-xs break-words text-foreground">
       {view && `To review${search && ', '}`}

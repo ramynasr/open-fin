@@ -154,7 +154,7 @@ export const settingsNav = [
     to: '/settings/data',
     label: 'Data',
     icon: Database,
-    summary: 'Back up, export or remove your records.',
+    summary: 'Back up, restore or export your records.',
   },
   {
     to: '/settings/preferences',

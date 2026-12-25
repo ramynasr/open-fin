@@ -2,9 +2,10 @@ import Papa from 'papaparse';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
-import { type DateRange, periodRange, today } from '../../../shared/dates.ts';
+import { addDays, type DateRange, periodRange, today } from '../../../shared/dates.ts';
 import type { Report, ReportGroup, ReportLinesPage } from '../../../shared/reports.ts';
 import type { Spending } from '../../../shared/spending.ts';
+import { changePreferences } from '../../lib/preferences.ts';
 import {
   addAccount,
   addCategory,
@@ -29,6 +30,22 @@ beforeAll(() => {
   expect(today()).toBe('2026-05-17');
 });
 afterAll(() => void vi.useRealTimers());
+
+it('starts with the default currency of the owner, compared or not', async () => {
+  const db = createTestDb();
+  const { app } = testApp({ db });
+  for (const currency of ['CAD', 'USD'] as const) {
+    const { id: accountId } = addAccount(db, { name: currency, currency });
+    for (const days of [0, -30, -400]) {
+      addTransaction(db, { accountId, amount: -500, date: addDays(today(), days) });
+    }
+  }
+  changePreferences(db, { currency: 'USD' });
+  for (const compare of ['', '&compare=prior']) {
+    const { currencies } = await get<Report>(app, `?date=recent-1-month${compare}`);
+    expect(currencies.map(({ currency }) => currency)).toEqual(['USD', 'CAD']);
+  }
+});
 
 describe('the seeded records, against separate SQL', () => {
   const db = createTestDb();

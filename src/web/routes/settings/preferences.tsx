@@ -1,6 +1,4 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { PlaceholderPage } from '@/web/components/placeholder-page';
+import { PreferencesPage } from '@/web/features/data/preferences-page';
 
-export const Route = createFileRoute('/settings/preferences')({
-  component: () => <PlaceholderPage section="/settings/preferences" />,
-});
+export const Route = createFileRoute('/settings/preferences')({ component: PreferencesPage });

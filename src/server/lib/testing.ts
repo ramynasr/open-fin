@@ -1,4 +1,4 @@
-import { type Db, openDatabase } from '../../db/client.ts';
+import { type Database, type Db, openDatabase } from '../../db/client.ts';
 import * as schema from '../../db/schema/index.ts';
 import { named } from '../../shared/names.ts';
 import { type AppOptions, createApp } from '../app.ts';
@@ -9,7 +9,7 @@ import { type ChangedBy, createTransaction, type NewTransaction } from './transa
 export const createTestDb = () => openDatabase(':memory:');
 
 /** The API on a test database. Send requests with `app.request('/api/...')`. */
-export function testApp(options: Partial<AppOptions> = {}) {
+export function testApp(options: Partial<AppOptions> & { db?: Database } = {}) {
   const db = options.db ?? createTestDb();
   return { db, app: createApp({ ...options, db }) };
 }

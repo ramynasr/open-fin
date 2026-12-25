@@ -966,7 +966,7 @@ it('clears old notices away in the daily work, also on a day without news', asyn
   const kept = () => db.select({ id: notifications.id }).from(notifications).all().length;
   await enter(-1_00);
   expect(kept()).toBe(mostKept + 3);
-  const stop = startDailyTimer(db);
+  const stop = startDailyTimer((work) => work(db));
   await vi.waitFor(() => expect(kept()).toBe(mostKept));
   stop();
 });
@@ -1005,7 +1005,7 @@ it('looks once a day by itself, and not again after a restart', async () => {
     schedule: { every: 'month', interval: 1, days: [Number(due.slice(8))] },
   });
   for (let start = 0; start < 2; start += 1) {
-    const stop = startDailyTimer(db);
+    const stop = startDailyTimer((work) => work(db));
     await new Promise((resolve) => setTimeout(resolve, 50));
     stop();
     expect(await list('bill_due')).toHaveLength(1);

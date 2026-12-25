@@ -66,7 +66,7 @@ export function readReport(
   if (!found.other) return { ...now, comparison };
   const { lines } = readLines(db, config, { ...filter, dates: { kind: 'fixed', ...found.other } });
   const before = buildReport(lines, config, reference, found.other);
-  return compareReports(now, before, comparison);
+  return compareReports(now, before, comparison, reference.defaultCurrency);
 }
 
 /** All about one category, payee or tag, from one read of its months. */
