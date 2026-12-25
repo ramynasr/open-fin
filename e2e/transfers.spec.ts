@@ -122,7 +122,7 @@ async function slowServer(page: Page, path: string, method: string) {
   let gate: PromiseWithResolvers<void> | undefined;
   await page.route(path, async (route) => {
     if (route.request().method() === method) await gate?.promise;
-    await route.continue();
+    await route.fallback();
   });
   return {
     hold: () => {
@@ -247,6 +247,135 @@ test('the focus stays where the owner types after a line has to be checked', asy
   await expect(dialog).toHaveCount(0);
   const linked = stored(app.databasePath, to.id) as { amount: number; links: number }[];
   expect(linked.filter(({ links }) => links === 1)).toMatchObject([{ amount: 7150 }]);
+});
+
+test('a form that is changed or saved stays when the other side arrives late', async ({
+  page,
+  app,
+}) => {
+  const { from, to, date, payee, payeeId } = twoAccounts(app.databasePath, 'Ferry');
+  withDatabase(app.databasePath, (db) =>
+    addTransaction(db, { accountId: to.id, date, amount: 8000, payeeId }),
+  );
+  const url = `/transactions?account=${from.id}`;
+  await page.goto(`${url}.${to.id}`);
+  await page.getByRole('checkbox', { name: 'Select all loaded rows' }).click();
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Link as transfer' }).click();
+  await expect(page.getByText('Linked as a transfer')).toBeVisible();
+
+  const reading = await slowServer(page, '**/api/transactions/*', 'GET');
+  const saving = await slowServer(page, '**/api/transactions/*', 'PATCH');
+  await page.goto(url);
+  await row(page, payee).getByText(payee).click();
+  const dialog = editor(page);
+  const notes = dialog.getByLabel('Notes', { exact: true });
+  const other = dialog.getByRole('button', { name: 'Open the other side' });
+  const answer = () => page.waitForResponse((one) => one.request().method() === 'GET');
+  reading.hold();
+  await other.click();
+  await notes.pressSequentially('Mine');
+  const late = answer();
+  reading.release();
+  await late;
+  await expect(page.getByText('Save or cancel your changes first')).toBeVisible();
+  await expect(notes).toHaveValue('Mine');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await row(page, payee).getByText(payee).click();
+  await expect(notes).toHaveValue('');
+  reading.hold();
+  saving.hold();
+  await other.click();
+  await notes.pressSequentially('Saved');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  const later = answer();
+  reading.release();
+  await later;
+  await expect(dialog.getByRole('button', { name: 'Saving…' })).toBeVisible();
+  await expect(dialog.getByLabel('Amount', { exact: true })).toHaveValue('80.00');
+  await expect(notes).toHaveValue('Saved');
+  saving.release();
+  await expect(dialog).toHaveCount(0);
+  const written = withDatabase(app.databasePath, (db) =>
+    db.$client
+      .prepare(
+        'select account_id as id, notes from transactions where payee_id = ? order by amount',
+      )
+      .all(payeeId),
+  );
+  expect(written).toEqual([
+    { id: from.id, notes: 'Saved' },
+    { id: to.id, notes: null },
+  ]);
+});
+
+test('someone who has left hears that a transfer was not saved', async ({ page, app }) => {
+  const { from, to, date, payee, payeeId } = twoAccounts(app.databasePath, 'Beacon');
+  withDatabase(app.databasePath, (db) =>
+    addTransaction(db, { accountId: to.id, date, amount: 8000, payeeId }),
+  );
+  const lookup = await slowServer(page, '**/api/transfers/candidates?*', 'GET');
+  await page.goto(`/accounts/${to.id}`);
+  const menu = page.getByRole('button', { name: 'Open menu' });
+  if (await menu.isVisible()) await menu.click();
+  await page.getByRole('link', { name: 'Transactions', exact: true }).click();
+  await page.getByRole('searchbox', { name: 'Search transactions' }).fill(payee);
+  await row(page, '-$80.00').getByText(payee).click();
+  const dialog = editor(page);
+  await dialog.getByRole('button', { name: 'Transfer to another account' }).click();
+  await expect(dialog.getByRole('combobox', { name: /^Transfer to: / })).toBeFocused();
+  lookup.hold();
+  await pick(page, 'Transfer to', to.name);
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  // Back over the search, and then off the page.
+  await page.evaluate(() => history.go(-2));
+  await expect(page).toHaveURL(new RegExp(`/accounts/${to.id}$`));
+  await expect(dialog).toHaveCount(0);
+  lookup.release();
+  await expect(page.getByText(`${payee} is not saved. Its other side may be in`)).toBeVisible();
+  expect(stored(app.databasePath, from.id)).toMatchObject([{ links: 0 }]);
+});
+
+test('the keyboard goes on from an emptied list', async ({ page, app }) => {
+  const { from, to, date } = twoAccounts(app.databasePath, 'Lantern');
+  await page.goto(`/transactions?account=${from.id}.${to.id}`);
+  const rows = register(page).locator('tr[data-row]');
+  const next = page.getByRole('button', { name: 'Clear the search and filters' });
+  /** Deletes what is selected, up to the question if there is one. */
+  async function remove() {
+    await tabTo(page, page.getByRole('button', { name: 'More' }));
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
+    // The last one.
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+  }
+  // With the question, as it goes for everything that matches.
+  await expect(rows).toHaveCount(1);
+  await page.getByRole('checkbox', { name: 'Select all loaded rows' }).focus();
+  await page.keyboard.press('Space');
+  await remove();
+  const question = page.getByRole('alertdialog');
+  await tabTo(page, question.getByRole('button', { name: 'Delete' }));
+  await page.keyboard.press('Enter');
+  await expect(question).toHaveCount(0);
+  await expect(next).toBeFocused();
+
+  // Without it, for rows that were picked.
+  withDatabase(app.databasePath, (db) =>
+    addTransaction(db, { accountId: to.id, date, amount: 8000 }),
+  );
+  await page.reload();
+  await expect(rows).toHaveCount(1);
+  await register(page).focus();
+  await page.keyboard.press('Space');
+  await remove();
+  await expect(rows).toHaveCount(0);
+  await expect(next).toBeFocused();
 });
 
 test('deleting one side asks about the other', async ({ page, app }) => {
