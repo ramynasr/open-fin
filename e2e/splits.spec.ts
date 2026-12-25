@@ -1,55 +1,16 @@
-import type { Locator, Page } from '@playwright/test';
-import { closeDatabase, type Database, openDatabase } from '../src/db/client';
 import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing';
 import { addMonths, today } from '../src/shared/dates';
 import { formatMoney } from '../src/shared/money';
+import {
+  editor,
+  expectNoSidewaysScroll,
+  pick,
+  register,
+  row,
+  tabTo,
+  withDatabase,
+} from './register';
 import { expect, test } from './test';
-
-function withDatabase<T>(path: string, work: (db: Database) => T): T {
-  const db = openDatabase(path);
-  try {
-    return work(db);
-  } finally {
-    closeDatabase(db);
-  }
-}
-
-const register = (page: Page) => page.getByRole('treegrid', { name: 'Transactions' });
-const row = (page: Page, text: string) =>
-  register(page).locator('tr[data-row]').filter({ hasText: text });
-const editor = (page: Page) => page.getByRole('dialog', { name: 'Edit transaction' });
-
-/** Presses Tab until this has the focus, as someone without a mouse has to. */
-async function tabTo(page: Page, target: Locator, key: 'Tab' | 'Shift+Tab' = 'Tab') {
-  for (let presses = 0; presses < 60; presses += 1) {
-    if (await target.evaluate((element) => element === document.activeElement)) return;
-    await page.keyboard.press(key);
-  }
-  await expect(target).toBeFocused();
-}
-
-/** With the focus on a picker: opens it, searches and takes the first match. */
-async function pick(page: Page, label: string, query: string) {
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('combobox', { name: `Search: ${label}`, exact: true })).toBeFocused();
-  await page.keyboard.type(query);
-  await expect(page.getByRole('option').first()).toHaveAttribute('data-highlighted');
-  await page.keyboard.press('Enter');
-}
-
-/** Neither the page nor anything inside `area` that scrolls does so sideways. */
-const expectNoSidewaysScroll = async (page: Page, area?: Locator) => {
-  const overflow = (element: Element) => element.scrollWidth - element.clientWidth;
-  expect(await page.locator('html').evaluate(overflow)).toBeLessThanOrEqual(0);
-  if (!area) return;
-  const widths = await area.evaluate((element) =>
-    [...element.querySelectorAll('*')]
-      .filter((inner) => /auto|scroll/.test(getComputedStyle(inner).overflowX))
-      .map((inner) => inner.scrollWidth - inner.clientWidth),
-  );
-  expect(widths.length).toBeGreaterThan(0);
-  expect(Math.max(...widths)).toBeLessThanOrEqual(0);
-};
 
 /** What each category has in this account, from the tables: a split counts by its parts. */
 const spentByCategory = (path: string, accountId: string) =>

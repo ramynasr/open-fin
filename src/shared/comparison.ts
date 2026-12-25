@@ -6,6 +6,7 @@ import {
   periodRange,
   sameDays,
 } from './dates.ts';
+import { shareOf } from './rounding.ts';
 
 /**
  * What a period is compared with. One rule holds for all of them: a finished period is compared with
@@ -122,7 +123,7 @@ export interface Change {
   /** Minor units. Above zero when there is more now. */
   amount: number;
   /**
-   * Hundredths of a percent of what it is compared with. Null when that is zero or less, or has records
+   * What it is of the other amount, as `shareOf` gives it. Null when that is zero or less, or has records
    * of only a part of its days.
    */
   share: number | null;
@@ -141,6 +142,6 @@ export function changeFrom(
   const change = amount - before;
   return {
     amount: change,
-    share: before > 0 && !isPartly ? Math.round((change * 10_000) / before) : null,
+    share: before > 0 && !isPartly ? shareOf(change, before) : null,
   };
 }
