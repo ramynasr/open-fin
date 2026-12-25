@@ -100,7 +100,7 @@ export interface Transaction extends TransactionPart {
 
 /** What `POST /api/transactions/:id/restore` answers. */
 export interface RestoredTransaction extends Transaction {
-  /** It was a side of a transfer whose other side has changed too much meanwhile. */
+  /** It was a side of a transfer whose sides no longer belong together. */
   unlinked: boolean;
 }
 

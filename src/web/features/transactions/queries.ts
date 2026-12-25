@@ -111,7 +111,7 @@ export function useDeleteTransaction() {
       const { unlinked } = await send(api.transactions[':id'].restore.$post({ param: { id } }));
       if (unlinked) {
         toast(
-          `${nameOf(transaction)} is back, but no longer linked to its transfer: the other side has changed since.`,
+          `${nameOf(transaction)} is back, but no longer linked to its transfer: one of its sides has changed since.`,
           { duration: undoTime },
         );
       }

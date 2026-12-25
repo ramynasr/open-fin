@@ -106,10 +106,11 @@ Requests for any other host name are refused, and so are changes sent by another
   spending. Income is `sum(amount)` over income-kind lines.
 - **Transfers**: two transactions linked through `transfers`; edits to amount and date mirror;
   an explicit unlink exists. Deleting one side keeps the row in `transfers`, but a link only counts
-  while neither side, nor the split a side is part of, is deleted. Restoring a side removes the link
-  if they no longer are one move: both in one account, or in one currency with amounts that differ.
-  Between two currencies the link goes if the other side was changed since the deletion. Whoever
-  links a side that has such a dormant row removes that row first.
+  while neither side, nor the split a side is part of, is deleted. Restoring brings the link back,
+  in one currency and between two, unless an amount has changed since the first side was deleted or
+  both sides are in one account by now; then the row goes. Other changes keep it. The row remembers
+  the amounts (`rememberLinks`), so delete through `src/server/features/transactions`. Whoever links
+  a side that has such a dormant row removes that row first.
 - **Balances**: derived. `balance(account, D)` = latest anchor on or before D plus the
   transactions after the anchor up to D. An anchor is the balance at the end of its day.
   Before the first anchor the balance is worked out backwards from it. Pending transactions

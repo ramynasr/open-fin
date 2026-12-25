@@ -278,5 +278,9 @@ it('says when a transfer comes back without its link', async () => {
   open(testRow(100));
   press('Delete');
   fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
-  expect(await screen.findByText(/Harbour Bakery is back.*no longer linked/)).toBeTruthy();
+  expect(
+    await screen.findByText(
+      /Harbour Bakery is back, but no longer linked to its transfer: one of its sides has/,
+    ),
+  ).toBeTruthy();
 });

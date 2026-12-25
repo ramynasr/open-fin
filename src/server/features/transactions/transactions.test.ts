@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import type { Db } from '../../../db/client.ts';
 import {
   payees,
@@ -617,100 +617,124 @@ describe('deleting', () => {
   });
 });
 
-describe('a transfer of which one side is deleted', () => {
-  let savings: string;
-  let out: string;
-  let into: string;
-  beforeEach(() => {
-    savings = addAccount(db, { name: 'Savings' }).id;
-    out = add({ amount: -500 }).id;
-    into = add({ amount: 500, accountId: savings }).id;
-    linkUp(out, into);
-  });
-  const drop = (id: string) => call('DELETE', `/${id}`, undefined, 204);
-  const restore = (id: string) => call<RestoredTransaction>('POST', `/${id}/restore`);
-  const linkOf = async (id: string) => (await read(id)).transfer?.transactionId;
-  const links = () => db.select().from(transfers).all().length;
+const drop = (id: string) => call('DELETE', `/${id}`, undefined, 204);
+const restore = (id: string) => call<RestoredTransaction>('POST', `/${id}/restore`);
+const linkOf = async (id: string) => (await read(id)).transfer?.transactionId;
+const links = () => db.select().from(transfers).all().length;
 
-  it('lets the other side go, until Undo links them again', async () => {
-    await drop(out);
-    expect(await linkOf(into)).toBeUndefined();
-    await call('PATCH', `/${into}`, { date: '2026-05-05', notes: 'Kept' });
-    expect(await restore(out)).toMatchObject({
-      unlinked: false,
-      transfer: { transactionId: into, accountId: savings },
+describe.each(['CAD', 'USD'] as const)(
+  'a transfer into %s of which a side is deleted',
+  (currency) => {
+    const received = currency === 'CAD' ? 500 : 365;
+    let savings: string;
+    let out: string;
+    let into: string;
+    beforeEach(() => {
+      savings = addAccount(db, { name: 'Savings', currency }).id;
+      out = add({ amount: -500 }).id;
+      into = add({ amount: received, accountId: savings }).id;
+      linkUp(out, into);
     });
-    expect(await linkOf(into)).toBe(out);
-    await call('PATCH', `/${into}`, { amount: 700 }, 422);
-  });
 
-  it('stays unlinked after Undo when the amounts differ by then, and says so', async () => {
-    await drop(out);
-    await call('PATCH', `/${into}`, { amount: 700 });
-    expect(await restore(out)).toMatchObject({ unlinked: true, transfer: null, amount: -500 });
-    expect(await linkOf(into)).toBeUndefined();
-    expect(links()).toBe(0);
-    await call('PATCH', `/${out}`, { amount: -600 });
-    expect(await restore(out), 'said once').toMatchObject({ unlinked: false });
-  });
+    it('lets the other side go, until Undo links them again', async () => {
+      await drop(out);
+      expect(await linkOf(into)).toBeUndefined();
+      expect(await restore(out)).toMatchObject({
+        unlinked: false,
+        transfer: { transactionId: into, accountId: savings },
+      });
+      expect(await linkOf(into)).toBe(out);
+      await call('PATCH', `/${into}`, { amount: 700 }, 422);
+    });
 
-  it('stays unlinked when the other side has moved to an account in another currency', async () => {
-    // All within one millisecond, which must not look like nothing changed.
-    vi.useFakeTimers({ toFake: ['Date'] });
-    onTestFinished(() => void vi.useRealTimers());
-    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
-    await drop(out);
-    await call('PATCH', `/${into}`, { accountId: dollars });
-    expect(await restore(out)).toMatchObject({ unlinked: true });
-    expect(links()).toBe(0);
-  });
+    it.each([
+      ['out, into', 'out, into'],
+      ['out, into', 'into, out'],
+      ['into, out', 'out, into'],
+      ['into, out', 'into, out'],
+    ])('is whole again when %s are deleted and %s restored', async (deleted, restored) => {
+      const idsOf = (order: string) =>
+        order.split(', ').map((side) => (side === 'out' ? out : into));
+      for (const id of idsOf(deleted)) await drop(id);
+      for (const id of idsOf(restored))
+        expect(await restore(id)).toMatchObject({ unlinked: false });
+      expect([await linkOf(out), await linkOf(into)]).toEqual([into, out]);
+    });
 
-  it('stays unlinked when both would be in one account', async () => {
-    await drop(out);
-    await call('PATCH', `/${into}`, { accountId: everyday });
-    expect(await restore(out)).toMatchObject({ unlinked: true });
-  });
+    it.each([
+      ['notes', () => ({ notes: 'Kept' })],
+      ['tags', () => ({ tagIds: [addTag(db, newId()).id] })],
+      ['category', () => ({ categoryId: addCategory(db, newId()).id })],
+      ['review', () => ({ reviewed: false })],
+      ['flag', () => ({ flag: 'red' })],
+      ['exclusions', () => ({ excludeFromPlan: true, excludeFromReports: true })],
+      ['date', () => ({ date: '2026-05-05' })],
+      ['account, for a third one', () => ({ accountId: addAccount(db, { name: 'Third' }).id })],
+    ])('is linked again after a change to the %s of the other side', async (_, changes) => {
+      for (const [deleted, other] of [
+        [out, into],
+        [into, out],
+      ] as const) {
+        await drop(deleted);
+        await call('PATCH', `/${other}`, changes());
+        expect(await restore(deleted)).toMatchObject({ unlinked: false });
+        expect(await linkOf(deleted)).toBe(other);
+      }
+    });
 
-  it('is judged when both sides are back, in whatever order', async () => {
-    await drop(out);
-    await call('PATCH', `/${into}`, { amount: 700 });
-    await drop(into);
-    expect(await restore(out)).toMatchObject({ unlinked: false, transfer: null });
-    expect(links()).toBe(1);
-    expect(await restore(into)).toMatchObject({ unlinked: true });
+    it('is not linked again after a change to the amount of the other side, and says so once', async () => {
+      await drop(out);
+      await call('PATCH', `/${into}`, { amount: 700 });
+      expect(await restore(out)).toMatchObject({ unlinked: true, transfer: null, amount: -500 });
+      expect(await linkOf(into)).toBeUndefined();
+      expect(links()).toBe(0);
+      await call('PATCH', `/${out}`, { amount: -600 });
+      expect(await restore(out)).toMatchObject({ unlinked: false });
+    });
 
-    const [one, two] = [add({ amount: -30 }).id, add({ amount: 30, accountId: savings }).id];
-    linkUp(one, two);
-    await drop(one);
-    await drop(two);
-    await restore(two);
-    await restore(one);
-    expect(await linkOf(one)).toBe(two);
-  });
+    it('is not linked again when both sides would be in one account', async () => {
+      await drop(out);
+      await call('PATCH', `/${into}`, { accountId: everyday });
+      expect(await restore(out)).toMatchObject({ unlinked: true });
+      expect(links()).toBe(0);
+    });
 
-  it('keeps a link between two currencies, unless the other side was changed', async () => {
-    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
-    const [cad, usd] = [add({ amount: -137 }).id, add({ amount: 100, accountId: dollars }).id];
-    linkUp(cad, usd);
-    const changedAt = (id: string, updatedAt: string) =>
-      db.update(table).set({ updatedAt }).where(eq(table.id, id)).run();
-    changedAt(usd, '2026-01-01T00:00:00.000Z');
-    await drop(cad);
-    expect(await restore(cad)).toMatchObject({ unlinked: false, transfer: { transactionId: usd } });
-    await drop(cad);
-    changedAt(usd, '2999-01-01T00:00:00.000Z');
-    expect(await restore(cad)).toMatchObject({ unlinked: true });
-  });
+    it('is judged when both sides are back, by what changed since the first was deleted', async () => {
+      await drop(out);
+      await call('PATCH', `/${into}`, { amount: 700 });
+      await drop(into);
+      expect(await restore(out)).toMatchObject({ unlinked: false, transfer: null });
+      expect(links()).toBe(1);
+      expect(await restore(into)).toMatchObject({ unlinked: true });
+    });
 
-  it('counts a part of a deleted split as deleted', async () => {
-    const split = await read(add({ parts: [{ amount: -400 }, { amount: -600 }] }).id);
-    const other = add({ amount: 400, accountId: savings }).id;
-    linkUp(split.parts[0]?.id as string, other);
-    await call('PATCH', `/${other}`, { amount: 450 }, 422);
-    await drop(split.id);
-    expect(await linkOf(other)).toBeUndefined();
-    await call('PATCH', `/${other}`, { amount: 450 });
-    expect(await restore(split.id)).toMatchObject({ unlinked: true });
-    expect((await read(split.id)).parts.map((part) => part.transfer)).toEqual([null, null]);
-  });
-});
+    it('is judged anew each time a side is deleted', async () => {
+      await drop(out);
+      await restore(out);
+      // As when both sides are changed together, which leaves them linked.
+      db.update(table).set({ amount: -900 }).where(eq(table.id, out)).run();
+      db.update(table).set({ amount: 640 }).where(eq(table.id, into)).run();
+      await drop(into);
+      expect(await restore(into)).toMatchObject({ unlinked: false });
+      expect(await linkOf(out)).toBe(into);
+    });
+
+    it('counts a part of a deleted split as deleted', async () => {
+      const split = await read(add({ parts: [{ amount: -400 }, { amount: -600 }] }).id);
+      const partId = split.parts[0]?.id as string;
+      const other = add({ amount: 400, accountId: savings }).id;
+      linkUp(partId, other);
+      await call('PATCH', `/${other}`, { amount: 450 }, 422);
+      await drop(split.id);
+      await drop(other);
+      await restore(split.id);
+      expect(await restore(other)).toMatchObject({ transfer: { transactionId: split.id, partId } });
+
+      await drop(split.id);
+      expect(await linkOf(other)).toBeUndefined();
+      await call('PATCH', `/${other}`, { amount: 450 });
+      expect(await restore(split.id)).toMatchObject({ unlinked: true });
+      expect((await read(split.id)).parts.map((part) => part.transfer)).toEqual([null, null]);
+    });
+  },
+);

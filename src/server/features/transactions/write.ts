@@ -6,7 +6,7 @@ import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { payeeIdFor } from '../../lib/payees.ts';
 import { createTransaction, updateTransactions } from '../../lib/transactions.ts';
-import { dropStaleLinks, readTransfers } from './links.ts';
+import { dropStaleLinks, readTransfers, rememberLinks } from './links.ts';
 
 /** Turns the name of the payee into its id, and refuses ids of records that do not exist. */
 function resolve<T extends TransactionUpdate>(db: Db, { payeeName, ...values }: T) {
@@ -60,12 +60,15 @@ export function changeTransaction(db: Db, id: string, changes: TransactionUpdate
 /** The parts of a split stay as they are: they do not count while the split is deleted. */
 export function removeTransaction(db: Db, id: string): string[] {
   findTransaction(db, id);
-  return updateTransactions(db, [id], { deletedAt: new Date().toISOString() }, 'manual');
+  return db.transaction((tx) => {
+    rememberLinks(tx, [id]);
+    return updateTransactions(tx, [id], { deletedAt: new Date().toISOString() }, 'manual');
+  });
 }
 
 /**
- * Brings back deleted transactions. `unlinkedIds` names those whose transfer the other side has
- * moved away from meanwhile, so that they come back without it.
+ * Brings back deleted transactions. `unlinkedIds` names those that come back without their transfer,
+ * because its sides no longer belong together.
  */
 export function restoreTransactions(
   db: Db,
