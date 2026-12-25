@@ -77,6 +77,19 @@ it('says what each would do and find, with none picked', async () => {
   expect(sent).toEqual([]);
 });
 
+it('says which payee the rule takes from the example', async () => {
+  const actions = { payeeFromText: true, addNote: 'Bill' } as const;
+  const templates = [
+    template('bill_payment', 'Bills', { actions, example: 'BILLS COPPER KITE 0042' }),
+    template('pay', 'Pay', { actions, example: 'PAY 0042' }),
+  ];
+  await open(() => null, { rules: [], templates });
+  expect(item('Bills').getByText('Payee: from the rest of the text · Note: Bill')).toBeTruthy();
+  const example = 'For example: BILLS COPPER KITE 0042 gives the payee “Copper Kite”';
+  expect(item('Bills').getByText(example)).toBeTruthy();
+  expect(item('Pay').getByText('For example: PAY 0042')).toBeTruthy();
+});
+
 it('shows one that is a rule already as added, and does not offer it', async () => {
   await open(() => null);
   expect(item('Bills').getByText('Added')).toBeTruthy();

@@ -4,7 +4,7 @@ import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import { exclusionFields } from '@/shared/lists';
-import { draftId, mostGroups, mostTags, type RuleItem } from '@/shared/rules';
+import { draftId, mostGroups, mostTags, payeeIn, type RuleItem } from '@/shared/rules';
 import { AccountPicker } from '@/web/components/account-picker';
 import { CategoryPicker } from '@/web/components/category-picker';
 import { Field } from '@/web/components/field';
@@ -537,9 +537,22 @@ const reviewedLabels = {
   no: 'Mark as not reviewed',
 };
 
+/** What the rule would make of a made-up text that begins as the first one. */
+function sayExample({ texts }: RuleValues): string {
+  const start = texts.find((text) => text.trim() !== '')?.trim() ?? 'e-Transfer sent';
+  const example = `${start} ROBIN PUFFIN K7P2QX`;
+  const name = payeeIn(
+    { payee: { field: 'original', match: 'starts_with', groups: [[start]] } },
+    example,
+  );
+  return `For example, “${example}” gives “${name}”. Numbers and codes at the end are left out, and without a name the payee stays.`;
+}
+
 function ActionFields({ values, set, errors }: PartProps) {
   const createTag = useCreateTag();
   const { payeeName, categoryId, addTagIds, addNote, reviewed } = values;
+  const canTakePayee = values.match === 'starts_with';
+  const takesPayee = canTakePayee && values.payeeFromText;
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -569,13 +582,23 @@ function ActionFields({ values, set, errors }: PartProps) {
           {(props) => (
             <PayeeInput
               {...props}
-              placeholder="Leave as it is"
-              value={payeeName}
+              placeholder={takesPayee ? 'From the rest of the text' : 'Leave as it is'}
+              disabled={takesPayee}
+              value={takesPayee ? '' : payeeName}
               onChange={(payeeName) => set({ payeeName })}
             />
           )}
         </Field>
       </div>
+      <Toggle
+        label="Take the payee from the rest of the text"
+        hint={
+          canTakePayee ? sayExample(values) : 'For this, choose “starts with” under “How it fits”.'
+        }
+        checked={takesPayee}
+        disabled={!canTakePayee}
+        onChange={(payeeFromText) => set({ payeeFromText })}
+      />
       <Field label="Add tags" hint={`At most ${mostTags}.`} error={errors.addTagIds}>
         <TagPicker
           label="Add tags"

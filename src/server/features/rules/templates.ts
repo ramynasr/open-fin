@@ -36,8 +36,8 @@ type DefaultCategory = { name: string } & (
 );
 
 /*
- * Where the text goes on to say who was paid or who paid, the rule leaves the payee alone and adds a
- * note. It can only give a name that is always the same, and would put everybody under it.
+ * Where the text goes on to say who was paid or who paid, the rule takes the payee from there and
+ * adds a note. A name of its own would be the same for everybody.
  */
 export const templates: Record<TemplateKey, Template> = {
   etransfer_sent: {
@@ -54,7 +54,7 @@ export const templates: Record<TemplateKey, Template> = {
         'Virement Interac à',
       ],
     ],
-    actions: { addNote: 'e-Transfer sent' },
+    actions: { payeeFromText: true, addNote: 'e-Transfer sent' },
   },
   etransfer_received: {
     name: 'e-Transfers received',
@@ -69,7 +69,7 @@ export const templates: Record<TemplateKey, Template> = {
       ],
       ...['Interac etrnsfr recvd', 'Virement Interac reçu'],
     ],
-    actions: { addNote: 'e-Transfer received' },
+    actions: { payeeFromText: true, addNote: 'e-Transfer received' },
   },
   preauthorised_debit: {
     name: 'Pre-authorised debits',
@@ -85,7 +85,7 @@ export const templates: Record<TemplateKey, Template> = {
         'Prélèvement automatique',
       ],
     ],
-    actions: { addNote: 'Pre-authorised debit' },
+    actions: { payeeFromText: true, addNote: 'Pre-authorised debit' },
   },
   bill_payment: {
     name: 'Bill payments',
@@ -95,7 +95,7 @@ export const templates: Record<TemplateKey, Template> = {
       ...['Bill payment', 'Online bill payment', 'Internet bill payment', 'Telephone bill payment'],
       ...['Online banking payment', 'Paiement de facture'],
     ],
-    actions: { addNote: 'Bill payment' },
+    actions: { payeeFromText: true, addNote: 'Bill payment' },
   },
   cash_withdrawal: {
     name: 'Cash withdrawals',
@@ -157,21 +157,28 @@ export const templates: Record<TemplateKey, Template> = {
     direction: 'in',
     starts: [
       'Payroll',
+      'Payroll deposit',
       'Direct deposit payroll',
       'Salary deposit',
       'Paie /',
       'Dépôt de paie',
       'Dépôt salaire',
     ],
-    actions: { addNote: 'Payroll deposit' },
+    actions: { payeeFromText: true, addNote: 'Payroll deposit' },
     category: { name: 'Pay', under: 'Income', kind: 'income' },
   },
   mortgage: {
     name: 'Mortgage payments',
     example: 'MORTGAGE BOREAL HERON',
     direction: 'out',
-    starts: ['Mortgage', 'Hypothèque', 'Prêt hypothécaire', 'Paiement hypothécaire'],
-    actions: { addNote: 'Mortgage payment' },
+    starts: [
+      'Mortgage',
+      'Mortgage payment',
+      'Hypothèque',
+      'Prêt hypothécaire',
+      'Paiement hypothécaire',
+    ],
+    actions: { payeeFromText: true, addNote: 'Mortgage payment' },
     category: { name: 'Mortgage', under: 'Home', kind: 'expense' },
   },
   card_payment: {

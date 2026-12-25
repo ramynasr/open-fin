@@ -512,8 +512,8 @@ the rules there are, and changes no transaction.
 - A category is named as in the default tree and looked up by name and kind, wherever the owner moved it.
   When it was deleted, merged, renamed or hidden, or several have the name, the rule is added without
   one and the list says so. It never gets another. So each template also does something else.
-- Where the text goes on to say who was paid, as after "e-Transfer sent", the rule adds a note and leaves
-  the payee alone. It could only give one fixed name to all of them.
+- Where the text goes on to say who was paid, as after "e-Transfer sent", the rule takes the payee from
+  there and adds a note.
 - To add one, use shapes that are publicly known, and give it a line in `templates.test.ts` that it finds
   and one that it must not.
 

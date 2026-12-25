@@ -30,6 +30,8 @@ export interface RuleValues extends Record<ExclusionField | 'reviewed', YesNo> {
   value: number | null;
   max: number | null;
   payeeName: string;
+  /** Only counts for a text that is `starts_with`, and then goes before `payeeName`. */
+  payeeFromText: boolean;
   categoryId: string | null;
   addTagIds: string[];
   addNote: string;
@@ -49,6 +51,7 @@ export const emptyValues: RuleValues = {
   value: null,
   max: null,
   payeeName: '',
+  payeeFromText: false,
   categoryId: null,
   addTagIds: [],
   addNote: '',
@@ -87,6 +90,7 @@ export function valuesOf(rule: RuleItem): RuleValues {
     value: amount?.compare?.value ?? null,
     max: amount?.compare?.max ?? null,
     payeeName: actions.payeeName ?? '',
+    payeeFromText: actions.payeeFromText ?? false,
     categoryId: actions.categoryId ?? null,
     addTagIds: actions.addTagIds ?? [],
     addNote: actions.addNote ?? '',
@@ -128,6 +132,7 @@ const filledIn = ({ texts }: RuleValues) =>
 export function partsOf(values: RuleValues) {
   const { field, match, direction, compare, value, max, accountIds } = values;
   const { name, categoryId, addTagIds, stopProcessing, applyToManual } = values;
+  const takesPayee = values.payeeFromText && match === 'starts_with';
   const groups = filledIn(values).map(({ text }) =>
     match === 'contains' ? splitWords(text) : [text],
   );
@@ -147,7 +152,8 @@ export function partsOf(values: RuleValues) {
     },
     actions: Object.fromEntries(
       Object.entries({
-        payeeName: values.payeeName.trim() || undefined,
+        payeeName: (!takesPayee && values.payeeName.trim()) || undefined,
+        payeeFromText: takesPayee || undefined,
         categoryId: categoryId ?? undefined,
         addTagIds: addTagIds.length > 0 ? addTagIds : undefined,
         addNote: values.addNote.trim() || undefined,

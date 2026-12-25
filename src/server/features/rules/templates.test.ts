@@ -69,11 +69,23 @@ const untouched = { payeeName: 'As it was', notes: null, category: null };
  */
 const cases: Record<
   TemplateKey,
-  { does: Partial<Record<keyof typeof untouched, string>>; also: string[]; not: [string, number][] }
+  {
+    does: Partial<Record<keyof typeof untouched, string>>;
+    /** With the payee, where the text gives another one than the example. */
+    also: (string | [text: string, payeeName: string])[];
+    not: [string, number][];
+  }
 > = {
   etransfer_sent: {
-    does: { notes: 'e-Transfer sent' },
-    also: ['Interac e-Transfer to: ROBIN P', 'SEND E-TFR ***x0x', 'VIREMENT INTERAC À ROBIN'],
+    does: { payeeName: 'Robin Puffin', notes: 'e-Transfer sent' },
+    also: [
+      ['Interac e-Transfer to: ROBIN P', 'Robin P'],
+      ['VIREMENT INTERAC À ÉLOÏSE L’HERON', 'Éloïse L’Heron'],
+      // Without a name, or with one that is only a code, the payee stays.
+      ['SEND E-TFR ***x0x', 'As it was'],
+      ['E-TRANSFER SENT', 'As it was'],
+      ['E-TRANSFER SENT K7P2QX', 'As it was'],
+    ],
     not: [
       ['HERON TRANSFER STATION CAFE', -900],
       ['INTERAC E-TRANSFER FEE', -100],
@@ -81,24 +93,30 @@ const cases: Record<
     ],
   },
   etransfer_received: {
-    does: { notes: 'e-Transfer received' },
-    also: ['INTERAC E-TRANSFER FROM: WREN T', 'Virement Interac reçu WREN'],
+    does: { payeeName: 'Wren Teal', notes: 'e-Transfer received' },
+    also: [
+      ['INTERAC E-TRANSFER FROM: WREN T', 'Wren T'],
+      ['Virement Interac reçu WREN', 'Wren'],
+    ],
     not: [
       ['TEAL TRANSFER COACHES REFUND', 900],
       ['E-TRANSFER CANCELLED WREN TEAL', 900],
     ],
   },
   preauthorised_debit: {
-    does: { notes: 'Pre-authorised debit' },
-    also: ['Misc Payment MOSSY PINE INS', 'PRÉLÈVEMENT AUTOMATIQUE MOSSY PINE'],
+    does: { payeeName: 'Mossy Pine Ins', notes: 'Pre-authorised debit' },
+    also: ['Misc Payment MOSSY PINE INS', ['PRÉLÈVEMENT AUTOMATIQUE MOSSY PINE', 'Mossy Pine']],
     not: [
       ['MISCHIEF AND CO', -900],
       ['PRE-AUTHORIZED PAYMENT MOSSY PINE', 900],
     ],
   },
   bill_payment: {
-    does: { notes: 'Bill payment' },
-    also: ['Online Banking payment - 0000 MOSSY PINE', 'PAIEMENT DE FACTURE / MOSSY PINE'],
+    does: { payeeName: 'Copper Kite Hydro', notes: 'Bill payment' },
+    also: [
+      ['Online Banking payment - 0000 MOSSY PINE', 'Mossy Pine'],
+      ['PAIEMENT DE FACTURE / MOSSY PINE', 'Mossy Pine'],
+    ],
     not: [
       ["BILL'S PAYMENT KIOSK", -900],
       ['ONLINE BANKING TRANSFER - 0000', -900],
@@ -142,15 +160,19 @@ const cases: Record<
     ],
   },
   pay: {
-    does: { notes: 'Payroll deposit', category: 'Pay' },
-    also: ['PAIE / MAPLE KETTLE LTD', 'DÉPÔT DE PAIE MAPLE KETTLE'],
+    does: { payeeName: 'Maple Kettle Ltd', notes: 'Payroll deposit', category: 'Pay' },
+    also: [
+      'PAYROLL MAPLE KETTLE LTD',
+      'PAIE / MAPLE KETTLE LTD',
+      ['DÉPÔT DE PAIE MAPLE KETTLE', 'Maple Kettle'],
+    ],
     not: [
       ['PAYROLL SOFTWARE SHOP', -900],
       ['PAIEMENT FACTICE BOUTIQUE', 900],
     ],
   },
   mortgage: {
-    does: { notes: 'Mortgage payment', category: 'Mortgage' },
+    does: { payeeName: 'Boreal Heron', notes: 'Mortgage payment', category: 'Mortgage' },
     also: ['PRÊT HYPOTHÉCAIRE BOREAL HERON'],
     not: [
       ['HERON MORTGAGE ADVICE', -900],
@@ -171,12 +193,17 @@ describe.each(templateKeys)('the template %s', (key) => {
   const { direction, example } = templates[key];
   const amount = direction === 'in' ? 900 : -900;
   const { does, also, not } = cases[key];
+  const doesIt = async () => {
+    for (const one of [example, ...also]) {
+      const [text, payeeName] = typeof one === 'string' ? [one] : one;
+      const expected = { ...untouched, ...does, ...(payeeName && { payeeName }) };
+      expect(await importing(text, amount), text).toEqual(expected);
+    }
+  };
 
   it('does what it says with its example, and leaves others alone', async () => {
     await add(key);
-    for (const text of [example, ...also]) {
-      expect(await importing(text, amount), text).toEqual({ ...untouched, ...does });
-    }
+    await doesIt();
     for (const [text, size] of not) {
       expect(await importing(text, size), text).toEqual(untouched);
     }
@@ -184,9 +211,7 @@ describe.each(templateKeys)('the template %s', (key) => {
 
   it('is the only one for its texts', async () => {
     await add(...templateKeys);
-    for (const text of [example, ...also]) {
-      expect(await importing(text, amount), text).toEqual({ ...untouched, ...does });
-    }
+    await doesIt();
   });
 });
 
