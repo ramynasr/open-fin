@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { DropdownMenuItem } from '@/web/components/ui/dropdown-menu';
 import { RowMenu } from './parts';
 
@@ -52,4 +52,54 @@ it('gives the focus back to the table when its key opened the menu, and else to 
   await rename(button, button);
   await waitFor(() => expect(document.activeElement).toBe(button));
   expect(onRename).toHaveBeenCalledTimes(2);
+});
+
+it('does not take the focus from a menu that was opened while it faded out', async () => {
+  let fadeOut = () => {};
+  const finished = new Promise<void>((resolve) => {
+    fadeOut = resolve;
+  });
+  // happy-dom animates nothing, and the menu asks for what still runs before it goes.
+  Object.assign(HTMLElement.prototype, {
+    getAnimations(this: HTMLElement) {
+      return this.matches('[role=menu][data-closed]') ? [{ finished }] : [];
+    },
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations');
+  });
+  render(
+    <table tabIndex={-1}>
+      <tbody>
+        {['Hosting', 'Rent'].map((name) => (
+          <tr key={name}>
+            <td>
+              <RowMenu name={name} isInTable>
+                <DropdownMenuItem>{`Rename ${name}`}</DropdownMenuItem>
+              </RowMenu>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>,
+  );
+  const open = (name: string) => {
+    const button = screen.getByRole('button', { name: `Actions for ${name}` });
+    button.focus();
+    fireEvent.click(button);
+    return screen.findByRole('menuitem', { name: `Rename ${name}` });
+  };
+  const hasFocus = (item: HTMLElement) =>
+    expect(item.closest('[role=menu]')?.contains(document.activeElement)).toBe(true);
+
+  const first = await open('Hosting');
+  fireEvent.click(first);
+  const second = await open('Rent');
+  await waitFor(() => hasFocus(second));
+  expect(first.isConnected).toBe(true);
+  fadeOut();
+  await waitFor(() => expect(first.isConnected).toBe(false));
+  // It gives the focus back just after it is gone.
+  await act(async () => {});
+  hasFocus(second);
 });
