@@ -562,7 +562,9 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - A range of more than 240 periods is shown from its first line to its last. By day, that is more than
   366. A report with averages takes its periods from `periodsShown` instead: without a limit, or with
   too many, they go from the day the records begin until today, so that months before the first line
-  of a filter count as zero.
+  of a filter count as zero. An older line, from an account that is left out of reports but shown,
+  makes them begin earlier, and a line dated after today makes them end later. The limits that the
+  range does have still cut them off.
 - Code can also ask for the bucket `day`, for a running total. The API and `/reports` do not offer it.
 - A `Report` has a section per currency, the default one first and none for a currency without lines.
   Each has a `total`, one figure per period, and `groups` with a figure per period and their

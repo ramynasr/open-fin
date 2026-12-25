@@ -296,7 +296,7 @@ describe('averages when the records begin', () => {
     const { rows } = await readCsv(app, `${params}&layout=nested`);
     const net = await readCsv(app, `${params}&type=net&layout=nested`);
     const whole = periodsIn({ from: first, to: `${month(1)}-01` }, 'month').filter(
-      (key) => key >= month(6) || date === 'all',
+      (key) => key >= month(6) || date !== range,
     );
     const covered = whole.filter((key) => periodRange(key).from >= first);
     const sum = (where: string) =>
@@ -340,6 +340,36 @@ describe('averages when the records begin', () => {
     expect(count).toBe(8);
     expect([periods[0], periods.at(-1), periods.length]).toEqual([month(9), month(0), 10]);
     expect((await averages(`${month(9)}-01`, 'all')).count).toBe(9);
+  });
+
+  it('are over the months of the records when the dates have more than 240', async () => {
+    const { count, periods } = await averages(`${month(9)}-15`, `1990-01-01..${today()}`);
+    expect(count).toBe(8);
+    expect([periods[0], periods.at(-1), periods.length]).toEqual([month(9), month(0), 10]);
+  });
+
+  it('leave out the older months of an account that only counts when it is shown', async () => {
+    const { app, db } = testApp();
+    const everyday = addAccount(db).id;
+    const apart = addAccount(db, { name: 'Apart', excludeFromReports: true }).id;
+    addTransaction(db, { accountId: apart, date: `${month(5)}-10`, amount: -90_000 });
+    addTransaction(db, { accountId: apart, date: `${month(2)}-10`, amount: -600 });
+    addTransaction(db, { accountId: everyday, date: `${month(3)}-01`, amount: -300 });
+    const params = 'date=all&excluded=show';
+    const report = await get<Report>(app, `?${params}`);
+    // They have a column, and are in the total.
+    expect(report.since).toBe(`${month(3)}-01`);
+    expect(report.periods).toEqual([5, 4, 3, 2, 1, 0].map(month));
+    expect(report.currencies[0]?.periods[0]?.amount).toBe(90_000);
+    expect(report.currencies[0]?.total.amount).toBe(90_900);
+    // Of the three months since then: (3.00 + 6.00 + 0) / 3.
+    expect(fullPeriods(report, today(), report.since ?? null)).toEqual({
+      key: `${month(3)}..${month(1)}`,
+      count: 3,
+    });
+    const { rows } = await readCsv(app, `${params}&layout=nested`);
+    const total = rows.find((row) => row.Row === 'Total');
+    expect([total?.Total, total?.['Average per full month']]).toEqual(['909.00', '3.00']);
   });
 
   it('are none before there is a full month', async () => {

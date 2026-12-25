@@ -204,7 +204,7 @@ export const ownPart = (group: ReportGroup): ReportGroup => ({
 });
 
 /** A range with more periods than this is shown from its first line to its last: it may be "since year 1". */
-export const manyPeriods = 240;
+const manyPeriods = 240;
 const manyDays = 366;
 
 const bucketOf = (date: string, bucket: ReportBucket) =>
