@@ -1,8 +1,9 @@
-import { and, asc, eq, gt, isNull, not, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, not, notInArray, or, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
   payees,
+  refundRejections,
   expectedRefunds as refunds,
   transactions,
 } from '../../../db/schema/index.ts';
@@ -16,20 +17,30 @@ import {
 } from '../../../shared/refunds.ts';
 import { isTransfer, readCategoryTree } from '../../lib/category-tree.ts';
 import { fail } from '../../lib/errors.ts';
-import { readTransfers } from '../transactions/links.ts';
+import { inIds } from '../../lib/in-ids.ts';
+import { readLinked } from '../transactions/links.ts';
 import { creditFields, isRefundCredit } from './read.ts';
 
 type Row = typeof transactions.$inferSelect;
 
-/** Those that are the side of a transfer, by a link or by their category. Money moved is no refund. */
+/**
+ * Those that are the side of a transfer, by a link or by their category. Money moved is no refund. A
+ * split is one when a part of it is linked, or when all of its parts have such a category.
+ */
 export function transfersAmong(db: Db, rows: Pick<Row, 'id' | 'categoryId'>[]): Set<string> {
   const tree = readCategoryTree(db);
-  const links = readTransfers(
-    db,
-    rows.map(({ id }) => id),
-  );
-  const isMoved = ({ id, categoryId }: (typeof rows)[number]) =>
-    links.has(id) || isTransfer(tree, categoryId);
+  const ids = rows.map(({ id }) => id);
+  const linked = readLinked(db, ids);
+  const { parentId, categoryId, deletedAt } = transactions;
+  const parts = db
+    .select({ parentId, categoryId })
+    .from(transactions)
+    .where(and(inIds(parentId, ids), isNull(deletedAt)))
+    .all();
+  const partsOf = Map.groupBy(parts, (part) => part.parentId);
+  const isMoved = (row: (typeof rows)[number]) =>
+    linked.has(row.id) ||
+    (partsOf.get(row.id) ?? [row]).every((line) => isTransfer(tree, line.categoryId));
   return new Set(rows.filter(isMoved).map(({ id }) => id));
 }
 
@@ -47,7 +58,7 @@ const daysApart = (a: string, b: string) =>
 
 /**
  * Credits that could be this refund: in its account, near its day, and from its payee or of exactly
- * its amount. Nothing is ever linked by itself. Those of its payee come first, then the closest
+ * its amount. One that the owner unlinked from it does not come back. Nothing is ever linked by itself. Those of its payee come first, then the closest
  * amount, then the closest day. What is still equal goes by id, older first.
  */
 export function suggestCredits(db: Db, refundId: string): RefundCredit[] {
@@ -56,6 +67,10 @@ export function suggestCredits(db: Db, refundId: string): RefundCredit[] {
   const { payeeId, accountId, amount, expectedDate } = refund;
   const from = addDays(expectedDate, -suggestedWithinDays);
   const to = addDays(expectedDate, suggestedWithinDays);
+  const refused = db
+    .select({ id: refundRejections.transactionId })
+    .from(refundRejections)
+    .where(eq(refundRejections.refundId, refundId));
   const found = db
     .select({ ...creditFields(payees), payeeId: transactions.payeeId })
     .from(transactions)
@@ -65,6 +80,7 @@ export function suggestCredits(db: Db, refundId: string): RefundCredit[] {
         eq(transactions.accountId, accountId),
         sql`${transactions.date} between ${from} and ${to}`,
         canBeRefund,
+        notInArray(transactions.id, refused),
         or(
           eq(transactions.amount, amount),
           payeeId ? eq(transactions.payeeId, payeeId) : undefined,

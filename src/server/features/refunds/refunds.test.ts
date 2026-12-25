@@ -345,7 +345,137 @@ describe('linking its credit', () => {
   });
 });
 
+describe('one credit is one thing', () => {
+  const pairs = async () => (await call('GET', '/transfers/suggestions')).body.count as number;
+  /** A credit and money of the same amount that left another account the day before. */
+  function twoSides() {
+    const savings = addAccount(db, { name: 'Savings' }).id;
+    const out = credit({ accountId: savings, amount: -8000, date: inDays(-2) });
+    return { out, into: credit() };
+  }
+
+  it('is not suggested, offered or taken as the side of a transfer', async () => {
+    const { out, into } = twoSides();
+    expect(await pairs()).toBe(1);
+    const { id } = await add();
+    await link(id, into.id);
+    expect(await pairs()).toBe(0);
+    const lineIds = [out.id, into.id];
+    const refused = await call('POST', '/transfers', { lineIds });
+    expect([refused.status, JSON.stringify(refused.body)]).toEqual([
+      422,
+      expect.stringContaining('is_refund'),
+    ]);
+    const query = `accountId=${card}&ownAccountId=${out.accountId}&amount=-8000&date=${on}`;
+    expect((await call('GET', `/transfers/candidates?${query}`)).body).toEqual([]);
+
+    await call('POST', `/refunds/${id}/unlink`, { version: (await read(id)).version });
+    expect(await pairs()).toBe(1);
+    expect((await call('POST', '/transfers', { lineIds })).status).toBeLessThan(300);
+  });
+
+  it('keeps the parts of a split credit out of transfers too', async () => {
+    const { out, into } = twoSides();
+    const whole = credit({ amount: 9000 });
+    await call('DELETE', `/transactions/${into.id}`);
+    setParts(db, whole.id, [{ amount: 8000 }, { amount: 1000 }], 'manual');
+    const part = db.select().from(transactions).where(eq(transactions.parentId, whole.id)).all();
+    const partId = part.find(({ amount }) => amount === 8000)?.id ?? '';
+    expect(await pairs()).toBe(1);
+    await link((await add()).id, whole.id);
+    expect(await pairs()).toBe(0);
+    expect(() => linkLines(db, [out.id, partId], 'manual')).toThrow(/a refund you waited for/);
+  });
+
+  it('is no split with a part that is linked, or with only transfers in it', async () => {
+    const { out, into } = twoSides();
+    await call('DELETE', `/transactions/${into.id}`);
+    const [linked, filed, mixed] = [credit(), credit(), credit()];
+    setParts(db, linked.id, [{ amount: 7000 }, { amount: 1000 }], 'manual');
+    const parts = [{ amount: 7000, categoryId: transfers }, { amount: 1000 }];
+    setParts(db, mixed.id, parts, 'manual');
+    setParts(
+      db,
+      filed.id,
+      parts.map((part) => ({ ...part, categoryId: transfers })),
+      'manual',
+    );
+    db.update(transactions).set({ amount: -7000 }).where(eq(transactions.id, out.id)).run();
+    const lines = db.select().from(transactions).where(eq(transactions.parentId, linked.id)).all();
+    const partId = lines.find(({ amount }) => amount === 7000)?.id ?? '';
+    linkLines(db, [out.id, partId], 'manual');
+
+    const { id } = await add();
+    expect(await suggestions(id)).toEqual([mixed.id]);
+    for (const { id: creditId } of [linked, filed]) {
+      const refused = await link(id, creditId);
+      expect([refused.status, JSON.stringify(refused.body)]).toEqual([
+        422,
+        expect.stringContaining('is_transfer'),
+      ]);
+    }
+    expect((await link(id, mixed.id)).status).toBe(200);
+  });
+
+  it('does not become a transfer again when the other side of an old one comes back', async () => {
+    const { out, into } = twoSides();
+    linkLines(db, [out.id, into.id], 'manual');
+    await call('DELETE', `/transactions/${out.id}`);
+    await call('PATCH', `/transactions/${into.id}`, { categoryId: clothing });
+    const { id } = await add();
+    expect((await link(id, into.id)).status).toBe(200);
+    await call('POST', `/transactions/${out.id}/restore`);
+    expect((await call('GET', `/transactions/${into.id}`)).body.transfer ?? null).toBeNull();
+    expect((await read(id)).status).toBe('received');
+  });
+
+  it('is free once its refund is in another currency, and is not claimed back', async () => {
+    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
+    const { id } = await add();
+    const { id: creditId } = credit({ date: on });
+    await link(id, creditId);
+    await call('DELETE', `/transactions/${creditId}`);
+    const move = async (accountId: string) =>
+      call('PATCH', `/refunds/${id}`, {
+        ...{ version: (await read(id)).version, accountId, amount: 8000 },
+      });
+    expect((await move(dollars)).status).toBe(200);
+    await call('POST', `/transactions/${creditId}/restore`);
+    expect(await read(id)).toMatchObject({ status: 'expected', credit: null });
+
+    const income = await call('POST', '/recurring', {
+      ...{ kind: 'income', payeeName: 'Family Benefit', amount: 8000, accountId: card },
+      ...{ schedule: { every: 'once' }, startDate: on },
+    });
+    const { body } = await call('GET', `/recurring/occurrences?seriesId=${income.body.id}`);
+    const due = `/recurring/occurrences/${body.occurrences[0].id}/link`;
+    expect((await call('POST', due, { transactionId: creditId })).status).toBe(200);
+
+    expect((await move(card)).status).toBe(200);
+    expect(await read(id)).toMatchObject({ status: 'expected', credit: null });
+    expect(rowOf(creditId)?.recurringOccurrenceId).toBe(body.occurrences[0].id);
+  });
+});
+
 describe('suggesting credits', () => {
+  it('does not bring back one that was unlinked, but the owner can still link it', async () => {
+    const [{ id }, other] = [await add(), await add()];
+    const { id: creditId } = credit();
+    const unlink = async (more: object = {}) =>
+      call('POST', `/refunds/${id}/unlink`, { version: (await read(id)).version, ...more });
+    await link(id, creditId);
+    // Undo makes it as if it had not been linked.
+    await unlink({ isUndo: true });
+    expect(await suggestions(id)).toEqual([creditId]);
+    await link(id, creditId);
+    expect((await unlink()).status).toBe(200);
+    expect(await suggestions(id)).toEqual([]);
+    expect(await suggestions(other.id)).toEqual([creditId]);
+    expect((await link(id, creditId)).status).toBe(200);
+    await unlink({ isUndo: true });
+    expect(await suggestions(id)).toEqual([]);
+  });
+
   it('goes by payee, then amount, then day', async () => {
     const { id: payeeId } = addPayee(db, shop);
     const { id } = await add({ expectedDate: inDays(-10) });
@@ -489,6 +619,10 @@ describe('in the calendar', () => {
     const { id: gone } = await add({ accountId: savings });
     const { id: kept } = await add();
     await link(kept, credit({ accountId: savings }).id);
+    await link((await add({ accountId: savings })).id, credit().id);
+    const lost = async (id: string) => (await call('GET', `/accounts/${id}`)).body.account.refunds;
+    expect(await lost(savings)).toEqual({ expected: 1, received: 1 });
+    expect(await lost(card)).toEqual({ expected: 0, received: 1 });
     db.delete(accounts).where(eq(accounts.id, savings)).run();
     expect((await call('GET', `/refunds/${gone}`)).status).toBe(404);
     expect(await read(kept)).toMatchObject({ status: 'expected', credit: null });

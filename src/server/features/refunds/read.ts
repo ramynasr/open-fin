@@ -17,8 +17,11 @@ const creditPayee = alias(payees, 'credit_payee');
 
 const isSplit = sql<boolean>`exists (select 1 from ${transactions} as part where part.parent_id = ${transactions.id} and part.deleted_at is null)`;
 
-/** That a transaction is a refund, for a query that must leave it to that. */
-export const isRefundCredit = sql<boolean>`(${transactions.amount} > 0 and exists (select 1 from ${refunds} as refund where refund.transaction_id = ${transactions.id}))`;
+/**
+ * That a transaction, or the split it is a part of, is a received refund, for a query that must leave
+ * it to that. It is received by the same rule as in `readRefunds`.
+ */
+export const isRefundCredit = sql<boolean>`(coalesce(${transactions.parentId}, ${transactions.id}) in (select credit.id from ${refunds} as refund join ${accounts} as own on own.id = refund.account_id join ${transactions} as credit on credit.id = refund.transaction_id join ${accounts} as place on place.id = credit.account_id where credit.amount > 0 and credit.deleted_at is null and place.currency = own.currency))`;
 
 /** The refunds that name these transactions as their credit, by the id of the transaction. */
 export function refundsNaming(db: Db, transactionIds: Iterable<string>): Map<string, string[]> {
@@ -115,6 +118,13 @@ export function listRefunds(db: Db, on: string): RefundList {
     today: on,
     refunds: [...all.filter(({ status }) => status === 'expected'), ...received],
   };
+}
+
+/** What goes when this account is deleted. */
+export function countRefunds(db: Db, accountId: string, on: string) {
+  const all = readRefunds(db, eq(refunds.accountId, accountId), on);
+  const received = all.filter(({ status }) => status === 'received').length;
+  return { expected: all.length - received, received };
 }
 
 export const readRefund = (db: Db, id: string, on: string): Refund =>

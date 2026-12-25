@@ -122,6 +122,8 @@ export interface Account {
   recurring: string[];
   /** Names of the goals that have set money aside here, also when it was withdrawn since. */
   goals: string[];
+  /** How many refunds should come, or came, into this account. They are deleted with it. */
+  refunds: { expected: number; received: number };
   /** At the end of today. */
   balance: number;
   /** The part of the balance that is set aside for goals. */

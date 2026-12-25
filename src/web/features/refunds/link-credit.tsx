@@ -53,7 +53,8 @@ export function LinkCreditDialog({ refund, focusOnceLinked, ...dialog }: LinkCre
       description={
         <>
           You expect <Money amount={amount} currency={currency} /> by {formatDate(expectedDate)}.
-          The transaction keeps its own payee and amount.
+          The transaction keeps its own payee and amount, and settles the whole refund, also when
+          the amounts differ.
         </>
       }
       submitLabel="Link"

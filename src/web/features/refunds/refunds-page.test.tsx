@@ -191,6 +191,7 @@ describe('linking its transaction', () => {
 
   it('chooses nothing by itself, and files the credit unless the owner says no', async () => {
     const { changes, dialog } = await start();
+    expect(dialog.textContent).toContain('settles the whole refund, also when the amounts differ');
     const radios = within(dialog).getAllByRole<HTMLInputElement>('radio');
     expect(radios.some((radio) => radio.checked || radio.ariaChecked === 'true')).toBe(false);
     const submit = within(dialog).getByRole('button', { name: 'Link' });
@@ -212,7 +213,7 @@ describe('linking its transaction', () => {
     await waitFor(() => expect(changes).toHaveLength(2));
     expect(changes[1]).toMatchObject({
       path: `/api/refunds/${testId(500)}/unlink`,
-      body: { version: 'version after' },
+      body: { version: 'version after', isUndo: true },
     });
   });
 
@@ -254,7 +255,7 @@ describe('linking its transaction', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(changes).toHaveLength(2));
     expect(changes.map(({ path, body }) => [path.split('/').at(-1), body])).toEqual([
-      ['unlink', { version: 'version 503' }],
+      ['unlink', { version: 'version 503', isUndo: false }],
       ['link', { transactionId: testId(600), version: 'version after', fileCredit: false }],
     ]);
   });

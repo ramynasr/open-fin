@@ -5,7 +5,13 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import type { Refund, RefundCreate, RefundLink, RefundUpdate } from '@/shared/refunds';
+import type {
+  Refund,
+  RefundCreate,
+  RefundLink,
+  RefundUnlink,
+  RefundUpdate,
+} from '@/shared/refunds';
 import { api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 
@@ -34,8 +40,7 @@ export const refundName = ({ payeeName }: Pick<Refund, 'payeeName'>) => payeeNam
 
 const one = api.refunds[':id'];
 const link = (id: string, json: RefundLink) => send(one.link.$post({ param: { id }, json }));
-const unlink = (id: string, version: string) =>
-  send(one.unlink.$post({ param: { id }, json: { version } }));
+const unlink = (id: string, json: RefundUnlink) => send(one.unlink.$post({ param: { id }, json }));
 
 /** A link can file the credit, so what shows transactions is out of date as well. */
 const refresh = (client: QueryClient) => invalidate(client, 'refunds', 'transactions', 'payees');
@@ -101,7 +106,7 @@ export function useLinkCredit({ id, version, payeeName }: Refund) {
       link(id, { ...json, version }),
     onSuccess(received) {
       offerUndo(client, `The refund from ${refundName({ payeeName })} is received`, () =>
-        unlink(id, received.version),
+        unlink(id, { version: received.version, isUndo: true }),
       );
       void refresh(client);
     },
@@ -112,7 +117,7 @@ export function useLinkCredit({ id, version, payeeName }: Refund) {
 export function useUnlinkCredit() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, version }: Refund) => unlink(id, version),
+    mutationFn: ({ id, version }: Refund) => unlink(id, { version, isUndo: false }),
     onSuccess({ version }, { id, credit, payeeName }) {
       offerUndo(
         client,

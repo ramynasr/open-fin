@@ -1,7 +1,7 @@
-import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { accounts } from './accounts.ts';
 import { categories } from './categories.ts';
-import { date, id, money, timestamps } from './columns.ts';
+import { createdAt, date, id, money, timestamps } from './columns.ts';
 import { payees } from './payees.ts';
 import { transactions } from './transactions.ts';
 
@@ -29,4 +29,19 @@ export const expectedRefunds = sqliteTable(
     ...timestamps(),
   },
   (t) => [index('expected_refunds_date').on(t.status, t.expectedDate)],
+);
+
+/** Credits the owner unlinked from a refund, which are not suggested for it again. */
+export const refundRejections = sqliteTable(
+  'refund_rejections',
+  {
+    refundId: text()
+      .notNull()
+      .references(() => expectedRefunds.id, { onDelete: 'cascade' }),
+    transactionId: text()
+      .notNull()
+      .references(() => transactions.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.refundId, t.transactionId] })],
 );

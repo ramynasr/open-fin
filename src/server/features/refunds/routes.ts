@@ -49,6 +49,6 @@ export const refundsRoutes = new Hono()
   })
   .post('/:id/unlink', param, validate('json', refundUnlink), (c) => {
     const { id } = c.req.valid('param');
-    unlinkCredit(c.var.db, id, c.req.valid('json').version, today());
+    unlinkCredit(c.var.db, id, c.req.valid('json'), today());
     return c.json(readRefund(c.var.db, id, today()));
   });

@@ -60,7 +60,12 @@ export const refundLink = z.strictObject({
 export type RefundLink = z.infer<typeof refundLink>;
 
 /** `POST /api/refunds/:id/unlink` */
-export const refundUnlink = z.strictObject({ version });
+export const refundUnlink = z.strictObject({
+  version,
+  /** Takes back a link that was just made, so the credit can still be suggested. */
+  isUndo: z.boolean().default(false),
+});
+export type RefundUnlink = z.infer<typeof refundUnlink>;
 
 /** `DELETE /api/refunds/:id` */
 export const refundDelete = z.strictObject({ version });

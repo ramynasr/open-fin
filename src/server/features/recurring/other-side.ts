@@ -1,4 +1,4 @@
-import { and, eq, not } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 import type { Db } from '../../../db/client.ts';
 import { type recurringSeries, transactions } from '../../../db/schema/index.ts';
@@ -7,7 +7,6 @@ import type { PaymentUndo } from '../../../shared/recurring.ts';
 import { suggestedWithin } from '../../../shared/transfers.ts';
 import { isTransfer, readCategoryTree } from '../../lib/category-tree.ts';
 import { createTransaction } from '../../lib/transactions.ts';
-import { isRefundCredit } from '../refunds/read.ts';
 import { linkWithUndo } from '../transfers/link.ts';
 import { findCandidates } from '../transfers/suggest.ts';
 import { findAccount } from './series.ts';
@@ -68,8 +67,7 @@ function findArrived(db: Db, payment: typeof transactions.$inferSelect, toAccoun
     const isNear =
       side.date >= addDays(date, -suggestedWithin) && side.date <= addDays(date, suggestedWithin);
     if (!isNear || side.isRejected) continue;
-    const isFree = and(eq(transactions.id, side.id), not(isRefundCredit));
-    const row = db.select().from(transactions).where(isFree).get();
+    const row = db.select().from(transactions).where(eq(transactions.id, side.id)).get();
     const isChosen = row?.categorySource === 'manual' || row?.manualFields.includes('category');
     if (row && (!isChosen || isTransfer(tree, row.categoryId))) return row.id;
   }

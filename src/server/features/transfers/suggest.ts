@@ -1,4 +1,4 @@
-import { and, eq, gte, isNull, lte, ne, or, type SQL, sql } from 'drizzle-orm';
+import { and, eq, gte, isNull, lte, ne, not, or, type SQL, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../../db/client.ts';
 import {
@@ -18,6 +18,7 @@ import {
 import { isTransfer, readCategoryTree } from '../../lib/category-tree.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
+import { isRefundCredit } from '../refunds/read.ts';
 
 /** The most suggestions one answer holds. */
 const mostAtOnce = 100;
@@ -26,11 +27,12 @@ const mostCandidates = 5;
 const candidatesWithin = 30;
 
 const parent = alias(transactions, 'parent');
-/** Not deleted, not split and not empty. Whether it is linked is not known yet. */
+/** Not deleted, not split, not empty and not a refund the owner waited for. Whether it is linked is not known yet. */
 const canBeSide = and(
   isNull(transactions.deletedAt),
   isNull(parent.deletedAt),
   ne(transactions.amount, 0),
+  not(isRefundCredit),
   sql`not exists (select 1 from ${transactions} as part where part.parent_id = ${transactions.id})`,
 );
 

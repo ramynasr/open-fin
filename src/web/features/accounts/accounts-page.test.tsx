@@ -334,11 +334,13 @@ it.each([
 
 it('says what deleting removes, and gives the focus to the page when no account is left', async () => {
   const recurring = ['Rent', 'Weekly saving'];
-  open(serverWith(testAccount(1, 'Everyday', { transactionCount: 12, recurring })));
+  const refunds = { expected: 2, received: 1 };
+  open(serverWith(testAccount(1, 'Everyday', { transactionCount: 12, recurring, refunds })));
   await choose('Everyday', 'Delete…');
   const question = await screen.findByRole('alertdialog', { name: 'Delete Everyday?' });
   expect(question.textContent).toContain('with all 12 of its transactions.');
   expect(question.textContent).toContain('What repeats goes too: Rent and Weekly saving.');
+  expect(question.textContent).toContain('Its refunds go too: 2 expected and 1 received.');
   expect(question.textContent).toContain('Payments from other accounts stay as transfers');
   fireEvent.change(within(question).getByRole('textbox'), { target: { value: 'Everyday' } });
   fireEvent.click(within(question).getByRole('button', { name: 'Delete account' }));
