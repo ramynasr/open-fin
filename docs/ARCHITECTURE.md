@@ -388,6 +388,13 @@ What is told, and when:
   are told.
 - A notice is history. It stays as it was told when the transaction changes or goes.
 - Notices are cleared away after 90 days, except the newest 500.
+- The bell in the shell asks for the unread count alone. It asks again when a feature that can cause notices
+  changes, and every five minutes for what the server finds by itself. A feature with a new kind adds its
+  name to `causes` in `src/web/features/notifications/queries.ts`, if it is not there yet.
+- Nothing is shown as read, on or off before the server has it. A change that fails says why, and the pages
+  ask again how things are.
+- `/transactions?open=<id>` opens a transaction that may be in no list. The register asks for it each time,
+  takes `open` out of the URL once the dialog is there, and says so when it was deleted.
 
 **Rules.** A rule says what to look for and what to change. `src/shared/rules.ts` has their form and
 the engine, which is pure and never throws: `prepareRules` makes stored rules ready, each then has
