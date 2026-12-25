@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { seriesColors } from '@/web/lib/chart-colors';
 import { type ChartGroup, OTHER_KEY } from '@/web/lib/chart-groups';
@@ -196,6 +196,55 @@ it('lists the comparison beside the lines, with gaps for missing data', () => {
     />,
   );
   expect(rowTexts()).toEqual(['Period|Fun|Last year', 'Jan|$5|$7', 'Feb|No data|$9']);
+});
+
+describe('a line chart that opens what is behind it', () => {
+  const lines: ChartGroup[] = [
+    { key: 'in', label: 'In', values: [30, 0] },
+    { key: 'out', label: 'Out', values: [20, 40] },
+  ];
+
+  it('says which line a figure in the table is of', () => {
+    const onSelect = vi.fn();
+    render(<LineSeries label="Money" {...{ formatValue, periods, lines, onSelect }} />);
+    fireEvent.click(screen.getByRole('button', { name: '$20' }));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(periods[0], lines[1]);
+    expect(screen.getByRole('button', { name: '$0' })).toBeTruthy();
+  });
+
+  it('has no button for a figure that cannot be opened', () => {
+    render(
+      <LineSeries
+        label="Money"
+        {...{ formatValue, periods, lines, onSelect: vi.fn() }}
+        canSelect={({ key }, line) => !(key === '2025-02' && line.key === 'in')}
+      />,
+    );
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      '$30',
+      '$20',
+      '$40',
+    ]);
+    expect(rowTexts()).toContain('Feb|$0|$40');
+  });
+
+  it('gives only the period for a click on the drawing', async () => {
+    giveSize();
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 600, 300),
+    );
+    const onSelect = vi.fn();
+    const { container } = render(
+      <LineSeries label="Money" {...{ formatValue, periods, lines, onSelect }} />,
+    );
+    const drawing = container.querySelector('.recharts-wrapper') as HTMLElement;
+    fireEvent.mouseMove(drawing, { clientX: 590, clientY: 100 });
+    await new Promise(requestAnimationFrame);
+    fireEvent.click(drawing, { clientX: 590, clientY: 100 });
+    await waitFor(() => expect(onSelect).toHaveBeenCalled());
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(periods[1]);
+  });
 });
 
 it('gives shares of the positive slices only, and still lists a net refund', () => {

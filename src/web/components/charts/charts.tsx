@@ -48,15 +48,18 @@ function toTable(
   groups: readonly ChartGroup[],
   formatValue: (value: number) => string,
   onSelect?: (selection: ChartSelection) => void,
+  canSelect: (selection: ChartSelection) => boolean = () => true,
 ) {
   return periods.map((period, index) => ({
     ...period,
     cells: groups.map((group) => {
       const value = group.values[index] ?? null;
+      const selection = { period, group };
+      const isOpen = onSelect && value !== null && canSelect(selection);
       return {
         key: group.key,
         text: value === null ? NO_DATA : formatValue(value),
-        onSelect: onSelect && value !== null ? () => onSelect({ period, group }) : undefined,
+        onSelect: isOpen ? () => onSelect(selection) : undefined,
       };
     }),
   }));
@@ -272,11 +275,21 @@ export interface LineSeriesProps extends ChartProps {
   lines: readonly ChartGroup[];
   /** Drawn dashed and in grey, so that it reads as background to the others. */
   comparison?: ChartGroup;
-  onSelect?: (period: ChartPeriod) => void;
+  /** A figure in the table also says which line it is of. A click on the drawing is on none. */
+  onSelect?: (period: ChartPeriod, line?: ChartGroup) => void;
+  /** Leaves out the button of a figure in the table with nothing behind it. */
+  canSelect?: (period: ChartPeriod, line: ChartGroup) => boolean;
 }
 
 /** Movement over time, for example a balance, or spending so far against last month. */
-export function LineSeries({ periods, lines, comparison, onSelect, ...props }: LineSeriesProps) {
+export function LineSeries({
+  periods,
+  lines,
+  comparison,
+  onSelect,
+  canSelect,
+  ...props
+}: LineSeriesProps) {
   const { formatValue, formatTick = formatValue } = props;
   const all = comparison ? [...lines, comparison] : lines;
   const colors = seriesColors(lines);
@@ -291,7 +304,13 @@ export function LineSeries({ periods, lines, comparison, onSelect, ...props }: L
       isEmpty={isBlank(all)}
       legend={all.length > 1 ? looks : []}
       headings={['Period', ...all.map(({ label }) => label)]}
-      rows={toTable(periods, all, formatValue, onSelect && (({ period }) => onSelect(period)))}
+      rows={toTable(
+        periods,
+        all,
+        formatValue,
+        onSelect && (({ period, group }) => onSelect(period, group)),
+        canSelect && (({ period, group }) => canSelect(period, group)),
+      )}
       chart={
         <LineChart
           data={toChartData(periods, all)}
