@@ -282,6 +282,28 @@ or `Math.random()`, and look up earlier records by name. A module may link the b
 its own records through `updateTransactions`, for example to a recurring occurrence, but may not
 change their amounts, dates or categories, because the other modules rely on them.
 
+## Reading bank files
+
+`src/server/features/imports/` turns a file into rows and says what each row is. These parts write
+nothing to the database:
+
+- `decode` finds the encoding and the format, and refuses what is not a bank file.
+- `detectCsv` suggests which column holds what, and lists as `questions` what is only a guess.
+- `parseCsv` and `parseOfx` both give a `ParsedSource`, so nothing after them depends on the format.
+- `compareRows` says of each row whether it is new, seen before, deleted by the owner, or the same
+  as a transaction that is still pending or was entered by hand. The bank's id decides first, then
+  the content (account, date, amount and text, counting repeats), then the same amount within 7 days.
+
+**A row whose content is recorded never claims a transaction entered by hand.** Content is therefore
+compared before amounts, although such a match would otherwise come first. If not, importing a file
+again could take a hand-entered purchase of the same amount in the same week for a row that is
+already there, and the purchase would disappear into it.
+
+**OFX is read by our own code** (`ofx.ts`), not a library. Banks write files that break the standard,
+and the library we tried, `ofx-js`, rejects the whole file over one empty element. It also makes the
+names of elements into the keys of objects, which is not safe with files from elsewhere. Ours reads
+the few elements we need, in one pass, and skips the rest.
+
 ## Web conventions
 
 - Data fetching through TanStack Query. A query key starts with the name of its feature, one of
