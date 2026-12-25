@@ -519,6 +519,15 @@ describe('every line with money is read or named', () => {
     const perCurrency = ['2026-01-05,C,tbd,', '2026-01-04,A,12,00,', '2026-01-03,B,99,00,'];
     const amount = { kind: 'perCurrency', columns: { USD: 3 } } as const;
     expect(unread(file('Date,Name,CAD,USD', ...perCurrency), { amount }).lines).toContain(2);
+    // Where the name says nothing either, the rows that are out of their places do.
+    const strange = ['16/01/2026,A,tbd,-,"961,97"', '15/01/2026,B,5,00,-,966,97'];
+    const last = '14/01/2026,C,400,00,-,971,97';
+    const column = simpleMapping({ dateOrder: 'DMY', decimal: ',' });
+    const left = { ...column, amount: { kind: 'signed', column: 4 } } as const;
+    expect(
+      examine(readTable(file('When,What,Left,Came,Then', ...strange, last), ','), left, today)
+        .questions,
+    ).toContainEqual(expect.objectContaining({ about: 'amount', reason: 'several', lines: [2] }));
     // The word for a direction is not an amount that is missing.
     const bill: CsvMapping['amount'] = { kind: 'typed', column: 3, type: 2, out: ['Bill'], in: [] };
     const placed = file('Date,Name,Debit or credit,Amount', '2026-01-05,C,Bill,5.00');

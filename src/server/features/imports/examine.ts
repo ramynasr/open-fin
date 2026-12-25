@@ -162,20 +162,22 @@ const linesOf = (rows: { line: number }[]) => rows.map(({ line }) => line);
  * in them. Names say little about that: only those of balances and of numbers such as that of a
  * cheque rule it out.
  */
-function findRivals({ body, mapping, columns }: File) {
+function findRivals({ table, body, mapping, columns }: File) {
   const { amount, payee, memo, category, tags } = mapping;
   const own = amountColumns(amount);
   const isNamed = own.length > 0 && own.every((index) => isAmountName(columns[index]?.header));
   const texts = new Set([...payee, ...memo, category, tags]);
+  const lines = table.slice(mapping.skipRows + (mapping.hasHeader ? 1 : 0));
   return columns.flatMap(({ index, header, isDate, isCode, hasNumbers }) => {
     if (own.includes(index) || isBalanceName(header)) return [];
     // Without a name that tells, a column of zeros can be the one with the money too.
     const isSame = isNamed ? isAmount : readsAsNumber;
     const isOther = isDate || isCode || (texts.has(index) && !hasNumbers);
     const holdsMoney = isOther ? isMoneyText : isSame;
-    // In a column of numbers, anything else stands for one that is not known yet. A name for the
-    // amount says that it is one, also where the cells of most rows are out of their places.
-    const isExpected = hasNumbers || (isAmountName(header) && index !== typeOf(amount));
+    // Among numbers, anything else stands for one that is not known yet. The name can say that it is
+    // one too, and so can the rows whose cells are out of their places.
+    const isMoneyName = isAmountName(header) && index !== typeOf(amount);
+    const isExpected = hasNumbers || isMoneyName || (!isOther && isMostlyNumbers(lines, index));
     const isUnclear = (text: string) =>
       isExpected && isFilled(text) && !readsAsNumber(text) && (hasNumbers || !wordWay(text));
     const isRival = (text: string) => holdsMoney(text) || isUnclear(text);
@@ -185,6 +187,11 @@ function findRivals({ body, mapping, columns }: File) {
   });
 }
 type Rivals = ReturnType<typeof findRivals>;
+
+function isMostlyNumbers(lines: string[][], index: number) {
+  const filled = lines.flatMap((cells) => textOf(cells, index) ?? []);
+  return filled.filter(readsAsNumber).length * 2 > filled.length;
+}
 
 const typeOf = (amount: CsvMapping['amount']) => (amount?.kind === 'typed' ? amount.type : null);
 
