@@ -401,13 +401,14 @@ const Total = ({
   </div>
 );
 
-/** An import that is saved, or was undone. */
+/** An import that is saved, was undone, or lost its file in a restore. */
 function Finished({ batch }: { batch: SavedImport }) {
   const { status, counts, accountIds, firstDate, lastDate, committedAt, undoneAt, kept } = batch;
   const slow = useSlowRules(batch);
   const accounts = useReference().data?.accounts;
   const { ask, isAsking, dialog } = useUndo();
   const isIn = status === 'committed';
+  const isLost = status === 'failed';
   const dates =
     firstDate && lastDate ? { kind: 'fixed' as const, from: firstDate, to: lastDate } : null;
   const on = (time: string | null) => (time ? ` on ${formatMoment(time)}` : '');
@@ -417,11 +418,17 @@ function Finished({ batch }: { batch: SavedImport }) {
       description={describeDays(firstDate, lastDate) ?? undefined}
       actions={<AllImports />}
     >
-      <Panel title={isIn ? `Imported${on(committedAt)}` : `Undone${on(undoneAt)}`}>
+      <Panel
+        title={
+          isLost ? 'Upload it again' : isIn ? `Imported${on(committedAt)}` : `Undone${on(undoneAt)}`
+        }
+      >
         <p>
-          {isIn
-            ? counts && `${describeCounts(counts)}.`
-            : `What it added is gone${kept > 0 ? `, apart from ${plural(kept, 'transaction')} you had changed and chose to keep` : ''}. You can import the file again.`}
+          {isLost
+            ? 'This import was waiting for you when the backup was made. A backup leaves out files that wait, because they have whole account numbers in them. Nothing from it was saved.'
+            : isIn
+              ? counts && `${describeCounts(counts)}.`
+              : `What it added is gone${kept > 0 ? `, apart from ${plural(kept, 'transaction')} you had changed and chose to keep` : ''}. You can import the file again.`}
         </p>
         {isIn && slow && <p>{slow}</p>}
         <div className="flex flex-wrap gap-2">

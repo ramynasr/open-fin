@@ -18,6 +18,7 @@ import { settings, syncConnections } from '../../../db/schema/index.ts';
 import { type CheckedBackup, dataVersionHeader } from '../../../shared/data.ts';
 import { newId } from '../../../shared/ids.ts';
 import { addAccount, addTransaction, requester, testApp } from '../../lib/testing.ts';
+import { importCalls } from '../imports/testing.ts';
 import { exportedTables } from './export.ts';
 import { nameForReplaced, removeLeftovers } from './files.ts';
 import { checkUpload } from './service.ts';
@@ -79,6 +80,61 @@ describe('a backup', () => {
     expect(leftovers()).toHaveLength(1);
     await body?.cancel();
     await vi.waitFor(() => expect(leftovers()).toEqual([]));
+  });
+});
+
+describe('a file whose import waits', () => {
+  const number = '9988-7766554';
+  /** Long enough for its preview to fill many pages of the database. */
+  const file = (of = number) =>
+    ['Account Number,Date,Description,Amount']
+      .concat(Array.from({ length: 400 }, (_, i) => `${of},2026-03-02,KETTLE ${i},-${i + 1}.00`))
+      .join('\n')
+      .concat('\n');
+
+  it('is not in a backup or an export, also not in what is left of earlier ones', async () => {
+    const { app, db, path, backup } = fileApp();
+    const accountId = addAccount(db, { name: 'Everyday' }).id;
+    const { upload, commit, setUp } = importCalls(() => ({ app, accountId }));
+    await commit((await upload(file('5544-3322110'))).id);
+    const { id, routes } = await upload(file(), null);
+    // A preview that grows moves to other pages, and leaves a copy in the old ones.
+    const [{ key, currency } = { key: '', currency: null }] = routes;
+    await setUp(id, { routes: [{ key, currency, accountId }] });
+
+    const copy = databaseIn(await backup());
+    const text = await (await app.request('/api/data/export')).text();
+    for (const secret of [number, '5544-3322110']) {
+      expect(copy.includes(secret), secret).toBe(false);
+      expect(text.includes(secret), secret).toBe(false);
+    }
+    const { tables } = JSON.parse(text);
+    expect(tables.importBatches).toMatchObject([
+      { status: 'committed' },
+      { id, status: 'failed', preview: null },
+    ]);
+    // It still waits here.
+    expect(
+      readFileSync(path).includes(number) || readFileSync(`${path}-wal`).includes(number),
+    ).toBe(true);
+    expect(await (await app.request(`/api/imports/${id}`)).json()).toMatchObject({
+      status: 'preview',
+    });
+  });
+
+  it('has to be uploaded again after a restore, which takes the place of the old import', async () => {
+    const { app, db, call, upload: send, backup } = fileApp();
+    const accountId = addAccount(db, { name: 'Everyday' }).id;
+    const imports = importCalls(() => ({ app, accountId }));
+    const { id } = await imports.upload(file());
+    const checked = await (await send(await backup())).json();
+    expect((await call('POST', `/restore/${checked.id}`)).status).toBe(204);
+    const list = async () => (await imports.call<{ items: object[] }>('GET', '')).items;
+    expect(await list()).toMatchObject([{ id, status: 'failed', fileName: 'own.csv' }]);
+    expect(await imports.call('GET', `/${id}`)).toMatchObject({ status: 'failed' });
+    const again = await imports.upload(file());
+    expect(again.counts?.added).toBe(400);
+    expect(await list()).toMatchObject([{ id: again.id, status: 'preview' }]);
   });
 });
 
