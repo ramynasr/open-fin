@@ -137,6 +137,7 @@ test('the keyboard alone gets from a report to a month, the lines and the regist
   await page.goBack();
   await page.getByRole('link', { name: 'Back to Spending' }).press('Enter');
   await expect(page).toHaveURL(`/spending?period=${lastMonth}`);
+  await expect(page.getByRole('main')).toBeFocused();
   expect(own.length).toBeGreaterThan(0);
 });
 

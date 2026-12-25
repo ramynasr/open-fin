@@ -354,9 +354,13 @@ describe('the way back', () => {
     expect(page.search().date).toBe('2026-04-01..2026-04-30');
     await waitFor(() => expect(card(/^Spent, /)).toContain('$120.00'));
     expect(document.activeElement).toBe(document.querySelector('main'));
-    fireEvent.click(screen.getByRole('link', { name: 'Back to Spending' }));
+    const link = screen.getByRole('link', { name: 'Back to Spending' });
+    link.focus();
+    fireEvent.click(link);
     await heading('Spending');
     expect(page.href()).toBe('/spending?period=2026-04&view=shares&compare=none');
+    // The link is gone with its page.
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector('main')));
   });
 
   it('moves with today when the period on the spending page does', async () => {

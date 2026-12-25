@@ -1,4 +1,5 @@
 import { useNavigate, useRouter } from '@tanstack/react-router';
+import type { MouseEvent } from 'react';
 import { type DateRangeSpec, monthKey } from '@/shared/dates';
 import {
   type DetailGrouping,
@@ -132,6 +133,19 @@ export function useOpenDetail() {
     // What was pressed is gone with its page, so the keyboard goes on from the top of the new one.
     void navigate(detailLink({ ...target, back })).then(focusPage);
 }
+
+/** Goes back to where a detail was opened from. For the `onClick` of the `Link` that leads there. */
+export function useGoBack() {
+  const navigate = useNavigate();
+  return (event: MouseEvent, { to, search }: Pick<LinkBack, 'to' | 'search'>) => {
+    // A new tab or window is for the browser to open.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    // The link is gone with its page, so the keyboard goes on from the top of the other one.
+    void navigate({ to, search }).then(focusPage);
+  };
+}
+type LinkBack = NonNullable<ReturnType<typeof backLink>>;
 
 /** Where a detail was opened from, for a `Link`. */
 export function backLink(back: string | undefined) {

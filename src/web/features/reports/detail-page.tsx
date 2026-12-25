@@ -21,6 +21,7 @@ import {
   detailLink,
   findItem,
   readDetailSearch,
+  useGoBack,
   wholeReport,
 } from './detail-search';
 import { DetailSection, monthsOf } from './detail-section';
@@ -75,6 +76,7 @@ function ItemPage({ item, reference }: { item: DetailItem; reference: Reference 
   const show = (own: OwnParams) => change((previous) => previous, own);
   const target = { by, key, type, filter, excluded, back };
   const origin = backLink(back);
+  const goBack = useGoBack();
   return (
     <PageShell
       title={name}
@@ -84,6 +86,7 @@ function ItemPage({ item, reference }: { item: DetailItem; reference: Reference 
           <Link
             to={origin.to}
             search={origin.search}
+            onClick={(event) => goBack(event, origin)}
             className={cn(buttonVariants({ variant: 'outline' }))}
           >
             <ArrowLeft aria-hidden /> {origin.label}
