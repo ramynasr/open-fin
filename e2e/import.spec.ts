@@ -411,6 +411,20 @@ test('what a file does not say is asked, and nothing is saved before', async ({
   await expect(page).toHaveURL(/transactions\?account=[\w-]+&date=2026-04-03\.\.2026-04-06/);
   await expect(page.getByText('Granite Gym')).toBeVisible();
   await expect(page.getByText('3 transactions')).toBeVisible();
+
+  // The next one like it does not say whose it is either, so its account is only suggested.
+  await page.goto(`${url}/settings/import`);
+  const next = [lines[0], '07/04/2026,LANTERN BOOKS,8.00,Achat', '08/04/2026,PAY,9.00,Virement'];
+  await page.getByLabel('Statement file').setInputFiles({
+    ...{ name: 'next.csv', mimeType: 'text/csv', buffer: Buffer.from(next.join('\n')) },
+  });
+  await expect(open).toContainText('Choose an account');
+  expect(await overflowOf(page)).toBe(0);
+  await page.getByRole('button', { name: `Use ${name}` }).click();
+  await expect(open).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Account for This file' })).toBeFocused();
+  await page.getByRole('button', { name: 'Import 2 transactions' }).click();
+  await expect(page.getByText('2 added.')).toBeVisible();
 });
 
 test('a file of two accounts is asked about for each, and names what cannot be read', async ({

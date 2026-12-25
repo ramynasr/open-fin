@@ -1,0 +1,172 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { accounts, transactions } from '../../../db/schema/index.ts';
+import type { ImportBatch, ImportPreview } from '../../../shared/imports.ts';
+import { addAccount, testApp } from '../../lib/testing.ts';
+import { scanFolder } from './folder.ts';
+import { importCalls, negates, openIn, simpleMapping } from './testing.ts';
+
+/* Which account a file goes to that nobody uploaded for one. */
+
+let { app, db } = testApp();
+let accountId: string;
+let other: string;
+beforeEach(() => {
+  ({ app, db } = testApp());
+  accountId = addAccount(db, { name: 'Everyday' }).id;
+  other = addAccount(db, { name: 'Rainy days', type: 'savings' }).id;
+});
+const { call, upload, commit, confirm, setUp } = importCalls(() => ({ app, accountId }));
+
+/** Says where the only account in a file goes. */
+const choose = ({ id, routes }: ImportPreview, accountId: string) =>
+  setUp(id, { routes: routes.map(({ key, currency }) => ({ key, currency, accountId })) });
+const saved = () => db.select().from(transactions).all().length;
+
+describe('a file with the number of an account that is new here', () => {
+  const file = (key: string, day: string) =>
+    `Account Number,Date,Description,Amount\n${key},${day},TINY KETTLE,-4.75\n${key},${day},PAY,20.00\n`;
+  const teach = async () =>
+    commit((await choose(await upload(file('1234567-0001', '2026-03-02'), null), accountId)).id);
+
+  it.each(['1234567-0002', 'Holidays'])(
+    'is not given the account of the last one like it, and asks (%s)',
+    async (key) => {
+      await teach();
+      const known = await upload(file('1234567-0001', '2026-03-09'), null);
+      expect(known).toMatchObject({ mappingFrom: 'profile', routes: [{ accountId }] });
+
+      const preview = await upload(file(key, '2026-03-09'), null);
+      expect(preview.routes).toHaveLength(1);
+      expect(preview.routes[0]).not.toHaveProperty('accountId');
+      // It is another account, so the one of the last file is no good guess either.
+      expect(preview.routes[0]).not.toHaveProperty('suggestedId');
+      expect(openIn(preview)).toContain('account missing');
+      // The owner says otherwise.
+      const chosen = await choose(preview, accountId);
+      expect(chosen.routes).toMatchObject([{ accountId }]);
+    },
+  );
+
+  it('goes to the account that the owner uploads it for', async () => {
+    await teach();
+    const preview = await upload(file('1234567-0002', '2026-03-09'), other);
+    expect(preview.routes).toMatchObject([{ accountId: other }]);
+  });
+
+  it('is never saved by the watched folder', async () => {
+    await teach();
+    const path = mkdtempSync(join(tmpdir(), 'openfin-routing-'));
+    onTestFinished(() => rmSync(path, { recursive: true, force: true }));
+    await call('PUT', '/folder', { path, autoSave: true, moveDone: false });
+    writeFileSync(join(path, 'known.csv'), file('1234567-0001', '2026-03-09'));
+    writeFileSync(join(path, 'new.csv'), file('1234567-0002', '2026-03-09'));
+    for (const now of [1_800_000_000_000, 1_800_000_005_000]) await scanFolder(db, now);
+    const { items } = await call<{ items: ImportBatch[] }>('GET', '');
+    const found = items.map(({ fileName, status, accountIds }) => [fileName, status, accountIds]);
+    expect(found).toContainEqual(['known.csv', 'committed', [accountId]]);
+    expect(found).toContainEqual(['new.csv', 'preview', []]);
+    expect(saved()).toBe(4);
+  });
+
+  it('stays with the account that was chosen when it is then read without the number', async () => {
+    // The owner said for the first account that the number is in a column that has no such name.
+    const text = (key: string) => `Ref,Date,Description,Amount\n${key},2026-03-02,KETTLE,-4.75\n`;
+    const first = await upload(text('1234567-0001'));
+    const mapping = simpleMapping({
+      date: 1,
+      payee: [2],
+      amount: { kind: 'signed', column: 3 },
+      accountKey: [0],
+    });
+    await confirm(first.id, { mapping });
+    await commit(first.id);
+    const next = await upload(text('1234567-0002'), null);
+    expect(next.routes[0]).not.toHaveProperty('accountId');
+    const chosen = await choose(next, other);
+    expect(chosen).toMatchObject({ mappingFrom: 'detected', routes: [{ accountId: other }] });
+  });
+});
+
+describe('a file that names no account', () => {
+  const file = (day: string) =>
+    `Date,Description,Amount\n${day},TINY KETTLE,4.75\n${day},PAY,-20.00\n`;
+  /** The owner said that this file has its signs the other way round. */
+  async function teach() {
+    const { id, mapping } = await upload(file('2026-03-02'));
+    await confirm(id, { mapping: { ...mapping, negate: true } });
+    await commit(id);
+  }
+
+  it('suggests the account of the last one like it, for the owner to agree to', async () => {
+    await teach();
+    const preview = await upload(file('2026-03-09'), null);
+    expect(preview).toMatchObject({ accountIds: [], routes: [{ suggestedId: accountId }] });
+    expect(preview.routes[0]).not.toHaveProperty('accountId');
+    expect(openIn(preview)).toContain('account missing');
+
+    const chosen = await choose(preview, accountId);
+    expect(chosen).toMatchObject({ mappingFrom: 'profile', blockers: [], routes: [{ accountId }] });
+    expect(chosen.routes[0]).not.toHaveProperty('suggestedId');
+    expect(negates(chosen.mapping)).toBe(true);
+  });
+
+  it('is read afresh for another account, and asks which way its money went', async () => {
+    await teach();
+    const chosen = await choose(await upload(file('2026-03-09'), null), other);
+    expect(chosen).toMatchObject({ mappingFrom: 'detected', routes: [{ accountId: other }] });
+    expect(negates(chosen.mapping)).toBe(false);
+    expect(openIn(chosen)).toEqual(['sign unproven']);
+  });
+
+  it('asks nothing when it is uploaded for the account', async () => {
+    await teach();
+    expect(await upload(file('2026-03-09'))).toMatchObject({
+      ...{ mappingFrom: 'profile', blockers: [], routes: [{ accountId }] },
+    });
+  });
+
+  it('keeps the suggestion while the owner changes how it is read', async () => {
+    await teach();
+    const { id, mapping } = await upload(file('2026-03-09'), null);
+    const next = await setUp(id, { mapping: { ...mapping, negate: false } });
+    expect(next).toMatchObject({ mappingFrom: 'owner', routes: [{ suggestedId: accountId }] });
+  });
+
+  it('suggests no account that is gone or has another currency by now', async () => {
+    await teach();
+    const { id } = await upload(file('2026-03-09'), null);
+    const inDollars = `Date,Description,Amount,Currency\n2026-03-02,KETTLE,-4.75,CAD\n`;
+    await commit((await upload(inDollars)).id);
+    const next = await upload(inDollars.replace('CAD', 'USD'), null);
+    expect(next.routes[0]).not.toHaveProperty('suggestedId');
+    db.delete(transactions).run();
+    db.delete(accounts).where(eq(accounts.id, accountId)).run();
+    const { routes } = await call<ImportPreview>('GET', `/${id}`);
+    expect(routes[0]).not.toHaveProperty('suggestedId');
+  });
+});
+
+describe('the days in a file with the names of a bank that Open Fin knows', () => {
+  const file = (...days: string[]) =>
+    ['Date,Transaction,Description,Amount,Balance']
+      .concat(days.map((day, index) => `${day},SPEND,KETTLE,-1.00,${99 - index}.00`))
+      .join('\n')
+      .concat('\n');
+
+  it('are read when the bank’s own order cannot, and are asked about', async () => {
+    const preview = await upload(file('03/05/2026', '03/06/2026'));
+    expect(preview.proposed).toMatchObject({ new: 2, invalid: 0 });
+    expect(preview).toMatchObject({ firstDate: '2026-03-05', lastDate: '2026-03-06' });
+    expect(openIn(preview)).toContain('dateOrder unproven');
+  });
+
+  it('are read in the bank’s order when that fits', async () => {
+    const preview = await upload(file('2026-03-05', '2026-03-06'));
+    expect(preview).toMatchObject({ firstDate: '2026-03-05', bank: { name: 'Wealthsimple' } });
+    expect(openIn(preview)).not.toContain('dateOrder unproven');
+  });
+});

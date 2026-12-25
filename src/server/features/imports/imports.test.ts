@@ -433,8 +433,10 @@ describe('the mapping', () => {
     const { id } = await upload('signed.csv');
     await setUp(id, { mapping });
     await commit(id, { profileName: 'My bank' });
-    // The account comes with it.
-    const next = await upload('signed-later.csv', null);
+    // The account is suggested, as the file does not name it.
+    const { id: later, routes } = await upload('signed-later.csv', null);
+    expect(routes).toMatchObject([{ suggestedId: accountId }]);
+    const next = await setUp(later, { routes: [{ key: '', currency: null, accountId }] });
     expect(next).toMatchObject({
       ...{ mappingFrom: 'profile', profileName: 'My bank', mapping },
       ...{ accountIds: [accountId], counts: { added: 3, duplicate: 2 } },

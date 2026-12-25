@@ -175,11 +175,19 @@ describe('the file of', () => {
       ...{ blockers: [], bank: { name: bank } },
       counts: { ...nothing, duplicate: rows.length },
     });
-    // The account is known from the last time, unless only the account tells whose file it is.
+    // The account is known by its number. Without one, the last account is suggested, unless only
+    // the account tells whose file it is.
     const { routes, blockers } = await upload(nameOf(id), null);
     const isCommon = csvProfiles.some((one) => one.id === id && one.isCommon && one.row);
-    if (isCommon) expect(blockers).toContainEqual(expect.objectContaining({ about: 'account' }));
-    else expect([routes[0]?.accountId, blockers]).toEqual([account, []]);
+    const [route] = routes;
+    if (route?.key) expect([route.accountId, blockers]).toEqual([account, []]);
+    else {
+      expect(blockers).toContainEqual(expect.objectContaining({ about: 'account' }));
+      expect([route?.accountId, route?.suggestedId]).toEqual([
+        undefined,
+        isCommon ? undefined : account,
+      ]);
+    }
     expect(saved()).toHaveLength(rows.length);
   });
 

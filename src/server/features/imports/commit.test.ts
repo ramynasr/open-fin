@@ -685,7 +685,7 @@ describe('what the owner said about a file', () => {
     await confirm(id, { mapping: { ...mapping, negate: true } });
     await commit(id);
     const next = await upload(file('2'), null);
-    expect(next).toMatchObject({ mappingFrom: 'profile', accountIds: [card] });
+    expect(next).toMatchObject({ mappingFrom: 'profile', routes: [{ suggestedId: card }] });
     const [route] = next.routes;
     const moved = { key: route?.key, currency: route?.currency, accountId };
     const setup = await setUp(next.id, { routes: [moved] });

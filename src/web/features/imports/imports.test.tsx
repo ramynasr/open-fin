@@ -227,6 +227,23 @@ describe('a waiting import', () => {
     );
   });
 
+  it('suggests the account of the last file like it, which one press agrees to', async () => {
+    const { accountId: _, ...route } = preview.routes[0] ?? expect.fail('no route');
+    const routes = [{ ...route, suggestedId: testId(1) }];
+    const start = { ...preview, routes, blockers: [blocker('account', 'missing', [])] };
+    const changes = open(start, ({ method }) => (method === 'PUT' ? preview : undefined));
+    const use = await screen.findByRole('button', { name: 'Use Everyday' });
+    expect(screen.getByText(/last file like this one went to Everyday/)).toBeTruthy();
+    expect(await isHeld()).toBe(true);
+    use.focus();
+    fireEvent.click(use);
+    const chosen = { key: '', currency: null, accountId: testId(1) };
+    await waitFor(() => expect(body(changes)).toEqual({ ...seen, routes: [chosen] }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Use Everyday' })).toBeNull());
+    const picker = screen.getByRole('combobox', { name: /^Account for This file/ });
+    await waitFor(() => expect(document.activeElement).toBe(picker));
+  });
+
   it('finds, chooses and adds categories', async () => {
     const other = { rows: 1, categoryId: null, create: false, canCreate: true };
     const categories = [
