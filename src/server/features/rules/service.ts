@@ -5,6 +5,7 @@ import {
   doesSomething,
   goneRecords,
   type KnownRecords,
+  mostRules,
   type RuleCreate,
   type RuleItem,
   type RuleProblem,
@@ -84,6 +85,11 @@ function checkRecords(db: Db, { conditions = {}, actions = {} }: Partial<RuleCre
 export function createRule(db: Db, { place, ...values }: RuleCreate): RuleItem {
   return db.transaction((tx) => {
     checkRecords(tx, values);
+    if (tx.select({ id: rules.id }).from(rules).all().length >= mostRules) {
+      fail(422, `There can be at most ${mostRules} rules. Put some of them together first.`, {
+        code: 'too_many_rules',
+      });
+    }
     const edge =
       place === 'first'
         ? sql`(select coalesce(min(position), 0) - 1 from ${rules})`

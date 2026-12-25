@@ -1,5 +1,5 @@
 import { isNull } from 'drizzle-orm';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Database } from '../../../db/client.ts';
 import { rules, transactions, transactionTags } from '../../../db/schema/index.ts';
 import { seedBase } from '../../../db/seed/base.ts';
@@ -64,7 +64,7 @@ describe('random rules over random transactions', () => {
   const some = <T>(items: readonly T[], chance = 0.4) => items.filter(() => random() < chance);
   const maybe = <T extends object>(values: T, chance = 0.4) => (random() < chance ? values : {});
 
-  it.each(Array.from({ length: 40 }, (_, round) => round))('do what was shown (%i)', () => {
+  it.each(Array.from({ length: 40 }, (_, round) => round))('do what was shown (%i)', async () => {
     const db = createTestDb();
     const accountIds = ['A', 'B'].map((name) => addAccount(db, { name }).id);
     const kinds = ['expense', 'income', 'transfer', 'transfer'] as const;
@@ -141,11 +141,11 @@ describe('random rules over random transactions', () => {
 
     const run = { overwriteManual: random() < 0.3, ...maybe({ ruleId: pick(ids) }, 0.3) };
     const before = readAll(db);
-    const preview = previewRules(db, run);
+    const preview = await previewRules(db, run);
     expect(readAll(db), 'a preview changes nothing').toEqual(before);
     // With no more rows than samples each time, all of them can be compared.
     const shown = new Map(preview.samples.map((sample) => [sample.transactionId, sample]));
-    const { counts, changedIds } = applyRules(db, { ...run, token: preview.token });
+    const { counts, changedIds } = await applyRules(db, { ...run, token: preview.token });
     expect(preview).toMatchObject(counts);
     expect(counts.matched).toBe(counts.changed + counts.kept + counts.unchanged);
     expect(changedIds).toHaveLength(counts.changed);
@@ -295,8 +295,8 @@ describe('rows on their way in', () => {
     const { id } = addTransaction(db, {
       ...{ accountId, amount: 900, originalDescription: 'FROM SAVINGS' },
     });
-    const { token } = previewRules(db, { overwriteManual: false });
-    applyRules(db, { overwriteManual: false, token });
+    const { token } = await previewRules(db, { overwriteManual: false });
+    await applyRules(db, { overwriteManual: false, token });
     const row = db.query.transactions.findFirst({ where: (t, { eq }) => eq(t.id, id) }).sync();
     expect(row).toMatchObject({
       ...{ categoryId: moves, excludeFromPlan: false, excludeFromReports: true },
@@ -313,6 +313,29 @@ describe('rows on their way in', () => {
     deleteRule(db, id);
   });
 
+  it('get an exclusion that a rule names, also where the file said otherwise', async () => {
+    const named = { categoryId: moves, excludeFromPlan: true };
+    const { id } = addRule(db, { conditions, actions: named, place: 'first' });
+    const drafts = await bring(
+      draft({ excludeFromPlan: false, excludeFromReports: false }),
+      draft({ excludeFromReports: false }),
+      draft(),
+    );
+    deleteRule(db, id);
+    for (const { payeeName: _, externalId: __, ruleIds: ___, ...values } of drafts) {
+      expect(createTransaction(db, values, 'import')).toMatchObject({
+        ...{ ...named, excludeFromReports: true },
+        derivedExclusions: [...exclusionFields],
+      });
+    }
+  });
+
+  it('keep what the owner chose in the preview', async () => {
+    const chosen = { categoryId: null, payeeName: 'Mine' };
+    const [row] = await bring(draft({ ...chosen, manualFields: ['category', 'payee'] }));
+    expect(row).toMatchObject({ ...chosen, tagIds: [tagId], notes: 'Bread' });
+  });
+
   it('count for their rules once they are saved', async () => {
     const counts = () => listRules(db).map(({ matchCount }) => matchCount);
     const before = counts();
@@ -324,7 +347,7 @@ describe('rows on their way in', () => {
   });
 });
 
-it('changes more rows at once than SQLite takes parameters', { timeout: 30_000 }, () => {
+it('changes more rows at once than SQLite takes parameters', { timeout: 30_000 }, async () => {
   const db = createTestDb();
   const accountId = addAccount(db).id;
   const categoryId = addCategory(db, 'Food').id;
@@ -337,9 +360,119 @@ it('changes more rows at once than SQLite takes parameters', { timeout: 30_000 }
     }
   });
   addRule(db, { conditions: { accountIds: [accountId] }, actions: { categoryId } });
-  const { token } = previewRules(db, { overwriteManual: false });
-  expect(applyRules(db, { overwriteManual: false, token }).counts.changed).toBe(35_000);
+  const { token } = await previewRules(db, { overwriteManual: false });
+  const { counts } = await applyRules(db, { overwriteManual: false, token });
+  expect(counts.changed).toBe(35_000);
   const left = isNull(transactions.categoryId);
   expect(db.select().from(transactions).where(left).all()).toEqual([]);
   expect(db.select().from(rules).get()?.matchCount).toBe(35_000);
+});
+
+describe('rules that take long', () => {
+  const db = createTestDb();
+  const accountId = addAccount(db).id;
+  const random = randomFor('long texts');
+  const letters = 'ABCDEFGHIJKLM';
+  const text = () =>
+    Array.from({ length: 200 }, () => letters[Math.floor(random() * letters.length)]).join('');
+  const texts = Array.from({ length: 10_000 }, text);
+  // As large as a rule may be, on texts that keep every way through it open.
+  const slow = {
+    conditions: {
+      payee: { field: 'original', match: 'regex', groups: Array(20).fill(['[a-m].{25}!']) },
+    },
+    actions: { reviewed: true },
+  };
+  const quick = {
+    conditions: { payee: { field: 'original', match: 'starts_with', groups: [['a']] } },
+    actions: { addNote: 'Quick' },
+  };
+  let ids: string[] = [];
+  beforeAll(() => {
+    db.transaction((tx) => {
+      for (const originalDescription of texts) {
+        const values = { accountId, date: '2026-03-10', amount: -100, originalDescription };
+        tx.insert(transactions).values(values).run();
+      }
+    });
+    ids = Array.from({ length: 20 }, () => addRule(db, slow).id);
+    addRule(db, quick);
+  });
+
+  /** The longest time in which nothing else got its turn. */
+  const longestWait = async (work: () => Promise<unknown>) => {
+    let [longest, last, isOver] = [0, performance.now(), false];
+    const tick = () => {
+      const now = performance.now();
+      longest = Math.max(longest, now - last);
+      last = now;
+      if (!isOver) setImmediate(tick);
+    };
+    tick();
+    await work();
+    isOver = true;
+    return Math.max(longest, performance.now() - last);
+  };
+
+  // The limits are generous, for a busy machine. By itself, it takes about a tenth of them.
+  it('are refused in a run, and let others through until then', { timeout: 30_000 }, async () => {
+    const start = performance.now();
+    const waited = await longestWait(async () => {
+      const { app } = testApp({ db });
+      const call = requester(app, '/api/rules');
+      const { status, body } = await call('POST', '/preview', {});
+      expect([status, body.error.code]).toEqual([422, 'rule_too_slow']);
+      expect(body.error.details).toEqual({ ruleId: ids[0] });
+      const applied = await call('POST', '/apply', { token: 'x' });
+      expect(applied.body.error.code).toBe('rule_too_slow');
+    });
+    expect(waited).toBeLessThan(3000);
+    expect(performance.now() - start).toBeLessThan(20_000);
+  });
+
+  it('are left out of an import, which goes on', { timeout: 60_000 }, async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const drafts = texts.slice(0, 5000).map((originalDescription): DraftTransaction => {
+      const values = { date: '2026-03-10', amount: -100, status: 'cleared' as const, tagIds: [] };
+      return { accountId, ...values, originalDescription, payeeName: null };
+    });
+    const slowRuleIds: string[] = [];
+    const waited = await longestWait(() => emit('import.normalise', { db, drafts, slowRuleIds }));
+    expect(waited).toBeLessThan(3000);
+    expect(slowRuleIds).toEqual(ids);
+    expect(warn).toHaveBeenCalledTimes(ids.length);
+    warn.mockRestore();
+    const isQuick = (text: string | null) => text?.startsWith('A');
+    for (const { originalDescription, notes, reviewed } of drafts) {
+      expect([notes, reviewed]).toEqual([
+        isQuick(originalDescription) ? 'Quick' : undefined,
+        undefined,
+      ]);
+    }
+  });
+});
+
+it('sees what is written while it works something out', async () => {
+  const db = createTestDb();
+  const accountId = addAccount(db).id;
+  const [food, fun] = [addCategory(db, 'Food').id, addCategory(db, 'Fun').id];
+  const add = () => addTransaction(db, { accountId, amount: -1, originalDescription: 'X' }).id;
+  const list = [add(), add(), add()];
+  addRule(db, { conditions: { accountIds: [accountId] }, actions: { categoryId: food } });
+  const run = { overwriteManual: false };
+  const { token } = await previewRules(db, run);
+  const categoryOf = (id: string) => readAll(db).get(id)?.categoryId;
+
+  // It has read everything by the time it first lets others go on.
+  const applying = applyRules(db, { ...run, token });
+  addPayee(db, 'Somebody else');
+  expect((await applying).counts.changed, 'nothing that matters').toBe(3);
+  updateTransactions(db, list, { categoryId: null }, 'import');
+
+  const next = await previewRules(db, run);
+  const outdated = applyRules(db, { ...run, token: next.token });
+  const [first = '', second = ''] = list;
+  updateTransactions(db, [first], { categoryId: fun }, 'manual');
+  await expect(outdated).rejects.toMatchObject({ status: 409 });
+  expect([categoryOf(first), categoryOf(second)]).toEqual([fun, null]);
 });

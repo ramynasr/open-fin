@@ -1,23 +1,36 @@
 import { and, eq, isNull, or } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { accounts, categories, tags, transactions } from '../../../db/schema/index.ts';
-import type { TransactionCreate, TransactionUpdate } from '../../../shared/transactions.ts';
+import type {
+  PartInput,
+  TransactionCreate,
+  TransactionUpdate,
+} from '../../../shared/transactions.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { payeeIdFor } from '../../lib/payees.ts';
-import { createTransaction, updateTransactions } from '../../lib/transactions.ts';
+import {
+  createTransaction,
+  refuseOutdated,
+  setParts,
+  updateTransactions,
+} from '../../lib/transactions.ts';
 import { dropStaleLinks, readTransfers, rememberLinks } from './links.ts';
 
 /** Turns the name of the payee into its id, and refuses ids of records that do not exist. */
 export function resolve<T extends TransactionUpdate>(db: Db, { payeeName, ...values }: T) {
-  const { accountId, categoryId, tagIds = [], addTagIds = [] } = values;
+  const { accountId, tagIds = [], addTagIds = [], parts = [] } = values;
   if (accountId && !db.select().from(accounts).where(eq(accounts.id, accountId)).get()) {
     fail(422, 'That account no longer exists');
   }
-  if (categoryId && !db.select().from(categories).where(eq(categories.id, categoryId)).get()) {
-    fail(422, 'That category no longer exists');
-  }
-  const wanted = new Set([...tagIds, ...addTagIds]);
+  const chosen = new Set([values, ...parts].flatMap(({ categoryId }) => categoryId ?? []));
+  const found = db.select().from(categories).where(inIds(categories.id, chosen)).all();
+  if (found.length < chosen.size) fail(422, 'That category no longer exists');
+  const wanted = new Set([
+    ...tagIds,
+    ...addTagIds,
+    ...parts.flatMap((part) => [...(part.tagIds ?? []), ...(part.addTagIds ?? [])]),
+  ]);
   if (db.select().from(tags).where(inIds(tags.id, wanted)).all().length < wanted.size) {
     fail(422, 'One of the tags no longer exists');
   }
@@ -40,22 +53,65 @@ export const addTransaction = (db: Db, values: TransactionCreate): string =>
 export function changeTransaction(db: Db, id: string, changes: TransactionUpdate): string[] {
   return db.transaction((tx) => {
     const row = findTransaction(tx, id);
-    const moves = (['date', 'amount', 'accountId'] as const).some(
-      (key) => changes[key] !== undefined && changes[key] !== row[key],
-    );
-    if (moves && isLinked(tx, id)) {
-      fail(422, 'The date, amount and account of a linked transfer belong to both of its sides', {
-        code: 'linked_transfer',
-      });
+    const { amountBefore, partsBefore, ...wanted } = changes;
+    // First, because anything else that is wrong may come from that.
+    if (amountBefore !== undefined && partsBefore) {
+      refuseOutdated(tx, id, { amount: amountBefore, parts: partsBefore });
     }
-    const { excludeFromPlan, excludeFromReports, ...rest } = resolve(tx, changes);
+    keepLinkedSides(tx, row, wanted);
+    const { parts, excludeFromPlan, excludeFromReports, ...rest } = resolve(tx, wanted);
     const changed = [
+      ...(parts ? replaceParts(tx, id, parts, rest.amount) : []),
       ...updateTransactions(tx, [id], rest, 'manual'),
       ...updateTransactions(tx, [id], { excludeFromPlan, excludeFromReports }, 'manual'),
     ];
     return [...new Set(changed)];
   });
 }
+
+/** The exclusions of existing parts come after their category, as in `changeTransaction`. */
+function replaceParts(db: Db, id: string, parts: PartInput[], amount?: number): string[] {
+  const wanted = parts.map((part) => {
+    // A new part takes its exclusions along with its category, like a new transaction.
+    if (!part.id) return part;
+    const { excludeFromPlan: _, excludeFromReports: __, ...rest } = part;
+    return rest;
+  });
+  setParts(db, id, wanted, 'manual', { amount });
+  for (const { id: partId, excludeFromPlan, excludeFromReports } of parts) {
+    if (!partId) continue;
+    updateTransactions(db, [partId], { excludeFromPlan, excludeFromReports }, 'manual');
+  }
+  return [id];
+}
+
+/** Refuses what would make the sides of a linked transfer disagree. */
+function keepLinkedSides(db: Db, row: { id: string } & MovedBy, changes: TransactionUpdate) {
+  const rows = db
+    .select()
+    .from(transactions)
+    .where(or(eq(transactions.id, row.id), eq(transactions.parentId, row.id)))
+    .all();
+  const linked = readTransfers(
+    db,
+    rows.map(({ id }) => id),
+  );
+  if (linked.size === 0) return;
+  const isChanged = (key: keyof MovedBy) => changes[key] !== undefined && changes[key] !== row[key];
+  const { parts } = changes;
+  const isBroken = rows
+    .filter(({ id }) => linked.has(id))
+    .some(({ id, amount }) => {
+      if (id === row.id) return isChanged('amount') || !!parts?.length;
+      return parts && !parts.some((part) => part.id === id && part.amount === amount);
+    });
+  if (isBroken || isChanged('date') || isChanged('accountId')) {
+    fail(422, 'The date, amount and account of a linked transfer belong to both of its sides', {
+      code: 'linked_transfer',
+    });
+  }
+}
+type MovedBy = Pick<typeof transactions.$inferSelect, 'date' | 'amount' | 'accountId'>;
 
 /** The parts of a split stay as they are: they do not count while the split is deleted. */
 export function removeTransaction(db: Db, id: string): string[] {
@@ -89,20 +145,5 @@ function findTransaction(db: Db, id: string) {
       .from(transactions)
       .where(and(eq(transactions.id, id), isNull(parentId), isNull(deletedAt)))
       .get() ?? fail(404, 'No such transaction')
-  );
-}
-
-/** Whether it, or a part of it, is one side of a transfer. */
-function isLinked(db: Db, id: string): boolean {
-  const sides = db
-    .select({ id: transactions.id })
-    .from(transactions)
-    .where(or(eq(transactions.id, id), eq(transactions.parentId, id)))
-    .all();
-  return (
-    readTransfers(
-      db,
-      sides.map((side) => side.id),
-    ).size > 0
   );
 }

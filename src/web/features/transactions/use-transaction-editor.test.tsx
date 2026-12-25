@@ -4,8 +4,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { TransactionRow } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
 import { renderWithReference, testId } from '@/web/lib/testing';
+import { useReport } from '../reports/queries';
 import { nameOf, transactionsQuery } from './queries';
-import { stubServer, testRow } from './testing';
+import { partlyFound, refusal, stubServer, testPart, testRow } from './testing';
 import { useTransactionEditor } from './use-transaction-editor';
 
 afterEach(() => {
@@ -28,6 +29,7 @@ function Page() {
             <button type="button" onClick={() => editor.edit(row)}>
               {nameOf(row)}
             </button>
+            <span>{`${row.matchedAmount} of ${row.amount}`}</span>
           </li>
         ))}
       </ul>
@@ -36,11 +38,16 @@ function Page() {
   );
 }
 
+const Report = () => <p>{useReport({}, {}).isSuccess ? 'Report' : 'Loading'}</p>;
+
 /** Shows these rows. Every later request for the list is never answered, as on a slow network. */
-async function show(rows: TransactionRow[], answer: (body: unknown) => object | null = () => null) {
+async function show(
+  rows: TransactionRow[],
+  answer: (body: unknown, method: string) => object | null = () => null,
+) {
   let isListed = false;
-  const sent = stubServer(({ method, body }) => {
-    if (method !== 'GET') return answer(body);
+  const sent = stubServer(({ method, path, body }) => {
+    if (method !== 'GET' || path !== 'transactions') return answer(body, method);
     if (isListed) return new Promise<object>(() => {});
     isListed = true;
     return { items: rows, nextCursor: null };
@@ -50,7 +57,8 @@ async function show(rows: TransactionRow[], answer: (body: unknown) => object | 
   return () => sent.filter(({ method }) => method !== 'GET');
 }
 
-const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
+const field = (name: string) =>
+  screen.getByLabelText<HTMLInputElement>(name, { selector: 'input, textarea' });
 const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const isClosed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -78,6 +86,87 @@ it('starts each time from what it was opened for', async () => {
   expect(screen.getByLabelText(/^Account: /).textContent).not.toContain('Travel card');
 });
 
+it('offers to load a split again that was changed elsewhere, and saves nothing over it', async () => {
+  const parts = (amount: number) => [
+    testPart(101, { amount, notes: 'Bread' }),
+    testPart(102, { amount: -1250 - amount }),
+  ];
+  const changes = await show([testRow(100, { parts: parts(-600) })], (_, method) =>
+    method === 'GET'
+      ? testRow(100, { parts: parts(-500) })
+      : refusal(409, 'split_changed', 'The parts of this split were changed elsewhere'),
+  );
+  fireEvent.click(screen.getByText('Harbour Bakery'));
+  type('Notes of part 1', 'Milk');
+  press('Save');
+  const again = await screen.findByRole('button', { name: 'Load it again' });
+  expect(screen.getByRole('alert').textContent).toMatch(/changed elsewhere/);
+  expect(document.activeElement).toBe(again);
+  expect(field('Notes of part 1').value).toBe('Milk');
+  fireEvent.click(again);
+  await waitFor(() => expect(field('Amount of part 1').value).toBe('5.00'));
+  expect(field('Notes of part 1').value).toBe('Bread');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(changes()).toHaveLength(1);
+});
+
+it('drops what was loaded again when that dialog is gone by then', async () => {
+  let arrive = (_: object) => {};
+  const parts = [testPart(101, { amount: -600 }), testPart(102, { amount: -650 })];
+  await show(
+    [testRow(100, { parts }), testRow(110, { payeeName: 'Northside Fuel' })],
+    (_, method) =>
+      method === 'GET'
+        ? new Promise<object>((resolve) => {
+            arrive = resolve;
+          })
+        : refusal(409, 'split_changed', 'Changed elsewhere'),
+  );
+  const reload = async () => {
+    fireEvent.click(screen.getByText('Harbour Bakery'));
+    press('Remove the split');
+    press('Save');
+    fireEvent.click(await screen.findByRole('button', { name: 'Load it again' }));
+    press('Cancel');
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
+    await isClosed();
+  };
+  const settle = () => act(async () => arrive(testRow(100, { notes: 'Late', parts })));
+  await reload();
+  await settle();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await reload();
+  fireEvent.click(screen.getByText('Northside Fuel'));
+  await settle();
+  expect(field('Payee').value).toBe('Northside Fuel');
+});
+
+it('makes an open report ask again after a split is saved', async () => {
+  const report = { currencies: [] };
+  let asked = 0;
+  stubServer(({ method, path }) => {
+    if (path === 'reports') asked += 1;
+    if (path === 'reports') return report;
+    return method === 'GET' ? { items: [testRow(100)], nextCursor: null } : testRow(100);
+  });
+  renderWithReference(
+    <>
+      <Page />
+      <Report />
+    </>,
+    createQueryClient(),
+  );
+  await screen.findByText('Report');
+  fireEvent.click(await screen.findByText('Harbour Bakery'));
+  press('Split into parts');
+  type('Amount of part 1', '5');
+  press('Put the rest in the empty part');
+  expect(asked).toBe(1);
+  press('Save');
+  await isClosed();
+  await waitFor(() => expect(asked).toBe(2));
+});
+
 it('shows what was just saved when the row is opened again before the list is back', async () => {
   const row = testRow(100, { tagIds: [testId(30)] });
   const { matchedAmount: _, ...transaction } = row;
@@ -98,6 +187,26 @@ it('shows what was just saved when the row is opened again before the list is ba
   press('Save');
   await waitFor(() => expect(sent()).toHaveLength(2));
   expect(sent()[1]?.body).toEqual({ notes: 'Again' });
+});
+
+it('counts the same parts of a split until the list is back', async () => {
+  const row = testRow(100, partlyFound(100));
+  const { matchedAmount: _, matchedPartIds: __, ...transaction } = row;
+  const [first, second] = row.parts;
+  if (!first || !second) throw new Error('It is not split');
+  const answers = [
+    { ...transaction, amount: -1000, parts: [{ ...first, amount: -700 }, second] },
+    { ...transaction, amount: -1000, categoryId: testId(11), parts: [] },
+  ];
+  await show([row], () => answers.shift() ?? null);
+  expect(screen.getByText('-600 of -900')).toBeTruthy();
+  for (const text of ['-700 of -1000', '-1000 of -1000']) {
+    fireEvent.click(screen.getByText('Harbour Bakery'));
+    type('Notes', text);
+    press('Save');
+    await isClosed();
+    expect(screen.getByText(text)).toBeTruthy();
+  }
 });
 
 it('takes a deleted row away before the list is back', async () => {

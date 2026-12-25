@@ -10,7 +10,13 @@ import {
   transfers,
 } from '../../db/schema/index.ts';
 import { addAccount, addCategory, addPayee, addTag, createTestDb } from './testing.ts';
-import { createTransaction, type NewPart, setParts, updateTransactions } from './transactions.ts';
+import {
+  createTransaction,
+  type NewPart,
+  setParts,
+  updateEach,
+  updateTransactions,
+} from './transactions.ts';
 
 let db: Database;
 let accountId: string;
@@ -115,6 +121,49 @@ describe('a split', () => {
     // @ts-expect-error Leave the part out of `setParts` instead.
     const part: NewPart = { amount: -700, deletedAt: '2026-03-11T00:00:00Z' };
     expect(part.amount).toBe(-700);
+  });
+
+  it('is not replaced when it is no longer what the change was made from', () => {
+    const { id } = createTransaction(db, { ...base(), parts }, 'manual');
+    const { amount } = base();
+    const seen = partsOf(id).map((part) => ({ id: part.id, amount: part.amount }));
+    const [first, second] = seen.map((part) => part.id);
+    const others = [{ id: first, amount: -600 }, { id: second, amount: -300 }, { amount: -100 }];
+    // The order does not matter, only what is there.
+    setParts(db, id, others, 'manual', { expected: { amount, parts: seen.toReversed() } });
+    const now = partsOf(id);
+    const twice = [...now.slice(1), ...now.slice(1, 2)];
+    for (const expected of [
+      ...[seen, [], now.slice(1), twice].map((parts) => ({ amount, parts })),
+      { amount: amount - 1, parts: now },
+    ]) {
+      for (const wanted of [parts, []]) {
+        expect(() => setParts(db, id, wanted, 'manual', { expected })).toThrow(/changed/);
+      }
+    }
+    expect(partsOf(id)).toEqual(now);
+    setParts(db, id, parts, 'import');
+    expect(partsOf(id)).toHaveLength(2);
+  });
+
+  it('is added up exactly, also where numbers lose their last digit', () => {
+    const most = Number.MAX_SAFE_INTEGER;
+    const one = createTransaction(db, { ...base(), amount: 1 }, 'manual').id;
+    for (const wrong of [
+      [{ amount: most }, { amount: 1 }, { amount: 1 }, { amount: -most }],
+      [{ amount: most + 1 }, { amount: -most }],
+      [{ amount: 0.5 }, { amount: 0.5 }],
+    ]) {
+      expect(() => setParts(db, one, wrong, 'manual')).toThrow(/add up|whole/);
+    }
+    expect(partsOf(one)).toEqual([]);
+    setParts(
+      db,
+      one,
+      [{ amount: most }, { amount: 2 }, { amount: -most }, { amount: -1 }],
+      'manual',
+    );
+    expect(partsOf(one)).toHaveLength(4);
   });
 
   it('refuses a part that is not its own, or is named twice', () => {
@@ -493,4 +542,60 @@ describe('changing many at once', () => {
     expect(prepare.mock.calls.length).toBeLessThan(12);
     expect(ids.map(tagsOf)).toEqual(ids.map(() => [tag]));
   });
+});
+
+it('marks what the owner chose before an import saved it, also when that was nothing', () => {
+  const chosen = createTransaction(
+    db,
+    { ...base(), categoryId: transfer, manualFields: ['category', 'excludeFromPlan'] },
+    'import',
+  );
+  expect(chosen).toMatchObject({
+    ...{ categorySource: 'manual', manualFields: ['category', 'excludeFromPlan'] },
+    derivedExclusions: ['excludeFromReports'],
+  });
+  const { id } = createTransaction(db, { ...base(), manualFields: ['category'] }, 'import');
+  updateTransactions(db, [id], { categoryId: food, notes: 'x' }, 'rule');
+  expect(read(id)).toMatchObject({ categoryId: null, categorySource: null, notes: 'x' });
+});
+
+it('gives each transaction changes of its own, as one after another would', () => {
+  const trip = addTag(db, 'Trip').id;
+  const make = () => [
+    createTransaction(db, base(), 'import').id,
+    createTransaction(db, { ...base(), notes: 'Mine', reviewed: true }, 'manual').id,
+    createTransaction(db, { ...base(), categoryId: transfer }, 'import').id,
+    createTransaction(db, { ...base(), parts: [{ amount: -400 }, { amount: -600 }] }, 'import').id,
+    createTransaction(db, base(), 'import').id,
+  ];
+  const changes = [
+    { categoryId: transfer, addTagIds: [trip] },
+    { categoryId: food, notes: 'Theirs', reviewed: false },
+    { categoryId: food },
+    { categoryId: food, reviewed: true },
+    {},
+  ];
+  const exclusions = [{ excludeFromPlan: false }, {}, { excludeFromReports: true }, {}, {}];
+  const [together, single] = [make(), make()];
+  const changed = updateEach(
+    db,
+    together.map((id, index) => ({
+      ...{ id, changes: changes[index] ?? {}, exclusions: exclusions[index] },
+    })),
+    'rule',
+  );
+  single.forEach((id, index) => {
+    updateTransactions(db, [id], changes[index] ?? {}, 'rule');
+    updateTransactions(db, [id], exclusions[index] ?? {}, 'rule');
+  });
+  const plain = (id: string) => {
+    const { id: _, createdAt: __, updatedAt: ___, ...row } = read(id);
+    return { ...row, tags: tagsOf(id) };
+  };
+  expect(together.map(plain)).toEqual(single.map(plain));
+  expect(plain(together[0] as string)).toMatchObject({
+    ...{ excludeFromPlan: false, excludeFromReports: true, tags: [trip] },
+    derivedExclusions: ['excludeFromReports'],
+  });
+  expect(changed.toSorted()).toEqual(together.slice(0, 4).toSorted());
 });

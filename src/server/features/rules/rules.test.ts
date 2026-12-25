@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Database } from '../../../db/client.ts';
 import { rules } from '../../../db/schema/index.ts';
-import type { RuleItem } from '../../../shared/rules.ts';
+import { mostRules, type RuleItem } from '../../../shared/rules.ts';
 import {
   addAccount,
   addCategory,
@@ -79,6 +79,16 @@ describe('keeping rules', () => {
     for (const change of [{ actions: {} }, { actions: { addTagIds: [] } }]) {
       expect((await call('PATCH', `/${id}`, change)).body.error.code).toBe('no_action');
     }
+  });
+
+  it('has room for a limited number', async () => {
+    const values = { name: 'R', conditions: {}, actions: {} };
+    db.insert(rules)
+      .values(Array.from({ length: mostRules - 1 }, () => values))
+      .run();
+    await add(lune());
+    const { status, body } = await call('POST', '', lune());
+    expect([status, body.error.code]).toEqual([422, 'too_many_rules']);
   });
 
   it('puts a new one last or first, and moves one at a time', async () => {
@@ -177,8 +187,41 @@ describe('a run over what is there', () => {
     expect([late.status, late.body.error.code]).toEqual([409, 'preview_outdated']);
     expect(await read(second)).toMatchObject({ categoryId: null });
     const next = await preview();
+    expect(next.changed).toBe(2);
     await call('PATCH', `/${rule.id}`, { actions: { categoryId: fun } });
     expect((await call('POST', '/apply', { token: next.token })).status).toBe(409);
+  });
+
+  it('is refused when it would replace something else than the preview showed', async () => {
+    const moves = addCategory(db, 'Moves', { kind: 'transfer' }).id;
+    const id = bakery({ categoryId: fun });
+    await add({ ...lune(), actions: { categoryId: food, excludeFromPlan: true } });
+    const all = { overwriteManual: true };
+    const seen = await preview(all);
+    expect(seen.samples[0].changes).toEqual({ categoryId: food, excludeFromPlan: true });
+    await send('PATCH', `/transactions/${id}`, { categoryId: moves });
+    const late = await call('POST', '/apply', { ...all, token: seen.token });
+    expect([late.status, late.body.error.code]).toEqual([409, 'preview_outdated']);
+    expect(await read(id)).toMatchObject({ categoryId: moves, excludeFromReports: true });
+
+    // The answer to another question, even where both would now make the same changes.
+    const other = await preview();
+    for (const { body, status } of [
+      { body: { ...all, token: other.token }, status: 409 },
+      { body: { token: (await preview(all)).token }, status: 409 },
+      { body: { ...all, token: (await preview(all)).token }, status: 200 },
+    ]) {
+      expect((await call('POST', '/apply', body)).status).toBe(status);
+    }
+  });
+
+  it('goes on from a draft to the rule it is saved as', async () => {
+    const id = bakery();
+    const draft = { ...lune(), name: 'Bread' };
+    const { token } = await preview({ draft });
+    const rule = await add(draft);
+    expect((await call('POST', '/apply', { ruleId: rule.id, token })).status).toBe(200);
+    expect(await read(id)).toMatchObject({ categoryId: food });
   });
 
   it('leaves alone what the owner set, unless asked, field by field', async () => {

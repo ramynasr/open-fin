@@ -1,9 +1,14 @@
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.ts';
 import { transactionExternalIds, transactions, transactionTags } from '../../db/schema/index.ts';
 import { today } from '../../shared/dates.ts';
 import { exclusionsFrom } from '../../shared/exclusions.ts';
-import { exclusionFields, type ManualField, manualFields } from '../../shared/lists.ts';
+import {
+  type ExclusionField,
+  exclusionFields,
+  type ManualField,
+  manualFields,
+} from '../../shared/lists.ts';
 import {
   type CategoryTree,
   defaultExclusions,
@@ -45,9 +50,17 @@ interface OnlyWhenNew {
   tagIds?: string[];
   /** Who chose the category, when it was not who adds the transaction: a rule during an import. */
   categorySource?: Row['categorySource'];
+  /**
+   * What the owner chose before it was saved, such as in the preview of an import. It counts as set
+   * by hand whoever adds the transaction, also where the choice was to leave something empty.
+   */
+  manualFields?: ManualField[];
 }
 export type NewPart = Partial<Omit<Editable, (typeof onlyOnParent)[number] | 'deletedAt'>> &
   OnlyWhenNew & {
+    addTagIds?: string[];
+    /** Only for an existing part. */
+    removeTagIds?: string[];
     amount: number;
     /** An existing part, which keeps its links and files. Left out, the part is a new one. */
     id?: string;
@@ -94,28 +107,67 @@ export function createTransaction(db: Db, values: NewTransaction, by: ChangedBy)
   });
 }
 
+interface SplitOptions {
+  /** What the transaction and its parts add up to from now on. */
+  amount?: number;
+  /** See `refuseOutdated`. Left out, whatever is stored is replaced. */
+  expected?: SeenSplit;
+}
+
+/** A transaction and its parts, if any, as someone saw them. */
+export interface SeenSplit {
+  amount: number;
+  parts: { id: string; amount: number }[];
+}
+
+/** Answers 409 `split_changed` when the amount or the parts are no longer what a change was made from. */
+export function refuseOutdated(db: Db, transactionId: string, { amount, parts }: SeenSplit) {
+  const { id, parentId, deletedAt } = transactions;
+  const whole = db.select().from(transactions).where(eq(id, transactionId)).get();
+  const stored = db
+    .select()
+    .from(transactions)
+    .where(and(eq(parentId, transactionId), isNull(deletedAt)))
+    .all();
+  const seen = new Map(parts.map((part) => [part.id, part.amount]));
+  const isSame =
+    whole?.amount === amount &&
+    // An id that is given twice is not what anyone saw.
+    parts.length === stored.length &&
+    stored.every((part) => seen.get(part.id) === part.amount);
+  if (!isSame) {
+    fail(409, 'This transaction was changed elsewhere meanwhile', { code: 'split_changed' });
+  }
+}
+
 /**
  * Splits a transaction into parts and returns it. Parts with an `id` are changed, the others added,
  * and those left out deleted; no parts makes the transaction whole again. A split has no category
  * of its own, so its category goes, with the exclusions that came from it.
  */
-export function setParts(db: Db, transactionId: string, parts: NewPart[], by: ChangedBy): Row {
+export function setParts(
+  db: Db,
+  transactionId: string,
+  parts: NewPart[],
+  by: ChangedBy,
+  { amount, expected }: SplitOptions = {},
+): Row {
   return db.transaction((tx) => {
     const isParent = eq(transactions.id, transactionId);
-    const parent = tx.select().from(transactions).where(isParent).get();
-    if (!parent) fail(404, 'No such transaction');
-    if (parent.parentId) fail(422, 'A part of a split cannot be split again');
-    const total = parts.reduce((sum, part) => sum + part.amount, 0);
-    if (parts.length > 0 && total !== parent.amount) {
-      fail(422, 'The parts of a split must add up to its amount', { code: 'unbalanced_split' });
-    }
-
+    const before = tx.select().from(transactions).where(isParent).get();
+    if (!before) fail(404, 'No such transaction');
+    if (before.parentId) fail(422, 'A part of a split cannot be split again');
+    if (expected) refuseOutdated(tx, transactionId, expected);
+    const parent = { ...before, amount: amount ?? before.amount };
     const old = tx
       .select()
       .from(transactions)
       .where(eq(transactions.parentId, transactionId))
       .all();
     const live = new Map(old.filter((row) => !row.deletedAt).map((row) => [row.id, row]));
+    if (parts.length > 0 && !addsUp(parent.amount, parts)) {
+      fail(422, 'The parts of a split must add up to its amount', { code: 'unbalanced_split' });
+    }
     const kept = parts.flatMap((part) => part.id ?? []);
     if (new Set(kept).size < kept.length || kept.some((id) => !live.has(id))) {
       fail(422, 'The split has no such part, or it is given twice');
@@ -128,16 +180,21 @@ export function setParts(db: Db, transactionId: string, parts: NewPart[], by: Ch
     const options = { by, tree, respectsManual: by !== 'manual' };
     const tags = readTags(tx, kept);
     const planned: RowChange[] = [];
-    for (const { id, categorySource, ...values } of parts) {
+    for (const { id, categorySource, manualFields, ...values } of parts) {
       const row = id && live.get(id);
       if (row) planned.push(planChange(row, tags.get(row.id), values, options));
       else {
+        const { addTagIds = [], removeTagIds: _, ...own } = values;
         const place = { accountId, date, parentId: transactionId };
-        insertRow(tx, { ...values, categorySource, ...place }, by, tree);
+        const tagIds = [...(own.tagIds ?? []), ...addTagIds];
+        insertRow(tx, { ...own, tagIds, categorySource, manualFields, ...place }, by, tree);
       }
     }
     writeChanges(tx, planned);
 
+    if (parent.amount !== before.amount) {
+      tx.update(transactions).set({ amount: parent.amount }).where(isParent).run();
+    }
     if (parts.length === 0 || !parent.categoryId) return parent;
     return tx
       .update(transactions)
@@ -154,9 +211,17 @@ export function setParts(db: Db, transactionId: string, parts: NewPart[], by: Ch
   });
 }
 
+/** Exact, also where a sum of plain numbers would lose its last digit on the way. */
+function addsUp(amount: number, parts: NewPart[]): boolean {
+  if (!parts.every((part) => Number.isSafeInteger(part.amount))) {
+    fail(422, 'An amount is a whole number of cents that is not too large');
+  }
+  return parts.reduce((sum, part) => sum + BigInt(part.amount), 0n) === BigInt(amount);
+}
+
 function insertRow(
   db: Db,
-  { tagIds = [], categorySource, ...values }: NewRow & { tagIds?: string[] },
+  { tagIds = [], categorySource, manualFields: chosen = [], ...values }: NewRow & OnlyWhenNew,
   by: ChangedBy,
   tree: CategoryTree,
 ): Row {
@@ -167,15 +232,19 @@ function insertRow(
     .filter(([key, value]) => key in given && given[key as keyof typeof given] !== value)
     .map(([key]) => key);
   if (tagIds.length > 0) touched.push('tagIds');
+  const isChosen = (field: ManualField) => chosen.includes(field);
+  const source = isChosen('category') ? 'manual' : (categorySource ?? by);
 
   const row = db
     .insert(transactions)
     .values({
       ...blank,
       ...given,
-      categorySource: values.categoryId ? (categorySource ?? by) : null,
-      manualFields: by === 'manual' ? markedBy(touched) : [],
-      derivedExclusions: derivedExclusions.filter((field) => !touched.includes(field)),
+      categorySource: values.categoryId ? source : null,
+      manualFields: markedBy(by === 'manual' ? touched : [], chosen),
+      derivedExclusions: derivedExclusions.filter(
+        (field) => !touched.includes(field) && !isChosen(field),
+      ),
     })
     .returning()
     .get();
@@ -214,9 +283,37 @@ export function updateTransactions(
   ids: string[],
   changes: TransactionChanges,
   by: ChangedBy,
-  { overwriteManual = false, keepProvenance = false } = {},
+  options?: UpdateOptions,
 ): string[] {
-  const { categoryId: _, ...withoutCategory } = changes;
+  return updateEach(
+    db,
+    ids.map((id) => ({ id, changes })),
+    by,
+    options,
+  );
+}
+
+interface UpdateOptions {
+  overwriteManual?: boolean;
+  keepProvenance?: boolean;
+}
+
+export interface OwnChanges {
+  id: string;
+  changes: TransactionChanges;
+  /** Win over what a category in `changes` brings, as a second change would. */
+  exclusions?: Partial<Record<ExclusionField, boolean>>;
+}
+
+/** `updateTransactions` where each has changes of its own, in about as few statements. */
+export function updateEach(
+  db: Db,
+  list: OwnChanges[],
+  by: ChangedBy,
+  { overwriteManual = false, keepProvenance = false }: UpdateOptions = {},
+): string[] {
+  const changesOf = new Map(list.map((own) => [own.id, own]));
+  const ids = [...changesOf.keys()];
   return db.transaction((tx) => {
     const options: ChangeOptions = {
       by: keepProvenance ? null : by,
@@ -238,13 +335,20 @@ export function updateTransactions(
         .map((row) => row.id),
     );
     const rows = tx.select().from(transactions).where(inIds(transactions.id, ids)).all();
-    const changesTags = changes.tagIds || changes.addTagIds || changes.removeTagIds;
-    const tags = changesTags ? readTags(tx, ids) : undefined;
+    const tags = readTags(
+      tx,
+      list
+        .filter(({ changes }) => changes.tagIds || changes.addTagIds || changes.removeTagIds)
+        .map(({ id }) => id),
+    );
     const changed = new Set<string>();
     const planned = rows.map((row) => {
       const isSplit = splits.has(row.id);
-      const wanted = isSplit && by !== 'manual' ? withoutCategory : changes;
-      const change = planChange(row, tags?.get(row.id), wanted, options);
+      const { changes = {}, exclusions } = changesOf.get(row.id) ?? {};
+      const { categoryId, ...others } = changes;
+      const wanted = isSplit && by !== 'manual' ? others : { ...others, categoryId };
+      let change = planChange(row, tags.get(row.id), wanted, options);
+      if (exclusions) change = planAfter(row, change, exclusions, options);
       if (!keepProvenance) checkSplit(row, isSplit, change.touched);
       if (change.touched.length > 0) changed.add(row.parentId ?? row.id);
       return change;
@@ -328,16 +432,45 @@ function planChange(
   return { id: row.id, touched, next, addedTags, removedTags };
 }
 
+/** A change and another one after it, to write as one. The second is not for tags. */
+function planAfter(
+  row: Row,
+  first: RowChange,
+  changes: Omit<TransactionChanges, 'tagIds' | 'addTagIds' | 'removeTagIds'>,
+  options: ChangeOptions,
+): RowChange {
+  const next = withoutUndefined(first.next);
+  const second = planChange({ ...row, ...next }, [], changes, options);
+  return {
+    ...first,
+    touched: [...new Set([...first.touched, ...second.touched])],
+    next: { ...next, ...withoutUndefined(second.next) },
+  };
+}
+
 /**
- * Writes many changes with few statements: one for all rows that get the same values, and one each
- * for the tags that come and go. Row by row, a change of the whole register takes seconds.
+ * Writes many changes with few statements: one for all rows in which the same columns change, and one
+ * each for the tags that come and go. Row by row, a change of the whole register takes seconds.
  */
 function writeChanges(db: Db, changes: RowChange[]) {
   const real = changes.filter(({ touched }) => touched.length > 0);
-  for (const alike of Map.groupBy(real, ({ next }) => JSON.stringify(next)).values()) {
-    const [{ next }] = alike as [RowChange];
-    const ids = alike.map(({ id }) => id);
-    db.update(transactions).set(next).where(inIds(transactions.id, ids)).run();
+  const columns = getTableColumns(transactions);
+  type Key = keyof typeof columns;
+  const keysOf = ({ next }: RowChange) =>
+    (Object.keys(next) as Key[]).filter((key) => next[key] !== undefined).sort();
+  for (const alike of Map.groupBy(real, (change) => keysOf(change).join()).values()) {
+    const keys = keysOf(alike[0] as RowChange);
+    const rows = alike.map(({ id, next }) => [
+      id,
+      ...keys.map((key) => next[key] && columns[key].mapToDriverValue(next[key])),
+    ]);
+    const given = sql`json_each(${JSON.stringify(rows)}) as given`;
+    const at = (index: number) => sql`given.value ->> ${sql.raw(String(index))}`;
+    db.update(transactions)
+      .set(Object.fromEntries(keys.map((key, index) => [key, at(index + 1)])))
+      .from(given)
+      .where(sql`${transactions.id} = ${at(0)}`)
+      .run();
   }
   const pairs = (key: 'addedTags' | 'removedTags') =>
     real.flatMap((change) => change[key].map((tagId): TagPair => [change.id, tagId]));
@@ -384,8 +517,12 @@ type TagPair = [string, string];
 const asRows = (pairs: TagPair[]) =>
   sql`select value ->> 0, value ->> 1 from json_each(${JSON.stringify(pairs)})`;
 
+/** Tag by tag and in the order of the index, which takes half as long as one after another. */
 function addTags(db: Db, pairs: TagPair[]) {
-  if (pairs.length > 0) db.insert(transactionTags).select(asRows(pairs)).run();
+  for (const [tagId, same] of Map.groupBy(pairs, ([, tagId]) => tagId)) {
+    const ids = JSON.stringify(same.map(([id]) => id).sort());
+    db.insert(transactionTags).select(sql`select value, ${tagId} from json_each(${ids})`).run();
+  }
 }
 
 function removeTags(db: Db, pairs: TagPair[]) {

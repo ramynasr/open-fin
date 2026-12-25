@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { randomFor } from '../db/seed/index.ts';
 import { foldText } from './names.ts';
-import { PatternError, readPattern } from './text-pattern.ts';
+import { PatternError, readPattern, readPatterns } from './text-pattern.ts';
 
 const finds = (pattern: string, text: string) => readPattern(pattern).test(foldText(text));
 
@@ -25,6 +25,8 @@ it.each([
   ['[a-]b', '-b', true],
   ['^가+$', '가가', true],
   ['()*x', 'x', true],
+  ['[É]', 'ete', true],
+  ['[^-~ ]', 'Ж', true],
 ])('%s in %s: %s', (pattern, text, expected) => {
   expect(finds(pattern, text)).toBe(expected);
 });
@@ -50,6 +52,11 @@ it.each([
   '((a{40}){40}){40}',
   '((((){50}){50}){50}){50}',
   'a'.repeat(121),
+  // Folded text has none of these, so they would never be found, or always with ^.
+  '[가]',
+  '[^가]',
+  '[가-힣]',
+  '[À-Ö]',
 ])('refuses %s', (pattern) => {
   expect(() => readPattern(pattern)).toThrow(PatternError);
 });
@@ -102,5 +109,32 @@ describe('patterns made to take forever', () => {
     matcher.test(`${'a'.repeat(100_000)}!`);
     // Generous, for a busy machine: the slowest takes about a tenth of it.
     expect(performance.now() - start).toBeLessThan(10_000);
+  });
+});
+
+describe('several patterns together', () => {
+  it('find what any one of them finds', () => {
+    const { test } = readPatterns(['^lune', 'park$', '\\bcafe\\b']);
+    const texts = ['lune 4', 'the park', 'le cafe 2', 'the lune', 'parking', 'cafeteria'];
+    expect(texts.filter((text) => test(text))).toEqual(['lune 4', 'the park', 'le cafe 2']);
+  });
+
+  it('are refused when they are too large, though each of them would do', () => {
+    const large = '\\w(?:[^!]{50}){3}!';
+    expect(() => readPattern(large)).not.toThrow();
+    expect(() => readPatterns(Array(50).fill(large))).toThrow(PatternError);
+    const usual = Array.from({ length: 50 }, (_, index) => `^shop ${index}`);
+    expect(() => readPatterns(usual)).not.toThrow();
+  });
+
+  it('say what they cost, which is the same every time and more for a longer text', () => {
+    const costOf = (length: number) => {
+      const work = { done: 0 };
+      readPattern('[a-m].{25}!').test('a'.repeat(length), work);
+      return work.done;
+    };
+    expect(costOf(200)).toBe(costOf(200));
+    expect(costOf(200)).toBeGreaterThan(costOf(50));
+    expect(costOf(20_000)).toBeLessThan(costOf(2000) * 11);
   });
 });

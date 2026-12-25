@@ -31,6 +31,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   filters.ts           the filter of a page: its schema, URL format and `toLedgerFilter`
   reference.ts         the lists of accounts, categories, tags and payees behind the pickers
   reports.ts           report data from ledger lines; see "Reports"
+  comparison.ts        what a period is compared with; see "Comparing periods"
   names.ts             the keys that keep names unique, and accent-free text for searching
   rules.ts             what a rule is, and the engine that runs rules; see "Rules"
   text-pattern.ts      regular expressions that somebody typed, matched in linear time
@@ -185,8 +186,8 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   counts the splits that changed only partly (`partly`).
 - The categories of a whole split picked by hand stay as they are, because its parts were given
   different ones on purpose; "all matching" and parts that are named do change them.
-- `changeInBulk(db, target, changes, 'rule')` runs a rule over transactions that are there already:
-  it leaves alone what the owner set by hand. Emit `transactions.changed` with its `changedIds`.
+- `changeInBulk` is for one change to many rows, picked or found by a filter. Rules do not go through
+  it, because they give each row a change of its own; see Rules.
 - `toReview` finds the lines that are not reviewed or have no category. It is only in `LedgerFilter`;
   the register offers it as its own view, `?view=review`.
 - `text` finds accents and capitals either way: "epicerie" finds "ÉPICERIE". Other searches do the
@@ -204,7 +205,8 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
 
 **Writing transactions.** Never insert or update `transactions` directly. Use
 `createTransaction`, `updateTransactions` and `setParts` from `src/server/lib/transactions.ts`, and
-say who makes the change: `manual`, `rule` or `import`. They keep these rules:
+say who makes the change: `manual`, `rule` or `import`. For many rows that each change differently,
+`updateEach` does in one go what `updateTransactions` does for one change. They keep these rules:
 
 - `manual_fields` lists what the owner set by hand: payee, category, tags, notes, reviewed and each
   of the two exclusions. Changes by a rule or an import skip those fields, unless `overwriteManual`
@@ -217,7 +219,13 @@ say who makes the change: `manual`, `rule` or `import`. They keep these rules:
   came from the category, so that the owner's and the rules' own stay when it changes.
 - A split has no category: `setParts` clears it, the owner gets a 422 for setting one, and rules and
   imports skip it. Give `setParts` the ids of the parts that stay, so they keep their transfer
-  links and attachments.
+  links and attachments. Parts it is not given are deleted for good.
+- The amount of a split only changes together with its parts: give `setParts` the new `amount`.
+  Work out what is left for the parts with `src/shared/splits.ts`, which is exact to the cent.
+- A change made from what someone saw a while ago says so, and gets a 409 `split_changed` when the
+  amount or the parts are others by now: `expected` for `setParts`, and in the API `amountBefore` and
+  `partsBefore`, which `parts` cannot do without. The tags of an existing part go as `addTagIds` and
+  `removeTagIds`, because they may have changed as well.
 - The parts of a split add up to it, and share its account and date. A trigger copies those two, so
   a migration that rebuilds `transactions` must create the triggers again.
 
@@ -246,9 +254,10 @@ goes through `refuseTakenName` from `src/server/lib/names.ts` first, which does 
 never refused: `payeeIdFor(db, name)` in `src/server/lib/payees.ts` finds the one with its key, or adds
 one.
 
-**Periods.** "Prior period" always comes from `priorRange`, which compares finished periods whole
-and the one in progress with the same days of its counterpart. Move a date with `addMonths` and a
-period key with `addPeriods`. Stored date ranges are a `DateRangeSpec`, resolved when read.
+**Periods.** "Prior period" always comes from `priorRange` or `comparePeriod`, which compare finished
+periods whole and the one in progress with the same days of its counterpart; see "Comparing periods".
+Move a date with `addMonths` and a period key with `addPeriods`. Stored date ranges are a
+`DateRangeSpec`, resolved when read.
 
 **Hooks.** `src/server/lib/hooks.ts` lets a feature react to another without importing it. Call
 `registerListener` once in the feature's `routes.ts`, with a name and a phase; phases run in the
@@ -264,7 +273,8 @@ already (`src/server/features/rules/run.ts`) all use it, so a run does exactly w
 
 - From the top down, the first rule to name a field decides on it, and tags add up. A rule with
   `stopProcessing` that matches ends the run for that row. Every rule sees the row as it was before
-  any of them, so a rule never matches the payee that another one has just given.
+  any of them, so a rule never matches the payee that another one has just given. For the same reason
+  a second run can find more to do: a rule that looks for that payee only matches from then on.
 - Asked for one rule only, a run writes what that rule decides. The rules above it still go first.
 - Text is compared without case, accents and repeated spaces (`matchText`). The words of a group must
   all be there in their order, and any one group will do. "Bank text" is `original_description`. An
@@ -272,7 +282,8 @@ already (`src/server/features/rules/run.ts`) all use it, so a run does exactly w
   neither a bank text nor an import.
 - A regular expression goes through `readPattern` and never through `RegExp`, which a short pattern
   can keep busy for years. It works on the text as it is compared, reads its first 200 characters,
-  and has no references back and no looking around. Never build SQL from a pattern.
+  and has no references back and no looking around. Never build SQL from a pattern. `[À-Ö]` or `[가]`
+  is refused, because the text has no such characters once it is folded.
 - An amount is a direction and a size: "out, more than 50" is every amount below -50.00. `between`
   includes both ends. Zero is neither in nor out. Sizes are in the currency of the account.
 - A field the owner set by hand stays as it is, whatever happens to the others, unless
@@ -285,27 +296,93 @@ already (`src/server/features/rules/run.ts`) all use it, so a run does exactly w
 - Stored rules are read with `readRule`. One that it cannot read does not run, and the list says so. A
   category, tag or account that is gone is left out of the rule, and never makes it match more.
 - `POST /api/rules/preview` gives counts, samples and a `token`. `POST /api/rules/apply` takes the
-  token, and answers 409 `preview_outdated` when it would no longer do the same. There is no undo:
-  the owner agrees to the counts first.
+  token and the same `ruleId` and `overwriteManual`. It answers 409 `preview_outdated` when it would
+  make other changes, or replace other values than the preview showed. A token of a draft also works
+  for the rule it is saved as. There is no undo: the owner agrees to the counts first.
 - `match_count` counts the transactions a rule decided something about, in real runs only.
 
-What an import or a sync can rely on:
+**Rules never hold up the server.** They run over every transaction, on the one thread there is.
 
-- Emitting `import.normalise` runs the rules, in the phase `rules`, over the drafts as earlier phases
-  left them. They may change `payeeName`, `categoryId`, `tagIds`, `notes`, `reviewed` and the two
-  exclusions, and replace what the file said, except a note. They never change the account, date,
-  amount, status, ids or `originalDescription`.
-- A category from a rule comes with `categorySource: 'rule'`. An exclusion is only set when a rule
-  names it. Leave the others out, and `createTransaction` works them out from the category.
-- Save drafts as `import`, not as `manual`: `manual_fields` then stays empty, and rules may change the
-  rows later on.
-- Nothing is saved or counted by this, so a preview can be made as often as needed, each time from
-  fresh drafts. A rule that changes in the meantime only counts once the preview is made again.
-- `ruleIds` on a draft names the rules that decided something. Once the drafts are saved, put those of
-  all of them, repeats included, in the `ruleIds` of `transactions.changed`, and they are counted.
-- Rules do not run on `transactions.changed`, except for what the owner has just entered (`isNew`),
-  and then only those with `applyToManual`. An edit never runs them: it would bring back a tag that
-  the owner has just taken off.
+- What a rule costs is counted in steps (`Work`), not in time, so it does not depend on how busy the
+  machine is. After every slice of about 20 ms other requests get their turn.
+- One rule may take about a second and all of them together a few. Beyond that a preview or a run answers
+  422 `rule_too_slow` and names the rule in `details.ruleId`. An import leaves that rule out for all
+  of its rows, not only for those that were left, and goes on.
+- A rule is refused when it is saved with patterns that are too large, by themselves or together. There
+  is room for 300 rules, and the lists in a rule have limits too.
+- A run works out its changes while others may write, and saves them in one database transaction, only
+  if nothing was written in between. Otherwise it starts over. That one write cannot be cut into
+  slices, so it is made of few statements, however many rules and rows there are. It is the longest
+  that others wait: under a second for 30,000 rows, and more when each of them gets many tags.
+
+**Rules on an import or a sync.** *Before saving*, emit `import.normalise` with `{ db, drafts, slowRuleIds: [] }`. That runs the rules,
+in the phase `rules`, over the drafts as earlier phases left them.
+
+- Rules may change `payeeName`, `categoryId`, `tagIds`, `notes`, `reviewed` and the two exclusions. They
+  replace what the file said, except a note. They never change the account, date, amount, status, ids
+  or `originalDescription`.
+- A category from a rule comes with `categorySource: 'rule'`. One that you fill in yourself, before or
+  after, is `'import'`.
+- **Leave the exclusions undefined**, unless the file or the owner says something about them.
+  `createTransaction` works them out from the category, and what is given wins over that. A rule that
+  changes one that was given updates it, so what is on the draft afterwards is always right to save.
+- Nothing is saved or counted, so a preview can be made as often as needed, each time from fresh
+  drafts. A rule that changes in the meantime only counts once the preview is made again.
+- `slowRuleIds` has the rules that were left out because they took too long. Show the owner their
+  names in the preview.
+- A listener that fails makes the emit fail. Let it: the preview is not made, nothing is saved, and
+  the owner sees the error and can try again. Never go on without the rules, because rows without
+  their categories look just like rows that no rule is for. A sync does the same and leaves its cursor
+  where it was, so the next one brings the same rows.
+
+*What the owner chose in the preview* is set by hand. Put the value on the draft and its field in
+`manualFields`, for example `{ categoryId: null, manualFields: ['category'] }` for "no category". Rules
+leave such a field alone when the preview is made again, and `createTransaction` saves it as set by
+hand (`manual_fields`, and `category_source` `manual`) although the import adds the row. So a run of the
+rules keeps it later on. A choice for a whole category of the file, such as "their Groceries is our
+Food", is a mapping and no such choice. To tell whether the owner has worked on a row since, compare
+its `manual_fields` with those of the draft.
+
+*From a draft to a new row*, call `createTransaction(db, values, 'import')`, also for a sync, with the
+draft as `values` except:
+
+| On the draft | In the row |
+|---|---|
+| `payeeName` | `payeeId`: from `payeeIdFor(db, name)`, or null without a name |
+| `externalId` | `externalIds: [{ source, externalId }]` |
+| `ruleIds` | nothing; keep them for `transactions.changed` |
+| nothing | `importBatchId`: the batch. A sync has one for each run |
+
+A row with neither a batch nor a bank text counts as entered by hand. Most rules then skip it.
+
+*A draft that matches a transaction* that is there already, such as a pending one that has cleared
+or one the owner entered, never replaces what that has. In the database transaction of the import, in
+this order:
+
+1. `const ruleIds = fillFromRules(db, id, draft)` from `src/server/lib/drafts.ts`. It writes as `rule`:
+   the category, if there is none and it came from a rule, so `category_source` becomes `rule`; the
+   tags, added to those there are (`addTagIds`; `tagIds` would replace them) unless the owner has
+   changed the tags; `reviewed`; and the exclusions, which win over those the category brings. It
+   leaves alone what is set by hand.
+2. `updateTransactions(db, [id], …, 'import')` with the bank's own facts, and with a payee, category and
+   note where there is none.
+3. If the owner chose something for this row in the preview, `updateTransactions(db, [id], …, 'manual')`.
+
+The row counts as a match for the rules that step 1 returns, which are none when nothing changed. To
+undo it later, keep the columns and the tags as they were before step 1. A draft that is a duplicate
+changes nothing and counts for nothing.
+
+So rules do run again when a pending row clears, on the text the bank posts, but the category they
+chose the first time stays.
+
+*After saving*, outside the database transaction, emit `transactions.changed` once for the batch, with
+`source: 'import'` or `'sync'`, never with `isNew`, and with `ruleIds`: those of every new row and every
+match, one after another with repeats, which is how they are counted. Rules do not run on this event,
+except for what the owner has just entered (`isNew`), and then only those with `applyToManual`. An edit
+never runs them: it would bring back a tag that the owner has just taken off.
+
+*Undoing an import* does not lower `match_count`. It says how often a rule was of use, not how many
+transactions it stands for now. Emit `transactions.changed` without `ruleIds`.
 
 **Merging and deleting.** The database refuses to delete a category or payee that is in use. First
 call `reassignCategory`, `reassignPayee` or `reassignTag` from `src/server/lib/reassign.ts`, with the
@@ -316,8 +393,10 @@ import batches), which the database does not check. A new JSON column that keeps
 tells the owner what refers to a record before it goes. Merge a category only into one of the same
 kind, because the exclusions of a transfer differ, and never take a transfer category away without
 another in its place. A filter with a category also covers what is under it. When that moves
-elsewhere, give its ids as `released`, and the filters name them from then on. Rules hold a payee's name, not its id: call `renamePayeeInRules` when
-it changes, which also reaches the rules that look for exactly that payee. An account that is deleted
+elsewhere, give its ids as `released`, and the filters name them from then on. Rules hold a
+payee's name, not its id: call `renamePayeeInRules` when it changes. A rule that gives this payee then
+gives the new name, and one that looks for exactly this payee looks for both, because the bank goes on
+sending the old one. An account that is deleted
 stays in the rules for it: such a rule finds nothing there, and the owner is told. Tell others with
 `emitChanged(db, ids)`. Ids inside longer text, such as a `dedupe_key`,
 are not replaced.
@@ -393,7 +472,7 @@ invented data in all its states.
 | `InlineEdit` | Editing one piece of text in place, for example in a table cell |
 | `ColorSwatchPicker`, `IconPicker` | The colour and icon of a category or tag. Store the keys they return |
 | `Money` | Every amount on a page. `tone="direction"` colours money in |
-| `MoneyInput` | Typing an amount, with a button for in or out. `signed={false}` for sizes such as a limit |
+| `MoneyInput` | Typing an amount, with a button for in or out. `onDirectionChange` tells which, also before there is an amount. `signed={false}` for sizes such as a limit |
 | `DatePicker` | One date, typed or taken from a calendar |
 | `MonthSwitcher` | The month a page is about, within `min` and `max` |
 | `DateRangePicker` | The dates a report or filter covers: presets, two dates, or a range that moves |
@@ -557,7 +636,9 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   refunds included, either way. Money paid back out of an income always nets against that income.
 - Lines outside the range are left out, so several reports can come from one read of a longer range.
   Give `reportLines` the same range then, as its last argument.
-- A range of more than 240 periods is shown from its first line to its last.
+- A range of more than 240 periods is shown from its first line to its last. By day, that is more than
+  366.
+- Code can also ask for the bucket `day`, for a running total. The API and `/reports` do not offer it.
 - A `Report` has a section per currency, the default one first and none for a currency without lines.
   Each has a `total`, one figure per period, and `groups` with a figure per period and their
   sub-categories as `children`. `groups × periods` is a matrix; a null in it is a period without lines.
@@ -576,9 +657,83 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   `GET /api/reports/lines` takes a drill-down as well (`currency`, `period`, `part`, `group`), with
   `cursor` and `limit`. Both read the ledger once. Without a `date` they cover every date; the page
   fills in last month, or the last 12 for net income.
-- `/reports` keeps all of this in its URL under the same names, with `chart` for the drawing.
+- `excluded: 'show'` counts what is normally left out as well: lines of accounts or transactions that are
+  out of reports, transfers among them. A transfer counts as spending when money goes out and as income
+  when it comes in. Only then does a figure have `leftOut`, the number of such lines among those of its
+  `amount`, and `leftOutRefunds`, the same for refunds shown apart. The page says so above the figures
+  and beside each group.
+- Averages come from `src/shared/report-table.ts`, for the screen, the file and paper alike.
+  `fullPeriods` gives the periods that are over and that the dates cover from the first day to the last:
+  a month in progress, or cut short by the dates, is not in an average. A period without lines counts as
+  zero. The result is rounded to the nearest cent, halves away from zero.
+- The `period` of a drill-down may be several, `2026-01..2026-11`. That opens the lines behind an average.
+- `GET /api/reports/export` takes the same query with a `layout`. `flat` has a row per group and period,
+  `nested` a row per group and sub-category with a column per period. Files are UTF-8 with a byte order
+  mark, so that spreadsheets read accents, with CRLF line ends (RFC 4180), ISO dates, plain decimals and
+  the currency in a column. `src/shared/csv.ts` puts an apostrophe before text that a spreadsheet would
+  run as a formula; amounts are written as numbers and never get one. The apostrophe stays in the file:
+  a payee called "-Fees" comes back as "'-Fees" when the file is imported again. Use `toCsv` from there
+  for any other CSV file the app writes, or `csvStart` and `csvLine` for one written bit by bit.
+- Two sub-categories can have one name, so both layouts have a `Parent` and a `Group id` beside `Group`.
+  Net income has no groups, so there both are empty on every row, as they are on `Refunds` and `Total`.
+  Refunds shown apart are a row of their own in `nested`, of the kind `Refunds`, and a column in `flat`.
+- A saved report (`/api/reports/saved`) holds the settings of a report with its dates as a rule, so
+  "recent 12 months" moves along. `src/shared/saved-reports.ts` has its schema, checked when it is read:
+  one that no longer fits, or is no JSON, has `config: null`, and the page says so. Its filter must have
+  `dates`, because without them the page would choose some. A merge or deletion changes the
+  category, tag and payee ids in its filter (`reassign.ts`). The id of a deleted account stays, and
+  matches nothing.
+- `/reports/saved` is the home of reports, `/reports/print` a sheet for paper with the same search params
+  as `/reports`. Anything in a `.paper` is light whatever the theme, and prints on landscape pages.
+  `/reports` itself prints its totals, what they cover and a line that points there, because its tables only draw the
+  rows in sight.
+- `/reports` keeps all of this in its URL under the same names, with `chart` for the drawing,
+  `view=matrix` for a table with a column per period and `saved` for the saved report it came from.
   `src/web/features/reports/` has `useReport` and `reportLinesOptions` in `queries.ts`, `LinesPanel` in
-  `lines-panel.tsx`, and `ReportChart`, `GroupTable` and `NetTable`, which draw one currency of a report.
+  `lines-panel.tsx`, and `ReportChart`, `GroupTable`, `ReportMatrix` and `NetTable`, which draw one
+  currency of a report.
+
+## Comparing periods
+
+One rule holds everywhere in the app: a finished period is compared with whole periods, and one in
+progress on its day N with the first N days of the others. `src/shared/comparison.ts` has it for a month,
+quarter or year, and `priorRange` in `dates.ts` for the ranges of a filter. Both take the dates from
+`sameDays`. Neither reads the clock: the caller gives today.
+
+```ts
+const since = recordsBegin(db); // the day the records begin, or null
+currentSpan('2026-05', '2026-05-17'); // { from: '2026-05-01', to: '2026-05-17' }
+const { spans, partlySince, missing } = comparePeriod('2026-05', 'prior', today(), since);
+const before = averageOf(spans.map(amountIn)); // null without spans
+changeFrom(amount, before, { isPartly: partlySince !== null }); // { amount, share }, or null
+```
+
+- A `Comparison` is `prior`, `last-year`, `year-average` (the earlier periods of the same year),
+  `average-3`, `-6` or `-12`, or `none`. `comparisonsFor(unit)` lists those that a length of period has.
+- Averages follow the rule too: day N of a month is compared with the average of the first N days.
+- **Records that begin inside a period.** An average takes only the periods that the records cover from
+  their first day. Name the periods it did take. A single other period (`prior`, `last-year`) that is
+  covered only partly is still compared: show both amounts and the difference in money, but no
+  percentage, and say from which day there are records. `partlySince` is that day, and null otherwise.
+  A period counts as covered from its first day when there is a transaction on or before that day, so
+  a first transaction on 2 January leaves January out of averages and without a percentage. Nothing is
+  marked "new" against a partly covered period: callers of `changeFrom` see to that themselves, as
+  `useChange` of the spending page does.
+- A covered period without lines counts as zero.
+- Without spans there is nothing to compare with, which is not the same as zero. `missing` says why:
+  `no-records`, `first-of-year` for a `year-average` in January or the first quarter, or `not-begun` for
+  a period that is still to come. Say it on the page.
+
+## Spending
+
+`GET /api/spending` takes a `period` (`2026-05`, `2026-Q2`, `2026`), `by`, `compare` and the shared
+filter. The period takes the place of the filter's dates. `buildSpending` in `src/shared/spending.ts`
+makes the whole answer from one read of the ledger: `current` is the spending report of the period,
+`history` that of the twelve periods up to it, and each section of `current` also has what it is
+compared with, the running total per day, and what is uncategorised or not reviewed.
+
+`/spending` keeps its settings in its URL. Without `period` a link moves with today. Pressing a group
+goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in.
 
 ## Testing and gates
 
