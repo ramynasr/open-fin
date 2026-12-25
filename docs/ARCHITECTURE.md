@@ -34,6 +34,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   comparison.ts        what a period is compared with; see "Comparing periods"
   names.ts             the keys that keep names unique, and accent-free text for searching
   recurrence.ts        the dates on which something that repeats falls due; see "Recurring"
+  projection.ts        what accounts will hold, day by day; see "Projected balances"
   <feature>.ts         request/response schemas and types for one feature
 src/db/
   schema/<feature>.ts  Drizzle tables (complete schema lands in the foundation PR)
@@ -690,6 +691,44 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
 - **Deleting an account** deletes the series from and into it for good, with their dates. There is no way to
   restore an account. The transactions on other accounts stay and lose their link. Closing an account
   changes nothing about its series except `problem`, so opening it again leaves them as they were.
+
+## Projected balances
+
+`GET /api/calendar/projection` takes a `span` (`2w`, `1m` to `12m`), `account` (ids with a dot between
+them) and `overdue=out`. It answers what those accounts will hold on each day from today, from what is
+known to come. Everyday spending is not in it. The dates are the server's: the answer carries the range,
+and the web app never works one out.
+
+- **The engine** is `project(range, accounts, events)` in `src/shared/projection.ts`: pure, without a
+  clock, and blind to where an event comes from. `lowestPoint` gives the first of the lowest days. Each
+  currency has a projection of its own, and nothing is added up across them.
+- **It starts** from the balance at the end of today, as the accounts pages show it, so what is dated
+  today or earlier is in it already. Balances are signed as everywhere: what is owed is below zero. A
+  month ends the day before the same date.
+- **An open occurrence** counts on its due date, with its own amount or else that of its series. It is
+  marked as an estimate (`isEstimate`) when the amount is that of a series that accepts any amount or a
+  range. Paid ones count through their transaction only, and dismissed ones not at all.
+- **An overdue one** counts as due today and comes first (`day` is today, `date` keeps the real one),
+  unless `overdue=out`.
+- **A transaction dated after today** counts on its date, a split once with its total, a deleted one not.
+- **A transfer** that repeats gives an event on both sides. In a group with both they cancel, and the list
+  shows the pair. When either account is closed it counts on neither side, like any series of a closed
+  account. Once one is marked as paid ahead, only the side that was recorded counts, because marking
+  creates no other.
+- **A known balance** for a day to come, such as the opening of an account next month, is an event with
+  the source `balance` when it differs from what leads up to it. So each day is what the accounts pages
+  will show, plus what is only expected.
+- **Which accounts**: the open cash accounts, or all open ones when there is none. Hidden and closed ones
+  count only when asked for by id. Being left out of the plan or reports makes no difference here.
+- **Running short** (`shortfall`) is the first day an account ends below zero, or a credit account past
+  its limit. A loan, and a card without a limit, never does.
+- When `horizon` is before the end of the range, repeating items are missing after it. The page says so.
+- **To add a source**, such as refunds that are expected: add a member to `ExpectedEvent` in
+  `src/shared/calendar.ts`, read its events in `readProjection`, and say what it is in
+  `src/web/features/calendar/event-text.tsx`. The engine stays as it is.
+- A request reads the balances once with `balancesOf(db, accountIds, dates)`, the occurrences once with
+  `listOccurrences`, and the later transactions once. Use the same two functions for any other view of
+  what is to come.
 
 ## Comparing periods
 
