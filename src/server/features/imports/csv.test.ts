@@ -6,7 +6,8 @@ import { detectCsv } from './detect.ts';
 import { bytes, fixture, simpleMapping } from './testing.ts';
 
 const today = '2026-12-01';
-const detect = (text: string, kind?: 'cash' | 'credit') => detectCsv(readText(text), today, kind);
+const detect = (text: string, kind: 'cash' | 'credit' = 'cash') =>
+  detectCsv(readText(text), today, kind);
 const readText = (text: string) => decode(bytes(text)).text;
 const load = (name: string) => decode(fixture(name)).text;
 const parseText = (text: string, mapping: CsvMapping) =>
@@ -43,7 +44,7 @@ describe('decoding', () => {
 
 describe('detecting the columns', () => {
   it('reads one signed amount', () => {
-    const { mapping, questions, columns } = detectCsv(load('signed.csv'), today);
+    const { mapping, questions, columns } = detectCsv(load('signed.csv'), today, 'cash');
     expect(mapping).toEqual(simpleMapping({ balance: 3 }));
     expect(questions).toEqual([]);
     expect(columns[1]).toMatchObject({ index: 1, name: 'Description' });
@@ -77,7 +78,7 @@ describe('detecting the columns', () => {
     const { mapping } = detect(
       'Posted;Merchant;Type;Amount\n2026-01-02;A;Debit;5.00\n2026-01-03;B;Credit;7.00\n',
     );
-    const amount = { kind: 'typed', column: 3, type: 2, out: ['Debit'] };
+    const amount = { kind: 'typed', column: 3, type: 2, out: ['Debit'], in: ['Credit'] };
     expect(mapping).toMatchObject({ amount, payee: [1], delimiter: ';' });
   });
 
@@ -139,7 +140,7 @@ describe('detecting the columns', () => {
   });
 
   it('gives files with the same header the same signature', () => {
-    const { signature } = detectCsv(load('signed.csv'), today);
+    const { signature } = detectCsv(load('signed.csv'), today, 'cash');
     expect(detectCsv(load('signed-later.csv'), today).signature).toBe(signature);
     expect(detectCsv(load('pending.csv'), today).signature).not.toBe(signature);
     expect(detect('DATE , description,Amount,Balance\n2026-01-01,A,-1.00,2.00\n').signature).toBe(
@@ -216,8 +217,8 @@ describe('reading the rows', () => {
     ]);
   });
 
-  it('takes a debit with a minus as money out all the same, and refuses two amounts in a row', () => {
-    const text = '2026-01-02,A,-5.00,\n2026-01-03,B,,7.00\n2026-01-04,C,1.00,2.00\n';
+  it('takes debits that all have a minus as money out, and refuses two amounts in a row', () => {
+    const text = '2026-01-02,A,-5.00,\n2026-01-03,B,,7.00\n2026-01-04,C,-1.00,2.00\n';
     const amount = { kind: 'debitCredit', debit: 2, credit: 3 } as const;
     const { rows } = parseText(text, simpleMapping({ hasHeader: false, amount }));
     expect(rows.map((row) => row.amount)).toEqual([-500, 700, null]);
@@ -229,7 +230,27 @@ describe('reading the rows', () => {
     expect(zeros.rows[0]?.amount).toBe(-500);
   });
 
+  it('does not read a zero for an amount it cannot read', () => {
+    const amount = { kind: 'debitCredit', debit: 2, credit: 3 } as const;
+    const text = '2026-01-02,A,12.345,0.00\n2026-01-03,B,5.00,-\n2026-01-03,C,0.00,0.00\n';
+    const { rows } = parseText(text, simpleMapping({ hasHeader: false, amount }));
+    expect(rows.map((row) => row.amount)).toEqual([null, -500, 0]);
+    const perCurrency = { kind: 'perCurrency', columns: { CAD: 2, USD: 3 } } as const;
+    const two = parseText(text, simpleMapping({ hasHeader: false, amount: perCurrency }));
+    expect(two.rows.map((row) => row.amount)).toEqual([null, 500, null]);
+  });
+
   it('refuses a quote that is never closed', () => {
     expect(() => readTable('Date,Name\n2026-01-01,"A\n2026-01-02,B\n', ',')).toThrow('quot');
+  });
+
+  it('refuses a quote that makes one cell of several rows', () => {
+    const rows = (first: string, second: string) =>
+      `Date,Name,Amount\n2026-01-01,${first},-5.00\n2026-01-02,${second},-6.00\n2026-01-03,C,-7.00\n`;
+    expect(() => readTable(rows('"5" PIPE', '"B"'), ',')).toThrow('quote in line 2');
+    expect(() => readTable(rows('"5 PIPE', 'CAFE 3"'), ',')).toThrow('quote in line 2');
+    // Text over two lines is fine, and so is a quote that harms nothing.
+    expect(readTable(rows('"PIPE\nWORKS"', 'B'), ',')).toHaveLength(5);
+    expect(readTable(rows('5" PIPE', 'B'), ',')).toHaveLength(5);
   });
 });
