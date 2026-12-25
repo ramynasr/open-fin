@@ -12,6 +12,7 @@ import {
 import { type AccountKind, type AccountType, kindOf } from '../../../shared/accounts.ts';
 import { today } from '../../../shared/dates.ts';
 import {
+  type BalanceLeftOut,
   type FileAccount,
   type ImportBatch,
   type ImportBlocker,
@@ -221,12 +222,30 @@ async function fill(
   const { known } = state;
   const answers = addAnswers(state.answers, answered, { asked, known, reading });
   const open = openQuestions(asked, [...known, ...answers], reading);
-  const balances = next.balances.filter(
+  const reasonAgainst = ({
+    accountId,
+    balance,
+  }: (typeof next.balances)[number]): BalanceLeftOut['reason'] | null => {
+    if (mapping.format === 'ofx') return null;
     // A card says what is left to spend in the same column where others say what is owed.
-    ({ accountId, balance }) =>
-      mapping.format === 'ofx' || accounts[accountId] === 'cash' || balance <= 0,
-  );
-  return { ...next, balances, columns, proven, signs, accounts, answers, questions: open };
+    return accounts[accountId] === 'cash' || balance <= 0 ? null : 'left';
+  };
+  const balances = next.balances.filter((balance) => !reasonAgainst(balance));
+  const balancesLeftOut = next.balances.flatMap((balance) => {
+    const reason = reasonAgainst(balance);
+    return reason ? [{ accountId: balance.accountId, reason }] : [];
+  });
+  return {
+    ...next,
+    balances,
+    balancesLeftOut,
+    columns,
+    proven,
+    signs,
+    accounts,
+    answers,
+    questions: open,
+  };
 }
 
 /** How the file is read, as answers go by it. */
@@ -377,6 +396,7 @@ function readState(db: Db, batch: Batch): PreviewState {
   return {
     ...{ ...state, routes, rows, questions: [...state.questions, ...again] },
     balances: state.balances.filter(isHere),
+    balancesLeftOut: state.balancesLeftOut?.filter(isHere),
     periods: state.periods.filter(isHere),
   };
 }

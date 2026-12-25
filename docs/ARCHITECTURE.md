@@ -616,7 +616,11 @@ the preview until someone chooses another one.
   transaction that was seen with another content too has that key in `transaction_external_ids`,
   under the source `content`.
 - The name of a payee that was merged stays as an alias, so the next file finds the one that is left.
-- A balance from a file never replaces one the owner gave for the same day.
+- A balance from a file never replaces one the owner gave for the same day. It is the one after all
+  rows, so it gets the latest day among them, whichever row is last.
+- A balance after the rows of a CSV file that can be something else than what the account holds is not
+  kept, and `balancesLeftOut` says why. `left`: a card or a loan with one above zero, as what is left
+  to spend is. A card that was overpaid looks the same.
 - A match also gets what the rules decided and the category and tags of the file, by `fillFromDrafts`,
   as under "A draft that matches a transaction" above. For a single row, the owner only chooses
   whether it is saved, so no draft has `manualFields`.

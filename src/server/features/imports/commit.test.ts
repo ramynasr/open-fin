@@ -494,6 +494,24 @@ it('keeps decisions on rows that stay what they were, and says how many it dropp
   expect(await change({ negate: true })).toMatchObject({ lapsed: 2, counts: { skipped: 0 } });
 });
 
+describe('a balance in the file that is not kept', () => {
+  it('is named, with the reason, when it can be what a card has left', async () => {
+    const card = addAccount(db, { name: 'Card', type: 'credit_card' }).id;
+    const text = (last: string) =>
+      `Date,Description,Amount,Balance\n2026-01-02,SHOP,-20.00,20.00\n2026-01-03,CAFE,-30.00,${last}\n`;
+    const left = text('4950.00').replace(',20.00', ',4980.00');
+    const { id, ...preview } = await upload(left, card);
+    const reason = [{ accountId: card, reason: 'left' }];
+    expect(preview).toMatchObject({ balances: [], balancesLeftOut: reason });
+    expect((await confirm(id)).balancesLeftOut).toEqual(reason);
+    const owed = await upload(text('50.00'), card);
+    expect(owed).toMatchObject({ balances: [{ balance: -5000 }], balancesLeftOut: [] });
+    // The same file for an account that holds money.
+    const held = await upload(left);
+    expect(held).toMatchObject({ balances: [{ balance: 495_000 }], balancesLeftOut: [] });
+  });
+});
+
 describe('what the owner said about a file', () => {
   const file = (month: string) =>
     `Date,Description,Amount\n2026-0${month}-02,SHOP,12.00\n2026-0${month}-09,CAFE,3.00\n`;

@@ -237,6 +237,15 @@ export interface ImportBalance {
   kept: boolean;
 }
 
+/**
+ * A balance in the file that is not kept, because it can be something else than what the account
+ * holds. `left`: for a card or a loan it is above zero, as what is left to spend is.
+ */
+export interface BalanceLeftOut {
+  accountId: string;
+  reason: 'left';
+}
+
 /** Counts of rows. `restored` ones were deleted before, and `skipped` ones the owner left out. */
 export interface ImportCounts {
   added: number;
@@ -285,6 +294,7 @@ export interface ImportPreview extends ImportBatch {
   categories: ImportCategory[];
   newTags: string[];
   balances: ImportBalance[];
+  balancesLeftOut: BalanceLeftOut[];
   sums: ImportSums[];
   proposed: Record<Proposal, number>;
   /** Lines without a date, such as totals. */
