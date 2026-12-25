@@ -207,7 +207,9 @@ payees, date range, amount range, status, reviewed, flagged, kind, uncategorised
 with OR inside a type and AND across types, state in the URL; quick text search over payee and
 notes; add/edit dialog (date, account, payee, amount with in/out toggle, category, tags, notes,
 status, both exclusion switches); inline category, tag and reviewed edits; multi-select with
-bulk edit (category, tags add/remove, payee, reviewed, exclusions, delete); soft delete with
+bulk edit (category, tags add/remove, payee, note, flag, reviewed, exclusions, delete), where
+"select all" covers every row matching the current query, not just loaded rows, so bulk actions
+run server-side over the query; pending rows grouped first in date sort; soft delete with
 undo toast; "to review" quick view (unreviewed or uncategorised); optional running-balance
 column in single-account date-sorted view; totals footer for the filtered set (count, in, out,
 net). Reference: `01` §3, §4, §11; `05`.
@@ -221,9 +223,10 @@ delete and undo; scroll through 5,000 seeded rows smoothly.
 ## Wave 2 — priority 1 core
 
 ### F07 rules
-Settings → Rules. Ordered rules with conditions (payee or original bank text
-contains/equals/starts with/regex, keyword all/any, account, amount comparison or range,
-direction in/out) and actions (rename payee, set category, add tags, add note, set exclusions,
+Settings → Rules. Ordered rules with conditions (payee or original bank text contains / is
+exactly / starts with / regex; keyword groups where words in a group must all match in order
+and groups are alternatives; one or more accounts; direction in/out with amount equals /
+between / greater / less) and actions (rename payee, set category, add tags, add note, set exclusions,
 mark reviewed). Evaluation: top to bottom, first rule to set a field wins, tags accumulate,
 optional stop-processing. Runs on import and sync through the hooks module; optional "also on
 manual entries". Dry-run preview with match count and sample rows; retroactive apply that
@@ -253,8 +256,10 @@ undo the batch; import the fixture OFX twice and get zero new rows the second ti
 
 ### F09 reports-core
 `/reports` with report types spending, income and net income (income vs expense per period).
-Group by category (rolled up, expandable to sub-categories), payee, tag or account; date range
-presets, custom and dynamic ranges; bucket by month/quarter/year for over-time charts;
+Group by category (rolled up, expandable to sub-categories), payee, tag or account; date ranges:
+month/quarter/year to date, last month/quarter/year, recent 2/3/6/12 months, all time, custom
+fixed, and custom dynamic (since a date, last N full periods, recent N periods) stored as a
+rule and re-evaluated on open; bucket by month/quarter/year for over-time charts;
 `FilterBar` filters incl. uncategorised/untagged and exclude mode; refund policy net/separate;
 chart (bars or donut for a period, stacked bars over time, line for net) plus a table with
 share-of-total; drill-down from any bar, slice or cell to the exact lines in a side panel;
@@ -315,14 +320,20 @@ Acceptance: open a category detail from a report and see 12 monthly bars and its
 the monthly summary for last month lists top categories and the biggest increases.
 
 ### F14 spending
-`/spending`: the current month at a glance with month navigation — total spent against last
-month at the same day and against the 12-month average pace; cumulative daily spend line for
-this month vs last; breakdown by category with change indicators; top payees; uncategorised
-and unreviewed callouts linking to the register; toggle by category/payee/tag.
-Reference: `03` §1–3; `07`.
+`/spending`: the main analysis surface, for one period (month, quarter or year) with period
+navigation. Group by category, payee or tag. Five views over the same data: stacked bars over
+the last 12 periods; share-of-total donut; flow view (income sources to spending groups, shown
+as a share of income); a 12-period grid (group × period with total, change indicator and inline
+trend); and the matching transaction list. Compare against: same period last year, prior
+period, year-to-date average, 3/6/12-period average, or none. For a period still in progress
+"prior period" always means the same day-span of the prior period (day 1–N against day 1–N),
+everywhere in the app. Header shows total spent, the comparison difference, and a cumulative
+daily line for this period against the comparison. Uncategorised and unreviewed callouts link
+to the register. Refunds net against their category. Reference: `03` §1–3; `07` §3.
 
-Acceptance: the month total equals the spending report for the same month; the cumulative
-line reaches that total; clicking a category opens its detail.
+Acceptance: the month total equals the spending report for the same month; each of the five
+views renders for category, payee and tag grouping; switching comparison changes the
+difference; clicking a group opens its detail (F13) or, before F13 lands, its transactions.
 
 ### F15 trackers
 Trackers over categories, payees or tags (one kind, many items, optional account filter) with
@@ -344,32 +355,44 @@ Acceptance: all cards render with seeded data; hide one, reorder two, reload and
 
 ## Wave 4 — priority 2 bank connections
 
-Final shape depends on `docs/research/08-canadian-bank-connections.md`; the orchestrator
-updates these entries when that research lands.
+Based on `docs/research/08-canadian-bank-connections.md`. Live sync is optional and never
+stores bank credentials; file import is the dependable path and is built first.
 
 ### F17 import-profiles-ca
-Built-in import profiles for RBC and other Canadian institutions (detect by header, mapping,
-date format, sign convention, multi-account and CAD/USD handling), payee clean-up defaults for
-common Canadian descriptor patterns (e-Transfers, pre-authorised debits), and a watched folder:
-files dropped into a configured directory are parsed, matched to accounts and queued as import
-previews (auto-commit optional per account). Synthetic fixtures per profile.
+Built-in import profiles, RBC first: `ca.rbc.csv` (multi-account file, account number routing,
+CAD$/USD$ amount columns, `M/D/YYYY` dates, French-header variant) and OFX/QFX flags per bank
+(`fitidUnstable`, `negateAmounts`, `preferMemoAsPayee`); then the other profiles listed in `08`
+§3.3 (TD, CIBC, Simplii, Scotiabank, Desjardins, Tangerine, Wealthsimple, Amex, Capital One,
+BMO, National Bank, EQ, PC Financial, Rogers), each marked verified or unverified. Detection by
+header, or by column shape for headerless files (always previewed before commit). Account
+routing memory keyed on the file's account number or OFX `ACCTID`. Starter clean-up rules for
+common Canadian descriptors (e-Transfers, pre-authorised debits, bill payments) offered as
+optional rule templates. Watched folder: files dropped into a configured directory are
+detected, routed and queued as import previews; auto-commit only when the profile is confirmed
+and every account is mapped. A per-account "imported through <date>" indicator with a nudge
+when it is older than the bank's download window. Synthetic fixtures per profile.
 
-Acceptance: drop the synthetic RBC CSV into the watched folder and see a queued preview mapped
-to the right accounts; commit; drop it again and get zero new rows.
+Acceptance: drop the synthetic RBC CSV into the watched folder and see a queued preview routed
+to the right accounts in both currencies; commit; drop it again and get zero new rows; import
+the synthetic QFX for the same period and get zero new rows.
 
 ### F18 bank-sync
 Settings → Connections. `SyncProvider` interface (connect, list remote accounts, fetch
-transactions and balances since a date), connection storage with secrets kept in the local
-database and never logged, remote-to-local account mapping, manual "sync now" and a daily
-schedule, sync history with errors, everything feeding the F08 pipeline. First provider chosen
-from `08` for the best RBC coverage available to an individual. Tests use recorded synthetic
-payloads only.
+transactions and balances since a date), connection storage with the access secret kept in the
+local database and never logged, remote-to-local account mapping, manual "sync now" and a daily
+schedule within the provider's request budget, sync history with errors and re-link prompts,
+everything feeding the F08 pipeline. First provider: the SimpleFIN protocol (`04` §1, `08` §1),
+which lists RBC bank and RBC credit card as separate institutions; the owner pastes one setup
+token. Tests use recorded synthetic payloads only.
 
 Acceptance: with the mock provider, connect, map two accounts, sync and see new transactions
-deduplicated on a second sync; a failing sync shows a clear error and retry.
+deduplicated on a second sync and against an earlier file import of the same period; a failing
+sync shows a clear error and retry.
 
 ### F19 bank-sync-provider-2
-A second provider if `08` identifies a worthwhile one; otherwise dropped with the reason.
+A second adapter behind the same interface, decided when F18 merges: the Plaid API (free trial
+tier, documented RBC coverage) or the Lunch Flow API (cheaper, RBC coverage unconfirmed). Drop
+with a recorded reason if neither is worth building without the owner's account to test.
 
 ---
 
@@ -377,10 +400,12 @@ A second provider if `08` identifies a worthwhile one; otherwise dropped with th
 
 ### F20 recurring
 Series CRUD (kind income/bill/subscription/transfer, payee, amount, account, category,
-schedule: weekly, every 2 weeks, twice a month, monthly, every N months, quarterly, yearly,
-custom interval; end never/on date/after N). Occurrence generation 13 months ahead; matching of
+schedule: one-time, weekly, monthly (one or several day numbers, or nth/last weekday), twice a
+month, quarterly, yearly, every N days/weeks/months/years, or a list of fixed dates; end never
+or on a date, plus an "end series" action that keeps history). Occurrence generation 13 months ahead; matching of
 transactions to open occurrences (payee match, date window ±10 days, amount mode
-any/exact/range); manual link/unlink, mark as paid (creates a transaction), skip and restore,
+auto/any/exact/range of ±15%); a paid occurrence shows the linked transaction's amount and
+date; manual link/unlink, mark as paid (creates a transaction), dismiss and restore,
 edit one occurrence vs the series; detection of likely series from history with dismiss memory.
 `/recurring` list view: upcoming and overdue grouped by kind, monthly and yearly totals; adds
 an "upcoming" overview card. Pure schedule engine in `src/shared/recurrence.ts`.
@@ -391,7 +416,7 @@ transaction; add a matching transaction and see it link itself; accept a detecte
 
 ### F21 calendar-projection
 Calendar month view of occurrences and posted transactions; projected balance chart per account
-or group for 30/60/90 days/6 months/12 months from current balance plus open occurrences and
+or group for 2 weeks/1/2/3/6/12 months from current balance plus open occurrences and
 future-dated transactions; lowest projected balance callout; list of events behind the chart.
 Reference: `02` §4, §5; `06`.
 
@@ -413,7 +438,10 @@ withdraw; complete.
 `02` §10.2: income (occurrences + linked transactions + opted-in one-offs, or custom amount),
 bills (bill/subscription occurrences + one-time bills), goals (included goal contributions),
 planned spending items (category family, target, optional rollover, release), other spending
-(actual; future months none/custom/average of last N), available and per-day pace. Each row
+(actual, credits netted; future months none/custom/average of last N completed months plus
+an optional percentage buffer), amount left and per-day pace (days remaining including today;
+days in month for a future month; none for a past month). Planned total is the plain sum of
+targets; a rollover item's negative carry shows next month as already spent. Each row
 drills to its transactions. Pure plan engine in `src/shared/plan.ts` with worked examples;
 adds a plan overview card. Reference: `02` §2, §10; `06`.
 
