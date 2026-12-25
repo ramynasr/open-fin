@@ -72,14 +72,14 @@ test('a table of categories by month adds up to the ledger', async ({ page, app 
   expect(isCovered).toBeFalsy();
 
   const last = inMonth(first?.own ?? [], months[10]);
-  await matrixRow(page, first?.key ?? '')
-    .locator('[data-column="14"] button')
-    .press('Enter');
+  const figure = matrixRow(page, first?.key ?? '').locator('[data-column="14"] button');
+  await figure.press('Enter');
   await expect(page.getByRole('dialog')).toContainText(
     `${money(spent(last))}${last.length} line${last.length === 1 ? '' : 's'}`,
   );
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(figure).toBeFocused();
   await page.keyboard.press('Control+End');
   await expect(matrixRow(page, 'total-row').locator('[data-column="15"] button')).toBeFocused();
 });
@@ -112,6 +112,8 @@ test('a report is saved, and opened again from the list', async ({ page, freshAp
   await page.getByRole('menuitem', { name: 'Save as new…' }).press('Enter');
   await page.getByRole('button', { name: 'Save', exact: true }).press('Enter');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Payees by month copy');
+  // The focus comes back while the dialog is still closing. A menu opened by then can lose it again.
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(menuButton).toBeFocused();
   await menuButton.press('Enter');
   await page.getByRole('menuitem', { name: 'Delete…' }).press('Enter');
