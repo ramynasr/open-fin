@@ -79,3 +79,49 @@ test('an expected refund is in the projection until its credit is linked', async
   expect(await closing(page)).toBe(before);
   expect(await (await page.request.get(month)).text()).not.toContain(refund.id);
 });
+
+test('a refund is entered, found again in the calendar, and linked by the owner', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(`${freshApp.url}/calendar`);
+  await page.getByRole('link', { name: 'Expected refunds' }).click();
+  const list = page.getByRole('grid', { name: 'Expected refunds' });
+  await expect(list).toContainText('Copper Parsnip Electronics');
+  await expect(list).toContainText('8 days late');
+
+  await page.getByRole('button', { name: 'Add refund' }).click();
+  const form = page.getByRole('dialog', { name: 'Add a refund' });
+  await form.getByLabel('From').fill('Copper Parsnip Electronics');
+  await page.keyboard.press('Tab');
+  await form.getByRole('combobox', { name: /^Into: / }).press('Enter');
+  await expect(page.getByRole('combobox', { name: 'Search: Into', exact: true })).toBeFocused();
+  await page.keyboard.type('Travel Card');
+  await expect(page.getByRole('option').first()).toHaveAttribute('data-highlighted');
+  await page.keyboard.press('Enter');
+  await form.getByLabel('Amount').fill('31.20');
+  const day = addDays(today(), 4);
+  await form.getByLabel('Expected on').fill(day);
+  await form.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(form).toBeHidden();
+  const name = `Copper Parsnip Electronics, ${formatDate(day)}`;
+  await expect(list.getByRole('row').filter({ hasText: '$31.20' })).toBeVisible();
+
+  // No credit is linked before the owner says which.
+  await page.getByRole('button', { name: `Link the transaction of ${name}` }).click();
+  const link = page.getByRole('dialog', {
+    name: 'Link the refund from Copper Parsnip Electronics',
+  });
+  await expect(link.getByRole('button', { name: 'Link', exact: true })).toBeDisabled();
+  await link.getByRole('searchbox').fill('walrus');
+  await link.getByRole('radio').first().check({ force: true });
+  await link.getByRole('button', { name: 'Link', exact: true }).click();
+  await expect(link).toBeHidden();
+  await expect(list).toBeFocused();
+  await expect(page.getByRole('button', { name: `Link the transaction of ${name}` })).toHaveCount(
+    0,
+  );
+
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByRole('button', { name: `Link the transaction of ${name}` })).toBeVisible();
+});
