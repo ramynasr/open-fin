@@ -103,7 +103,9 @@ Requests for any other host name are refused, and so are changes sent by another
   reviewed state, flag and recurring link are the parent's; tags and exclusions of the parent
   apply to every row as well.
 - **Category kind**: `income`, `expense` or `transfer`; children inherit from the root.
-  Uncategorized lines take their kind from their sign, and one of zero is spending.
+  Uncategorized lines take their kind from their sign, and one of zero is spending. The category
+  decides first, and the sign only where there is no category to decide: a line of zero in an income
+  category still counts as income.
 - **Inclusion flags**: accounts and lines each carry `exclude_from_plan` and
   `exclude_from_reports`. A line counts in reports when neither its own nor its account's
   reports flag is set; same for the plan. A line gets both flags with a transfer category, whether
@@ -787,8 +789,12 @@ A new field of `Filter` needs a term here too, or `printSearch` would lose it. A
 **Saved filters** are kept in `saved_filters` as `registerFilterSchema` has them: dates as a rule, and with
 the view of what is left to review. One that can no longer be read is listed with `filter: null`, to be
 replaced or deleted. `storedIds` in `src/server/lib/reassign.ts` keeps their ids up to date; a deleted
-account goes from them with `forgetAccount`. When what a filter leaves out is merged into what it wants,
-it no longer leaves that out. The page of one account does not offer them, because they are for all
+account goes from them with `forgetAccount`. A merge can make a filter ask for what it leaves out, as in
+"Food but not Food", which finds nothing. `withoutConflicts` in `src/server/lib/filter-conflicts.ts` then
+takes one of the two out, also where a category above or below is the cause. It is what the filter leaves
+out, unless the filter asks for all around that as well: then it would find more than it should. The answer
+to the merge names these filters and reports in `adjusted`, and the app tells the owner to look at them.
+The page of one account does not offer them, because they are for all
 accounts. `NameDialog` in `src/web/components/` asks for the name of a filter or a report.
 
 **The export** is described in `docs/transaction-export.md`. `exportTransactions` takes a filter and
