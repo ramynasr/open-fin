@@ -185,6 +185,22 @@ it('compares with what is chosen, or with nothing', async () => {
   expect(texts(await table('Spending by category, CAD'))[0]).toBe('Food | $90.00 | 75.0%');
 });
 
+it.each(['bars', 'shares', 'flow', 'grid', 'list'])(
+  'compares with a month whose only line comes later in it than today, as %s',
+  async (view) => {
+    serve([spent('2025-05-30', 60000, [car])]);
+    open(`?compare=average-12&view=${view}`);
+    // One bill in the twelve months, in the oldest of them.
+    expect((await card(/^Average of 12 months/)).textContent).toMatch(/days 1 to 17.*\$0\.00/);
+    const daily = await screen.findByRole('region', {
+      name: 'Spending so far, day by day, as a table',
+    });
+    const days = [...daily.querySelectorAll('tbody tr')].map(({ textContent }) => textContent);
+    expect(days.at(-1)).toContain('$50.00');
+    expect(screen.queryByRole('heading', { name: 'Nothing spent' })).toBeNull();
+  },
+);
+
 it('names the periods of an average, which are those that the records cover', async () => {
   serve(base, '2026-03-01');
   open('?compare=average-12');
