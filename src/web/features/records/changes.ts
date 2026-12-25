@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { z } from 'zod';
+import type { AdjustedFilter } from '@/shared/records';
 import { ApiError } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
 import { useReference } from '@/web/lib/reference';
@@ -14,13 +15,35 @@ export const holders = [
   ...(['plan', 'recurring', 'refunds', 'notifications', 'imports'] as const),
 ];
 
+const adjustedAnswer = z.object({
+  adjusted: z.array(z.object({ use: z.enum(['savedFilters', 'savedReports']), name: z.string() })),
+}) satisfies z.ZodType<{ adjusted: AdjustedFilter[] }>;
+
+const useNames = { savedFilters: 'filter', savedReports: 'report' } as const;
+const listed = new Intl.ListFormat('en-CA', { type: 'conjunction' });
+
+/** Names the saved filters and reports that a merge took a part from, for longer than other messages. */
+function tellAdjusted(adjusted: AdjustedFilter[]) {
+  const names = listed.format(
+    adjusted.map(({ use, name }) => `the saved ${useNames[use]} “${name}”`),
+  );
+  toast.warning(`Have a look at ${names}`, {
+    description:
+      'What it asks for and what it leaves out became the same, so one of the two is gone from it.',
+    duration: 20_000,
+    closeButton: true,
+  });
+}
+
 /** Sends a change to a category, tag or payee: `change.mutate(() => send(…))`. */
 export function useRecordChange(feature: RecordFeature, onDone?: () => void) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (request: () => Promise<unknown>) => request(),
-    onSuccess: () => {
+    onSuccess: (answer) => {
       onDone?.();
+      const { data } = adjustedAnswer.safeParse(answer);
+      if (data) tellAdjusted(data.adjusted);
       void invalidate(client, feature, ...holders);
     },
     onError: (error) => {

@@ -1,5 +1,6 @@
 import type { LinkProps } from '@tanstack/react-router';
 import {
+  CalendarDays,
   CalendarSync,
   ChartColumn,
   ClipboardList,
@@ -12,6 +13,7 @@ import {
   ListTree,
   type LucideIcon,
   ReceiptText,
+  Scale,
   Settings,
   ShoppingBasket,
   SlidersHorizontal,
@@ -67,10 +69,22 @@ export const mainNav = [
     summary: 'What you hold and what you owe, account by account.',
   },
   {
+    to: '/net-worth',
+    label: 'Net worth',
+    icon: Scale,
+    summary: 'What your accounts hold, less what you owe, and how that moves.',
+  },
+  {
     to: '/recurring',
     label: 'Recurring',
     icon: CalendarSync,
     summary: 'Bills, subscriptions and income that repeat.',
+  },
+  {
+    to: '/calendar',
+    label: 'Calendar',
+    icon: CalendarDays,
+    summary: 'What is known to come, and what it leaves in your accounts.',
   },
   {
     to: '/plan',

@@ -87,6 +87,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('sorting', () => {
@@ -320,6 +321,19 @@ describe('keyboard', () => {
     );
   });
 
+  it('says which keys the cards take, which may be others', () => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    show({ renderCard: () => 'Card', keyHelp: 'T changes the tags.', cardKeyHelp: 'O opens it.' });
+    const id = grid().getAttribute('aria-describedby') ?? '';
+    expect(document.getElementById(id)?.textContent).toBe(
+      'Arrow keys move between the rows. O opens it.',
+    );
+  });
+
   it('finds a new active row when the last one has left the list', () => {
     const view = show();
     fireEvent.click(screen.getByText('Alder Rent'));
@@ -444,6 +458,34 @@ describe('keyboard', () => {
     place.mockReturnValue(new DOMRect(0, 60, 300, 40));
     press(' ');
     expect(selection()).toEqual({ kind: 'rows', ids: new Set(['b']) });
+  });
+
+  it.each([
+    ['both bars, which stick together', 110, 0],
+    ['the bar of the selection alone, as on a phone', 0, 90],
+  ])('does not act on a row under %s', (_, both, selectionBar) => {
+    const shown = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+    const selection = showSelectable({ footer: 'Totals' });
+    fireEvent.click(box('Select Corner Bakery'));
+    const before = selection();
+    fireEvent.click(screen.getByText('Alder Rent'));
+    const row = screen.getByText('Alder Rent').closest('tr') as HTMLElement;
+    const bar = document.querySelector('[data-bottom-bar]') as HTMLElement;
+    const sized = (height: number) => new DOMRect(0, 0, 300, height);
+    vi.spyOn(bar.parentElement as HTMLElement, 'getBoundingClientRect').mockReturnValue(
+      sized(both),
+    );
+    vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue(sized(selectionBar));
+    const place = vi.spyOn(row, 'getBoundingClientRect');
+    const covered = both + selectionBar;
+    place.mockReturnValue(new DOMRect(0, window.innerHeight - covered, 300, 40));
+    press(' ');
+    expect(selection()).toEqual(before);
+    expect(shown.mock.contexts.at(-1)).toBe(row);
+    expect(row.style.scrollMarginBottom).toBe(`${covered}px`);
+    place.mockReturnValue(new DOMRect(0, window.innerHeight - covered - 40, 300, 40));
+    press(' ');
+    expect(selection()).not.toEqual(before);
   });
 
   it('does not act on a row that has just been scrolled out of view', () => {

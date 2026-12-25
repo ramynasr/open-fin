@@ -325,7 +325,7 @@ test('someone who has left hears that a transfer was not saved', async ({ page, 
   await page.getByRole('link', { name: 'Transactions', exact: true }).click();
   // The account has a search box too.
   await expect(page.getByRole('heading', { name: 'Transactions', level: 1 })).toBeVisible();
-  await page.getByRole('searchbox', { name: 'Search transactions' }).fill(payee);
+  await page.getByRole('combobox', { name: 'Search transactions' }).fill(payee);
   await row(page, '-$80.00').getByText(payee).click();
   const dialog = editor(page);
   await dialog.getByRole('button', { name: 'Transfer to another account' }).click();

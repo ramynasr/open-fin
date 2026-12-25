@@ -14,7 +14,7 @@ export const balanceNames = new RegExp(
   `^(?:(?:${balanceWords}) )*(?:balance|solde)(?: (?:${balanceWords}))*$`,
 );
 /** The balance before a row, which says nothing about that row. */
-const earlierNames =
+export const earlierNames =
   /\b(?:open\w*|start\w*|begin\w*|prior|previous|before|initial\w*|ouverture|avant|precedent|depart|debut)\b/;
 export const isBalanceName = (header: string) =>
   balanceNames.test(header) || (/\b(?:balance|solde)\b/.test(header) && earlierNames.test(header));

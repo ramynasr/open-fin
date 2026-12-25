@@ -349,6 +349,16 @@ describe('payees', () => {
     ));
     fireEvent.click(option(/Northside Fuel/));
     expect(onChange).toHaveBeenCalledWith([testId(41)]);
+    expect(screen.queryByRole('option', { name: 'No payee' })).toBeNull();
+  });
+
+  it('can offer "no payee"', async () => {
+    const onChange = await open<string[]>([], (value, change) => (
+      <PayeePicker label="Payees" multiple allowNone value={value} onChange={change} />
+    ));
+    expect(options()[0]).toBe('No payee');
+    fireEvent.click(option('No payee'));
+    expect(onChange).toHaveBeenCalledWith(['none']);
   });
 
   it('shows the first of thousands, those that are chosen before the others', async () => {

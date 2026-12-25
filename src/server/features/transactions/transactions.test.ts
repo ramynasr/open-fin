@@ -276,8 +276,8 @@ describe('every filter', () => {
     ['reviewed=yes', 'c'],
     ['reviewed=no', 'eabdf'],
     ['flagged=yes', 'b'],
-    ['kind=expense', 'abd'],
-    ['kind=income.transfer', 'ecf'],
+    ['kind=expense', 'abdf'],
+    ['kind=income.transfer', 'ec'],
     // Between the parts, all have to be true.
     ['category={food}&amount=1500..&flagged=yes', 'b'],
     ['category={food}&account={card}', ''],

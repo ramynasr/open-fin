@@ -1,0 +1,97 @@
+import type { Locator, Page } from '@playwright/test';
+import { expect, test } from './test';
+
+/** Opens a picker, searches and takes the first match. */
+async function choose(page: Page, form: Locator, label: string, query: string) {
+  await form.getByRole('combobox', { name: new RegExp(`^${label}`) }).press('Enter');
+  await page.getByRole('combobox', { name: /^Search: / }).fill(query);
+  await expect(page.getByRole('option').first()).toHaveAttribute('data-highlighted');
+  await page.keyboard.press('Enter');
+}
+
+interface Case {
+  name: string;
+  path: string;
+  open: (page: Page) => Promise<void>;
+  fill: (page: Page, form: Locator) => Promise<void>;
+  submit: string;
+  /** The request that stores it. */
+  sends: RegExp;
+}
+
+const press = (name: string) => (page: Page) =>
+  page.getByRole('button', { name, exact: true }).first().click();
+const named = async (_: Page, form: Locator) =>
+  form.getByLabel('Name', { exact: true }).fill('Mossy Kettle');
+
+const cases: Case[] = [
+  {
+    ...{ name: 'an account', path: '/accounts', open: press('Add account'), fill: named },
+    ...{ submit: 'Add account', sends: /^POST \/api\/accounts$/ },
+  },
+  {
+    ...{ name: 'a category', path: '/settings/categories', open: press('Add category') },
+    ...{ fill: named, submit: 'Add category', sends: /^POST \/api\/categories$/ },
+  },
+  {
+    ...{ name: 'a tag', path: '/settings/tags', open: press('Add tag'), fill: named },
+    ...{ submit: 'Add tag', sends: /^POST \/api\/tags$/ },
+  },
+  {
+    ...{ name: 'a payee', path: '/settings/payees' },
+    async open(page) {
+      await page.getByRole('searchbox').fill('Iron Radish Gym');
+      await page.getByRole('button', { name: 'Actions for Iron Radish Gym', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Edit…', exact: true }).click();
+    },
+    ...{ fill: named, submit: 'Save', sends: /^PATCH \/api\/payees\/[^/]+$/ },
+  },
+  {
+    ...{ name: 'a transaction', path: '/transactions', open: press('Add transaction') },
+    async fill(page, form) {
+      await form.getByLabel('Amount', { exact: true }).fill('24.95');
+      await choose(page, form, 'Account', 'everyday');
+    },
+    ...{ submit: 'Add transaction', sends: /^POST \/api\/transactions$/ },
+  },
+  {
+    ...{ name: 'a rule', path: '/settings/rules', open: press('Add rule') },
+    async fill(page, form) {
+      await form.getByLabel('Text', { exact: true }).fill('mossy kettle');
+      await choose(page, form, 'Category', 'groc');
+    },
+    ...{ submit: 'Save', sends: /^POST \/api\/rules$/ },
+  },
+  {
+    ...{ name: 'a tracker', path: '/trackers', open: press('Add tracker') },
+    async fill(page, form) {
+      await named(page, form);
+      await choose(page, form, 'Categories', 'groc');
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('option')).toHaveCount(0);
+    },
+    ...{ submit: 'Add tracker', sends: /^POST \/api\/trackers$/ },
+  },
+];
+
+for (const { name, path, open, fill, submit, sends } of cases) {
+  test(`two presses in one moment send ${name} once`, async ({ page, freshApp }) => {
+    const sent: string[] = [];
+    page.on('request', (request) =>
+      sent.push(`${request.method()} ${new URL(request.url()).pathname}`),
+    );
+    await page.goto(`${freshApp.url}${path}`);
+    await open(page);
+    const form = page.getByRole('dialog');
+    await fill(page, form);
+    const button = form.getByRole('button', { name: submit, exact: true });
+    await expect(button).toBeEnabled();
+    await button.evaluate((element: HTMLButtonElement) => {
+      element.click();
+      element.click();
+    });
+    await expect(form).toHaveCount(0);
+    await page.waitForLoadState('networkidle');
+    expect(sent.filter((each) => sends.test(each))).toHaveLength(1);
+  });
+}

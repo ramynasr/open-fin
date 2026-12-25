@@ -122,6 +122,8 @@ export interface DataTableProps<T extends object> {
    * its row is the active one; such controls need `tabIndex={-1}`, as the table is one Tab stop.
    */
   keyHelp?: string;
+  /** The same for the cards on a narrow screen, which may have other controls. */
+  cardKeyHelp?: string;
 
   /** Whether more rows can be loaded. Leave out when all of them are here. */
   more?: 'idle' | 'loading' | 'error';
@@ -210,12 +212,15 @@ function isRowClick(event: MouseEvent<HTMLElement>): boolean {
   return event.currentTarget.contains(target) && !target.closest(controls);
 }
 
-/** Whether the page has scrolled an element away. The bar at the top covers its scroll margin. */
-function isOutsideWindow(element: HTMLElement | null): boolean {
+/**
+ * Whether the page has scrolled an element away. The bar at the top covers its scroll margin, and the
+ * bars below the table cover `below`.
+ */
+function isOutsideWindow(element: HTMLElement | null, below: number): boolean {
   if (!element) return true;
   const { top, bottom, height } = element.getBoundingClientRect();
-  const covered = Number.parseFloat(getComputedStyle(element).scrollMarginTop) || 0;
-  return height > 0 && (bottom <= covered || top >= window.innerHeight);
+  const above = Number.parseFloat(getComputedStyle(element).scrollMarginTop) || 0;
+  return height > 0 && (bottom <= above || top >= window.innerHeight - below);
 }
 
 /**
@@ -239,6 +244,7 @@ export function DataTable<T extends object>({
   getSubRows,
   onRowActivate,
   keyHelp,
+  cardKeyHelp,
   more,
   onEndReached,
   loading = false,
@@ -254,6 +260,7 @@ export function DataTable<T extends object>({
   const gridId = useId();
   const gridRef = useRef<HTMLTableElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const barsRef = useRef<HTMLDivElement>(null);
   const rangeStart = useRef<string | null>(null);
   const notDrawnYet = useRef<string | null>(null);
   const [ownSort, setOwnSort] = useState<SortState | null>(defaultSort ?? null);
@@ -380,6 +387,16 @@ export function DataTable<T extends object>({
   /** From the element itself, because the virtualizer hears of a scroll a moment later. */
   const scrollTop = () => scrollRef.current?.scrollTop ?? 0;
 
+  /**
+   * How much of the window the bars below the table cover, once they stick to its bottom. On a phone
+   * only the one with the selection does, and the box around them has no size.
+   */
+  function coveredBelow() {
+    const heightOf = (element?: Element | null) => element?.getBoundingClientRect().height ?? 0;
+    const bars = barsRef.current;
+    return heightOf(bars) || heightOf(bars?.querySelector('[data-bottom-bar]'));
+  }
+
   /** Rows drawn beyond the edge of the frame do not count: nobody can see them. */
   function inView(id: string) {
     const top = scrollTop();
@@ -388,7 +405,7 @@ export function DataTable<T extends object>({
     const inFrame = virtualItems.some(
       ({ key, start, end }) => key === id && end > top && start < bottom,
     );
-    return inFrame && !isOutsideWindow(rowElement(id));
+    return inFrame && !isOutsideWindow(rowElement(id), coveredBelow());
   }
 
   /** The first row in view. */
@@ -412,7 +429,11 @@ export function DataTable<T extends object>({
   /** Scrolls the page to a row, which a frame without a height of its own leaves to it. */
   function showInWindow(id: string) {
     const element = rowElement(id);
-    element?.scrollIntoView({ block: 'nearest' });
+    if (element) {
+      // The bars grow with a selection and when they wrap, so no fixed margin keeps the row clear.
+      element.style.scrollMarginBottom = `${coveredBelow()}px`;
+      element.scrollIntoView({ block: 'nearest' });
+    }
     // A row further away is drawn once the frame has scrolled.
     notDrawnYet.current = element ? null : id;
   }
@@ -484,7 +505,8 @@ export function DataTable<T extends object>({
   }
 
   const toolbarRow = (toolbar || (chooser && !asCards)) && (
-    <div className="flex flex-wrap items-center gap-2">
+    // At the top, as a search can have a message below it.
+    <div className="flex flex-wrap items-start gap-2">
       {toolbar}
       {!asCards && <div className="ml-auto">{chooser}</div>}
     </div>
@@ -518,7 +540,7 @@ export function DataTable<T extends object>({
     'Arrow keys move between the rows.',
     selection && 'Space selects a row.',
     onRowActivate && 'Enter opens it.',
-    !asCards && keyHelp,
+    asCards ? cardKeyHelp : keyHelp,
   ];
   const minWidth = visible.reduce((sum, { width = 140 }) => sum + width, 0);
 
@@ -742,16 +764,19 @@ export function DataTable<T extends object>({
             )}
           </table>
         </div>
-        {selection && (
-          <SelectionBar
-            {...selection}
-            onChange={replaceSelection}
-            loadedIds={selectableIds}
-            total={selection.matchingCount}
-            hasMore={more !== undefined}
-          />
-        )}
-        {footer && <div className="border-t px-3 py-2.5">{footer}</div>}
+        {/* In a low window both stay in view. A phone has no room for that: there only the bar does. */}
+        <div ref={barsRef} className="z-10 max-sm:contents sm:sticky sm:bottom-0">
+          {selection && (
+            <SelectionBar
+              {...selection}
+              onChange={replaceSelection}
+              loadedIds={selectableIds}
+              total={selection.matchingCount}
+              hasMore={more !== undefined}
+            />
+          )}
+          {footer && <div className="border-t bg-card px-3 py-2.5">{footer}</div>}
+        </div>
       </div>
     </div>
   );

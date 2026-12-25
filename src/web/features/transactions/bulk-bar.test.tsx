@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Toaster, toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BulkResult, TransactionRow } from '@/shared/transactions';
+import { today } from '@/shared/dates';
+import { type BulkResult, exportName, type TransactionRow } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
 import { renderWithReference, testId } from '@/web/lib/testing';
 import { AccountTransactions } from './account-transactions';
@@ -299,7 +300,9 @@ describe('the bulk bar', () => {
     select('Kiosk');
     press('Mark reviewed');
     await waitFor(() => expect(waiting).toHaveLength(1));
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'rope' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search transactions' }), {
+      target: { value: 'rope' },
+    });
     await waitFor(() => expect(bar()).toBeNull());
     await settle(() => waiting[0]?.(refusal(422, 'business_rule', 'Not now')));
     await screen.findByText('Not now');
@@ -309,7 +312,9 @@ describe('the bulk bar', () => {
     await show();
     select('Kiosk');
     expect(bar()).toBeTruthy();
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'rope' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search transactions' }), {
+      target: { value: 'rope' },
+    });
     await waitFor(() => expect(bar()).toBeNull());
   });
 
@@ -332,6 +337,38 @@ describe('the bulk bar', () => {
     press('Mark reviewed');
     await waitFor(() => expect(changes()).toHaveLength(2));
     expect(changes()[1]?.body).toMatchObject({ target: target(110) });
+  });
+
+  it('exports what is selected as a file, and keeps it selected', async () => {
+    const files: Blob[] = [];
+    const started: string[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((file) => {
+      files.push(file as Blob);
+      return 'blob:file';
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      started.push(this.download);
+    });
+    let isBroken = false;
+    const { changes } = await show(() =>
+      isBroken ? refusal(500, 'internal', 'It broke') : new Response('Date,Payee'),
+    );
+    select('Kiosk');
+    await choose('Export as CSV');
+    await screen.findByText(/^Exported to transactions-/);
+    expect(started).toEqual([exportName(today())]);
+    expect(await files[0]?.text()).toBe('Date,Payee');
+    isBroken = true;
+    await choose('Export as CSV');
+    await screen.findByText('It broke');
+    expect(started).toHaveLength(1);
+    expect(bar()).toBeTruthy();
+    expect(changes().map(({ path, body }) => [path, body])).toEqual([
+      ['transactions/export', { target: target(110) }],
+      ['transactions/export', { target: target(110) }],
+    ]);
   });
 
   it('asks before it deletes all that matches, and brings back what was deleted', async () => {
@@ -614,10 +651,19 @@ describe('the register of one account', () => {
     const { sent } = await show();
     expect(screen.queryByRole('columnheader', { name: 'Account' })).toBeNull();
     expect(screen.queryByText('Everyday')).toBeNull();
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'rope' } });
+    expect(screen.queryByRole('button', { name: 'Saved' })).toBeNull();
+    const file = screen.getByRole('link', { name: 'Export' }).getAttribute('href');
+    expect(file).toBe(`/api/transactions/export?account=${testId(1)}`);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search transactions' }), {
+      target: { value: 'rope' },
+    });
     await waitFor(() =>
       expect(sent.at(-1)?.query).toMatchObject({ account: testId(1), q: 'rope' }),
     );
+    const search = screen.getByRole('combobox', { name: 'Search transactions' });
+    fireEvent.change(search, { target: { value: 'account:everyday' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(screen.getByText(/This page has one account/)).toBeTruthy();
     press('Filters');
     const panel = await screen.findByRole('dialog', { name: 'Filters' });
     expect(within(panel).queryByRole('combobox', { name: /^Account/ })).toBeNull();

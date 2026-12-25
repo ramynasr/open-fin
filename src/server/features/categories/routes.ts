@@ -8,6 +8,7 @@ import {
   categoryUpdate,
 } from '../../../shared/categories.ts';
 import { idSchema } from '../../../shared/ids.ts';
+import type { AdjustedFilter } from '../../../shared/records.ts';
 import { emitChanged } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
 import {
@@ -39,11 +40,14 @@ export const categoriesRoutes = new Hono()
   .delete('/:id', param, validate('json', categoryDelete), async (c) => {
     const { db } = c.var;
     const { replacementId } = c.req.valid('json');
-    await emitChanged(db, deleteCategory(db, c.req.valid('param').id, replacementId));
-    return c.body(null, 204);
+    const adjusted: AdjustedFilter[] = [];
+    await emitChanged(db, deleteCategory(db, c.req.valid('param').id, replacementId, adjusted));
+    return adjusted.length > 0 ? c.json({ adjusted }) : c.body(null, 204);
   })
   .post('/:id/merge', param, validate('json', categoryMerge), async (c) => {
     const { db } = c.var;
-    await emitChanged(db, mergeCategory(db, c.req.valid('param').id, c.req.valid('json').toId));
-    return c.body(null, 204);
+    const { toId } = c.req.valid('json');
+    const adjusted: AdjustedFilter[] = [];
+    await emitChanged(db, mergeCategory(db, c.req.valid('param').id, toId, adjusted));
+    return adjusted.length > 0 ? c.json({ adjusted }) : c.body(null, 204);
   });

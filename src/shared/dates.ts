@@ -172,20 +172,42 @@ export function sameDays(key: string, lastDay: string, on: string): DateRange {
  * - The period in progress on the day `on` is compared by days: its day 1 to N against day 1 to N
  *   of its counterpart, or all of that when it is shorter. Comparing it whole would make every
  *   current month look cheap. A range that stops inside a period is treated the same way.
- * - `unit` null, for a range not made of whole periods: as many days, just before it.
+ * - `unit` null, for a range not made of whole periods: as many days, just before it, and only the
+ *   first N of them on its day N.
  */
 export function priorRange(range: DateRange, unit: PeriodUnit | null, on: string): DateRange {
-  if (!unit) return { from: addDays(range.from, -daysInRange(range)), to: addDays(range.from, -1) };
+  if (!unit) {
+    const isInProgress = on >= range.from && on < range.to;
+    const days = isInProgress ? daysInRange({ from: range.from, to: on }) : daysInRange(range);
+    const from = addDays(range.from, -daysInRange(range));
+    return { from, to: addDays(from, days - 1) };
+  }
   if (periodRange(periodOf(range.from, unit)).from !== range.from) {
     throw new RangeError(`${range.from} is not the first day of a ${unit}`);
   }
 
-  const covered = countPeriods(range, unit);
+  return earlierRange(range, unit, countPeriods(range, unit), on);
+}
+
+/**
+ * The same range one year earlier, by the same rule as `priorRange`: whole periods against whole ones,
+ * and the period in progress by days. With `unit` null, from the same day to the same day.
+ */
+export function lastYearRange(range: DateRange, unit: PeriodUnit | null, on: string): DateRange {
+  if (!unit) {
+    const lastDay = on >= range.from && on < range.to ? on : range.to;
+    return { from: addMonths(range.from, -12), to: addMonths(lastDay, -12) };
+  }
+  return earlierRange(range, unit, 12 / monthsIn[unit], on);
+}
+
+/** The counterpart, `count` periods earlier, of a range that starts on the first day of a period. */
+function earlierRange(range: DateRange, unit: PeriodUnit, count: number, on: string): DateRange {
   const hasBegun = on >= range.from;
   const lastDay = hasBegun && on < range.to ? on : range.to;
-  const counterpart = addPeriods(periodOf(lastDay, unit), -covered);
+  const counterpart = addPeriods(periodOf(lastDay, unit), -count);
   return {
-    from: addMonths(range.from, -covered * monthsIn[unit]),
+    from: addMonths(range.from, -count * monthsIn[unit]),
     to: sameDays(counterpart, lastDay, on).to,
   };
 }

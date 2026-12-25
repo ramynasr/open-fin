@@ -1,16 +1,29 @@
 import { z } from 'zod';
+import type { ComparedRanges, PeriodComparison, RangeComparison } from './comparison.ts';
 import {
   addDays,
   countPeriods,
   type DateRange,
-  type DateRangeSpec,
   daysInRange,
   type PeriodUnit,
   periodOf,
   periodRange,
   periodsIn,
 } from './dates.ts';
-import { type Filter, none } from './filters.ts';
+import {
+  type Filter,
+  hasRecords,
+  joinPicked,
+  none,
+  noRecords,
+  ownPrefix,
+  type Picked,
+  pickedIn,
+  recordLists,
+  tooMuchFor,
+  withPicked,
+} from './filters.ts';
+import { idSchema } from './ids.ts';
 import { countsIn, type LedgerLine } from './ledger.ts';
 import type { CategoryKind, colourNames } from './lists.ts';
 import { type Currency, currencies, currencySchema, defaultCurrency } from './money.ts';
@@ -65,6 +78,10 @@ export function periodEnds(period: string): [first: string, last: string] {
 }
 
 const except = 'not';
+const isGroupKey = (key: string) =>
+  key === none ||
+  idSchema.safeParse(key.startsWith(ownPrefix) ? key.slice(ownPrefix.length) : key).success;
+
 /** A drill-down as search params. Groups are written like the ids of a filter. */
 export const drillQuery = z.object({
   currency: currencySchema,
@@ -84,6 +101,10 @@ export const drillQuery = z.object({
       const keys = text.split('.');
       return keys[0] === except ? { keys: keys.slice(1), except: true } : { keys };
     })
+    .refine(
+      (picked) => picked && picked.keys.length > 0 && picked.keys.every(isGroupKey),
+      'Expected the ids of groups',
+    )
     .optional(),
 });
 export const drillToParams = ({ group, ...rest }: Drill): z.input<typeof drillQuery> => ({
@@ -150,6 +171,8 @@ export interface ReportGroup extends Figure {
   periods: (Figure | null)[];
   /** The sub-categories, largest first. */
   children: ReportGroup[];
+  /** The group in the dates compared with. Only there when a report has any. */
+  other?: Figure;
 }
 
 export interface CurrencyReport {
@@ -158,8 +181,10 @@ export interface CurrencyReport {
   total: Figure;
   /** The total of each of the report's periods. */
   periods: Figure[];
-  /** Largest first, equal ones by name. */
+  /** Largest first, equal ones by name. Those that only the dates compared with have come last. */
   groups: ReportGroup[];
+  /** The total of the dates compared with. Only there when a report has any. */
+  other?: Figure;
 }
 
 /** The dates of a report as `resolveRange` gives them; null or missing where it has no limit. */
@@ -174,6 +199,25 @@ export interface Report<Bucket extends ReportBucket = (typeof reportBuckets)[num
   periods: string[];
   /** Only currencies with lines of this type, the default one first. Never added together. */
   currencies: CurrencyReport[];
+  /** Only there when a report is asked to compare. */
+  comparison?: ReportComparison;
+}
+
+/** What a report is compared with, and what the owner has to know about it. */
+export interface ReportComparison
+  extends Pick<ComparedRanges, 'cutFrom' | 'other' | 'missing' | 'inProgress'>,
+    Pick<PeriodComparison, 'partlySince'> {
+  compare: RangeComparison;
+}
+
+/** A report with the same figures of other dates beside its own, as `compareReports` makes it. */
+export interface ComparedReport extends Report {
+  comparison: ReportComparison;
+  currencies: (CurrencyReport & { groups: ComparedGroup[]; other: Figure })[];
+}
+export interface ComparedGroup extends ReportGroup {
+  children: ComparedGroup[];
+  other: Figure;
 }
 
 /** Some of the lines behind a figure, newest first. All but `items` is about all of them. */
@@ -188,9 +232,7 @@ export interface ReportLinesPage {
 }
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
-/** Starts the key of the lines directly in a category that has others under it. */
-export const ownPrefix = 'own_';
-const ownName = (name: string) => `${name}, no sub-category`;
+export const ownName = (name: string) => `${name}, no sub-category`;
 
 /**
  * The lines directly in a category, as a part of it. `buildReport` gives no parts to a category with
@@ -401,7 +443,7 @@ export function periodsShown(
   { on, since }: { on: string; since: string | null },
 ): string[] {
   if (from && to && !isLong({ from, to }, bucket)) return bucketsIn({ from, to }, bucket);
-  // A line can be of a day to come, or of an account whose lines the records do not begin with.
+  // A line can be of a day to come. One from before the records begin would only lack a column.
   const [first] = [since, lines[0]?.date].filter((day) => day != null).sort();
   if (!first) return [];
   const last = [on, lines.at(-1)?.date ?? on].sort().at(-1) ?? on;
@@ -455,15 +497,11 @@ export function reportLines(
     const key = bucketOf(date, config.bucket);
     return key >= first && key <= last;
   };
-  const isInGroup = (line: LedgerLine) => {
-    if (group?.except) {
-      return trailsOf(line, config, parents).some(([key = none]) => !keys.has(key));
-    }
-    // From the top of the tree, because a sub-category can be asked for at any level.
-    return trailsOf(line, { ...config, level: 1 }, parents)
-      .flat()
-      .some((key) => keys.has(key));
-  };
+  // From the top of the tree, because a sub-category can be asked for at any level.
+  const isInGroup = (line: LedgerLine) =>
+    trailsOf(line, { ...config, level: 1 }, parents).some(
+      (trail) => trail.some((key) => keys.has(key)) !== (group?.except ?? false),
+    );
   return lines.filter(
     (line) =>
       line.currency === currency &&
@@ -477,115 +515,201 @@ export function reportLines(
 export interface RegisterFilter {
   filter: Filter;
   /**
-   * False when it can find other lines as well, because a filter cannot say everything a report can,
-   * such as "no payee". Apart from this, the register always shows splits whole and also lists what is
-   * excluded from reports.
+   * False when it can find other lines as well: a filter has one place for tags, where two conditions
+   * do not always fit, and cannot tell what a transfer counts as that is left out of reports. Apart
+   * from this, the register always shows splits whole.
    */
   isExact: boolean;
 }
 
-/** The filter that shows the lines of a drill-down in the register. It finds all of them. */
+/**
+ * Whether a report has such a figure at all. After the report was changed, a URL can still name a
+ * period, a part or a group of what it was before.
+ */
+function hasFigure(
+  { type, by, bucket }: ReportConfig,
+  { period, part, group }: Drill,
+  categories: readonly Pick<ReportCategory, 'id' | 'parentId'>[],
+): boolean {
+  const isBucket = (key: string) => periodOf(periodRange(key).from, bucket) === key;
+  if (period && !periodEnds(period).every(isBucket)) return false;
+  if (part === 'refunds' ? type === 'income' : part && part !== type && type !== 'net')
+    return false;
+  // Only a category that has others under it has a part of its own.
+  return readKeys(group?.keys ?? []).own.every(
+    (id) => by === 'category' && categories.some(({ parentId }) => parentId === id),
+  );
+}
+
+/**
+ * The filter that shows the lines of a drill-down in the register. It finds all of them. Null when
+ * there is none to offer: for a figure the report does not have, for a period outside its range, or
+ * when the filter would name more records than the register takes.
+ */
 export function registerFilter({
   filter,
-  config: { type, by, refunds },
-  drill: { currency, period, part, group },
-  kinds,
+  config,
+  drill,
+  kinds = [],
   categories,
   accounts,
+  tags,
   range,
 }: {
   filter: Filter;
   config: ReportConfig;
   drill: Drill;
-  /** The kinds of category among the lines, which tell included transfers from spending. */
-  kinds: CategoryKind[];
+  /** Those of the lines, for a report that shows what is left out. Without them it is not exact. */
+  kinds?: CategoryKind[];
   categories: readonly Pick<ReportCategory, 'id' | 'parentId'>[];
   accounts: readonly { id: string; currency: Currency }[];
+  /** Every tag, to say "any other tag than these". */
+  tags?: readonly { id: string }[];
   range?: Report['range'];
-}): RegisterFilter {
-  const next: Filter = { ...filter, kinds };
-  // A filter knows the kinds of category, but not which way the money went.
+}): RegisterFilter | null {
+  if (!hasFigure(config, drill, categories)) return null;
+  const { type, by, refunds, excluded } = config;
+  const { currency, period, part, group } = drill;
+  let next: Filter = { ...filter };
   const side = part ?? type;
-  const isSideExact =
-    kinds.length > 0 &&
-    side !== 'refunds' &&
-    !(side === 'spending' && refunds === 'separate') &&
-    (side === 'net' || !kinds.includes('transfer'));
-  const answer = (isExact: boolean): RegisterFilter => ({
-    filter: tidy(next),
-    isExact: isExact && isSideExact,
-  });
-  if (period) next.dates = datesWithin(period, range);
+  if (excluded !== 'show') {
+    // What counts as either is not excluded from reports.
+    if (side === 'net') next.inReports = true;
+    else next.countsAs = side === 'income' ? 'income' : 'expense';
+  } else if (side !== 'net' && kinds.length > 0) next.kinds = kinds;
+  if (side === 'refunds') next.direction = 'in';
+  if (side === 'spending' && refunds === 'separate') next.direction = 'out';
+  // A report about what the filter leaves out has no lines, and there is no filter for that.
+  let isExact = (['inReports', 'countsAs', 'direction'] as const).every(
+    (key) => filter[key] === undefined || filter[key] === next[key],
+  );
+  if (excluded === 'show' && side !== 'net') {
+    // What is left out counts by its kind, but a transfer by the way the money went.
+    const way = side === 'income' ? 'in' : 'out';
+    isExact &&= kinds.length > 0 && (!kinds.includes('transfer') || next.direction === way);
+  }
+
+  if (period) {
+    const dates = datesWithin(period, range);
+    if (dates.from > dates.to) return null;
+    next.dates = dates;
+  }
   if (by === 'account' || accounts.some((account) => account.currency !== currency)) {
-    const isKept = (id: string, ids: string[] | undefined, isExcluded = false) =>
-      !ids?.length || ids.includes(id) !== isExcluded;
-    next.accountIds = accounts
+    const { wanted, left } = pickedIn(filter, 'accounts');
+    const ids = accounts
       .filter((account) => account.currency === currency)
       .map(({ id }) => id)
-      .filter((id) => isKept(id, filter.accountIds, filter.exclude?.includes('accounts')))
-      .filter((id) => by !== 'account' || isKept(id, group?.keys, group?.except));
-    next.exclude = filter.exclude?.filter((name) => name !== 'accounts');
+      .filter((id) => (!hasRecords(wanted) || wanted.ids.includes(id)) && !left.ids.includes(id))
+      .filter((id) => by !== 'account' || !group || group.keys.includes(id) !== !!group.except);
+    if (ids.length === 0) isExact = false;
+    next = withPicked(next, 'accounts', { wanted: { ...noRecords, ids }, left: noRecords });
   }
-  if (!group || by === 'account') return answer(true);
-
-  const [idsKey, name, noneKey] = filterFields[by];
-  const ids = filter[idsKey] ?? [];
-  const isFiltered = ids.length > 0 || Boolean(noneKey && filter[noneKey]);
-  const isExcluded = isFiltered && Boolean(filter.exclude?.includes(name));
-  const hasNone = group.keys.includes(none);
-  const groupIds = group.keys.filter((key) => key !== none);
-
-  if (group.except) {
-    // The other tags of a line, and lines directly in a category, have no counterpart there.
-    const isSayable =
-      by !== 'tag' && !groupIds.some((key) => key.startsWith(ownPrefix)) && (noneKey || !hasNone);
-    if (!isSayable || isFiltered) return answer(false);
-    next[idsKey] = groupIds;
-    if (noneKey && hasNone) next[noneKey] = true;
-    next.exclude = [...(next.exclude ?? []), name];
-    return answer(true);
-  }
-
-  if (hasNone && !noneKey) return answer(false);
-  const asked = group.keys.map((key) => key.replace(ownPrefix, ''));
-  const allowed = noneKey && filter[noneKey] ? [...ids, none] : ids;
-  let kept = asked;
-  let isKept = !isExcluded && !group.keys.some((key) => key.startsWith(ownPrefix));
-  if (isFiltered && !isExcluded) {
-    if (by === 'tag') {
-      // A line can have a tag of each list, so only a list that is all in the other one will do.
-      if (allowed.every((key) => asked.includes(key))) kept = allowed;
-      else isKept &&= asked.every((key) => allowed.includes(key));
+  if (group && by !== 'account') {
+    const list = recordLists[by];
+    const { wanted, left } = pickedIn(filter, list);
+    const named = readKeys(group.keys);
+    if (group.except && by !== 'tag') {
+      const picked = { wanted: without(wanted, named), left: joinPicked(left, named) };
+      next = withPicked(next, list, picked);
     } else {
-      const parentOf = new Map(categories.map(({ id, parentId }) => [id, parentId]));
-      const isUnder = (id: string | null | undefined, top: string): boolean =>
-        !!id && (id === top || isUnder(parentOf.get(id), top));
-      // A category that the filter has whole stays whole, whatever else the filter has inside it.
-      kept = asked.flatMap((key) =>
-        allowed.some((top) => isUnder(key, top)) ? [key] : allowed.filter((id) => isUnder(id, key)),
-      );
-      // The figure has no lines then, but a filter without ids would find them all.
-      if (kept.length === 0) [kept, isKept] = [asked, false];
+      const found =
+        by !== 'tag'
+          ? commonRecords(wanted, named, categories)
+          : group.except
+            ? otherTags(wanted, named, tags)
+            : commonTags(wanted, named);
+      if (!found) isExact = false;
+      next = withPicked(next, list, { wanted: found ?? (group.except ? wanted : named), left });
     }
   }
-  next[idsKey] = kept.filter((key) => key !== none);
-  if (noneKey) next[noneKey] = kept.includes(none) || undefined;
-  next.exclude = next.exclude?.filter((other) => other !== name);
-  return answer(isKept);
+  return tooMuchFor(next) ? null : { filter: tidy(next), isExact };
 }
 
-const filterFields = {
-  category: ['categoryIds', 'categories', 'uncategorised'],
-  tag: ['tagIds', 'tags', 'untagged'],
-  payee: ['payeeIds', 'payees', undefined],
-} as const;
+/** The records that the keys of groups stand for. */
+function readKeys(keys: string[]): Picked {
+  const ids = keys.filter((key) => key !== none);
+  return {
+    ids: ids.filter((key) => !key.startsWith(ownPrefix)),
+    own: ids.filter((key) => key.startsWith(ownPrefix)).map((key) => key.slice(ownPrefix.length)),
+    none: keys.includes(none),
+  };
+}
 
-function datesWithin(period: string, range?: Report['range']): DateRangeSpec {
+/** Leaves out of a list what is left out of the filter anyway, unless nothing would be left. */
+function without(wanted: Picked, left: Picked): Picked {
+  const rest = {
+    ids: wanted.ids.filter((id) => !left.ids.includes(id)),
+    own: wanted.own.filter((id) => !left.own.includes(id)),
+    none: wanted.none && !left.none,
+  };
+  return hasRecords(rest) ? rest : wanted;
+}
+
+/** What is in both, for records of which a line has one. Null when that is nothing. */
+function commonRecords(
+  wanted: Picked,
+  named: Picked,
+  categories: readonly Pick<ReportCategory, 'id' | 'parentId'>[],
+): Picked | null {
+  if (!hasRecords(wanted)) return named;
+  const parentOf = new Map(categories.map(({ id, parentId }) => [id, parentId]));
+  const isUnder = (id: string | null | undefined, top: string): boolean =>
+    !!id && (id === top || isUnder(parentOf.get(id), top));
+  const isIn = (id: string, { ids }: Picked) => ids.some((top) => isUnder(id, top));
+  const ids = [
+    ...named.ids.filter((id) => isIn(id, wanted)),
+    ...wanted.ids.filter((id) => isIn(id, named)),
+  ];
+  const own = [
+    ...named.own.filter((id) => isIn(id, wanted) || wanted.own.includes(id)),
+    ...wanted.own.filter((id) => isIn(id, named)),
+  ];
+  const whole = new Set(
+    // A category stays whole, whatever else there is inside it.
+    ids.filter((id) => !ids.some((other) => other !== id && isUnder(id, other))),
+  );
+  const common: Picked = {
+    ids: [...whole],
+    own: own.filter((id) => ![...whole].some((top) => isUnder(id, top))),
+    none: wanted.none && named.none,
+  };
+  return hasRecords(common) ? common : null;
+}
+
+const tagKeys = ({ ids, none: hasNone }: Picked) => [...ids, ...(hasNone ? [none] : [])];
+
+/** A line can have both one of these tags and one of those, unless one list is within the other. */
+function commonTags(wanted: Picked, named: Picked): Picked | null {
+  const [some, others] = [tagKeys(wanted), tagKeys(named)];
+  if (some.length === 0 || others.every((key) => some.includes(key))) return named;
+  return some.every((key) => others.includes(key)) ? wanted : null;
+}
+
+/** Any other tag than those named, or no tag if that is not among them. */
+function otherTags(
+  wanted: Picked,
+  named: Picked,
+  tags: readonly { id: string }[] = [],
+): Picked | null {
+  const isNamed = new Set(tagKeys(named));
+  if (hasRecords(wanted)) return tagKeys(wanted).some((key) => isNamed.has(key)) ? null : wanted;
+  const others: Picked = {
+    ...noRecords,
+    ids: tags.map(({ id }) => id).filter((id) => !isNamed.has(id)),
+    none: !named.none,
+  };
+  return tags.length > 0 && tags.length <= mostTags && hasRecords(others) ? others : null;
+}
+/** More would make too long a URL. */
+const mostTags = 200;
+
+/** Ends before it starts when they have no day in common. */
+function datesWithin(period: string, range?: Report['range']) {
   const [first, last] = periodEnds(period);
   const { from } = periodRange(first);
   const { to } = periodRange(last);
   return {
-    kind: 'fixed',
+    kind: 'fixed' as const,
     from: range?.from && range.from > from ? range.from : from,
     to: range?.to && range.to < to ? range.to : to,
   };
