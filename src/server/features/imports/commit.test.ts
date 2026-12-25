@@ -434,9 +434,10 @@ describe('questions about a file', () => {
     const missing = { about: 'amount', reason: 'missing' };
     expect(openIn(await setUp(id, { answers: [missing] }))).toContain('amount missing');
     const amount = { kind: 'signed', column: 2 };
-    // Two of its rows have a word there, and are left out if nobody says otherwise.
+    // Two of its rows have a word there, and are left out if nobody says otherwise. A name that says
+    // nothing leaves open whether it is the right column.
     const now = await setUp(id, { mapping: { ...mapping, amount } });
-    expect(openIn(now)).toEqual(['rows unread', 'sign unproven']);
+    expect(openIn(now)).toEqual(['rows unread', 'amount several', 'sign unproven']);
   });
 
   it('are asked about words that nobody placed', async () => {
