@@ -169,7 +169,14 @@ test('a view is the same again from its URL, after a reload and with Back', asyn
   page,
   context,
 }) => {
-  const content = (of: Page) => of.getByRole('main').innerText();
+  // Without the drawings: which names fit on an axis depends on what the chart was before. The table of
+  // each chart, which is not drawn, has them all.
+  const content = (of: Page) =>
+    of.getByRole('main').evaluate((main) => {
+      const copy = main.cloneNode(true) as Element;
+      for (const drawing of copy.querySelectorAll('svg, style')) drawing.remove();
+      return copy.textContent;
+    });
   const settled = (of: Page) => expect(of.locator('[aria-busy=false]')).toBeVisible();
 
   await page.goto('/reports');
