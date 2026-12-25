@@ -25,6 +25,7 @@ import { emit } from '../../lib/hooks.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { type OwnChanges, updateEach } from '../../lib/transactions.ts';
 import { readUsage } from '../../lib/usage.ts';
+import { linksToLose } from '../recurring/settle.ts';
 import { refundsNaming } from '../refunds/read.ts';
 import { readLinked, rememberLinks } from '../transactions/links.ts';
 import { type BatchChanges, giveKey, inGroups, usual } from './commit.ts';
@@ -57,7 +58,10 @@ function readAdded(db: Db, batch: Batch) {
   const hasMore = idsOf(db, and(isOfBatch, or(hasParts, hasFile)));
   const ids = rows.map((row) => row.id);
   const links = readLinked(db, ids);
-  const named = new Set([...entriesNaming(db, ids).keys(), ...refundsNaming(db, ids).keys()]);
+  const named = new Set([
+    ...[...entriesNaming(db, ids).keys(), ...refundsNaming(db, ids).keys()],
+    ...linksToLose(db, ids).keys(),
+  ]);
   const given = new Map((batch.changes as BatchChanges).given.map((row) => [row.id, row]));
   const isEdited = (row: Row) => {
     const { status, clearedAt, checkNumber } = given.get(row.id) ?? usual;
@@ -142,13 +146,23 @@ function examine(db: Db, batch: Batch): { plan: UndoPlan; added: Added; back: Re
   const work = [...readWork(db, edited)].sort(([a], [b]) => (a < b ? -1 : 1));
   const entries = [...entriesNaming(db, edited).values()].flat();
   const withdrawals = entries.filter((entry) => setAsideBy(entry) < 0).length;
+  // One that was brought back goes on remembering its link.
+  const payments = [
+    ...linksToLose(
+      db,
+      added.edited.map((row) => row.id),
+    ),
+  ].sort(([a], [b]) => (a < b ? -1 : 1));
   const own = new Set([...added.rows, ...matched, ...restored].map((row) => row.id));
   const plan = {
     removed: added.untouched.length,
     edited: edited.length,
-    editedPlan: createHash('sha256').update(JSON.stringify(work)).digest('hex'),
+    editedPlan: createHash('sha256')
+      .update(JSON.stringify([work, payments]))
+      .digest('hex'),
     goalEntries: { withdrawals, contributions: entries.length - withdrawals },
     refunds: [...refundsNaming(db, edited).values()].flat().length,
+    payments: payments.length,
     restored: matched.length,
     deletedAgain: back.untouched.length,
     balances: balances.length,
