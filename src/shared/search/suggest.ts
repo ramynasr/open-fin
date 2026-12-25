@@ -88,7 +88,8 @@ export function suggest(
     );
     return picked.map(({ id, name, path }) => ({
       label: name,
-      ...(path !== name && { detail: path }),
+      // Only what is above it.
+      ...(path !== name && { detail: path.slice(0, -` > ${name}`.length) }),
       ...replace(value.start, value.end, own + writeName(names, list, id), isLast),
     }));
   }

@@ -99,6 +99,14 @@ it('does not run a search with a mistake, and says what it is', () => {
   expect(asked).toEqual([]);
 });
 
+it('takes back a mistake with Escape when there is nothing to suggest', () => {
+  const asked = setUp({ text: 'tea' });
+  type('tea category:grocer amount:-5');
+  press('Escape');
+  expect(box().value).toBe('tea');
+  expect(asked).toEqual([]);
+});
+
 it('completes fields and names from the keyboard', () => {
   const asked = setUp();
   act(() => box().focus());

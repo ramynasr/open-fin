@@ -76,6 +76,7 @@ export function SearchBox({ value, onChange }: SearchBoxProps) {
   const { filter, problems } = parseSearch(text, on);
   const [problem, ...others] = draft === null ? [] : problems;
   const suggestions = isOpen ? suggest(text, caret, on) : [];
+  const isListed = suggestions.length > 0;
 
   function edit(next: string) {
     setDraft(next);
@@ -117,7 +118,7 @@ export function SearchBox({ value, onChange }: SearchBoxProps) {
         itemToStringValue={(option) => option.value}
         filter={null}
         value={text}
-        open={isOpen && suggestions.length > 0}
+        open={isListed}
         onOpenChange={(open) => setIsOpen(open)}
         onItemHighlighted={(option) => setHighlighted(option !== undefined)}
         onValueChange={(next, { reason }) => {
@@ -159,7 +160,7 @@ export function SearchBox({ value, onChange }: SearchBoxProps) {
                 else search();
               }
               // Back to the search that is in force, which a second Escape does not clear.
-              if (event.key === 'Escape' && !isOpen && problem) setDraft(null);
+              if (event.key === 'Escape' && !isListed && problem) setDraft(null);
             }}
           />
           <InputGroupAddon align="inline-end" className="gap-0.5">
