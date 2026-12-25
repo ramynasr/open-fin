@@ -341,6 +341,20 @@ describe('what an answer says', () => {
     expect(await at('2026-03-15')).toMatchObject({ expected: -120_000, edited: false });
   });
 
+  it('never changes an amount set by hand, before or after its date', async () => {
+    const { id } = await create({ startDate: '2026-03-08', schedule: weekly });
+    await change('2026-03-08', { amount: -90_000 });
+    await change('2026-03-15', { amount: -80_000 });
+    await call('PATCH', `/${id}`, { amount: -120_000 });
+    expect(await at('2026-03-15')).toMatchObject({ expected: -80_000, edited: true });
+    goTo('2026-03-16');
+    await call('PATCH', `/${id}`, { amount: -130_000 });
+    // Once its date has passed only the flag is gone, as every amount of then is kept that way.
+    expect(await at('2026-03-08')).toMatchObject({ expected: -90_000, edited: false });
+    expect(await at('2026-03-15')).toMatchObject({ expected: -80_000, edited: false });
+    expect(await at('2026-03-22')).toMatchObject({ expected: -130_000, edited: false });
+  });
+
   it('has the exclusions, and the last day for which dates are made', async () => {
     await create({ excludeFromReports: true });
     expect(await answer({ from: '2030-01-01', to: '2030-12-31' })).toEqual({

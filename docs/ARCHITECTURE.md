@@ -584,9 +584,16 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
 - **A change of a series** applies to what is open and due from today on. An open occurrence is made
   again from the schedule unless it has values of its own. What is paid, dismissed, overdue or changed by
   hand stays, and the nearest new date gives way to it. What was due before today keeps its old amount.
+  An amount set by hand is never changed by a new amount of the series. `edited` stops counting it once
+  its date has passed, because every amount of then is stored the same way.
   Ending a series removes every open occurrence that is due after the end; the due date counts, and not
   the scheduled one. A payment for a date after the end can still be unlinked or deleted: that date is
   then dismissed instead of open.
+- **A date moved by hand past the end** of its series stays until the schedule, the start or the end of the
+  series changes, or the series is ended.
+- **A payment the owner unlinked** is refused by the whole series, and that is noted with an occurrence.
+  When a change removes every occurrence, one of those that were refused stays as dismissed to keep the
+  note. It stays dismissed when the series goes on again.
 - **A stored schedule is checked whenever it is read.** One that cannot be read is null, gets no more
   dates and has the `problem` `schedule_unreadable`. Every other series goes on, and it can still be ended,
   deleted or given another schedule.
@@ -701,6 +708,15 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
 - Unit, API and e2e tests all run in the time zone `America/Toronto` (`vite.config.ts` and
   `playwright.config.ts`), so that a date that shifts by a time zone fails on every machine. In UTC,
   as in CI, it would not show.
+- Tests pass on any date. The seeded records end today, so what a month has, how many there are and
+  how many are pending all change from day to day. Compare with what the database has, or with records
+  the test adds, and find a row by a filter instead of its place in the whole register. To run a suite
+  on another date, with the clock of Node and the browser moved to noon of that day:
+  `OPENFIN_TEST_DATE=2028-02-29 pnpm test`, or `pnpm e2e`. Try the first and last day of a month and
+  year, and 29 February.
+- A test in `src/web` waits up to 15 s for what it looks for (`src/web/test-setup.ts`) and any Vitest
+  test may take 30 s, as a machine that runs several checkouts can be very slow. Do not set shorter
+  times in a test, except to show that something does not appear.
 - Test data is synthetic. Real financial data never enters the repository.
 
 ## Schema changes
