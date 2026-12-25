@@ -20,6 +20,7 @@ import {
   requester,
   testApp,
 } from '../../lib/testing.ts';
+import { listSpent } from './service.ts';
 
 vi.mock('../../lib/ledger.ts', async (original) => {
   const actual = await original<typeof import('../../lib/ledger.ts')>();
@@ -266,6 +267,8 @@ describe('one or more items', () => {
     const categoryId = addCategory(db, 'Food').id;
     await add({ name: 'One', itemIds: [categoryId] });
     await add({ name: 'Two', itemIds: [categoryId] });
+    // Adding one looks for notices, which reads it as well.
+    vi.mocked(ledgerLines).mockClear();
     expect(await list()).toHaveLength(2);
     expect(ledgerLines).toHaveBeenCalledTimes(1);
   });
@@ -385,6 +388,33 @@ describe('one or more items', () => {
     expect(await post({ itemIds: [food], monthlyTarget: 0 })).toEqual([400, 'validation']);
     expect(await test.list()).toEqual([]);
   });
+});
+
+it('have spent as much for a notice as on their page, on any day', async () => {
+  const { db, add, list } = open();
+  seedBase({ db, today: '2026-06-28', random: randomFor('base') });
+  const idsIn = (table: typeof categories | typeof payees | typeof tags, count: number) =>
+    db
+      .select({ id: table.id })
+      .from(table)
+      .all()
+      .slice(0, count)
+      .map(({ id }) => id);
+  const spending = db.select().from(categories).where(eq(categories.kind, 'expense')).all();
+  const target = { monthlyTarget: 100_00 };
+  await add({ ...target, name: 'A', itemIds: spending.slice(0, 40).map(({ id }) => id) });
+  await add({ ...target, name: 'B', kind: 'payee', itemIds: idsIn(payees, 60) });
+  await add({ ...target, name: 'C', kind: 'tag', itemIds: idsIn(tags, 9) });
+  await add({ ...target, name: 'D', kind: 'payee', itemIds: idsIn(payees, 90), currency: 'USD' });
+  await add({ name: 'Without a target', itemIds: [spending[0]?.id] });
+  let total = 0;
+  for (const day of ['2026-05-01', '2026-05-31', '2026-06-01', '2026-06-17', '2026-06-28']) {
+    setToday(day);
+    const shown = (await list()).slice(0, 4).map(({ figures }) => figures?.spent);
+    expect(listSpent(db, day).map(({ spent }) => spent)).toEqual(shown);
+    total += shown.filter((spent) => spent).length;
+  }
+  expect(total).toBeGreaterThan(8);
 });
 
 it('are created, changed, moved and deleted', async () => {

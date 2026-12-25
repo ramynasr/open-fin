@@ -294,6 +294,11 @@ export function termsProblem(
   return null;
 }
 
+const checkFit = (terms: Checked, context: z.RefinementCtx) => {
+  const problem = termsProblem(terms);
+  if (problem) context.addIssue({ code: 'custom', path: [problem.field], ...problem });
+};
+
 /** `POST /api/goals`. */
 export const goalCreate = z
   .strictObject({
@@ -308,10 +313,7 @@ export const goalCreate = z
       )
       .default([]),
   })
-  .superRefine((terms, context) => {
-    const problem = termsProblem(terms);
-    if (problem) context.addIssue({ code: 'custom', path: [problem.field], ...problem });
-  });
+  .superRefine(checkFit);
 export type GoalCreate = z.infer<typeof goalCreate>;
 
 /** `PATCH /api/goals/:goalId`: only what changes. */
@@ -324,6 +326,9 @@ export const goalUpdate = z
   })
   .partial();
 export type GoalUpdate = z.infer<typeof goalUpdate>;
+
+/** The form of a goal that is there already: all its fields, of which only what changed is sent. */
+export const goalEdit = goalUpdate.omit({ status: true }).required().superRefine(checkFit);
 
 const entryFields = {
   accountId: z.uuid('Choose an account'),
