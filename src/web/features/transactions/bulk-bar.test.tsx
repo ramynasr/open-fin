@@ -157,6 +157,26 @@ describe('the bulk bar', () => {
     });
   });
 
+  it('waits for a tag that is still being made', async () => {
+    const made = Promise.withResolvers<object>();
+    const { changes } = await show(({ path }) => (path === 'tags' ? made.promise : done));
+    select('Kiosk');
+    press('Tags');
+    fireEvent.click(screen.getByRole('combobox', { name: /^Tags to add: / }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search: Tags to add' }), {
+      target: { value: 'Brand new' },
+    });
+    fireEvent.click(await screen.findByRole('option', { name: /Brand new/ }));
+    const save = screen.getByText<HTMLButtonElement>('Change tags', { selector: 'button' });
+    await waitFor(() => expect(save.disabled).toBe(true));
+    await act(async () => made.resolve({ id: testId(99), name: 'Brand new' }));
+    await waitFor(() => expect(save.disabled).toBe(false));
+    fireEvent.click(save);
+    const sent = () => changes().filter(({ path }) => path !== 'tags');
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]?.body).toMatchObject({ changes: { addTagIds: [testId(99)] } });
+  });
+
   it('sends the query and the exceptions for all that matches, and then lets go of it', async () => {
     const { changes } = await show(() => ({ ...done, changed: 811 }), 812);
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select all loaded rows' }));
