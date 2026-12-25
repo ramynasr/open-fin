@@ -23,7 +23,7 @@ export function PickerDemo() {
   const [payees, setPayees] = useState<string[]>([]);
   const payeeId = useId();
 
-  /** Only on this page: real pages create the tag on the server and invalidate the reference. */
+  /** Only on this page: a real one creates it on the server, then calls `invalidate(client, 'tags')`. */
   async function createTag(name: string) {
     const id = newId();
     client.setQueryData(
