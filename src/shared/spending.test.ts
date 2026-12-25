@@ -1,0 +1,252 @@
+import { describe, expect, it } from 'vitest';
+import type { LedgerLine } from './ledger.ts';
+import { buildReport, type ReportRecords } from './reports.ts';
+import { buildSpending, type SpendingQuery, spendingQuery, spendingRange } from './spending.ts';
+
+const records: ReportRecords = {
+  accounts: [{ id: 'chequing', name: 'Chequing' }],
+  categories: [
+    { id: 'food', name: 'Food', parentId: null, colour: 'green' },
+    { id: 'groceries', name: 'Groceries', parentId: 'food', colour: 'green' },
+    { id: 'home', name: 'Home', parentId: null, colour: 'blue' },
+    { id: 'trips', name: 'Trips', parentId: null, colour: 'teal' },
+  ],
+  tags: [
+    { id: 'gift', name: 'Gift', colour: null },
+    { id: 'work', name: 'Work', colour: null },
+  ],
+};
+
+let made = 0;
+/** Money spent on a day, above zero. */
+function spent(date: string, amount: number, path: string[], rest: Partial<LedgerLine> = {}) {
+  made += 1;
+  const line: LedgerLine = {
+    id: `line-${made}`,
+    transactionId: `line-${made}`,
+    parentId: null,
+    accountId: 'chequing',
+    currency: 'CAD',
+    date,
+    amount: -amount,
+    payeeId: null,
+    payeeName: null,
+    categoryId: path.at(-1) ?? null,
+    rootCategoryId: path[0] ?? null,
+    categoryPath: path,
+    kind: 'expense',
+    countsAs: 'expense',
+    tagIds: [],
+    notes: null,
+    originalDescription: null,
+    status: 'cleared',
+    reviewed: true,
+    flag: null,
+    recurringOccurrenceId: null,
+    planSection: null,
+    inPlan: true,
+    inReports: true,
+    ...rest,
+  };
+  return line;
+}
+
+const on = '2026-05-17';
+const build = (
+  lines: LedgerLine[],
+  query: Partial<SpendingQuery> = {},
+  options: { on?: string; since?: string | null } = {},
+) =>
+  buildSpending(lines, { period: '2026-05', by: 'category', compare: 'prior', ...query }, records, {
+    on,
+    since: '2020-01-01',
+    ...options,
+  });
+const cad = (spending: ReturnType<typeof build>) => {
+  const [section] = spending.current.currencies;
+  if (section?.currency !== 'CAD') throw new Error('No Canadian dollars');
+  return section;
+};
+
+const lines = [
+  spent('2025-05-10', 700, ['home']),
+  spent('2026-03-31', 900, ['home']),
+  spent('2026-04-02', 100, ['food', 'groceries']),
+  spent('2026-04-17', 50, ['trips']),
+  // After the 17th, so no part of a comparison with a month in progress.
+  spent('2026-04-18', 1000, ['home']),
+  spent('2026-05-01', 120, ['food', 'groceries']),
+  spent('2026-05-16', 30, ['food']),
+  spent('2026-05-17', -20, ['food'], { reviewed: false }),
+  spent('2026-05-17', 5, [], { reviewed: false }),
+];
+
+describe('the period', () => {
+  it('has the figures of the spending report for the same days', () => {
+    const { current, range, isInProgress } = build(lines);
+    expect(range).toEqual({ from: '2026-05-01', to: '2026-05-17' });
+    expect(isInProgress).toBe(true);
+    const config = {
+      type: 'spending',
+      by: 'category',
+      level: 1,
+      bucket: 'month',
+      refunds: 'net',
+    } as const;
+    const report = buildReport(lines, config, records, range);
+    expect(current).toMatchObject(config);
+    expect(current.currencies[0]?.total).toEqual(report.currencies[0]?.total);
+    expect(current.currencies[0]?.total.amount).toBe(135);
+    // With the groups there were nothing for, beside those of the report.
+    const groups = current.currencies[0]?.groups.filter(({ count }) => count > 0);
+    expect(groups).toMatchObject(report.currencies[0]?.groups ?? []);
+  });
+
+  it('comes with the eleven before it', () => {
+    const { history } = build(lines);
+    expect(history.periods).toHaveLength(12);
+    expect(history.periods.at(0)).toBe('2025-06');
+    const totals = history.currencies[0]?.periods.map(({ amount }) => amount);
+    expect(totals?.slice(-3)).toEqual([900, 1150, 135]);
+    expect(build(lines, { period: '2026-Q2' }).history.periods.at(0)).toBe('2023-Q3');
+    expect(build(lines, { period: '2026' }).history.periods.at(0)).toBe('2015');
+  });
+});
+
+describe('the comparison', () => {
+  const compared = (query: Partial<SpendingQuery>, options = {}) => {
+    const found = build(lines, query, options);
+    return [cad(found).compared, found.spans.map(({ from, to }) => `${from}..${to}`)];
+  };
+
+  it('takes the same days of the other period', () => {
+    expect(compared({})).toEqual([150, ['2026-04-01..2026-04-17']]);
+    expect(compared({ compare: 'last-year' })).toEqual([700, ['2025-05-01..2025-05-17']]);
+    expect(compared({ compare: 'none' })).toEqual([null, []]);
+    // A finished month has all of it.
+    expect(compared({ period: '2026-04' })).toEqual([900, ['2026-03-01..2026-03-31']]);
+  });
+
+  it('counts a period without lines in an average, but none from before the records', () => {
+    // 150 in April, nothing by 17 March, nothing in February.
+    expect(compared({ compare: 'average-3' })[0]).toBe(50);
+    expect(compared({ compare: 'average-3' }, { since: '2026-03-02' })[0]).toBe(75);
+    expect(compared({}, { since: '2026-05-01' })).toEqual([null, []]);
+  });
+
+  it('is there for each group and its parts, also for one with nothing now', () => {
+    const outline = (groups: ReturnType<typeof cad>['groups']): unknown[] =>
+      groups.map(({ name, amount, compared, children }) =>
+        children.length > 0
+          ? [name, amount, compared, outline(children)]
+          : [name, amount, compared],
+      );
+    expect(outline(cad(build(lines)).groups)).toEqual([
+      [
+        'Food',
+        130,
+        100,
+        [
+          ['Groceries', 120, 100],
+          ['Food, no sub-category', 10, 0],
+        ],
+      ],
+      ['Uncategorised', 5, 0],
+      ['Trips', 0, 50],
+    ]);
+    expect(cad(build(lines)).groups.at(-1)).toMatchObject({ count: 0, share: 0, periods: [null] });
+    expect(cad(build(lines, { compare: 'none' })).groups.map(({ compared }) => compared)).toEqual([
+      null,
+      null,
+    ]);
+  });
+
+  it('counts a line once in the total, however many tags it has', () => {
+    const tagged = [
+      spent('2026-05-02', 40, ['food'], { tagIds: ['gift', 'work'] }),
+      spent('2026-04-02', 30, ['food'], { tagIds: ['gift', 'work'] }),
+    ];
+    const section = cad(build(tagged, { by: 'tag' }));
+    expect([section.total.amount, section.compared]).toEqual([40, 30]);
+    expect(section.groups.map(({ amount, compared }) => [amount, compared])).toEqual([
+      [40, 30],
+      [40, 30],
+    ]);
+  });
+});
+
+describe('the running total', () => {
+  it('stops today, while what it is compared with goes on to the end', () => {
+    const { running } = cad(build(lines));
+    expect(running.current).toHaveLength(31);
+    expect(running.current.slice(14, 18)).toEqual([120, 150, 135, null]);
+    expect(running.compared?.slice(0, 3)).toEqual([0, 100, 100]);
+    expect(running.compared?.slice(16, 18)).toEqual([150, 1150]);
+    // April has 30 days, and stays where it was on the 31st.
+    expect(running.compared?.at(-1)).toBe(1150);
+    expect(cad(build(lines, { compare: 'none' })).running.compared).toBeNull();
+  });
+
+  it.each([
+    ['2026-05', 'prior', on],
+    ['2026-05', 'average-6', '2026-05-31'],
+    ['2026-02', 'average-12', '2026-05-17'],
+    ['2026-02', 'prior', '2026-02-28'],
+    ['2026-Q2', 'prior', on],
+    ['2026-Q2', 'average-3', on],
+    ['2026', 'prior', on],
+    ['2026-04', 'last-year', on],
+  ] as const)('of %s against %s passes through the two totals', (period, compare, on) => {
+    const spending = build(lines, { period, compare }, { on });
+    const { running, total, compared } = cad(spending);
+    const known = running.current.filter((amount) => amount !== null);
+    expect(known.at(-1)).toBe(total.amount);
+    const day = spending.isInProgress ? known.length : running.current.length;
+    expect(running.compared?.[day - 1]).toBe(compared);
+  });
+
+  it('goes on as long as the longest month in it', () => {
+    const { running } = cad(build(lines, { period: '2026-02' }));
+    expect(running.current).toHaveLength(31);
+    expect(running.current.slice(27, 29)).toEqual([0, null]);
+  });
+});
+
+describe('currencies', () => {
+  it('are kept apart, and one that only the comparison has is there too', () => {
+    const dollars = spent('2026-04-05', 60, ['trips'], { currency: 'USD' });
+    const { currencies } = build([...lines, dollars]).current;
+    expect(currencies.map(({ currency, compared }) => [currency, compared])).toEqual([
+      ['CAD', 150],
+      ['USD', 60],
+    ]);
+    expect(currencies[1]).toMatchObject({ total: { amount: 0, count: 0 } });
+  });
+});
+
+it('counts the lines that need sorting or a look', () => {
+  const section = cad(build(lines));
+  expect(section.uncategorised).toEqual({ count: 1, kinds: ['expense'] });
+  expect(section.unreviewed).toEqual({ count: 2, kinds: ['expense'] });
+});
+
+it('says which dates to read at once', () => {
+  const range = (period: string, compare: SpendingQuery['compare']) =>
+    spendingRange({ period, compare, by: 'category' }, on, '2000-01-01');
+  expect(range('2026-05', 'none')).toEqual({ from: '2025-06-01', to: on });
+  expect(range('2026-05', 'last-year')).toEqual({ from: '2025-05-01', to: on });
+  expect(range('2026-04', 'average-12')).toEqual({ from: '2025-04-01', to: '2026-04-30' });
+  expect(range('2026', 'average-12')).toEqual({ from: '2014-01-01', to: on });
+});
+
+it('refuses a period that is none, or absurd', () => {
+  const isFine = (period: string) => spendingQuery.safeParse({ period }).success;
+  expect(['2026-05', '2026-Q4', '2026', '1900'].map(isFine)).toEqual([true, true, true, true]);
+  expect(['2026-13', '2026-Q5', '0001', '26', ''].map(isFine)).toEqual([
+    false,
+    false,
+    false,
+    false,
+    false,
+  ]);
+});

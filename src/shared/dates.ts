@@ -58,6 +58,9 @@ function parsePeriod(key: string): { unit: PeriodUnit; from: string } {
   return { unit: 'quarter', from: `${year}-${pad(Number(quarter) * 3 - 2)}-01` };
 }
 
+/** Whether a key is of a month, a quarter or a year. */
+export const periodUnit = (key: string): PeriodUnit => parsePeriod(key).unit;
+
 /** First and last day of a period. */
 export function periodRange(key: string): DateRange {
   const { unit, from } = parsePeriod(key);
