@@ -472,6 +472,57 @@ describe('one credit is one thing', () => {
   });
 });
 
+describe('a credit that was filed as a transfer since', () => {
+  const spent = async () => {
+    const { body } = await call('GET', `/reports/summary?period=${periodOf(on, 'month')}`);
+    return body.currencies[0]?.spending.total.spending;
+  };
+  const start = async () => {
+    credit({ amount: -10_000, date: on, categoryId: clothing });
+    const row = credit({ date: on, categoryId: clothing, originalDescription: 'RADISH CREDIT' });
+    const { id } = await add();
+    await link(id, row.id);
+    expect(await read(id)).toMatchObject({ status: 'received', isLeftOut: false });
+    expect(await spent()).toBe(2000);
+    return { id, creditId: row.id };
+  };
+
+  it('is still received, and says that reports leave it out, by hand', async () => {
+    const { id, creditId } = await start();
+    await call('PATCH', `/transactions/${creditId}`, { categoryId: transfers });
+    expect(await read(id)).toMatchObject({ status: 'received', isLeftOut: true });
+    expect((await list())[0]?.isLeftOut).toBe(true);
+    expect(await spent()).toBe(10_000);
+    // The owner can count a transfer all the same.
+    await call('PATCH', `/transactions/${creditId}`, { excludeFromReports: false });
+    expect((await read(id)).isLeftOut).toBe(false);
+  });
+
+  it('says so too when a rule did it', async () => {
+    const { id, creditId } = await start();
+    db.update(transactions)
+      .set({ categorySource: 'rule', manualFields: [] })
+      .where(eq(transactions.id, creditId))
+      .run();
+    const { body: rule } = await call('POST', '/rules', {
+      conditions: { payee: { field: 'original', match: 'contains', groups: [['radish']] } },
+      actions: { categoryId: transfers },
+    });
+    const { token } = (await call('POST', '/rules/preview', { ruleId: rule.id })).body;
+    const applied = await call('POST', '/rules/apply', { ruleId: rule.id, token });
+    expect(applied.body.changed).toBe(1);
+    expect(await read(id)).toMatchObject({ status: 'received', isLeftOut: true });
+    expect(await spent()).toBe(10_000);
+  });
+
+  it('says nothing of a split with a part that counts', async () => {
+    const { id, creditId } = await start();
+    const parts = [{ amount: 7000, categoryId: transfers }, { amount: 1000 }];
+    setParts(db, creditId, parts, 'manual');
+    expect((await read(id)).isLeftOut).toBe(false);
+  });
+});
+
 describe('suggesting credits', () => {
   it('does not bring back one that was unlinked, but the owner can still link it', async () => {
     const [{ id }, other] = [await add(), await add()];
