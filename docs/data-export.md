@@ -1,0 +1,71 @@
+# The full export and the backup
+
+Settings → Data offers three files. Use the backup to keep your records safe, and the exports to read
+them or take them elsewhere.
+
+| File | Holds | Can be restored |
+|---|---|---|
+| `open-fin-backup-<date>.tar.gz` | Everything | Yes |
+| `open-fin-export-<date>.json` | Every record as text, without the keys to your bank connections | No |
+| `transactions-<date>.csv` | Transactions as a table for a spreadsheet | Through an import |
+
+Hiding amounts (Settings → Preferences) changes what is on the screen. The files always have the amounts.
+
+## The backup
+
+A gzipped tar file, with these files in this order. `tar xzf` opens it.
+
+- `manifest.json`: `{ "format": "open-fin-backup", "version": 1, "createdAt": "<UTC time>" }`
+- `openfin.db`: the SQLite database
+
+A reader refuses a `version` above the ones it knows, and any file it does not know. The backup is not
+encrypted, and holds the keys to your bank connections: keep it where only you can read it.
+
+## The JSON file
+
+```json
+{
+  "format": "open-fin-export",
+  "version": 1,
+  "exportedAt": "2026-03-10T14:00:00.000Z",
+  "tables": { "accounts": [{ "id": "0190…", "name": "Everyday", "currency": "CAD" }] }
+}
+```
+
+`version` goes up when a table or field is taken away or changes its meaning, and not when one is added.
+Every table is there, also when it is empty. The fields of a table are those in `src/db/schema/`:
+
+- Amounts are whole cents. Negative is money out.
+- Dates are `YYYY-MM-DD`, months `YYYY-MM`, times ISO 8601 in UTC.
+- `null` is a value that is not there.
+- Fields that end in `Id` hold the `id` of a record in another table.
+- Transactions with a `deletedAt` are in the bin. Those with a `parentId` are the parts of a split.
+
+| Table | Holds |
+|---|---|
+| `accounts` | Accounts |
+| `accountBalanceAnchors` | Balances known for a day. All others are worked out from them |
+| `attachments` | Files attached to transactions, without their contents |
+| `categories` | The category tree |
+| `expectedRefunds` | Refunds you are waiting for |
+| `goals`, `goalEntries` | Goals, and money put towards them |
+| `importBatches` | Files that were imported |
+| `importProfiles` | How the columns of a bank's files are read |
+| `importTombstones` | Imported rows that were deleted, so that they stay away |
+| `notifications`, `notificationRules` | Notices, and when to give them |
+| `overviewLayout` | The cards of the overview |
+| `payees`, `payeeAliases` | Payees, and other names they go by |
+| `planMonths`, `planSettings` | The plan per month, and its settings |
+| `plannedItems`, `plannedItemMonths` | What is planned, and changes to it in a month |
+| `recurringSeries`, `recurringOccurrences` | What repeats, and each time it does |
+| `recurringDismissals`, `recurringMatchRejections` | Suggestions you turned down |
+| `rules` | Rules |
+| `savedFilters`, `savedReports` | Saved filters and reports |
+| `settings` | Choices for the whole app, by name |
+| `syncConnections` | Bank connections, without their `secret` |
+| `syncAccountLinks`, `syncRuns` | Which bank account feeds which account, and each sync |
+| `tags`, `transactionTags` | Tags, and the transactions that have them |
+| `trackers` | Trackers |
+| `transactions` | Transactions and the parts of splits |
+| `transactionExternalIds` | The ids banks gave to transactions |
+| `transfers`, `transferRejections` | Linked pairs of transactions, and pairs you turned down |
