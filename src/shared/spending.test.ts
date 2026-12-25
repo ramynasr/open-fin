@@ -293,6 +293,24 @@ describe('the running total', () => {
 });
 
 describe('currencies', () => {
+  const abroad = { currency: 'USD' } as const;
+  const order = (all: LedgerLine[]) =>
+    build(all).current.currencies.map(({ currency }) => currency);
+
+  it('begin with one that has spending in the period, whatever others had before', () => {
+    const before = spent('2026-04-02', 100, ['food']);
+    const dollars = spent('2026-05-02', 200, ['home'], abroad);
+    expect(order([before, dollars])).toEqual(['USD', 'CAD']);
+    expect(order([before, dollars, spent('2026-05-03', 1, ['food'])])).toEqual(['CAD', 'USD']);
+    expect(order([before, spent('2026-04-03', 200, ['home'], abroad)])).toEqual(['CAD', 'USD']);
+    // Only refunds are something too, and so are groups that cancel out.
+    expect(order([spent('2026-05-03', -50, ['food']), dollars])).toEqual(['CAD', 'USD']);
+    const [out, back] = [spent('2026-05-03', 50, ['food']), spent('2026-05-03', -50, ['home'])];
+    expect(order([out, back, dollars])).toEqual(['CAD', 'USD']);
+    const undone = spent('2026-05-03', -50, ['food']);
+    expect(order([out, undone, dollars])).toEqual(['USD', 'CAD']);
+  });
+
   it('are kept apart, and one that only the comparison has is there too', () => {
     const dollars = spent('2026-04-05', 60, ['trips'], { currency: 'USD' });
     const { currencies } = build([...lines, dollars]).current;
