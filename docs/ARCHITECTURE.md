@@ -34,7 +34,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   comparison.ts        what a period is compared with; see "Comparing periods"
   names.ts             the keys that keep names unique, and accent-free text for searching
   recurrence.ts        the dates on which something that repeats falls due; see "Recurring"
-  projection.ts        what accounts will hold, day by day; see "Projected balances"
+  projection.ts        what accounts will hold, day by day; see "Calendar"
   <feature>.ts         request/response schemas and types for one feature
 src/db/
   schema/<feature>.ts  Drizzle tables (complete schema lands in the foundation PR)
@@ -692,7 +692,7 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   restore an account. The transactions on other accounts stay and lose their link. Closing an account
   changes nothing about its series except `problem`, so opening it again leaves them as they were.
 
-## Projected balances
+## Calendar
 
 `GET /api/calendar/projection` takes a `span` (`2w`, `1m` to `12m`), `account` (ids with a dot between
 them) and `overdue=out`. It answers what those accounts will hold on each day from today, from what is
@@ -730,6 +730,20 @@ and the web app never works one out.
 - A request reads the balances once with `balancesOf(db, accountIds, dates)`, the occurrences once with
   `listOccurrences`, and the later transactions once. Use the same two functions for any other view of
   what is to come.
+
+`GET /api/calendar/month` takes a `month`, this one when it is left out, and `account`, all of them when it is
+left out. It gives full weeks from Sunday (there is no setting for the first day), with what is due and
+what happened on each day.
+
+- **Each thing is there once.** An open or dismissed occurrence stands on its due date, also when it is
+  overdue. A paid one stands on the day it was paid, as its transaction, with the name of its series.
+- **Transactions** are those of the register for the same day and accounts, so the link to it shows exactly
+  them: a split once, nothing deleted, hidden and closed accounts included.
+- **Totals** are of transactions and open occurrences, per currency. Dismissed ones do not count, nor does
+  what moves between two of the chosen accounts (`counted`): of a split, only the part that is a transfer.
+  Days outside the month have totals of their own and are not in those of the month.
+- As above, nothing falls due when an account of the series is closed, and the page says when `horizon` is
+  before the end of the month.
 
 ## Comparing periods
 
