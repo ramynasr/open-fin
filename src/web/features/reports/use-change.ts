@@ -1,0 +1,31 @@
+import { changeFrom } from '@/shared/comparison';
+import { type Currency, formatMoney } from '@/shared/money';
+import type { DeltaBadgeProps } from '@/web/components/delta-badge';
+import { useAmountsHidden } from '@/web/components/money';
+import { shareText } from './report-table';
+
+/**
+ * What `DeltaBadge` needs for a figure and the one it is compared with. More is bad news, as it is for
+ * spending, unless `goodWhen` says otherwise. With `isPartly`, records of the other period are not
+ * complete, and there is no percentage.
+ */
+export function useChange(currency: Currency, isPartly: boolean) {
+  const isHidden = useAmountsHidden();
+  return (
+    amount: number,
+    before: number | null,
+    goodWhen: DeltaBadgeProps['goodWhen'] = 'down',
+  ): DeltaBadgeProps => {
+    const change = changeFrom(amount, before, { isPartly });
+    const share =
+      change?.share != null
+        ? shareText(Math.abs(change.share))
+        : !isPartly && before === 0 && amount > 0 && 'new';
+    return {
+      change: change?.amount ?? null,
+      formatValue: (value) => (isHidden ? '••••' : formatMoney(value, currency)),
+      goodWhen,
+      context: share && change?.amount !== 0 ? `(${share})` : undefined,
+    };
+  };
+}

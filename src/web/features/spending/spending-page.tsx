@@ -26,6 +26,7 @@ import {
   groupingLabels,
   periodLabel,
 } from '@/web/features/reports/report-search';
+import { useChange } from '@/web/features/reports/use-change';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { type OwnParams, useUrlFilter } from '@/web/lib/url-filter';
@@ -43,7 +44,7 @@ import {
   spanLabel,
   withDates,
 } from './spending-search';
-import { SpendingTable, useChange } from './spending-table';
+import { SpendingTable } from './spending-table';
 
 const currencyNames: Record<Currency, string> = { CAD: 'Canadian dollars', USD: 'US dollars' };
 
