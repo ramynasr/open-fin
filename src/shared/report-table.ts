@@ -9,6 +9,7 @@ import {
   type ReportGroup,
   type ReportRecords,
 } from './reports.ts';
+import { divide } from './rounding.ts';
 
 /** The periods an average is taken over. */
 export interface PeriodSpan {
@@ -38,12 +39,7 @@ export function fullPeriods(
 }
 
 /** An amount shared out over periods, to the nearest cent, halves away from zero. */
-export function perPeriod(amount: number, count: number): number {
-  const size = Math.abs(amount);
-  const rest = size % count;
-  const rounded = (size - rest) / count + (rest * 2 >= count ? 1 : 0);
-  return amount < 0 && rounded > 0 ? -rounded : rounded;
-}
+export const perPeriod = divide;
 
 /**
  * The average of a row per full period, and how many lines are behind it. A period without lines

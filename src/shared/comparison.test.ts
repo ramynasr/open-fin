@@ -209,7 +209,10 @@ it('offers a year no comparison that would be another one under a second name', 
 it('gives a change with its share of what it is compared with', () => {
   expect(changeFrom(600, 400)).toEqual({ amount: 200, share: 5000 });
   expect(changeFrom(300, 400)).toEqual({ amount: -100, share: -2500 });
-  expect(changeFrom(2, 3)).toEqual({ amount: -1, share: -3333 });
+  // Rounded once, to the tenth of a percent that is shown.
+  expect(changeFrom(2, 3)).toEqual({ amount: -1, share: -3330 });
+  expect(changeFrom(192_447, 100_000)).toEqual({ amount: 92_447, share: 9240 });
+  expect(changeFrom(7355, 10_000)).toEqual({ amount: -2645, share: -2650 });
   // Nothing, or more money back than spent, is no base for a share.
   expect(changeFrom(300, 0)).toEqual({ amount: 300, share: null });
   expect(changeFrom(300, -100)).toEqual({ amount: 400, share: null });

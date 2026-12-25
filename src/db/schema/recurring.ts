@@ -1,5 +1,6 @@
 import {
   type AnySQLiteColumn,
+  customType,
   index,
   integer,
   primaryKey,
@@ -7,37 +8,47 @@ import {
   text,
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
+import { type Schedule, scheduleSchema } from '../../shared/recurrence.ts';
 import { accounts } from './accounts.ts';
 import { categories } from './categories.ts';
-import { createdAt, date, flag, id, json, money, timestamps } from './columns.ts';
+import { createdAt, date, flag, id, money, timestamps } from './columns.ts';
 import { payees } from './payees.ts';
 import { transactions } from './transactions.ts';
 
-/** When a series falls due, counted from its start date. Weekdays run from 0, Sunday, to 6. */
-export type Schedule =
-  | { every: 'once' }
-  | { every: 'day' | 'year'; interval: number }
-  | { every: 'week'; interval: number; weekdays?: number[] }
-  /** Quarterly is an interval of 3; twice a month is two days. A day past the end is the last. */
-  | { every: 'month'; interval: number; days: number[] }
-  /** `nths` are 1 to 5, or -1 for the last one in the month. */
-  | { every: 'month'; interval: number; weekday: number; nths: number[] }
-  /** The same `MM-DD` dates every year. */
-  | { every: 'dates'; dates: string[] };
+/**
+ * A schedule as JSON, checked each time it is read. Null is one that this version cannot read, so
+ * that a damaged row stops nothing but itself. It cannot be written.
+ */
+const schedule = customType<{ data: Schedule | null; driverData: string }>({
+  dataType: () => 'text',
+  toDriver(value) {
+    if (value === null) throw new Error('A series needs a schedule');
+    return JSON.stringify(value);
+  },
+  fromDriver(text) {
+    try {
+      return scheduleSchema.safeParse(JSON.parse(text)).data ?? null;
+    } catch {
+      return null;
+    }
+  },
+});
 
 export const recurringSeries = sqliteTable('recurring_series', {
   id: id(),
   name: text().notNull(),
   kind: text({ enum: ['income', 'bill', 'subscription', 'transfer'] }).notNull(),
   payeeId: text().references(() => payees.id),
+  /** In the bank's own sign: above zero for income, below for the others. */
   amount: money().notNull(),
+  /** Where it is paid from or into. The account a transfer leaves. */
   accountId: text()
     .notNull()
     .references(() => accounts.id, { onDelete: 'cascade' }),
   /** The receiving account of a transfer. */
   toAccountId: text().references(() => accounts.id, { onDelete: 'cascade' }),
   categoryId: text().references(() => categories.id),
-  schedule: json<Schedule>().notNull(),
+  schedule: schedule().notNull(),
   startDate: date().notNull(),
   /** Set by hand or by ending the series, which keeps its history. */
   endDate: date(),
