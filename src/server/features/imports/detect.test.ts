@@ -294,7 +294,7 @@ describe('the sign is a question', () => {
   it('for type words of which few are known, which are a question of their own', () => {
     const text = file(
       ...['Date,Description,Type,Amount', '2026-01-02,A,Debit,5.00', '2026-01-03,B,Credit,7.00'],
-      ...['2026-01-04,CAFE,Levy,8.00', '2026-01-05,DELI,Levy,9.00', '2026-01-06,E,Zelle,9.00'],
+      ...['2026-01-04,CAFE,Levy,8.00', '2026-01-05,DELI,Levy,9.00', '2026-01-06,E,Etransfer,9.00'],
     );
     expect(read(text, 'cash')).toMatchObject({
       ...{ amounts: [-500, 700, null, null, null] },

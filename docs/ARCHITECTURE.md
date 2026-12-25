@@ -295,33 +295,44 @@ nothing to the database:
   as a transaction that is already here in another form.
 
 **Detection proposes. Only proof or the owner decides.** A wrong sign turns spending into income, so
-whatever is not proven is a question, with a reason, one or two example lines and the number of rows it
-is about. The sign is proven in three cases and no others:
+whatever is not proven is a question, with a reason, the number of rows it is about and some of their
+lines. The sign is examined for each account in the file, with that account's own kind, and proof for
+one account says nothing about another. It is proven in three cases and no others:
 
-- A balance column goes up with money in by the amount of every row, in an account that holds money.
-  A card or a loan can show what is owed or what is left, so no balance proves it there. The balance
-  cannot check the oldest row, a pending one or one without a balance. Such a row is proven only if a
-  row that was checked is written in the same way: the same column, the same word in a type column,
-  and, where only the sign tells, money out with a minus. Otherwise the question is about that row.
+- A column that is called a balance goes up with money in, in an account that holds money. A card or a
+  loan can show what is owed or what is left, so no balance proves it there. Neither does a column
+  with another name: a total of what was spent moves with the amounts too, the other way. A balance
+  checks the rows whose steps it follows, once the dates and the order of the rows are certain.
 - A profile states it: a built-in one, or the owner's answer for this account.
 - The file is OFX, where the specification defines the sign. A type such as `DEBIT` on a positive
-  amount is a question.
+  amount is a question, and so is every amount when the mapping turns the signs around.
+
+**A row that the balance did not check** (the oldest one, a pending one, one without a balance) is
+proven only by a witness: a checked row of the same account, with the amount in the same column, the
+same words and the same marks, where that column, word or mark is what says the direction. An amount
+that is only a number, with a minus or without, is never proven this way. A pending purchase without
+a minus looks exactly like a deposit, so such a row is always asked about, which means that the oldest
+row of most files with one amount column is. The answer is kept for the account, so this costs one
+question per account.
 
 Names of columns, words such as "Debit", the share of minus signs and the kind of account shape the
 proposal. They never prove a sign and never take a question away. What else can be wrong:
 
-- `amount`: another column could hold the money, and no balance moves by the chosen one, or the
-  chosen one holds dates.
-- `date`: another column has other dates, and the chosen one is not called the posted one.
+- `amount`: another column holds money too, whatever it is called, and no balance moves by the chosen
+  one.
+- `date`: another column has other dates, and the chosen one is not the only one called posted.
 - `dateOrder`, `decimal`: another way reads the column just as well.
 - `words`: a type column has a word that nobody placed. Its rows cannot be read until then.
+- `rows`: rows that hold money and cannot be read, such as one that is shifted by a cell. **Every row of
+  a file is read, or is named by a question, or has no money in it and is counted.**
 
 The reasons are `missing` and `several` for columns, `unproven` when nothing in the file can check it,
-`contradicted` when the file also says otherwise, and `reversal` for single rows that go against their
-column.
+`contradicted` when the file also says otherwise, `reversal` for single rows that go against their
+column, and `unread`.
 
 `generator.ts` writes files of which the truth is known, and `detect.test.ts` fails when one is read
-wrongly without a question about that very thing. A new layout belongs in there.
+wrongly without a question about that very row, or when a wrong row counts as proven. A new layout
+belongs in there.
 
 **What makes two rows the same,** in the order in which it is tried. Each transaction is claimed by
 one row at most, and the order of the rows in the file does not matter:
