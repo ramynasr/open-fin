@@ -10,12 +10,15 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { z } from 'zod';
+import { keepPrivate } from '../../../db/client.ts';
 import { fail } from '../../lib/errors.ts';
 import { type PasswordHash, passwordHash } from './hashing.ts';
 
 const day = 24 * 60 * 60 * 1000;
 /** A browser that did not come by for this long has to sign in again. */
 export const sessionLife = 30 * day;
+/** After this long it has to in any case, so that a token that someone copied does not work for ever. */
+export const longestSession = 90 * day;
 const mostSessions = 50;
 
 const contents = z.object({
@@ -25,7 +28,11 @@ const contents = z.object({
   password: passwordHash,
   /** Only the hash of each token, so that the file does not let anyone in. */
   sessions: z.array(
-    z.object({ token: z.string().regex(/^[0-9a-f]{64}$/), lastUsed: z.number().nonnegative() }),
+    z.object({
+      token: z.string().regex(/^[0-9a-f]{64}$/),
+      signedIn: z.number().nonnegative(),
+      lastUsed: z.number().nonnegative(),
+    }),
   ),
 });
 type Contents = z.infer<typeof contents>;
@@ -34,7 +41,8 @@ type Contents = z.infer<typeof contents>;
 export const accessFile = (databasePath: string) => `${databasePath}.access.json`;
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest();
-const isExpired = ({ lastUsed }: { lastUsed: number }) => Date.now() - lastUsed >= sessionLife;
+const isExpired = ({ signedIn, lastUsed }: Contents['sessions'][number]) =>
+  Date.now() - lastUsed >= sessionLife || Date.now() - signedIn >= longestSession;
 
 /**
  * The password and who is signed in. Without the file there is no password. It is looked at for
@@ -49,6 +57,7 @@ export class AccessStore {
   /** Takes the path of the database. For `:memory:` this is kept in memory as well. */
   constructor(databasePath: string) {
     this.#file = databasePath === ':memory:' ? null : accessFile(databasePath);
+    if (this.#file) keepPrivate([this.#file]);
   }
 
   /** The hash of the password and the name of the cookie, or null when there is no password. */
@@ -100,14 +109,15 @@ export class AccessStore {
     this.#write({ ...now, sessions: now.sessions.filter((session) => !isToken(session)) });
   }
 
-  #addSession(now: Contents): string {
+  #addSession(before: Contents): string {
     const token = randomBytes(32).toString('base64url');
-    const others = now.sessions
+    const others = before.sessions
       .filter((session) => !isExpired(session))
       .sort((a, b) => b.lastUsed - a.lastUsed)
       .slice(0, mostSessions - 1);
-    const added = { token: hashToken(token).toString('hex'), lastUsed: Date.now() };
-    this.#write({ ...now, sessions: [added, ...others] });
+    const now = Date.now();
+    const added = { token: hashToken(token).toString('hex'), signedIn: now, lastUsed: now };
+    this.#write({ ...before, sessions: [added, ...others] });
     return token;
   }
 

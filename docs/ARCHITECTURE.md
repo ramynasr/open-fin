@@ -1842,16 +1842,17 @@ transactions that are not saved yet have none. They are added and deleted at onc
 Optional, and off until the owner sets one. `features/access` has it all, apart from two checks for every request in
 `app.ts`: `onlySameOrigin` and `guard`.
 
-- **Closed by default.** `guard` refuses everything under `/api` with 401 `login_needed`, apart from the short list
-  `open` in `access/service.ts`. A new endpoint needs nothing, and must not go on that list. A test asks for every
-  route there is. No other answer may have the status 401: the web app shows the login page for it. The built
+- **Closed by default.** `guard` refuses everything with 401 `login_needed`, apart from the short list `open` in
+  `access/service.ts` and the files of the web app, which `app.ts` serves before it. A new endpoint needs nothing, and
+  must not go on that list. It belongs under `/api`: the cookie goes nowhere else. A test asks for every route there is. No other answer may have the status 401: the web app shows the login page for it. The built
   web app itself is public, so never put records in it.
-- **The file.** `<database>.access.json` (mode 600) holds the scrypt hash (N = 2^17, r = 8, p = 1, 16 bytes of salt) and
+- **The file.** `<database>.access.json` (mode 600, put right at each start) holds the scrypt hash (N = 2^17, r = 8, p = 1, 16 bytes of salt) and
   the SHA-256 of each session token. It is not in the settings table, because a backup would then carry the hash
   along, and restoring an old one would bring back an old password or none. No file means no password. A file
   that cannot be read keeps everyone out. It is looked at for each request, so `pnpm reset-password` works at once.
 - **The cookie** is `HttpOnly`, `SameSite=Strict` and for `/api` only, and `Secure` when the browser came by HTTPS. Its name
   has an id from the file, as browsers share cookies between the ports of a machine.
+- **How long.** A browser stays signed in for 30 days after it was last used, and 90 days after signing in at most.
 - **Guessing.** `attempts.ts` counts wrong passwords for each address, and for all together at most 100 an hour. An
   attempt counts from when it begins. `X-Forwarded-For` is not used, since anyone can send it. Hashes are made one
   at a time, for the memory they take.

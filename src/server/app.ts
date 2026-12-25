@@ -87,11 +87,26 @@ export interface AppOptions {
   allowedHosts?: string[];
 }
 
+const isApi = (path: string) => path === '/api' || path.startsWith('/api/');
+
 export function createApp({ db, webRoot, access, allowedHosts = [] }: AppOptions) {
   const live = db instanceof LiveDatabase ? db : new LiveDatabase(db);
   const { guard } = access ?? new Access(live.path);
-  const app = new Hono()
-    .use(onlyHosts(allowedHosts), onlySameOrigin, guard)
+  const app = new Hono().use(onlyHosts(allowedHosts), onlySameOrigin);
+
+  // The files of the web app are for everyone, and hold no records. All that is not one of them, or its
+  // page, comes after `guard`, wherever its address is.
+  if (webRoot) {
+    const file = serveStatic({ root: webRoot });
+    const page = serveStatic({ root: webRoot, path: 'index.html' });
+    app.use((c, next) => (isApi(c.req.path) ? next() : file(c, next)));
+    app.get('*', (c, next) =>
+      isApi(c.req.path) || extname(c.req.path) !== '' ? next() : page(c, next),
+    );
+  }
+
+  app
+    .use(guard)
     .use((c, next) =>
       live.use((db) => {
         c.set('db', db);
@@ -105,16 +120,6 @@ export function createApp({ db, webRoot, access, allowedHosts = [] }: AppOptions
       c.header(todayHeader, today());
     })
     .route('/', routes);
-
-  if (webRoot) {
-    app.use(serveStatic({ root: webRoot }));
-    const page = serveStatic({ root: webRoot, path: 'index.html' });
-    app.get('*', (c, next) => {
-      const { path } = c.req;
-      const isApi = path === '/api' || path.startsWith('/api/');
-      return isApi || extname(path) !== '' ? next() : page(c, next);
-    });
-  }
 
   app.notFound((c) =>
     c.json(

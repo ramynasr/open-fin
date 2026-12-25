@@ -85,14 +85,17 @@ To use the app from other devices on your network:
 
 1. Set the password while the app still answers only on this machine.
 2. Choose how they reach it. **HTTPS is the safe way:** put a proxy that has a certificate on this machine, let it pass
-   on the `Host` header, and add the name you open to `OPENFIN_ALLOWED_HOSTS`. `OPENFIN_HOST` stays as it is. The
-   other way is to set `OPENFIN_HOST` to this machine's address on the network. That is plain HTTP, so others on
+   on the `Host` header and set `X-Forwarded-Proto` to `https`, and add the name you open to
+   `OPENFIN_ALLOWED_HOSTS`. `OPENFIN_HOST` stays as it is. The other way is to set `OPENFIN_HOST` to this machine's address on the network. That is plain HTTP, so others on
    the network can read the password and your records on their way.
-3. Restart the app, and sign in on each device. It stays signed in until you sign out there, change the password, or
-   leave it unused for 30 days.
+3. Restart the app, and sign in on each device. It stays signed in for 90 days at most, or until you
+   sign out there, change the password, or leave it unused for 30 days.
 
 After five wrong passwords a device has to wait, first 30 seconds and in the end 15 minutes each time. Browsers that
-are signed in go on working. Behind a proxy all devices count as one.
+are signed in go on working.
+
+Behind a proxy all devices share one count. So someone who can reach the app and guesses without a pause can keep you
+from signing in for as long as they go on. If that happens, keep them from reaching the proxy.
 
 **If you forget it,** run this in the folder of the app, on the machine that it runs on. The app can stay on. Set
 `OPENFIN_DB` as you do for the app itself:
@@ -102,6 +105,9 @@ pnpm reset-password
 ```
 
 It takes the password away and signs everyone out. Set a new one at once, as the app is open to everyone until then.
+
+**If the app says that the file with the password cannot be read,** it is damaged, or the app may not read it. Nobody
+gets in until that is put right. Your records are not in this file, so run the same command, and set a password again.
 
 The password is not kept anywhere. A hash of it is in `openfin.db.access.json` beside the database, and not in
 backups: a restore keeps the password that is set now. It does not encrypt your records.

@@ -6,7 +6,7 @@ import { Attempts } from './attempts.ts';
 import { hashPassword, isPassword } from './hashing.ts';
 import { AccessStore, sessionLife } from './store.ts';
 
-/** What works without signing in. Everything else under /api does not, also what is added later. */
+/** What works without signing in, besides the files of the web app. Nothing that is added later does. */
 const open = new Set([
   'GET /api/health',
   'HEAD /api/health',
@@ -28,12 +28,11 @@ export class Access {
     return this.#store.read() !== null;
   }
 
-  /** Lets a request to the API through when there is no password, or when it is signed in. */
+  /** Lets a request through when there is no password, or when it is signed in. */
   readonly guard: MiddlewareHandler = async (c, next) => {
     c.set('access', this);
     const { method, path } = c.req;
-    const isApi = path === '/api' || path.startsWith('/api/');
-    if (!isApi || open.has(`${method} ${path}`)) return next();
+    if (open.has(`${method} ${path}`)) return next();
     if (!this.hasPassword) return next();
     const token = this.#tokenOf(c);
     const session = token ? this.#store.use(token) : 'no';

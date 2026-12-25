@@ -1,13 +1,23 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { backupType } from '../../../shared/data.ts';
-import type { createApp } from '../../app.ts';
+import { createApp } from '../../app.ts';
 import { testApp } from '../../lib/testing.ts';
 import { fileApp } from '../data/testing.ts';
 import { Attempts, network } from './attempts.ts';
-import { accessFile, sessionLife } from './store.ts';
+import { accessFile, longestSession, sessionLife } from './store.ts';
 
 const password = 'four plain grey stones';
 const other = 'seven tall green trees';
@@ -90,6 +100,36 @@ describe('with a password', () => {
       'GET /api/health',
       'POST /api/access/login',
     ]);
+  });
+
+  it('covers what is outside the API too, apart from the files of the web app and its page', async () => {
+    const webRoot = mkdtempSync(join(tmpdir(), 'openfin-web-'));
+    onTestFinished(() => rmSync(webRoot, { recursive: true }));
+    writeFileSync(join(webRoot, 'index.html'), 'the page');
+    writeFileSync(join(webRoot, 'main.js'), 'the script');
+    const { app } = testApp({ webRoot });
+    // The first two match the page as well, which then answers in their place.
+    app.get('/feed', (c) => c.text('records'));
+    app.get('/feed/:id', (c) => c.text('records'));
+    app.get('/feed.ics', (c) => c.text('records'));
+    app.post('/feed', (c) => c.text('records'));
+    await setPassword(browser(app));
+
+    const answered: string[] = [];
+    const outside = app.routes.filter(({ path }) => !path.startsWith('/api'));
+    for (const { method, path } of outside) {
+      const [verb, address] = [method === 'ALL' ? 'PUT' : method, path.replace(/[:*]\w*/g, 'x')];
+      const res = await app.request(address, { method: verb });
+      const text = await res.text();
+      expect(text).not.toContain('records');
+      if (res.status !== 401) answered.push(`${verb} ${path}: ${text}`);
+    }
+    expect([...new Set(answered)].sort()).toEqual([
+      'GET /*: the page',
+      'GET /feed/:id: the page',
+      'GET /feed: the page',
+    ]);
+    expect(await (await app.request('/main.js')).text()).toBe('the script');
   });
 
   it('lets in whoever knows it, until they sign out', async () => {
@@ -228,6 +268,22 @@ describe('with a password', () => {
     expect((await left.call('GET', '/accounts')).status).toBe(401);
   });
 
+  it('asks for it again after 90 days, however much a browser is used', async () => {
+    const { app } = testApp();
+    const visitor = browser(app);
+    await setPassword(visitor);
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'], now: start });
+    for (let time = 0; time < longestSession; time += sessionLife / 2) {
+      vi.setSystemTime(start + time);
+      expect((await visitor.call('GET', '/accounts')).status).toBe(200);
+    }
+    vi.setSystemTime(start + longestSession);
+    expect((await visitor.call('GET', '/accounts')).status).toBe(401);
+    expect((await signIn(visitor)).status).toBe(204);
+    expect((await visitor.call('GET', '/accounts')).status).toBe(200);
+  });
+
   it('writes nothing about it in a log or an answer', async () => {
     const logged = (['log', 'info', 'warn', 'error', 'debug'] as const).map((name) =>
       vi.spyOn(console, name).mockImplementation(() => {}),
@@ -260,6 +316,14 @@ describe('the file beside the database', () => {
     expect(text).not.toContain(password);
     for (const token of owner.cookies.values()) expect(text).not.toContain(token);
     expect(JSON.parse(text).password).toMatchObject({ algorithm: 'scrypt', n: 131072, r: 8, p: 1 });
+  });
+
+  it('is for the owner only again after a start, when it was open to all', async () => {
+    const { app, path, db } = fileApp();
+    await setPassword(browser(app));
+    chmodSync(accessFile(path), 0o644);
+    createApp({ db });
+    expect(statSync(accessFile(path)).mode & 0o777).toBe(0o600);
   });
 
   it('is not part of a backup, and stays through a restore', async () => {

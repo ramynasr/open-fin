@@ -152,8 +152,8 @@ function SignedIn() {
     <section className="space-y-4 rounded-xl border bg-card p-4 sm:p-5">
       <h2 className="text-base">This browser is signed in</h2>
       <p className="text-muted-foreground">
-        It stays so until you sign out, or until it was not used for 30 days. To sign out a browser
-        you no longer have, change the password.
+        It stays so for 90 days at most, or until you sign out or do not use it for 30 days. To sign
+        out a browser you no longer have, change the password.
       </p>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" disabled={isPending} onClick={() => mutate()}>
