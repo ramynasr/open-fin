@@ -248,6 +248,21 @@ describe('linking its transaction', () => {
     expect((await within(dialog).findByRole('alert')).textContent).toMatch(/another refund/);
   });
 
+  it('offers nothing any more once the refund is gone', async () => {
+    let isGone = false;
+    const { dialog } = await start((request) =>
+      isGone && request.path.endsWith('/suggestions')
+        ? refusal(404, 'not_found', 'No such refund')
+        : answer(request),
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    isGone = true;
+    press(linkOf);
+    await screen.findByText('No such refund');
+    expect(screen.queryAllByRole('radio')).toEqual([]);
+  });
+
   it('unlinks one that came, which can be undone', async () => {
     const changes = open(everyRefund(), () => refund(503, { version: 'version after' }));
     await rows();

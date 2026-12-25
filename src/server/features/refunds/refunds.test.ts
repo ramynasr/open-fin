@@ -429,6 +429,21 @@ describe('one credit is one thing', () => {
     expect((await read(id)).status).toBe('received');
   });
 
+  it('is not claimed back once it is a transfer', async () => {
+    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
+    const { out, into } = twoSides();
+    const { id } = await add();
+    await link(id, into.id);
+    const use = (currency: Currency) =>
+      db.update(accounts).set({ currency }).where(eq(accounts.id, card)).run();
+    // The refund is in the other account by now, so it only remembers the credit.
+    db.update(expectedRefunds).set({ accountId: dollars }).where(eq(expectedRefunds.id, id)).run();
+    expect((await read(id)).status).toBe('expected');
+    linkLines(db, [out.id, into.id], 'manual');
+    use('USD');
+    expect((await read(id)).status).toBe('expected');
+  });
+
   it('is free once its refund is in another currency, and is not claimed back', async () => {
     const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
     const { id } = await add();
