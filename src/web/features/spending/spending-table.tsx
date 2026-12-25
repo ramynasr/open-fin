@@ -1,18 +1,10 @@
-import type { Currency } from '@/shared/money';
 import { shareOf } from '@/shared/rounding';
 import type { SpendingGroup, SpendingSection } from '@/shared/spending';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { DeltaBadge } from '@/web/components/delta-badge';
 import { Money } from '@/web/components/money';
 import { shareOrder, shareText } from '@/web/features/reports/report-table';
-import { useChangeBadge } from '@/web/features/reports/use-change';
-
-/** `useChangeBadge` for spending, of which more is bad news. */
-export function useChange(currency: Currency, isPartly: boolean) {
-  const change = useChangeBadge(currency, isPartly);
-  return (amount: number, before: number | null) =>
-    change(amount, before, { goodWhen: 'down', fromNothing: 'new' });
-}
+import { useChange } from '@/web/features/reports/use-change';
 
 interface SpendingTableProps {
   section: SpendingSection;
@@ -41,7 +33,7 @@ export function SpendingTable({
   onOpenGroup,
 }: SpendingTableProps) {
   const { currency, groups, total, compared } = section;
-  const change = useChange(currency, isPartly);
+  const change = useChange(currency, isPartly, { marksNew: true });
   const money = (amount: number) => <Money amount={amount} currency={currency} />;
   const shareIn = ({ amount, share }: SpendingGroup) =>
     income === undefined ? share : income > 0 ? shareOf(amount, income) : null;

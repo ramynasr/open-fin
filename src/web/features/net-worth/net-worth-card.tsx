@@ -6,9 +6,9 @@ import { Money } from '@/web/components/money';
 import { LoadingState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { currencyNames } from '@/web/features/reports/report-search';
-import { useChangeBadge } from '@/web/features/reports/use-change';
 import { formatDate } from '@/web/lib/date-text';
 import { netWorthQueryOptions } from './queries';
+import { useNetWorthChange } from './use-net-worth-change';
 
 /**
  * The past year's net worth, a line per currency, for a card on the overview. It loads its own figures
@@ -54,7 +54,7 @@ function CardLine({
 }: {
   section: NetWorthSection;
 }) {
-  const change = useChangeBadge(currency, partlySince !== null);
+  const change = useNetWorthChange(currency, partlySince !== null);
   const since = `since ${formatDate(range.from)}`;
   const nets = points.map(netOf);
   const [first = 0, last = 0] = [nets[0], nets.at(-1)];

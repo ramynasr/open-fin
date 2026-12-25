@@ -90,6 +90,37 @@ it('gives a bar its own colour, and lists the target line', () => {
   expect(container.querySelector('svg')?.textContent).toContain('Target $150');
 });
 
+it('shortens a long name on the axis only, and no date', async () => {
+  giveSize();
+  const long = `The ${'very '.repeat(20)}long name of a shop`;
+  const labels = [long, 'Everything else', 'Sep 30, 2026', '🎁'.repeat(16)];
+  const periods = labels.map((label, index) => ({ key: `${index}`, label }));
+  const { container } = render(
+    <StackedBars
+      label="Spending"
+      formatValue={formatValue}
+      layout="grouped"
+      periods={periods}
+      groups={[{ key: 'now', label: 'Now', values: [1, 2, 3, 4] }]}
+    />,
+  );
+  const ticks = container.querySelectorAll('.recharts-xAxis-tick-labels text');
+  expect([...ticks].map((tick) => tick.textContent)).toEqual([
+    'The very very v…',
+    ...labels.slice(1),
+  ]);
+  expect(rowTexts()[1]).toBe(`${long}|$1`);
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 600, 300),
+  );
+  const drawing = container.querySelector('.recharts-wrapper') as HTMLElement;
+  fireEvent.mouseMove(drawing, { clientX: 130, clientY: 150 });
+  await waitFor(() =>
+    expect(container.querySelector('.recharts-tooltip-wrapper')?.textContent).toContain(long),
+  );
+});
+
 it('has nothing to press for a bar that opens nothing', () => {
   const onSelect = vi.fn();
   render(
@@ -208,6 +239,38 @@ it('neither folds nor reorders groups that stand side by side', () => {
     />,
   );
   expect(rowTexts()[0]).toBe('Period|Food|Home|Fun');
+});
+
+it('sets a comparison beside the bars in grey, and opens only figures with something behind them', () => {
+  giveSize();
+  const onSelect = vi.fn();
+  const now = { key: 'now', label: 'Now', color: 'blue' as const, values: [5, 0] };
+  const before = { key: 'before', label: 'Before', values: [0, 3] };
+  const { container } = render(
+    <StackedBars
+      label="By category"
+      layout="grouped"
+      heading="Category"
+      periods={[
+        { key: 'food', label: 'Food' },
+        { key: 'home', label: 'Home' },
+      ]}
+      groups={[now]}
+      comparison={before}
+      formatValue={formatValue}
+      onSelect={onSelect}
+      canSelect={({ group, period }) => group.values[period.key === 'food' ? 0 : 1] !== 0}
+    />,
+  );
+  expect(rowTexts()[0]).toBe('Category|Now|Before');
+  const fills = [...container.querySelectorAll('.recharts-bar')].map(
+    (bar) => bar.querySelector('path')?.getAttribute('fill') ?? null,
+  );
+  expect(fills).toEqual(['var(--chart-1)', 'var(--input)']);
+  const buttons = screen.getAllByRole('button');
+  expect(buttons).toHaveLength(2);
+  fireEvent.click(buttons[1] as HTMLElement);
+  expect(onSelect).toHaveBeenCalledWith({ period: { key: 'home', label: 'Home' }, group: before });
 });
 
 it('marks a point that has no neighbours, which a line alone would not show', () => {

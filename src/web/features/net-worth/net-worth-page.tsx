@@ -13,7 +13,6 @@ import { Button, buttonVariants } from '@/web/components/ui/button';
 import { findPage, useKeptFocus } from '@/web/features/accounts/use-kept-focus';
 import { Setting } from '@/web/features/reports/report-controls';
 import { currencyNames } from '@/web/features/reports/report-search';
-import { useChangeBadge } from '@/web/features/reports/use-change';
 import { formatDate } from '@/web/lib/date-text';
 import { NetWorthChart } from './net-worth-chart';
 import {
@@ -26,6 +25,7 @@ import {
 } from './net-worth-search';
 import { NetWorthTable } from './net-worth-table';
 import { netWorthQueryOptions } from './queries';
+import { useNetWorthChange } from './use-net-worth-change';
 
 export function NetWorthPage() {
   const state = readSearch(useSearch({ from: '/net-worth' }));
@@ -164,7 +164,7 @@ function Figures({
 }: {
   section: NetWorthSection;
 }) {
-  const change = useChangeBadge(currency, partlySince !== null);
+  const change = useNetWorthChange(currency, partlySince !== null);
   const [first, last] = [points[0], points.at(-1)];
   if (!first || !last) return null;
   const since = `since ${formatDate(range.from)}`;

@@ -8,9 +8,9 @@ import { Money } from '@/web/components/money';
 import { Badge } from '@/web/components/ui/badge';
 import { Switch } from '@/web/components/ui/switch';
 import { describeAccount } from '@/web/features/accounts/labels';
-import { useChangeBadge } from '@/web/features/reports/use-change';
 import { formatDate } from '@/web/lib/date-text';
 import { useCounted } from './queries';
+import { useNetWorthChange } from './use-net-worth-change';
 
 const goodWhen = { asset: 'up', debt: 'down' } as const;
 
@@ -21,7 +21,7 @@ const changeOf = ({ start, end }: NetWorthAccount) =>
 /** Every account of a currency, with what it added at both ends of the range. */
 export function NetWorthTable({ section }: { section: NetWorthSection }) {
   const { currency, range, points, accounts, partlySince } = section;
-  const change = useChangeBadge(currency, partlySince !== null);
+  const change = useNetWorthChange(currency, partlySince !== null);
   const navigate = useNavigate();
   const [first, last] = [points[0], points.at(-1)];
   const isOneDay = range.from === range.to;

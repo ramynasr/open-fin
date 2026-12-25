@@ -326,6 +326,8 @@ it('takes less debt for good news and fewer assets for bad, and says which way i
     held(1, 'Everyday', [1000_00, 900_00]),
     held(3, 'Card', [-300_00, -250_00], card),
     held(8, 'Loan', [-10_00, -30_00], { ...card, type: 'line_of_credit' }),
+    held(9, 'Left out', [5_00, 8_00], { counted: false }),
+    held(4, 'Dollars', [0, 77_00], { currency: 'USD' }),
   ]);
   open();
   await section();
@@ -336,6 +338,11 @@ it('takes less debt for good news and fewer assets for bad, and says which way i
   expect(change('Everyday')).toEqual(['Down $100.00', 'destructive']);
   expect(change('Card')).toEqual(['Down $50.00', 'money-in']);
   expect(change('Loan')).toEqual(['Up $20.00', 'destructive']);
+  expect(change('Left out'), 'neither').toEqual(['Up $3.00', undefined]);
+  // Money where there was none is not marked "new", as it is for spending.
+  const usd = await section('US dollars');
+  expect(usd.textContent).toContain('Up US$77.00 since');
+  expect(usd.textContent).not.toContain('new');
 });
 
 it('keeps a switch as it was saved when the figures cannot be had again, and says so', async () => {

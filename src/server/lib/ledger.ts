@@ -396,9 +396,10 @@ export const accountBalance = (db: Db, account: string, on: string): number | nu
 
 /**
  * The day the records begin: that of the first transaction in the accounts that reports include. A
- * comparison goes back no further, because nothing was kept before.
+ * comparison goes back no further, because nothing was kept before. With the scope `all` it is that of
+ * the first transaction in any account.
  */
-export const recordsBegin = (db: Db): string | null =>
+export const recordsBegin = (db: Db, scope: LedgerFilter['scope'] = 'reports'): string | null =>
   db
     .select({ day: sql<string | null>`min(${transactions.date})` })
     .from(transactions)
@@ -408,7 +409,7 @@ export const recordsBegin = (db: Db): string | null =>
         // Parts have the date of their split, and stay behind when that is deleted.
         isNull(transactions.parentId),
         isNull(transactions.deletedAt),
-        eq(accounts.excludeFromReports, false),
+        scope === 'all' ? undefined : eq(accounts.excludeFromReports, false),
       ),
     )
     .get()?.day ?? null;
