@@ -15,6 +15,13 @@
       "when": 1798183397912,
       "tag": "0001_transfer-amounts",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798190844331,
+      "tag": "0002_import-answers",
+      "breakpoints": true
     }
   ]
 }

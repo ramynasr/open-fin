@@ -129,8 +129,8 @@ Requests for any other host name are refused, and so are changes sent by another
 - A body is sent as `application/json`; `validate('json', …)` answers 400 to any other.
 - Validate with `validate(target, schema)` from `src/server/lib/validate.ts`, a `zValidator` whose
   failures use the error shape below. A thrown `HTTPException` is converted to it as well.
-- Errors: `{ error: { code, message, details? } }` with 400 (validation), 404, 409 (conflict),
-  422 (business rule). Use the `fail()` helper.
+- Errors: `{ error: { code, message, details? } }` with 400 (validation), 404, 409 (conflict), 413
+  (too large), 422 (business rule). Use the `fail()` helper.
   `fail(404, 'No such account')` ends the request; pass `{ code, details }` when the web app must
   tell the error from others with that status.
 - Handlers read the database from `c.var.db`. There is no global connection.
@@ -353,6 +353,55 @@ specification (2.3) has two elements for that: `CURRENCY` means that the amount 
 so the row is in the currency it names, and `ORIGCURRENCY` that it was, so the row stays in the
 currency of the statement. A row in another currency is never added to an account as if it were in
 its own: it needs an account of its currency, or is left out.
+
+## Importing
+
+Whatever rows come from, they take the same way through `src/server/features/imports/`:
+
+1. `createFromFile` reads a file, and `createFromSource` takes rows that a sync has read already.
+   Both keep a preview in `import_batches` and change nothing else. The text of a file is kept there
+   too, to read it again with another mapping, and goes when the import is saved or thrown away.
+2. `setUp` and `decide` change the preview. What each row is gets worked out again every time it is
+   shown or saved, because the records change in between.
+3. `commitBatch` saves it, all or nothing, and then emits `transactions.changed`.
+4. `undoBatch` takes it back.
+
+Mappings and saved profiles are described in [`import-profiles.md`](import-profiles.md).
+
+**An import is saved only when nothing is open, and only as the owner saw it.** `blockers` in the
+preview lists all that is open: questions about the reading, an account to choose, or no rows. A
+commit is refused with 422 while it has anything in it, and a page goes by that list and decides
+nothing itself. `plan` stands for what will happen to each row: its values, what is done with it and
+the transaction it is matched with. A commit names the plan the owner agreed to. If it would do
+anything else by now, it answers 409 `preview_changed` with the preview as it is. In the same way, a
+decision about a row counts only while the row is what it was when the owner decided.
+
+**An answer counts for one question, one reason and one reading** (`answers.ts`). It is kept with the
+part of the mapping it is about, so another payee column leaves it alone and another amount column
+opens the question again. An answer about the sign also names the accounts and their kinds, because
+a card can write money out the other way round in a file that looks the same. A saved profile keeps
+the answers for the next file. A file that proves the opposite of what was said is asked about
+again.
+
+- A match fills in what is empty and never replaces what the owner entered. A pending row gets the
+  posted amount, unless it is split or linked to a transfer: then the owner decides.
+- `transactions.fingerprint` holds the content key and how many equal rows came before it. A
+  transaction that was seen with another content too has that key in `transaction_external_ids`,
+  under the source `content`.
+- The name of a payee that was merged stays as an alias, so the next file finds the one that is left.
+- A balance from a file never replaces one the owner gave for the same day.
+- A row that the owner deleted stays deleted. One that is gone for good leaves a tombstone with the
+  bank's id and its content, once for each time the bank reported it.
+- Restoring and deleting one side of a transfer go through
+  `src/server/features/transactions/links.ts`, as everywhere else.
+
+**Undo asks before it removes edited rows, and refuses when a later import builds on this one.** An
+import can be undone long after it was made. By then the owner may have split, linked or annotated
+what it added, and deleting that without asking would lose work that no file can bring back. A later
+import may have posted a pending row that this one added, so the earlier values are only right once
+that one is undone. The answers are 409 `edited_since` and 409 `later_import`, with details. What
+the owner changed since on a matched row stays. Undo also takes back the profile that the import
+saved, as a wrong mapping is a good reason to undo.
 
 ## Web conventions
 

@@ -17,7 +17,8 @@ const unescapeText = (text: string) =>
   text.replaceAll(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|(\w{2,4}));/gi, (all, decimal, hex, name) => {
     if (name) return entities[name.toLowerCase()] ?? all;
     const code = decimal ? Number(decimal) : Number.parseInt(hex, 16);
-    return code > 31 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
+    // Half of a pair is no character, and the database would keep something else.
+    return code > 31 && code <= 0x10ffff ? String.fromCodePoint(code).toWellFormed() : all;
   });
 
 /**

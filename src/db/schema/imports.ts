@@ -1,13 +1,7 @@
 import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import type { ImportCounts } from '../../shared/imports.ts';
 import { accounts } from './accounts.ts';
 import { date, flag, id, json, timestamp, timestamps } from './columns.ts';
-
-export interface ImportCounts {
-  added: number;
-  matched: number;
-  duplicate: number;
-  invalid: number;
-}
 
 /** One file or one sync, from queued preview to commit and undo. */
 export const importBatches = sqliteTable(
@@ -51,6 +45,8 @@ export const importProfiles = sqliteTable(
     /** Hash of the header row this mapping fits. */
     headerHash: text(),
     mapping: json<unknown>(),
+    /** What the owner has settled about files like this, with the accounts it is settled for. */
+    answers: json<unknown>(),
     confirmed: flag(false),
     ...timestamps(),
   },

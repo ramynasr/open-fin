@@ -31,6 +31,8 @@ import {
 export interface Examined {
   questions: ImportQuestion[];
   columns: ImportColumn[];
+  /** A balance proves that money went the other way. */
+  isOpposed: boolean;
 }
 
 /** What a file does not prove about a mapping, whether it was detected, saved or chosen. */
@@ -54,6 +56,7 @@ export function examine(
       samples: [...new Set(filled)].slice(0, 5).map((sample) => sample.slice(0, 200)),
       words: isDate || hasNumbers ? [] : [...countWords(body, index).keys()],
     })),
+    isOpposed: isOpposed(reading, kind),
   };
 }
 
@@ -303,19 +306,20 @@ function findProven(
   return new Set(moved.filter((row) => places.has(row.place) || isAlike(row)));
 }
 
+/** In an account that holds money, a balance goes up with money in. */
+const isOpposed = ({ runs }: CsvReading, kind?: AccountKind) =>
+  kind === 'cash' && runs.some(({ fits }) => isOneWay(fits) && fits[0]?.sign === -1);
+
 /** The rows that show that the file also says otherwise. */
 function findAgainst(
-  { runs, source: { rows } }: CsvReading,
+  reading: CsvReading,
   open: Moved[],
   isOdd: (row: Moved) => boolean,
   kind?: AccountKind,
 ): { line: number }[] {
-  const failed = runs.flatMap((run) => run.failed);
-  if (failed.length > 0) return failed.flatMap((place) => rows[place] ?? []);
-  // In an account that holds money, a balance goes up with money in.
-  if (kind === 'cash' && runs.some(({ fits }) => isOneWay(fits) && fits[0]?.sign === -1)) {
-    return open;
-  }
+  const failed = reading.runs.flatMap((run) => run.failed);
+  if (failed.length > 0) return failed.flatMap((place) => reading.source.rows[place] ?? []);
+  if (isOpposed(reading, kind)) return open;
   const misplaced = open.filter(
     (row) => isOdd(row) || (row.said && row.placed && row.said !== row.placed),
   );

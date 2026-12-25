@@ -109,8 +109,9 @@ const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
  * Says of each row what it is, in the order given. Every existing transaction is claimed by one row
- * at most. Which one does not depend on the order: rows take turns by day, amount, text and id, so
- * only equal rows can trade places. The steps, each for the rows the ones before left over:
+ * at most, unless the bank's ids say that several rows are the same one. Which one does not depend on
+ * the order: rows take turns by day, amount, text and id, so only equal rows can trade places. The
+ * steps, each for the rows the ones before left over:
  *
  * 1. the bank's id;
  * 2. the content, counting repeats;
@@ -190,6 +191,8 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
       if (same.length > 1 || (existing && isOther(row, existing)))
         for (const each of same) distrusted.add(each);
       else if (existing && !claimed.has(existing)) settle(row, existing);
+      // A file can have a row both as pending and as posted. The bank's ids say that it is one.
+      else if (existing) verdicts.set(row, { proposal: 'duplicate', existing, notes: [] });
       else if (tombstone) bury(row, tombstone);
     }
   }
