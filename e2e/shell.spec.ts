@@ -1,0 +1,59 @@
+import type { Page } from '@playwright/test';
+import { mainNav, settingsNav } from '../src/web/lib/nav';
+import { expect, test } from './test';
+
+async function openFromMenu(page: Page, label: string) {
+  const menuButton = page.getByRole('button', { name: 'Open menu' });
+  if (await menuButton.isVisible()) await menuButton.click();
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: label, exact: true })
+    .click();
+}
+
+async function expectPage(page: Page, label: string, path: string) {
+  await expect(page).toHaveURL(path);
+  await expect(page.getByRole('heading', { level: 1, name: label, exact: true })).toBeVisible();
+  await expect(page).toHaveTitle(`${label} – Open Fin`);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow, `horizontal overflow on ${path}`).toBe(0);
+}
+
+test('every section opens from the menu', async ({ page }) => {
+  await page.goto('/transactions');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  for (const { label, to } of mainNav) {
+    await openFromMenu(page, label);
+    if (to === '/settings') await expectPage(page, 'Categories', '/settings/categories');
+    else await expectPage(page, label, to);
+  }
+});
+
+test('every settings page opens from the settings menu', async ({ page }) => {
+  await page.goto('/settings');
+  const menu = page.getByRole('navigation', { name: 'Settings' });
+  for (const { label, to } of settingsNav) {
+    await menu.getByRole('link', { name: label, exact: true }).click();
+    await expectPage(page, label, to);
+  }
+});
+
+test('a direct link to a settings page shows its place in the menu', async ({ page }) => {
+  await page.goto('/settings/preferences');
+  const menu = page.getByRole('navigation', { name: 'Settings' });
+  await expect(menu.getByRole('link', { name: 'Preferences' })).toBeInViewport({ ratio: 1 });
+});
+
+test('the theme follows the system until one is chosen, then persists', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveClass('dark');
+  await page.getByRole('button', { name: 'Use light theme' }).click();
+  await expect(page.locator('html')).not.toHaveClass('dark');
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Use dark theme' })).toBeVisible();
+  await expect(page.locator('html')).not.toHaveClass('dark');
+});
