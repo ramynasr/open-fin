@@ -10,7 +10,6 @@ import {
   useState,
 } from 'react';
 import { flushSync } from 'react-dom';
-import { today } from '@/shared/dates';
 import { changeFilter, type Filter, filterToParams } from '@/shared/filters';
 import { parseSearch } from '@/shared/search/parse';
 import { printSearch } from '@/shared/search/print';
@@ -24,6 +23,7 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from '@/web/components/ui/input-group';
+import { useToday } from '@/web/lib/today';
 import { SearchHelp } from './search-help';
 import { useSearchNames } from './search-names';
 
@@ -79,7 +79,7 @@ export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxPr
     [isReady, value, names],
   );
   const text = draft ?? printed;
-  const on = { names, today: today(), isOneAccount };
+  const on = { names, today: useToday(), isOneAccount };
   const { filter, problems } = parseSearch(text, on);
   const [problem, ...others] = draft === null ? [] : problems;
   const isWaiting = draft !== null && !problem && keyOf(filter) !== keyOf(sent);

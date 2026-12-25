@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode, useEffect, useId, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import { type DateRangeSpec, resolveRange, today } from '@/shared/dates';
+import { type DateRangeSpec, resolveRange } from '@/shared/dates';
 import { DatePicker } from '@/web/components/date-picker';
 import { DateRangePicker } from '@/web/components/date-range-picker';
 import { LabelledSelect } from '@/web/components/labelled-select';
@@ -10,6 +10,7 @@ import { MonthSwitcher } from '@/web/components/month-switcher';
 import { Button } from '@/web/components/ui/button';
 import { Label } from '@/web/components/ui/label';
 import { Switch } from '@/web/components/ui/switch';
+import { useToday } from '@/web/lib/today';
 
 export function MoneyDemo() {
   const [isHidden, setIsHidden] = useState(false);
@@ -74,7 +75,8 @@ export function DateDemo() {
     ...{ kind: 'fixed', from: '2026-01-01', to: '2026-01-31' },
   });
   const [compared, setCompared] = useState<'none' | 'prior' | 'last-year'>('prior');
-  const dates = range && resolveRange(range, today());
+  const today = useToday();
+  const dates = range && resolveRange(range, today);
   return (
     <div className="grid gap-4 rounded-xl border bg-card p-4 sm:grid-cols-2 lg:grid-cols-3">
       <Field label="Date" stored={date}>
