@@ -1,7 +1,9 @@
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
+import { closeDatabase, openDatabase } from '../db/client.ts';
 import { createApp } from './app.ts';
 import { apiUrl, readEnv } from './env.ts';
+import { startDailyTimer } from './lib/hooks.ts';
 
 const env = readEnv(process.env);
 const webRoot =
@@ -9,16 +11,33 @@ const webRoot =
     ? fileURLToPath(new URL('../../dist', import.meta.url))
     : undefined;
 
-const app = createApp({ webRoot, allowedHosts: env.allowedHosts });
-const server = serve({ fetch: app.fetch, hostname: env.host, port: env.apiPort }, () =>
-  console.log(`Open Fin is listening on ${apiUrl(env)}`),
-);
-
-server.on('error', (error) => {
-  console.error(`Open Fin could not start: ${error.message}`);
-  process.exit(1);
+const db = open(env.databasePath);
+const app = createApp({ db, webRoot, allowedHosts: env.allowedHosts });
+const server = serve({ fetch: app.fetch, hostname: env.host, port: env.apiPort }, () => {
+  console.log(`Open Fin is listening on ${apiUrl(env)}`);
+  startDailyTimer(db);
 });
 
+server.on('error', stopWith);
+
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-  process.once(signal, () => server.close(() => process.exit(0)));
+  process.once(signal, () =>
+    server.close(() => {
+      closeDatabase(db);
+      process.exit(0);
+    }),
+  );
+}
+
+function open(path: string) {
+  try {
+    return openDatabase(path);
+  } catch (error) {
+    return stopWith(error as Error);
+  }
+}
+
+function stopWith(error: Error): never {
+  console.error(`Open Fin could not start: ${error.message}`);
+  process.exit(1);
 }

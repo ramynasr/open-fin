@@ -4,11 +4,13 @@ import { join } from 'node:path';
 import { HTTPException } from 'hono/http-exception';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { createApp } from './app.ts';
+import { accounts } from '../db/schema/index.ts';
+import { fail } from './lib/errors.ts';
+import { addAccount, testApp } from './lib/testing.ts';
 import { validate } from './lib/validate.ts';
 
 describe('API', () => {
-  const app = createApp();
+  const { app } = testApp();
 
   it('reports health', async () => {
     const res = await app.request('/api/health');
@@ -25,7 +27,7 @@ describe('API', () => {
   });
 
   it('hides the details of an unexpected failure', async () => {
-    const failing = createApp();
+    const failing = testApp().app;
     failing.get('/api/boom', () => {
       throw new Error('secret path /home/me');
     });
@@ -35,14 +37,25 @@ describe('API', () => {
   });
 });
 
+it('hands every handler the database', async () => {
+  const { app, db } = testApp();
+  addAccount(db, { name: 'Wallet' });
+  app.get('/api/names', (c) => c.json(c.var.db.select().from(accounts).all()));
+  expect(await (await app.request('/api/names')).json()).toMatchObject([{ name: 'Wallet' }]);
+});
+
 describe('errors raised by a feature', () => {
-  const app = createApp();
+  const { app } = testApp();
   app.get('/api/conflict', () => {
     throw new HTTPException(409, { message: 'That name is taken' });
   });
   app.post('/api/tags', validate('json', z.object({ name: z.string() })), (c) =>
     c.json(c.req.valid('json')),
   );
+  app.get('/api/locked', () =>
+    fail(422, 'That category is in use', { code: 'category_in_use', details: { count: 3 } }),
+  );
+  app.get('/api/gone', () => fail(404, 'No such account'));
   const post = (body: string) =>
     app.request('/api/tags', {
       method: 'POST',
@@ -56,6 +69,23 @@ describe('errors raised by a feature', () => {
     expect(await res.json()).toEqual({
       error: { code: 'conflict', message: 'That name is taken' },
     });
+  });
+
+  it('can carry a code and details for the web app to act on', async () => {
+    const res = await app.request('/api/locked');
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({
+      error: {
+        code: 'category_in_use',
+        message: 'That category is in use',
+        details: { count: 3 },
+      },
+    });
+  });
+
+  it('take their code from the status when none is given', async () => {
+    const res = await app.request('/api/gone');
+    expect(await res.json()).toEqual({ error: { code: 'not_found', message: 'No such account' } });
   });
 
   it('list what failed validation', async () => {
@@ -78,7 +108,7 @@ describe('errors raised by a feature', () => {
 });
 
 describe('requests from other sites', () => {
-  const app = createApp({ allowedHosts: ['fin.home.example', '::1'] });
+  const { app } = testApp({ allowedHosts: ['fin.home.example', '::1'] });
   app.post('/api/things', (c) => c.json({ saved: true }));
   const statusFor = async (headers: Record<string, string>, method = 'GET', path = '/api/health') =>
     (await app.request(path, { method, headers })).status;
@@ -132,19 +162,19 @@ describe('built web app', () => {
   afterAll(() => rmSync(webRoot, { recursive: true }));
 
   it('serves files from the web root', async () => {
-    const res = await createApp({ webRoot }).request('/main.js');
+    const res = await testApp({ webRoot }).app.request('/main.js');
     expect(res.status).toBe(200);
     expect(await res.text()).toBe('export {}');
   });
 
   it('falls back to index.html for client-side routes', async () => {
-    const res = await createApp({ webRoot }).request('/settings/tags');
+    const res = await testApp({ webRoot }).app.request('/settings/tags');
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('Open Fin');
   });
 
   it('does not answer an unknown API path or a missing file with the page', async () => {
-    const app = createApp({ webRoot });
+    const { app } = testApp({ webRoot });
     expect((await app.request('/api')).status).toBe(404);
     expect((await app.request('/api/nope')).status).toBe(404);
     expect((await app.request('/assets/gone.js')).status).toBe(404);
