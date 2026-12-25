@@ -125,9 +125,9 @@ function MoneyRows({
   return (
     <Rows label={label}>
       {rows.map((row) => {
-        const { key, name, seriesId, transactionId, leftOut, fromGoals, kind, amount } = row;
+        const { key, name, seriesId, transactionId, leftOut, fromGoals, kind, amount, canCount } =
+          row;
         const title = name ?? names.get(key) ?? 'No name';
-        const canCount = leftOut === 'one-off' && amount > 0;
         // A transfer is in the plan because it was included itself, and not by a mark.
         const canStop = leftOut === null && kind === 'one-time';
         const mark = (counts: boolean): Change => ({
