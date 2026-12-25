@@ -1,3 +1,115 @@
 import { Hono } from 'hono';
+import { z } from 'zod';
+import type { Db } from '../../../db/client.ts';
+import { today } from '../../../shared/dates.ts';
+import { idSchema } from '../../../shared/ids.ts';
+import {
+  occurrenceLink,
+  occurrencePayment,
+  occurrenceQuery,
+  occurrenceUpdate,
+  seriesCreate,
+  seriesUpdate,
+} from '../../../shared/recurring.ts';
+import { emit, emitChanged, registerListener } from '../../lib/hooks.ts';
+import { validate } from '../../lib/validate.ts';
+import {
+  dismissOccurrence,
+  linkTransaction,
+  payOccurrence,
+  restoreOccurrence,
+  unlinkTransaction,
+  updateOccurrence,
+} from './occurrences.ts';
+import { listOccurrences, listSeries, readOccurrence, readSeries } from './read.ts';
+import { createSeries, deleteSeries, endSeries, keepUp, updateSeries } from './series.ts';
+import { settle } from './settle.ts';
 
-export const recurringRoutes = new Hono();
+/** Tells other features which transactions were linked or unlinked. */
+async function announce(db: Db, transactionIds: string[]) {
+  if (transactionIds.length === 0) return;
+  await emit('transactions.changed', { db, transactionIds, source: 'recurring' });
+}
+
+registerListener(
+  'transactions.changed',
+  async ({ db, transactionIds, source }) => {
+    // The changes of this feature have been matched before they were announced.
+    if (source === 'recurring') return;
+    const told = new Set(transactionIds);
+    await announce(
+      db,
+      settle(db).filter((id) => !told.has(id)),
+    );
+  },
+  { name: 'recurring.match', phase: 'match' },
+);
+
+registerListener('daily', ({ db, date }) => announce(db, keepUp(db, date)), {
+  name: 'recurring.occurrences',
+  phase: 'match',
+});
+
+const param = validate('param', z.object({ id: idSchema }));
+
+export const recurringRoutes = new Hono()
+  .get('/', (c) => c.json(listSeries(c.var.db, today())))
+  .post('/', validate('json', seriesCreate), async (c) => {
+    const { db } = c.var;
+    const { id, changedIds } = createSeries(db, c.req.valid('json'), today());
+    await announce(db, changedIds);
+    return c.json(readSeries(db, id, today()), 201);
+  })
+  .get('/occurrences', validate('query', occurrenceQuery), (c) =>
+    c.json(listOccurrences(c.var.db, c.req.valid('query'), today())),
+  )
+  .get('/occurrences/:id', param, (c) =>
+    c.json(readOccurrence(c.var.db, c.req.valid('param').id, today())),
+  )
+  .patch('/occurrences/:id', param, validate('json', occurrenceUpdate), async (c) => {
+    const { id } = c.req.valid('param');
+    await announce(c.var.db, updateOccurrence(c.var.db, id, c.req.valid('json')));
+    return c.json(readOccurrence(c.var.db, id, today()));
+  })
+  .post('/occurrences/:id/pay', param, validate('json', occurrencePayment), async (c) => {
+    const { id } = c.req.valid('param');
+    const { transactionId } = payOccurrence(c.var.db, id, c.req.valid('json'));
+    await emitChanged(c.var.db, [transactionId]);
+    return c.json(readOccurrence(c.var.db, id, today()));
+  })
+  .post('/occurrences/:id/link', param, validate('json', occurrenceLink), async (c) => {
+    const { id } = c.req.valid('param');
+    const { transactionId } = c.req.valid('json');
+    await announce(c.var.db, linkTransaction(c.var.db, id, transactionId));
+    return c.json(readOccurrence(c.var.db, id, today()));
+  })
+  .post('/occurrences/:id/unlink', param, async (c) => {
+    const { id } = c.req.valid('param');
+    await announce(c.var.db, unlinkTransaction(c.var.db, id));
+    return c.json(readOccurrence(c.var.db, id, today()));
+  })
+  .post('/occurrences/:id/dismiss', param, (c) => {
+    const { id } = c.req.valid('param');
+    dismissOccurrence(c.var.db, id);
+    return c.json(readOccurrence(c.var.db, id, today()));
+  })
+  .post('/occurrences/:id/restore', param, async (c) => {
+    const { id } = c.req.valid('param');
+    await announce(c.var.db, restoreOccurrence(c.var.db, id));
+    return c.json(readOccurrence(c.var.db, id, today()));
+  })
+  .get('/:id', param, (c) => c.json(readSeries(c.var.db, c.req.valid('param').id, today())))
+  .patch('/:id', param, validate('json', seriesUpdate), async (c) => {
+    const { id } = c.req.valid('param');
+    await announce(c.var.db, updateSeries(c.var.db, id, c.req.valid('json'), today()));
+    return c.json(readSeries(c.var.db, id, today()));
+  })
+  .post('/:id/end', param, async (c) => {
+    const { id } = c.req.valid('param');
+    await announce(c.var.db, endSeries(c.var.db, id, today()));
+    return c.json(readSeries(c.var.db, id, today()));
+  })
+  .delete('/:id', param, async (c) => {
+    await announce(c.var.db, deleteSeries(c.var.db, c.req.valid('param').id));
+    return c.body(null, 204);
+  });
