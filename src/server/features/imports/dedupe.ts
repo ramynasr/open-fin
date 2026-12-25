@@ -149,7 +149,10 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
   const verdicts = new Map<Incoming, Verdict>();
   const claimed = new Set<Stored>();
   const distrusted = new Set<Incoming>();
-  /** Rows with an id that was used again, whose own content is known: how to go by the id after all. */
+  /**
+   * Rows with an id that was used again, whose own content is known: how to go by the id after all,
+   * unless another row was that transaction by then.
+   */
   const reused = new Map<Incoming, () => void>();
   /** A removed row can be known by its id and by its content, and still is one row. */
   const used = new Set<Tombstone>();
@@ -234,12 +237,12 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
         for (const each of same) distrusted.add(each);
       // The other purchase was added since, and the next step finds it by its content.
       else if (existing && isNotThis(row, existing) && contents.has(row.key))
-        reused.set(row, () => settle(row, existing));
+        reused.set(row, () => claimed.has(existing) || settle(row, existing));
       else if (existing && !claimed.has(existing)) settle(row, existing);
       // A file can have a row both as pending and as posted. The bank's ids say that it is one.
       else if (existing) verdicts.set(row, { proposal: 'duplicate', existing, notes: [] });
       else if (tombstone && !hasPrint(row, tombstone) && contents.has(row.key))
-        reused.set(row, () => bury(row, tombstone));
+        reused.set(row, () => used.has(tombstone) || bury(row, tombstone));
       else if (tombstone) bury(row, tombstone);
     }
   }

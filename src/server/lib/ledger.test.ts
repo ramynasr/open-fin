@@ -214,6 +214,15 @@ describe('the day the records begin', () => {
     spend(-3, { date: '2024-06-01', deletedAt: '2026-01-01', parts: [{ amount: -3 }] });
     expect(recordsBegin(db)).toBe('2025-03-01');
   });
+
+  it('is for the plan that of an account in the plan', () => {
+    const unplanned = addAccount(db, { name: 'Old', excludeFromPlan: true }).id;
+    spend(-1, { date: '2023-01-01', accountId: unplanned });
+    expect(recordsBegin(db, 'plan')).toBeNull();
+    const shared = addAccount(db, { name: 'Shared', excludeFromReports: true }).id;
+    spend(-1, { date: '2024-01-01', accountId: shared });
+    expect([recordsBegin(db, 'plan'), recordsBegin(db)]).toEqual(['2024-01-01', '2023-01-01']);
+  });
 });
 
 describe('category kind', () => {

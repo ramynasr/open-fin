@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { ArrowLeft, SearchX, Trash2 } from 'lucide-react';
+import { ArrowLeft, FileInput, SearchX, Trash2 } from 'lucide-react';
 import { type ReactNode, useMemo, useRef, useState } from 'react';
 import { type Account, type AccountDetail, availableCredit } from '@/shared/accounts';
 import { type DateRangeSpec, dateRangePresets, resolveRange, today } from '@/shared/dates';
@@ -78,6 +78,15 @@ export function AccountPage({ accountId }: { accountId: string }) {
           <Link to="/accounts" className={buttonVariants({ variant: 'ghost' })}>
             <ArrowLeft />
             All accounts
+          </Link>
+          <Link
+            to="/settings/import"
+            search={{ account: account.id }}
+            aria-label={`Import a file into ${account.name}`}
+            className={buttonVariants({ variant: 'outline' })}
+          >
+            <FileInput />
+            Import
           </Link>
           <AccountMenu account={account} onAsk={ask} />
         </>

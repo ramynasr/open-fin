@@ -1,4 +1,4 @@
-import { globSync } from 'node:fs';
+import { globSync, readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import SqliteDatabase from 'better-sqlite3';
 import { closeDatabase, openDatabase } from '../src/db/client';
@@ -18,6 +18,7 @@ function pages(databasePath: string): string[] {
     $trackerId: db.prepare('select id from trackers order by position limit 1').pluck().get(),
     $seriesId: db.prepare('select id from recurring_series limit 1').pluck().get(),
     $goalId: db.prepare('select goal_id from goal_entries limit 1').pluck().get(),
+    $importId: db.prepare('select id from import_batches limit 1').pluck().get(),
     $by: 'category',
     $key: db.prepare(`select id from categories where name = 'Groceries'`).pluck().get(),
   };
@@ -84,8 +85,25 @@ const views = [
   '/reports/print?date=recent-6-month&view=matrix&amount=1000..500000',
 ];
 
+/** An import that waits for the owner, because the seed data has none. */
+async function uploadStatement(page: Page, url: string) {
+  const { accounts } = await (await page.request.get(`${url}/api/reference`)).json();
+  const response = await page.request.post(`${url}/api/imports`, {
+    multipart: {
+      accountId: accounts[0].id,
+      file: {
+        name: 'signed.csv',
+        mimeType: 'text/csv',
+        buffer: readFileSync('fixtures/imports/signed.csv'),
+      },
+    },
+  });
+  expect(response.status()).toBe(201);
+}
+
 test('no page shows an amount while amounts are hidden', async ({ page, freshApp }) => {
   test.setTimeout(240_000);
+  await uploadStatement(page, freshApp.url);
   const all = [...pages(freshApp.databasePath), ...views];
   const hide = (hideAmounts: boolean) =>
     page.request.patch(`${freshApp.url}/api/data/preferences`, { data: { hideAmounts } });
@@ -114,6 +132,11 @@ test('no page shows an amount while amounts are hidden', async ({ page, freshApp
   for (const path of all) {
     await page.goto(freshApp.url + path);
     await settle(page);
+    // How a file is read, with examples from it.
+    if (path.startsWith('/settings/import/')) {
+      await expect(page.getByRole('region', { name: 'Rows', exact: true })).toContainText('••••');
+      await page.getByRole('button', { name: 'Change this' }).click();
+    }
     expect(await amountsOn(page), path).toEqual([]);
 
     // The tooltip and the line under the pointer of each chart.

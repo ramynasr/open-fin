@@ -33,6 +33,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   reports.ts           report data from ledger lines; see "Reports"
   comparison.ts        what a period is compared with; see "Comparing periods"
   goals.ts             the arithmetic of goals; see "Goals"
+  plan.ts plan-api.ts  the arithmetic of a month's plan, and what its API takes; see "Plan"
   search/              the text of the search box, to and from a filter; see "Search"
   csv.ts               writes CSV files that a spreadsheet reads safely
   names.ts             the keys that keep names unique, and accent-free text for searching
@@ -372,9 +373,9 @@ registerNoticeKind(billDue);
 
 - `look` only reads, and returns everything that is so now, the most important first. It does not have to
   know what was told before: `notification_marks` keeps that, also after a notice is cleared away.
-- `tells: 'each'` tells every subject once and for good: a transaction, a due date, a goal that is reached.
+- `tells: 'each'` tells every subject once and for good: a transaction, a due date.
   `tells: 'change'` tells that something became so, and again only after it was not so in between: a low
-  balance, a tracker over its target. It must return the subjects where it is not so as well, with
+  balance, a tracker over its target, a goal that is reached. It must return the subjects where it is not so as well, with
   `holds: false`, and a subject that it sees for the first time is only remembered.
 - `period` is for what starts afresh, such as `period: '2026-12'` for a tracker with a monthly target. A
   subject that was seen in an earlier period is told from the first day of the next one.
@@ -416,6 +417,7 @@ What is told, and when:
 | `uncategorised` | Each time there come to be more than 25 (a setting), and once a day at most | Transactions without a category that are not reviewed, as many as the register shows |
 | `bill_due` | The series and the due date | Open occurrences of the next 3 days (a setting), and those of the last 7 days (a setting) that were never told, because the server was off. Not what was due before the series was entered, nor from the day one of its accounts was closed |
 | `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
+| `goal_reached` | Each time what is saved comes to the target | Active goals, also right after a change to a goal or its entries. One that is completed or archived, or has money set aside in a closed account, is remembered without a word, so reopening it is no news |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
@@ -655,9 +657,10 @@ kind as an example. The steps:
 
    | It is | `tells` | `subject` | `period` |
    | --- | --- | --- | --- |
-   | news once and for good: a goal is reached | `each` | the goal's id | none |
+   | news once and for good: a large expense | `each` | the transaction's id | none |
    | news for each date: a bill is due | `each` | the series' id | the due date |
    | news for each time it begins, and what went before is stored: a sync fails | `each` | the connection's id | when these failures began |
+   | news each time it becomes so: a goal is reached | `change` | the goal's id | none |
    | news when it becomes so within a month: the plan runs low | `change` | what runs low, with `:near` or `:over` for two levels | the month |
 
    With `change`, also return what is not so, with `holds: false`, and add `oncePer` when it can go back and
@@ -821,6 +824,17 @@ answers, the decisions on rows, and the commit. If the plan is another by now, t
 `preview_changed` with the preview as it is, and nothing is stored. Otherwise someone could agree to
 the sign of a bank account that has just become a card. In the same way, a decision about a row counts
 only while the row is what it was when the owner decided.
+
+Each page of rows names the plan it is of. The import page offers the button only when `blockers` is
+empty and all rows on screen are of the plan it would send, so what the page adds can only hold an
+import back: a change that is half made or on its way, and rows that did not come. A question it
+does not know is shown and cannot be agreed to. Each change is made from the latest preview when its
+turn comes, so two quick ones never undo each other. It names the plan that was on screen when it was
+made, moved on only by the owner's own changes in between. A choice for a row goes by the plan of the
+rows, and a change to how the file is read ends that: the rows are others then.
+
+The rules run when a file is read. So when somebody comes back to a waiting import, the page sends its
+setup again with nothing changed, and a rule that was added since counts too.
 
 Two calls take no `expect`, because neither can change the ledger, whatever the owner overlooked.
 Throwing away a preview is refused once the import is saved; it loses the choices made in it, and
@@ -1695,8 +1709,8 @@ amount of a goal that is behind.
   50.00 for one of 50.00 linked to two entries of 50.00, of which the first has it all. Income, a
   transfer that the plan leaves out and anything else it leaves out are not in it at all. A transfer that the
   owner counts in the plan is spending there, so it is.
-- **A split** is named as a whole, with at most what its spending parts add up to. The plan has to choose
-  which of those parts, and so which categories, to reduce by the amount. That is for F23 to decide.
+- **A split** is named as a whole, with at most what its spending parts add up to. Which parts the plan
+  takes it off is under "What was paid from a goal" in "Plan".
 - **Only the switch of the goal decides** whether it is part of the plan, for past months too. The switch only
   changes what is shown: off and on again gives the same figures. That the account of a goal is left out of
   the plan (`excludeFromPlan`) changes nothing in what the goal takes.
@@ -1716,6 +1730,115 @@ transaction (`transactionId`), only to remember it by: a change to the transacti
 
 `GoalsCard` in `src/web/features/goals/goals-card.tsx` is the content of a card with the active goals, for the overview. It
 takes no props and loads its own data with one query; the frame, title and link are the overview's.
+
+## Plan
+
+`GET /api/plan?month` gives the plan of one month, from 12 months back to 12 ahead (422 `out_of_reach`):
+
+    available = income - bills - goals - planned - other
+
+`src/shared/plan.ts` does the arithmetic. It is pure: `buildPlan(source, { month, on })` gets the records and
+the day. `src/server/features/plan/read.ts` reads them, with one read of the ledger over `planRange`. Each rule
+below has a worked example in `plan.test.ts`, which also checks a few thousand made-up plans against a second
+way of working them out. Every currency has a plan of its own. The server puts the default one first when it
+has anything to show, then the other. With nothing at all it is an empty plan in the currency of the first
+account.
+
+**Each line has one place** (`placeOf`), so nothing counts twice. The first that fits decides:
+
+1. A line that is out of the plan, itself or by its account, is not in it.
+2. One that pays an occurrence counts with that series, whatever its category: `income` as income, the others
+   as bills. All parts of a split go there. When the owner left the occurrence or its series out, the line is
+   listed under `leftOut` and does not count.
+3. One that the owner counts in (`plan_section`) is income or a bill, on its own.
+4. A transfer is out of the plan by its category. Once the owner counts one in, it is a bill when money goes out
+   and income when it comes in.
+5. Other income is listed under `leftOut` as `one-off` and does not count until the owner counts it in.
+6. The rest is spending. It belongs to a planned item, or else to other spending. Money that came back for it
+   comes off, also below zero.
+
+**Income and bills**
+
+| Occurrence | Counts |
+|---|---|
+| paid | with the amount and in the month of its transaction, however early or late that was |
+| open | with its expected amount, in the month it is due |
+| open and overdue | the same, also in a month that is over, until it is linked or dismissed |
+| dismissed | not at all |
+
+- So a bill for 1 June that is paid on 30 May is a bill of May, and June has none.
+- `earlier`, only in the current month, says what is still open from the months before. It does not count here,
+  because it counts in its own month.
+- **The projection is another view.** It asks what accounts will hold, so it takes everything overdue as due today,
+  has both sides of a transfer, and drops what was overdue on an account that was closed since. The plan asks what a
+  month costs. What is open in the current month is the same in both, but for those three and for what the owner
+  left out of the plan.
+- An open transfer never counts, because the transaction that pays it would not. It is listed as left out.
+- A custom amount (`PATCH /api/plan/months/:month`) takes the place of all income of one month and currency.
+  `calculated` still says what it would be.
+
+**Goals** come from `goalsInPlan`; see "Goals".
+
+**What was paid from a goal** was taken off when it was set aside. It comes off the spending of its transaction,
+in planned items, other spending and bills alike. Of a split, it comes off the parts with money going out, in the
+order they are stored, each to nothing before the next. Income and refunds among the parts stay as they are:
+with 50.00 linked to a split of -50.00 for food and +20.00 of income, food counts nothing and the income is
+still 20.00. `fromGoals` says how much it was.
+
+**A planned item** covers its category and everything under it, for one currency, from its first month to its last.
+
+- Only categories of spending (422 `not_spending`). Another item in the same months cannot have the same category,
+  one above it or one under it (409 `category_planned`). So a line never fits two items.
+- A category with an item cannot be deleted without a replacement (409 `category_in_plan`), so an item never
+  loses its category and never becomes one for everything. A merge moves the item along: it is then about the
+  category that the owner merged into, with all of its spending. `usage` counts the items beforehand. Two items
+  can overlap after that, or after a category was moved. Nothing is added up: a line goes to the nearest category,
+  and to the first of two items for the same one. `overlaps` names the other item, and the page says so
+  until the owner takes one out or changes it. The answer to a merge names in `planned` every item that covers
+  more by then, also one that was planned for the category above, and whether it overlaps another.
+- **It counts** with its target, or with what was spent when that is more. `targets` is the plain sum of the
+  targets, and `total` = `targets` + `overCounted` - `givenBack`. What is not spent stays reserved, also once the
+  month is over.
+- **Release** gives back what is not spent: the item counts with what was spent. Not in a month that has
+  not begun (422 `not_begun`), and not with rollover (422 `rolls_over`).
+- **Rollover**: what goes on to the next month is target + what was brought along - spent, above or below zero. The
+  item always counts with its plain target. What it is over shows in the next month as already spent, and is not
+  taken off twice. The current month passes on what is left by now. Months to come are taken to go as planned and
+  pass on only what they are over. The owner can give the amount brought into a month. A month that is left
+  out passes it on.
+- **A change from a month on** ends the item in the month before, and a new row goes on (`updateItem`). The
+  months before keep what they had. The new row takes over what is left when it has rollover too, the same category and
+  the same currency (`carriesOnFrom`). For another category it starts afresh. The answer has the `id` of the
+  row from then on. Only a new name changes it in place.
+- `PATCH /api/plan/items/:id/months/:month` changes one month alone: another target, what it brings along,
+  released, or left out. Removing an item from a month on also removes what later changes made of it.
+
+**Other spending** is what no item covers, less what came back.
+
+- For a month to come it can be nothing, an amount, or the average of the last months with a percentage on
+  top. What is entered there already counts when it is more.
+- **An average** takes the last completed months, up to the number asked for, and only those that the records cover
+  from their first day. `recordsBegin(db, 'plan')` says when they begin. `months` says which they are. Without any,
+  `amount` is null and nothing is estimated.
+- It leaves out what has an item in the month it is for, so nothing is estimated on top of its target. It is
+  rounded once from the sum, with and without the percentage; `buffer` is the difference. It is never below zero.
+
+**Per day** is `available` over the days that are left with today, over all days of a month to come, and null
+for a month that is over. It is below zero when `available` is.
+
+**A month that is over is a fact.** Neither the day it is seen on, nor the settings, nor a change from a later
+month on changes it. What still does is a change to its own records: a transaction, a link, an entry of a goal.
+Before the records begin a month has no lines; `records.covers` says `none` or `partly`, and the page has to
+say so.
+
+**Changes** carry the `version` of what they were made from, and get a 409 `plan_changed` when that is outdated:
+that of the row for an item, of the plan for its custom income, and of `settings`. The versions are made from the
+contents (`src/server/lib/version.ts`). `PUT /api/plan/transactions/:id` sends `before` instead.
+
+**Opening a figure.** `GET /api/plan/lines?month&currency&section&key` has the lines behind it, with what each
+counts for, and they add up to it. Rows of planned items and groups of other spending also have a `register` link.
+It is `isExact` when the register shows just those lines with those amounts. It is not when the category also has
+a line that is out of the plan, counts as a bill, or was paid from a goal: show the lines in a panel then.
 
 ## Testing and gates
 
