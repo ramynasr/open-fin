@@ -54,7 +54,7 @@ test('a search is saved with the keyboard, applied again after a reload, and exp
   await page.keyboard.press('Space');
   await expect(dialog.getByRole('checkbox')).toBeChecked();
   await page.keyboard.press('Enter');
-  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(pin(page, 'Big shops')).toHaveAttribute('aria-current', 'true');
   // The pins and chips above the list do not push its totals out of the window.
   if (isWide) await expect(totals(page)).toBeInViewport({ ratio: 1 });
@@ -126,12 +126,14 @@ test('saved filters are unpinned, replaced and deleted, also one that cannot be 
   await expect(dialog.getByLabel('Pinned')).toHaveCount(1);
   await act('Not reviewed', 'Delete…');
   await page.getByRole('button', { name: 'Delete filter' }).click();
+  // The focus comes back while the question is still closing, and Escape would go to that.
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await expect(dialog.getByText('Not reviewed')).toHaveCount(0);
   // The row is gone, so the focus goes to the first that is left.
   await expect(dialog.getByRole('button', { name: 'Actions for From elsewhere' })).toBeFocused();
   await expectNoSidewaysScroll(page);
   await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(pin(page, 'From elsewhere')).toHaveAttribute('aria-current', 'true');
   await expect(pin(page, 'Not reviewed')).toHaveCount(0);
 });
