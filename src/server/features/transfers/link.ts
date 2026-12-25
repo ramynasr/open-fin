@@ -86,8 +86,15 @@ function addOtherSide(db: Db, lineId: string, accountId: string, amount?: number
   return linkLines(db, [lineId, other.id], 'manual');
 }
 
-/** Links two lines for the owner. `undo` is what `undoLink` takes to make it as if that never happened. */
-export function linkWithUndo(db: Db, lineIds: Pair): { changedIds: string[]; undo: TransferUndo } {
+/**
+ * Links two lines, for the owner unless `by` says otherwise. `undo` is what `undoLink` takes to make it
+ * as if that never happened.
+ */
+export function linkWithUndo(
+  db: Db,
+  lineIds: Pair,
+  by: ChangedBy = 'manual',
+): { changedIds: string[]; undo: TransferUndo } {
   return db.transaction((tx) => {
     const read = (id: string) => {
       const row = tx.select().from(transactions).where(eq(transactions.id, id)).get();
@@ -95,7 +102,7 @@ export function linkWithUndo(db: Db, lineIds: Pair): { changedIds: string[]; und
     };
     const before = [read(lineIds[0]), read(lineIds[1])] as const;
     const wasRejected = isRejected(tx, lineIds);
-    const changedIds = linkLines(tx, lineIds, 'manual');
+    const changedIds = linkLines(tx, lineIds, by);
     const lineOf = ({ id, categoryId, categorySource, manualFields }: (typeof before)[0]) => ({
       id,
       categoryId,

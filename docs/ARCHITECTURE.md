@@ -1203,7 +1203,11 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   deleted or given another schedule. A start or end date that cannot be read has the same effect. A new
   schedule alone does not repair it; send the date as well.
 - **A transfer** that repeats needs two accounts in the same currency (422 `other_currency`). Marking one as
-  paid creates only the side it leaves.
+  paid also links the side that arrives (`other-side.ts`): one that is there already, at most five days
+  away, or else a new one. It is linked with `rule`, which counts for none of the owner's rules, and a
+  refusal leaves the payment alone. What it adds is announced in `newIds`, like any entry by hand. In a
+  closed account nothing is added. The answer says in `undo` what to take back besides the payment.
+  Matching links no other side, which is left to the suggestions.
 - **Matching** is `settle(db)`, in the phase `match` of `transactions.changed` and `daily`. It looks at
   all open occurrences, so it needs no list of what changed and may run at any time. Rules are in
   `matching.ts` and in `amountFits` of `src/shared/recurring.ts`: same payee, same account, 10 days, the
@@ -1216,6 +1220,13 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   it lets go of a transaction that was moved to an account in another currency. On a deleted transaction
   the link stays only if it was made by hand, so that restoring it brings the link back.
 - A linked transaction changes in nothing else: its category and exclusions stay what they were.
+- **Detection** is `detectSeries(db, today)`, worked out anew for each `GET /api/recurring/detected` and
+  stored nowhere. It looks at the last 37 months of transactions without a link, by payee, account and
+  direction. The rules are in `patterns.ts`, which is pure; they prefer missing something over nonsense.
+  Nothing is proposed that a series is about, ended ones too, or that was dismissed: one payment as near to
+  that amount as `auto` matching allows is enough, so a new price brings nothing back. The side of a
+  linked transfer that arrives is left out, whatever its category. `recurring_dismissals` keeps `payeeId:accountId:in|out:amount`, or `any` for
+  an amount that varies. `reassignPayee` moves those along.
 - Totals per month and year count occurrences by due date, with the real amount once paid.
   `totalRanges` says which: this month, and the 12 full months after it.
 - Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&settledFrom&status&seriesId`.

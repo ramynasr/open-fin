@@ -25,6 +25,7 @@ import { formatDate, formatMonth } from '@/web/lib/date-text';
 import { allFilterTypes, withoutFilter } from '@/web/lib/filter-chips';
 import type { FilterChange, OwnParams } from '@/web/lib/url-filter';
 import { useMediaQuery } from '@/web/lib/use-media-query';
+import { useLinkSeries } from '../recurring/link-series';
 import { useRuleFrom } from '../rules/use-rule-from';
 import { BulkBar } from './bulk-bar';
 import { payeeText } from './cells';
@@ -118,15 +119,21 @@ export function Register({
   const isOneAccount = onlyAccount(query) !== undefined;
   const { mutate: editRow } = useEditRow();
   const box = useRef<HTMLDivElement>(null);
-  const rule = useRuleFrom(() => box.current?.querySelector('table') ?? null);
+  const toTable = () => box.current?.querySelector('table') ?? null;
+  const rule = useRuleFrom(toTable);
+  const { open: linkSeries, dialog: linkDialog } = useLinkSeries(toTable);
   // Always the same function, or every render would make the columns anew.
   const createRule = useRef(rule.create);
   createRule.current = rule.create;
   const renderMenu = useCallback(
     (row: TransactionRow) => (
-      <TransactionMenu row={row} onCreateRule={(row) => createRule.current(row)} />
+      <TransactionMenu
+        row={row}
+        onCreateRule={(row) => createRule.current(row)}
+        onLinkSeries={linkSeries}
+      />
     ),
-    [],
+    [linkSeries],
   );
   const columns = useMemo(
     () =>
@@ -274,6 +281,7 @@ export function Register({
         )}
       />
       {rule.dialog}
+      {linkDialog}
     </div>
   );
 }
