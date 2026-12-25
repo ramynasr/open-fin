@@ -10,7 +10,7 @@ import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { RecordList } from '../records/record-list';
 import { mergePayees, payeesQuery } from './api';
-import { PayeeForm } from './payee-form';
+import { mergeNote, PayeeForm } from './payee-form';
 
 export function PayeesPage() {
   const { data } = useReference();
@@ -54,7 +54,7 @@ export function PayeesPage() {
         merge={mergePayees}
         picker={(target, offers) => <PayeePicker label="Payee" {...target} offers={offers} />}
         form={(payee, dialog) => <PayeeForm payee={payee} {...dialog} />}
-        mergeNote="It keeps its own default category, or takes one over if it has none."
+        mergeNote={mergeNote('It')}
         consequence={({ transactions, rules }) => (
           <>
             {transactions > 0 && (

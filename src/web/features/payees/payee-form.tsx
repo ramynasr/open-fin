@@ -15,6 +15,9 @@ import { mergePayees } from './api';
 
 const schema = z.object({ name: recordName, defaultCategoryId: idSchema.nullable() });
 
+export const mergeNote = (kept: string) =>
+  `${kept} keeps its own default category, or takes one over if it has none.`;
+
 /** Give it another `key` each time it opens. */
 export function PayeeForm({
   payee,
@@ -54,6 +57,7 @@ export function PayeeForm({
             saveError={change.error}
             self={payee}
             merge={(toId) => mergePayees([id], toId)}
+            mergeNote={mergeNote}
             hasOtherChanges={Boolean(formState.dirtyFields.defaultCategoryId)}
             onMerged={() => {
               close();

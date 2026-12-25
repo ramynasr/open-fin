@@ -197,6 +197,8 @@ interface NameFieldProps {
   self?: { name: string };
   /** Whether anything else in the form was changed. A merge leaves that out. */
   hasOtherChanges?: boolean;
+  /** What else a merge means for the record that is kept. */
+  mergeNote?: (kept: string) => string;
   merge: (toId: string) => Promise<unknown>;
   onMerged: (toId: string) => void;
 }
@@ -231,8 +233,8 @@ export function NameField(props: NameFieldProps) {
         description={
           <>
             Everything that uses {self?.name} moves to {other?.name}, and {self?.name} disappears.
-            {props.hasOtherChanges && ` ${other?.name} stays as it is, without your other changes.`}{' '}
-            This cannot be undone.
+            {other && props.mergeNote && ` ${props.mergeNote(other.name)}`}
+            {props.hasOtherChanges && ' Your other changes are not kept.'} This cannot be undone.
           </>
         }
         confirmLabel="Merge"

@@ -72,7 +72,8 @@ describe('the tags page', () => {
     expect(await screen.findByText('“Cottage” already exists')).toBeTruthy();
     answer = null;
     press('Merge into Cottage…');
-    await screen.findByRole('alertdialog', { name: 'Merge Work into Cottage?' });
+    const question = await screen.findByRole('alertdialog', { name: 'Merge Work into Cottage?' });
+    expect(question.textContent).toContain('and Work disappears. This cannot be undone.');
     press('Merge');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(changes[1]).toMatchObject({

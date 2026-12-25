@@ -144,13 +144,14 @@ it('says that another change is lost when the owner merges instead', async () =>
   await act('Quiet Kiosk', 'Edit…');
   const name = await screen.findByRole('textbox', { name: 'Name' });
   fireEvent.change(name, { target: { value: 'northside fuel' } });
-  expect(await ask()).not.toContain('your other changes');
+  const category = 'keeps its own default category, or takes one over if it has none.';
+  expect(await ask()).toContain(`Quiet Kiosk disappears. Northside Fuel ${category} This`);
   const question = within(screen.getByRole('alertdialog'));
   fireEvent.click(question.getByRole('button', { name: 'Cancel' }));
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   await choose(/^Default category/, /^Fuel/);
   expect(await ask()).toContain(
-    'Quiet Kiosk disappears. Northside Fuel stays as it is, without your other changes. This',
+    `Northside Fuel ${category} Your other changes are not kept. This cannot be undone.`,
   );
 });
 
