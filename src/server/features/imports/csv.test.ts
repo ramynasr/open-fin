@@ -162,11 +162,11 @@ describe('reading the rows', () => {
     const { rows, balances } = parseFixture('two-accounts.csv');
     expect(rows).toHaveLength(5);
     expect(rows[1]).toMatchObject({
-      ...{ line: 3, accountKey: '00000-1110001', currency: 'CAD', date: '2026-03-14' },
+      ...{ line: 3, accountKey: '0001#OBO', currency: 'CAD', date: '2026-03-14' },
       ...{ amount: -30_000, description: 'Cheque', checkNumber: '17', pending: false },
     });
     expect(rows[3]).toMatchObject({
-      ...{ accountKey: '00000-2220002', currency: 'USD', amount: -1840 },
+      ...{ accountKey: '0002#OOD', currency: 'USD', amount: -1840 },
       description: 'Contactless purchase - 0000 HARBOUR OTTER DINER',
     });
     expect(balances).toEqual([]);
@@ -378,7 +378,13 @@ describe('reading the rows', () => {
   });
 
   it('follows the balance of each account in time that grows with the rows', () => {
-    const rows = Array.from({ length: 40_000 }, (_, i) => `2026-01-02,A,-5.00,00-${i},100.00`);
+    // Letters are kept as they are, so no two of these can end up as one account.
+    const letters = (i: number) =>
+      [...`${i}`.padStart(5, '0')].map((digit) => 'ABCDEFGHIJ'[Number(digit)]).join('');
+    const rows = Array.from(
+      { length: 40_000 },
+      (_, i) => `2026-01-02,A,-5.00,${letters(i)},100.00`,
+    );
     const text = `Date,Name,Amount,Account Number,Balance\n${rows.join('\n')}\n`;
     expect(withinTime(8000, () => detect(text)).questions).toHaveLength(40_000);
   });

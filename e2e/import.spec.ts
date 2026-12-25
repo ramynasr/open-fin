@@ -139,6 +139,63 @@ test('an OFX file imported twice adds nothing the second time', async ({
   await balanceIs(page, url, name, '$2,840.50');
 });
 
+test('one file of RBC fills accounts in two currencies, and its QFX file adds nothing', async ({
+  page,
+  freshApp: { url },
+}) => {
+  const accounts: [ending: string, name: string, type: string, currency: string][] = [
+    ['Chequing ending in 0001', 'Teal Everyday', 'chequing', 'CAD'],
+    ['Savings ending in 0002', 'Teal Rainy Days', 'savings', 'CAD'],
+    ['Savings ending in 0003', 'Teal Dollars', 'savings', 'USD'],
+    ['Visa ending in 4242', 'Teal Card', 'credit_card', 'CAD'],
+    ['Visa ending in 5151', 'Teal Dollar Card', 'credit_card', 'USD'],
+  ];
+  for (const [, name, type, currency] of accounts) {
+    const data = { name, type, currency, institution: 'RBC' };
+    expect((await page.request.post(`${url}/api/accounts`, { data })).ok()).toBe(true);
+  }
+  const upload = async (name: string, text: string) => {
+    await page.goto(`${url}/settings/import`);
+    await page.getByLabel('Statement file').setInputFiles(`fixtures/imports/ca/${name}`);
+    await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
+    await expect(page.getByText(text)).toBeVisible();
+  };
+  await page.setViewportSize({ width: 390, height: 844 });
+  await upload('rbc.csv', 'It looks like a file from RBC');
+  for (const [file, name] of accounts) {
+    await pick(page, page.getByRole('combobox', { name: `Account for ${file}` }), name);
+  }
+  for (const [file] of accounts) {
+    const ways = page.getByRole('region', { name: `${file}: Nothing in this file proves` });
+    await expect(ways).toBeVisible();
+  }
+  const card = page.getByRole('region', { name: 'Visa ending in 4242' });
+  await expect(card).toContainText('Copper Kite Cinema Toronto On$23.50 went out');
+  expect(await overflowOf(page)).toBe(0);
+  await expect(page.getByRole('button', { name: /^Import 16/ })).toBeDisabled();
+  await agreeToAll(page);
+  await page.getByRole('button', { name: 'Import 16 transactions' }).click();
+  await expect(page.getByText('16 added.')).toBeVisible();
+  await balanceIs(page, url, 'Teal Everyday', '$1,313.83');
+  await balanceIs(page, url, 'Teal Dollars', '-US$38.88');
+
+  await upload('rbc.csv', 'Read with “RBC”');
+  await expect(page.getByRole('list', { name: 'Still open' })).toHaveCount(0);
+  await expect(total(page, 'Added')).toHaveText('0');
+  await page.getByRole('button', { name: 'Finish without changes' }).click();
+  await expect(page.getByText('16 already here.')).toBeVisible();
+
+  await upload('rbc.qfx', 'It looks like a file from RBC');
+  await expect(total(page, 'Added')).toHaveText('0');
+  const check = page.getByRole('region', { name: 'never seen a real file from this bank' });
+  await expect(check).toHaveCount(5);
+  await agreeToAll(page);
+  await page.getByRole('button', { name: /^(Import \d|Finish)/ }).click();
+  await expect(page.getByText(/already here/)).toBeVisible();
+  await expect(page.getByText(/added/)).toHaveCount(0);
+  await balanceIs(page, url, 'Teal Everyday', '$1,313.83');
+});
+
 test('what a file does not say is asked, and nothing is saved before', async ({
   page,
   freshApp: { url },

@@ -198,9 +198,11 @@ function withChange(preview: ImportPreview, change: Change): ImportPreview {
   return {
     ...{ ...preview, mapping },
     ...(routes && {
-      routes: preview.routes.map(({ key, currency, rows }) => {
-        const chosen = routes.find((route) => route.key === key && route.currency === currency);
-        return { key, currency, rows, ...(chosen && { accountId: chosen.accountId }) };
+      routes: preview.routes.map(({ accountId: _, ...route }) => {
+        const chosen = routes.find(
+          ({ key, currency }) => key === route.key && currency === route.currency,
+        );
+        return { ...route, ...(chosen && { accountId: chosen.accountId }) };
       }),
     }),
     ...(categories && {

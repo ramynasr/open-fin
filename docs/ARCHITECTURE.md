@@ -85,6 +85,7 @@ outside that is a shared hotspot: change it only when the roadmap entry says so.
 | `OPENFIN_DB` | `./data/openfin.db` | Database file |
 | `OPENFIN_HOST` | `127.0.0.1` | Address to listen on |
 | `OPENFIN_ALLOWED_HOSTS` | none | Extra host names to answer to, separated by commas |
+| `OPENFIN_DEMO_BANKS` | none | `1` offers made-up banks in place of real ones. Outside production this is always so |
 
 Requests for any other host name are refused, and so are changes sent by another site's page.
 
@@ -650,6 +651,71 @@ or `Math.random()`, and look up earlier records by name. A module may link the b
 its own records through `updateTransactions`, for example to a recurring occurrence, but may not
 change their amounts, dates or categories, because the other modules rely on them.
 
+## Bank connections
+
+`src/server/features/sync` fetches from a bank through a provider that the owner signed up for. The
+app never asks for a bank password and never signs in to a bank by itself.
+
+- **Providers** implement `SyncProvider` (`provider.ts`): `connect`, `listAccounts` and `fetchSince`.
+  A new one goes in `setup.ts` and in `syncProviderIds`. It sends every request through the
+  `access.http` it is given, which counts it, and throws a `ProviderError`, whose messages are
+  fixed. Amounts leave it as minor units with the bank-native sign.
+- **The network** is reachable only in production. Everywhere else `configureSync({ http: null })`
+  leaves just the `mock` provider, so no test and no development server can contact a bank. Its
+  tokens are in `mock.ts`. `http.ts` calls public `https` hosts only, and follows no redirect.
+- **The secret** is in `sync_connections.secret`, **as plain text**. Anyone who can read the database
+  file, or a backup of it, can read the bank data that the provider gives. `openDatabase` therefore
+  lets only the owner of the file read it (mode 600, with its `-wal` and `-shm`), and has SQLite
+  overwrite what is deleted. Whatever writes a copy of the database must give it mode 600 too.
+- **An old secret** is erased when its connection is deleted or linked again. Overwriting is not enough
+  for that: the row grows with what waits, and when SQLite moves a row that grew to another page, a copy
+  stays behind in the old one. So `clearLeftovers` writes the file anew (`vacuum`) and empties the
+  write-ahead log. A mark in `settings`, saved along with the change, makes the next start do it when
+  this was cut short, before the server answers anyone. **When the app is killed in between, the old
+  secret can still be in the file until that next start.** It also stays, with a warning in the log,
+  while another process keeps reading the database for more than five seconds just then. The daily work
+  tries again. The file has mode 600 all along. `openDatabase` does not empty the log, because that
+  would break a change that another process has under way.
+- **Two copies of the app** can use one database, so whatever reads before it writes goes through
+  `inOneStep`, which takes the write lock first. Otherwise SQLite refuses the write, and a token that
+  works only once would be used up with nothing saved.
+- Only `readSecret`, `isCurrentSecret` and `saveSecret` (`store.ts`) touch the secret. Whatever handles it runs in
+  `guarded`, because errors of the database, of `URL` and of `JSON.parse` quote what they were given.
+  An answer that repeats it anywhere, an id included, is refused. `sync.test.ts` looks for it in every
+  log line, every answer and every file of the database.
+- **Requests** of the last 24 hours are counted per connection, before they are sent. A few are kept
+  for the daily sync, so syncs by hand cannot use them all.
+- **A sync** saves all of an answer or nothing. It asks again for the last days before the previous
+  sync, because banks post late, and leaves out the rows it had already, unless they changed. What it
+  brings waits in `sync_connections.state`; it is not in the ledger. An account of which anything may
+  be missing asks for the same days again the next time.
+- **A complete answer also clears up what waits** (`withoutOutdated`): rows that have another form by now,
+  and rows that the bank no longer has, such as a pending one that posted under another id. An answer that
+  may lack something never does, nor does one without any rows. A row that posted more than 27 days ago
+  goes only when the bank sent something as old, because a bank can stop going back that far. For
+  pending rows that wait, the bank is asked as far back as they are.
+- **After "Link again" to another host** the ids say nothing: the same one can be someone else's account.
+  What waits from the old host stays, marked with its host, and is not handed over until the owner has
+  agreed with what the new one sends and that has been complete once. Then the new host's rows take the place of the old ones
+  from the first day on that its complete answers had (`sentFrom`), and before it those of the same day and
+  amount as one of its own (`dropReplaced`). Each of its rows replaces one, once (`replacedBy`), because two
+  that look the same can both be real. A pending row of the old host goes too when it is no older than 27
+  days. Older ones stay. When the owner sends the account at the bank to another account here, rows and ids
+  of the old host do not go along.
+- **Answers without rows** prove nothing. Until a complete answer had rows, each sync asks for all the days
+  again, and later on for those since a week before the last one that had some (`rowsAt`), but for no more
+  than a first sync does.
+- **The owner's check** is for one reading (`readingOf`): host, account at the bank, account here,
+  currency and switches. Whatever changes any of them calls `dropCheck`, and the owner is asked again.
+  An account whose currency at the bank differs from the one here gets nothing until it is mapped
+  again.
+- **Ids** of transactions are stored as `host/account at the bank/id`, because a provider's id is
+  unique within one account only.
+- **The hand-over**: `nextHandover(db, connectionId)` gives the oldest waiting result as parsed rows
+  with their routes, for the accounts whose first rows the owner has agreed with. After the import
+  took them, call `finishHandover` with the id of its batch, in the same database transaction. It
+  throws when an account or its check has changed since; then the import must not be kept either.
+
 ## Adding a kind of notice
 
 For a feature that has something to tell the owner. "Notices" above says how it all works and has a whole
@@ -847,10 +913,11 @@ uploading the file again gives a new preview. Deleting a profile only means that
 that kind is asked about again.
 
 **An answer counts for one question, one reason and one reading** (`answers.ts`), and one about the sign
-for one account in the file and the account it goes to. Another payee column leaves an answer alone,
-and another amount column opens the question again. No answer is taken while a question that it
-depends on is open, which the blocker says in `waitsFor`. The next file finds the answers in the
-profile. Insisting against proof is never kept, or it would silence the proof in every file to come.
+or the bank for one account in the file and the account it goes to. Another payee column leaves an
+answer about the sign alone, and another amount column opens the question again. No answer is taken
+while a question that it depends on is open, which the blocker says in `waitsFor`. The next file finds
+the answers in the profile. Insisting against proof is never kept, or it would silence the proof in
+every file to come.
 [`import-profiles.md`](import-profiles.md) says what a profile keeps.
 
 An account that was deleted, or that has another currency by now, is no longer chosen. Its rows leave

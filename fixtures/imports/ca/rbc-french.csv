@@ -1,0 +1,5 @@
+"Type de compte","Numéro du compte","Date de l'opération","Numéro du chèque","Description 1","Description 2","CAD","USD"
+Chèques,00000-1110001,4/1/2026,,"Dépôt de paie","MACAREUX PAIE LTEE",2150.00,
+Chèques,00000-1110001,4/3/2026,,"Achat Interac sans contact - 0000","CAFE DE LA PETITE BOUILLOIRE",-4.75,
+Chèques,00000-1110001,4/7/2026,,"Frais mensuels",,-11.95,
+Visa,0000000000004242,4/2/2026,,"LIBRAIRIE LANTERNE MONTREAL QC",,-31.20,

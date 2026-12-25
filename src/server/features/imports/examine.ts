@@ -8,6 +8,7 @@ import {
 } from '../../../shared/imports.ts';
 import { foldText } from '../../../shared/names.ts';
 import {
+  accountNames,
   amountColumns,
   balanceNames,
   type Column,
@@ -36,6 +37,7 @@ import {
   textOf,
   usualWidth,
 } from './csv.ts';
+import { shownKey } from './keys.ts';
 import {
   detectDateOrder,
   detectDecimal,
@@ -95,15 +97,25 @@ export function examine(
         rows: doubt.lines.length,
       }),
     ),
-    columns: columns.map(({ index, filled, isDate, hasNumbers }) => ({
-      index,
-      name: header[index]?.trim() || null,
-      samples: [...new Set(filled)].slice(0, 5).map((sample) => sample.slice(0, 200)),
-      words:
-        isDate || hasNumbers
-          ? []
-          : [...countWords(body, index).keys()].filter((word) => word.length <= 80),
-    })),
+    columns: columns.map(({ index, filled, isDate, hasNumbers, isCode, header: name }) => {
+      // The whole number of an account is not shown, also not when the column is read as another.
+      const isNumber = mapping.accountKey.includes(index) || (isCode && accountNames.test(name));
+      return {
+        index,
+        name: header[index]?.trim() || null,
+        samples: [...new Set(filled)].slice(0, 5).map((sample) => {
+          if (isNumber) return shownKey(sample);
+          // A moment is as long as a number of a card.
+          return (isDate ? sample : reading.hide(sample, index)).slice(0, 200);
+        }),
+        words:
+          isDate || hasNumbers || isNumber
+            ? []
+            : [...countWords(body, index).keys()].filter(
+                (word) => word.length <= 80 && reading.hide(word, index) === word,
+              ),
+      };
+    }),
   };
 }
 
@@ -249,11 +261,13 @@ function findRivals({ table, body, mapping, columns }: File) {
     // one too, and so can the rows whose cells are out of their places.
     const isMoneyName = isAmountName(header) && index !== typeOf(amount);
     const hasMoney = () => body.some((cells) => isMoneyText(cells[index] ?? ''));
+    // A number of an account with dashes, among others without, is no amount to be cleared up.
     const isExpected =
-      hasNumbers ||
-      isMoneyName ||
-      (!isDate && !isCode && hasMoney()) ||
-      (!isOther && isMostlyNumbers(lines, index));
+      !isCode &&
+      (hasNumbers ||
+        isMoneyName ||
+        (!isDate && hasMoney()) ||
+        (!isOther && isMostlyNumbers(lines, index)));
     const isUnclear = (text: string) =>
       isExpected && isFilled(text) && !readsAsNumber(text) && (hasNumbers || !wordWay(text));
     const isRival = (text: string) => holdsMoney(text) || isUnclear(text);
