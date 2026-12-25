@@ -16,13 +16,16 @@ export function useTransactionEditor() {
     setState((state) => ({ ...start, open: true, opened: state.opened + 1 }));
   }
 
-  /** Asks the server for it, so for one that may be in no list, or has changed since. */
-  async function open(id: string) {
+  /**
+   * Asks the server for it, so for one that may be in no list, or has changed since. By then, the
+   * form that asked may be in use: `mayReplace` says whether it can go.
+   */
+  async function open(id: string, mayReplace = () => true) {
     turn.current += 1;
     const asked = turn.current;
     try {
       const row = await send(api.transactions[':id'].$get({ param: { id } }));
-      if (turn.current === asked) show({ row });
+      if (turn.current === asked && mayReplace()) show({ row });
     } catch (error) {
       if (turn.current === asked) toast.error((error as Error).message);
     }
@@ -37,7 +40,7 @@ export function useTransactionEditor() {
       <TransactionDialog
         {...props}
         key={opened}
-        onOpen={(id) => void open(id)}
+        onOpen={(id, mayReplace) => void open(id, mayReplace)}
         onOpenChange={(open) => {
           turn.current += 1;
           setState((state) => ({ ...state, open }));

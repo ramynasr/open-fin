@@ -21,6 +21,7 @@ import {
 import type { ManualField } from '../../shared/lists.ts';
 import { nameKey } from '../../shared/names.ts';
 import type { Usage } from '../../shared/records.ts';
+import { matchText, mostGroups, type RuleConditions, ruleConditions } from '../../shared/rules.ts';
 import { fail } from './errors.ts';
 import { inIds } from './in-ids.ts';
 import { updateTransactions } from './transactions.ts';
@@ -155,20 +156,49 @@ function withOpenDates(db: Db, payeeId: string, isMoved: SQL): string[] {
 /** The rules that give this payee. A rule keeps the name of a payee, not its id. */
 export function rulesForPayee(db: Db, name: string) {
   const key = nameKey(name);
-  return db
-    .select({ id: rules.id, actions: rules.actions })
-    .from(rules)
-    .all()
-    .filter(({ actions: { payeeName } }) => payeeName !== undefined && nameKey(payeeName) === key);
+  return readableRules(db).filter(
+    ({ actions }) => typeof actions?.payeeName === 'string' && nameKey(actions.payeeName) === key,
+  );
 }
 
-/** Call it for a new name too, or a rule would bring the payee back under the old one. */
+/** Without those whose text is no JSON, which the owner sees on the page of the rules. */
+const readableRules = (db: Db) =>
+  db
+    .select({ id: rules.id, actions: rules.actions, conditions: rules.conditions })
+    .from(rules)
+    .where(sql`json_valid(${rules.actions}) and json_valid(${rules.conditions})`)
+    .all();
+
+/**
+ * Call it for a new name too, or a rule would bring the payee back under the old one. A rule that
+ * looks for exactly this payee looks for both names from then on: the bank goes on sending the old
+ * one, and what is there already has the new one.
+ */
 export function renamePayeeInRules(db: Db, from: string, to: string | null) {
   for (const { id, actions } of rulesForPayee(db, from)) {
     const { payeeName: _, ...others } = actions;
     const next = to === null ? others : { ...others, payeeName: to };
     db.update(rules).set({ actions: next }).where(eq(rules.id, id)).run();
   }
+  if (to === null) return;
+  for (const { id, conditions } of readableRules(db)) {
+    const next = withPayee(conditions, from, to);
+    if (next) db.update(rules).set({ conditions: next }).where(eq(rules.id, id)).run();
+  }
+}
+
+/** The conditions with a second name for a payee, or null when they stay as they are. */
+function withPayee(stored: unknown, from: string, to: string): RuleConditions | null {
+  const { data } = ruleConditions.safeParse(stored);
+  if (data?.payee?.field !== 'payee' || data.payee.match !== 'exact') return null;
+  const { groups } = data.payee;
+  const isFor = (name: string) => (group: string[]) =>
+    matchText(group[0] ?? '') === matchText(name);
+  if (!groups.some(isFor(from)) || groups.some(isFor(to))) return null;
+  // When there is no room for another, the new name takes the place of the old one.
+  const kept = groups.length < mostGroups ? groups : groups.filter((group) => !isFor(from)(group));
+  const next = { ...data, payee: { ...data.payee, groups: [...kept, [to]] } };
+  return ruleConditions.safeParse(next).data ?? null;
 }
 
 export function reassignTag(db: Db, from: string, to: string | null): string[] {
@@ -196,6 +226,11 @@ interface StoredIds {
   table: SQLiteTable;
   column: SQLiteColumn;
   isFilter?: boolean;
+  /**
+   * In a list, an id that goes without a replacement stays there and matches nothing, so that the
+   * feature can tell the owner that something is missing.
+   */
+  keepsGone?: boolean;
   /** What `readUsage` counts a row as. A row with the id in two columns counts once. */
   countedAs: StoredUse | 'not counted';
 }
@@ -218,7 +253,13 @@ export const storedIds: StoredIds[] = [
     isFilter: true,
     countedAs: 'notifications',
   },
-  { table: trackers, column: trackers.itemIds, isFilter: true, countedAs: 'trackers' },
+  {
+    table: trackers,
+    column: trackers.itemIds,
+    isFilter: true,
+    keepsGone: true,
+    countedAs: 'trackers',
+  },
   { table: savedFilters, column: savedFilters.filter, isFilter: true, countedAs: 'savedFilters' },
   { table: savedReports, column: savedReports.config, isFilter: true, countedAs: 'savedReports' },
 ];
@@ -228,8 +269,9 @@ export const holdsId = (column: SQLiteColumn, id: string) => sql`instr(${column}
 
 /** The database does not check ids inside JSON, so nothing else keeps these up to date. */
 function replaceStoredId(db: Db, from: string, to: string | null, released: string[] = []) {
-  for (const { table, column, isFilter = false } of storedIds) {
-    const inList = [...(to ? [to] : []), ...(isFilter ? released : [])];
+  for (const { table, column, isFilter = false, keepsGone = false } of storedIds) {
+    const instead = to ?? (keepsGone ? from : null);
+    const inList = [...(instead ? [instead] : []), ...(isFilter ? released : [])];
     const rows = db
       .select({ rowid: sql<number>`rowid`, value: sql<string>`${column}` })
       .from(table)
