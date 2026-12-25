@@ -6,7 +6,13 @@ import { savedReports } from '../../../db/schema/index.ts';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import { addPeriods, periodOf, periodRange, periodsIn, today } from '../../../shared/dates.ts';
-import { type Filter, filterFromParams, toLedgerFilter } from '../../../shared/filters.ts';
+import {
+  type Filter,
+  filterFromParams,
+  mostRecords,
+  toLedgerFilter,
+} from '../../../shared/filters.ts';
+import { newId } from '../../../shared/ids.ts';
 import { averageOfRow, fullPeriods } from '../../../shared/report-table.ts';
 import {
   type Drill,
@@ -638,6 +644,24 @@ describe('saved reports', () => {
     { name: 'A', config: configWith({ minAmount: 2, maxAmount: 1 }) },
   ])('refuses %j', async (json) => {
     expect((await call('POST', '', json)).status).toBe(400);
+  });
+
+  it('refuses to store more records than a report can be asked for, but reads what is there', async () => {
+    const ids = Array.from({ length: mostRecords + 1 }, () => newId());
+    const [most, tooMany] = [ids.slice(1), ids].map((payeeIds) => configWith({ payeeIds }));
+    const id = await save('Most', { config: most });
+    const refused = await call('POST', '', { name: 'Too many', config: tooMany });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain('300 is the most');
+    expect((await call('PATCH', `/${id}`, { config: tooMany })).status).toBe(400);
+    // Deleting a category can put the ones under it in its place.
+    db.insert(savedReports)
+      .values({ name: 'Grown', config: tooMany as SavedReportConfig })
+      .run();
+    expect(await list()).toMatchObject([
+      { name: 'Grown', config: tooMany },
+      { name: 'Most', config: most },
+    ]);
   });
 
   it('lists one with a filter this version does not know without its settings', async () => {
