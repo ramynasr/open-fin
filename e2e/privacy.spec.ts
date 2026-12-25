@@ -15,6 +15,7 @@ function pages(databasePath: string): string[] {
       .prepare(`select account_id from transactions group by 1 order by count(*) desc limit 1`)
       .pluck()
       .get(),
+    $trackerId: db.prepare('select id from trackers order by position limit 1').pluck().get(),
   };
   db.close();
   return globSync('**/*.tsx', { cwd: 'src/web/routes' })
@@ -86,6 +87,7 @@ test('no page shows an amount while amounts are hidden', async ({ page, freshApp
     '/transactions',
     '/transactions/transfers',
     '/accounts',
+    '/trackers',
     '/spending',
     '/reports',
     ...views,
