@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeDatabase, type Database } from '../../db/client.ts';
-import { type DraftTransaction, emit, registerListener, startDailyTimer } from './hooks.ts';
+import {
+  type DraftTransaction,
+  dailyNames,
+  emit,
+  registerListener,
+  startDailyTimer,
+} from './hooks.ts';
 import { createTestDb } from './testing.ts';
 
 let db: Database;
@@ -108,6 +114,14 @@ it('has a type that refuses a field the event does not have, also from a spread'
 });
 
 describe('the daily timer', () => {
+  it('says what work there is, for the end-to-end tests that wait for it', () => {
+    const before = dailyNames();
+    const remove = listen('daily', () => {}, { name: 'a', phase: 'fetch' });
+    expect(dailyNames().toSorted()).toEqual([...before, 'a'].toSorted());
+    remove();
+    expect(dailyNames()).toEqual(before);
+  });
+
   const start = () => {
     const stop = startDailyTimer(db);
     cleanups.push(stop);

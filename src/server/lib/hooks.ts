@@ -136,6 +136,9 @@ const minute = 60 * 1000;
 const hour = 60 * minute;
 const dailyLimit = 10 * minute;
 
+/** Whose work has to be in the settings before that of today is done. */
+export const dailyNames = () => registrations.daily.map(({ name }) => name);
+
 /** Settles like the listener, or fails once the limit is up. The listener itself is not stopped. */
 async function withinLimit(work: void | Promise<void>) {
   let timer: NodeJS.Timeout | undefined;
