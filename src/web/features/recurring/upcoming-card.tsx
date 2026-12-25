@@ -13,7 +13,7 @@ export function UpcomingCard({ title }: CardProps) {
   return (
     <OverviewCard
       title={title}
-      reserve="min-h-80"
+      reserve="min-h-96"
       link={{ to: '/recurring' }}
       note={() => `Overdue, and the next ${upcomingDays} days`}
       query={useQuery(upcomingQuery)}
