@@ -218,7 +218,9 @@ it('drops a request for rows that nobody waits for any more', async () => {
   await rowOf('Harbour Bakery');
   const searches = () => sent.filter(({ path, query }) => path === 'transactions' && query.q);
   const search = (text: string) =>
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: text } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search transactions' }), {
+      target: { value: text },
+    });
   search('rope');
   await waitFor(() => expect(searches()).toHaveLength(1));
   expect(searches()[0]?.signal?.aborted).toBe(false);

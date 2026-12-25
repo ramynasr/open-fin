@@ -204,7 +204,11 @@ export function Register({
         }
         toolbar={
           <>
-            <SearchBox value={filter} onChange={onFilterChange} />
+            <SearchBox
+              value={filter}
+              onChange={onFilterChange}
+              isOneAccount={accountId !== undefined}
+            />
             {isNarrow && <SortSelect value={sort} onChange={onSortChange} />}
             <FilterBar
               value={filter}

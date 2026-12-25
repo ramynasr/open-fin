@@ -87,3 +87,10 @@ it('only offers what the parser takes', () => {
     }
   }
 });
+
+it('does not offer accounts on the page of one', () => {
+  const labels = (isOneAccount: boolean) =>
+    suggest('a', 1, { names, today, isOneAccount }).map(({ label }) => label);
+  expect(labels(false)).toEqual(['account:', 'amount:']);
+  expect(labels(true)).toEqual(['amount:']);
+});

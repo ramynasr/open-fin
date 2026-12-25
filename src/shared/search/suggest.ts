@@ -1,7 +1,8 @@
 import { categoryKinds } from '../lists.ts';
 import { foldText } from '../names.ts';
 import { fields, isField, isRecordField, kindWords, recordLists, states } from './fields.ts';
-import { pathKey, type SearchNames } from './names.ts';
+import { pathKey } from './names.ts';
+import type { SearchContext } from './parse.ts';
 import { writeName } from './print.ts';
 import { scan } from './scan.ts';
 import { datesToOffer } from './values.ts';
@@ -20,7 +21,7 @@ const most = 8;
 export function suggest(
   text: string,
   caret: number,
-  { names, today }: { names: SearchNames; today: string },
+  { names, today, isOneAccount }: SearchContext,
 ): Suggestion[] {
   const { terms, words } = scan(text);
   /** Puts something in place of a part of the search. A finished term gets a space after it. */
@@ -46,7 +47,8 @@ export function suggest(
   const word = words.find(({ start, end }) => start <= caret && caret <= end);
   if (word && !word.isQuoted) {
     const typed = text.slice(word.start, caret);
-    const starts = (name: string) => name.startsWith(typed.toLowerCase());
+    const starts = (name: string) =>
+      name.startsWith(typed.toLowerCase()) && !(isOneAccount && name === 'account');
     return [
       ...Object.entries(fields)
         .filter(([name]) => starts(name))
@@ -69,6 +71,7 @@ export function suggest(
   const value = term?.values.findLast(({ start }) => start <= caret);
   if (!term || !value || caret > value.end || !isField(term.field)) return [];
   const { field } = term;
+  if (isOneAccount && field === 'account') return [];
   const simple = (items: { name: string; detail?: string }[]) =>
     matching(items, value.lead, ({ name }) => name).map(({ name, detail }) => ({
       label: name,

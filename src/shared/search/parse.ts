@@ -31,6 +31,14 @@ export interface Search {
   problems: Problem[];
 }
 
+/** What a search is read with. */
+export interface SearchContext {
+  names: SearchNames;
+  today: string;
+  /** The page is about one account already, so a search on it cannot name any. */
+  isOneAccount?: boolean;
+}
+
 /** A URL has room for about 420 ids and no text. */
 export const mostRecords = 300;
 export const longestText = 300;
@@ -42,10 +50,7 @@ const textOf = ({ lead, quoted }: Value) => lead + (quoted ?? '');
  * Reads what is typed in the search box, for example `tea category:groceries amount:>50`. It takes
  * any text at all. What it does not understand is a problem, never just left out or searched for.
  */
-export function parseSearch(
-  text: string,
-  { names, today }: { names: SearchNames; today: string },
-): Search {
+export function parseSearch(text: string, { names, today, isOneAccount }: SearchContext): Search {
   const { terms, words, problems } = scan(text);
   let filter: Filter = {};
   const report = ({ start, end }: { start: number; end: number }, message: string) => {
@@ -113,6 +118,10 @@ export function parseSearch(
       const known = Object.keys(fields).join(', ');
       const message = `There is no field “${field}”. There is ${known}. To search for this text, put it in quotation marks.`;
       report(term, message);
+      return;
+    }
+    if (field === 'account' && isOneAccount) {
+      report(term, 'This page has one account. Look in others on the Transactions page.');
       return;
     }
     const values = term.values.filter(({ isBroken }) => !isBroken);

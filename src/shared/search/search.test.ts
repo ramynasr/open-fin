@@ -208,6 +208,19 @@ describe('parseSearch', () => {
     expect(problems.map(({ start }) => start)).toEqual([20, 31]);
   });
 
+  it('refuses to name an account on the page of one', () => {
+    const read = (text: string) => {
+      const found = parseSearch(text, {
+        names: searchNames(source),
+        today: '2026-07-15',
+        isOneAccount: true,
+      });
+      return [found.filter, found.problems.map(({ start, end }) => text.slice(start, end))];
+    };
+    expect(read('tea -account:savings')).toEqual([{ text: 'tea' }, ['-account:savings']]);
+    expect(read('tea')).toEqual([{ text: 'tea' }, []]);
+  });
+
   it('refuses more than fits in a URL', () => {
     const many = (count: number) =>
       `tag:${Array.from({ length: count }, (_, index) => `#${id(index)}`).join(',')}`;

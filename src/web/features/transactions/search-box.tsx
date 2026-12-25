@@ -36,13 +36,15 @@ interface SearchBoxProps {
   value: Filter;
   /** Gets how to change the filter there is, once typing pauses. */
   onChange: (change: (previous: Filter) => Filter) => void;
+  /** The page is about one account, which a search cannot change. */
+  isOneAccount?: boolean;
 }
 
 /**
  * The whole filter as text, to type and to change. What is typed stays as it is, until the filter
  * changes somewhere else. A search with a mistake in it does not run: the list stays as it was.
  */
-export function SearchBox({ value, onChange }: SearchBoxProps) {
+export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxProps) {
   const reference = useReference();
   const names = useMemo(() => searchNames(reference.data ?? noReference), [reference.data]);
   // Without the names, the text would show ids for a moment.
@@ -72,7 +74,7 @@ export function SearchBox({ value, onChange }: SearchBoxProps) {
     [isReady, value, names],
   );
   const text = draft ?? printed;
-  const on = { names, today: today() };
+  const on = { names, today: today(), isOneAccount };
   const { filter, problems } = parseSearch(text, on);
   const [problem, ...others] = draft === null ? [] : problems;
   const suggestions = isOpen ? suggest(text, caret, on) : [];
