@@ -93,18 +93,27 @@ export function createTransaction(db: Db, values: NewTransaction, by: ChangedBy)
   });
 }
 
+interface SplitOptions {
+  /** What the transaction and its parts add up to from now on. */
+  amount?: number;
+  /**
+   * The parts the change was made from. When others are stored by now, it is refused with a 409 and
+   * the code `split_changed`. Left out, whatever is stored is replaced.
+   */
+  expected?: { id: string; amount: number }[];
+}
+
 /**
  * Splits a transaction into parts and returns it. Parts with an `id` are changed, the others added,
  * and those left out deleted; no parts makes the transaction whole again. A split has no category
- * of its own, so its category goes, with the exclusions that came from it. `amount` changes what the
- * transaction and its parts add up to.
+ * of its own, so its category goes, with the exclusions that came from it.
  */
 export function setParts(
   db: Db,
   transactionId: string,
   parts: NewPart[],
   by: ChangedBy,
-  { amount }: { amount?: number } = {},
+  { amount, expected }: SplitOptions = {},
 ): Row {
   return db.transaction((tx) => {
     const isParent = eq(transactions.id, transactionId);
@@ -112,17 +121,22 @@ export function setParts(
     if (!before) fail(404, 'No such transaction');
     if (before.parentId) fail(422, 'A part of a split cannot be split again');
     const parent = { ...before, amount: amount ?? before.amount };
-    const total = parts.reduce((sum, part) => sum + part.amount, 0);
-    if (parts.length > 0 && total !== parent.amount) {
-      fail(422, 'The parts of a split must add up to its amount', { code: 'unbalanced_split' });
-    }
-
     const old = tx
       .select()
       .from(transactions)
       .where(eq(transactions.parentId, transactionId))
       .all();
     const live = new Map(old.filter((row) => !row.deletedAt).map((row) => [row.id, row]));
+    const isAsExpected =
+      !expected ||
+      (expected.length === live.size &&
+        expected.every((part) => live.get(part.id)?.amount === part.amount));
+    if (!isAsExpected) {
+      fail(409, 'The parts of this split were changed elsewhere', { code: 'split_changed' });
+    }
+    if (parts.length > 0 && !addsUp(parent.amount, parts)) {
+      fail(422, 'The parts of a split must add up to its amount', { code: 'unbalanced_split' });
+    }
     const kept = parts.flatMap((part) => part.id ?? []);
     if (new Set(kept).size < kept.length || kept.some((id) => !live.has(id))) {
       fail(422, 'The split has no such part, or it is given twice');
@@ -162,6 +176,14 @@ export function setParts(
       .returning()
       .get();
   });
+}
+
+/** Exact, also where a sum of plain numbers would lose its last digit on the way. */
+function addsUp(amount: number, parts: NewPart[]): boolean {
+  if (!parts.every((part) => Number.isSafeInteger(part.amount))) {
+    fail(422, 'An amount is a whole number of cents that is not too large');
+  }
+  return parts.reduce((sum, part) => sum + BigInt(part.amount), 0n) === BigInt(amount);
 }
 
 function insertRow(
