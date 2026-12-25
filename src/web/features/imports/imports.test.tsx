@@ -42,7 +42,7 @@ const column = (index: number, name: string, sample: string, words: string[] = [
 const preview: ImportPreview = {
   ...{ ...batch, status: 'preview', committedAt: null, mapping, blockers: [], plan: 'plan 0' },
   ...{ mappingFrom: 'detected', profileName: null, profileAccountId: null, lapsed: 0 },
-  ...{ categories: [], newTags: [] },
+  ...{ categories: [], newTags: [], balancesLeftOut: [], reusedIds: 0 },
   columns: [
     column(0, 'Date', '2026-03-02'),
     column(1, 'Description', 'TINY KETTLE'),
@@ -289,6 +289,18 @@ describe('a waiting import', () => {
     expect(totals.textContent).toContain('Cannot be read4These will be missing.');
   });
 
+  it('says which balance is not used, and which ids the bank can have used again', async () => {
+    const odd = row(4, 'Grocer', { proposal: 'duplicate', action: 'skip', existing });
+    const items = [{ ...odd, rowNotes: ['id_reused'] }];
+    const balancesLeftOut = [{ accountId: testId(1), reason: 'left' as const }];
+    open({ ...preview, balances: [], balancesLeftOut, reusedIds: 1 }, (request) =>
+      isRows(request) ? { items, nextCursor: null, plan: preview.plan } : undefined,
+    );
+    expect(await screen.findByText(/can be what is left to spend/)).toBeTruthy();
+    expect(screen.getByText(/^1 row has the bank id of a transaction that differs/)).toBeTruthy();
+    expect(await screen.findByText(/^It has the id of a transaction/)).toBeTruthy();
+  });
+
   it('promises nothing about rows it did not recognise', async () => {
     const importedBefore = '2026-03-20T15:00:00.000Z';
     open({ ...preview, importedBefore });
@@ -410,6 +422,13 @@ describe('what the file does not say itself', () => {
     expect(body(changes)).toMatchObject({
       ...{ mapping: { [part]: values[part as keyof typeof values] }, answers: [{ about, reason }] },
     });
+  });
+
+  it('about pending rows does not offer to turn the signs of all rows around', async () => {
+    open({ ...preview, blockers: [blocker('sign', 'pending')] });
+    const card = await question(/^These rows are not posted yet and have no minus/);
+    expect(card.queryByRole('button', { name: /other way/ })).toBeNull();
+    expect(card.getByRole('button', { name: 'This is right' })).toBeTruthy();
   });
 
   it('is asked for each account in the file, and answered for that one', async () => {

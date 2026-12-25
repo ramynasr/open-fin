@@ -214,7 +214,8 @@ function Control({
   answers: Answers;
 }) {
   const { mapping, columns, routes } = shown;
-  if (about === 'sign' && reason !== 'reversal' && mapping) {
+  // To turn all signs around is no answer to a question about single rows.
+  if (about === 'sign' && reason !== 'reversal' && reason !== 'pending' && mapping) {
     const negate = !mapping.negate;
     return (
       <Button

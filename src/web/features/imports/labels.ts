@@ -1,5 +1,6 @@
 import { toIsoDate } from '@/shared/dates';
 import type {
+  BalanceLeftOut,
   DateOrder,
   Delimiter,
   ImportAction,
@@ -45,6 +46,8 @@ export const noteLabels: Record<Exclude<RowNote, 'amount_changed'>, string> = {
   split: 'You split it, and the amount is different now. Change the split yourself.',
   transfer: 'It is linked to a transfer, and the amount is different now. Change it yourself.',
   id_repeated: 'The bank gave its id to another row too, so the id is not used.',
+  id_reused:
+    'It has the id of a transaction that is already here, but not all else is the same. Add it if it is another one.',
 };
 
 /** What the owner is asked about the file, by subject and reason. */
@@ -68,6 +71,8 @@ const questions: Partial<Record<string, string>> = {
     'The file also says otherwise about which way the money went. Did it go the way these rows say?',
   'sign reversal':
     'These rows go against the others of their kind, like a refund does. Did the money go the way they say?',
+  'sign pending':
+    'These rows are not posted yet and have no minus, which some banks leave out until then. Is it money in? If it is not, leave them out below. They come with a later file.',
   'words unproven': 'Which way did the money go in rows with these words?',
   'rows unread': 'These rows have money in them but cannot be read. Import the file without them?',
 };
@@ -119,6 +124,12 @@ export function taskText(blocker: ImportBlocker, routes: ImportRoute[]) {
   const account = accountText(blocker, routes);
   return account ? `${task} in ${account}` : task;
 }
+
+/** Why a balance in the file is not used. */
+export const balanceLabels: Record<BalanceLeftOut['reason'], string> = {
+  left: 'can be what is left to spend, not what is owed',
+  available: 'is only what is available, which can differ from what is there',
+};
 
 export const roleLabels: Record<ColumnRole, string> = {
   none: 'Not used',
