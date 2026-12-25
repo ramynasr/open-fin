@@ -211,7 +211,7 @@ test('a file of two accounts is asked about for each, and names what cannot be r
   const second = card('Account 00-22: Nothing in this file');
   await expect(second).toContainText('Macareux Pay$900.00 came in');
   const unread = card('These rows have money in them but cannot be read');
-  await expect(unread).toContainText('Line 4Apr 6, 2026Granite Gym');
+  await expect(unread).toContainText('Line 4Apr 6, 2026GRANITE GYM');
   await second.getByRole('button', { name: 'This is right' }).click();
   await expect(second).toHaveCount(0);
   await expect(card('Account 00-11: Nothing in this file')).toBeVisible();
@@ -286,6 +286,9 @@ test('an import can be made and undone with the keyboard alone', async ({
   await expect(page.getByRole('heading', { name: 'decimal-comma.csv', level: 1 })).toBeVisible();
   await expect(page.getByRole('main').last()).toBeFocused();
 
+  await expect(page.getByRole('button', { name: 'This is right' })).toBeEnabled();
+  await press('button', 'This is right');
+  await expect(page.getByRole('heading', { name: 'How the file is read' })).toBeFocused();
   await press('button', 'Add Sorties > Cafés as a new category');
   await expect(page.getByRole('button', { name: 'Do not add Sorties > Cafés' })).toBeFocused();
   await press('combobox', 'What to do with Dépôt Paie Macareux');
