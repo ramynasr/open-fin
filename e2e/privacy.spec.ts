@@ -63,11 +63,13 @@ const amountsOn = (page: Page) =>
 async function settle(page: Page) {
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await page.waitForLoadState('networkidle');
-  await expect(page.locator('main [role=status], [data-slot=skeleton]')).toHaveCount(0);
+  await expect(page.locator('[data-slot=skeleton]')).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: /loading/i })).toHaveCount(0);
 }
 
 /** What the filter, the grouping and the view can do to pages with figures. */
 const views = [
+  '/calendar?view=month',
   '/transactions?amount=1000..500000',
   '/transactions?category=none',
   '/spending?view=shares',
@@ -138,7 +140,13 @@ test('no page shows an amount while amounts are hidden', async ({ page, freshApp
       await expect(page.getByRole('region', { name: 'Rows', exact: true })).toContainText('••••');
       await page.getByRole('button', { name: 'Change this' }).click();
     }
-    expect(await amountsOn(page), path).toEqual([]);
+    const shown = await amountsOn(page);
+    // How to write numbers is told with an example, which is nobody's amount.
+    const example = path.startsWith('/settings/import/') ? '1,234.56' : null;
+    expect(
+      shown.filter((text) => text !== example),
+      path,
+    ).toEqual([]);
 
     // The tooltip and the line under the pointer of each chart.
     for (const chart of await page.locator('main .recharts-surface:visible').all()) {
