@@ -128,21 +128,6 @@ export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
 }
 
 /**
- * The matching lines themselves, for bulk edits of what a line has: category, notes, tags and
- * exclusions. The parts of a split are lines of their own.
- */
-export const matchingLineIds = (db: Db, filter: LedgerFilter): string[] =>
-  ledgerLines(db, filter).map((line) => line.id);
-
-/**
- * The transactions behind the matching lines, oldest first; a split is named by its parent. For
- * what a whole transaction has: account, date, payee, status, reviewed, flag and deletion.
- */
-export const matchingTransactionIds = (db: Db, filter: LedgerFilter): string[] => [
-  ...new Set(ledgerLines(db, filter).map((line) => line.transactionId)),
-];
-
-/**
  * The transactions behind the matching lines as a subquery, to sort and page through in SQL without
  * reading every line. `matchedAmount` adds up the lines that match, so of a split it holds only the
  * parts that were asked for, which `matchedPartIds` names; it is empty for a transaction that is not

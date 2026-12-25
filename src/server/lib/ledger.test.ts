@@ -10,8 +10,6 @@ import {
   type LedgerFilter,
   ledgerLines,
   matchedTransactions,
-  matchingLineIds,
-  matchingTransactionIds,
   sumByAccount,
   sumByCategory,
   sumByPayee,
@@ -59,11 +57,12 @@ describe('matched transactions', () => {
     const matched = matchedTransactions(db, { scope: 'all', categoryIds: [food] });
     const rows = db.select().from(matched).all();
     for (const row of rows) row.matchedPartIds.sort();
-    const [groceries, refund] = matchingLineIds(db, {
+    const filter: LedgerFilter = {
       scope: 'all',
       transactionIds: [split.id],
       categoryIds: [food],
-    }) as [string, string];
+    };
+    const [groceries, refund] = ledgerLines(db, filter).map(({ id }) => id) as [string, string];
     expect(rows.toSorted((a, b) => a.matchedAmount - b.matchedAmount)).toEqual([
       {
         id: split.id,
@@ -386,7 +385,7 @@ describe('filters', () => {
     ];
     const split = spend(-30, { parts });
     const plain = spend(-1, { categoryId: food });
-    const ids = matchingLineIds(db, { scope: 'all', categoryIds: [food] });
+    const ids = ledgerLines(db, { scope: 'all', categoryIds: [food] }).map(({ id }) => id);
     expect(ids).toHaveLength(2);
     expect(updateTransactions(db, ids, { categoryId: home }, 'manual').toSorted()).toEqual(
       [split.id, plain.id].toSorted(),
@@ -394,14 +393,9 @@ describe('filters', () => {
     expect(amounts({ categoryIds: [home] }).toSorted()).toEqual([-1, -10, -20]);
   });
 
-  it('find the transactions behind the lines, each once', () => {
-    const plain = spend(-1);
+  it('find the parts of a split by the id of the split', () => {
     const split = spend(-30, { parts: [{ amount: -10 }, { amount: -20 }] });
     spend(-500);
-    expect(matchingTransactionIds(db, { scope: 'all', maxAmount: 100 })).toEqual([
-      plain.id,
-      split.id,
-    ]);
     expect(amounts({ transactionIds: [split.id] })).toEqual([-10, -20]);
     expect(amounts({ transactionIds: [] }), 'no ids is no transactions').toEqual([]);
   });

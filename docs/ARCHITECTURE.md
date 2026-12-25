@@ -163,14 +163,14 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
 - Totals over lines are pure and live in `src/shared/ledger.ts`, so the web app can use them.
 - Date filters scan the whole table. Read one range and group it in memory with `buildReport`; never
   send one query per month or per card.
-- `matchingLineIds(db, filter)` gives the lines a filter finds, and `matchingTransactionIds` the
-  transactions behind them. Take lines for what each part of a split has of its own (category, notes,
-  tags, exclusions), and transactions for what it shares (account, date, payee, status, reviewed,
-  flag) and for deleting.
+- To change what a filter finds, take the `id` of the lines for what each part of a split has of its
+  own (category, notes, tags, exclusions), and their `transactionId` for what it shares (account,
+  date, payee, status, reviewed, flag) and for deleting.
 - Tags and exclusions of a split count for all of its parts. So whoever takes one from some parts by
   their line ids must also take it from the split, and give it to the parts that were not meant.
   `changeInBulk` in `src/server/features/transactions/bulk.ts` does this. It gives what all parts get
-  to the split itself, and a part never gets what its split holds already.
+  to the split itself. A part never gets what its split holds already, nor a split what each of its
+  parts holds, so neither counts as changed.
 - **A bulk action on a row changes what the row shows.** A filter may find only some parts of a split;
   `matchedPartIds` on the row names them, and is null when the row is the whole transaction. A target
   names a whole transaction by its id and the parts of a split by theirs, so a row that shows two of
