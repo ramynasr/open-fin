@@ -1,11 +1,25 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync } from 'node:fs';
 import { type AddressInfo, createServer } from 'node:net';
-import { join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-export const scratch = 'data/e2e';
-export const templateDatabase = join(scratch, 'template.db');
+export const scratchVariable = 'OPENFIN_E2E_SCRATCH';
+
+/** This run's own folder, created by global-setup.ts. */
+export function scratchFolder(): string {
+  const folder = process.env[scratchVariable];
+  if (!folder) throw new Error(`${scratchVariable} is not set: global-setup.ts has not run`);
+  return folder;
+}
+
+/** Vite only serves files under src and node_modules, so its cache cannot be in the scratch folder. */
+export const viteCacheFolder = () => resolve('node_modules/.vite-e2e', basename(scratchFolder()));
+
+export const templateDatabase = () => join(scratchFolder(), 'template.db');
+
+const exitWithParent = `--import=${pathToFileURL(resolve('e2e/exit-with-parent.ts'))}`;
 
 export async function freePort(): Promise<number> {
   const probe = createServer().listen(0, '127.0.0.1');
@@ -19,8 +33,14 @@ export async function freePort(): Promise<number> {
 /** Runs a package script in its own process group, so that stopping it stops its children too. */
 export function run(script: string, env: Record<string, string>) {
   const child = spawn('pnpm', [script], {
-    env: { ...process.env, OPENFIN_HOST: '', OPENFIN_ALLOWED_HOSTS: '', ...env },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      OPENFIN_HOST: '',
+      OPENFIN_ALLOWED_HOSTS: '',
+      NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} ${exitWithParent}`,
+      ...env,
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
     detached: true,
   });
   let output = '';
@@ -40,12 +60,9 @@ export async function stop(child: ChildProcess) {
 }
 
 /** Starts the built app on a free port, with a fresh copy of the seeded database. */
-export async function startApp(name: string) {
-  const folder = join(scratch, name);
-  rmSync(folder, { recursive: true, force: true });
-  mkdirSync(folder, { recursive: true });
-  const databasePath = join(folder, 'openfin.db');
-  copyFileSync(templateDatabase, databasePath);
+export async function startApp() {
+  const databasePath = join(mkdtempSync(join(scratchFolder(), 'app-')), 'openfin.db');
+  copyFileSync(templateDatabase(), databasePath);
 
   const port = await freePort();
   const { child, output } = run('start', { API_PORT: String(port), OPENFIN_DB: databasePath });

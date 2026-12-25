@@ -11,6 +11,7 @@ import {
   SheetTrigger,
 } from '@/web/components/ui/sheet';
 import { mainNav } from '@/web/lib/nav';
+import { readStored, writeStored } from '@/web/lib/storage';
 import { FinMark } from './fin-mark';
 import { ThemeToggle } from './theme-toggle';
 
@@ -36,12 +37,12 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 function Sidebar() {
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === 'true');
+  const [collapsed, setCollapsed] = useState(() => readStored(COLLAPSED_KEY) === 'true');
   const label = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
   const Icon = collapsed ? PanelLeftOpen : PanelLeftClose;
 
   function toggle() {
-    localStorage.setItem(COLLAPSED_KEY, String(!collapsed));
+    writeStored(COLLAPSED_KEY, String(!collapsed));
     setCollapsed(!collapsed);
   }
 

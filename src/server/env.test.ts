@@ -20,18 +20,22 @@ describe('readEnv', () => {
     expect(
       readEnv({
         OPENFIN_HOST: '0.0.0.0',
-        OPENFIN_ALLOWED_HOSTS: 'nas.local, fin.home.example,',
+        OPENFIN_ALLOWED_HOSTS: 'NAS.local:8787, fin.home.example, fd00::5, [fd00::6]:8787,',
         PORT: '5201',
         API_PORT: '5301',
         OPENFIN_DB: '/tmp/a.db',
       }),
     ).toEqual({
       host: '0.0.0.0',
-      allowedHosts: ['0.0.0.0', 'nas.local', 'fin.home.example'],
+      allowedHosts: ['0.0.0.0', 'nas.local', 'fin.home.example', '[fd00::5]', '[fd00::6]'],
       webPort: 5201,
       apiPort: 5301,
       databasePath: '/tmp/a.db',
     });
+  });
+
+  it('rejects an allowed host that is not a host name', () => {
+    expect(() => readEnv({ OPENFIN_ALLOWED_HOSTS: 'my nas' })).toThrow(/OPENFIN_ALLOWED_HOSTS/);
   });
 
   it.each(['abc', '0', '70000', '80.5'])('rejects the port %s by name', (port) => {

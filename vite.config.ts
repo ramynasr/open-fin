@@ -33,7 +33,8 @@ export default defineConfig({
     strictPort: true,
     // Vite can serve any file in the repository by default, which would include the database.
     fs: { allow: [fromRepo('./src'), fromRepo('./node_modules')] },
-    proxy: { '/api': apiUrl(env) },
+    // Keep the browser's Host header, which the API compares with Origin.
+    proxy: { '/api': { target: apiUrl(env), changeOrigin: false } },
   },
   test: {
     root: '.',

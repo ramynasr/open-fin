@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { readStored, writeStored } from './storage';
 
 export type Theme = 'light' | 'dark';
 
@@ -10,7 +11,7 @@ const listeners = new Set<() => void>();
 
 // Until a theme is chosen, follow the system, also when it changes while the app is open.
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', ({ matches }) => {
-  if (!localStorage.getItem(STORAGE_KEY)) applyTheme(matches ? 'dark' : 'light');
+  if (!readStored(STORAGE_KEY)) applyTheme(matches ? 'dark' : 'light');
 });
 
 function applyTheme(theme: Theme) {
@@ -25,7 +26,7 @@ function subscribe(listener: () => void) {
 
 /** Applies a theme and remembers it as this person's choice. */
 export function setTheme(theme: Theme) {
-  localStorage.setItem(STORAGE_KEY, theme);
+  writeStored(STORAGE_KEY, theme);
   applyTheme(theme);
 }
 

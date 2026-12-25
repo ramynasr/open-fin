@@ -105,6 +105,10 @@ Requests for any other host name are refused, and so are changes sent by another
 - Lists that can grow (transactions) are cursor-paginated: `{ items, nextCursor }`.
 - Money crosses the wire as integer minor units; formatting happens in the web layer with
   `formatMoney()`.
+- `GET` and `HEAD` handlers never change state. The check that refuses other sites' requests does
+  not cover them, so a link or image on any page could trigger the change.
+- Never add permissive CORS headers to the API. The browser's refusal to let other sites read
+  responses or send JSON is part of what protects the records.
 - Feature routers are written as chained Hono calls so the typed client (`hc<AppType>`) works.
 
 ## Web conventions
@@ -140,6 +144,9 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
 - Specs in the same worker still share that copy, one after another. A spec creates the records it
   changes, under names no other spec uses, and does not assert totals that another spec could
   move. Seed code closes the database, because only the main file is copied.
+- A spec that changes seeded records, app-wide settings or the whole database (restore, reset) uses
+  the `freshApp` fixture instead: its own server and database for that one test, opened with
+  `page.goto(freshApp.url)`. It costs a server start, so use it only for those cases.
 - `page.goto('/path')` opens the built app. Routes that exist only in development are opened
   through the `devUrl` fixture.
 - Run the gates from a fresh clone of the branch before opening a PR, so that the committed tree

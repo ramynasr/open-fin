@@ -6,7 +6,10 @@
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <script>
       // Set the theme before the first paint. Later changes go through lib/theme.ts.
-      var saved = localStorage.getItem('openfin.theme');
+      var saved;
+      try {
+        saved = localStorage.getItem('openfin.theme');
+      } catch {} // Storage may be blocked.
       var dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
       document.documentElement.classList.toggle('dark', dark);
     </script>

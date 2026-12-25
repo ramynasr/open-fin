@@ -15,6 +15,17 @@ test('the built app serves its pages and the API from one port', async ({ page, 
   }
 });
 
+test('a fresh app shares neither server nor database with the worker', async ({
+  page,
+  app,
+  freshApp,
+}) => {
+  expect(freshApp.url).not.toBe(app.url);
+  expect(freshApp.databasePath).not.toBe(app.databasePath);
+  await page.goto(freshApp.url);
+  await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
+});
+
 test('the development server proxies the API and withholds the database', async ({
   page,
   request,
@@ -24,6 +35,9 @@ test('the development server proxies the API and withholds the database', async 
   await page.goto(`${devUrl}/plan`);
   await expect(page.getByRole('heading', { level: 1, name: 'Plan' })).toBeVisible();
   expect(await (await request.get(`${devUrl}/api/health`)).json()).toEqual({ status: 'ok' });
+  // Browsers send Origin but no Sec-Fetch-Site from a plain-HTTP address on the local network.
+  const change = await request.delete(`${devUrl}/api/nope`, { headers: { origin: devUrl } });
+  expect(change.status(), 'reaches the API instead of being refused').toBe(404);
   const database = await request.get(`${devUrl}/@fs${resolve(app.databasePath)}`);
   expect(database.status()).toBe(403);
 });

@@ -1,22 +1,19 @@
 import type { MiddlewareHandler } from 'hono';
 import { csrf } from 'hono/csrf';
 import { HTTPException } from 'hono/http-exception';
-import { urlHost } from '../env.ts';
+import { hostName } from '../env.ts';
 
 /**
  * Refuses requests addressed to a host name we do not know. Without this, a hostile page could
  * point its own domain at this machine (DNS rebinding) and read the records as if it were us.
  */
 export function onlyHosts(extraHosts: string[]): MiddlewareHandler {
-  const allowed = new Set(
-    ['localhost', '127.0.0.1', '::1', ...extraHosts].map((host) => urlHost(host).toLowerCase()),
-  );
+  const allowed = new Set(['localhost', '127.0.0.1', '::1', ...extraHosts].map(hostName));
   return async (c, next) => {
-    const url = `http://${c.req.header('host') ?? new URL(c.req.url).host}`;
-    const hostname = URL.canParse(url) ? new URL(url).hostname : '';
-    if (!allowed.has(hostname)) {
+    const host = hostName(c.req.header('host') ?? new URL(c.req.url).host);
+    if (!host || !allowed.has(host)) {
       throw new HTTPException(403, {
-        message: `Unknown host "${hostname}". To allow it, add it to OPENFIN_ALLOWED_HOSTS.`,
+        message: `Unknown host "${host ?? ''}". To allow it, add it to OPENFIN_ALLOWED_HOSTS.`,
       });
     }
     await next();

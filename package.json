@@ -10,7 +10,7 @@
     "node": ">=26"
   },
   "scripts": {
-    "dev": "node src/server/check-port.ts && concurrently --kill-others --names api,web \"node --watch src/server/index.ts\" vite",
+    "dev": "node src/server/check-port.ts && exec concurrently --kill-others --names api,web \"node --watch src/server/index.ts\" vite",
     "build": "vite build",
     "start": "NODE_ENV=production node src/server/index.ts",
     "routes": "tsr generate",
