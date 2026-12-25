@@ -35,15 +35,17 @@ const periods = units.flatMap((unit) => {
 });
 const totalsOf = ({ currencies }: Pick<Report, 'currencies'>) =>
   Object.fromEntries(currencies.map(({ currency, total }) => [currency, total.amount]));
-/** What separate SQL says was spent between two days, in each currency with lines then. */
-const spentBetween = (from: string, to: string, where = 'true') =>
+/** What separate SQL says was spent or came in between two days, in each currency with lines then. */
+const sumBetween = (side: 'expense' | 'income', from: string, to: string, where = 'true') =>
   Object.fromEntries(
     queryCounted(
       db,
-      `select currency, sum(size) as total from line where side = 'expense' and ${where}
+      `select currency, sum(size) as total from line where side = '${side}' and ${where}
         and date between '${from}' and '${to}' group by 1`,
     ).map(({ currency, total }) => [currency, total]),
   );
+const spentBetween = (from: string, to: string, where?: string) =>
+  sumBetween('expense', from, to, where);
 
 describe.each(periods)('the total of %s', (period) => {
   it.each([
@@ -54,7 +56,9 @@ describe.each(periods)('the total of %s', (period) => {
     'is that of the spending report and of separate SQL, filtered by "%s"',
     async (filter, sql) => {
       for (const by of spendingGroupings) {
-        const { range, current, history } = await spending(`period=${period}&by=${by}&${filter}`);
+        const { range, current, history, income } = await spending(
+          `period=${period}&by=${by}&${filter}`,
+        );
         expect(range.to <= today()).toBe(true);
         const report = await get<Report>(
           `reports?by=${by}&date=${range.from}..${range.to}&${filter}`,
@@ -62,6 +66,7 @@ describe.each(periods)('the total of %s', (period) => {
         const expected = spentBetween(range.from, range.to, sql);
         expect(totalsOf(report)).toEqual(expected);
         expect(totalsOf(current)).toMatchObject(expected);
+        expect(totalsOf(income)).toEqual(sumBetween('income', range.from, range.to, sql));
         for (const { currency, total } of current.currencies) {
           expect(total.amount).toBe(expected[currency] ?? 0);
           // The last bar of the twelve is the same figure.
