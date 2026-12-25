@@ -227,14 +227,32 @@ change their amounts, dates or categories, because the other modules rely on the
 
 ## Web conventions
 
-- Data fetching through TanStack Query; query keys are `[feature, ...]`; mutations invalidate
-  their own feature key plus the keys listed in `src/web/lib/invalidation.ts`. Both happen with
-  `onSuccess: () => invalidate(queryClient, 'tags')`. A feature adds its own line to that file, and
-  its key to the lines of the features whose records it shows.
+- Data fetching through TanStack Query. A query key starts with the name of its feature, which is
+  plain text: `['transactions', 'list', filter]`. Queries are made with `featureQuery` from
+  `src/web/lib/invalidation.ts`, which is `queryOptions` plus `dependsOn`: the other features whose
+  records the answer is made from.
+
+  ```ts
+  export const overviewQuery = (month: string) =>
+    featureQuery({
+      queryKey: ['overview', month],
+      dependsOn: ['transactions', 'accounts', 'categories'],
+      queryFn: () => send(api.overview.$get({ query: { month } })),
+    });
+  ```
+
+  A change says what it changed: `onSuccess: () => invalidate(queryClient, 'transactions')`, or
+  several at once with `invalidate(queryClient, 'transactions', 'payees')`. That marks the queries of
+  those features and every query that depends on them. There is no central list: a feature adds its
+  routes, queries and invalidations without touching a shared file. Name every feature the answer
+  reads from, as `dependsOn` is not followed any further. A query made without the helper, such as an
+  infinite one, gives the same list in `meta: { dependsOn: [...] }`.
 - Requests go through the typed client in `src/web/lib/api.ts`: `send(api.reference.$get({ query }))`
-  gives the JSON of a success. Every failure is an `ApiError` with a `message` fit to show, a `code`,
-  the `details` and the `status`, which is 0 (`unreachable`) when the server did not answer. Queries
-  try again by themselves, except after a 4xx.
+  gives what a success holds: its JSON, its text, or null for a 204. An endpoint with several
+  successful answers gives a union of them. Every failure is an `ApiError` with a `message` fit to
+  show, a `code`, the `details` if there are any, and the `status`, which is 0 (`unreachable`) when
+  the server did not answer. Queries try again by themselves, except after a 4xx. Requests are also
+  sent while the browser is offline, because the server is often the same machine.
 - Accounts, categories, tags and payees for pickers and names come from `useReference()`, one query
   for the whole app; never fetch these lists again. It includes closed and hidden records, so that
   an old transaction can name them: leave those out wherever something new is chosen.
@@ -278,6 +296,11 @@ invented data in all its states.
   `?include=hidden`. The contract is `src/shared/reference.ts`.
 - `MoneyInput` and `DatePicker` give null for an empty field and for text they cannot read. In the
   second case the browser also refuses to submit the form around them, so do not set `noValidate`.
+- In a form they take everything a `Controller` gives, and its error state:
+  `<MoneyInput {...field} aria-invalid={fieldState.invalid} />`. A `reset()` of the form also clears
+  text they could not read. Whoever holds the value may store it later, but must store it.
+- `DatePicker` takes `min` and `max`. `MoneyInput` refuses an amount typed in another currency than
+  its `currency`.
 - The value of `DateRangePicker` is a rule (`DateRangeSpec`), such as "the last 3 full quarters". Store
   the rule, and call `resolveRange(rule, today())` each time it is used. `describeRange` names it.
 - Amounts are hidden under a `PrivacyProvider`. An amount that `Money` cannot show, for example in a
@@ -324,6 +347,9 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
   through the `devUrl` fixture.
 - Run the gates from a fresh clone of the branch before opening a PR, so that the committed tree
   is what gets tested: `git clone --branch <branch> . <temp folder>`.
+- Unit, API and e2e tests all run in the time zone `America/Toronto` (`vite.config.ts` and
+  `playwright.config.ts`), so that a date that shifts by a time zone fails on every machine. In UTC,
+  as in CI, it would not show.
 - Test data is synthetic. Real financial data never enters the repository.
 
 ## Schema changes
