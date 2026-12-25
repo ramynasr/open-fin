@@ -13,8 +13,9 @@ import { useTransactionEditor } from './use-transaction-editor';
 export function TransactionsPage() {
   const [filter, setFilter] = useUrlFilter();
   const search = useSearch({ from: '/transactions' });
-  const { view, sort: sortedBy = 'date', order } = search;
+  const { view, sort: sortedBy = 'date', order, ignored } = search;
   const sort: RegisterSort = { id: sortedBy, desc: order !== 'asc' };
+  const change: typeof setFilter = (next, own) => setFilter(next, { ignored: undefined, ...own });
   const editor = useTransactionEditor();
   // The only account on the page is most likely the one that something is added to.
   const add = () => editor.add(onlyAccount(filter));
@@ -30,8 +31,8 @@ export function TransactionsPage() {
             onChange={(isOn) =>
               // The button counts everything there is to review, so it shows exactly that.
               isOn
-                ? setFilter({}, { view: 'review' })
-                : setFilter((previous) => previous, { view: undefined })
+                ? change({}, { view: 'review' })
+                : change((previous) => previous, { view: undefined })
             }
           />
           <Button onClick={add}>
@@ -40,10 +41,21 @@ export function TransactionsPage() {
         </>
       }
     >
+      {ignored && (
+        <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-destructive">
+          <p>
+            This link has a part that cannot be read ({ignored.split('.').join(', ')}), so the list
+            is not narrowed by it.
+          </p>
+          <Button variant="outline" size="sm" onClick={() => change((previous) => previous)}>
+            Got it
+          </Button>
+        </div>
+      )}
       <Register
         filter={filter}
         view={view}
-        onFilterChange={setFilter}
+        onFilterChange={change}
         sort={sort}
         onSortChange={({ id, desc }) =>
           // What a page opens with stays out of its URL.

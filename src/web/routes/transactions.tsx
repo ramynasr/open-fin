@@ -1,12 +1,27 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { filterSearch } from '@/shared/filters';
+import { filterParamNames, filterSearch, unreadableParams } from '@/shared/filters';
 import { registerViews, sortKeys, sortOrders } from '@/shared/transactions';
 import { TransactionsPage } from '@/web/features/transactions/transactions-page';
 import { ownSearch } from '@/web/lib/search-params';
 
 const ownParams = ownSearch({ view: registerViews, sort: sortKeys, order: sortOrders });
 
+/**
+ * The parts of a link that could not be read, joined with dots. The router takes them out of the URL,
+ * so their names stay there for the page to say it.
+ */
+function ignoredParams(search: Record<string, unknown>): string | undefined {
+  const known = String(search.ignored ?? '')
+    .split('.')
+    .filter((name) => filterParamNames.includes(name));
+  return [...new Set([...unreadableParams(search), ...known])].join('.') || undefined;
+}
+
 export const Route = createFileRoute('/transactions')({
-  validateSearch: (search) => ({ ...filterSearch(search), ...ownParams(search) }),
+  validateSearch: (search) => ({
+    ...filterSearch(search),
+    ...ownParams(search),
+    ignored: ignoredParams(search),
+  }),
   component: TransactionsPage,
 });
