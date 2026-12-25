@@ -168,8 +168,12 @@ export const datesOf = ({ range: { from, to } }: Pick<Report, 'range'>) =>
   `${from ? formatDate(from) : 'the first line'} to ${formatDate(to ?? today())}`;
 
 /** What a report is narrowed to besides its dates, for paper, where the filter bar is not. */
-export function describeFilter(filter: Filter, reference: Reference | undefined): string {
-  const chips = filterChips(withoutFilter(filter, 'date'), reference);
+export function describeFilter(
+  filter: Filter,
+  reference: Reference | undefined,
+  isHidden: boolean,
+): string {
+  const chips = filterChips(withoutFilter(filter, 'date'), reference, isHidden);
   return chips.length > 0 ? chips.map(({ label }) => label).join('. ') : 'No filters';
 }
 

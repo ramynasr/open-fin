@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { daysInRange, today } from '@/shared/dates';
+import { daysInRange } from '@/shared/dates';
 import { none } from '@/shared/filters';
 import type { Spending, SpendingGroup } from '@/shared/spending';
 import { DeltaBadge } from '@/web/components/delta-badge';
@@ -24,8 +24,8 @@ import {
   groupTarget,
   missingText,
   openFigure,
+  readRequest,
   readSearch,
-  type SpendingState,
   spanLabel,
   spendingSearch,
   withoutIncomeAlone,
@@ -34,11 +34,10 @@ import {
 const shownCategories = 5;
 
 /** What `/spending` shows when it is opened without settings, so the two cards share one request. */
+const noSettings = spendingSearch({});
 function useThisMonth() {
-  const state = readSearch(spendingSearch({}), today());
-  const { query, filter } = state;
-  const options = spendingQueryOptions(query, filter);
-  return { state, query, spending: useQuery({ ...options, select: withoutIncomeAlone }) };
+  const { request, filter } = readRequest(noSettings);
+  return useQuery({ ...spendingQueryOptions(request, filter), select: withoutIncomeAlone });
 }
 
 /** Leaves out those that only the period compared with has. */
@@ -52,29 +51,29 @@ const othersIn = ({ current }: Spending) =>
       total.count > 0 ? [{ currency, amount: total.amount }] : [],
     );
 
-const noteOf = ({ current, range }: Spending, period: string) =>
+const noteOf = ({ current, period, range }: Spending) =>
   `${spanLabel(period, range)}, ${current.currencies[0]?.currency}`;
 
 export function SpendingMonthCard({ title }: CardProps) {
-  const { query, spending } = useThisMonth();
+  const spending = useThisMonth();
   return (
     <OverviewCard
       title={title}
       reserve="min-h-100 sm:min-h-72"
       link={{ to: '/spending' }}
-      note={(data) => noteOf(data, query.period)}
+      note={noteOf}
       query={spending}
       isEmpty={({ current }) => current.currencies.length === 0}
       empty="Nothing spent yet. What you spend shows here as it adds up."
     >
-      {(data) => <MonthSoFar spending={data} period={query.period} />}
+      {(data) => <MonthSoFar spending={data} />}
     </OverviewCard>
   );
 }
 
-function MonthSoFar({ spending, period }: { spending: Spending; period: string }) {
+function MonthSoFar({ spending }: { spending: Spending }) {
   const navigate = useNavigate();
-  const { current, comparison, range } = spending;
+  const { period, current, comparison, range } = spending;
   const [section] = current.currencies;
   const { spans, partlySince } = comparison;
   const change = useChange(section?.currency ?? 'CAD', partlySince !== null, { marksNew: true });
@@ -127,26 +126,27 @@ function MonthSoFar({ spending, period }: { spending: Spending; period: string }
 }
 
 export function TopCategoriesCard({ title }: CardProps) {
-  const { state, query, spending } = useThisMonth();
+  const spending = useThisMonth();
   return (
     <OverviewCard
       title={title}
       reserve="min-h-72"
       link={{ to: '/spending' }}
-      note={(data) => noteOf(data, query.period)}
+      note={noteOf}
       query={spending}
       isEmpty={({ current }) => spentIn(current.currencies[0]?.groups).length === 0}
       empty="Nothing spent this month yet. The categories you spend most in show here."
     >
-      {(data) => <TopCategories spending={data} state={state} />}
+      {(data) => <TopCategories spending={data} />}
     </OverviewCard>
   );
 }
 
-function TopCategories({ spending, state }: { spending: Spending; state: SpendingState }) {
+function TopCategories({ spending }: { spending: Spending }) {
   const [section] = spending.current.currencies;
   if (!section) return null;
   const { currency, groups } = section;
+  const state = readSearch(noSettings, spending.today);
   return (
     <>
       <ul className="space-y-3">
@@ -156,7 +156,7 @@ function TopCategories({ spending, state }: { spending: Spending; state: Spendin
             <li key={key} className="space-y-1">
               <div className="flex items-baseline gap-2">
                 <Link
-                  {...detailLink(groupTarget(state, key, today()))}
+                  {...detailLink(groupTarget(state, key, spending.today))}
                   className={`min-w-0 truncate ${cardLink}`}
                 >
                   {name}

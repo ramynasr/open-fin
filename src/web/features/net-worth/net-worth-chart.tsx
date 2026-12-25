@@ -1,7 +1,7 @@
 import { formatMoney } from '@/shared/money';
 import { type NetWorthSection, netOf } from '@/shared/net-worth';
 import { LineSeries } from '@/web/components/charts/charts';
-import { useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, useAmountsHidden } from '@/web/components/money';
 import { formatDate } from '@/web/lib/date-text';
 import type { ChartMode } from './net-worth-search';
 
@@ -14,7 +14,7 @@ interface NetWorthChartProps {
 export function NetWorthChart({ section: { currency, points }, mode }: NetWorthChartProps) {
   const isHidden = useAmountsHidden();
   const format = (cents: boolean) => (amount: number) =>
-    isHidden ? '••••' : formatMoney(amount, currency, { cents });
+    isHidden ? hiddenAmount : formatMoney(amount, currency, { cents });
   return (
     <LineSeries
       label={`${mode === 'net' ? 'Net worth' : 'Assets and debts'} over time, ${currency}`}

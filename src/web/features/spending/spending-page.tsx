@@ -46,6 +46,7 @@ import {
   missingText,
   nothingOpen,
   openFigure,
+  readRequest,
   readSearch,
   spanLabel,
   withDates,
@@ -54,12 +55,15 @@ import {
 import { SpendingTable } from './spending-table';
 
 export function SpendingPage() {
-  const on = today();
-  const state = readSearch(useSearch({ from: '/spending' }), on);
-  const [, change] = useUrlFilter();
-  const { query, filter, open } = state;
-  const spending = useSpending(query, filter);
+  const search = useSearch({ from: '/spending' });
+  const { request, filter } = readRequest(search);
+  const spending = useSpending(request, filter);
   const { data } = spending;
+  // The server says which day it is. Until it has, this is a likely one.
+  const on = data?.today ?? today();
+  const state = readSearch(search, on);
+  const [, change] = useUrlFilter();
+  const { query, open } = state;
   const shown = data && state.view !== 'flow' ? withoutIncomeAlone(data) : data;
   const show = (params: OwnParams) => change((previous) => previous, params);
 
@@ -104,7 +108,8 @@ export function SpendingPage() {
         title={open ? titleOf(open.drill, data) : ''}
         config={open?.drill.part ? incomeConfig(query) : spendingConfig(query)}
         filter={open ? withDates(filter, open.dates) : filter}
-        drill={open?.drill ?? null}
+        // Not before the day is known, where its dates end.
+        drill={(data && open?.drill) ?? null}
         onClose={() => show(nothingOpen)}
       />
     </PageShell>
@@ -136,7 +141,7 @@ function CurrencySection({ state, spending, section, show }: SectionProps) {
   const { currency, total, compared } = section;
   const openDetail = useOpenDetail();
   const openGroup: OpenGroup = (key, options) =>
-    openDetail(groupTarget(state, key, today(), options));
+    openDetail(groupTarget(state, key, spending.today, options));
   const change = useChange(currency, other.partlySince !== null, { marksNew: true })(
     total.amount,
     compared,

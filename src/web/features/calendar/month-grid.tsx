@@ -1,9 +1,9 @@
 import { cn } from 'cn';
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import { type KeyboardEvent, useId, useRef, useState } from 'react';
 import type { CalendarDay, CalendarEntry, CalendarMonth } from '@/shared/calendar';
-import { addPeriods, isUsualYear, periodRange } from '@/shared/dates';
 import { formatMonth } from '@/web/lib/date-text';
 import { countItems, entryName, statuses, statusOf, Totals, useTotalsText } from './entry-text';
+import { monthStep } from './use-day-focus';
 
 const inWords = (options: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat('en-CA', { ...options, timeZone: 'UTC' });
@@ -22,17 +22,9 @@ const steps: Record<string, (weekday: number) => number> = {
   Home: (weekday) => -weekday,
   End: (weekday) => 6 - weekday,
 };
-const monthSteps: Record<string, number> = { PageUp: -1, PageDown: 1 };
 const keyHelp =
   'The arrow keys move between the days, Home and End to the first and last day of the week, and ' +
   'Page Up and Page Down to the month before and after. Enter opens a day.';
-
-/** The day of a month with the same number as this date, or the last when the month is shorter. */
-function sameDayIn(month: string, date: string) {
-  const { to } = periodRange(month);
-  const same = `${month}-${date.slice(8)}`;
-  return same < to ? same : to;
-}
 
 interface MonthProps {
   data: CalendarMonth;
@@ -40,11 +32,12 @@ interface MonthProps {
   onOpenDay: (date: string, from: Element) => void;
 }
 interface MonthGridProps extends MonthProps {
-  onGoTo: (month: string) => void;
+  /** Goes this many months on from a day, and gives the day there, or null. See `useDayFocus`. */
+  onTurn: (months: number, date: string, isRepeat: boolean) => string | null;
 }
 
 /** A month as weeks of days. One Tab stop: the keys in `keyHelp` move between the days. */
-export function MonthGrid({ data: { days, month, today }, onOpenDay, onGoTo }: MonthGridProps) {
+export function MonthGrid({ data: { days, month, today }, onOpenDay, onTurn }: MonthGridProps) {
   const grid = useRef<HTMLTableElement>(null);
   const helpId = useId();
   // Of one month: the next can have the same day at its edge, which is no place to begin.
@@ -59,18 +52,6 @@ export function MonthGrid({ data: { days, month, today }, onOpenDay, onGoTo }: M
   const focusDay = (date: string) =>
     grid.current?.querySelector<HTMLElement>(`[data-date="${date}"]`)?.focus();
 
-  /** The day to go to once its month is there. */
-  const awaited = useRef<{ month: string; date: string } | null>(null);
-  useEffect(() => {
-    if (awaited.current?.month !== month) return;
-    const { date } = awaited.current;
-    awaited.current = null;
-    // The days that go take the focus with them. Whoever went elsewhere meanwhile stays there.
-    const isFree =
-      document.activeElement === document.body || grid.current?.contains(document.activeElement);
-    if (isFree) focusDay(date);
-  });
-
   function handleKeyDown(event: KeyboardEvent<HTMLElement>, index: number) {
     const day = days[index];
     if (event.altKey || event.ctrlKey || event.metaKey || !day) return;
@@ -79,14 +60,11 @@ export function MonthGrid({ data: { days, month, today }, onOpenDay, onGoTo }: M
       onOpenDay(day.date, event.currentTarget);
       return;
     }
-    const months = monthSteps[event.key];
+    const months = monthStep(event);
     if (months) {
       event.preventDefault();
-      const next = addPeriods(month, months);
-      if (!isUsualYear(next)) return;
-      awaited.current = { month: next, date: sameDayIn(next, day.date) };
-      setChosen(awaited.current);
-      onGoTo(next);
+      const next = onTurn(months, day.date, event.repeat);
+      if (next) setChosen({ month: next.slice(0, 7), date: next });
       return;
     }
     const step = steps[event.key];

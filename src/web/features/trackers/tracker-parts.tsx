@@ -3,7 +3,7 @@ import { CircleCheck, Info, TrendingUp, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { type Currency, formatMoney } from '@/shared/money';
 import type { OtherCurrency, Tracker, TrackerFigures } from '@/shared/trackers';
-import { Money, useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { ProgressBar } from '@/web/components/progress-bar';
 import { Badge } from '@/web/components/ui/badge';
 import { describeGone, describeProblem, linesOf } from './words';
@@ -12,7 +12,7 @@ import { describeGone, describeProblem, linesOf } from './words';
 export function useMoneyText(currency: Currency) {
   const isHidden = useAmountsHidden();
   return (cents: boolean) => (amount: number) =>
-    isHidden ? '••••' : formatMoney(amount, currency, { cents });
+    isHidden ? hiddenAmount : formatMoney(amount, currency, { cents });
 }
 
 /** How this month stands against the target, in words as well as in colour. */

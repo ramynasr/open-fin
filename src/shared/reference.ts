@@ -45,6 +45,8 @@ export const referenceSchema = z.object({
       systemKey: z.enum(systemCategories).nullable(),
     }),
   ),
+  /** For a new account, and the first where there are several. */
+  defaultCurrency: currencySchema,
   /** By name. */
   tags: z.array(z.object({ ...record, colour })),
   /** The most used ones first. */

@@ -131,6 +131,8 @@ export interface ReportRecords {
   accounts: readonly { id: string; name: string }[];
   categories: readonly ReportCategory[];
   tags: readonly { id: string; name: string; colour: Colour | null }[];
+  /** Whose section comes first. */
+  defaultCurrency?: Currency;
 }
 interface ReportCategory {
   id: string;
@@ -407,7 +409,7 @@ export function buildReport<Bucket extends ReportBucket>(
       [...(tallies.get(currency)?.periods.values() ?? [])].some((figure) =>
         sides.some((isShown) => isShown(figure)),
       );
-    const order = leadingFirst(has);
+    const order = leadingFirst(has, records.defaultCurrency);
     return { order, lead: order.find(has) ?? null };
   };
   const { order, lead } = leadOf(...own);

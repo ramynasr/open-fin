@@ -14,8 +14,14 @@ import { PrivacyProvider } from '@/web/components/money';
 import { invalidate } from '@/web/lib/invalidation';
 import { testId } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
-import { openPage, press, refusal } from '../records/testing';
+import { openPage as openAnyPage, press, refusal } from '../records/testing';
 import { noticesQuery, unreadQuery } from './queries';
+
+const openPage = (
+  path: string,
+  answer: Parameters<typeof openAnyPage>[1],
+  history = createMemoryHistory({ initialEntries: [path] }),
+) => openAnyPage(path, answer, history, { answersBell: true });
 
 afterEach(() => {
   cleanup();
@@ -316,6 +322,28 @@ describe('the list of notifications', () => {
     expect(document.activeElement).toBe(screen.getByRole('main'));
   });
 
+  it('has the focus on what led to the settings again after Back, and only then', async () => {
+    const { answer } = serve([notice(1)]);
+    const history = createMemoryHistory({ initialEntries: ['/settings', '/notifications'] });
+    openPage('/notifications', answer, history);
+    const opener = () => screen.findByRole('link', { name: 'Notification settings' });
+    await list();
+    expect(document.activeElement).toBe(document.body);
+    (await opener()).focus();
+    fireEvent.click(await opener());
+    await screen.findByRole('heading', { name: 'What you hear about' });
+    history.back();
+    await list();
+    await waitFor(async () => expect(document.activeElement).toBe(await opener()));
+    // Another way back to the list.
+    (document.activeElement as HTMLElement).blur();
+    history.back();
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Notifications' })).toBeNull());
+    history.forward();
+    await list();
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('marks one without a page of its own by pressing it', async () => {
     const { answer } = serve([notice(2, { link: null })]);
     const changes = openPage('/notifications', answer);
@@ -600,12 +628,43 @@ describe('the notification settings', () => {
     type('Dated within the last', '14');
     press('Save');
     expect((await within(dialog).findByRole('alert')).textContent).toBe('The days are not valid');
+    // Not in a message as well.
+    expect(screen.getAllByText('The days are not valid')).toHaveLength(1);
     expect(screen.getByLabelText<HTMLInputElement>('Dated within the last').value).toBe('14');
     press('Cancel');
     fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(changes).toHaveLength(1);
     expect(screen.getByText('7 days')).toBeTruthy();
+  });
+
+  it('still says that saving failed when the page with the form was left', async () => {
+    const server = serveSettings();
+    let refuse = (_: Response) => {};
+    const answer = new Promise<Response>((resolve) => {
+      refuse = resolve;
+    });
+    const history = createMemoryHistory({ initialEntries: ['/notifications', path] });
+    openPage(
+      path,
+      (request) => {
+        if (request.path === '/api/notifications') return { items: [], nextCursor: null };
+        return request.method === 'GET' ? server.answer(request) : answer;
+      },
+      history,
+    );
+    await change('Large expense');
+    type('Dated within the last', '14');
+    press('Save');
+    await screen.findByRole('button', { name: 'Saving…' });
+    history.back();
+    await screen.findByText('Nothing to tell yet');
+    refuse(refusal(400, 'validation', 'The days are not valid'));
+    expect(
+      await screen.findByText(
+        'The settings for “Large expense” were not saved. The days are not valid',
+      ),
+    ).toBeTruthy();
   });
 
   it('needs an account when only some are chosen', async () => {

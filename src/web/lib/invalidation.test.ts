@@ -32,6 +32,35 @@ it('marks what a feature shows and what depends on it, and nothing else', async 
   expect(outOfDate()).toEqual(['transactions', 'overview']);
 });
 
+it('waits for no query in the background, unless its own feature changed', async () => {
+  const client = new QueryClient();
+  const answer = Promise.withResolvers<number>();
+  let asked = 0;
+  const bell = featureQuery({
+    queryKey: ['notifications', 'unread'],
+    dependsOn: ['transactions'],
+    isBackground: true,
+    staleTime: Number.POSITIVE_INFINITY,
+    queryFn: () => {
+      asked += 1;
+      return asked === 1 ? 0 : answer.promise;
+    },
+  });
+  await client.fetchQuery(bell);
+  const stop = new QueryObserver(client, bell).subscribe(() => {});
+  await invalidate(client, 'transactions');
+  expect(asked, 'it is asked again all the same').toBe(2);
+  let isDone = false;
+  const own = invalidate(client, 'notifications').then(() => {
+    isDone = true;
+  });
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(isDone).toBe(false);
+  answer.resolve(1);
+  await own;
+  stop();
+});
+
 it('takes several features at once', async () => {
   const { client, outOfDate } = await setUp();
   await invalidate(client, 'accounts', 'payees');
@@ -48,6 +77,7 @@ it('marks the reference lists after a change to anything they hold', async () =>
       categories: [],
       tags: [],
       payees: [],
+      defaultCurrency: 'CAD',
     });
     await invalidate(client, feature);
     expect(client.getQueryState(['reference'])?.isInvalidated, feature).toBe(true);

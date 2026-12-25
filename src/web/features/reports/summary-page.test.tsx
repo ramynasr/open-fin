@@ -9,6 +9,7 @@ import { buildReport, drillQuery, reportLines, reportQuery, sumLines } from '@/s
 import { buildSummary, summaryQuery } from '@/shared/summary';
 import { App } from '@/web/app';
 import { PrivacyProvider } from '@/web/components/money';
+import { formatMonth } from '@/web/lib/date-text';
 import { testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 
@@ -390,6 +391,23 @@ describe('a year', () => {
     await settled();
     fireEvent.click(screen.getByRole('radio', { name: 'Month' }));
     await waitFor(() => expect(other.search().period).toBe('2025-12'));
+  });
+
+  it.each([
+    ['2026-05-17', '2026-04'],
+    ['2027-01-01', '2026-12'],
+    ['2028-02-29', '2028-01'],
+  ])('goes to the last full month from this year, also a chosen one, on %s', async (on, month) => {
+    vi.setSystemTime(new Date(`${on}T12:00:00`));
+    const asked = serve(base, undefined, on);
+    const page = open(`?period=${on.slice(0, 4)}`);
+    await screen.findByRole('heading', { level: 1, name: 'Year in review' });
+    await waitFor(() => expect(asked.some(({ path }) => path.endsWith('/summary'))).toBe(true));
+    fireEvent.click(screen.getByRole('radio', { name: 'Month' }));
+    await waitFor(() => expect(monthShown()).toContain(formatMonth(month)));
+    expect([page.search().per, page.search().period]).toEqual([undefined, undefined]);
+    const last = asked.filter(({ path }) => path.endsWith('/summary')).at(-1);
+    expect(last?.query).toEqual({});
   });
 
   it('has its months, and opens the lines of one', async () => {

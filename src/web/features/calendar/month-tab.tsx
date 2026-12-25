@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react';
 import { accountIdsText, type CalendarMonth, firstMonth, lastMonth } from '@/shared/calendar';
 import { periodOf, periodRange } from '@/shared/dates';
 import { MonthSwitcher } from '@/web/components/month-switcher';
@@ -10,6 +11,7 @@ import { Totals } from './entry-text';
 import { MonthDayPanel } from './month-day-panel';
 import { MonthAgenda, MonthGrid, MonthLegend } from './month-grid';
 import { useCalendarMonth, useNamedMonth } from './queries';
+import { useDayFocus } from './use-day-focus';
 
 interface MonthTabProps {
   search: CalendarSearch;
@@ -25,6 +27,7 @@ export function MonthTab({ search: asked, onChange }: MonthTabProps) {
   /** This month is without a name in the URL, so that the page turns with it. */
   const goTo = (next: string) =>
     onChange({ month: next === thisMonth ? undefined : next, ...noDay });
+  const { area, turn } = useDayFocus(answer, thisMonth, goTo);
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
@@ -39,17 +42,20 @@ export function MonthTab({ search: asked, onChange }: MonthTabProps) {
           />
         )}
       </div>
-      <Answer {...answer} label="Loading the calendar" onChange={onChange}>
-        {(data, isStale) => (
-          <Month
-            data={data}
-            search={isStale ? { ...search, ...noDay } : search}
-            isStale={isStale}
-            onChange={onChange}
-            onGoTo={goTo}
-          />
-        )}
-      </Answer>
+      <div {...area}>
+        <Answer {...answer} label="Loading the calendar" onChange={onChange}>
+          {(data, isStale) => (
+            <Month
+              data={data}
+              search={isStale ? { ...search, ...noDay } : search}
+              isStale={isStale}
+              onChange={onChange}
+              onGoTo={goTo}
+              onTurn={turn}
+            />
+          )}
+        </Answer>
+      </div>
     </div>
   );
 }
@@ -58,9 +64,10 @@ interface MonthProps extends MonthTabProps {
   data: CalendarMonth;
   isStale: boolean;
   onGoTo: (month: string) => void;
+  onTurn: ComponentProps<typeof MonthGrid>['onTurn'];
 }
 
-function Month({ data, isStale, search, onChange, onGoTo }: MonthProps) {
+function Month({ data, isStale, search, onChange, onGoTo, onTurn }: MonthProps) {
   const isNarrow = useMediaQuery('(width < 40rem)');
   const { nameOf } = useAccounts();
   const { whole, remember, finalFocus } = useDayOpener();
@@ -92,7 +99,7 @@ function Month({ data, isStale, search, onChange, onGoTo }: MonthProps) {
       {isNarrow ? (
         <MonthAgenda data={data} onOpenDay={openDay} />
       ) : (
-        <MonthGrid data={data} onOpenDay={openDay} onGoTo={onGoTo} />
+        <MonthGrid data={data} onOpenDay={openDay} onTurn={onTurn} />
       )}
       <MonthLegend />
       <p className="text-xs text-muted-foreground">

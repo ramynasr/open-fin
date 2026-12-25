@@ -19,6 +19,7 @@ const refetchInterval = 5 * 60_000;
 export const unreadQuery = featureQuery({
   queryKey: ['notifications', 'unread'],
   dependsOn: causes,
+  isBackground: true,
   queryFn: ({ signal }) => send(api.notifications.unread.$get({}, { init: { signal } })),
   refetchInterval,
 });
@@ -49,17 +50,17 @@ export const noticeSettingsQuery = featureQuery({
 /**
  * Sends a change and is pending until what the pages show has caught up, so that nothing looks done
  * before it is. After a failure they are asked for again too: it may be down to what they showed.
- * A double press sends one request.
+ * A double press sends one request. `onRefused` is for a form, which says itself why it failed.
  */
-function useChange<Variables>(change: (variables: Variables) => Promise<unknown>) {
+function useChange<Variables>(
+  change: (variables: Variables) => Promise<unknown>,
+  onRefused: (error: Error) => void = (error) => toast.error(error.message),
+) {
   const client = useQueryClient();
   const { press } = useOnePress();
   const mutation = useMutation({
     mutationFn: change,
-    onError(error) {
-      // The form says that itself, with what to do about it.
-      if (!isOutdated(error)) toast.error(error.message);
-    },
+    onError: onRefused,
     onSettled: () => invalidate(client, 'notifications'),
   });
   const mutate: typeof mutation.mutate = (...change) => press(() => mutation.mutate(...change));
@@ -98,7 +99,9 @@ export const usePause = () =>
 export const isOutdated = (error: Error | null) =>
   error instanceof ApiError && error.code === 'settings_outdated';
 
-export const useKindUpdate = () =>
-  useChange(({ kind, json }: { kind: string; json: KindUpdate }) =>
-    send(api.notifications.settings[':kind'].$patch({ param: { kind }, json })),
+export const useKindUpdate = (onRefused?: (error: Error) => void) =>
+  useChange(
+    ({ kind, json }: { kind: string; json: KindUpdate }) =>
+      send(api.notifications.settings[':kind'].$patch({ param: { kind }, json })),
+    onRefused,
   );

@@ -9,10 +9,12 @@ import {
 } from '../../../shared/calendar.ts';
 import { addDays, type DateRange, daysInRange } from '../../../shared/dates.ts';
 import { accountKinds } from '../../../shared/lists.ts';
+import { byCurrency } from '../../../shared/money.ts';
 import { project } from '../../../shared/projection.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { type BalancePoint, balancesOf } from '../../lib/ledger.ts';
+import { readPreferences } from '../../lib/preferences.ts';
 import { listOccurrences } from '../recurring/read.ts';
 import { listExpected } from '../refunds/read.ts';
 
@@ -40,6 +42,7 @@ export function readProjection(db: Db, query: ProjectionQuery, on: string): Proj
     balance: balances.get(id)?.[0]?.balance ?? 0,
     floor: kind === 'cash' ? 0 : kind === 'credit' && creditLimit !== null ? -creditLimit : null,
   }));
+  const order = byCurrency(readPreferences(db).currency);
   return {
     ...{ today: on, range, horizon },
     // A transfer is there twice, once for each side.
@@ -50,7 +53,7 @@ export function readProjection(db: Db, query: ProjectionQuery, on: string): Proj
       ...expected.filter((event) => query.overdue !== 'out' || !isOverdue(event)),
       ...entered,
       ...ids.flatMap((id) => knownBalances(id, balances.get(id) ?? [], entered)),
-    ]),
+    ]).toSorted((a, b) => order(a.currency, b.currency)),
   };
 }
 

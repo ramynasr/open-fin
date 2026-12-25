@@ -222,7 +222,7 @@ function Notes({ section: { range, accounts, partlySince }, asked }: Omit<Sectio
   if (!partlySince) return null;
   const counted = accounts.filter(({ counted }) => counted);
   const begins = counted.flatMap(({ start, since }) => (start !== null && since ? [since] : []));
-  const late = counted.filter(({ start, since }) => start === null && since);
+  const late = counted.filter(({ beginsLate }) => beginsLate);
   return (
     <div className="space-y-1 text-xs text-muted-foreground">
       {asked && asked < range.from && (
