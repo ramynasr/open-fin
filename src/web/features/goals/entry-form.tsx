@@ -82,6 +82,7 @@ export function EntryForm(props: EntryFormProps) {
   const { currency, id: goalId } = goal;
 
   const submit = handleSubmit(({ kind, ...values }) => {
+    remove.reset();
     if (!entry) {
       const json = { ...values, kind };
       return save.mutate(() =>
@@ -251,6 +252,7 @@ export function EntryForm(props: EntryFormProps) {
           destructive
           pending={remove.isPending}
           onConfirm={() => {
+            save.reset();
             const param = { goalId, entryId: entry.id };
             remove.mutate(() => send(api.goals[':goalId'].entries[':entryId'].$delete({ param })), {
               onSettled: () => setIsAsking(false),

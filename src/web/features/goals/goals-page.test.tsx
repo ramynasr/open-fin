@@ -364,6 +364,34 @@ it('lists every entry of a goal, and changes or deletes one', async () => {
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
+it('says why a withdrawal cannot be undone, and leaves it as it was', async () => {
+  const reason = 'This goal is completed. Reopen the goal to set more aside.';
+  const sent = open(
+    `/goals/${testId(200)}`,
+    {
+      goals: [bike({ status: 'completed', endedOn: '2026-05-12' })],
+      entries: [entry(211, { kind: 'withdraw_spent' })],
+    },
+    () => refusal(422, 'not_active', reason),
+  );
+  const table = await screen.findByRole('grid', { name: 'Contributions and withdrawals' });
+  await within(table).findByText('Everyday');
+  const list = table.textContent;
+  fireEvent.click(await within(table).findByText('Spent on the goal'));
+  const form = await screen.findByRole('dialog', { name: 'Spent on the goal: Bike' });
+  change(form, 'Amount', '10');
+  press('Save', form);
+  expect((await within(form).findByRole('alert')).textContent).toBe(reason);
+  press('Delete', form);
+  press('Delete entry', await screen.findByRole('alertdialog'));
+  await waitFor(() => expect(sent()).toHaveLength(2));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  // Once, though both were refused, and the form is still open.
+  expect((await within(form).findByRole('alert')).textContent).toBe(reason);
+  expect(table.textContent).toBe(list);
+  expect(sent().map(({ method }) => method)).toEqual(['PATCH', 'DELETE']);
+});
+
 it('says when an account no longer has what was set aside in it', async () => {
   const [account] = bike().accounts;
   const short = { ...account, balance: 5_000, available: -10_000 } as Goal['accounts'][number];

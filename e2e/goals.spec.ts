@@ -39,7 +39,7 @@ async function addGoal(page: Page, name: string, target: string) {
   return form;
 }
 
-test('a goal from the first dollar to the last', async ({ page, freshApp }) => {
+test('a goal from the first dollar to the last', async ({ page, freshApp, consoleErrors }) => {
   const { url } = freshApp;
   const before = await readSavings(page, url);
   const money = (amount: number) => formatMoney(amount, 'CAD');
@@ -101,6 +101,23 @@ test('a goal from the first dollar to the last', async ({ page, freshApp }) => {
   await expect(question).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Progress' })).toContainText('Completed on');
   await expect(page.getByRole('button', { name: 'Contribute' })).toHaveCount(0);
+
+  // A withdrawal that is undone would set money aside again, which a completed goal does not take.
+  const entries = page.getByRole('grid', { name: 'Contributions and withdrawals' });
+  await entries.getByText('Spent on the goal').click();
+  const withdrawal = page.getByRole('dialog', { name: 'Spent on the goal: Garden shed' });
+  await withdrawal.getByRole('textbox', { name: 'Amount' }).fill('100');
+  await withdrawal.getByRole('button', { name: 'Save' }).press('Enter');
+  const reason = 'This goal is completed. Reopen the goal to set more aside.';
+  await expect(withdrawal.getByRole('alert')).toHaveText(reason);
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 422')]);
+  await withdrawal.getByRole('button', { name: 'Cancel' }).press('Enter');
+  await page.getByRole('button', { name: 'Discard changes' }).press('Enter');
+  await expect(withdrawal).toHaveCount(0);
+  await expect(entries).toContainText('-$150.00');
+  await expect(progress).toHaveAttribute('aria-valuetext', '$150.00 of $500.00');
+  await act(page, 'Garden shed', 'Reopen');
+  await expect(page.getByRole('button', { name: 'Contribute' })).toBeVisible();
 });
 
 test('a goal cannot set aside more than its account has left', async ({
