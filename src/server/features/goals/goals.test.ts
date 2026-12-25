@@ -657,11 +657,12 @@ it('tells the plan what was bought from a goal, in the month of the purchase', a
 
 it('leaves out no more of a purchase than it counts as spending', async () => {
   const openWith = (name: string, includeInPlan = true) =>
-    make({ name, includeInPlan, opening: [{ accountId: savings, amount: 30_000 }] });
+    make({ name, includeInPlan, opening: [{ accountId: savings, amount: 33_000 }] });
   const goal = await openWith('Bike');
   const other = await openWith('Trip');
   const apart = await openWith('Not in the plan', false);
   const food = addCategory(db, 'Food').id;
+  const wages = addCategory(db, 'Wages', { kind: 'income' }).id;
   const moves = addCategory(db, 'Moves', { kind: 'transfer' }).id;
   const add = (amount: number, categoryId: string | null = food) =>
     addTransaction(db, { accountId: chequing, amount, categoryId, date: '2026-05-02' }).id;
@@ -680,21 +681,28 @@ it('leaves out no more of a purchase than it counts as spending', async () => {
   const hidden = add(-1_000);
   db.update(transactions).set({ excludeFromPlan: true }).where(eq(transactions.id, hidden)).run();
   await spend(hidden, 1_000);
+  const addSplit = (...parts: [amount: number, categoryId: string][]) => {
+    const parentId = add(parts.reduce((sum, [amount]) => sum + amount, 0));
+    for (const [amount, categoryId] of parts) {
+      db.insert(transactions)
+        .values({
+          ...{ accountId: chequing, amount, categoryId, date: '2026-05-02', parentId },
+          excludeFromPlan: categoryId === moves,
+        })
+        .run();
+    }
+    return parentId;
+  };
   // Of 60.00, 45.00 is spending: 50.00 less a refund of 5.00.
-  const split = add(-6_000);
-  for (const [amount, categoryId] of [
-    [-5_000, food],
-    [500, food],
-    [-1_500, moves],
-  ] as const) {
-    db.insert(transactions)
-      .values({
-        ...{ accountId: chequing, amount, categoryId, date: '2026-05-02', parentId: split },
-        excludeFromPlan: categoryId === moves,
-      })
-      .run();
-  }
+  const split = addSplit([-5_000, food], [500, food], [-1_500, moves]);
   await spend(split, 6_000);
+  // Income in the same transaction takes nothing off what was spent.
+  const mixed = addSplit([-5_000, food], [2_000, wages]);
+  await spend(mixed, 5_000);
+  // A transfer that the owner counts in the plan is spending there.
+  const counted = add(-2_000, moves);
+  db.update(transactions).set({ excludeFromPlan: false }).where(eq(transactions.id, counted)).run();
+  await spend(counted, 2_500);
 
   expect(goalsInPlan(db, '2026-05', today()).map((row) => [row.name, row.purchases])).toEqual([
     [
@@ -703,6 +711,8 @@ it('leaves out no more of a purchase than it counts as spending', async () => {
         { transactionId: small, amount: 3_000 },
         { transactionId: shared, amount: 4_000 },
         { transactionId: split, amount: 4_500 },
+        { transactionId: mixed, amount: 5_000 },
+        { transactionId: counted, amount: 2_000 },
       ],
     ],
     ['Trip', [{ transactionId: shared, amount: 1_000 }]],

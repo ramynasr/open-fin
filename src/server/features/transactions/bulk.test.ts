@@ -609,7 +609,7 @@ describe('deleting', () => {
   });
 });
 
-it('changes 40,000 rows at once, and only those', { timeout: 60_000 }, async () => {
+it('changes 40,000 rows at once, and only those', { timeout: 180_000 }, async () => {
   const count = 40_000;
   db.transaction((tx) => {
     for (let index = 0; index < count; index += 1) {

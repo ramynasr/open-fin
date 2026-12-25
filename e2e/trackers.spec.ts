@@ -6,6 +6,7 @@ import { addPeriods, periodOf, periodRange, today } from '../src/shared/dates';
 import { filterToParams } from '../src/shared/filters';
 import { formatMoney } from '../src/shared/money';
 import { inCurrency, readLines, spent } from './ledger';
+import { changeDatabase } from './register';
 import { expect, test } from './test';
 
 const thisMonth = periodOf(today(), 'month');
@@ -111,10 +112,10 @@ test('two categories with a target: this month, the average, the year and the li
 test('the lines of this month open in the register', async ({ page, freshApp }) => {
   // On the first days of a month the demo data may have none yet.
   const { ids } = readTracked(freshApp.databasePath, ['Dining']);
-  const db = openDatabase(freshApp.databasePath);
-  const accountId = addAccount(db, { name: 'Pocket' }).id;
-  addTransaction(db, { accountId, amount: -1234, date: today(), categoryId: ids[0] as string });
-  closeDatabase(db);
+  changeDatabase(freshApp.databasePath, (db) => {
+    const accountId = addAccount(db, { name: 'Pocket' }).id;
+    addTransaction(db, { accountId, amount: -1234, date: today(), categoryId: ids[0] as string });
+  });
   const { inMonth } = readTracked(freshApp.databasePath, ['Dining', 'Coffee and treats']);
   await page.goto(`${freshApp.url}/trackers`);
   await page.getByRole('link', { name: 'Eating out' }).click();
