@@ -1,9 +1,10 @@
 // Loads every feature, because each says itself what kinds of notice it has.
 import '../../server/app.ts';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { listSpent } from '../../server/features/trackers/service.ts';
 import { balanceSeries } from '../../server/lib/ledger.ts';
 import { checkNotices, startAfresh } from '../../server/lib/notices.ts';
-import { addDays } from '../../shared/dates.ts';
+import { addDays, periodOf } from '../../shared/dates.ts';
 import {
   accounts,
   notificationMarks as marks,
@@ -22,7 +23,10 @@ const unread = 3;
 export function seedNotifications({ db, today }: SeedContext) {
   const days = Array.from({ length: daysBack }, (_, index) => addDays(today, index - daysBack));
   db.insert(rules)
-    .values({ kind: 'low_balance', settings: lowBalance(db, days) })
+    .values([
+      { kind: 'low_balance', settings: lowBalance(db, days) },
+      { kind: 'tracker_target', settings: nearTarget(db, days) },
+    ])
     .run();
 
   for (const [index, day] of days.entries()) {
@@ -69,4 +73,22 @@ function lowBalance(db: SeedContext['db'], days: string[]) {
     .toSorted((a, b) => b.drop - a.drop)[0];
   if (!watched) throw new Error('The demo data has no account that holds money');
   return { amounts: { CAD: watched.limit, USD: 100_00 }, accountIds: [watched.id] };
+}
+
+/** 80 %, or the next lower percentage of its target that a tracker passed on one of these days. */
+function nearTarget(db: SeedContext['db'], days: string[]) {
+  const perDay = days.map((day) =>
+    listSpent(db, day).map(({ spent, target }) => (spent * 100) / target),
+  );
+  for (let percent = 80; percent > 0; percent -= 1) {
+    const isPassed = days.slice(1).some((day, index) => {
+      const isNewMonth = periodOf(day, 'month') !== periodOf(days[index] ?? day, 'month');
+      return perDay[index + 1]?.some(
+        (now, tracker) =>
+          now >= percent && (isNewMonth || (perDay[index]?.[tracker] ?? 0) < percent),
+      );
+    });
+    if (isPassed) return { percent };
+  }
+  return {};
 }

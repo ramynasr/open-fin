@@ -8,6 +8,7 @@ import { seedBase } from './base.ts';
 import { randomFor } from './index.ts';
 import { seedNotifications } from './notifications.ts';
 import { seedRecurring } from './recurring.ts';
+import { seedTrackers } from './trackers.ts';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -22,6 +23,7 @@ describe.each(['2026-12-24', '2026-12-31', '2027-01-01', '2027-03-31', '2027-08-
     const db = openDatabase(':memory:');
     seedBase({ db, today, random: randomFor('base') });
     seedRecurring({ db, today, random: randomFor('recurring') });
+    seedTrackers({ db, today, random: randomFor('trackers') });
     seedNotifications({ db, today, random: randomFor('notifications') });
     vi.useRealTimers();
     const notices = db.all<{ kind: string; body: string; day: string; isRead: number }>(
