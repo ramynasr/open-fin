@@ -1,0 +1,57 @@
+import { type ChildProcess, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
+import { type AddressInfo, createServer } from 'node:net';
+import { join } from 'node:path';
+
+export const scratch = 'data/e2e';
+export const templateDatabase = join(scratch, 'template.db');
+
+export async function freePort(): Promise<number> {
+  const probe = createServer().listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const { port } = probe.address() as AddressInfo;
+  probe.close();
+  await once(probe, 'close');
+  return port;
+}
+
+/** Runs a package script in its own process group, so that stopping it stops its children too. */
+export function run(script: string, env: Record<string, string>) {
+  const child = spawn('pnpm', [script], {
+    env: { ...process.env, OPENFIN_HOST: '', OPENFIN_ALLOWED_HOSTS: '', ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: true,
+  });
+  let output = '';
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on('data', (chunk) => {
+      output += chunk;
+    });
+  }
+  return { child, output: () => output };
+}
+
+export async function stop(child: ChildProcess) {
+  if (child.exitCode !== null || child.signalCode !== null || !child.pid) return;
+  const exited = once(child, 'exit');
+  process.kill(-child.pid, 'SIGTERM');
+  await exited;
+}
+
+/** Starts the built app on a free port, with a fresh copy of the seeded database. */
+export async function startApp(name: string) {
+  const folder = join(scratch, name);
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+  const databasePath = join(folder, 'openfin.db');
+  copyFileSync(templateDatabase, databasePath);
+
+  const port = await freePort();
+  const { child, output } = run('start', { API_PORT: String(port), OPENFIN_DB: databasePath });
+  await new Promise<void>((resolve, reject) => {
+    child.stdout.on('data', () => output().includes('is listening on') && resolve());
+    child.once('exit', () => reject(new Error(`pnpm start ended early:\n${output()}`)));
+  });
+  return { url: `http://127.0.0.1:${port}`, databasePath, stop: () => stop(child) };
+}

@@ -1,8 +1,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { HTTPException } from 'hono/http-exception';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { createApp } from './app.ts';
+import { validate } from './lib/validate.ts';
 
 describe('API', () => {
   const app = createApp();
@@ -32,6 +35,92 @@ describe('API', () => {
   });
 });
 
+describe('errors raised by a feature', () => {
+  const app = createApp();
+  app.get('/api/conflict', () => {
+    throw new HTTPException(409, { message: 'That name is taken' });
+  });
+  app.post('/api/tags', validate('json', z.object({ name: z.string() })), (c) =>
+    c.json(c.req.valid('json')),
+  );
+  const post = (body: string) =>
+    app.request('/api/tags', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body,
+    });
+
+  it('keep their own status', async () => {
+    const res = await app.request('/api/conflict');
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: { code: 'conflict', message: 'That name is taken' },
+    });
+  });
+
+  it('list what failed validation', async () => {
+    const res = await post('{"name":5}');
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      error: { code: 'validation', details: [{ path: ['name'] }] },
+    });
+  });
+
+  it('report a malformed body', async () => {
+    const res = await post('{');
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: { code: 'bad_request' } });
+  });
+
+  it('let a valid body through', async () => {
+    expect(await (await post('{"name":"trip"}')).json()).toEqual({ name: 'trip' });
+  });
+});
+
+describe('requests from other sites', () => {
+  const app = createApp({ allowedHosts: ['fin.home.example', '::1'] });
+  app.post('/api/things', (c) => c.json({ saved: true }));
+  const statusFor = async (headers: Record<string, string>, method = 'GET', path = '/api/health') =>
+    (await app.request(path, { method, headers })).status;
+
+  it.each([
+    'localhost:8787',
+    '127.0.0.1:8787',
+    '[::1]:8787',
+    'fin.home.example',
+    'FIN.home.example',
+  ])('answers to the host %s', async (host) => expect(await statusFor({ host })).toBe(200));
+
+  it.each(['evil.example', 'localhost.evil.example', 'evil.example:8787', 'not a host'])(
+    'refuses the host %s',
+    async (host) => expect(await statusFor({ host })).toBe(403),
+  );
+
+  it('says how to allow a refused host', async () => {
+    const res = await app.request('/api/health', { headers: { host: 'nas.local' } });
+    expect((await res.json()).error).toMatchObject({
+      code: 'forbidden',
+      message: expect.stringContaining('OPENFIN_ALLOWED_HOSTS'),
+    });
+  });
+
+  it('refuses a form posted by another site', async () => {
+    const form = { 'content-type': 'application/x-www-form-urlencoded', host: 'localhost' };
+    const send = (extra: Record<string, string>) =>
+      statusFor({ ...form, ...extra }, 'POST', '/api/things');
+    expect(await send({ origin: 'https://evil.example' })).toBe(403);
+    expect(await send({ origin: 'http://localhost:3000', 'sec-fetch-site': 'same-site' })).toBe(
+      403,
+    );
+    expect(await send({ origin: 'http://localhost' })).toBe(200);
+    expect(await send({ 'sec-fetch-site': 'same-origin' })).toBe(200);
+  });
+
+  it('accepts a change from a script, which sends no browser headers', async () => {
+    expect(await statusFor({}, 'POST', '/api/things')).toBe(200);
+  });
+});
+
 describe('built web app', () => {
   let webRoot: string;
 
@@ -56,6 +145,7 @@ describe('built web app', () => {
 
   it('does not answer an unknown API path or a missing file with the page', async () => {
     const app = createApp({ webRoot });
+    expect((await app.request('/api')).status).toBe(404);
     expect((await app.request('/api/nope')).status).toBe(404);
     expect((await app.request('/assets/gone.js')).status).toBe(404);
   });

@@ -57,3 +57,15 @@ test('the theme follows the system until one is chosen, then persists', async ({
   await expect(page.getByRole('button', { name: 'Use dark theme' })).toBeVisible();
   await expect(page.locator('html')).not.toHaveClass('dark');
 });
+
+test('the theme follows a system change while the page is open', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Use dark theme' })).toBeVisible();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveClass('dark');
+  await page.getByRole('button', { name: 'Use light theme' }).click();
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).not.toHaveClass('dark');
+});

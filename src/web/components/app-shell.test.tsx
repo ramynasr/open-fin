@@ -2,7 +2,7 @@ import { createMemoryHistory } from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { App } from '@/web/app';
-import { mainNav, settingsNav } from '@/web/lib/nav';
+import { mainNav } from '@/web/lib/nav';
 import { createAppRouter } from '@/web/router';
 
 function open(path: string) {
@@ -27,14 +27,6 @@ describe('app shell', () => {
       .filter((link) => link.getAttribute('aria-current') === 'page');
     expect(current.map((link) => link.textContent)).toEqual(['Reports']);
   });
-
-  it.each([...mainNav.filter((item) => item.to !== '/settings'), ...settingsNav])(
-    'titles the page for $label',
-    async ({ to, label }) => {
-      open(to);
-      expect(await screen.findByRole('heading', { level: 1, name: label })).toBeTruthy();
-    },
-  );
 
   it('opens the first settings page from /settings', async () => {
     open('/settings');

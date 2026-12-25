@@ -4,6 +4,12 @@
 /coverage/
 /test-results/
 /playwright-report/
+# Databases and their side files, wherever they are
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+
 .env
 .env.*
 *.log

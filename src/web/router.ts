@@ -1,5 +1,6 @@
 import { createRouter, type RouterHistory } from '@tanstack/react-router';
-import { ErrorState, LoadingState } from '@/web/components/states';
+import { RouteError } from '@/web/components/route-error';
+import { LoadingState } from '@/web/components/states';
 import { routeTree } from './routeTree.gen';
 
 export function createAppRouter(history?: RouterHistory) {
@@ -9,7 +10,7 @@ export function createAppRouter(history?: RouterHistory) {
     defaultPreload: 'intent',
     scrollRestoration: true,
     defaultPendingComponent: LoadingState,
-    defaultErrorComponent: ({ reset }) => ErrorState({ onRetry: reset }),
+    defaultErrorComponent: RouteError,
   });
 }
 

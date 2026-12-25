@@ -29,7 +29,7 @@ Requires Node 26 and pnpm 10.
 ```
 pnpm install
 pnpm seed      # optional: build a demo database with synthetic data
-pnpm dev       # web on http://localhost:5173, API on http://localhost:8787
+pnpm dev       # web on http://localhost:5173, API on http://localhost:8788
 ```
 
 Production: `pnpm build && pnpm start`, then open http://localhost:8787.
@@ -37,15 +37,15 @@ Production: `pnpm build && pnpm start`, then open http://localhost:8787.
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `5173` | Web port in development |
-| `API_PORT` | `8787` | API port; in production it serves the web app too |
-| `HOST` | `127.0.0.1` | Address to listen on. There is no login yet, so keep the default |
+| `API_PORT` | `8788` in development, `8787` in production | API port; in production it serves the web app too |
+| `OPENFIN_HOST` | `127.0.0.1` | Address to listen on. There is no login yet, so keep the default |
+| `OPENFIN_ALLOWED_HOSTS` | | Extra host names to answer to, separated by commas |
 | `OPENFIN_DB` | `./data/openfin.db` | Database file |
 
 ## Develop
 
 Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) first. Run `pnpm exec playwright install chromium`
-once before the first `pnpm e2e`, and stop `pnpm dev` while it runs: Vite allows one development
-server per checkout. Every change must pass:
+once before the first `pnpm e2e`. Every change must pass:
 
 ```
 pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm e2e

@@ -1,23 +1,52 @@
 import { describe, expect, it } from 'vitest';
-import { readEnv } from './env.ts';
+import { apiUrl, readEnv } from './env.ts';
 
 describe('readEnv', () => {
   it('listens on this machine only by default', () => {
-    expect(readEnv({})).toEqual({
+    expect(readEnv({ NODE_ENV: 'production' })).toEqual({
       host: '127.0.0.1',
+      allowedHosts: ['127.0.0.1'],
       webPort: 5173,
       apiPort: 8787,
       databasePath: './data/openfin.db',
     });
   });
 
+  it('keeps the development API off the port of an installed copy', () => {
+    expect(readEnv({}).apiPort).toBe(8788);
+  });
+
   it('reads overrides', () => {
     expect(
-      readEnv({ HOST: '0.0.0.0', PORT: '5201', API_PORT: '5301', OPENFIN_DB: '/tmp/a.db' }),
-    ).toEqual({ host: '0.0.0.0', webPort: 5201, apiPort: 5301, databasePath: '/tmp/a.db' });
+      readEnv({
+        OPENFIN_HOST: '0.0.0.0',
+        OPENFIN_ALLOWED_HOSTS: 'nas.local, fin.home.example,',
+        PORT: '5201',
+        API_PORT: '5301',
+        OPENFIN_DB: '/tmp/a.db',
+      }),
+    ).toEqual({
+      host: '0.0.0.0',
+      allowedHosts: ['0.0.0.0', 'nas.local', 'fin.home.example'],
+      webPort: 5201,
+      apiPort: 5301,
+      databasePath: '/tmp/a.db',
+    });
   });
 
   it.each(['abc', '0', '70000', '80.5'])('rejects the port %s by name', (port) => {
     expect(() => readEnv({ API_PORT: port })).toThrow(/API_PORT/);
+  });
+});
+
+describe('apiUrl', () => {
+  it.each([
+    ['127.0.0.1', 'http://127.0.0.1:8788'],
+    ['0.0.0.0', 'http://127.0.0.1:8788'],
+    ['::', 'http://127.0.0.1:8788'],
+    ['192.168.1.20', 'http://192.168.1.20:8788'],
+    ['::1', 'http://[::1]:8788'],
+  ])('reaches a server listening on %s', (host, url) => {
+    expect(apiUrl({ ...readEnv({}), host })).toBe(url);
   });
 });

@@ -22,6 +22,8 @@ import { tagsRoutes } from './features/tags/routes.ts';
 import { trackersRoutes } from './features/trackers/routes.ts';
 import { transactionsRoutes } from './features/transactions/routes.ts';
 import { transfersRoutes } from './features/transfers/routes.ts';
+import { handleError } from './lib/errors.ts';
+import { onlyHosts, onlySameOrigin } from './lib/same-site.ts';
 
 /** Every feature router is mounted here once. Features add endpoints in their own routes.ts. */
 const api = new Hono()
@@ -56,18 +58,20 @@ export type AppType = typeof routes;
 export interface AppOptions {
   /** Folder holding the built web app. Left out in development, where Vite serves it. */
   webRoot?: string;
+  /** Host names to answer to, besides this machine's own. */
+  allowedHosts?: string[];
 }
 
-export function createApp({ webRoot }: AppOptions = {}) {
-  const app = new Hono().route('/', routes);
+export function createApp({ webRoot, allowedHosts = [] }: AppOptions = {}) {
+  const app = new Hono().use(onlyHosts(allowedHosts), onlySameOrigin).route('/', routes);
 
   if (webRoot) {
     app.use(serveStatic({ root: webRoot }));
     const page = serveStatic({ root: webRoot, path: 'index.html' });
     app.get('*', (c, next) => {
       const { path } = c.req;
-      const isClientRoute = !path.startsWith('/api/') && extname(path) === '';
-      return isClientRoute ? page(c, next) : next();
+      const isApi = path === '/api' || path.startsWith('/api/');
+      return isApi || extname(path) !== '' ? next() : page(c, next);
     });
   }
 
@@ -77,12 +81,6 @@ export function createApp({ webRoot }: AppOptions = {}) {
       404,
     ),
   );
-  app.onError((error, c) => {
-    console.error(error);
-    return c.json(
-      { error: { code: 'internal', message: 'Something went wrong on the server' } },
-      500,
-    );
-  });
+  app.onError(handleError);
   return app;
 }

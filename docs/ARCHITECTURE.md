@@ -49,6 +49,26 @@ A feature owns `src/shared/<feature>.ts`, `src/server/features/<feature>/`,
 `src/web/features/<feature>/`, its route files, its seed module and its e2e spec. Anything
 outside that is a shared hotspot: change it only when the roadmap entry says so.
 
+- `@/` points to `src/` in web code, for example `@/shared/money` or `@/web/components/ui/button`.
+  Node runs the server and `src/db` directly and does not know the alias, so code there, and
+  anything it imports from `src/shared`, uses relative imports with `.ts` extensions.
+- `src/web/routeTree.gen.ts` is generated from the route files and git-ignored. `pnpm typecheck`,
+  `dev`, `build` and `test` each write it. Never edit or commit it.
+
+## Environment
+
+`src/server/env.ts` reads these; nothing else reads `process.env` for settings.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `5173` | Web port in development |
+| `API_PORT` | `8788` in development, `8787` in production | API port; production serves the web app from it too |
+| `OPENFIN_DB` | `./data/openfin.db` | Database file |
+| `OPENFIN_HOST` | `127.0.0.1` | Address to listen on |
+| `OPENFIN_ALLOWED_HOSTS` | none | Extra host names to answer to, separated by commas |
+
+Requests for any other host name are refused, and so are changes sent by another site's page.
+
 ## Domain rules every feature relies on
 
 - **Money**: integer minor units (cents) in `INTEGER` columns, bank-native sign: negative is
@@ -78,6 +98,8 @@ outside that is a shared hotspot: change it only when the roadmap entry says so.
 
 - Routes live under `/api/<feature>`; JSON in, JSON out; zod-validated with
   `@hono/zod-validator`; schemas come from `src/shared/<feature>.ts`.
+- Validate with `validate(target, schema)` from `src/server/lib/validate.ts`, a `zValidator` whose
+  failures use the error shape below. A thrown `HTTPException` is converted to it as well.
 - Errors: `{ error: { code, message, details? } }` with 400 (validation), 404, 409 (conflict),
   422 (business rule). Use the `fail()` helper.
 - Lists that can grow (transactions) are cursor-paginated: `{ items, nextCursor }`.
@@ -104,7 +126,7 @@ pnpm typecheck    # tsc --noEmit
 pnpm lint         # biome check
 pnpm test         # vitest run (unit + API)
 pnpm build        # vite build
-pnpm e2e          # playwright, against a seeded scratch database
+pnpm e2e          # playwright, against the built app and seeded scratch databases
 ```
 
 - Pure domain logic (money, recurrence, matching, plan math, report aggregation) gets unit tests
@@ -112,6 +134,16 @@ pnpm e2e          # playwright, against a seeded scratch database
 - API routes are tested in-process with `app.request()` against an in-memory database that runs
   the real migrations.
 - Each feature adds one Playwright spec covering its acceptance checks with seeded data.
+- Specs import `test` and `expect` from `e2e/test.ts`, never from `@playwright/test`. It gives each
+  Playwright worker its own server on a free port and its own copy of the seeded database, so
+  specs may change data while others run. Never use a fixed port or a shared file.
+- Specs in the same worker still share that copy, one after another. A spec creates the records it
+  changes, under names no other spec uses, and does not assert totals that another spec could
+  move. Seed code closes the database, because only the main file is copied.
+- `page.goto('/path')` opens the built app. Routes that exist only in development are opened
+  through the `devUrl` fixture.
+- Run the gates from a fresh clone of the branch before opening a PR, so that the committed tree
+  is what gets tested: `git clone --branch <branch> . <temp folder>`.
 - Test data is synthetic. Real financial data never enters the repository.
 
 ## Schema changes

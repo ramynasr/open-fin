@@ -3,7 +3,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
-import { readEnv } from './src/server/env.ts';
+import { apiUrl, readEnv } from './src/server/env.ts';
 import routes from './tsr.config.json' with { type: 'json' };
 
 const env = readEnv(process.env);
@@ -28,11 +28,12 @@ export default defineConfig({
   build: { outDir: '../../dist', emptyOutDir: true },
   server: {
     host: env.host,
+    allowedHosts: env.allowedHosts,
     port: env.webPort,
     strictPort: true,
     // Vite can serve any file in the repository by default, which would include the database.
     fs: { allow: [fromRepo('./src'), fromRepo('./node_modules')] },
-    proxy: { '/api': `http://127.0.0.1:${env.apiPort}` },
+    proxy: { '/api': apiUrl(env) },
   },
   test: {
     root: '.',
