@@ -521,6 +521,28 @@ describe('what an answer says', () => {
     expect(await at('2026-03-22')).toMatchObject({ expected: -130_000, edited: false });
   });
 
+  it('reads kind and exclusions from the series, also for what is paid', async () => {
+    const { id } = await create();
+    pay('2026-03-15');
+    keepUp(db, today);
+    await change('2026-04-15', { notes: 'By post' });
+    const changes = { kind: 'subscription', excludeFromPlan: true, amount: -120_000 };
+    await call('PATCH', `/${id}`, changes);
+    const { kind, excludeFromPlan } = await at('2026-03-15');
+    expect({ kind, excludeFromPlan }).toEqual({ kind: 'subscription', excludeFromPlan: true });
+    // With only a note it keeps its date, and follows the amount.
+    expect(await at('2026-04-15')).toMatchObject({ edited: true, amount: -120_000 });
+  });
+
+  it('needs the date as well to repair a damaged start', async () => {
+    const { id } = await create();
+    db.run(sql`update recurring_series set start_date = '2026-02-31' where id = ${id}`);
+    await call('PATCH', `/${id}`, { schedule: on(16) });
+    expect((await seriesNow(id)).problem).toBe('schedule_unreadable');
+    await call('PATCH', `/${id}`, { startDate: '2026-03-16' });
+    expect(await seriesNow(id)).toMatchObject({ problem: null, next: { dueDate: '2026-03-16' } });
+  });
+
   it('has the exclusions, and the last day for which dates are made', async () => {
     await create({ excludeFromReports: true });
     expect(await answer({ from: '2030-01-01', to: '2030-12-31' })).toEqual({
