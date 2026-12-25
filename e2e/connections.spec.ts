@@ -53,7 +53,7 @@ test.afterEach(async ({ page }) => {
   expect(overflow).toBe(0);
 });
 
-test('two accounts sync, and a second sync adds only what is new', async ({ page }) => {
+test('two accounts sync, and a second sync adds only what is new', async ({ page, freshApp }) => {
   await connect(page, 'demo');
   await expect(card(page).getByRole('button', { name: 'Sync now' })).toBeDisabled();
   await chooseAccount(page, 'Day to Day 4821', 'Everyday Chequing');
@@ -86,8 +86,9 @@ test('two accounts sync, and a second sync adds only what is new', async ({ page
   await expect(runs).toHaveCount(2);
   await expect(runs.first()).toContainText('1 new transaction · 1 row waiting · 1 request');
 
-  await page.goto('/transactions?q=dapper+marmot');
-  await expect(page.getByText('Dapper Marmot Cafe').filter({ visible: true })).toHaveCount(1);
+  // The demo data was at this café before, but never for a dollar.
+  await page.goto(`${freshApp.url}/transactions?q=dapper+marmot`);
+  await expect(page.getByText(/\D1\.00$/).filter({ visible: true })).toHaveCount(1);
 });
 
 test('a sync that fails says why, and can be tried again', async ({ page }) => {

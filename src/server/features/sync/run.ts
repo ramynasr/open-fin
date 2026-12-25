@@ -199,7 +199,13 @@ function saveResult(
       waiting.push({
         ...{ linkId, host, currency, since, until: today(), balance, rows },
         ...(isDayComplete && { postedThatDay }),
-        stillPending: sent.filter((row) => row.pending && !rows.includes(row)),
+        stillPending: stillPending({
+          sent,
+          rows,
+          before: latestRows(linkId, handedOver, earlier),
+          host,
+          isAffected,
+        }),
       });
       // After a problem some rows may be missing, so the next sync starts from the same day.
       if (isAffected) continue;
@@ -236,6 +242,34 @@ function saveResult(
   });
 }
 
+/**
+ * The pending rows that are not in `rows`, as nothing about them changed. When an answer may lack some,
+ * those it does not have count too, unless a row that posted has the amount: that one can be it.
+ */
+function stillPending({
+  sent,
+  rows,
+  before,
+  host,
+  isAffected,
+}: {
+  sent: SyncRow[];
+  rows: SyncRow[];
+  before: SyncRow[];
+  host: string;
+  isAffected: boolean;
+}): SyncRow[] {
+  const still = sent.filter((row) => row.pending && !rows.includes(row));
+  if (!isAffected) return still;
+  const seen = new Set(sent.map(({ externalId }) => externalId));
+  const posted = new Set(rows.filter(({ pending }) => !pending).map(({ amount }) => amount));
+  const lacking = before.filter(
+    ({ pending, externalId, amount }) =>
+      pending && externalId.startsWith(`${host}/`) && !seen.has(externalId) && !posted.has(amount),
+  );
+  return [...still, ...lacking];
+}
+
 const keyOf = (row: SyncRow) =>
   JSON.stringify([row.date, row.amount, row.description, row.payee, row.pending]);
 
@@ -258,6 +292,15 @@ function knownRows(linkId: string, handedOver: Record<string, SyncRow[]>, waitin
     for (const [id, version] of versions(account.rows)) known.set(id, version);
   }
   return known;
+}
+
+/** The same as `knownRows`, as rows. */
+function latestRows(linkId: string, handedOver: Record<string, SyncRow[]>, waiting: Waiting) {
+  const waits = waiting.flatMap(({ accounts }) =>
+    accounts.filter((account) => account.linkId === linkId).flatMap(({ rows }) => rows),
+  );
+  const all = [...(handedOver[linkId] ?? []), ...waits];
+  return [...new Map(all.map((row) => [row.externalId, row])).values()];
 }
 
 /** The rows of ids that are new or no longer what they last were, each once. */
