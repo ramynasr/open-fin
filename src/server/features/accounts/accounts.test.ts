@@ -2,6 +2,8 @@ import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   accountBalanceAnchors as anchors,
+  goalEntries,
+  goals,
   importTombstones,
   recurringOccurrences,
   recurringSeries,
@@ -472,6 +474,57 @@ async function changedBy(work: () => Promise<unknown>): Promise<string[]> {
   stop();
   return changed;
 }
+
+describe('money set aside for goals', () => {
+  function addGoal(accountId: string, amount: number) {
+    const values = { name: 'Bike', targetAmount: 50_000, startDate: '2026-03-01', accountId };
+    const goalId = db.insert(goals).values(values).returning().get().id;
+    const row = { goalId, accountId, date: '2026-03-01' };
+    db.insert(goalEntries)
+      .values([
+        { ...row, kind: 'opening', amount },
+        { ...row, kind: 'withdraw_spent', amount: 1_000 },
+      ])
+      .run();
+  }
+
+  it('is taken off what is available, and not off the balance', async () => {
+    const id = await create({ openingBalance: 20_000, openingDate: '2026-01-01' });
+    await create({ name: 'Other', openingBalance: 500, openingDate: '2026-01-01' });
+    addGoal(id, 6_000);
+    addGoal(id, 3_000);
+    const expected = { balance: 20_000, setAside: 7_000, available: 13_000 };
+    expect((await detail(id)).account).toMatchObject({ ...expected, goals: ['Bike', 'Bike'] });
+    const [group] = (await list()).groups;
+    expect(group?.accounts).toMatchObject([expected, { setAside: 0, available: 500, goals: [] }]);
+    expect(group?.subtotals).toEqual([{ currency: 'CAD', balance: 20_500 }]);
+  });
+
+  it('names no goal that only takes its contributions from it, as it would lose nothing', async () => {
+    const [id, other] = [await create(), await create({ name: 'Other' })];
+    addGoal(id, 6_000);
+    db.update(goals).set({ accountId: other }).run();
+    expect((await detail(other)).account.goals).toEqual([]);
+    expect((await detail(id)).account.goals).toEqual(['Bike']);
+    // Both keep their currency for it all the same.
+    for (const account of [id, other]) {
+      expect((await call('PATCH', `/${account}`, { currency: 'USD' })).status).toBe(422);
+    }
+  });
+
+  it('keeps the currency and the kind of the account, until it is deleted', async () => {
+    const id = await create();
+    addGoal(id, 6_000);
+    for (const change of [{ currency: 'USD' }, { type: 'credit_card' }]) {
+      const { status, body } = await call('PATCH', `/${id}`, change);
+      expect([status, body.error.code]).toEqual([422, 'used_by_goals']);
+    }
+    expect((await call('PATCH', `/${id}`, { type: 'savings', name: 'New' })).status).toBe(200);
+    expect((await call('DELETE', `/${id}`, { name: 'New' })).status).toBe(204);
+    expect(db.select().from(goalEntries).all()).toEqual([]);
+    expect(db.select().from(goals).all()).toMatchObject([{ name: 'Bike', accountId: null }]);
+  });
+});
 
 describe('deleting', () => {
   it('needs the exact name', async () => {

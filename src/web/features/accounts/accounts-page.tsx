@@ -103,6 +103,7 @@ export function AccountsPage() {
           <>
             <Money amount={account.balance} currency={account.currency} className="font-semibold" />
             <CreditLeft account={account} />
+            <LeftByGoals account={account} />
           </>
         ),
       },
@@ -247,6 +248,15 @@ function CreditLeft({ account }: { account: Account }) {
   );
 }
 
+function LeftByGoals({ account: { setAside, available, currency } }: { account: Account }) {
+  if (setAside === 0) return null;
+  return (
+    <span className="block whitespace-normal text-xs text-muted-foreground">
+      <Money amount={available} currency={currency} className="text-foreground" /> available
+    </span>
+  );
+}
+
 function Trend({ values }: { values: readonly (number | null)[] }) {
   return (
     <span className="block h-7">
@@ -267,6 +277,7 @@ function AccountCard({ account, actions }: { account: ListedAccount; actions: Re
         <div className="min-w-0 flex-1 text-xs text-muted-foreground">
           <p className="truncate">{describeAccount(account)}</p>
           <CreditLeft account={account} />
+          <LeftByGoals account={account} />
         </div>
         <span className="w-16 shrink-0">
           <Trend values={trend} />

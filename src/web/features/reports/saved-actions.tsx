@@ -1,20 +1,14 @@
-import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { Bookmark, ChevronDown, Download } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
-import { z } from 'zod';
 import { foldName } from '@/shared/names';
-import { recordName } from '@/shared/records';
 import type { SavedReport, SavedReportConfig, SavedReportUpdate } from '@/shared/saved-reports';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
-import { Field } from '@/web/components/field';
-import { FormDialog } from '@/web/components/form-dialog';
+import { NameDialog } from '@/web/components/name-dialog';
 import { Button, buttonVariants } from '@/web/components/ui/button';
-import { Checkbox } from '@/web/components/ui/checkbox';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,8 +16,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/web/components/ui/dropdown-menu';
-import { Input } from '@/web/components/ui/input';
-import { ApiError, api, send } from '@/web/lib/api';
+import { api, send } from '@/web/lib/api';
 import { exportUrl, savedReportsQuery } from './queries';
 import { isSameReport, type ReportSearch, type ReportState, searchFor } from './report-search';
 
@@ -70,57 +63,7 @@ export function copyName(name: string, taken: readonly string[]): string {
   }
 }
 
-const formSchema = z.object({ name: recordName, pinned: z.boolean() });
-
-interface SaveDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  title: string;
-  name: string;
-  pinned: boolean;
-  /** Until this is done the dialog stays open, and the page behind it is up to date by then. */
-  save: (values: z.infer<typeof formSchema>) => Promise<unknown>;
-  finalFocus?: () => HTMLElement | null;
-}
-
-/** Asks for the name of a report. Give it another `key` each time it opens. */
-function SaveDialog({ title, name, pinned, save, ...dialog }: SaveDialogProps) {
-  const { register, handleSubmit, formState, watch, setValue } = useForm({
-    defaultValues: { name, pinned },
-    resolver: zodResolver(formSchema),
-  });
-  const { change } = useSavedChange();
-  const isTaken = change.error instanceof ApiError && change.error.code === 'name_taken';
-  const submit = handleSubmit((values) =>
-    change.mutate(() => save(values), { onSuccess: () => dialog.onOpenChange(false) }),
-  );
-  return (
-    <FormDialog
-      {...dialog}
-      title={title}
-      size="sm"
-      onSubmit={submit}
-      pending={change.isPending}
-      dirty={formState.isDirty}
-      errors={change.error && !isTaken ? [change.error.message] : []}
-    >
-      <Field
-        label="Name"
-        error={formState.errors.name?.message ?? (isTaken && change.error?.message)}
-      >
-        {(tied) => <Input autoComplete="off" {...register('name')} {...tied} />}
-      </Field>
-      {/* biome-ignore lint/a11y/noLabelWithoutControl: the checkbox is the control */}
-      <label className="flex items-center gap-2">
-        <Checkbox
-          checked={watch('pinned')}
-          onCheckedChange={(isOn) => setValue('pinned', isOn, { shouldDirty: true })}
-        />
-        Pin it to the top of Reports
-      </label>
-    </FormDialog>
-  );
-}
+const pinLabel = 'Pin it to the top of Reports';
 
 type Shown = 'create' | 'rename' | 'delete';
 
@@ -222,9 +165,10 @@ export function useSavedReportMenu(
     dialogs: (config?: SavedReportConfig) => (
       <>
         {shown?.name === 'create' && config && (
-          <SaveDialog
+          <NameDialog
             key={shown.key}
             {...props}
+            pinLabel={pinLabel}
             finalFocus={finalFocus}
             title={shown.report ? 'Save as a new report' : 'Save this report'}
             name={shown.report ? copyName(shown.report.name, names) : ''}
@@ -241,9 +185,10 @@ export function useSavedReportMenu(
           />
         )}
         {shown?.name === 'rename' && shown.report && (
-          <SaveDialog
+          <NameDialog
             key={shown.key}
             {...props}
+            pinLabel={pinLabel}
             finalFocus={finalFocus}
             title="Rename the report"
             name={shown.report.name}
