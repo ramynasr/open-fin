@@ -688,6 +688,22 @@ it('refuses a column for a currency there is none of', async () => {
   }
 });
 
+it('says which rows are skipped for an id that the bank can have used again', async () => {
+  const first = statement([['1', '2026-03-02', '-5.00', 'TINY KETTLE']]);
+  const later = statement([['1', '2026-03-20', '-5.00', 'TINY KETTLE']]);
+  await importFile(first);
+  expect(await upload(first)).toMatchObject({ counts: { duplicate: 1 }, reusedIds: 0 });
+  const next = await upload(later);
+  expect(next).toMatchObject({ counts: { duplicate: 1 }, reusedIds: 1 });
+  expect(await rowsOf(next.id)).toMatchObject([{ proposal: 'duplicate', rowNotes: ['id_reused'] }]);
+  // Nothing is skipped for it once the owner adds the row.
+  expect(await decide(next.id, { action: 'add', rows: { lines: [1] } })).toMatchObject({
+    ...{ counts: { added: 1 }, reusedIds: 0 },
+  });
+  for (const { id } of all()) remove(id);
+  expect(await upload(later)).toMatchObject({ counts: { deleted: 1 }, reusedIds: 1 });
+});
+
 it('refuses a file of a byte too many', async () => {
   const { send } = importCalls(() => ({ app, accountId }));
   const large = await send(new Uint8Array(10 * 1024 * 1024 + 1).fill(65), 'big.csv', accountId);

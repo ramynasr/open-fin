@@ -165,9 +165,10 @@ export type RowProblem = 'date' | 'amount' | 'currency';
 /**
  * `amount_changed`: the match will get the bank's amount. `split`, `transfer`: the amount differs
  * but is not changed, because it is split or mirrored in another account; the owner has to.
- * `id_repeated`: the bank's id also belongs to another transaction, so it was not used.
+ * `id_repeated`: the bank's id also belongs to another transaction, so it was not used. `id_reused`:
+ * it was used and the row is skipped, but its day, text or amount could be of another transaction.
  */
-export type RowNote = 'amount_changed' | 'split' | 'transfer' | 'id_repeated';
+export type RowNote = 'amount_changed' | 'split' | 'transfer' | 'id_repeated' | 'id_reused';
 
 export interface ImportRow {
   /** Its line in the file, or its place in an OFX file, counted from 1. Names the row. */
@@ -296,6 +297,8 @@ export interface ImportPreview extends ImportBatch {
   newTags: string[];
   balances: ImportBalance[];
   balancesLeftOut: BalanceLeftOut[];
+  /** Rows that are skipped because of a bank's id that may since be of another transaction. */
+  reusedIds: number;
   sums: ImportSums[];
   proposed: Record<Proposal, number>;
   /** Lines without a date, such as totals. */

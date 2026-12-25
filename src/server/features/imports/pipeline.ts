@@ -419,6 +419,9 @@ export function summarise(db: Db, state: PreviewState, rows: ReviewedRow[]) {
     newTags: newTags(db, rows),
     balances: readBalances(db, state),
     balancesLeftOut: state.balancesLeftOut ?? [],
+    reusedIds: rows.filter(
+      ({ action, verdict }) => action === 'skip' && verdict?.notes.includes('id_reused'),
+    ).length,
   };
 }
 

@@ -622,6 +622,9 @@ the preview until someone chooses another one.
   kept, and `balancesLeftOut` says why. `left`: a card or a loan with one above zero, as what is left
   to spend is. A card that was overpaid looks the same. `available`: the only balance is called that,
   so it can leave out what is on hold or add a credit limit.
+- Some banks use an id again. A row that is skipped for its id, although its day, text or amount is
+  not that of the transaction it is taken for, has the note `id_reused`, and `reusedIds` counts them.
+  When the owner adds one of them, it comes in as a row of its own.
 - A match also gets what the rules decided and the category and tags of the file, by `fillFromDrafts`,
   as under "A draft that matches a transaction" above. For a single row, the owner only chooses
   whether it is saved, so no draft has `manualFields`.

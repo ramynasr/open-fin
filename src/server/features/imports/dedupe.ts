@@ -163,17 +163,29 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
     }
     const isOther =
       existing.deleted && (existing.amount !== row.amount || isElsewhere(row, existing));
+    if (isOther || (proposal === 'duplicate' && isReused(row, existing))) notes.push('id_reused');
     verdicts.set(row, { proposal, existing, notes, ...(isOther && { isOther }) });
   };
+  const hasPrint = (row: Incoming, { fingerprints }: Pick<Stored, 'fingerprints'>) =>
+    fingerprints.some((fingerprint) => keyOf(fingerprint) === row.key);
+  /**
+   * Whether only the id says that they are the same, while the day, the text or the amount says
+   * otherwise. What is not posted yet can still change its amount.
+   */
+  const isReused = (row: Incoming, existing: Stored) =>
+    !hasPrint(row, existing) &&
+    (isElsewhere(row, existing) || (row.amount !== existing.amount && !row.pending));
   const isKnown = (row: Incoming, existing: Stored) =>
     (!known.idsUnstable &&
       row.externalId !== null &&
       existing.externalIds.includes(`${row.accountId}|${row.externalId}`)) ||
-    existing.fingerprints.some((fingerprint) => keyOf(fingerprint) === row.key) ||
+    hasPrint(row, existing) ||
     (row.pending && existing.pending);
   const bury = (row: Incoming, tombstone: Tombstone) => {
     used.add(tombstone);
     const notes: RowNote[] = distrusted.has(row) ? ['id_repeated'] : [];
+    // Of a removed row, only the content says whether it is the same.
+    if (!hasPrint(row, tombstone)) notes.push('id_reused');
     verdicts.set(row, { proposal: 'deleted', existing: null, notes, tombstone });
   };
   const open = () => sorted.filter((row) => !verdicts.has(row));
