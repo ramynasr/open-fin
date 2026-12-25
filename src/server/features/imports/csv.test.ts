@@ -478,6 +478,15 @@ describe('every line with money is read or named', () => {
     expect(ask({ date: 3, amount: { kind: 'signed', column: 2 } })).toContainEqual(
       expect.objectContaining({ about: 'rows', lines: [2, 3, 4] }),
     );
+    // A row that is short a cell has it there, and nowhere else.
+    const short = ['1/3/2026,A,Posted,1/2/2026,-5.00', '1/4/2026,B,Posted,1/3/2026,-6.00'];
+    const moved = file(...short, 'Pending,C,Posted,400.00');
+    const mapping = simpleMapping({
+      ...{ hasHeader: false, date: 3, dateOrder: 'MDY', amount: { kind: 'signed', column: 4 } },
+    });
+    expect(examine(readTable(moved, ','), mapping, today, 'cash').questions).toContainEqual({
+      ...{ about: 'rows', reason: 'unread', lines: [3], rows: 1 },
+    });
   });
 
   it('when another column holds it', () => {
