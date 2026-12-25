@@ -1,0 +1,6 @@
+Account Type,Account Number,Transaction Date,Cheque Number,Description 1,Description 2,CAD$,USD$
+Chequing,00000-1110001,3/2/2026,,Payroll deposit,PUFFIN PAYROLL,2150.00,
+Chequing,00000-1110001,3/14/2026,17,Cheque,,-300.00,
+Chequing,00000-1110001,3/17/2026,,Contactless purchase - 0000,TINY KETTLE CAFE,-4.75,
+Savings,00000-2220002,3/6/2026,,Contactless purchase - 0000,HARBOUR OTTER DINER,,-18.40
+Savings,00000-2220002,3/20/2026,,Deposit interest,,,0.52

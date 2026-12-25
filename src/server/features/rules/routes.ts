@@ -25,8 +25,8 @@ registerListener(
 );
 registerListener(
   'transactions.changed',
-  async ({ db, transactionIds, isNew, ruleIds = [] }) => {
-    if (isNew) await runOnNew(db, transactionIds);
+  async ({ db, newIds = [], ruleIds = [] }) => {
+    if (newIds.length > 0) await runOnNew(db, newIds);
     countUses(db, ruleIds);
   },
   { name: 'run rules', phase: 'rules' },

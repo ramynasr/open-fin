@@ -274,6 +274,7 @@ export const storedIds: StoredIds[] = [
     table: notificationRules,
     column: notificationRules.settings,
     isFilter: true,
+    keepsGone: true,
     countedAs: 'notifications',
   },
   {

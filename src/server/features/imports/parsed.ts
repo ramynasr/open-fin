@@ -1,0 +1,46 @@
+/** What every kind of source is turned into. Files do it in csv.ts and ofx.ts, a sync does it itself. */
+export interface ParsedRow {
+  /** Names the row within its source, counted from 1. */
+  line: number;
+  /** The account number or id the source gives. Empty when it speaks of one account only. */
+  accountKey: string;
+  /** Null when the source does not say. */
+  currency: string | null;
+  /** The day the bank posted it; for a pending row, the day it was made. Null if unreadable. */
+  date: string | null;
+  /** In minor units, negative for money out. Null if unreadable. */
+  amount: number | null;
+  /** All of the bank's text, as it is. */
+  description: string | null;
+  /** The part of the text that names the payee. */
+  name: string | null;
+  externalId: string | null;
+  checkNumber: string | null;
+  pending: boolean;
+  category: string | null;
+  tags: string[];
+  notes: string | null;
+  /**
+   * The day it left or reached the account. Only needed when `date` is not the posted day: then
+   * the date of the balance that came along.
+   */
+  clearedAt?: string;
+}
+
+/** What an account held at the end of a day, without what was pending. */
+export interface ParsedBalance {
+  accountKey: string;
+  currency: string | null;
+  date: string;
+  balance: number;
+}
+
+export interface ParsedSource {
+  rows: ParsedRow[];
+  balances: ParsedBalance[];
+  /** The days an account was asked for, when the source says so. Otherwise those of its rows. */
+  periods: { accountKey: string; currency: string | null; from: string; to: string }[];
+  linesLeftOut: number;
+  hasInvestments: boolean;
+  balanceDisagrees: boolean;
+}

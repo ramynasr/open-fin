@@ -89,9 +89,9 @@ export const transactionsRoutes = new Hono()
     const lineIds = links.flatMap((link) => (link && 'lineId' in link ? link.lineId : []));
     const sides = [...readSides(db, lineIds).values()];
     const linked = new Set(sides.map(({ transactionId }) => transactionId));
-    const transactionIds = ids.filter((id) => !linked.has(id));
-    await emit('transactions.changed', { db, transactionIds, source: 'manual', isNew: true });
-    await emitChanged(db, [...linked]);
+    const newIds = ids.filter((id) => !linked.has(id));
+    const transactionIds = [...newIds, ...linked];
+    await emit('transactions.changed', { db, transactionIds, newIds, source: 'manual' });
     return c.json(readTransaction(db, ids[0] as string), 201);
   })
   .post('/bulk', validate('json', bulkUpdate), async (c) => {

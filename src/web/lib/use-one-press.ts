@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useRef } from 'react';
 
 /**
  * Holds back a second press in the same moment. A mutation says only a moment later that it has begun,
@@ -8,21 +8,26 @@ import { useMemo } from 'react';
  * and drawn, so return the promise of `handleSubmit`. From then on `isPending` of the mutation counts.
  */
 export function useOnePress() {
-  return useMemo(() => {
-    let isAtWork = false;
-    return {
-      isAtWork: () => isAtWork,
-      press(run: () => unknown) {
-        if (isAtWork) return;
-        isAtWork = true;
-        const work = (async () => run())();
-        // A mutation tells the page in a timer. It was set by now, so it comes before this one.
-        void work.finally(() =>
-          setTimeout(() => {
-            isAtWork = false;
-          }),
-        );
-      },
-    };
-  }, []);
+  const isAtWork = useRef(false);
+  // A mutation tells the page in a timer. It was set by now, so it comes before this one.
+  const finish = () =>
+    setTimeout(() => {
+      isAtWork.current = false;
+    });
+  return {
+    isAtWork: () => isAtWork.current,
+    press(run: () => unknown) {
+      if (isAtWork.current) return;
+      isAtWork.current = true;
+      let work: unknown;
+      try {
+        work = run();
+      } catch (error) {
+        finish();
+        // Like an error in any other handler, and not as a promise that nobody waits for.
+        throw error;
+      }
+      void Promise.resolve(work).finally(finish);
+    },
+  };
 }

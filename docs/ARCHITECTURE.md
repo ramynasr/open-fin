@@ -40,6 +40,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   text-pattern.ts      regular expressions that somebody typed, matched in linear time
   exclusions.ts        what a new category does to the exclusions of a line
   recurrence.ts        the dates on which something that repeats falls due; see "Recurring"
+  notifications.ts     what a notice holds, and the settings of its kinds; see "Notices"
   projection.ts        what accounts will hold, day by day; see "Projected balances"
   <feature>.ts         request/response schemas and types for one feature
 src/db/
@@ -51,7 +52,7 @@ drizzle/               generated SQL migrations
 src/server/
   app.ts               mounts every feature router (pre-mounted; do not edit per feature)
   features/<feature>/  routes.ts, service.ts, *.test.ts
-  lib/                 ledger queries, transaction writes, merges, anchors, hooks, fail(),
+  lib/                 ledger queries, transaction writes, merges, anchors, hooks, notices, fail(),
                        validate(), test helpers
 src/web/
   routes/              TanStack file routes; thin, import from features
@@ -204,7 +205,9 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
 - `text` finds accents and capitals either way: "epicerie" finds "ÉPICERIE". Other searches do the
   same with the SQL function `fold(column)` and `foldText(text)`.
 - Compare a column with a list of ids through `inIds`, not `inArray`, which fails on long lists.
-- Balances come from `accountBalance` and `balanceSeries`, which ignore exclusions.
+- Balances come from `accountBalance` and `balanceSeries`, which ignore exclusions. For several
+  accounts, `readBalances(db, accountIds)` reads all of them at once and then gives the balance of any
+  day, and the day the records of each account begin. `balancesOf` is the same for a list of days.
 - The register lists transactions, not lines: `parent_id is null and deleted_at is null`. A filter
   finds lines, so it may find only some parts of a split: the row then shows what those parts add up
   to (`matchedAmount`). `matchedTransactions(db, filter)` is that list as a subquery, to sort and page
@@ -215,9 +218,10 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   the net at the foot is the net of a report with the same filter only when no excluded line matches.
 
 **Writing transactions.** Never insert or update `transactions` directly. Use
-`createTransaction`, `updateTransactions` and `setParts` from `src/server/lib/transactions.ts`, and
-say who makes the change: `manual`, `rule` or `import`. For many rows that each change differently,
-`updateEach` does in one go what `updateTransactions` does for one change. They keep these rules:
+`createTransaction` (`createTransactions` for many), `updateTransactions` and `setParts` from
+`src/server/lib/transactions.ts`, and say who makes the change: `manual`, `rule` or `import`. For
+many rows that each change differently, `updateEach` does in one go what `updateTransactions` does
+for one change. They keep these rules:
 
 - `manual_fields` lists what the owner set by hand: payee, category, tags, notes, reviewed and each
   of the two exclusions. Changes by a rule or an import skip those fields, unless `overwriteManual`
@@ -266,17 +270,23 @@ can add the other side too. Never insert into `transfers` directly.
   the one with the lower id.
 
 **Linking from an import.** An import or a rule that finds both sides of a transfer calls `linkLines`
-with `import` or `rule`, inside its own database transaction if it likes, and passes the ids it
-returns to `emit`. It then keeps what the owner decided:
+with `import` or `rule`, inside its own database transaction if it likes. The ids it returns go into the
+one `transactions.changed` that goes out for the whole batch, each once. It keeps what the owner decided:
 
 - A category set by hand stays, also when it is not one for transfers; the line then keeps counting
   as that category. Any other is replaced by the transfer category.
 - Two lines that are linked to each other already are done. It returns no ids and changes nothing.
 
-Rules come first: they decide on the drafts, then the rows are saved and linked, and then
-`transactions.changed` goes out, on which no rules run. The transfer category replaces that of a rule,
-and later runs leave it. One thing waits for the next run: a rule that names an exclusion as off. The
-link sets both exclusions, as nothing says that a rule had left one off, and that run takes it off again.
+Rules come first. They decide on the drafts, and then, in this order:
+
+1. The rows are saved, and `linkLines` links them. The transfer category replaces that of a rule, and
+   later runs leave it.
+2. The link sets both exclusions, also one that a rule names as off. So for each linked side that has a
+   draft: `updateEach(db, [{ id, changes: {}, exclusions: draft.ruleExclusions }], 'rule')`. What is set
+   by hand stays, and a later run has nothing left to change on that side. One thing does wait for it:
+   a side that was there already has no draft, and when a rule names an exclusion of it as off, the run
+   takes it off again.
+3. `transactions.changed` goes out once, on which no rules run.
 
 It refuses any other pair that it does not link, always with a 422 and one of the codes below. A refusal
 changes nothing, also inside a larger database transaction, so catch it and go on with the next pair.
@@ -327,6 +337,93 @@ order fetch, normalise, rules, match, notify. After saving a change to transacti
 outside the database transaction, call `await emit('transactions.changed', …)`. Daily listeners run
 when the server starts and then once a day. One that fails, is cut short or takes over ten minutes
 runs again within the hour, so it must be safe to repeat.
+
+**Notices.** `src/server/lib/notices.ts` tells the owner what is new, in the app only. A feature that has
+something to tell adds a *kind* in a file of its own and registers it in its `routes.ts`. The list, the
+count, the settings page and the housekeeping then work without another line:
+
+```ts
+// src/server/features/recurring/notices.ts, without what it leaves out
+export const billDue = defineKind({
+  id: 'bill_due', // stored with what was told, so it never changes
+  name: 'Bill due soon',
+  summary: 'A bill, a subscription or a transfer that repeats falls due soon and is not paid yet.',
+  tells: 'each',
+  fields: {
+    days: { type: 'number', label: 'This long ahead', unit: 'days', min: 0, max: 60, default: 3 },
+  },
+  look: ({ db, today, settings }) =>
+    listOccurrences(db, { from: today, to: addDays(today, settings.days), status: 'open' }, today)
+      .occurrences.filter(({ kind }) => kind !== 'income')
+      .map(({ seriesId, name, dueDate, expected, currency }) => ({
+        subject: seriesId,
+        period: dueDate, // each date is news once, also when it is moved
+        title: `Due soon: ${name}`,
+        text: [{ amount: Math.abs(expected), currency }, ' on ', { date: dueDate }],
+        link: '/recurring',
+      })),
+});
+// src/server/features/recurring/routes.ts
+registerNoticeKind(billDue);
+```
+
+- `look` only reads, and returns everything that is so now, the most important first. It does not have to
+  know what was told before: `notification_marks` keeps that, also after a notice is cleared away.
+- `tells: 'each'` tells every subject once and for good: a transaction, a due date, a goal that is reached.
+  `tells: 'change'` tells that something became so, and again only after it was not so in between: a low
+  balance, a tracker over its target. It must return the subjects where it is not so as well, with
+  `holds: false`, and a subject that it sees for the first time is only remembered.
+- `period` is for what starts afresh, such as `period: '2026-12'` for a tracker with a monthly target. A
+  subject that was seen in an earlier period is told from the first day of the next one.
+- "Near" and "over" are two pieces of news, so they need two subjects: `${id}:near` and `${id}:over`. When
+  one look finds both, `isQuiet` on the lesser one remembers it without a word. `oncePer` limits a change
+  that goes back and forth to once a day, or once a month. See `src/server/features/trackers/notices.ts`.
+- **Amounts go in `text`, never in `title`**, and as `{ amount, currency }`, so that they are hidden when the
+  owner hides amounts. Dates go there as `{ date }`.
+- `fields` are the settings with their defaults: `amounts` (one for each currency), `number` and
+  `accounts`. The API checks them and the settings page makes the form from them. It refuses an account
+  that is not there or holds no money, and names chosen ones that were deleted since in
+  `missingAccounts`. Read old settings with
+  a new field, or damaged ones, without any care: `look` gets the default for what is missing.
+- `link` goes to the page that shows the cause. Something can be deleted by the time it is pressed, so
+  that page has to say so. `/transactions?open=<id>` opens a transaction. A link has to lead to one of
+  the `linkedPages` in `src/shared/notifications.ts`: a kind that gives another one fails, and the API
+  never hands one out.
+- One look of a kind makes at most 20 notices, and one more for what is left over, or one for each currency
+  where the amounts differ. So many news of one kind never push out those of another. Give `sumUp` to say
+  something useful about the rest. A number in it has to be the one that its link shows.
+- **What was added:** `newLines(look, { scope: 'reports', from })` in `src/server/lib/notices.ts` gives the
+  ledger lines that were added since the kind is on, which `ledgerLines` does not say. After a change it
+  gives only those of what changed, in every other look all of them. So a look that failed, or never
+  came because of a crash, is made up for the next day. A kind that finds its news in another way has to do so too:
+  look at the last days, not at today, and leave it to the marks to tell nothing twice.
+
+The kinds look after `transactions.changed`, once for the whole batch and in the phase `notify`, and once a
+day. `transactionIds` holds what changed, or null for another cause. When something else is the cause, such
+as a sync that failed, call `checkNotices(db, { only: ['sync_failure'] })` once that is saved. A kind that
+throws is logged and has changed nothing. Nothing that goes wrong here fails the request, nor the kinds after
+it.
+
+What is told, and when:
+
+| Kind | Subject, told once for each | Looks at |
+| --- | --- | --- |
+| `large_expense`, `large_deposit` | The transaction, however often it changes | Lines that count in reports, without transfers, dated in the last 7 days (a setting) up to today and added since the kind was switched on. One dated ahead is told once its day has come |
+| `low_balance` | Each time the account goes below the amount | Today's balance of open accounts of the kind `cash` |
+| `uncategorised` | Each time there come to be more than 25 (a setting), and once a day at most | Transactions without a category that are not reviewed, as many as the register shows |
+| `bill_due` | The series and the due date | Open occurrences of the next 3 days (a setting), and those of the last 7 days (a setting) that were never told, because the server was off. Not what was due before the series was entered, nor from the day one of its accounts was closed |
+| `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
+
+- *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
+  the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
+  has been above the amount again. A transaction that was added during it is never told.
+- A new setting is applied at once. Raise the limit for a low balance, and the accounts that are now below it
+  are told. Lower the amount for a large expense, and those of the last days that were added since the kind
+  was switched on are told.
+- A change to the settings of a kind needs the `version` they had when it was made. When they are others by
+  now, the API answers 409 `settings_outdated`, so two open tabs do not undo each other.
+- A notice is history. It stays as it was told when the transaction changes or goes.
+- Notices are cleared away after 90 days, except the newest 500.
 
 **Rules.** A rule says what to look for and what to change. `src/shared/rules.ts` has their form and
 the engine, which is pure and never throws: `prepareRules` makes stored rules ready, each then has
@@ -392,13 +489,15 @@ form, and no message says "always".
   stop the others and does nothing else than give a category, or a name to the payee, which the message
   then says. Otherwise there is a new rule above all others. "Always" never turns a rule on or moves one.
 - The new rule also wins over an older one for some amounts or accounts. The message says that it goes to
-  the top, and names those rules (`over`).
+  the top, and names those rules (`over`), also one that gave no category but stopped the others. Where a
+  rule looks for a pattern in the payee that fits no name known by now, the message says "may".
 - A rule with a pattern is never changed, because a large import may leave it out. One that looks for a
   pattern in the payee is taken to fit, because the import can give a name that no one knows yet.
 - With a bank text the rule looks for that. One for the payee is only made where there is no text.
 - After an entry by hand the offer is about entries by hand, and says so. It changes no rule that names
   payees for imports; the next import that files such a row otherwise has an offer of its own.
-  The rule also looks at imports that come with that name, and the message says that too.
+  The rule also files imports that come with that name, and the message says that too. A rule that is
+  changed stays where it is, so there the message only says it once it was tried (`filesImports`).
 - An imported row without any text gets the form: the next one like it has no payee to go by.
 - It is worked out again when the owner says yes. If another rule is needed by then, it asks once more.
 
@@ -420,6 +519,8 @@ form, and no message says "always".
   slices, so it is made of few statements, however many rules and rows there are. It is the longest
   that others wait: under a second for 30,000 rows, and one to three when each of them gets 10 tags.
   Tags of several rules add up, and so does that time.
+- A pattern on long texts in a script other than Latin takes more time for each step than others. A rule
+  with such patterns is refused too, only later.
 
 **Rules on an import or a sync.** *Before saving*, emit `import.normalise` with `{ db, drafts, slowRuleIds: [] }`. That runs the rules,
 in the phase `rules`, over the drafts as earlier phases left them.
@@ -438,7 +539,7 @@ in the phase `rules`, over the drafts as earlier phases left them.
   names: in the preview, in the result of the import once it is saved, and for a sync, which has no
   preview, with its result.
 - `ruleExclusions` has the exclusions that rules name themselves, apart from what a category brings. It
-  is for `fillFromDraft` below. Leave it as it is.
+  is for `fillFromDraft` below and for a side of a transfer that the import links. Leave it as it is.
 - A listener that fails makes the emit fail. Let it: the preview is not made, nothing is saved, and
   the owner sees the error and can try again. Never go on without the rules, because rows without
   their categories look just like rows that no rule is for. A sync does the same and leaves its cursor
@@ -446,11 +547,12 @@ in the phase `rules`, over the drafts as earlier phases left them.
 
 *What the owner chose in the preview* is set by hand. Put the value on the draft and its field in
 `manualFields`, for example `{ categoryId: null, manualFields: ['category'] }` for "no category". Rules
-leave such a field alone when the preview is made again, and `createTransaction` saves it as set by
-hand (`manual_fields`, and `category_source` `manual`) although the import adds the row. So a run of the
-rules keeps it later on. A choice for a whole category of the file, such as "their Groceries is our
-Food", is a mapping and no such choice. To tell whether the owner has worked on a row since, compare
-its `manual_fields` with those of the draft.
+leave such a field alone when the preview is made again, and `createTransaction` saves it as set by hand
+(`manual_fields`, and `category_source` `manual`) although the import adds the row. So a run of the rules
+keeps it later on. Tags are the exception, because they add up: a draft with `tagIds: []` as the owner's
+choice is saved without any, but a later run adds the tag of a rule. A choice for a whole category of the
+file, such as "their Groceries is our Food", is a mapping and no such choice. To tell whether the owner
+has worked on a row since, compare its `manual_fields` with those of the draft.
 
 *From a draft to a new row*, call `createTransaction(db, values, 'import')`, also for a sync, with the
 draft as `values` except:
@@ -496,12 +598,12 @@ So rules do run again when a pending row clears, on the text the bank posts, but
 chose the first time stays.
 
 *After saving*, outside the database transaction, emit `transactions.changed` once for the batch, with
-`source: 'import'` or `'sync'`, never with `isNew`, and with `ruleIds`: those on the draft of every new
-row and those that `fillFromDraft` returned for every match, one after another with repeats, which is
-how they are counted. Rules do not run on this event,
-except for what the owner has just entered (`isNew`), and then only those with `applyToManual`. That
-includes the other side of a transfer when it is made along with the entry, but not one that was there
-already. An edit never runs them: it would bring back a tag that the owner has just taken off.
+`source: 'import'` or `'sync'`, never with `newIds`, and with `ruleIds`: those on the draft of every new
+row and those that `fillFromDraft` returned for every match, one after another with repeats, which is how
+they are counted. Rules do not run on this event, except on what the owner has just entered (`newIds`),
+and then only those with `applyToManual`. That includes the other side of a transfer when it is made
+along with the entry, but not one that was there already, which is only in `transactionIds`. An edit
+never runs them: it would bring back a tag that the owner has just taken off.
 
 *Undoing an import* does not lower `match_count`. It says how often a rule was of use, not how many
 transactions it stands for now. Emit `transactions.changed` without `ruleIds`.
@@ -533,6 +635,97 @@ in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.ran
 or `Math.random()`, and look up earlier records by name. A module may link the base transactions to
 its own records through `updateTransactions`, for example to a recurring occurrence, but may not
 change their amounts, dates or categories, because the other modules rely on them.
+
+## Reading bank files
+
+`src/server/features/imports/` turns a file into rows and says what each row is. These parts write
+nothing to the database:
+
+- `decode` finds the encoding and the format, and refuses what is not a bank file.
+- `detectCsv` proposes which column holds what, and `examine` lists as `questions` what the file does
+  not prove about that, or about any other mapping.
+- `parseCsv` and `parseOfx` both give a `ParsedSource`, so nothing after them depends on the format.
+- `compareRows` says of each row whether it is new, seen before, deleted by the owner, or the same
+  as a transaction that is already here in another form.
+
+**Detection proposes. Only proof or the owner decides.** A wrong sign turns spending into income, so
+whatever is not proven is a question, with a reason, the number of rows it is about and some of their
+lines. The sign is examined for each account in the file, with that account's own kind, and proof for
+one account says nothing about another. It is proven in three cases and no others:
+
+- A column that is called a balance goes up with money in, in an account that holds money. A card or a
+  loan can show what is owed or what is left, so no balance proves it there. Neither does a column
+  with another name: a total of what was spent moves with the amounts too, the other way. A balance
+  checks the rows whose steps it follows, once the dates and the order of the rows are certain. It
+  proves nothing while it could as well be the balance *before* each row, or that of the start or the
+  end of the day, with other signs than the file seems to have.
+- A profile states it: a built-in one, or the owner's answer for this account.
+- The file is OFX, where the specification defines the sign. A type such as `DEBIT` on a positive
+  amount is a question, and so is every amount when the mapping turns the signs around.
+
+**A row that the balance did not check** (the oldest one, a pending one, one without a balance) is
+proven only by a witness: a checked row of the same account, with the amount in the same column, the
+same words and the same marks, where that column, word or mark is what says the direction. An amount
+that is only a number, with a minus or without, is never proven this way. A pending purchase without
+a minus looks exactly like a deposit, so such a row is always asked about, which means that the oldest
+row of most files with one amount column is. The answer is kept for the account, so this costs one
+question per account.
+
+Names of columns, words such as "Debit", the share of minus signs and the kind of account shape the
+proposal. They never prove a sign and never take a question away. What else can be wrong:
+
+- `amount`: another column holds money too, whatever it is called, and no balance moves by the chosen
+  one. Rows with more or fewer cells than the others are a question of their own. A balance settles
+  the rows it checked. It settles the others only if no other column, or pair of columns, says the
+  same as the chosen one in every row it checked: an amount in another currency can be the same for
+  years, and differ in the one row that no balance reaches. A column that is called a balance is
+  never taken for the amount without this question.
+- `date`: another column has other dates, and the chosen one is not the only one called posted.
+- `dateOrder`, `decimal`: another way reads the column just as well.
+- `words`: a type column has a word that nobody placed. Its rows cannot be read until then.
+- `rows`: rows that hold money and cannot be read, such as one that is shifted by a cell, and every
+  row with a day and no amount, unless it says that it is a balance or a total. An amount that cannot
+  be read is never taken from another column. **Every row of a file is read, or is named by a question,
+  or has no money in it and is counted.**
+
+The reasons are `missing` and `several` for columns, `unproven` when nothing in the file can check it,
+`contradicted` when the file also says otherwise, `reversal` for single rows that go against their
+column, and `unread`.
+
+`generator.ts` writes files of which the truth is known, and `detect.test.ts` fails when one is read
+wrongly without a question about that very row, or when a wrong row counts as proven. A new layout
+belongs in there.
+
+**What makes two rows the same,** in the order in which it is tried. Each transaction is claimed by
+one row at most, and the order of the rows in the file does not matter:
+
+1. The bank's id. It is not trusted when a file has it twice, when both the amount and the text
+   differ, when the amount differs and the days are more than 7 apart, or when the mapping says that
+   the ids are not stable.
+2. The content: account, date, amount and text, counting repeats. This also recognises rows that
+   were deleted for good.
+3. The same amount in the same account, the same payee first and then the nearest day: within 7 days
+   for a transaction entered by hand or still pending, and within 3 days for one that came from
+   another kind of file, if this file covers its day and their ids do not say otherwise.
+4. A pending transaction of the same payee within 7 days whose amount changed when it posted, such
+   as by a tip.
+
+**A row whose content is recorded never claims a transaction entered by hand.** Content is therefore
+compared before amounts, although such a match would otherwise come first. If not, importing a file
+again could take a hand-entered purchase of the same amount in the same week for a row that is
+already there, and the purchase would disappear into it.
+
+**OFX is read by our own code** (`ofx.ts`), not a library. Banks write files that break the standard,
+and the library we tried, `ofx-js`, rejects the whole file over one empty element. It also makes the
+names of elements into the keys of objects, which is not safe with files from elsewhere. Ours reads
+the few elements we need, in one pass, and skips the rest. A file without its closing tag is refused,
+because the last amount could be cut short, or an account could be missing.
+
+**A transaction in OFX can be in another currency than its statement.** Section 5.2 of the OFX
+specification (2.3) has two elements for that: `CURRENCY` means that the amount was not converted,
+so the row is in the currency it names, and `ORIGCURRENCY` that it was, so the row stays in the
+currency of the statement. A row in another currency is never added to an account as if it were in
+its own: it needs an account of its currency, or is left out.
 
 ## Web conventions
 
@@ -984,6 +1177,17 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   Ending a series removes every open occurrence that is due after the end; the due date counts, and not
   the scheduled one. A payment for a date after the end can still be unlinked or deleted: that date is
   then dismissed instead of open.
+- **Nothing is due on a closed account**, on either side of a transfer, from the day it was closed. Lists,
+  `next` and totals leave those dates out, and the `problem` is `account_closed`. A closed account's
+  dates from before the closing stay open and count in their month until they are linked or dismissed.
+  Later ones are kept and only left out when they are read (`closed-accounts.ts`), so opening the account
+  again brings them back with what the owner changed about them. The ones whose day passed meanwhile are
+  dropped then, and also when the series moves to another account or gets another schedule, so that no new
+  date gives way to them. A bill that fell due once meanwhile is dismissed, and the owner can restore it;
+  a day chosen in the same save as an open account is due, even when it has passed.
+  A date from the closing day on cannot be restored (409 `account_closed`, and `accountClosed` says so
+  beforehand). Unlinking its payment dismisses it. A series cannot be given a closed account that it did
+  not have (422 `account_closed`).
 - **Kind and exclusions are not kept per date.** An occurrence reads them from its series, so changing them
   there also changes how the past ones read, paid ones included. Only an `excludeFromPlan` of its own stays.
 - **A date moved by hand past the end** of its series stays until the schedule, the start or the end of the
@@ -1002,7 +1206,8 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   all open occurrences, so it needs no list of what changed and may run at any time. Rules are in
   `matching.ts` and in `amountFits` of `src/shared/recurring.ts`: same payee, same account, 10 days, the
   amount of the occurrence. A split is matched by its total. The closest date goes first, then the closest
-  amount, the oldest occurrence and the oldest payment. What is still equal goes by id, older first.
+  amount, the oldest occurrence and the oldest payment. What is still equal goes by id, older first. What is
+  left out because an account is closed only gets a payment that nothing else can have.
 - The link is `transactions.recurring_occurrence_id`, written with `linkOccurrences`. `status` is `paid`
   exactly when a live transaction has the link. The owner takes a link away, which the whole series
   remembers, and so does deleting the transaction. **Matching itself only adds links**, with one exception:
@@ -1011,16 +1216,22 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
 - A linked transaction changes in nothing else: its category and exclusions stay what they were.
 - Totals per month and year count occurrences by due date, with the real amount once paid.
   `totalRanges` says which: this month, and the 12 full months after it.
-- Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&status&seriesId`. The
-  answer is `{ horizon, occurrences }`. No dates are made after `horizon`, so a list for a later range is
+- Read occurrences with `listOccurrences` or `GET /api/recurring/occurrences?from&to&settledFrom&status&seriesId`.
+  The answer is `{ horizon, occurrences }`. No dates are made after `horizon`, so a list for a later range is
   incomplete: work those dates out with `occurrencesBetween`. Ask for what is overdue without `from`,
   because it can be from any time before.
+  `settledFrom` limits only what is settled: paid ones by the day they were paid, whatever day they were
+  due, also after `to`, and dismissed ones by the day they were due.
+- `POST /api/recurring/occurrences/:id/unlink?transactionId` refuses with `other_payment` when another
+  transaction pays it by now. Send it from an Undo, which can come late.
 - `amount` is what to count, and `overdue` is worked out from the day it is read. `excludeFromPlan` and
   `excludeFromReports` are what the occurrence and its series say. Whoever counts them, such as the plan,
   also applies the exclusions of the account and of the transaction that paid it.
 - **Deleting an account** deletes the series from and into it for good, with their dates. There is no way to
-  restore an account. The transactions on other accounts stay and lose their link. Closing an account
-  changes nothing about its series except `problem`, so opening it again leaves them as they were.
+  restore an account. The transactions on other accounts stay and lose their link. Closing
+  one deletes nothing: see "Nothing is due on a closed account".
+- In the web app, `describeSeries` says in words when a series falls due, also when its schedule cannot
+  be read, and `useRecurringDialogs` draws every dialog about a series or a date. Everything that changes a link invalidates `recurring` and `transactions`.
 
 ## Projected balances
 
@@ -1043,8 +1254,9 @@ and the web app never works one out.
 - **A transaction dated after today** counts on its date, a split once with its total, a deleted one not.
 - **A transfer** that repeats gives an event on both sides. In a group with both they cancel, and the list
   shows the pair. When either account is closed it counts on neither side, like any series of a closed
-  account: the series then has the `problem` `account_closed`, which means that nothing should fall due
-  any more. Its dates are kept, so they count again once the account is open. When the accounts no
+  account: the series then has the `problem` `account_closed`, which means that nothing falls due
+  any more. That includes what was overdue before the closing: it stays open in the lists, but is no
+  money to come. The dates still to come count again once the account is open. When the accounts no
   longer have the same currency, only the side that the amount belongs to counts: what arrives is not
   known. Once a transfer is marked as paid ahead, only the side that was recorded counts until the other
   is entered, because marking creates no other. The page says so.
@@ -1214,6 +1426,40 @@ the new one; when another tab was faster it gets a 409 with the code `layout_cha
 is, which the page then shows. When the layout cannot be read, the cards show in their default order,
 nothing can be arranged, and the page says so.
 
+## Net worth
+
+`GET /api/net-worth?range=1y` (`1m`, `3m`, `6m`, `1y`, `5y`, `ytd`, `all`) gives, for each currency, what
+the accounts held and owed at the end of each day to draw, and each account at both ends of the range.
+Two currencies are never added together. `buildNetWorth` in `src/shared/net-worth.ts` makes the whole
+answer from one read of the balances.
+
+- It covers cash, cards, lines of credit and loans. Investments, property and other valued assets are
+  not part of the app yet.
+- An account is an asset or a debt by its kind, not by the sign of its balance, so an overdrawn account
+  lowers the assets, below zero if need be. Debts leave `buildNetWorth` as what is owed, so a card with
+  300 to pay is 300, and one that was paid ahead is below zero. Nothing changes sign after.
+- `exclude_from_net_worth` of the account decides what counts. The flags for reports and the plan, and
+  hiding an account, do not matter here.
+- A range starts at the end of a day: "past month" on 17 May compares with the end of 17 April, and
+  "year to date" with the end of 31 December. So the change holds every transaction since.
+- History begins for each currency on its own, on the day of the first balance or transaction of an
+  account that counts. That is not `recordsBegin`, which looks only at transactions, and only in accounts
+  that reports include. An account whose records begin later counts from that day, and the page names it
+  with that day. For an opening balance this is the day the owner entered, although the balance is known
+  from the end of the day before.
+- `partlySince` of a currency says that its records cover only part of the range: they begin after the
+  day that was asked for, or an account that counts begins later than the range. That holds also when it
+  was closed since, because its money can be in another account by now. It is the day from which they are
+  complete. The page, the table and the card then show both amounts and the
+  difference, no percentage, and a note.
+- A closed account counts up to the day before it was closed, whatever balance it was closed with.
+- Points are a day apart for up to 3 months, a week for up to a year, the ends of months for up to 20
+  years, and a year beyond, always with the first and the last day.
+
+`NetWorthCard` in `src/web/features/net-worth/net-worth-card.tsx` shows the past year on the
+overview, or since the records begin. It takes no props and loads its own figures in one request. The frame, the title and the link
+to the page belong to the card it is put in.
+
 ## Goals
 
 A goal is an amount to save in one currency, that of its accounts. Its entries set money aside in an
@@ -1292,8 +1538,9 @@ amount of a goal that is behind.
   counts twice; nothing else can tell. Neither a deleted transaction nor one in another currency is in it.
 - **Never more than was spent.** All amounts of one transaction together, over all goals in the plan, are at
   most what it counts as spending in the plan: 30.00 for a purchase of 30.00 with 100.00 linked to it, and
-  50.00 for one of 50.00 linked to two entries of 50.00, of which the first has it all. A transfer, income
-  and what is left out of the plan are not in it at all.
+  50.00 for one of 50.00 linked to two entries of 50.00, of which the first has it all. Income, a
+  transfer that the plan leaves out and anything else it leaves out are not in it at all. A transfer that the
+  owner counts in the plan is spending there, so it is.
 - **A split** is named as a whole, with at most what its spending parts add up to. The plan has to choose
   which of those parts, and so which categories, to reduce by the amount. That is for F23 to decide.
 - **Only the switch of the goal decides** whether it is part of the plan, for past months too. The switch only
@@ -1313,9 +1560,12 @@ transaction (`transactionId`), only to remember it by: a change to the transacti
   `currency` says so: mark it as in another currency, and do not use its amount.
 - A whole transaction can be linked, not a single part of a split.
 
+`GoalsCard` in `src/web/features/goals/goals-card.tsx` is the content of a card with the active goals, for the overview. It
+takes no props and loads its own data with one query; the frame, title and link are the overview's.
+
 ## Testing and gates
 
-Every PR must pass, locally and in CI:
+The six gates:
 
 ```
 pnpm typecheck    # tsc --noEmit
@@ -1326,10 +1576,18 @@ pnpm build        # vite build
 pnpm e2e          # playwright, against the built app and seeded scratch databases
 ```
 
-- Outside CI the test runners are capped (4 Vitest workers, 3 Playwright workers), because
-  several checkouts often run their gates on one machine at once. Raise the caps with
-  `OPENFIN_TEST_WORKERS` and `OPENFIN_E2E_WORKERS` when the machine is otherwise idle. Each
-  Playwright worker has its own server, database and browser, about 0.7 GB together.
+- **Before a push**: typecheck, lint, `db:check` if the schema is touched, and only the unit tests and e2e specs of
+  what the change touches, once: `pnpm test goals --maxWorkers=2`, `pnpm e2e goals.spec --workers=2`. A spec runs
+  against `dist/`, so build first if you run one. No full suite and no fresh clone.
+- **After merging `main` into a branch**: typecheck and the touched tests. A merge without conflicts may still not
+  compile, for example when one side moved a file that the other imports.
+- **On `main`, after every few merges**: all six gates, in a fresh clone. A green run gets the tag
+  `stable-YYYY-MM-DD-N`. A red one is fixed forward by the owner of the area, before other work, starting from
+  `git diff <last stable tag>..main`.
+- **CI** runs all six on a PR and on `main` when GitHub Actions is available. At the moment a PR does not wait for it.
+- Use at most 2 workers on a machine that others share, as above. Without the options, the caps outside CI are 4
+  Vitest and 3 Playwright workers; `OPENFIN_TEST_WORKERS` and `OPENFIN_E2E_WORKERS` change them. Each Playwright
+  worker has its own server, database and browser, about 0.7 GB together.
 - Pure domain logic (money, recurrence, matching, plan math, report aggregation) gets unit tests
   with worked examples.
 - API routes are tested in-process with `app.request()` against an in-memory database that runs
@@ -1349,20 +1607,19 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
 - One e2e run per checkout: a second one at the same time would delete the first one's databases.
 - `page.goto('/path')` opens the built app. Routes that exist only in development are opened
   through the `devUrl` fixture.
-- Run the gates from a fresh clone of the branch before opening a PR, so that the committed tree
-  is what gets tested: `git clone --branch <branch> . <temp folder>`.
 - Unit, API and e2e tests all run in the time zone `America/Toronto` (`vite.config.ts` and
   `playwright.config.ts`), so that a date that shifts by a time zone fails on every machine. In UTC,
   as in CI, it would not show.
 - Tests pass on any date. The seeded records end today, so what a month has, how many there are and
   how many are pending all change from day to day. Compare with what the database has, or with records
-  the test adds, and find a row by a filter instead of its place in the whole register. To run a suite
-  on another date, with the clock of Node and the browser moved to noon of that day:
-  `OPENFIN_TEST_DATE=2028-02-29 pnpm test`, or `pnpm e2e`. Try the first and last day of a month and
-  year, and 29 February.
+  the test adds, and find a row by a filter instead of its place in the whole register. If a change is
+  about dates, run its own tests once on another date, such as the last day of a year or 29 February:
+  `OPENFIN_TEST_DATE=2028-02-29 pnpm test goals`, or `pnpm e2e goals.spec`. It moves the clock of Node
+  and the browser to noon of that day.
 - A test in `src/web` waits up to 15 s for what it looks for (`src/web/test-setup.ts`) and any Vitest
   test may take 30 s, as a machine that runs several checkouts can be very slow. Do not set shorter
-  times in a test, except to show that something does not appear.
+  times in a test, except to show that something does not appear, and do not assert that work takes less
+  than 30 s.
 - Test data is synthetic. Real financial data never enters the repository.
 
 ## Schema changes
