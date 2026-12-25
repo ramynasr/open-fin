@@ -84,8 +84,8 @@ export function TokenDialog({ provider, connection, ...dialog }: TokenDialogProp
         neither sees nor stores it.
       </p>
       <p className="text-muted-foreground">
-        The access that a token gives is kept as plain text in Open Fin’s database file. Whoever can
-        read that file, or a backup of it, can read what your provider shares of your bank. Deleting
+        The access it gives is kept as plain text in Open Fin’s database file, so anyone who can
+        read that file, or a backup of it, can read the bank data that the provider gives. Deleting
         the connection removes it from the file.
       </p>
     </FormDialog>
