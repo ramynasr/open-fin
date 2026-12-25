@@ -660,6 +660,8 @@ that took its money from there stays, without a usual account. An entry may poin
 remember it by: a change to the transaction never changes the entry, and a deleted transaction is not shown
 until it is restored.
 
+`GoalsCard` in `src/web/features/goals/goals-card.tsx` shows the active goals on their own, for the overview.
+
 ## Testing and gates
 
 Every PR must pass, locally and in CI:
