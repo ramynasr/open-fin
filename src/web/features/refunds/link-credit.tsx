@@ -13,7 +13,7 @@ import { useReference } from '@/web/lib/reference';
 import { FormFields } from '../accounts/form-field';
 import { Choices } from '../recurring/link-payment';
 import type { DialogState } from './dialogs';
-import { creditsQuery, refundName, useLinkCredit } from './queries';
+import { creditsQuery, refundName, useLinkCredit, whyRefused } from './queries';
 
 const pause = 250;
 
@@ -64,7 +64,7 @@ export function LinkCreditDialog({ refund, focusOnceLinked, ...dialog }: LinkCre
       submitLabel="Link"
       submitDisabled={!credit}
       pending={link.isPending}
-      errors={link.error ? [link.error.message] : []}
+      errors={link.error ? [whyRefused(link.error)] : []}
       onSubmit={() => {
         if (!credit) return;
         const json = { transactionId: credit.id, fileCredit: Boolean(canFile) && isFiled };
