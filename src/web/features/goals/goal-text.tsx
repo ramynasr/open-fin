@@ -1,6 +1,6 @@
 import { addPeriods, periodOf, today } from '@/shared/dates';
 import type { EntryKind, Goal, LinkedTransaction, Pace } from '@/shared/goals';
-import { mostMonths } from '@/shared/goals';
+import { monthlyShare, mostMonths } from '@/shared/goals';
 import type { Currency } from '@/shared/money';
 import { Money } from '@/web/components/money';
 import { Badge } from '@/web/components/ui/badge';
@@ -55,8 +55,12 @@ export function Outlook({ goal }: { goal: Goal }) {
   if (!finish) return 'Everything it needs is saved.';
   const thisMonth = periodOf(today(), 'month');
   const isFar = finish >= addPeriods(thisMonth, mostMonths);
-  const amount = contributionMode === 'manual' ? monthlyAmount : goal.thisMonth.due;
   const isInTime = contributionMode === 'auto' && targetDate?.startsWith(finish);
+  // What is due this month does not make up for what was taken back in it; the months after it do.
+  const evenAmount = isInTime
+    ? monthlyShare(goal.left + goal.thisMonth.contributed, thisMonth, finish)
+    : goal.thisMonth.due;
+  const amount = contributionMode === 'manual' ? monthlyAmount : evenAmount;
   const getsThere =
     isInTime && pace?.state === 'behind'
       ? 'from now on still gets there in'

@@ -24,7 +24,7 @@ type Asked =
   | { name: 'entry'; goal: Goal; entry: GoalEntry };
 export type AskGoal = (asked: Asked) => void;
 
-const menuId = (goalId: string) => `goal-actions-${goalId}`;
+export const menuId = (goalId: string) => `goal-actions-${goalId}`;
 
 /**
  * The dialogs of a page about goals, drawn once and outside its lists. `onDeleted` leaves a page about

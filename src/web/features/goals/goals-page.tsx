@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Flag, Plus } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
+import { type FocusEvent, type ReactNode, useId, useRef, useState } from 'react';
 import type { Goal } from '@/shared/goals';
 import { formatMoney } from '@/shared/money';
 import { Money, useAmountsHidden } from '@/web/components/money';
@@ -11,9 +11,10 @@ import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { Label } from '@/web/components/ui/label';
 import { Switch } from '@/web/components/ui/switch';
+import { findPage, useKeptFocus } from '../accounts/use-kept-focus';
 import { GoalBadge, Outlook } from './goal-text';
 import { goalsQuery } from './queries';
-import { type AskGoal, GoalMenu, useGoalDialogs } from './use-goal-dialogs';
+import { type AskGoal, GoalMenu, menuId, useGoalDialogs } from './use-goal-dialogs';
 
 export function GoalsPage() {
   const { data, error, refetch } = useQuery(goalsQuery);
@@ -21,6 +22,19 @@ export function GoalsPage() {
   const { ask, dialogs } = useGoalDialogs();
   const switchId = useId();
   const goals = data?.goals ?? [];
+  // A goal that is reopened or archived moves to another list, and its button is made anew there.
+  const lastMenu = useRef('');
+  const keepsFocus = useKeptFocus(
+    goals,
+    () => document.getElementById(lastMenu.current) ?? findPage(),
+  );
+  const listProps = {
+    ...keepsFocus,
+    onFocus({ target }: FocusEvent) {
+      keepsFocus.onFocus();
+      if (target.id.startsWith(menuId(''))) lastMenu.current = target.id;
+    },
+  };
   const having = (status: Goal['status']) => goals.filter((goal) => goal.status === status);
   const [active, completed, archived] = [having('active'), having('completed'), having('archived')];
   const add = (
@@ -54,7 +68,7 @@ export function GoalsPage() {
           action={add}
         />
       ) : (
-        <div className="space-y-8">
+        <div className="space-y-8" {...listProps}>
           <GoalGrid title="Saving for" goals={active} onAsk={ask}>
             Nothing right now. Add a goal, or reopen one below.
           </GoalGrid>

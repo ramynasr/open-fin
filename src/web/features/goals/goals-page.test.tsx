@@ -180,10 +180,13 @@ it('adds a goal, and says what it takes a month', async () => {
     expect(within(form).getByText(text)).toBeTruthy();
   }
   change(form, 'What for', 'Canoe');
-  await choose('Usual account', /Everyday/);
   change(form, 'Target', '1200');
   change(form, 'Already saved', '300');
   change(form, 'Wanted by', '2026-07-31');
+  // Without an account there is no currency to say an amount in.
+  expect(form.textContent).not.toContain('a month until');
+  expect(form.textContent).not.toContain('CAD');
+  await choose('Usual account', /Everyday/);
   // 900.00 over May, June and July.
   await waitFor(() =>
     expect(form.textContent).toContain('$300.00 a month until July 2026, this month included.'),
@@ -255,6 +258,31 @@ it('withdraws for the goal or for something else, and shows what the server refu
   press('Withdraw', form);
   expect(await within(form).findByText('Not that much')).toBeTruthy();
   expect(sent()[0]?.body).toMatchObject({ kind: 'withdraw_released', amount: 90_000 });
+});
+
+it('says an amount a month that makes up for what was taken back this month', () => {
+  // 600.00 of 1,200.00 was saved as May began, and 500.00 of it went back: 1,100.00 over three months.
+  const goal = bike({
+    ...{ targetAmount: 120_000, saved: 10_000, spent: 0, setAside: 10_000, left: 110_000 },
+    thisMonth: { due: 20_000, contributed: 0, released: 50_000, counted: 0 },
+  });
+  const { container } = render(<Outlook goal={goal} />);
+  expect(container.textContent).toContain('$366.67 a month from now on still gets there in July');
+});
+
+it('keeps the focus on a goal that is reopened and moves to another list', async () => {
+  const goals = [bike({ status: 'completed', endedOn: '2026-05-10', pace: null, finish: null })];
+  open('/goals', { goals }, () => {
+    goals[0] = bike();
+    return goals[0];
+  });
+  await screen.findByRole('listitem', { name: 'Bike' });
+  screen.getByRole('button', { name: 'Actions for Bike' }).focus();
+  await act('Bike', 'Reopen');
+  await screen.findByRole('button', { name: 'Contribute to Bike' });
+  await waitFor(() =>
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Actions for Bike'),
+  );
 });
 
 it('completes a goal, after saying what is missing and what stays set aside', async () => {

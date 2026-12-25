@@ -9,7 +9,6 @@ import {
   goalEdit,
   monthlyShare,
 } from '@/shared/goals';
-import { defaultCurrency } from '@/shared/money';
 import { AccountPicker } from '@/web/components/account-picker';
 import { DatePicker } from '@/web/components/date-picker';
 import { Field } from '@/web/components/field';
@@ -66,9 +65,7 @@ export function GoalForm({ goal, ...dialog }: DialogState & { goal?: Goal }) {
   const reference = useReference().data;
   const [accountId, mode] = watch(['accountId', 'contributionMode']);
   const currency =
-    goal?.currency ??
-    reference?.accounts.find(({ id }) => id === accountId)?.currency ??
-    defaultCurrency;
+    goal?.currency ?? reference?.accounts.find(({ id }) => id === accountId)?.currency;
   const save = useGoalChange(() => dialog.onOpenChange(false));
 
   const submit = handleSubmit((values) => {
@@ -189,7 +186,10 @@ export function GoalForm({ goal, ...dialog }: DialogState & { goal?: Goal }) {
         render={({ field: { value, onChange } }) => (
           <Field
             label="Each month"
-            hint={value === 'auto' && <Share values={watch()} goal={goal} currency={currency} />}
+            hint={
+              value === 'auto' &&
+              currency && <Share values={watch()} goal={goal} currency={currency} />
+            }
           >
             <SegmentedControl
               label="Each month"
@@ -247,8 +247,7 @@ function Share({ values, goal, currency }: ShareProps) {
   const { targetAmount, targetDate, saved } = values;
   const month = periodOf(today(), 'month');
   if (!targetAmount || !targetDate || periodOf(targetDate, 'month') < month) return null;
-  const { contributed = 0, released = 0 } = goal?.thisMonth ?? {};
-  const before = goal ? goal.saved - contributed + released : (saved ?? 0);
+  const before = goal ? goal.saved - goal.thisMonth.contributed : (saved ?? 0);
   // A goal that began earlier is told the same amount as one that starts now.
   const amount = monthlyShare(targetAmount - before, month, periodOf(targetDate, 'month'));
   return (
