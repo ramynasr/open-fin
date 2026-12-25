@@ -295,7 +295,7 @@ export function TransactionDialog({
     const accounts = reference?.accounts ?? [];
     const pressed = JSON.stringify(getValues());
     const shown = shownLines(client, sidesOf(getValues()), accounts);
-    void handleSubmit(async (checked) => {
+    return handleSubmit(async (checked) => {
       const values = getValues();
       const { amount, parts } = values;
       const partAmounts = parts.map((part) => part.amount);

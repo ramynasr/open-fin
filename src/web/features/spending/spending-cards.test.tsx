@@ -76,6 +76,11 @@ describe('spending this month', () => {
     expect(text).toMatch(/Records begin on Apr 5, 2026/);
   });
 
+  it('says "new" as the spending page does, when the days before had nothing', async () => {
+    serve([testLine('2026-04-30', -6000, [car]), testLine('2026-05-02', -8000, [food])]);
+    expect(await textOf('spending-month')).toMatch(/Up \$80\.00 \(new\)/);
+  });
+
   it('says why there is nothing to compare with', async () => {
     serve(
       base.filter(({ date }) => date >= '2026-05-01'),

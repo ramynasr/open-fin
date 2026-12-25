@@ -14,6 +14,7 @@ import {
 import { detailLink } from '@/web/features/reports/detail-search';
 import { periodLabel } from '@/web/features/reports/report-search';
 import { shareText } from '@/web/features/reports/report-table';
+import { useChange } from '@/web/features/reports/use-change';
 import { neutralColor, seriesColor } from '@/web/lib/chart-colors';
 import { formatDate } from '@/web/lib/date-text';
 import { spendingQueryOptions } from './queries';
@@ -29,7 +30,6 @@ import {
   spendingSearch,
   withoutIncomeAlone,
 } from './spending-search';
-import { useChange } from './spending-table';
 
 const shownCategories = 5;
 
@@ -77,7 +77,7 @@ function MonthSoFar({ spending, period }: { spending: Spending; period: string }
   const { current, comparison, range } = spending;
   const [section] = current.currencies;
   const { spans, partlySince } = comparison;
-  const change = useChange(section?.currency ?? 'CAD', partlySince !== null);
+  const change = useChange(section?.currency ?? 'CAD', partlySince !== null, { marksNew: true });
   if (!section) return null;
   const { currency, total, compared } = section;
   const [before] = spans;

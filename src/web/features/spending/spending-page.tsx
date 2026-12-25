@@ -30,6 +30,7 @@ import {
   groupingLabels,
   periodLabel,
 } from '@/web/features/reports/report-search';
+import { useChange } from '@/web/features/reports/use-change';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { type OwnParams, useUrlFilter } from '@/web/lib/url-filter';
@@ -50,7 +51,7 @@ import {
   withDates,
   withoutIncomeAlone,
 } from './spending-search';
-import { SpendingTable, useChange } from './spending-table';
+import { SpendingTable } from './spending-table';
 
 export function SpendingPage() {
   const on = today();
@@ -136,7 +137,10 @@ function CurrencySection({ state, spending, section, show }: SectionProps) {
   const openDetail = useOpenDetail();
   const openGroup: OpenGroup = (key, options) =>
     openDetail(groupTarget(state, key, today(), options));
-  const change = useChange(currency, other.partlySince !== null)(total.amount, compared);
+  const change = useChange(currency, other.partlySince !== null, { marksNew: true })(
+    total.amount,
+    compared,
+  );
   const suffix = current.currencies.length > 1 ? `, ${currency}` : '';
   const isCompared = query.compare !== 'none';
   const comparison = compareLabel(query.compare, unit);

@@ -416,6 +416,27 @@ function ChartDemo() {
           />
         </div>
         <div>
+          <h3 className="mb-3">Two months compared</h3>
+          <StackedBars
+            {...shared}
+            label="Two months compared"
+            layout="grouped"
+            heading="Category"
+            periods={groups.slice(0, 5)}
+            groups={[
+              {
+                ...{ key: 'now', label: 'February', color: 'blue' },
+                values: groups.slice(0, 5).map(({ values }) => values[1] ?? 0),
+              },
+            ]}
+            comparison={{
+              ...{ key: 'other', label: 'January' },
+              values: groups.slice(0, 5).map(({ values }) => values[0] ?? 0),
+            }}
+            onSelect={openCell}
+          />
+        </div>
+        <div>
           <h3 className="mb-3">Income and spending in January</h3>
           <Flow
             {...shared}

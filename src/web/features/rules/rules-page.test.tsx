@@ -506,6 +506,8 @@ describe('the form', () => {
       press('Look in every account');
       expect(screen.queryByText(error)).toBeNull();
       expect(document.activeElement).toBe(screen.getByRole('combobox', { name: /^Accounts/ }));
+      // Only one press counts in one moment, and nobody is this quick.
+      await new Promise((resolve) => setTimeout(resolve, 10));
       press('Save');
       await waitFor(() => expect(changes()).toHaveLength(1));
       expect(changes()[0]?.body).toMatchObject({ name: 'Found', conditions });

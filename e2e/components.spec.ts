@@ -36,7 +36,7 @@ test.beforeEach(async ({ page, devUrl }) => {
 });
 
 test('the gallery shows every component within the width of the page', async ({ page }) => {
-  await expect(page.getByRole('figure')).toHaveCount(8);
+  await expect(page.getByRole('figure')).toHaveCount(9);
   await expect(page.getByRole('progressbar')).toHaveCount(4);
   await expect(page.getByRole('table', { name: 'Spending by category and month' })).toBeVisible();
   const overflow = await page.evaluate(
@@ -48,7 +48,7 @@ test('the gallery shows every component within the width of the page', async ({ 
       await page.getByRole('group', { name: group }).getByRole('radio', { name: state }).check();
     }
   }
-  await expect(page.getByRole('alert')).toHaveCount(13);
+  await expect(page.getByRole('alert')).toHaveCount(14);
 });
 
 test('table rows can be selected with the pointer, up to the whole query', async ({ page }) => {
