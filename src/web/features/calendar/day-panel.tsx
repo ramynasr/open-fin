@@ -3,10 +3,9 @@ import type { ExpectedEvent } from '@/shared/calendar';
 import type { CurrencyProjection } from '@/shared/projection';
 import { Money } from '@/web/components/money';
 import { Button } from '@/web/components/ui/button';
-import { SheetDescription, SheetTitle } from '@/web/components/ui/sheet';
-import { useTransactionEditor } from '@/web/features/transactions/use-transaction-editor';
+import { SheetDescription } from '@/web/components/ui/sheet';
 import { formatDate } from '@/web/lib/date-text';
-import { DaySheet, RegisterLink } from './day-sheet';
+import { DaySheet, DayTitle, type DayTools, RegisterLink } from './day-sheet';
 import {
   describeEvent,
   EventMarks,
@@ -26,27 +25,33 @@ interface DayPanelProps {
   open: OpenDay | null;
   nameOf: NameOf;
   onClose: () => void;
+  finalFocus: () => HTMLElement | null;
 }
 
 /** What happens on one day of a projection, in a panel at the side. */
-export function DayPanel({ open, nameOf, onClose }: DayPanelProps) {
+export function DayPanel({ nameOf, ...props }: DayPanelProps) {
   return (
-    <DaySheet open={open} onClose={onClose}>
-      {(shown) => <Day {...shown} nameOf={nameOf} />}
+    <DaySheet {...props} keyOf={({ date, projection }) => `${date} ${projection.currency}`}>
+      {(shown, tools) => <Day {...shown} {...tools} nameOf={nameOf} />}
     </DaySheet>
   );
 }
 
-function Day({ date, projection, nameOf }: OpenDay & { nameOf: NameOf }) {
+function Day({
+  date,
+  projection,
+  nameOf,
+  titleRef,
+  onOpenTransaction,
+}: OpenDay & DayTools & { nameOf: NameOf }) {
   const { currency, days, accounts } = projection;
-  const editor = useTransactionEditor();
   const events = projection.events.filter((event) => event.day === date);
   const balance = days.find((day) => day.date === date)?.balance ?? 0;
   const entered = events.filter(({ source }) => source === 'transaction');
   return (
     <>
       <div className="space-y-1 border-b px-5 py-4 pr-12">
-        <SheetTitle>{formatDate(date)}</SheetTitle>
+        <DayTitle date={date} titleRef={titleRef} />
         <SheetDescription>
           <Money amount={balance} currency={currency} /> at the end of the day
         </SheetDescription>
@@ -62,7 +67,9 @@ function Day({ date, projection, nameOf }: OpenDay & { nameOf: NameOf }) {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => editor.open(event.transactionId)}
+                    onClick={({ currentTarget }) =>
+                      onOpenTransaction(event.transactionId, currentTarget)
+                    }
                   >
                     Open transaction
                   </Button>
@@ -73,7 +80,6 @@ function Day({ date, projection, nameOf }: OpenDay & { nameOf: NameOf }) {
         )}
       </div>
       {entered.length > 0 && <RegisterLink date={date} accountIds={accounts.map(({ id }) => id)} />}
-      {editor.dialog}
     </>
   );
 }

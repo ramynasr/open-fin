@@ -12,6 +12,8 @@ const lineBefore = z.strictObject({
   categoryId: idSchema.nullable(),
   /** `manual` also when the owner chose to have none. */
   chosenBy: z.enum(['manual', 'rule', 'import']).nullable(),
+  /** The category it had once it was linked. */
+  givenId: idSchema.nullable(),
 });
 
 /**

@@ -1,6 +1,12 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import {
+  type QueryKey,
+  type UseQueryOptions,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import { defaultSpan } from '@/shared/calendar';
-import { api, send } from '@/web/lib/api';
+import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery } from '@/web/lib/invalidation';
 import type { CalendarSearch } from './calendar-search';
 
@@ -26,9 +32,26 @@ const monthOptions = ({ month, account }: Pick<CalendarSearch, 'month' | 'accoun
   });
 };
 
-export const useCalendarMonth = (search: CalendarSearch) =>
-  useQuery({ ...monthOptions(search), placeholderData: keepPreviousData });
+/**
+ * The last answer stays while the next is loading, but not once a request failed: what was shown of
+ * an account that is gone by now would come back for a moment.
+ */
+function useAnswer<T extends object, K extends QueryKey>(options: UseQueryOptions<T, Error, T, K>) {
+  const client = useQueryClient();
+  const hasFailed = useRef(false);
+  const query = useQuery({
+    ...options,
+    placeholderData: (previous) => (hasFailed.current ? undefined : previous) as never,
+  });
+  if (query.isError) hasFailed.current = true;
+  else if (query.isSuccess && !query.isPlaceholderData) hasFailed.current = false;
+  const isMissing = query.error instanceof ApiError && query.error.status === 404;
+  useEffect(() => {
+    // The other answers at hand can have the missing account in them too.
+    if (isMissing) client.removeQueries({ queryKey: ['calendar'], type: 'inactive' });
+  }, [client, isMissing]);
+  return { ...query, isMissing };
+}
 
-/** The last answer stays while the next is loading. */
-export const useProjection = (search: CalendarSearch) =>
-  useQuery({ ...projectionOptions(search), placeholderData: keepPreviousData });
+export const useProjection = (search: CalendarSearch) => useAnswer(projectionOptions(search));
+export const useCalendarMonth = (search: CalendarSearch) => useAnswer(monthOptions(search));

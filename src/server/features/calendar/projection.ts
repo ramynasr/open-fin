@@ -24,8 +24,8 @@ export function readProjection(db: Db, query: ProjectionQuery, on: string): Proj
   const chosen = chooseAccounts(all, query.account);
   const ids = chosen.map(({ id }) => id);
 
-  const closed = new Set(all.filter(({ closedAt }) => closedAt !== null).map(({ id }) => id));
-  const { horizon, events: recurring } = recurringEvents(db, { closed, to: range.to, on });
+  const byId = new Map(all.map((account) => [account.id, account]));
+  const { horizon, events: recurring } = recurringEvents(db, { accounts: byId, to: range.to, on });
   const isOverdue = ({ date }: ExpectedEvent) => date < on;
   const overdue = recurring.filter((event) => isOverdue(event) && ids.includes(event.accountId));
   const entered = enteredEvents(db, ids, range);
@@ -66,20 +66,24 @@ function chooseAccounts(all: AccountRow[], ids: string[] | undefined): AccountRo
 /**
  * The open occurrences due up to a day, however long ago. What is paid is in the balance through its
  * transaction, or comes with the ones that are entered ahead. Nothing falls due any more when an
- * account of the series is closed, on whichever side of a transfer.
+ * account of the series is closed, on whichever side of a transfer. An account can get another
+ * currency after its transfer was made. What arrives there is then not known, so only the side that
+ * the amount belongs to counts.
  */
 function recurringEvents(
   db: Db,
-  { closed, to, on }: { closed: ReadonlySet<string>; to: string; on: string },
+  { accounts, to, on }: { accounts: ReadonlyMap<string, AccountRow>; to: string; on: string },
 ): { horizon: string; events: ExpectedEvent[] } {
   const { horizon, occurrences } = listOccurrences(db, { status: 'open', to }, on);
   const events = occurrences.flatMap((occurrence): ExpectedEvent[] => {
     const { id, seriesId, name, kind, accountId, toAccountId, amount, isEstimate } = occurrence;
-    if (closed.has(accountId) || (toAccountId && closed.has(toAccountId))) return [];
+    const from = accounts.get(accountId);
+    const target = toAccountId ? accounts.get(toAccountId) : undefined;
+    if (from?.closedAt || target?.closedAt) return [];
     const shared = { source: 'occurrence', occurrenceId: id, seriesId, name, kind } as const;
     const event = { ...shared, isEstimate, date: occurrence.dueDate };
     const leaves = { ...event, id, accountId, amount, otherAccountId: toAccountId };
-    if (!toAccountId) return [leaves];
+    if (!toAccountId || target?.currency !== from?.currency) return [leaves];
     const arrives = { accountId: toAccountId, amount: -amount, otherAccountId: accountId };
     return [leaves, { ...event, id: `${id}:to`, ...arrives }];
   });
@@ -113,9 +117,9 @@ function enteredEvents(db: Db, accountIds: string[], { from, to }: DateRange): E
 }
 
 /**
- * What a balance that is known for a day to come changes, beyond the transactions up to then: an
- * account that opens next month, for example. With it, each day has the balance that the accounts
- * page will show, plus what is only expected.
+ * What a balance that is known for a day to come changes, beyond the transactions up to then. The
+ * owner cannot give one, but a bank can report it ahead of its day. With it, each day has the balance
+ * that the accounts page will show, plus what is only expected.
  */
 function knownBalances(
   accountId: string,

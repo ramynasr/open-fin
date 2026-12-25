@@ -1,7 +1,7 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { toast } from 'sonner';
-import { afterEach, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Toaster, toast } from 'sonner';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TransactionRow } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
 import { renderWithReference, testId } from '@/web/lib/testing';
@@ -11,12 +11,13 @@ import { partlyFound, refusal, stubServer, testPart, testRow } from './testing';
 import { useTransactionEditor } from './use-transaction-editor';
 
 afterEach(() => {
+  toast.dismiss();
   cleanup();
   vi.unstubAllGlobals();
 });
 
-function Page() {
-  const editor = useTransactionEditor();
+function Page({ finalFocus }: NonNullable<Parameters<typeof useTransactionEditor>[0]>) {
+  const editor = useTransactionEditor({ finalFocus });
   const list = useInfiniteQuery(transactionsQuery({}, { id: 'date', desc: true }));
   const rows = list.data?.pages.flatMap(({ items }) => items) ?? [];
   return (
@@ -27,6 +28,10 @@ function Page() {
       <button type="button" onClick={() => editor.open(testId(100))}>
         Open by id
       </button>
+      <button type="button" onClick={editor.forget}>
+        Forget
+      </button>
+      <p>{editor.isOpen ? 'Open now' : 'Closed now'}</p>
       <ul>
         {rows.map((row) => (
           <li key={row.id}>
@@ -105,6 +110,46 @@ it('says so when a transaction of which only the id is known is gone', async () 
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+it.each([
+  ['a transaction', () => testRow(100)],
+  ['an error', () => refusal(404, 'not_found', 'No such transaction')],
+])(
+  'shows nothing of %s that arrives once it is forgotten or the page is left',
+  async (_, answer) => {
+    const error = vi.spyOn(toast, 'error');
+    let arrive = () => {};
+    stubServer(({ path }) => {
+      if (path === 'transactions') return { items: [testRow(100)], nextCursor: null };
+      return new Promise<object>((resolve) => {
+        arrive = () => resolve(answer());
+      });
+    });
+    const { unmount } = renderWithReference(<Page />, createQueryClient());
+    await screen.findByText('Harbour Bakery');
+    const settle = () => act(async () => arrive());
+    press('Open by id');
+    press('Forget');
+    await settle();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    press('Open by id');
+    unmount();
+    await settle();
+    expect(error).not.toHaveBeenCalled();
+  },
+);
+
+it('says whether it is open, and gives the focus to where the page wants it', async () => {
+  stubServer(() => ({ items: [testRow(100)], nextCursor: null }));
+  const finalFocus = () => screen.getByRole('button', { name: 'Add' });
+  renderWithReference(<Page finalFocus={finalFocus} />, createQueryClient());
+  fireEvent.click(await screen.findByText('Harbour Bakery'));
+  expect(screen.getByText('Open now')).toBeTruthy();
+  press('Cancel');
+  await isClosed();
+  expect(screen.getByText('Closed now')).toBeTruthy();
+  expect(document.activeElement).toBe(finalFocus());
+});
+
 it('offers to load a split again that was changed elsewhere, and saves nothing over it', async () => {
   const parts = (amount: number) => [
     testPart(101, { amount, notes: 'Bread' }),
@@ -158,6 +203,69 @@ it('drops what was loaded again when that dialog is gone by then', async () => {
   fireEvent.click(screen.getByText('Northside Fuel'));
   await settle();
   expect(field('Payee').value).toBe('Northside Fuel');
+});
+
+describe('opening the other side of a transfer', () => {
+  const link = { id: testId(200), transactionId: testId(110), partId: null, accountId: testId(2) };
+  /** Asks for the other side, which comes when `arrive` is called. A save waits for `save`. */
+  async function ask() {
+    const other = Promise.withResolvers<void>();
+    const saving = Promise.withResolvers<void>();
+    const changes = await show(
+      [testRow(100, { transfer: { ...link, mirrorsAmount: true } })],
+      async (_, method) => {
+        await (method === 'GET' ? other : saving).promise;
+        return method === 'GET'
+          ? testRow(110, { payeeName: 'Northside Fuel', amount: 1250 })
+          : testRow(100, { notes: 'Typed' });
+      },
+    );
+    render(<Toaster />);
+    fireEvent.click(screen.getByText('Harbour Bakery'));
+    press('Open the other side');
+    return {
+      changes,
+      arrive: () => act(async () => other.resolve()),
+      save: () => act(async () => saving.resolve()),
+    };
+  }
+
+  it('takes the place of a form that nothing was changed in', async () => {
+    const { arrive } = await ask();
+    await arrive();
+    await waitFor(() => expect(field('Payee').value).toBe('Northside Fuel'));
+  });
+
+  it('does not take the place of a form that was changed meanwhile, and says so', async () => {
+    const { arrive, changes } = await ask();
+    type('Notes', 'Typed');
+    await arrive();
+    expect(await screen.findByText(/Save or cancel your changes first/)).toBeTruthy();
+    expect(field('Payee').value).toBe('Harbour Bakery');
+    expect(field('Notes').value).toBe('Typed');
+    expect(changes()).toEqual([]);
+  });
+
+  it('does not take the place of a form that is being saved', async () => {
+    const { arrive, save, changes } = await ask();
+    type('Notes', 'Typed');
+    press('Save');
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    await arrive();
+    expect(field('Payee').value).toBe('Harbour Bakery');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' }).disabled).toBe(true);
+    await save();
+    await isClosed();
+  });
+
+  it('does not take the place of the question about deleting both sides', async () => {
+    const { arrive } = await ask();
+    press('Delete');
+    await screen.findByRole('alertdialog');
+    await arrive();
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    press('Delete only this');
+  });
 });
 
 it('makes an open report ask again after a split is saved', async () => {

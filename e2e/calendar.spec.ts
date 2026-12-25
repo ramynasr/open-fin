@@ -158,6 +158,69 @@ test('what is overdue can be left out, and what is entered ahead leads to its tr
   await expect(register).toContainText('Cardboard Moose Repairs');
 });
 
+test('the focus stays in the panel after a deletion or another date, and goes back to the chart', async ({
+  page,
+  freshApp,
+}) => {
+  const { accounts } = (await (
+    await page.request.get(`${freshApp.url}/api/reference`)
+  ).json()) as Reference;
+  const everyday = accounts.find(({ name }) => name === 'Everyday Chequing');
+  const [first, second] = [addDays(today(), 3), addDays(today(), 5)];
+  for (const [payeeName, date] of [
+    ['Cardboard Moose Repairs', first],
+    ['Paper Canoe Rentals', first],
+    ['Tin Beaver Books', second],
+  ]) {
+    const added = await page.request.post(`${freshApp.url}/api/transactions`, {
+      headers: { origin: freshApp.url },
+      data: { accountId: everyday?.id, date, amount: -4321, payeeName },
+    });
+    expect(added.ok(), await added.text()).toBe(true);
+  }
+  await page.goto(`${freshApp.url}/calendar?account=${everyday?.id}`);
+  const editor = page.getByRole('dialog', { name: 'Edit transaction' });
+  const title = page.getByRole('heading', { name: formatDate(first) });
+  const open = (name: string) =>
+    page
+      .getByRole('dialog', { name: formatDate(first) })
+      .getByRole('listitem')
+      .filter({ hasText: name })
+      .getByRole('button', { name: 'Open transaction' })
+      .click();
+
+  await rows(page).filter({ hasText: 'Cardboard Moose Repairs' }).click();
+  await open('Cardboard Moose Repairs');
+  await editor.getByRole('button', { name: 'Delete' }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(panel(page).getByText('Cardboard Moose Repairs')).toHaveCount(0);
+  await expect(title).toBeFocused();
+
+  await open('Paper Canoe Rentals');
+  await editor.getByLabel('Date', { exact: true }).fill(second);
+  await editor.getByRole('button', { name: 'Save' }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(panel(page).getByText('Paper Canoe Rentals')).toHaveCount(0);
+  await expect(title).toBeFocused();
+  // Enter does nothing to the list behind the panel.
+  await page.keyboard.press('Enter');
+  await expect(panel(page)).toHaveAccessibleName(formatDate(first));
+  await page.keyboard.press('Escape');
+  await expect(panel(page)).toHaveCount(0);
+  await expect(list(page)).toBeFocused();
+
+  const drawing = section(page).locator('.recharts-surface').first();
+  const box = await drawing.boundingBox();
+  if (!box) throw new Error('The chart is not drawn');
+  await drawing.click({ position: { x: box.width / 2, y: box.height / 2 } });
+  await expect(panel(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel(page)).toHaveCount(0);
+  await expect(section(page).getByText(/^At the end of each day/)).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(section(page).getByRole('figure').locator(':focus')).toHaveCount(1);
+});
+
 const fullDate = new Intl.DateTimeFormat('en-CA', { dateStyle: 'full', timeZone: 'UTC' });
 const monthText = new Intl.DateTimeFormat('en-CA', {
   ...{ month: 'long', year: 'numeric', timeZone: 'UTC' },

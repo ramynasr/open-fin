@@ -174,6 +174,35 @@ describe('selection', () => {
     expect(document.activeElement).toBe(screen.getByLabelText('Search'));
   });
 
+  it.each([
+    ['the first action', true],
+    ['the words', false],
+  ])('gives the focus to %s of an empty list once its last rows are gone', (_, hasAction) => {
+    const table = (left: readonly Row[], value: RowSelection) => (
+      <DataTable
+        {...defaults}
+        rows={left}
+        toolbar={<input aria-label="Search" />}
+        empty={<p>Nothing left {hasAction && <button type="button">Add one</button>}</p>}
+        selection={{ value, onChange: vi.fn(), actions: <button type="button">Delete</button> }}
+      />
+    );
+    const selected: RowSelection = { kind: 'rows', ids: new Set(rows.map(({ id }) => id)) };
+    const { rerender } = render(table(rows, selected));
+    screen.getByRole('button', { name: 'Delete' }).focus();
+    rerender(table([], noRows));
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.textContent).toBe(hasAction ? 'Add one' : 'Nothing left ');
+    // Not from elsewhere, nor for a list that was empty from the start.
+    rerender(table(rows, selected));
+    screen.getByLabelText('Search').focus();
+    rerender(table([], noRows));
+    expect(document.activeElement).toBe(screen.getByLabelText('Search'));
+    cleanup();
+    render(table([], noRows));
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('starts a new range after the selection was cleared', () => {
     const selection = showSelectable();
     fireEvent.click(box('Select Corner Bakery'));

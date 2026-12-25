@@ -180,9 +180,10 @@ export function buildSpending(
 
   const sectionOf = (report: Pick<Report, 'currencies'>, currency: Currency) =>
     report.currencies.find((section) => section.currency === currency);
+  // The months before count as a whole: a line in the rest of the oldest one is in no other report.
   const present = currencies
     .filter((currency) =>
-      [history, income, ...before].some((report) => sectionOf(report, currency)),
+      [history, income, ...before, ...daysBefore].some((report) => sectionOf(report, currency)),
     )
     .sort((a, b) => Number(b === defaultCurrency) - Number(a === defaultCurrency));
 

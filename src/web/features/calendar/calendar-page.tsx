@@ -1,7 +1,7 @@
 import { useSearch } from '@tanstack/react-router';
 import { PageShell } from '@/web/components/page-shell';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/web/components/ui/tabs';
-import { useCalendarSearch } from './calendar-search';
+import { noDay, useCalendarSearch } from './calendar-search';
 import { MonthTab } from './month-tab';
 import { ProjectionTab } from './projection-tab';
 
@@ -18,7 +18,7 @@ export function CalendarPage() {
         onValueChange={(view) =>
           change({
             view: view === 'month' ? 'month' : undefined,
-            ...{ day: undefined, currency: undefined },
+            ...noDay,
           })
         }
         className="gap-6"

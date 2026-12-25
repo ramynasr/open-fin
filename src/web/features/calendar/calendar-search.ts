@@ -32,6 +32,9 @@ export const spanLabels: Record<Span, string> = {
 /** What a page opens with stays out of its URL. */
 export const spanParam = (span: Span) => (span === defaultSpan ? undefined : span);
 
+/** No day is open. What was open belongs to the choice from before, so each other choice closes it. */
+export const noDay = { day: undefined, currency: undefined };
+
 /** Changes some search params of the page and keeps the rest, and the place on the page. */
 export function useCalendarSearch() {
   const navigate = useNavigate({ from: '/calendar' });

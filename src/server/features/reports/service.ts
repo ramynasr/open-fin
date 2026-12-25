@@ -7,13 +7,14 @@ import { type ExportLayout, reportCsv, reportFileName } from '../../../shared/re
 import {
   buildReport,
   type Drill,
+  periodsShown,
   type Report,
   type ReportConfig,
   type ReportLinesPage,
   reportLines,
   sumLines,
 } from '../../../shared/reports.ts';
-import { ledgerLines } from '../../lib/ledger.ts';
+import { ledgerLines, recordsBegin } from '../../lib/ledger.ts';
 import { readReference } from '../reference/service.ts';
 
 /** The one read of a request: every line that counts, whatever the report is about. */
@@ -30,7 +31,9 @@ export function readReport(
   reference = readReference(db, true),
 ): Report {
   const { lines, range } = readLines(db, config, filter);
-  return buildReport(lines, config, reference, range);
+  const since = recordsBegin(db);
+  const periods = periodsShown(lines, config.bucket, range, { on: today(), since });
+  return { ...buildReport(lines, config, reference, range, periods), since };
 }
 
 /** A report as a file, with the name to save it under. */

@@ -9,8 +9,15 @@ import { Switch } from '@/web/components/ui/switch';
 import { LabelledSelect } from '@/web/features/spending/labelled-select';
 import { useReference } from '@/web/lib/reference';
 import { Answer, ChosenAccounts, HorizonNote, useAccounts } from './calendar-parts';
-import { type CalendarSearch, type OnChange, spanLabels, spanParam } from './calendar-search';
+import {
+  type CalendarSearch,
+  noDay,
+  type OnChange,
+  spanLabels,
+  spanParam,
+} from './calendar-search';
 import { DayPanel } from './day-panel';
+import { useDayOpener } from './day-sheet';
 import { ProjectionView } from './projection-view';
 import { useProjection } from './queries';
 
@@ -24,11 +31,22 @@ interface ProjectionTabProps {
 /** What the accounts will hold. */
 export function ProjectionTab({ search, onChange }: ProjectionTabProps) {
   const answer = useProjection(search);
+  const isCurrent = !answer.isMissing && !answer.isPlaceholderData;
   return (
     <div className="space-y-6">
-      <Controls search={search} overdue={answer.data?.overdue ?? 0} onChange={onChange} />
+      <Controls
+        search={search}
+        overdue={isCurrent ? (answer.data?.overdue ?? 0) : 0}
+        onChange={onChange}
+      />
       <Answer {...answer} label="Loading what is to come" onChange={onChange}>
-        {(data) => <Projections data={data} search={search} onChange={onChange} />}
+        {(data, isStale) => (
+          <Projections
+            data={data}
+            search={isStale ? { ...search, ...noDay } : search}
+            onChange={onChange}
+          />
+        )}
       </Answer>
     </div>
   );
@@ -52,14 +70,16 @@ function Controls({ search, overdue, onChange }: ProjectionTabProps & { overdue:
         label="How far ahead"
         options={spanOptions}
         value={search.span ?? defaultSpan}
-        onChange={(next) => onChange({ span: spanParam(next) })}
+        onChange={(next) => onChange({ span: spanParam(next), ...noDay })}
         className="w-44"
       />
       <div className="flex items-center gap-2">
         <Switch
           id={switchId}
           checked={search.overdue === 'out'}
-          onCheckedChange={(checked) => onChange({ overdue: checked ? 'out' : undefined })}
+          onCheckedChange={(checked) =>
+            onChange({ overdue: checked ? 'out' : undefined, ...noDay })
+          }
         />
         <label htmlFor={switchId}>
           Leave out overdue{overdue > 0 && ` (${overdue.toLocaleString('en-CA')})`}
@@ -75,6 +95,7 @@ function Projections({
   onChange,
 }: ProjectionTabProps & { data: Projection }) {
   const { accounts, nameOf } = useAccounts();
+  const { whole, remember, finalFocus } = useDayOpener();
   if (currencies.length === 0) {
     return (
       <EmptyState
@@ -92,9 +113,12 @@ function Projections({
   // An old link can name a day that has passed since, or a currency that none of the accounts has.
   const isShown = day !== undefined && day >= range.from && day <= range.to;
   const projection = currencies.find((each) => each.currency === currency);
-  const openDay = (own: Currency) => (date: string) => onChange({ day: date, currency: own });
+  const openDay = (own: Currency) => (date: string) => {
+    remember();
+    onChange({ day: date, currency: own });
+  };
   return (
-    <div className="space-y-8">
+    <div ref={whole} className="space-y-8">
       <HorizonNote horizon={horizon} until={range.to} />
       {currencies.map((each) => (
         <ProjectionView
@@ -108,7 +132,8 @@ function Projections({
       <DayPanel
         open={isShown && projection ? { date: day, projection } : null}
         nameOf={nameOf}
-        onClose={() => onChange({ day: undefined, currency: undefined })}
+        onClose={() => onChange(noDay)}
+        finalFocus={finalFocus}
       />
     </div>
   );

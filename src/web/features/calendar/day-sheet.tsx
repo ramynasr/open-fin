@@ -1,29 +1,103 @@
 import { Link } from '@tanstack/react-router';
 import { ArrowUpRight } from 'lucide-react';
-import { type ReactNode, useRef } from 'react';
+import { type ReactNode, type Ref, useEffect, useRef } from 'react';
 import { filterToParams } from '@/shared/filters';
 import { buttonVariants } from '@/web/components/ui/button';
-import { Sheet, SheetContent } from '@/web/components/ui/sheet';
+import { Sheet, SheetContent, SheetTitle } from '@/web/components/ui/sheet';
+import { useTransactionEditor } from '@/web/features/transactions/use-transaction-editor';
+import { formatDate } from '@/web/lib/date-text';
 
 interface DaySheetProps<T> {
   /** What is open. The panel is closed while it is null. */
   open: T | null;
+  /** Tells one day from another. */
+  keyOf: (open: T) => string;
   onClose: () => void;
-  children: (shown: T) => ReactNode;
+  /** Where the focus goes when the panel closes; see `useDayOpener`. */
+  finalFocus: () => HTMLElement | null;
+  children: (shown: T, tools: DayTools) => ReactNode;
 }
 
-/** A panel at the side for one day. */
-export function DaySheet<T>({ open, onClose, children }: DaySheetProps<T>) {
+/** What a day needs to open its transactions. */
+export interface DayTools {
+  /** For `DayTitle`, which takes the focus when a transaction leaves the day. */
+  titleRef: Ref<HTMLHeadingElement>;
+  onOpenTransaction: (id: string, from: Element) => void;
+}
+
+/**
+ * A panel at the side for one day. While a transaction is open from it, the panel stays, even when
+ * the day has passed since: what was typed would be lost with it.
+ */
+export function DaySheet<T>({ open, keyOf, onClose, finalFocus, children }: DaySheetProps<T>) {
   // What was open stays in the panel while it slides out.
   const last = useRef<T | null>(null);
   if (open !== null) last.current = open;
+  const title = useRef<HTMLHeadingElement>(null);
+  const opener = useRef<Element | null>(null);
+  const editor = useTransactionEditor({
+    finalFocus: () => (isThere(opener.current) ? opener.current : title.current),
+  });
+  const { forget } = editor;
+  const shown = open === null ? null : keyOf(open);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a transaction asked for from one day has no place on another, nor after closing
+  useEffect(() => forget, [shown, forget]);
+  useEffect(() => {
+    // A transaction can leave the day with the new figures, and take its focused button with it.
+    if (!opener.current || opener.current.isConnected) return;
+    opener.current = null;
+    if (document.activeElement === document.body) title.current?.focus();
+  });
   return (
-    <Sheet open={open !== null} onOpenChange={(isOpen) => !isOpen && onClose()}>
-      <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
-        {last.current !== null && children(last.current)}
+    <Sheet open={open !== null || editor.isOpen} onOpenChange={(isOpen) => !isOpen && onClose()}>
+      <SheetContent
+        finalFocus={finalFocus}
+        className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg"
+      >
+        {last.current !== null &&
+          children(last.current, {
+            titleRef: title,
+            onOpenTransaction: (id, from) => {
+              opener.current = from;
+              editor.open(id);
+            },
+          })}
+        {editor.dialog}
       </SheetContent>
     </Sheet>
   );
+}
+
+export const DayTitle = ({ date, titleRef }: Pick<DayTools, 'titleRef'> & { date: string }) => (
+  <SheetTitle ref={titleRef} tabIndex={-1} className="outline-none">
+    {formatDate(date)}
+  </SheetTitle>
+);
+
+const isThere = (element: Element | null): element is HTMLElement =>
+  element instanceof HTMLElement && element.isConnected;
+
+/** For the text that takes the focus when a day closes and what opened it is gone. Tab skips it. */
+export const restProps = { tabIndex: -1, 'data-rest': '' };
+
+/**
+ * Brings the focus back to what opened a day, unless a link did, or it went with the last event of
+ * the day: then to the first text in `whole` with `restProps`.
+ */
+export function useDayOpener() {
+  const whole = useRef<HTMLDivElement>(null);
+  const opener = useRef<Element | null>(null);
+  return {
+    whole,
+    /** Call it before a day opens. */
+    remember: () => {
+      opener.current = document.activeElement;
+    },
+    finalFocus: () =>
+      isThere(opener.current)
+        ? opener.current
+        : (whole.current?.querySelector<HTMLElement>('[data-rest]') ?? null),
+  };
 }
 
 /** The foot of a panel: leads to exactly the transactions of a day in these accounts, or in all. */

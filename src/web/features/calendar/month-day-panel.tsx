@@ -3,10 +3,9 @@ import type { CalendarDay, CalendarEntry } from '@/shared/calendar';
 import { Money } from '@/web/components/money';
 import { Badge } from '@/web/components/ui/badge';
 import { Button } from '@/web/components/ui/button';
-import { SheetDescription, SheetTitle } from '@/web/components/ui/sheet';
-import { useTransactionEditor } from '@/web/features/transactions/use-transaction-editor';
+import { SheetDescription } from '@/web/components/ui/sheet';
 import { formatDate } from '@/web/lib/date-text';
-import { DaySheet, RegisterLink } from './day-sheet';
+import { DaySheet, DayTitle, type DayTools, RegisterLink } from './day-sheet';
 import { describeEntry, entryName, statuses, statusOf, Totals } from './entry-text';
 import { type NameOf, seriesLink } from './event-text';
 
@@ -17,13 +16,14 @@ interface MonthDayPanelProps {
   accountIds?: string[];
   nameOf: NameOf;
   onClose: () => void;
+  finalFocus: () => HTMLElement | null;
 }
 
 /** What is due and what happened on one day of the calendar, in a panel at the side. */
-export function MonthDayPanel({ open, onClose, ...props }: MonthDayPanelProps) {
+export function MonthDayPanel({ accountIds, nameOf, ...props }: MonthDayPanelProps) {
   return (
-    <DaySheet open={open} onClose={onClose}>
-      {(day) => <Day day={day} {...props} />}
+    <DaySheet {...props} keyOf={({ date }) => date}>
+      {(day, tools) => <Day {...{ day, accountIds, nameOf }} {...tools} />}
     </DaySheet>
   );
 }
@@ -32,8 +32,9 @@ function Day({
   day: { date, entries, totals },
   accountIds,
   nameOf,
-}: Pick<MonthDayPanelProps, 'accountIds' | 'nameOf'> & { day: CalendarDay }) {
-  const editor = useTransactionEditor();
+  titleRef,
+  onOpenTransaction,
+}: Pick<MonthDayPanelProps, 'accountIds' | 'nameOf'> & DayTools & { day: CalendarDay }) {
   const isMoved = entries.some(
     (entry) => statusOf(entry) !== 'dismissed' && entry.counted !== entry.amount,
   );
@@ -41,7 +42,7 @@ function Day({
     <>
       <div className="flex items-start justify-between gap-4 border-b px-5 py-4 pr-14">
         <div className="space-y-1">
-          <SheetTitle>{formatDate(date)}</SheetTitle>
+          <DayTitle date={date} titleRef={titleRef} />
           <SheetDescription>
             {entries.length === 1 ? '1 item' : `${entries.length} items`}
           </SheetDescription>
@@ -60,7 +61,7 @@ function Day({
                 key={entry.id}
                 entry={entry}
                 nameOf={nameOf}
-                onOpen={() => editor.open(entry.id)}
+                onOpen={(from) => onOpenTransaction(entry.id, from)}
               />
             ))}
           </ul>
@@ -74,7 +75,6 @@ function Day({
       {entries.some(({ source }) => source === 'transaction') && (
         <RegisterLink date={date} accountIds={accountIds} />
       )}
-      {editor.dialog}
     </>
   );
 }
@@ -82,7 +82,7 @@ function Day({
 interface EntryProps {
   entry: CalendarEntry;
   nameOf: NameOf;
-  onOpen: () => void;
+  onOpen: (from: Element) => void;
 }
 
 function Entry({ entry, nameOf, onOpen }: EntryProps) {
@@ -121,7 +121,7 @@ function Entry({ entry, nameOf, onOpen }: EntryProps) {
             variant="outline"
             size="sm"
             aria-label={`Open transaction: ${entryName(entry)}`}
-            onClick={onOpen}
+            onClick={({ currentTarget }) => onOpen(currentTarget)}
           >
             Open transaction
           </Button>

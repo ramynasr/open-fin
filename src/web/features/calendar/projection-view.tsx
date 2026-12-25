@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { CalendarClock, TriangleAlert } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import type { ExpectedEvent } from '@/shared/calendar';
 import { formatMoney } from '@/shared/money';
 import type { AccountProjection, CurrencyProjection } from '@/shared/projection';
@@ -13,6 +13,7 @@ import { EmptyState } from '@/web/components/states';
 import { buttonVariants } from '@/web/components/ui/button';
 import { currencyNames } from '@/web/features/reports/report-search';
 import { formatDate } from '@/web/lib/date-text';
+import { restProps } from './day-sheet';
 import { describeEvent, EventMarks, eventName, type NameOf, type ShownEvent } from './event-text';
 
 interface ProjectionViewProps {
@@ -96,8 +97,18 @@ function BalanceChart({
   const busy = useMemo(() => new Set(events.map(({ day }) => day)), [events]);
   const format = (cents: boolean) => (value: number) =>
     isHidden ? '••••' : formatMoney(value, currency, { cents });
+  const chart = useRef<HTMLDivElement>(null);
+  const caption = useRef<HTMLParagraphElement>(null);
+  function select({ key }: { key: string }) {
+    // The drawing takes no focus from a press, and closing the day has to lead back to somewhere.
+    // Not to the chart itself: with the focus in it, it turns into a table.
+    if (!chart.current?.contains(document.activeElement)) {
+      caption.current?.focus({ preventScroll: true });
+    }
+    onOpenDay(key);
+  }
   return (
-    <div className="space-y-3">
+    <div ref={chart} className="space-y-3">
       <LineSeries
         label={`Projected balance in ${currencyNames[currency]}`}
         periods={periods}
@@ -109,13 +120,14 @@ function BalanceChart({
         ]}
         formatValue={format(true)}
         formatTick={format(false)}
-        onSelect={({ key }) => onOpenDay(key)}
+        onSelect={select}
         canSelect={({ key }) => busy.has(key)}
         className="h-64"
       />
-      <p className="text-xs text-muted-foreground">
-        At the end of each day, from what is known to come. Everyday spending is not in it. Press a
-        day to see what happens on it.
+      <p ref={caption} {...restProps} className="text-xs text-muted-foreground outline-none">
+        At the end of each day, from what is known to come. Everyday spending is not in it. A
+        transfer that you mark as paid ahead counts in one account until you enter its other side.
+        Press a day to see what happens on it.
       </p>
     </div>
   );

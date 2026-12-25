@@ -1,5 +1,5 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   type CalendarEntry,
@@ -66,10 +66,15 @@ afterEach(() => {
 });
 
 /** Answers as the server does, from the entries above. */
-function serve(path: string, { horizon = '2027-06-30' } = {}) {
+function serve(path: string, { horizon = '2027-06-30', shown = entries } = {}) {
   const asked: string[] = [];
-  const state: { refusal: Response | null } = { refusal: null };
-  openPage(path, ({ path }) => {
+  const state: { refusal: Response | null; wait: Promise<void> | null; entries: CalendarEntry[] } =
+    { refusal: null, wait: null, entries: shown };
+  openPage(path, ({ path, method }) => {
+    if (path.startsWith('/api/transactions/') && method === 'DELETE') {
+      state.entries = state.entries.filter(({ id }) => !path.endsWith(id));
+      return {};
+    }
     if (path.startsWith('/api/transactions/')) return testRow(301, { notes: 'From the panel' });
     throw new Error(`Not expected: ${path}`);
   });
@@ -78,16 +83,17 @@ function serve(path: string, { horizon = '2027-06-30' } = {}) {
     const url = new URL(input, 'http://localhost');
     if (url.pathname !== '/api/calendar/month') return others(input, init);
     asked.push(url.search);
+    if (state.wait) await state.wait;
     if (state.refusal) return state.refusal;
     const { month = '2026-05' } = calendarMonthQuery.parse(Object.fromEntries(url.searchParams));
     const grid = monthGrid(month);
     const days = Array.from({ length: daysInRange(grid) }, (_, index) => {
       const date = addDays(grid.from, index);
-      const own = entries.filter((entry) => entry.date === date);
+      const own = state.entries.filter((entry) => entry.date === date);
       const isOutside = !date.startsWith(month);
       return { date, isOutside, entries: own, totals: totalEntries(own) };
     });
-    const inside = entries.filter(({ date }) => date.startsWith(month));
+    const inside = state.entries.filter(({ date }) => date.startsWith(month));
     const answer: CalendarMonth = {
       ...{ today: on, month, horizon, days, totals: totalEntries(inside) },
     };
@@ -240,6 +246,56 @@ it('shows an account as missing in the month too, with an answer at hand', async
   press('Previous month');
   expect(await screen.findByText('No such account')).toBeTruthy();
   expect(screen.queryByRole('grid')).toBeNull();
+});
+
+it('sets apart the month from before, and does not bring it back after an error', async () => {
+  const { state } = serve('/calendar?view=month');
+  const stale = (await grid()).closest('[aria-busy]') as HTMLElement;
+  let release = () => {};
+  state.wait = new Promise((resolve) => {
+    release = resolve;
+  });
+  press('Next month');
+  await waitFor(() => expect(stale.hasAttribute('inert')).toBe(true));
+  expect(stale.className).toMatch(/opacity-60/);
+  // Not even when a day of it is asked for all the same: June has it too.
+  fireEvent.click(cell(/May 31, 2026/));
+  await act(async () => {});
+  expect(screen.queryByRole('dialog')).toBeNull();
+  state.refusal = refusal(404, 'not_found', 'No such account');
+  release();
+  expect(await screen.findByText('No such account')).toBeTruthy();
+  state.refusal = null;
+  state.wait = new Promise(() => {});
+  press('Look at the others');
+  press('Previous month');
+  expect(await screen.findByText('Loading the calendar')).toBeTruthy();
+  expect(screen.queryByRole('grid')).toBeNull();
+});
+
+it('keeps the focus in the panel after a deletion, and near the days when the day is gone', async () => {
+  isNarrow = true;
+  // The only thing on its day, so that the day leaves the list with it.
+  serve('/calendar?view=month', {
+    shown: entries.filter(({ id }) => id === testId(301) || id === testId(307)),
+  });
+  const agenda = await screen.findByRole('list', { name: 'May 2026' });
+  const [day] = within(agenda).getAllByRole('button') as [HTMLElement];
+  day.focus();
+  fireEvent.click(day);
+  const open = await panel('May 1, 2026');
+  const opener = within(open).getByRole('button', { name: 'Open transaction: Rent' });
+  opener.focus();
+  fireEvent.click(opener);
+  await screen.findByRole('dialog', { name: 'Edit transaction' });
+  press('Delete');
+  await within(open).findByText('Nothing is on this day.');
+  const title = within(open).getByRole('heading', { name: 'May 1, 2026' });
+  await waitFor(() => expect(document.activeElement).toBe(title));
+  press('Close');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  const heading = screen.getByRole('heading', { name: 'In and out in May 2026' });
+  await waitFor(() => expect(document.activeElement).toBe(heading));
 });
 
 it('keeps the accounts from one view to the other, and closes the day', async () => {
