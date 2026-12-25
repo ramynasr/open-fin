@@ -54,7 +54,7 @@ export function readItems(db: Db): PlanItem[] {
     .from(plannedItems)
     .orderBy(asc(plannedItems.position), asc(plannedItems.id))
     .all()
-    .map(({ createdAt: _, updatedAt: __, position: ___, ...item }) => ({
+    .map(({ createdAt: _, updatedAt: __, ...item }) => ({
       ...item,
       months: (months.get(item.id) ?? []).map(
         ({ month, target, rolloverIn, released, skipped }): ItemMonth => ({

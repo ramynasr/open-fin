@@ -63,8 +63,14 @@ export interface PlanItem {
   rollover: boolean;
   /** What it starts with, unless it carries on from another item. */
   openingRollover: number;
+  /** Where it stands in the list. The rows that changes from a month on make of one item share it. */
+  position?: number;
   months: readonly ItemMonth[];
 }
+
+/** Whether changes from a month on made these two rows of one item. */
+export const isSameLine = (one: PlanItem, other: PlanItem): boolean =>
+  one.position !== undefined && one.position === other.position;
 
 export type CategoryPaths = ReadonlyMap<string, readonly string[]>;
 const isWithin = (paths: CategoryPaths, id: string, top: string) =>
@@ -138,7 +144,8 @@ const isCovering = (item: PlanItem, month: string) =>
 
 /**
  * The item that another one carries on from: with rollover, for the same category, and over in the month
- * before. A change from a month on makes such a pair. Only the first of several goes on with it.
+ * before. A change from a month on makes such a pair, and after a merge each still goes on with its own.
+ * What is left over from another goes to the first that has none of its own.
  */
 export function carriesOnFrom(item: PlanItem, items: readonly PlanItem[]): PlanItem | undefined {
   if (!item.rollover) return undefined;
@@ -146,11 +153,13 @@ export function carriesOnFrom(item: PlanItem, items: readonly PlanItem[]): PlanI
     (each) =>
       each.rollover && each.categoryId === item.categoryId && each.currency === item.currency,
   );
-  if (alike.find(({ startMonth }) => startMonth === item.startMonth)?.id !== item.id) {
-    return undefined;
-  }
   const before = addPeriods(item.startMonth, -1);
-  return alike.find(({ endMonth }) => endMonth === before);
+  const starting = alike.filter(({ startMonth }) => startMonth === item.startMonth);
+  const ended = alike.filter(({ endMonth }) => endMonth === before);
+  const ownOf = (each: PlanItem) => ended.find((other) => isSameLine(each, other));
+  const own = ownOf(item);
+  if (own || starting.find((each) => !ownOf(each))?.id !== item.id) return own;
+  return ended.find((each) => !starting.some((other) => isSameLine(each, other)));
 }
 
 /** An item with those it carries on from, oldest first. */
@@ -784,6 +793,8 @@ function currencyPlan(
     const amount = before.reduce((sum, each) => sum + expectedSize(each), 0);
     return { count: before.length, amount };
   };
+  const earlier =
+    state === 'current' ? { income: unsettled('income'), bills: unsettled('bills') } : null;
   const isEmpty =
     [
       income.rows,
@@ -795,13 +806,13 @@ function currencyPlan(
       planned.skipped,
     ].every(({ length }) => length === 0) &&
     custom === null &&
+    !(earlier && earlier.income.count + earlier.bills.count > 0) &&
     other.count === 0 &&
     other.total === 0;
   return {
     ...{ currency, isEmpty, income, bills, goals: { total: saved, rows: goals }, planned, other },
     ...{ available, days, perDay: days === null ? null : divide(available, days) },
-    earlier:
-      state === 'current' ? { income: unsettled('income'), bills: unsettled('bills') } : null,
+    earlier,
   };
 }
 
