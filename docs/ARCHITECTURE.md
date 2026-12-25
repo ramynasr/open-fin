@@ -357,6 +357,7 @@ invented data in all its states.
 | `FilterBar` | The filters of a page, with a chip for each active one. See "Filters" below |
 | `ChipRow` | Chosen things, each with a button to take it off |
 | `charts/`: `BarSeries`, `StackedBars`, `LineSeries`, `Donut` | One figure over time; its make-up over time; movement; shares of one total |
+| `charts/`: `Flow` | What came in on the left and where it went on the right, as shares of one total |
 | `charts/`: `Heatgrid`, `Sparkline` | Groups against periods; a trend inside a card or table row |
 
 - Charts take plain numbers and a `formatValue` callback. Colours come from
@@ -679,8 +680,10 @@ changeFrom(amount, before, { isPartly: partlySince !== null }); // { amount, sha
 `GET /api/spending` takes a `period` (`2026-05`, `2026-Q2`, `2026`), `by`, `compare` and the shared
 filter. The period takes the place of the filter's dates. `buildSpending` in `src/shared/spending.ts`
 makes the whole answer from one read of the ledger: `current` is the spending report of the period,
-`history` that of the twelve periods up to it, and each section of `current` also has what it is
-compared with, the running total per day, and what is uncategorised or not reviewed.
+`income` the income report of the same days, by the categories under the top one, and `history` the
+spending of the twelve periods up to it. `current` has a section for each currency in any of these or
+in the comparison. Each also has what it is compared with, the running total per day, and what is
+uncategorised or not reviewed.
 
 `/spending` keeps its settings in its URL. Without `period` a link moves with today. Pressing a group
 goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in.
