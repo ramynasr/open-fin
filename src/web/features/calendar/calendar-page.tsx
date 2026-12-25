@@ -1,5 +1,7 @@
-import { useSearch } from '@tanstack/react-router';
+import { Link, useSearch } from '@tanstack/react-router';
+import { cn } from 'cn';
 import { PageShell } from '@/web/components/page-shell';
+import { buttonVariants } from '@/web/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/web/components/ui/tabs';
 import { noDay, useCalendarSearch } from './calendar-search';
 import { MonthTab } from './month-tab';
@@ -12,6 +14,11 @@ export function CalendarPage() {
     <PageShell
       title="Calendar"
       description="What is known to come, and what it leaves in your accounts."
+      actions={
+        <Link to="/calendar/refunds" className={cn(buttonVariants({ variant: 'outline' }))}>
+          Expected refunds
+        </Link>
+      }
     >
       <Tabs
         value={search.view ?? 'projection'}

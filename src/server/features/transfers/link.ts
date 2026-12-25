@@ -12,6 +12,8 @@ import type { TransferInput, TransferRejection, TransferUndo } from '../../../sh
 import { isTransfer, readCategoryTree } from '../../lib/category-tree.ts';
 import { fail } from '../../lib/errors.ts';
 import { type ChangedBy, createTransaction, updateTransactions } from '../../lib/transactions.ts';
+import { isRefundCredit } from '../refunds/read.ts';
+import { forgetCredits } from '../refunds/service.ts';
 import { readTransfers } from '../transactions/links.ts';
 
 /*
@@ -56,6 +58,7 @@ export function linkLines(db: Db, lineIds: Pair, by: ChangedBy): string[] {
     const [out, into] = a.amount < 0 ? [a, b] : [b, a];
     // What is left of links with a side that is deleted, which would no longer come back.
     for (const { id } of [a, b]) tx.delete(transfers).where(isSide(id)).run();
+    forgetCredits(tx, [out.transactionId, into.transactionId]);
     allowPair(tx, { outLineId: out.id, inLineId: into.id });
     tx.insert(transfers).values({ outTransactionId: out.id, inTransactionId: into.id }).run();
 
@@ -225,11 +228,14 @@ function refuseMissing(): never {
   return refuse('missing_side', 'One of the transactions no longer exists');
 }
 
-/** A line that can become a side: it is there, is not split and is not linked. */
+/** A line that can become a side: it is there, is not split, is not linked and is no refund. */
 function readLine(db: Db, id: string) {
   const parent = alias(transactions, 'parent');
   const found = db
-    .select({ row: transactions, parent, account: accounts })
+    .select({
+      ...{ row: transactions, parent, account: accounts },
+      isRefund: isRefundCredit.mapWith(Boolean),
+    })
     .from(transactions)
     .innerJoin(accounts, eq(accounts.id, transactions.accountId))
     .leftJoin(parent, eq(parent.id, transactions.parentId))
@@ -242,6 +248,9 @@ function readLine(db: Db, id: string) {
   }
   if (readTransfers(db, [id]).size > 0) {
     refuse('already_linked', 'It is linked to a transfer already. Unlink that one first.');
+  }
+  if (found.isRefund) {
+    refuse('is_refund', 'It is a refund you waited for. Unlink it from that first.');
   }
   const { accountId, amount, date, categoryId } = row;
   // A part has neither of its own.

@@ -9,12 +9,17 @@ type Due = Extract<ExpectedEvent, { source: 'occurrence' }>;
 /** The name of an account by its id. */
 export type NameOf = (accountId: string) => string;
 
+const linkLook =
+  'rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring';
+
+/** Where a refund leads to. */
+export const refundLink = { to: '/calendar/refunds', className: linkLook } as const;
+
 /** Where a recurring item leads to. */
 export const seriesLink = (seriesId: string) =>
   ({
     ...{ to: '/recurring/$seriesId', params: { seriesId } },
-    className:
-      'rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring',
+    className: linkLook,
   }) as const;
 
 export function eventName(event: ExpectedEvent): string {

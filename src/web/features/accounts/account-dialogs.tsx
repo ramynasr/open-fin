@@ -99,13 +99,17 @@ function AccountDialog({ name, account, onDeleted, restingPlace, ...state }: Acc
 
 const listOf = new Intl.ListFormat('en-CA', { type: 'conjunction' });
 
-function describeLoss({ transactionCount: count, recurring, goals }: Account) {
+function describeLoss({ transactionCount: count, recurring, goals, refunds }: Account) {
   const lost =
     count === 1 ? 'its only transaction' : `all ${count.toLocaleString()} of its transactions`;
+  const { expected, received } = refunds;
+  const lostRefunds = [expected && `${expected} expected`, received && `${received} received`];
   return [
     `This removes the account for good${count > 0 ? `, with ${lost}` : ''}.`,
     recurring.length > 0 && `What repeats goes too: ${listOf.format(recurring)}.`,
     goals.length > 0 && `These goals lose what they saved and spent here: ${listOf.format(goals)}.`,
+    expected + received > 0 &&
+      `Its refunds go too: ${listOf.format(lostRefunds.filter((each) => each !== 0))}.`,
     count > 0 &&
       'Payments from other accounts stay as transfers, still left out of spending and income, and you can recategorise them.',
     'To keep the record, close the account instead.',

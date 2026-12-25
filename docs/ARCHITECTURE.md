@@ -300,6 +300,7 @@ changes nothing, also inside a larger database transaction, so catch it and go o
 | `missing_side` | One of the two was deleted, or was never there |
 | `rejected_pair` | The owner turned it down or unlinked it, in either order. Only for `import` and `rule` |
 | `already_linked` | One of the two is linked to a third line |
+| `is_refund` | One of the two, or the split it is a part of, is a refund the owner waited for |
 | `split_side` | One of the two is a whole split. Give the part instead |
 | `same_account` | Both are in one account |
 | `same_direction` | Both are money out or both money in, or one of them is zero |
@@ -420,6 +421,7 @@ What is told, and when:
 | `tracker_target` | Near, and over: each once for a tracker and month | What was spent this month, as on the tracker's page (`listSpent`), against its target. Near is from 80 % (a setting) of what is spent, so not where the month is heading. A bill that passes both is told as over |
 | `goal_reached` | Each time what is saved comes to the target | Active goals, also right after a change to a goal or its entries. One that is completed or archived, or has money set aside in a closed account, is remembered without a word, so reopening it is no news |
 | `plan_low` | Low, and over: each once for a currency and month | What is left in the plan of this month (`readPlan`), against its income. Low is at 10 % (a setting) of the income or less, and over is below zero. A bill that passes both is told as over. Without income in the plan nothing is told. It also looks right after a change to the plan. A change to a goal, a series or an account waits for the next transaction or the daily look |
+| `refund_overdue` | The refund and its expected day, so a later day is news again | Refunds still expected 1 day (a setting) or more after their day, in open accounts. Not one whose day was over before it was entered |
 
 - *What is so already is not news.* The first look of a kind says nothing. That is so on the first day, when
   the kind is switched on, and after a pause: a low balance that began during the pause is not told until it
@@ -1672,19 +1674,29 @@ contract is `src/shared/refunds.ts`.
   day.
 - **Only the owner links a credit** (`POST /:id/link`). `GET /:id/suggestions` offers up to five: money in, in the
   same account, at most 90 days from the expected day, of the same payee or of exactly the amount. They go
-  by payee, then amount, then day. The owner can also link any other credit in that currency.
+  by payee, then amount, then day. The owner can also link any other credit in that currency, which
+  `GET /:id/credits?text=` finds by its payee or notes: up to 20, the nearest to the expected day first.
 - **One credit is one thing**: not a part of a split, not the side of a transfer, not what pays a recurring
-  item, and not two refunds. The amounts may differ.
+  item, and not two refunds. A split is a transfer when a part of it is linked, or when all of its parts have
+  a category for transfers. Use `isRefundCredit` in a query that must leave a refund alone, and
+  `forgetCredits` where a transaction becomes something else, or an expected refund that still remembers it
+  could claim it back.
+- **A credit settles the whole refund**, also when the amounts differ.
+- **What was unlinked is not suggested again** for that refund (`refund_rejections`), but the search still finds
+  it. Undo of a link sends `isUndo`, which remembers nothing.
 - **Linking changes nothing in the credit**, with one exception: with `fileCredit` one without a category gets
   that of the refund, as a choice of the owner. Unlinking leaves it.
 - **A `version`** goes with each change, link and deletion. An outdated one is a 409 `refund_changed`. One that
   was received has to be unlinked before it can be changed, but not before it can be deleted.
 - **The credit of a refund is left alone** by what works by itself: it pays no recurring item, is not proposed as
-  one, and is not taken as the other side of a repeating transfer. Undoing the import it came with asks first
+  one, and is not suggested, offered or linked as the side of a transfer, nor is a part of it. Undoing the import it came with asks first
   (see "Importing"), and then the refund is expected again.
-- Deleting a refund leaves its transaction. Deleting an account deletes the refunds expected in it. Those of a
-  closed account stay, for a credit from before it was closed.
+- Deleting a refund leaves its transaction. Deleting an account deletes its refunds, and the question before
+  that says how many. Those of a closed account stay, for a credit from before it was closed.
 - To count what is still to come, use `listExpected(db, today)`.
+- **The page** is `/calendar/refunds`, under the calendar and not in the main navigation. The names in the
+  calendar and the notice `refund_overdue` lead to it. Its link dialog selects nothing by itself, also when
+  only one credit fits.
 
 ## Comparing periods
 
