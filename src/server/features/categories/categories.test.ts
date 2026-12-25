@@ -319,6 +319,18 @@ describe('deleting', () => {
     expect((await remove(addCategory(db, 'Unused', { kind: 'transfer' }).id)).status).toBe(204);
   });
 
+  it('keeps deleted transfers out of income and spending once they are restored', async () => {
+    const system = addCategory(db, 'Transfers', { kind: 'transfer', systemKey: 'transfer' }).id;
+    const moves = addCategory(db, 'Moves', { kind: 'transfer' }).id;
+    const { id } = spend(moves);
+    updateTransactions(db, [id], { deletedAt: '2026-03-11T00:00:00Z' }, 'manual');
+    expect((await call('GET', `/${moves}/usage`)).body.transactions).toBe(0);
+    expect((await remove(moves)).status).toBe(204);
+    updateTransactions(db, [id], { deletedAt: null }, 'manual');
+    expect(categoryOf(id)).toBe(system);
+    expect(reportTotals()).toEqual([]);
+  });
+
   describe('a parent', () => {
     let [food, dining, groceries, home] = ['', '', '', ''];
     beforeEach(() => {
