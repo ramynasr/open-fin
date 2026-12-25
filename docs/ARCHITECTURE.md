@@ -217,6 +217,8 @@ say who makes the change: `manual`, `rule` or `import`. They keep these rules:
   links and attachments. Parts it is not given are deleted for good.
 - The amount of a split only changes together with its parts: give `setParts` the new `amount`.
   Work out what is left for the parts with `src/shared/splits.ts`, which is exact to the cent.
+- A change made from parts that someone saw a while ago gives them as `expected`, and gets a 409
+  `split_changed` when others are stored by now. In the API that is `partsBefore`, next to `parts`.
 - The parts of a split add up to it, and share its account and date. A trigger copies those two, so
   a migration that rebuilds `transactions` must create the triggers again.
 
