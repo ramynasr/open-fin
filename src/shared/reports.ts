@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ComparedRanges, PeriodComparison, RangeComparison } from './comparison.ts';
 import {
   addDays,
   countPeriods,
@@ -149,6 +150,8 @@ export interface ReportGroup extends Figure {
   periods: (Figure | null)[];
   /** The sub-categories, largest first. */
   children: ReportGroup[];
+  /** The group in the dates compared with. Only there when a report has any. */
+  other?: Figure;
 }
 
 export interface CurrencyReport {
@@ -157,8 +160,10 @@ export interface CurrencyReport {
   total: Figure;
   /** The total of each of the report's periods. */
   periods: Figure[];
-  /** Largest first, equal ones by name. */
+  /** Largest first, equal ones by name. Those that only the dates compared with have come last. */
   groups: ReportGroup[];
+  /** The total of the dates compared with. Only there when a report has any. */
+  other?: Figure;
 }
 
 /** The dates of a report as `resolveRange` gives them; null or missing where it has no limit. */
@@ -171,6 +176,15 @@ export interface Report<Bucket extends ReportBucket = (typeof reportBuckets)[num
   periods: string[];
   /** Only currencies with lines of this type, the default one first. Never added together. */
   currencies: CurrencyReport[];
+  /** Only there when a report is asked to compare. */
+  comparison?: ReportComparison;
+}
+
+/** What a report is compared with, and what the owner has to know about it. */
+export interface ReportComparison
+  extends Pick<ComparedRanges, 'other' | 'missing'>,
+    Pick<PeriodComparison, 'partlySince'> {
+  compare: RangeComparison;
 }
 
 /** Some of the lines behind a figure, newest first. All but `items` is about all of them. */

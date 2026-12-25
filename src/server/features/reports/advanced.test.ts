@@ -423,6 +423,16 @@ describe('saved reports', () => {
     ]);
   });
 
+  it('keeps what it is compared with, as a rule or as two dates', async () => {
+    for (const compare of ['prior', 'last-year', '2025-01-01..2025-03-31'] as const) {
+      await save(compare, { config: { ...configWith(), compare } });
+      expect((await list()).find(({ name }) => name === compare)?.config).toEqual({
+        ...configWith(),
+        compare,
+      });
+    }
+  });
+
   it('lists the pinned ones first, then by name', async () => {
     await save('Item 10');
     await save('Item 9');
@@ -461,6 +471,8 @@ describe('saved reports', () => {
     { name: 'A', config: { ...configWith(), type: 'profit' } },
     { name: 'A', config: { ...configWith(), colour: 'red' } },
     { name: 'A', config: configWith({ categoryIds: ['food'] }) },
+    { name: 'A', config: { ...configWith(), compare: 'none' } },
+    { name: 'A', config: { ...configWith(), compare: '2025-03-31..2025-01-01' } },
     // The page would fill in dates of its own.
     { name: 'A', config: { ...configWith(), filter: { text: 'tea' } } },
     // Dropped without a word, it would be a report of more than was asked for.

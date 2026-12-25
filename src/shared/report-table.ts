@@ -1,3 +1,4 @@
+import { type Change, changeFrom } from './comparison.ts';
 import { type CsvCell, toCsv } from './csv.ts';
 import { periodOf, periodRange } from './dates.ts';
 import {
@@ -76,6 +77,8 @@ export interface ReportRow {
   name: string;
   total: Figure;
   periods: readonly (Figure | null)[];
+  /** The same figure in the dates compared with, when the report has any. */
+  other?: Figure;
   amountOf: (figure: Figure) => number;
   /** Whether `count` is the number of lines behind this very amount. */
   hasCount: boolean;
@@ -87,7 +90,7 @@ function* groupRows(groups: readonly ReportGroup[], level = 1): Generator<Report
   for (const group of groups) {
     const { key, name, periods } = group;
     const look = { kind: 'Group', amountOf: amountIn, hasCount: true } as const;
-    yield { ...look, level, key, name, total: group, periods };
+    yield { ...look, level, key, name, total: group, periods, other: group.other };
     yield* groupRows(group.children, level + 1);
   }
 }
@@ -97,8 +100,8 @@ function* groupRows(groups: readonly ReportGroup[], level = 1): Generator<Report
  * income it is the sides of it.
  */
 export function reportRows({ type, by, refunds }: Report, section: CurrencyReport): ReportRow[] {
-  const { total, periods, groups } = section;
-  const row = { level: 1, key: null, total, periods };
+  const { total, periods, groups, other } = section;
+  const row = { level: 1, key: null, total, periods, other };
   const refundsRow: ReportRow = {
     ...{ ...row, kind: 'Refunds', name: 'Refunds' },
     ...{ amountOf: ({ refunds }) => refunds, hasCount: false },
@@ -119,6 +122,15 @@ export function reportRows({ type, by, refunds }: Report, section: CurrencyRepor
   ];
 }
 
+/** How a row differs from the same one in the dates compared with. Null when the report has none. */
+export const changeOfRow = (
+  { total, other, amountOf }: Pick<ReportRow, 'total' | 'other' | 'amountOf'>,
+  { comparison }: Pick<Report, 'comparison'>,
+): Change | null =>
+  changeFrom(amountOf(total), other ? amountOf(other) : null, {
+    isPartly: Boolean(comparison?.partlySince),
+  });
+
 /** The name of the category above a group. In a report by sub-category the groups do not have it. */
 function parentNamer({ by }: Report, categories: ReportRecords['categories']) {
   const byId = new Map(categories.map((category) => [category.id, category]));
@@ -135,6 +147,10 @@ function parentNamer({ by }: Report, categories: ReportRecords['categories']) {
  * under it, and a column per period. Both name the currency in each row and mark the rows that are a
  * total. Categories are only unique under the one above them, so each group has that one and its key
  * beside its name.
+ *
+ * With dates to compare with, the two ranges take the place of the periods: `flat` has a row per group
+ * and range, and `nested` has both amounts in one row with their difference. Where the records begin
+ * inside the other range, its name says when, and there is no percentage.
  */
 export function reportCsv(
   report: Report,
@@ -165,22 +181,70 @@ export function reportCsv(
     reportRows(report, section).map((row) => ({ currency: section.currency, row })),
   );
 
+  // Refunds shown apart are a column in a flat file, and a side of net income a row.
+  const isFlat = ({ row }: { row: ReportRow }) =>
+    row.level === 1 && !(isApart && row.kind === 'Refunds');
+
+  const other = report.comparison?.other;
+  if (other) {
+    const since = report.comparison?.partlySince;
+    const ranges = [
+      rangeText(report.range),
+      `${rangeText(other)}${since ? `, records from ${since}` : ''}`,
+    ];
+    const [now = '', before = ''] = ranges;
+    if (layout === 'flat') {
+      return toCsv([
+        ['Currency', 'Row', 'Group', 'Parent', 'Group id', 'Dates', 'Amount', ...extraHeads],
+        ...sections
+          .filter(isFlat)
+          .flatMap(({ currency, row }) =>
+            [row.total, row.other ?? null].map((figure, index) => [
+              ...[currency, row.kind, row.name, parentOf(row.key), row.key, ranges[index] ?? ''],
+              ...[{ amount: figure ? row.amountOf(figure) : 0 }, ...extras(figure, row)],
+            ]),
+          ),
+      ]);
+    }
+    return toCsv([
+      [
+        ...['Currency', 'Row', 'Level', 'Group', 'Parent', 'Group id'],
+        ...[
+          `This period, ${now}`,
+          `Other period, ${before}`,
+          'Difference',
+          'Difference in percent',
+        ],
+        ...extraHeads.flatMap((head) => [head, `${head}, other period`]),
+      ],
+      ...sections.map(({ currency, row }) => {
+        const change = changeOfRow(row, report);
+        const others = extras(row.other ?? null, row);
+        return [
+          ...[currency, row.kind, row.level, row.name, parentOf(row.key), row.key],
+          { amount: row.amountOf(row.total) },
+          { amount: row.other ? row.amountOf(row.other) : 0 },
+          change && { amount: change.amount },
+          change?.share == null ? null : change.share / 100,
+          ...extras(row.total, row).flatMap((cell, index) => [cell, others[index] ?? null]),
+        ];
+      }),
+    ]);
+  }
+
   if (layout === 'flat') {
     return toCsv([
       ['Currency', 'Row', 'Group', 'Parent', 'Group id', 'Period', 'Amount', ...extraHeads],
-      ...sections
-        // Refunds shown apart are a column here, and a side of net income a row.
-        .filter(({ row }) => row.level === 1 && !(isApart && row.kind === 'Refunds'))
-        .flatMap(({ currency, row }) =>
-          report.periods.map((period, index) => {
-            const figure = row.periods[index] ?? null;
-            const amount = figure ? row.amountOf(figure) : 0;
-            return [
-              ...[currency, row.kind, row.name, parentOf(row.key), row.key],
-              ...[period, { amount }, ...extras(figure, row)],
-            ];
-          }),
-        ),
+      ...sections.filter(isFlat).flatMap(({ currency, row }) =>
+        report.periods.map((period, index) => {
+          const figure = row.periods[index] ?? null;
+          const amount = figure ? row.amountOf(figure) : 0;
+          return [
+            ...[currency, row.kind, row.name, parentOf(row.key), row.key],
+            ...[period, { amount }, ...extras(figure, row)],
+          ];
+        }),
+      ),
     ]);
   }
   const heads = ['Currency', 'Row', 'Level', 'Group', 'Parent', 'Group id', 'Total', ...extraHeads];
@@ -198,9 +262,17 @@ export function reportCsv(
   ]);
 }
 
-/** A name for the file, for example `spending-by-category-2026-01-01-to-2026-03-31.csv`. */
-export function reportFileName({ type, by, range: { from, to } }: Report): string {
+const rangeText = ({ from, to }: Report['range']) =>
+  `${from ? `${from} to` : 'until'} ${to ?? 'today'}`;
+
+/**
+ * A name for the file, for example `spending-by-category-2026-01-01-to-2026-03-31.csv`, with
+ * `-against-` and the other dates when there are any.
+ */
+export function reportFileName({ type, by, range, comparison }: Report): string {
   const what = type === 'net' ? 'net-income' : `${type}-by-${by}`;
-  const dates = [from ? `${from}-to` : 'until', to ?? 'today'].join('-');
-  return `${what}-${dates}.csv`;
+  const dates = [range, ...(comparison?.other ? [comparison.other] : [])].map((dates) =>
+    rangeText(dates).replaceAll(' ', '-'),
+  );
+  return `${what}-${dates.join('-against-')}.csv`;
 }

@@ -136,6 +136,9 @@ export const rangeComparison = z.union([
 ]);
 export type RangeComparison = z.infer<typeof rangeComparison>;
 
+/** The search param and part of a query that asks to compare. Left out, there is no comparison. */
+export const compareQuery = z.object({ compare: rangeComparison.optional() });
+
 /** The two dates of a comparison that names them. */
 export const chosenDates = (comparison: RangeComparison): DateRange | null =>
   comparison === 'prior' || comparison === 'last-year' ? null : splitDates(comparison);
