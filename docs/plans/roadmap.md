@@ -96,7 +96,7 @@ All six gates passed on `main` at `stable-2026-12-25-3` (`e88f281`) and `stable-
 | F20 | recurring | 5 | F06 | merged | #28, #32, #53, #66, #70, #77 | `37f40c2`, `dee4b94`, `c3f7d12`, `9402cc3`, `752c94e`, `93091da` |
 | F21 | calendar-projection | 5 | F20 | merged | #40, #43 | `3d8d28c`, `7b9c380` |
 | F22 | goals | 5 | F04 | merged | #38, #39, #64, #73 | `fecf2f8`, `799c0dc`, `54ae4a9`, `21aaa5c` |
-| F23 | plan | 5 | F20, F22 | part 1 merged, part 2 open | #60, #72 | `a0c0c77` |
+| F23 | plan | 5 | F20, F22 | merged | #60, #76, #72, #80, #86, #91 | `a0c0c77`, `c45d48d`, `637da01`, `1df475d`, `decc2c8`, `1b2cfe6` |
 | F24 | notifications | 5 | F15 | merged | #47, #59, #64 | `5e00ea2`, `5ba272c`, `54ae4a9` |
 | F25 | data-preferences | 5 | F08 | part 1 open | #55 | |
 | F26 | refunds | 5 | F10 | part A merged, part B open | #81, #89 | `a4204d1` |

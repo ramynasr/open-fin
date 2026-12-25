@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { idSchema } from '../../../shared/ids.ts';
 import { ruleOfferRequest } from '../../../shared/rule-offer.ts';
+import { ruleTemplatesAdd } from '../../../shared/rule-templates.ts';
 import {
   type RuleRunCounts,
   ruleApplyRequest,
@@ -15,6 +16,7 @@ import { validate } from '../../lib/validate.ts';
 import { planOffer } from './offer.ts';
 import { applyRules, countUses, previewRules, runOnDrafts, runOnNew } from './run.ts';
 import { createRule, deleteRule, listRules, moveRule, updateRule } from './service.ts';
+import { addTemplates, listTemplates } from './templates.ts';
 
 registerListener(
   'import.normalise',
@@ -44,6 +46,10 @@ export const rulesRoutes = new Hono()
   )
   .get('/offer', validate('query', ruleOfferRequest), async (c) =>
     c.json(await planOffer(c.var.db, c.req.valid('query'))),
+  )
+  .get('/templates', async (c) => c.json(await listTemplates(c.var.db, c.req.raw.signal)))
+  .post('/templates', validate('json', ruleTemplatesAdd), (c) =>
+    c.json(addTemplates(c.var.db, c.req.valid('json').keys), 201),
   )
   .post('/apply', validate('json', ruleApplyRequest), async (c) => {
     const { db } = c.var;
