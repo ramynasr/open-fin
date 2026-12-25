@@ -9,7 +9,7 @@ import { parseSearch } from '@/shared/search/parse';
 import { PrivacyProvider } from '@/web/components/money';
 import { referenceQueryOptions } from '@/web/lib/reference';
 import { renderWithReference, testId, testReference, typeInto } from '@/web/lib/testing';
-import { SearchBox } from './search-box';
+import { SearchBox, withoutAmounts } from './search-box';
 import { examples } from './search-help';
 
 beforeEach(() => {
@@ -300,4 +300,18 @@ it('does not offer the account on the page of one, where it is refused', () => {
   const help = screen.getByRole('dialog', { name: 'How to search' });
   expect(within(help).getByText('category:groceries')).toBeTruthy();
   expect(help.textContent).not.toMatch(/account/i);
+});
+
+it.each([
+  ['tea amount:50..100 is:pending', 'tea amount:•••• is:pending'],
+  ['amount>1234', 'amount:••••'],
+  ['tea amount<= 1234', 'tea amount:••••'],
+  ['-Amount:"1 234" tea', '-amount:•••• tea'],
+  ['amount:> 12 amount<99', 'amount:•••• amount:••••'],
+  ['amount:50 to 100', 'amount:••••'],
+  ['amount:1 234', 'amount:••••'],
+  ['amount: tea', 'amount:•••• tea'],
+  ['the amount 5', 'the amount 5'],
+])('hides the amounts of "%s"', (search, shown) => {
+  expect(withoutAmounts(search)).toBe(shown);
 });

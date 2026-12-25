@@ -14,6 +14,7 @@ import { today } from '@/shared/dates';
 import { changeFilter, type Filter, filterToParams } from '@/shared/filters';
 import { parseSearch } from '@/shared/search/parse';
 import { printSearch } from '@/shared/search/print';
+import { scan } from '@/shared/search/scan';
 import { suggest } from '@/shared/search/suggest';
 import { hiddenAmount, useAmountsHidden } from '@/web/components/money';
 import { type Option, OptionPopup, OptionRow } from '@/web/components/option-picker';
@@ -35,8 +36,16 @@ const keyOf = (filter: Filter) => JSON.stringify(filterToParams(filter));
 const shorten = (text: string) => (text.length > 80 ? `${text.slice(0, 80)}…` : text);
 
 /** The amounts of a search, such as "50..100" in "tea amount:50..100", as dots. */
-export const withoutAmounts = (search: string) =>
-  search.replaceAll(/(^|\s)(-?amount:)("[^"]*"?|(?:[<>]=?\s+)?\S+)/gi, `$1$2${hiddenAmount}`);
+export function withoutAmounts(search: string) {
+  const { terms, problems } = scan(search);
+  const amounts = terms.filter(({ field }) => field === 'amount');
+  return amounts.reduceRight((text, { start, end, isNegated, field }) => {
+    // What was typed after a space can be a part of it, as in "amount:50 to 100", which does not run.
+    const last = Math.max(end, ...problems.map((one) => (one.start === start ? one.end : 0)));
+    const rest = text.slice(last).replace(/^(\s+[$\d.,<>=-]*\d[\d.,]*(?!\S))+/, '');
+    return `${text.slice(0, start)}${isNegated ? '-' : ''}${field}:${hiddenAmount}${rest}`;
+  }, search);
+}
 
 interface SearchBoxProps {
   value: Filter;
