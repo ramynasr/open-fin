@@ -217,9 +217,10 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   the net at the foot is the net of a report with the same filter only when no excluded line matches.
 
 **Writing transactions.** Never insert or update `transactions` directly. Use
-`createTransaction`, `updateTransactions` and `setParts` from `src/server/lib/transactions.ts`, and
-say who makes the change: `manual`, `rule` or `import`. For many rows that each change differently,
-`updateEach` does in one go what `updateTransactions` does for one change. They keep these rules:
+`createTransaction` (`createTransactions` for many), `updateTransactions` and `setParts` from
+`src/server/lib/transactions.ts`, and say who makes the change: `manual`, `rule` or `import`. For
+many rows that each change differently, `updateEach` does in one go what `updateTransactions` does
+for one change. They keep these rules:
 
 - `manual_fields` lists what the owner set by hand: payee, category, tags, notes, reviewed and each
   of the two exclusions. Changes by a rule or an import skip those fields, unless `overwriteManual`
@@ -535,6 +536,97 @@ in `seedModules` in `src/db/seed/index.ts`. Use `context.today` and `context.ran
 or `Math.random()`, and look up earlier records by name. A module may link the base transactions to
 its own records through `updateTransactions`, for example to a recurring occurrence, but may not
 change their amounts, dates or categories, because the other modules rely on them.
+
+## Reading bank files
+
+`src/server/features/imports/` turns a file into rows and says what each row is. These parts write
+nothing to the database:
+
+- `decode` finds the encoding and the format, and refuses what is not a bank file.
+- `detectCsv` proposes which column holds what, and `examine` lists as `questions` what the file does
+  not prove about that, or about any other mapping.
+- `parseCsv` and `parseOfx` both give a `ParsedSource`, so nothing after them depends on the format.
+- `compareRows` says of each row whether it is new, seen before, deleted by the owner, or the same
+  as a transaction that is already here in another form.
+
+**Detection proposes. Only proof or the owner decides.** A wrong sign turns spending into income, so
+whatever is not proven is a question, with a reason, the number of rows it is about and some of their
+lines. The sign is examined for each account in the file, with that account's own kind, and proof for
+one account says nothing about another. It is proven in three cases and no others:
+
+- A column that is called a balance goes up with money in, in an account that holds money. A card or a
+  loan can show what is owed or what is left, so no balance proves it there. Neither does a column
+  with another name: a total of what was spent moves with the amounts too, the other way. A balance
+  checks the rows whose steps it follows, once the dates and the order of the rows are certain. It
+  proves nothing while it could as well be the balance *before* each row, or that of the start or the
+  end of the day, with other signs than the file seems to have.
+- A profile states it: a built-in one, or the owner's answer for this account.
+- The file is OFX, where the specification defines the sign. A type such as `DEBIT` on a positive
+  amount is a question, and so is every amount when the mapping turns the signs around.
+
+**A row that the balance did not check** (the oldest one, a pending one, one without a balance) is
+proven only by a witness: a checked row of the same account, with the amount in the same column, the
+same words and the same marks, where that column, word or mark is what says the direction. An amount
+that is only a number, with a minus or without, is never proven this way. A pending purchase without
+a minus looks exactly like a deposit, so such a row is always asked about, which means that the oldest
+row of most files with one amount column is. The answer is kept for the account, so this costs one
+question per account.
+
+Names of columns, words such as "Debit", the share of minus signs and the kind of account shape the
+proposal. They never prove a sign and never take a question away. What else can be wrong:
+
+- `amount`: another column holds money too, whatever it is called, and no balance moves by the chosen
+  one. Rows with more or fewer cells than the others are a question of their own. A balance settles
+  the rows it checked. It settles the others only if no other column, or pair of columns, says the
+  same as the chosen one in every row it checked: an amount in another currency can be the same for
+  years, and differ in the one row that no balance reaches. A column that is called a balance is
+  never taken for the amount without this question.
+- `date`: another column has other dates, and the chosen one is not the only one called posted.
+- `dateOrder`, `decimal`: another way reads the column just as well.
+- `words`: a type column has a word that nobody placed. Its rows cannot be read until then.
+- `rows`: rows that hold money and cannot be read, such as one that is shifted by a cell, and every
+  row with a day and no amount, unless it says that it is a balance or a total. An amount that cannot
+  be read is never taken from another column. **Every row of a file is read, or is named by a question,
+  or has no money in it and is counted.**
+
+The reasons are `missing` and `several` for columns, `unproven` when nothing in the file can check it,
+`contradicted` when the file also says otherwise, `reversal` for single rows that go against their
+column, and `unread`.
+
+`generator.ts` writes files of which the truth is known, and `detect.test.ts` fails when one is read
+wrongly without a question about that very row, or when a wrong row counts as proven. A new layout
+belongs in there.
+
+**What makes two rows the same,** in the order in which it is tried. Each transaction is claimed by
+one row at most, and the order of the rows in the file does not matter:
+
+1. The bank's id. It is not trusted when a file has it twice, when both the amount and the text
+   differ, when the amount differs and the days are more than 7 apart, or when the mapping says that
+   the ids are not stable.
+2. The content: account, date, amount and text, counting repeats. This also recognises rows that
+   were deleted for good.
+3. The same amount in the same account, the same payee first and then the nearest day: within 7 days
+   for a transaction entered by hand or still pending, and within 3 days for one that came from
+   another kind of file, if this file covers its day and their ids do not say otherwise.
+4. A pending transaction of the same payee within 7 days whose amount changed when it posted, such
+   as by a tip.
+
+**A row whose content is recorded never claims a transaction entered by hand.** Content is therefore
+compared before amounts, although such a match would otherwise come first. If not, importing a file
+again could take a hand-entered purchase of the same amount in the same week for a row that is
+already there, and the purchase would disappear into it.
+
+**OFX is read by our own code** (`ofx.ts`), not a library. Banks write files that break the standard,
+and the library we tried, `ofx-js`, rejects the whole file over one empty element. It also makes the
+names of elements into the keys of objects, which is not safe with files from elsewhere. Ours reads
+the few elements we need, in one pass, and skips the rest. A file without its closing tag is refused,
+because the last amount could be cut short, or an account could be missing.
+
+**A transaction in OFX can be in another currency than its statement.** Section 5.2 of the OFX
+specification (2.3) has two elements for that: `CURRENCY` means that the amount was not converted,
+so the row is in the currency it names, and `ORIGCURRENCY` that it was, so the row stays in the
+currency of the statement. A row in another currency is never added to an account as if it were in
+its own: it needs an account of its currency, or is left out.
 
 ## Web conventions
 
