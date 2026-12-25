@@ -1408,7 +1408,7 @@ transaction (`transactionId`), only to remember it by: a change to the transacti
 
 ## Testing and gates
 
-Every PR must pass, locally and in CI:
+The six gates:
 
 ```
 pnpm typecheck    # tsc --noEmit
@@ -1419,10 +1419,18 @@ pnpm build        # vite build
 pnpm e2e          # playwright, against the built app and seeded scratch databases
 ```
 
-- Outside CI the test runners are capped (4 Vitest workers, 3 Playwright workers), because
-  several checkouts often run their gates on one machine at once. Raise the caps with
-  `OPENFIN_TEST_WORKERS` and `OPENFIN_E2E_WORKERS` when the machine is otherwise idle. Each
-  Playwright worker has its own server, database and browser, about 0.7 GB together.
+- **Before a push**: typecheck, lint, `db:check` if the schema is touched, and only the unit tests and e2e specs of
+  what the change touches, once: `pnpm test goals --maxWorkers=2`, `pnpm e2e goals.spec --workers=2`. A spec runs
+  against `dist/`, so build first if you run one. No full suite and no fresh clone.
+- **After merging `main` into a branch**: typecheck and the touched tests. A merge without conflicts may still not
+  compile, for example when one side moved a file that the other imports.
+- **On `main`, after every few merges**: all six gates, in a fresh clone. A green run gets the tag
+  `stable-YYYY-MM-DD-N`. A red one is fixed forward by the owner of the area, before other work, starting from
+  `git diff <last stable tag>..main`.
+- **CI** runs all six on a PR and on `main` when GitHub Actions is available. At the moment a PR does not wait for it.
+- Use at most 2 workers on a machine that others share, as above. Without the options, the caps outside CI are 4
+  Vitest and 3 Playwright workers; `OPENFIN_TEST_WORKERS` and `OPENFIN_E2E_WORKERS` change them. Each Playwright
+  worker has its own server, database and browser, about 0.7 GB together.
 - Pure domain logic (money, recurrence, matching, plan math, report aggregation) gets unit tests
   with worked examples.
 - API routes are tested in-process with `app.request()` against an in-memory database that runs
@@ -1442,20 +1450,19 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
 - One e2e run per checkout: a second one at the same time would delete the first one's databases.
 - `page.goto('/path')` opens the built app. Routes that exist only in development are opened
   through the `devUrl` fixture.
-- Run the gates from a fresh clone of the branch before opening a PR, so that the committed tree
-  is what gets tested: `git clone --branch <branch> . <temp folder>`.
 - Unit, API and e2e tests all run in the time zone `America/Toronto` (`vite.config.ts` and
   `playwright.config.ts`), so that a date that shifts by a time zone fails on every machine. In UTC,
   as in CI, it would not show.
 - Tests pass on any date. The seeded records end today, so what a month has, how many there are and
   how many are pending all change from day to day. Compare with what the database has, or with records
-  the test adds, and find a row by a filter instead of its place in the whole register. To run a suite
-  on another date, with the clock of Node and the browser moved to noon of that day:
-  `OPENFIN_TEST_DATE=2028-02-29 pnpm test`, or `pnpm e2e`. Try the first and last day of a month and
-  year, and 29 February.
+  the test adds, and find a row by a filter instead of its place in the whole register. If a change is
+  about dates, run its own tests once on another date, such as the last day of a year or 29 February:
+  `OPENFIN_TEST_DATE=2028-02-29 pnpm test goals`, or `pnpm e2e goals.spec`. It moves the clock of Node
+  and the browser to noon of that day.
 - A test in `src/web` waits up to 15 s for what it looks for (`src/web/test-setup.ts`) and any Vitest
   test may take 30 s, as a machine that runs several checkouts can be very slow. Do not set shorter
-  times in a test, except to show that something does not appear.
+  times in a test, except to show that something does not appear, and do not assert that work takes less
+  than 30 s.
 - Test data is synthetic. Real financial data never enters the repository.
 
 ## Schema changes
