@@ -186,6 +186,11 @@ export interface Occurrence {
    * count once it was due, because by then each one keeps the amount it had.
    */
   edited: boolean;
+  /**
+   * Its series ends before it, and nobody moved it there. It is paid or dismissed, and cannot be
+   * restored (409 `after_end`).
+   */
+  afterEnd: boolean;
   /** Its own choice, or that of the series. Neither knows about the account or the transaction. */
   excludeFromPlan: boolean;
   /** That of the series. */

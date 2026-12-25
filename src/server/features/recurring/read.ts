@@ -21,7 +21,7 @@ import {
   totalRanges,
 } from '../../../shared/recurring.ts';
 import { fail } from '../../lib/errors.ts';
-import { readHorizon, recurrenceOf, type SeriesRow } from './generate.ts';
+import { isOver, readHorizon, recurrenceOf, type SeriesRow } from './generate.ts';
 import { expectedAmount } from './settle.ts';
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
@@ -63,6 +63,7 @@ function readOccurrences(db: Db, where: SQL | undefined, on: string): Occurrence
           own.excludeFromPlan !== null ||
           notes !== null ||
           dueDate !== scheduledDate,
+        afterEnd: isOver(own, of),
         excludeFromPlan: own.excludeFromPlan ?? of.excludeFromPlan,
         excludeFromReports: of.excludeFromReports,
         transaction: payment && {

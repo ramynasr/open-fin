@@ -18,10 +18,12 @@ import { isTransfer, readCategoryTree } from '../../lib/category-tree.ts';
 import { fail } from '../../lib/errors.ts';
 import { payeeIdFor } from '../../lib/payees.ts';
 import {
+  changeOnce,
   dropAfterEnd,
   dropMissed,
   extendAll,
   generateFirst,
+  isOnce,
   regenerate,
   type SeriesRow,
 } from './generate.ts';
@@ -177,6 +179,7 @@ export function updateSeries(
     }
     // One that ended before it began has such dates already, and a form sends them back.
     if (next.startDate !== row.startDate || next.endDate !== row.endDate) checkEnd(next);
+    // `changeOnce` gives the only date of a bill that falls due once the new amount all the same.
     if (next.amount !== row.amount) keepPastAmounts(tx, row, on);
 
     const payeeId = payeeName === undefined ? known : payeeIdFor(tx, payeeName);
@@ -190,10 +193,10 @@ export function updateSeries(
       .get();
     const timing = ({ schedule, startDate, endDate }: SeriesRow) =>
       JSON.stringify([schedule, startDate, endDate]);
-    if (timing(saved) !== timing(row)) {
-      regenerate(tx, saved, row, on);
-      dropAfterEnd(tx, saved);
-    }
+    const isRetimed = timing(saved) !== timing(row);
+    if (isOnce(saved)) changeOnce(tx, saved, row, on);
+    else if (isRetimed) regenerate(tx, saved, on);
+    if (isRetimed) dropAfterEnd(tx, saved);
     return settle(tx);
   });
 }
@@ -216,10 +219,11 @@ function keepPastAmounts(db: Db, { id, amount }: SeriesRow, on: string) {
 export function endSeries(db: Db, id: string, on: string): string[] {
   return db.transaction((tx) => {
     extendAll(tx, on);
-    const { endDate } = findSeries(tx, id);
-    if (endDate !== null && endDate <= on) return [];
-    const isThis = eq(series.id, id);
-    dropAfterEnd(tx, tx.update(series).set({ endDate: on }).where(isThis).returning().get());
+    const row = findSeries(tx, id);
+    // One that is over already keeps its last day.
+    const endDate = row.endDate !== null && row.endDate < on ? row.endDate : on;
+    tx.update(series).set({ endDate }).where(eq(series.id, id)).run();
+    dropAfterEnd(tx, { ...row, endDate });
     return settle(tx);
   });
 }

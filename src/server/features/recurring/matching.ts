@@ -27,7 +27,7 @@ export interface Match {
   occurrenceId: string;
 }
 
-const daysApart = (a: string, b: string) =>
+export const daysApart = (a: string, b: string) =>
   a <= b ? daysInRange({ from: a, to: b }) - 1 : daysInRange({ from: b, to: a }) - 1;
 
 const compare = (a: string | number, b: string | number) => (a < b ? -1 : a > b ? 1 : 0);

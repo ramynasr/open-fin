@@ -577,26 +577,38 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
 - **Generation** keeps a row for each date up to 13 months ahead. It runs when a series is saved and in
   the `daily` hook. The setting `recurring.horizon` holds the day every series has got to, and `extendAll`
   starts after it. So nothing is missing when the app did not run for years, and a date that was dropped,
-  dismissed or moved never comes back. Whatever makes or changes a series calls `extendAll` first.
+  dismissed or moved never comes back. Whatever makes or changes a series calls `extendAll` first, and
+  then makes dates up to that same day, which is later than 13 months ahead after the clock was wrong. A
+  series that is entered or changed while the clock is years ahead has its dates from that day on. Give it
+  another date once the clock is right.
 - A new series also gets the past 12 months, and keeps of those what matching finds paid and what is at
-  most 10 days late. A bill that falls due **once** is there however old it is, and can be moved to a day
-  that has passed.
+  most 10 days late.
+- **A bill that falls due once has exactly one occurrence**, however far off that is, and a change of the
+  bill changes it (`changeOnce`). It takes the new day, and a new amount or exclusion also where it had its
+  own; its notes stay. Once paid it keeps its day and its payment, and nothing new falls due. A dismissed
+  one moves and stays dismissed. Ending the bill dismisses it, and taking the end away opens it again. A
+  bill that used to repeat also keeps what was paid, dismissed or overdue by then.
 - **A change of a series** applies to what is open and due from today on. An open occurrence is made
   again from the schedule unless it has values of its own. What is paid, dismissed, overdue or changed by
   hand stays, and the nearest new date gives way to it. What was due before today keeps its old amount.
-  An amount set by hand is never changed by a new amount of the series. `edited` stops counting it once
-  its date has passed, because every amount of then is stored the same way.
+  An amount set by hand is never changed by a new amount of a series that repeats. `edited` stops counting it once
+  its date has passed, because every amount of then is stored the same way. An occurrence with only a
+  note is `edited` too: it keeps its date, but follows a new amount.
+- **Kind and exclusions are not kept per date.** An occurrence reads them from its series, so changing them
+  there also changes how the past ones read, paid ones included. Only an `excludeFromPlan` of its own stays.
   Ending a series removes every open occurrence that is due after the end; the due date counts, and not
   the scheduled one. A payment for a date after the end can still be unlinked or deleted: that date is
   then dismissed instead of open.
 - **A date moved by hand past the end** of its series stays until the schedule, the start or the end of the
-  series changes, or the series is ended.
+  series changes, or the series is ended. If it is dismissed, it can be restored. What the schedule itself
+  had after the end cannot (409 `after_end`), and `afterEnd` says so beforehand.
 - **A payment the owner unlinked** is refused by the whole series, and that is noted with an occurrence.
   When a change removes every occurrence, one of those that were refused stays as dismissed to keep the
   note. It stays dismissed when the series goes on again.
 - **A stored schedule is checked whenever it is read.** One that cannot be read is null, gets no more
   dates and has the `problem` `schedule_unreadable`. Every other series goes on, and it can still be ended,
-  deleted or given another schedule.
+  deleted or given another schedule. A start or end date that cannot be read has the same effect. A new
+  schedule alone does not repair it; send the date as well.
 - **A transfer** that repeats needs two accounts in the same currency (422 `other_currency`). Marking one as
   paid creates only the side it leaves.
 - **Matching** is `settle(db)`, in the phase `match` of `transactions.changed` and `daily`. It looks at

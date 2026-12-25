@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../../db/client.ts';
-import { accounts, recurringSeries, transactions } from '../../../db/schema/index.ts';
+import { accounts, recurringSeries, settings, transactions } from '../../../db/schema/index.ts';
 import { addDays } from '../../../shared/dates.ts';
 import type {
   OccurrenceList,
@@ -130,6 +130,56 @@ describe('the daily work', () => {
     expect(await states()).toEqual(before);
   });
 
+  it('leaves no gap when the clock was wrong for a day', async () => {
+    const { id } = await create({ startDate: '2026-03-11', schedule: on(11) });
+    // A day back, which is before the dates of every series end.
+    goTo('2026-03-09');
+    const other = await create({ name: 'Parking', startDate: '2026-03-10', schedule: on(10) });
+    await call('PATCH', `/${id}`, { schedule: on(10) });
+    goTo(today);
+    nextDay();
+    for (const seriesId of [id, other.id]) {
+      expect(await dates({ seriesId, from: '2027-01-01' })).toEqual([
+        ...['2027-01-10', '2027-02-10', '2027-03-10', '2027-04-10'],
+      ]);
+    }
+
+    goTo('2036-03-10');
+    keepUp(db, '2036-03-10');
+    goTo(today);
+    const late = await create({ name: 'Water' });
+    await call('PATCH', `/${id}`, { schedule: on(12) });
+    goTo('2028-06-01');
+    keepUp(db, '2028-06-01');
+    expect((await seriesNow(late.id)).next?.dueDate).toBe('2028-06-15');
+    expect((await seriesNow(id)).next?.dueDate).toBe('2028-06-12');
+  });
+
+  it('does not add a second date for one that stands for it', async () => {
+    const yearly = { every: 'year', interval: 1 } as const;
+    goTo('2025-12-15');
+    const { id } = await create({ schedule: yearly, startDate: '2027-01-10' });
+    await change('2027-01-10', { amount: -90_000 });
+    // The new date is a few days after the last one that is made.
+    await call('PATCH', `/${id}`, { startDate: '2027-01-18' });
+    keepUp(db, '2026-02-01');
+    expect(await dates({ to: '2027-12-31' })).toEqual(['2027-01-10']);
+    keepUp(db, today);
+    keepUp(db, '2027-02-01');
+    expect(await dates()).toEqual(['2027-01-10', '2028-01-18']);
+  });
+
+  it('goes on when the day it had got to cannot be read', async () => {
+    await create();
+    db.run(sql`update settings set value = '{not json' where key = 'recurring.horizon'`);
+    expect((await answer()).horizon).toBe('2027-04-10');
+    await create({ name: 'Parking' });
+    nextDay();
+    const saved = db.select().from(settings).where(eq(settings.key, 'recurring.horizon')).get();
+    expect(saved?.value).toBe('2027-04-11');
+    expect(new Set(await dates()).size).toBe(13);
+  });
+
   it('runs for this feature when the server starts its day', async () => {
     await create({ startDate: '2026-03-12', schedule: weekly });
     const count = (await dates()).length;
@@ -227,6 +277,33 @@ describe('a series that has ended', () => {
     expect((await act('2026-03-15', 'restore')).body.status).toBe('open');
   });
 
+  it('drops what was moved past its end when it is ended again', async () => {
+    const { id } = await create({ startDate: '2026-03-08', schedule: weekly });
+    await call('POST', `/${id}/end`);
+    await change('2026-03-08', { dueDate: '2026-03-20' });
+    expect(await states()).toEqual(['2026-03-20 open']);
+    const before = await seriesNow(id);
+    await call('POST', `/${id}/end`);
+    expect(await states()).toEqual([]);
+    expect((await seriesNow(id)).endDate).toBe(before.endDate);
+  });
+
+  it('can restore a date that was moved past its end, and says which it cannot', async () => {
+    await create({ endDate: '2026-04-15' });
+    await change('2026-04-15', { dueDate: '2026-04-20' });
+    await act('2026-04-15', 'dismiss');
+    expect((await at('2026-04-15')).afterEnd).toBe(false);
+    expect((await act('2026-04-15', 'restore')).body.status).toBe('open');
+
+    const { id } = await create({ name: 'Parking' });
+    const transactionId = pay('2026-05-14');
+    await act('2026-05-15', 'link', { transactionId });
+    await call('POST', `/${id}/end`);
+    await act('2026-05-15', 'unlink');
+    expect(await at('2026-05-15')).toMatchObject({ status: 'dismissed', afterEnd: true });
+    expect((await act('2026-05-15', 'restore')).body.error.code).toBe('after_end');
+  });
+
   it('keeps what was moved past its end when something else about it changes', async () => {
     const { id } = await create({ endDate: '2026-04-15' });
     await change('2026-04-15', { dueDate: '2026-04-20' });
@@ -268,9 +345,98 @@ describe('a bill that falls due once', () => {
     expect(await states()).toEqual(['2026-04-01 open']);
   });
 
-  it('is there however long ago it was', async () => {
-    await create({ schedule: once, startDate: '2023-06-01' });
-    expect(await states()).toEqual(['2023-06-01 open']);
+  it.each(['2023-06-01', '2029-06-01'])('is there on %s, however far off', async (startDate) => {
+    await create({ schedule: once, startDate });
+    expect(await states()).toEqual([`${startDate} open`]);
+    nextDay();
+    keepUp(db, '2029-06-02');
+    expect(await states()).toEqual([`${startDate} open`]);
+  });
+
+  const only = async () => {
+    const [first, ...others] = await list();
+    expect(others).toEqual([]);
+    return first;
+  };
+
+  it.each([
+    ['2026-03-01', { amount: -120_000, startDate: '2026-04-05' }],
+    ['2026-03-05', { amount: -120_000, startDate: '2026-03-12' }],
+    ['2026-03-01', { amount: -120_000 }],
+    ['2026-03-20', { amount: -120_000, startDate: '2026-03-01' }],
+    ['2026-03-20', { excludeFromPlan: true, startDate: '2026-06-01' }],
+  ])('is changed in one go when it is due on %s, with %o', async (startDate, changes) => {
+    const { id } = await create({ schedule: once, startDate });
+    await call('PATCH', `/${id}`, changes);
+    nextDay();
+    const next = { startDate, amount: -100_000, excludeFromPlan: false, ...changes };
+    expect(await only()).toMatchObject({
+      ...{ status: 'open', scheduledDate: next.startDate, dueDate: next.startDate },
+      ...{ amount: next.amount, excludeFromPlan: next.excludeFromPlan, edited: false },
+    });
+  });
+
+  it.each([{ notes: 'By post' }, { amount: -90_000 }, { dueDate: '2026-03-22' }])(
+    'moves with its own %o',
+    async (own) => {
+      const { id } = await create({ schedule: once, startDate: '2026-03-20' });
+      await change('2026-03-20', own);
+      const { id: occurrenceId } = await at('2026-03-20');
+      for (const startDate of ['2026-04-20', '2026-03-24', '2026-03-01']) {
+        await call('PATCH', `/${id}`, { startDate });
+        const kept = { ...own, dueDate: startDate };
+        expect(await only()).toMatchObject({ ...kept, id: occurrenceId, status: 'open' });
+      }
+      // A new amount of the bill is that of its only date.
+      await call('PATCH', `/${id}`, { amount: -80_000 });
+      expect((await only())?.amount).toBe(-80_000);
+    },
+  );
+
+  it('stays paid as it was, whatever is changed', async () => {
+    const { id } = await create({ schedule: once, startDate: '2026-03-12' });
+    const transactionId = pay('2026-03-12');
+    keepUp(db, today);
+    await call('PATCH', `/${id}`, { startDate: '2026-06-01', amount: -70_000 });
+    await call('PATCH', `/${id}`, { startDate: '2026-07-01' });
+    nextDay();
+    expect(await only()).toMatchObject({
+      ...{ status: 'paid', dueDate: '2026-03-12', amount: -100_000 },
+      transaction: { id: transactionId },
+    });
+  });
+
+  it('stays dismissed when it is moved, and is restored on its new day', async () => {
+    const { id } = await create({ schedule: once, startDate: '2026-03-12' });
+    await act('2026-03-12', 'dismiss');
+    await call('PATCH', `/${id}`, { startDate: '2026-03-30' });
+    expect((await only())?.status).toBe('dismissed');
+    await act('2026-03-30', 'restore');
+    expect(await states()).toEqual(['2026-03-30 open']);
+  });
+
+  it('is dismissed by ending it, and open again without the end', async () => {
+    const { id } = await create({ schedule: once, startDate: '2026-04-12' });
+    await call('POST', `/${id}/end`);
+    expect(await only()).toMatchObject({ status: 'dismissed', afterEnd: true });
+    await call('PATCH', `/${id}`, { endDate: null });
+    expect(await states()).toEqual(['2026-04-12 open']);
+  });
+
+  it('has one date after it used to repeat, besides what is overdue and paid', async () => {
+    const { id } = await create({ startDate: '2026-03-08', schedule: weekly });
+    pay('2026-03-15');
+    keepUp(db, today);
+    await change('2026-05-10', { notes: 'By post' });
+    await call('PATCH', `/${id}`, { schedule: once, startDate: '2026-04-20' });
+    const history = ['2026-03-08 open', '2026-03-15 paid'];
+    expect(await states()).toEqual([...history, '2026-04-20 open']);
+    await call('PATCH', `/${id}`, { startDate: '2026-05-02', amount: -5 });
+    expect(await states()).toEqual([...history, '2026-05-02 open']);
+    expect((await at('2026-03-08')).amount).toBe(-100_000);
+    // One of the history can be on the new day already.
+    await call('PATCH', `/${id}`, { startDate: '2026-03-15' });
+    expect(await states()).toEqual(history);
   });
 
   it('leaves what is overdue alone when it used to repeat', async () => {
@@ -353,6 +519,28 @@ describe('what an answer says', () => {
     expect(await at('2026-03-08')).toMatchObject({ expected: -90_000, edited: false });
     expect(await at('2026-03-15')).toMatchObject({ expected: -80_000, edited: false });
     expect(await at('2026-03-22')).toMatchObject({ expected: -130_000, edited: false });
+  });
+
+  it('reads kind and exclusions from the series, also for what is paid', async () => {
+    const { id } = await create();
+    pay('2026-03-15');
+    keepUp(db, today);
+    await change('2026-04-15', { notes: 'By post' });
+    const changes = { kind: 'subscription', excludeFromPlan: true, amount: -120_000 };
+    await call('PATCH', `/${id}`, changes);
+    const { kind, excludeFromPlan } = await at('2026-03-15');
+    expect({ kind, excludeFromPlan }).toEqual({ kind: 'subscription', excludeFromPlan: true });
+    // With only a note it keeps its date, and follows the amount.
+    expect(await at('2026-04-15')).toMatchObject({ edited: true, amount: -120_000 });
+  });
+
+  it('needs the date as well to repair a damaged start', async () => {
+    const { id } = await create();
+    db.run(sql`update recurring_series set start_date = '2026-02-31' where id = ${id}`);
+    await call('PATCH', `/${id}`, { schedule: on(16) });
+    expect((await seriesNow(id)).problem).toBe('schedule_unreadable');
+    await call('PATCH', `/${id}`, { startDate: '2026-03-16' });
+    expect(await seriesNow(id)).toMatchObject({ problem: null, next: { dueDate: '2026-03-16' } });
   });
 
   it('has the exclusions, and the last day for which dates are made', async () => {
