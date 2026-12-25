@@ -150,16 +150,16 @@ const restore = (id: string) => send(one.restore.$post({ param: { id } }));
  * done in a list does, so that nothing is done twice to a row that shows what it was.
  */
 
-/** Adds the transaction that pays an occurrence. Undoing it deletes that transaction. */
+/** Adds what pays an occurrence. Undoing it deletes that, and leaves what was there as it was. */
 export function usePay({ id, name }: Occurrence) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (json: OccurrencePayment) => send(one.pay.$post({ param: { id }, json })),
-    onSuccess({ transaction }) {
+    onSuccess({ transaction, undo: { addedIds, linked } }) {
       offerUndo(client, `${name} is marked as paid`, async () => {
-        if (transaction) {
-          await send(api.transactions[':id'].$delete({ param: { id: transaction.id } }));
-        }
+        if (linked) await send(api.transfers.undo.$post({ json: linked }));
+        const ids = [...(transaction ? [transaction.id] : []), ...addedIds];
+        await send(api.transactions.bulk.delete.$post({ json: { target: { kind: 'rows', ids } } }));
       });
       void refresh(client);
     },

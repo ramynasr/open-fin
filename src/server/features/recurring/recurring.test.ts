@@ -474,18 +474,19 @@ describe('one occurrence', () => {
     expect(again).toMatchObject({ status: 409, body: { error: { code: 'is_paid' } } });
   });
 
-  it('is marked as paid for a transfer on the side it leaves, out of plan and reports', async () => {
+  it('is marked as paid for a transfer out of plan and reports, on both sides', async () => {
     addCategory(db, 'Moves', { kind: 'transfer', systemKey: 'transfer' });
     const savings = addAccount(db, { name: 'Savings', type: 'savings' }).id;
     const { categoryId } = await create({ kind: 'transfer', toAccountId: savings });
     const { id } = await at('2026-03-15');
     await call('POST', `/occurrences/${id}/pay`, { date: today, amount: -100_000 });
+    const isOut = {
+      ...{ categoryId, excludeFromPlan: true, excludeFromReports: true },
+      derivedExclusions: ['excludeFromPlan', 'excludeFromReports'],
+    };
     expect(db.select().from(transactions).all()).toMatchObject([
-      {
-        ...{ accountId, categoryId, amount: -100_000 },
-        ...{ excludeFromPlan: true, excludeFromReports: true },
-        derivedExclusions: ['excludeFromPlan', 'excludeFromReports'],
-      },
+      { ...isOut, accountId, amount: -100_000 },
+      { ...isOut, accountId: savings, amount: 100_000 },
     ]);
   });
 

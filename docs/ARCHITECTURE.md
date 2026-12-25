@@ -833,7 +833,10 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   deleted or given another schedule. A start or end date that cannot be read has the same effect. A new
   schedule alone does not repair it; send the date as well.
 - **A transfer** that repeats needs two accounts in the same currency (422 `other_currency`). Marking one as
-  paid creates only the side it leaves.
+  paid also links the side that arrives (`other-side.ts`): one that is there already, at most five days
+  away, or else a new one. It is linked with `rule`, and a refusal leaves the payment alone. In a closed
+  account nothing is added. The answer says in `undo` what to take back besides the payment. Matching
+  links no other side, which is left to the suggestions.
 - **Matching** is `settle(db)`, in the phase `match` of `transactions.changed` and `daily`. It looks at
   all open occurrences, so it needs no list of what changed and may run at any time. Rules are in
   `matching.ts` and in `amountFits` of `src/shared/recurring.ts`: same payee, same account, 10 days, the

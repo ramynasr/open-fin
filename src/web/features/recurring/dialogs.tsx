@@ -150,7 +150,7 @@ function PayDialog({ occurrence, ...dialog }: OccurrenceDialogProps) {
     <FormDialog
       {...dialog}
       title={`Mark ${name} as paid`}
-      description={`Adds the transaction for what is due on ${formatDate(dueDate)}. If your bank brings it in anyway, wait for it or link it instead.`}
+      description={`Adds the transaction for what is due on ${formatDate(dueDate)}${kind === 'transfer' ? ', and the one in the account it goes to unless it is there already' : ''}. If your bank brings it in anyway, wait for it or link it instead.`}
       submitLabel="Mark as paid"
       onSubmit={handleSubmit((values) =>
         pay.send(values as { date: string; amount: number }, {

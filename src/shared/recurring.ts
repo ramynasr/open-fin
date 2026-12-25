@@ -3,6 +3,7 @@ import { addMonths, type DateRange, isoDate, periodOf, periodRange } from './dat
 import { idSchema } from './ids.ts';
 import { type Currency, moneySchema } from './money.ts';
 import { type Schedule, scheduleSchema } from './recurrence.ts';
+import type { TransferUndo } from './transfers.ts';
 
 /** The order they are listed in. */
 export const seriesKinds = ['income', 'bill', 'subscription', 'transfer'] as const;
@@ -118,6 +119,17 @@ export type OccurrenceUpdate = z.infer<typeof occurrenceUpdate>;
 /** `POST /api/recurring/occurrences/:id/pay` adds the transaction that pays it. */
 export const occurrencePayment = z.strictObject({ date: seriesDay, amount });
 export type OccurrencePayment = z.infer<typeof occurrencePayment>;
+
+/** What to take back, besides the payment itself, when paying is undone. */
+export interface PaymentUndo {
+  /** The side of a transfer that arrives, when it was added too. */
+  addedIds: string[];
+  /** That side was there already. For `POST /api/transfers/undo`. */
+  linked: TransferUndo | null;
+}
+export interface PaidOccurrence extends Occurrence {
+  undo: PaymentUndo;
+}
 
 /** `POST /api/recurring/occurrences/:id/link` */
 export const occurrenceLink = z.strictObject({ transactionId: idSchema });

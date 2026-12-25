@@ -10,6 +10,7 @@ import {
   occurrenceQuery,
   occurrenceUnlink,
   occurrenceUpdate,
+  type PaidOccurrence,
   paymentQuery,
   seriesCreate,
   seriesUpdate,
@@ -93,9 +94,9 @@ export const recurringRoutes = new Hono()
   )
   .post('/occurrences/:id/pay', param, validate('json', occurrencePayment), async (c) => {
     const { id } = c.req.valid('param');
-    const { transactionId } = payOccurrence(c.var.db, id, c.req.valid('json'));
-    await emitChanged(c.var.db, [transactionId]);
-    return c.json(readOccurrence(c.var.db, id, today()));
+    const { changedIds, undo } = payOccurrence(c.var.db, id, c.req.valid('json'));
+    await emitChanged(c.var.db, changedIds);
+    return c.json<PaidOccurrence>({ ...readOccurrence(c.var.db, id, today()), undo });
   })
   .post('/occurrences/:id/link', param, validate('json', occurrenceLink), async (c) => {
     const { id } = c.req.valid('param');

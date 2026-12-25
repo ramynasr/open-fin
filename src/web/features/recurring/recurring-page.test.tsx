@@ -197,8 +197,10 @@ describe('one date', () => {
     const transaction = {
       ...{ id: testId(301), date: '2026-03-06', amount: -120_000, accountId: testId(1) },
     };
-    const { changes } = open('/recurring', {}, ({ method }) =>
-      method === 'DELETE' ? null : { ...late, status: 'paid', transaction },
+    const linked = { lines: [], isRejected: false };
+    const undo = { addedIds: [testId(302)], linked };
+    const { changes } = open('/recurring', {}, ({ path }) =>
+      path.endsWith('/pay') ? { ...late, status: 'paid', transaction, undo } : null,
     );
     await ready();
     await press('Mark Rent as paid, Mar 6, 2026');
@@ -207,14 +209,19 @@ describe('one date', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Mark as paid' }));
     await screen.findByText('Rent is marked as paid');
     await press('Undo');
-    await waitFor(() => expect(changes()).toHaveLength(2));
+    await waitFor(() => expect(changes()).toHaveLength(3));
     expect(changes()).toEqual([
       {
         method: 'POST',
         path: `/api/recurring/occurrences/${testId(210)}/pay`,
         body: { date: '2026-03-06', amount: -121_000 },
       },
-      { method: 'DELETE', path: `/api/transactions/${testId(301)}`, body: null },
+      { method: 'POST', path: '/api/transfers/undo', body: linked },
+      {
+        method: 'POST',
+        path: '/api/transactions/bulk/delete',
+        body: { target: { kind: 'rows', ids: [testId(301), testId(302)] } },
+      },
     ]);
   });
 

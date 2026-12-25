@@ -431,3 +431,30 @@ test('what seems to repeat is added as a series, and dismissed for good', async 
   await page.getByRole('radio', { name: 'All series' }).click();
   await expect(row(page, 'Humming Walnut Music')).toContainText('Every month on the 11th');
 });
+
+test('a transfer that is marked as paid arrives too, and undoing takes both away', async ({
+  page,
+  freshApp,
+}) => {
+  const { url } = freshApp;
+  await page.goto(`${url}/recurring?days=60`);
+  await page
+    .getByRole('button', { name: /^Mark Car loan payment as paid, / })
+    .first()
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Mark Car loan payment as paid' });
+  await dialog.getByLabel('Amount').fill('468.13');
+  await dialog.getByRole('button', { name: 'Mark as paid' }).click();
+  await expect(row(page, '-$468.13')).toHaveCount(1);
+
+  const register = await page.context().newPage();
+  await register.goto(`${url}/transactions`);
+  await expect(row(register, '468.13')).toHaveCount(2);
+  await expect(row(register, '-$468.13')).toContainText('Bills Chequing');
+  await expect(row(register, '-$468.13')).toContainText('Car Loan');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(row(page, '-$468.13')).toHaveCount(0);
+  await register.reload();
+  await expect(rows(register).first()).toBeVisible();
+  await expect(row(register, '468.13')).toHaveCount(0);
+});
