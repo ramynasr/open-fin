@@ -51,6 +51,12 @@ export interface FormatMoneyOptions {
   locale?: string;
 }
 
+/** The amount as plain decimal text, such as "-1234.50". Dividing by 100 would round very large ones. */
+export function toDecimal(amount: number): string {
+  const digits = String(Math.abs(amount)).padStart(3, '0');
+  return `${amount < 0 ? '-' : ''}${digits.slice(0, -2)}.${digits.slice(-2)}`;
+}
+
 /** Zero never has a sign, not even an amount that only rounds to zero. */
 const signDisplay = { auto: 'negative', always: 'exceptZero', never: 'never' } as const;
 
@@ -65,10 +71,7 @@ export function formatMoney(
     signDisplay: signDisplay[sign],
     ...(cents ? {} : { maximumFractionDigits: 0 }),
   });
-  // Given as decimal text, because dividing by 100 would round very large amounts.
-  const digits = String(Math.abs(amount)).padStart(3, '0');
-  const decimal = `${amount < 0 ? '-' : ''}${digits.slice(0, -2)}.${digits.slice(-2)}`;
-  return formatter.format(decimal as `${number}`);
+  return formatter.format(toDecimal(amount) as `${number}`);
 }
 
 /**

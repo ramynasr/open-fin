@@ -1,6 +1,7 @@
 import { infiniteQueryOptions, keepPreviousData, useQuery } from '@tanstack/react-query';
 import { today } from '@/shared/dates';
 import { type Filter, filterToParams } from '@/shared/filters';
+import type { ExportLayout } from '@/shared/report-table';
 import { type Drill, drillToParams, type ReportConfig } from '@/shared/reports';
 import { api, send } from '@/web/lib/api';
 import { featureQuery } from '@/web/lib/invalidation';
@@ -40,3 +41,17 @@ export const reportLinesOptions = (config: Partial<ReportConfig>, filter: Filter
     getNextPageParam: ({ nextCursor }) => nextCursor ?? undefined,
   });
 };
+
+/** Where the file of a report is, for a plain link that downloads it. */
+export function exportUrl(config: ReportConfig, filter: Filter, layout: ExportLayout): string {
+  const params = Object.entries({ ...toParams(config, filter), layout });
+  const given = params.filter((param): param is [string, string] => param[1] !== undefined);
+  return `/api/reports/export?${new URLSearchParams(given)}`;
+}
+
+export const savedReportsQuery = featureQuery({
+  queryKey: ['reports', 'saved'],
+  // Their filters hold the ids of these, which a merge replaces.
+  dependsOn: ['categories', 'tags', 'payees'],
+  queryFn: () => send(api.reports.saved.$get()),
+});

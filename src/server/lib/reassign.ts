@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../db/client.ts';
 import {
@@ -191,7 +191,8 @@ function replaceStoredId(db: Db, from: string, to: string | null, released: stri
     const rows = db
       .select({ rowid: sql<number>`rowid`, value: sql<string>`${column}` })
       .from(table)
-      .where(holdsId(column, from))
+      // One that is cut short holds no id that anything could still read.
+      .where(and(holdsId(column, from), sql`json_valid(${column})`))
       .all();
     for (const { rowid, value } of rows) {
       const next = JSON.stringify(replaceId(JSON.parse(value), { from, to, inList, isFilter }));

@@ -2,14 +2,16 @@ import type { ReactNode } from 'react';
 import type { DateRangeSpec } from '@/shared/dates';
 import type { Filter } from '@/shared/filters';
 import { reportBuckets, reportGroupings, reportTypes } from '@/shared/reports';
+import { type ChartKind, reportViews } from '@/shared/saved-reports';
 import { DateRangePicker } from '@/web/components/date-range-picker';
 import { FilterBar } from '@/web/components/filter-bar';
 import { SegmentedControl } from '@/web/components/segmented-control';
+import { Switch } from '@/web/components/ui/switch';
 import { categoriesAbove } from '@/web/lib/category-path';
 import { filterTypes } from '@/web/lib/filter-chips';
 import { useReference } from '@/web/lib/reference';
 import type { FilterChange, OwnParams } from '@/web/lib/url-filter';
-import { type ChartKind, groupingLabels, type readSearch, typeLabels } from './report-search';
+import { groupingLabels, type ReportState, typeLabels } from './report-search';
 
 /** The report has a control of its own for the dates, and its type stands for the kind. */
 const offeredFilters = filterTypes.filter((type) => type !== 'date' && type !== 'kind');
@@ -20,13 +22,14 @@ const chartLabels: Record<ChartKind, string> = {
   donut: 'Donut',
   time: 'Over time',
 };
+const viewLabels = { totals: 'Totals', matrix: 'By period' } as const;
 const levelLabels = ['Main', 'Sub-categories'];
 
 const optionsOf = <V extends string>(values: readonly V[], labels: Record<V, string>) =>
   values.map((value) => ({ value, label: labels[value] }));
 
 interface ReportControlsProps {
-  state: ReturnType<typeof readSearch>;
+  state: ReportState;
   /** Changes the filter, some of the page's own search params, or both in one step. */
   onChange: (change: FilterChange, own?: OwnParams) => void;
 }
@@ -34,8 +37,8 @@ interface ReportControlsProps {
 /** Everything that decides what a report shows. Controls that would change nothing are left out. */
 export function ReportControls({ state, onChange }: ReportControlsProps) {
   const { data: reference } = useReference();
-  const { config, filter, charts, chart, isOneMonth } = state;
-  const { type, by, level, bucket, refunds } = config;
+  const { config, filter, view, charts, chart, isOneMonth } = state;
+  const { type, by, level, bucket, refunds, excluded } = config;
   const set = (own: OwnParams) => onChange((previous) => previous, own);
 
   const byId = new Map(reference?.categories.map((category) => [category.id, category]));
@@ -106,7 +109,17 @@ export function ReportControls({ state, onChange }: ReportControlsProps) {
             />
           </Setting>
         )}
-        {(type === 'net' || (chart === 'time' && !isOneMonth)) && (
+        {type !== 'net' && (
+          <Setting label="Table">
+            <SegmentedControl
+              label="Table"
+              options={optionsOf(reportViews, viewLabels)}
+              value={view}
+              onChange={(view) => set({ view })}
+            />
+          </Setting>
+        )}
+        {(type === 'net' || view === 'matrix' || (chart === 'time' && !isOneMonth)) && (
           <Setting label="Per">
             <SegmentedControl
               label="Per"
@@ -129,6 +142,14 @@ export function ReportControls({ state, onChange }: ReportControlsProps) {
             />
           </Setting>
         )}
+        {/* biome-ignore lint/a11y/noLabelWithoutControl: the switch is the control */}
+        <label className="flex h-8 cursor-pointer items-center gap-2">
+          <Switch
+            checked={excluded === 'show'}
+            onCheckedChange={(isOn) => set({ excluded: isOn ? 'show' : undefined })}
+          />
+          Count what is left out of reports
+        </label>
       </div>
       <FilterBar value={others} onChange={setOthers} types={offeredFilters} />
     </section>

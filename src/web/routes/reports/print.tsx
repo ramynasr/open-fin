@@ -1,8 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { PrintPage } from '@/web/features/reports/print-page';
 import { reportSearch } from '@/web/features/reports/report-search';
-import { ReportsPage } from '@/web/features/reports/reports-page';
 
-export const Route = createFileRoute('/reports')({
+export const Route = createFileRoute('/reports/print')({
   validateSearch: reportSearch,
-  component: ReportsPage,
+  component: PrintPage,
 });
