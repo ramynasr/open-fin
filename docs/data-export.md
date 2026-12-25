@@ -68,7 +68,7 @@ Every table is there, also when it is empty. The fields of a table are those in 
 | `planMonths`, `planSettings` | The plan per month, and its settings |
 | `plannedItems`, `plannedItemMonths` | What is planned, and changes to it in a month |
 | `recurringSeries`, `recurringOccurrences` | What repeats, and each time it does |
-| `recurringDismissals`, `recurringMatchRejections` | Suggestions you turned down |
+| `recurringDismissals`, `recurringMatchRejections`, `refundRejections` | Suggestions you turned down |
 | `rules` | Rules |
 | `savedFilters`, `savedReports` | Saved filters and reports |
 | `settings` | Choices for the whole app, by name |

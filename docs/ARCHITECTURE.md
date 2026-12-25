@@ -300,6 +300,7 @@ changes nothing, also inside a larger database transaction, so catch it and go o
 | `missing_side` | One of the two was deleted, or was never there |
 | `rejected_pair` | The owner turned it down or unlinked it, in either order. Only for `import` and `rule` |
 | `already_linked` | One of the two is linked to a third line |
+| `is_refund` | One of the two, or the split it is a part of, is a refund the owner waited for |
 | `split_side` | One of the two is a whole split. Give the part instead |
 | `same_account` | Both are in one account |
 | `same_direction` | Both are money out or both money in, or one of them is zero |
@@ -1642,16 +1643,22 @@ contract is `src/shared/refunds.ts`.
   by payee, then amount, then day. The owner can also link any other credit in that currency, which
   `GET /:id/credits?text=` finds by its payee or notes: up to 20, the nearest to the expected day first.
 - **One credit is one thing**: not a part of a split, not the side of a transfer, not what pays a recurring
-  item, and not two refunds. The amounts may differ.
+  item, and not two refunds. A split is a transfer when a part of it is linked, or when all of its parts have
+  a category for transfers. Use `isRefundCredit` in a query that must leave a refund alone, and
+  `forgetCredits` where a transaction becomes something else, or an expected refund that still remembers it
+  could claim it back.
+- **A credit settles the whole refund**, also when the amounts differ.
+- **What was unlinked is not suggested again** for that refund (`refund_rejections`), but the search still finds
+  it. Undo of a link sends `isUndo`, which remembers nothing.
 - **Linking changes nothing in the credit**, with one exception: with `fileCredit` one without a category gets
   that of the refund, as a choice of the owner. Unlinking leaves it.
 - **A `version`** goes with each change, link and deletion. An outdated one is a 409 `refund_changed`. One that
   was received has to be unlinked before it can be changed, but not before it can be deleted.
 - **The credit of a refund is left alone** by what works by itself: it pays no recurring item, is not proposed as
-  one, and is not taken as the other side of a repeating transfer. Undoing the import it came with asks first
+  one, and is not suggested, offered or linked as the side of a transfer, nor is a part of it. Undoing the import it came with asks first
   (see "Importing"), and then the refund is expected again.
-- Deleting a refund leaves its transaction. Deleting an account deletes the refunds expected in it. Those of a
-  closed account stay, for a credit from before it was closed.
+- Deleting a refund leaves its transaction. Deleting an account deletes its refunds, and the question before
+  that says how many. Those of a closed account stay, for a credit from before it was closed.
 - To count what is still to come, use `listExpected(db, today)`.
 - **The page** is `/calendar/refunds`, under the calendar and not in the main navigation. The names in the
   calendar and the notice `refund_overdue` lead to it. Its link dialog selects nothing by itself, also when
