@@ -1,0 +1,55 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { DropdownMenuItem } from '@/web/components/ui/dropdown-menu';
+import { RowMenu } from './parts';
+
+afterEach(cleanup);
+
+function draw(isInTable?: boolean) {
+  const onRename = vi.fn();
+  render(
+    <table aria-label="Records" tabIndex={-1}>
+      <tbody>
+        <tr>
+          <td>
+            <RowMenu id="actions-1" name="Hosting" isInTable={isInTable}>
+              <DropdownMenuItem onClick={onRename}>Rename</DropdownMenuItem>
+            </RowMenu>
+          </td>
+        </tr>
+      </tbody>
+    </table>,
+  );
+  const button = screen.getByRole('button', { name: 'Actions for Hosting' });
+  return { button, onRename, table: screen.getByRole('table') };
+}
+
+/** Opens the menu with the focus on `from`, takes its item and waits until it is gone. */
+async function rename(from: HTMLElement, button: HTMLElement) {
+  from.focus();
+  fireEvent.click(button);
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+}
+
+it('is a Tab stop, with no key of its own, outside a table that has one', () => {
+  const { button } = draw();
+  expect(button.id).toBe('actions-1');
+  expect(button.tabIndex).toBe(0);
+  expect(button.hasAttribute('aria-keyshortcuts')).toBe(false);
+});
+
+it('leaves the Tab stop to the table it is in, and names the key that opens it', () => {
+  const { button } = draw(true);
+  expect(button.tabIndex).toBe(-1);
+  expect(button.getAttribute('aria-keyshortcuts')).toBe('M');
+});
+
+it('gives the focus back to the table when its key opened the menu, and else to the button', async () => {
+  const { button, onRename, table } = draw(true);
+  await rename(table, button);
+  await waitFor(() => expect(document.activeElement).toBe(table));
+  await rename(button, button);
+  await waitFor(() => expect(document.activeElement).toBe(button));
+  expect(onRename).toHaveBeenCalledTimes(2);
+});

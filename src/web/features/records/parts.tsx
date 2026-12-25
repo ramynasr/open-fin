@@ -78,6 +78,8 @@ export function RowMenu({
   autoFocus = false,
   onAutoFocus,
   isBusy = false,
+  isInTable = false,
+  id,
   children,
 }: {
   name: string;
@@ -90,6 +92,10 @@ export function RowMenu({
   onAutoFocus?: () => void;
   /** While the rows are out of date after a change, nothing can be done to them. */
   isBusy?: boolean;
+  /** In a `DataTable`, where M opens it in the active row and the table is the only Tab stop. */
+  isInTable?: boolean;
+  /** Of the button. */
+  id?: string;
   children: ReactNode;
 }) {
   const button = useRef<HTMLButtonElement>(null);
@@ -106,22 +112,54 @@ export function RowMenu({
     if (autoFocus) takeFocus();
   }, [autoFocus]);
 
+  const openedFrom = useRef<HTMLElement>(null);
+  /** M leaves the focus on the table, whose keys go on working once the menu is closed again. */
+  const noteOpener = () => {
+    const table = button.current?.closest('table') ?? null;
+    openedFrom.current = document.activeElement === table ? table : null;
+  };
+  const menu = useRef<HTMLElement>(null);
+  /**
+   * Only while nothing else has the focus: the menu fades out, and by the time it is gone a dialog
+   * that it opened may have it, or the menu of another row, which would close without it.
+   */
+  const backToOpener = () => {
+    const { activeElement } = document;
+    const isFree = activeElement === document.body || menu.current?.contains(activeElement);
+    return isFree && !document.querySelector('[role$=dialog]') ? openedFrom.current : false;
+  };
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
           <Button
             ref={button}
+            id={id}
             variant="ghost"
             size="icon"
             className="max-md:size-10"
             aria-label={`Actions for ${name}`}
+            {...(isInTable && {
+              onClick: noteOpener,
+              tabIndex: -1,
+              title: 'More actions (M)',
+              'aria-keyshortcuts': 'M',
+            })}
           />
         }
       >
         <Ellipsis />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56 max-md:[&_[role=menuitem]]:min-h-10">
+      <DropdownMenuContent
+        align="end"
+        // Kept once it is gone, as that is when it is asked for.
+        ref={(element) => {
+          if (element) menu.current = element;
+        }}
+        finalFocus={isInTable ? backToOpener : undefined}
+        className="w-56 max-md:[&_[role=menuitem]]:min-h-10"
+      >
         <IsBusy value={isBusy}>{children}</IsBusy>
       </DropdownMenuContent>
     </DropdownMenu>
