@@ -583,7 +583,7 @@ invented data in all its states.
 | Component | Use it for |
 |---|---|
 | `DataTable` | Every list of records: sorting, selection, sections, sub-rows, loading on scroll, cards below 640 px. When the selected rows go and none are left, the focus goes to the first link or button of its empty state |
-| `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list. `pending` from the press on Save until the answer: after "Discard changes" nothing may be written, so a form that waits for something before it sends the record adds `formState.isSubmitting` |
+| `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list. One press counts at a time (`useOnePress`), if `onSubmit` returns the promise of `handleSubmit`. `pending` from the press on Save until the answer: after "Discard changes" nothing may be written, so a form that waits for something before it sends the record adds `formState.isSubmitting` |
 | `Field` | A control in a form with its label, a hint, and what is wrong with it |
 | `ConfirmDialog` | Asking before an action; `typeToConfirm` when it cannot be undone |
 | `StatCard`, `DeltaBadge` | One headline figure; how a figure compares, and whether that is good |
