@@ -1,9 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { cn } from 'cn';
-import type { Filter } from '@/shared/filters';
-import type { TransactionTotals } from '@/shared/transactions';
+import type { RegisterFilter, TransactionTotals } from '@/shared/transactions';
 import { Money } from '@/web/components/money';
-import { totalsQuery } from './queries';
+import { countRows, totalsQuery } from './queries';
 
 const sums = [
   ['In', 'in'],
@@ -12,7 +11,7 @@ const sums = [
 ] as const;
 
 /** What all rows that match add up to, loaded or not. */
-export function RegisterTotals({ filter }: { filter: Filter }) {
+export function RegisterTotals({ filter }: { filter: RegisterFilter }) {
   const { data, isPlaceholderData, isError } = useQuery(totalsQuery(filter));
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset is for the controls of a form
@@ -39,9 +38,7 @@ export function RegisterTotals({ filter }: { filter: Filter }) {
 function Sums({ totals: { count, currencies } }: { totals: TransactionTotals }) {
   return (
     <>
-      <span className="font-medium">
-        {count.toLocaleString('en-CA')} {count === 1 ? 'transaction' : 'transactions'}
-      </span>
+      <span className="font-medium">{countRows(count)}</span>
       <ul className="space-y-1">
         {currencies.map((row) => (
           <li key={row.currency} className="flex flex-wrap items-baseline gap-x-5 sm:justify-end">

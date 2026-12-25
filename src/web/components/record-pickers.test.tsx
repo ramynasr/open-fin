@@ -534,3 +534,41 @@ it('stays in use when a refresh of the lists fails', async () => {
   fireEvent.click(screen.getByRole('combobox', { name: 'Account: Everyday' }));
   expect(await screen.findByRole('option', { name: /Travel card/ })).toBeTruthy();
 });
+
+describe('A picker that takes the place of what was pressed', () => {
+  it('starts open, and says when it closes after a choice or without one', async () => {
+    const [onChange, onClose] = [vi.fn(), vi.fn()];
+    const show = () =>
+      renderWithReference(
+        <CategoryPicker
+          label="Category"
+          value={testId(11)}
+          onChange={onChange}
+          onClose={onClose}
+          defaultOpen
+        />,
+      );
+    show();
+    await screen.findByRole('listbox');
+    fireEvent.click(option('Fuel'));
+    expect(onChange).toHaveBeenCalledWith(testId(14));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    cleanup();
+    show();
+    await screen.findByRole('listbox');
+    press('Escape');
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(2));
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('names tags on its button instead of in chips', async () => {
+    const onChange = await open<string[]>([testId(30)], (value, change) => (
+      <TagPicker label="Tags" value={value} onChange={change} compact />
+    ));
+    expect(screen.queryByRole('button', { name: 'Remove Cottage' })).toBeNull();
+    fireEvent.click(option('Work'));
+    expect(onChange).toHaveBeenCalledWith([testId(30), testId(31)]);
+    press('Escape');
+    expect(await screen.findByRole('combobox', { name: 'Tags: Cottage, Work' })).toBeTruthy();
+  });
+});

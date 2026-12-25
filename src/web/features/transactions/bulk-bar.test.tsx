@@ -1,0 +1,525 @@
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { Toaster, toast } from 'sonner';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BulkResult, TransactionRow } from '@/shared/transactions';
+import { createQueryClient } from '@/web/lib/api';
+import { renderWithReference, testId } from '@/web/lib/testing';
+import { AccountTransactions } from './account-transactions';
+import { partlyFound, refusal, type SentRequest, stubServer, testRow } from './testing';
+
+const skipped = { split: 0, unchanged: 0, missing: 0 };
+const names = ['Ferry', 'Kiosk', 'Lantern Books'];
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+});
+afterEach(() => {
+  toast.dismiss();
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+/** The register of an account with three rows loaded out of `count`. `answer` is for the changes. */
+async function show(
+  answer: (request: SentRequest) => object | null = () => null,
+  count = 3,
+  partly = 0,
+) {
+  const list = {
+    rows: names.map((payeeName, index) => testRow(100 + index * 10, { payeeName })),
+    /** Holds back the answer to the next request for the rows. */
+    delay: undefined as Promise<void> | undefined,
+  };
+  const sent = stubServer((request) => {
+    if (request.method !== 'GET') return answer(request);
+    if (request.path === 'transactions/totals') return { count, partly, currencies: [] };
+    const page = { items: list.rows, nextCursor: null };
+    return list.delay ? list.delay.then(() => page) : page;
+  });
+  renderWithReference(
+    <>
+      <AccountTransactions accountId={testId(1)} />
+      <Toaster />
+    </>,
+    createQueryClient(),
+  );
+  await screen.findByText('Ferry');
+  const changes = () => sent.filter(({ method }) => method !== 'GET');
+  return { list, sent, changes };
+}
+
+const select = (name: string) =>
+  fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(`^Select ${name},`) }));
+const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+async function pick(picker: string, option: string) {
+  fireEvent.click(screen.getByRole('combobox', { name: new RegExp(`^${picker}: `) }));
+  fireEvent.click(await screen.findByRole('option', { name: option }));
+}
+const target = (...ids: number[]) => ({ kind: 'rows', ids: ids.map(testId) });
+const everything = {
+  kind: 'matching',
+  filter: { accountIds: [testId(1)] },
+  except: [],
+};
+/** Opens the menu of the bar and chooses from it. */
+async function choose(item: string) {
+  press('More');
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+}
+/** Answers changes when told to, so that a test can look at the time in between. */
+function held() {
+  const waiting: ((response: Response) => void)[] = [];
+  const answer = () =>
+    new Promise<Response>((resolve) => {
+      waiting.push(resolve);
+    });
+  return { waiting, answer };
+}
+const settle = (work: () => void) =>
+  act(async () => {
+    work();
+  });
+const done = { changed: 1, partly: 0, skipped };
+const bar = () => screen.queryByRole('button', { name: 'Clear selection' });
+
+describe('the bulk bar', () => {
+  it('sends the ids of the rows picked, and says what was skipped and why', async () => {
+    const skipped = { split: 1, unchanged: 1, missing: 0 };
+    const result: BulkResult = { changed: 1, partly: 0, skipped };
+    const { changes } = await show(() => result);
+    expect(bar()).toBeNull();
+    for (const name of names) select(name);
+    press('Category');
+    const dialog = await screen.findByRole('dialog', { name: 'Change category' });
+    expect(dialog.textContent).toContain('For 3 transactions.');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change category' }));
+    expect(within(dialog).getByRole('alert').textContent).toBe('Choose a category');
+    expect(changes()).toEqual([]);
+
+    await pick('Category', 'Fuel');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change category' }));
+    await screen.findByText('1 transaction changed');
+    expect(changes().map(({ path, body }) => [path, body])).toEqual([
+      ['transactions/bulk', { target: target(100, 110, 120), changes: { categoryId: testId(14) } }],
+    ]);
+    screen.getByText(
+      '1 split keeps its categories, which its parts have. 1 was like that already.',
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // The rows are still there, so the next action can follow.
+    expect(bar()).toBeTruthy();
+  });
+
+  it('adds and removes tags in one step', async () => {
+    const { changes } = await show(() => done);
+    select('Kiosk');
+    press('Tags');
+    await pick('Tags to add', 'Cottage');
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search: Tags to add' }), {
+      key: 'Escape',
+    });
+    await pick('Tags to remove', 'Work');
+    fireEvent.click(screen.getByText('Change tags', { selector: 'button' }));
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    expect(changes()[0]?.body).toEqual({
+      target: target(110),
+      changes: { addTagIds: [testId(30)], removeTagIds: [testId(31)] },
+    });
+  });
+
+  it('sends the query and the exceptions for all that matches, and then lets go of it', async () => {
+    const { changes } = await show(() => ({ ...done, changed: 811 }), 812);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all loaded rows' }));
+    press('Select all 812 matching rows');
+    select('Kiosk');
+    press('Mark reviewed');
+    await screen.findByText('811 transactions changed');
+    expect(changes()[0]?.body).toEqual({
+      target: { ...everything, except: [testId(110)] },
+      changes: { reviewed: true },
+    });
+    await waitFor(() => expect(bar()).toBeNull());
+  });
+
+  it('sends the query too when the header box ticks all there is', async () => {
+    const { changes } = await show(() => ({ ...done, changed: 3 }));
+    await screen.findByText('3 transactions');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all loaded rows' }));
+    press('Mark reviewed');
+    await screen.findByText('3 transactions changed');
+    expect(changes()[0]?.body).toEqual({ target: everything, changes: { reviewed: true } });
+  });
+
+  it('is for the parts that a row shows, and asks before it deletes the others too', async () => {
+    const { list, changes } = await show(({ path }) =>
+      path === 'transactions/bulk/delete'
+        ? { ids: [testId(110)], missing: 0 }
+        : { ...done, changed: 2, partly: 1 },
+    );
+    list.rows = list.rows.map((row, index) =>
+      index === 1 ? { ...row, ...partlyFound(110) } : row,
+    );
+    // The list reads them after the first change.
+    select('Ferry');
+    press('Mark reviewed');
+    await screen.findByText('part');
+
+    select('Kiosk');
+    screen.getByText('2 rows selected');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'More' })).toHaveProperty('disabled', false),
+    );
+    await choose('Leave out of reports');
+    await waitFor(() => expect(changes()).toHaveLength(2));
+    expect(changes()[1]?.body).toMatchObject({ target: target(100, 111) });
+    await screen.findAllByText('1 split changed only in the parts that match.');
+
+    await choose('Delete');
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete 2 transactions?' });
+    expect(dialog.textContent).toContain(
+      '1 split goes with all parts, also those that the filter does not show.',
+    );
+    expect(dialog.textContent).not.toContain('not loaded');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await screen.findByText('1 transaction deleted');
+  });
+
+  it('changes payee, notes and exclusions', async () => {
+    const { changes } = await show(() => done);
+    select('Kiosk');
+    const submit = async (name: string) => {
+      const dialog = await screen.findByRole('dialog', { name });
+      fireEvent.click(within(dialog).getByRole('button', { name }));
+      return dialog;
+    };
+    const isReady = () =>
+      waitFor(() =>
+        expect(screen.getByRole('button', { name: 'More' })).toHaveProperty('disabled', false),
+      );
+    await choose('Change payee');
+    const payee = await submit('Change payee');
+    expect(within(payee).getByRole('alert').textContent).toBe('Enter a payee');
+    fireEvent.change(within(payee).getByLabelText('Payee'), { target: { value: 'Tern Cafe' } });
+    await submit('Change payee');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await isReady();
+    await choose('Change notes');
+    const notes = await screen.findByRole('dialog', { name: 'Change notes' });
+    fireEvent.change(within(notes).getByLabelText('Notes'), { target: { value: 'Ferry trip' } });
+    await submit('Change notes');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    for (const item of [
+      'Leave out of the plan',
+      'Count in the plan',
+      'Leave out of reports',
+      'Count in reports',
+    ]) {
+      await isReady();
+      await choose(item);
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    }
+    await waitFor(() => expect(changes()).toHaveLength(6));
+    expect(changes().map(({ body }) => (body as { changes: object }).changes)).toEqual([
+      { payeeName: 'Tern Cafe' },
+      { notes: 'Ferry trip' },
+      { excludeFromPlan: true },
+      { excludeFromPlan: false },
+      { excludeFromReports: true },
+      { excludeFromReports: false },
+    ]);
+  });
+
+  it('keeps what was selected while an action on all that matches was on its way', async () => {
+    const { waiting, answer } = held();
+    await show(answer, 812);
+    await screen.findByText('812 transactions');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all loaded rows' }));
+    press('Select all 812 matching rows');
+    press('Mark reviewed');
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    select('Kiosk');
+    await settle(() => waiting[0]?.(Response.json({ ...done, changed: 812 })));
+    await screen.findByText('812 transactions changed');
+    expect(screen.getByText('All matching rows selected, except 1')).toBeTruthy();
+  });
+
+  it('says that it failed also when the bar has gone meanwhile', async () => {
+    const { waiting, answer } = held();
+    await show(answer);
+    select('Kiosk');
+    press('Mark reviewed');
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'rope' } });
+    await waitFor(() => expect(bar()).toBeNull());
+    await settle(() => waiting[0]?.(refusal(422, 'business_rule', 'Not now')));
+    await screen.findByText('Not now');
+  });
+
+  it('forgets the selection when the search changes', async () => {
+    await show();
+    select('Kiosk');
+    expect(bar()).toBeTruthy();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'rope' } });
+    await waitFor(() => expect(bar()).toBeNull());
+  });
+
+  it('keeps rows selected that still match, and drops those that left', async () => {
+    const { list, changes } = await show(() => {
+      list.rows = list.rows.slice(1);
+      return { ...done, changed: 2 };
+    });
+    select('Ferry');
+    select('Kiosk');
+    press('Mark reviewed');
+    await waitFor(() => expect(screen.queryByText('Ferry')).toBeNull());
+    expect(screen.getByText('1 row selected')).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Mark reviewed' })).toHaveProperty(
+        'disabled',
+        false,
+      ),
+    );
+    press('Mark reviewed');
+    await waitFor(() => expect(changes()).toHaveLength(2));
+    expect(changes()[1]?.body).toMatchObject({ target: target(110) });
+  });
+
+  it('asks before it deletes all that matches, and brings back what was deleted', async () => {
+    const ids = [testId(100), testId(110), testId(120)];
+    const { list, changes } = await show(({ path }) => {
+      const isDeletion = path === 'transactions/bulk/delete';
+      list.rows = isDeletion
+        ? []
+        : names.map((payeeName, i) => testRow(100 + i * 10, { payeeName }));
+      return isDeletion ? { ids, missing: 0 } : { changed: 3, unlinked: 0 };
+    }, 5);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all loaded rows' }));
+    press('Select all 5 matching rows');
+    press('More');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Delete all 5 matching transactions?',
+    });
+    expect(changes()).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await screen.findByText('No transactions yet');
+    press('Undo');
+    await screen.findByText('Ferry');
+    expect(changes().map(({ path, body }) => [path, body])).toEqual([
+      ['transactions/bulk/delete', { target: everything }],
+      ['transactions/bulk/restore', { ids }],
+    ]);
+    // What comes back is not selected again.
+    expect(bar()).toBeNull();
+  });
+
+  it('takes deleted rows away at once, and tries again when they could not come back', async () => {
+    let isOffline = true;
+    const { list, changes } = await show(({ path }) => {
+      if (path === 'transactions/bulk/delete') return { ids: [testId(100)], missing: 0 };
+      return isOffline
+        ? refusal(500, 'internal', 'Something went wrong')
+        : { changed: 1, unlinked: 1 };
+    });
+    list.delay = new Promise(() => {});
+    select('Ferry');
+    await choose('Delete');
+    await screen.findByText('1 transaction deleted');
+    expect(screen.queryByText('Ferry')).toBeNull();
+    expect(screen.getByText('Kiosk')).toBeTruthy();
+
+    press('Undo');
+    await screen.findByText('Something went wrong');
+    isOffline = false;
+    press('Try again');
+    await screen.findByText(/^1 transaction came back without the link to a transfer/);
+    expect(changes().slice(1)).toEqual([
+      expect.objectContaining({ path: 'transactions/bulk/restore', body: { ids: [testId(100)] } }),
+      expect.objectContaining({ path: 'transactions/bulk/restore', body: { ids: [testId(100)] } }),
+    ]);
+  });
+
+  it('keeps the form open with what the server said when it refuses', async () => {
+    await show(() => refusal(422, 'business_rule', 'That category no longer exists'));
+    select('Kiosk');
+    press('Category');
+    await pick('Category', 'Fuel');
+    const dialog = screen.getByRole('dialog', { name: 'Change category' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change category' }));
+    // Said once, in the form.
+    expect(await screen.findAllByText('That category no longer exists')).toHaveLength(1);
+    expect(within(dialog).getByText('That category no longer exists')).toBeTruthy();
+    expect(screen.getByText('1 row selected')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    press('Tags');
+    await screen.findByRole('dialog', { name: 'Change tags' });
+    expect(screen.queryByText('That category no longer exists')).toBeNull();
+  });
+
+  it('opens a form without what went wrong outside of it', async () => {
+    await show(() => refusal(422, 'business_rule', 'Not now'));
+    select('Kiosk');
+    press('Mark reviewed');
+    await screen.findByText('Not now');
+    press('Category');
+    const dialog = await screen.findByRole('dialog', { name: 'Change category' });
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('changes in the table', () => {
+  const rowOf = (name: string) => screen.getByText(name).closest('tr') as HTMLElement;
+
+  it('show at once, and stay when the server agrees', async () => {
+    const { waiting, answer } = held();
+    const { list, changes } = await show(answer);
+    fireEvent.click(within(rowOf('Kiosk')).getByTitle('Change the category (C)'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Fuel' }));
+    await within(rowOf('Kiosk')).findByText('Fuel');
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    expect(changes()[0]).toMatchObject({
+      method: 'PATCH',
+      path: `transactions/${testId(110)}`,
+      body: { categoryId: testId(14) },
+    });
+    list.rows = list.rows.map(
+      (row): TransactionRow => (row.id === testId(110) ? { ...row, categoryId: testId(14) } : row),
+    );
+    await settle(() => waiting[0]?.(Response.json({})));
+    expect(within(rowOf('Kiosk')).getByText('Fuel')).toBeTruthy();
+  });
+
+  it('go back to what they were when the server refuses, without touching other rows', async () => {
+    const { waiting, answer } = held();
+    await show(answer);
+    press('Mark as not reviewed: Kiosk');
+    press('Mark as not reviewed: Ferry');
+    await screen.findByRole('button', { name: 'Mark as reviewed: Kiosk' });
+    await screen.findByRole('button', { name: 'Mark as reviewed: Ferry' });
+    // They are sent in the order they were made.
+    expect(waiting).toHaveLength(1);
+    await settle(() => waiting[0]?.(refusal(422, 'business_rule', 'Not now')));
+    await screen.findByText('Kiosk is not changed. Not now');
+    screen.getByRole('button', { name: 'Mark as not reviewed: Kiosk' });
+    // The other one is still on its way.
+    screen.getByRole('button', { name: 'Mark as reviewed: Ferry' });
+  });
+
+  const tick = async (name: string) => fireEvent.click(await screen.findByRole('option', { name }));
+  const isTicked = (name: string, ticked: boolean) =>
+    waitFor(() =>
+      expect(screen.getByRole('option', { name }).getAttribute('aria-selected')).toBe(
+        String(ticked),
+      ),
+    );
+
+  it('save each tag as it is ticked, in that order', async () => {
+    const { waiting, answer } = held();
+    const { changes } = await show(answer);
+    fireEvent.click(within(rowOf('Kiosk')).getByTitle('Change the tags (T)'));
+    await tick('Cottage');
+    await isTicked('Cottage', true);
+    await tick('Work');
+    await isTicked('Work', true);
+    await tick('Cottage');
+    await isTicked('Cottage', false);
+    for (const index of [0, 1, 2]) {
+      await waitFor(() => expect(waiting).toHaveLength(index + 1));
+      await settle(() => waiting[index]?.(Response.json({})));
+    }
+    expect(changes().map(({ body }) => body)).toEqual([
+      { addTagIds: [testId(30)] },
+      { addTagIds: [testId(31)] },
+      { removeTagIds: [testId(30)] },
+    ]);
+  });
+
+  it('leave alone a tag that came from elsewhere while the list was open', async () => {
+    const { list, changes } = await show(() => ({}));
+    const tagged = (...tagIds: string[]) => {
+      list.rows = list.rows.map((row) => (row.id === testId(110) ? { ...row, tagIds } : row));
+    };
+    fireEvent.click(within(rowOf('Kiosk')).getByTitle('Change the tags (T)'));
+    tagged(testId(30), testId(31));
+    await tick('Cottage');
+    // The refresh after the first change brings the other one.
+    await isTicked('Work', true);
+    tagged(testId(31));
+    await tick('Cottage');
+    await waitFor(() => expect(changes()).toHaveLength(2));
+    expect(changes()[1]?.body).toEqual({ removeTagIds: [testId(30)] });
+  });
+
+  it('take back only their own tag when the server refuses', async () => {
+    const { waiting, answer } = held();
+    await show(answer);
+    fireEvent.click(within(rowOf('Kiosk')).getByTitle('Change the tags (T)'));
+    await tick('Cottage');
+    await tick('Work');
+    await isTicked('Work', true);
+    await settle(() => waiting[0]?.(refusal(422, 'business_rule', 'Not now')));
+    await isTicked('Cottage', false);
+    await isTicked('Work', true);
+  });
+
+  it('stay on the screen when a list asked for before them arrives after', async () => {
+    const { waiting, answer } = held();
+    const { list, sent } = await show(answer);
+    const requests = () => sent.filter(({ path }) => path === 'transactions').length;
+    let arrive = () => {};
+    list.delay = new Promise((resolve) => {
+      arrive = resolve;
+    });
+    press('Mark as not reviewed: Ferry');
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    await settle(() => waiting[0]?.(Response.json({})));
+    await waitFor(() => expect(requests()).toBe(2));
+    // The list is on its way with the old rows when the next change is made.
+    press('Mark as not reviewed: Kiosk');
+    await screen.findByRole('button', { name: 'Mark as reviewed: Kiosk' });
+    await settle(arrive);
+    expect(screen.getByRole('button', { name: 'Mark as reviewed: Kiosk' })).toBeTruthy();
+    await waitFor(() => expect(waiting).toHaveLength(2));
+  });
+
+  it('can be made with the keyboard', async () => {
+    const { changes } = await show(() => ({}));
+    const grid = screen.getByRole('grid', { name: 'Transactions' });
+    fireEvent.focus(grid);
+    fireEvent.keyDown(grid, { key: 'ArrowDown' });
+    fireEvent.keyDown(grid, { key: 'r' });
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    expect(changes()[0]).toMatchObject({
+      path: `transactions/${testId(110)}`,
+      body: { reviewed: false },
+    });
+    fireEvent.keyDown(grid, { key: 't' });
+    fireEvent.keyDown(await screen.findByRole('combobox', { name: 'Search: Tags' }), {
+      key: 'Escape',
+    });
+    await waitFor(() => expect(document.activeElement).toBe(grid));
+    fireEvent.keyDown(grid, { key: 'c' });
+    await tick('Fuel');
+    await waitFor(() => expect(changes()).toHaveLength(2));
+    expect(changes()[1]?.body).toEqual({ categoryId: testId(14) });
+  });
+});
+
+describe('the register of one account', () => {
+  it('asks for that account whatever else is filtered by, and does not name it', async () => {
+    const { sent } = await show();
+    expect(screen.queryByRole('columnheader', { name: 'Account' })).toBeNull();
+    expect(screen.queryByText('Everyday')).toBeNull();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'rope' } });
+    await waitFor(() =>
+      expect(sent.at(-1)?.query).toMatchObject({ account: testId(1), q: 'rope' }),
+    );
+    press('Filters');
+    const panel = await screen.findByRole('dialog', { name: 'Filters' });
+    expect(within(panel).queryByRole('combobox', { name: /^Account/ })).toBeNull();
+    expect(within(panel).getByRole('combobox', { name: /^Category/ })).toBeTruthy();
+  });
+});

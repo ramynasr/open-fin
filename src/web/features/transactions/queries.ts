@@ -7,8 +7,12 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { type Filter, filterToParams } from '@/shared/filters';
+import { filterToParams } from '@/shared/filters';
 import type {
+  BulkChanges,
+  BulkResult,
+  BulkTarget,
+  RegisterFilter,
   sortKeys,
   Transaction,
   TransactionCreate,
@@ -27,16 +31,29 @@ export interface RegisterSort {
 const pageSize = '200';
 const dependsOn = ['accounts', 'categories', 'tags', 'payees', 'transfers'] as const;
 
+const allLists = ['transactions', 'list'];
+
+/** The register's filter as the query of a request. */
+const paramsOf = ({ view, ...filter }: RegisterFilter) => ({
+  ...filterToParams(filter),
+  ...(view && { view }),
+});
+
+/** Names what the rows are asked for by. Two filters that find the same have the same name. */
+export const queryName = (filter: RegisterFilter, sort: RegisterSort) =>
+  JSON.stringify([paramsOf(filter), sort]);
+
 /** The rows of the register, a page at a time. */
-export const transactionsQuery = (filter: Filter, { id: sort, desc }: RegisterSort) => {
-  const query = { ...filterToParams(filter), sort, order: desc ? 'desc' : 'asc' } as const;
+export const transactionsQuery = (filter: RegisterFilter, { id: sort, desc }: RegisterSort) => {
+  const query = { ...paramsOf(filter), sort, order: desc ? 'desc' : 'asc' } as const;
   return infiniteQueryOptions({
-    queryKey: ['transactions', 'list', query],
-    queryFn: ({ pageParam }) =>
+    queryKey: [...allLists, query],
+    queryFn: ({ pageParam, signal }) =>
       send(
-        api.transactions.$get({
-          query: { ...query, limit: pageSize, ...(pageParam && { cursor: pageParam }) },
-        }),
+        api.transactions.$get(
+          { query: { ...query, limit: pageSize, ...(pageParam && { cursor: pageParam }) } },
+          { init: { signal } },
+        ),
       ),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.nextCursor,
@@ -46,12 +63,12 @@ export const transactionsQuery = (filter: Filter, { id: sort, desc }: RegisterSo
 };
 
 /** How many rows a filter finds, and what they add up to. */
-export const totalsQuery = (filter: Filter) => {
-  const query = filterToParams(filter);
+export const totalsQuery = (filter: RegisterFilter) => {
+  const query = paramsOf(filter);
   return featureQuery({
     queryKey: ['transactions', 'totals', query],
     dependsOn,
-    queryFn: () => send(api.transactions.totals.$get({ query })),
+    queryFn: ({ signal }) => send(api.transactions.totals.$get({ query }, { init: { signal } })),
     placeholderData: keepPreviousData,
   });
 };
@@ -62,7 +79,7 @@ const refresh = (client: QueryClient) => invalidate(client, 'transactions', 'pay
 /** Changes the rows of every list that was loaded, so that they are right before the refresh is. */
 function updateRows(client: QueryClient, update: (rows: TransactionRow[]) => TransactionRow[]) {
   client.setQueriesData<InfiniteData<TransactionPage>>(
-    { queryKey: ['transactions', 'list'] },
+    { queryKey: allLists },
     (list) =>
       list && {
         ...list,
@@ -95,6 +112,64 @@ const merge = (row: TransactionRow, saved: Transaction): TransactionRow => ({
   matchedAmount: saved.parts.length > 0 ? row.matchedAmount : saved.amount,
 });
 
+/** What can be changed in the table itself. */
+export type RowChanges = Pick<
+  TransactionUpdate,
+  'categoryId' | 'reviewed' | 'addTagIds' | 'removeTagIds'
+>;
+
+/** The row as it will be. */
+function withChanges(
+  row: TransactionRow,
+  { addTagIds = [], removeTagIds = [], ...values }: RowChanges,
+): TransactionRow {
+  const tagIds = [...new Set([...row.tagIds, ...addTagIds])];
+  return { ...row, ...values, tagIds: tagIds.filter((id) => !removeTagIds.includes(id)) };
+}
+
+/** What takes a change back. */
+const reverse = (
+  { categoryId, reviewed }: TransactionRow,
+  { addTagIds, removeTagIds, ...values }: RowChanges,
+): RowChanges => ({
+  ...('categoryId' in values && { categoryId }),
+  ...('reviewed' in values && { reviewed }),
+  addTagIds: removeTagIds,
+  removeTagIds: addTagIds,
+});
+
+/** Changes a row in every list at once, and takes that back when the server refuses it. */
+export function useEditRow() {
+  const client = useQueryClient();
+  const mutationKey = ['transactions', 'edit'];
+
+  const show = (id: string, changes: RowChanges) =>
+    updateRows(client, (rows) =>
+      rows.map((row) => (row.id === id ? withChanges(row, changes) : row)),
+    );
+
+  return useMutation({
+    mutationKey,
+    // One after the other: a tag that is ticked and unticked must end up as it was left.
+    scope: { id: mutationKey.join() },
+    mutationFn: ({ row, changes }: { row: TransactionRow; changes: RowChanges }) =>
+      send(api.transactions[':id'].$patch({ param: { id: row.id }, json: changes })),
+    async onMutate({ row, changes }) {
+      // A list that is on its way would bring the old values back.
+      await client.cancelQueries({ queryKey: allLists });
+      show(row.id, changes);
+    },
+    onError(error, { row, changes }) {
+      show(row.id, reverse(row, changes));
+      toast.error(`${nameOf(row)} is not changed. ${error.message}`);
+    },
+    onSettled() {
+      // Refreshing before the last of several edits is saved would undo that one on the screen.
+      if (client.isMutating({ mutationKey }) === 1) void refresh(client);
+    },
+  });
+}
+
 /** Names a transaction in a message. */
 export const nameOf = ({ payeeName, originalDescription }: Transaction): string =>
   payeeName ?? originalDescription ?? 'The transaction';
@@ -102,27 +177,33 @@ export const nameOf = ({ payeeName, originalDescription }: Transaction): string 
 /** How long a message with a way back stays, in milliseconds. */
 const undoTime = 10_000;
 
+/**
+ * Undoes a deletion. `restore` gives what the owner should know about it, if anything. Nothing else in
+ * the app brings a deleted transaction back, so when it fails it can be tried again.
+ */
+async function undo(client: QueryClient, restore: () => Promise<string | false>) {
+  try {
+    const note = await restore();
+    if (note) toast(note, { duration: undoTime });
+  } catch (error) {
+    toast.error((error as Error).message, {
+      duration: undoTime,
+      action: { label: 'Try again', onClick: () => void undo(client, restore) },
+    });
+  }
+  await refresh(client);
+}
+
 export function useDeleteTransaction() {
   const client = useQueryClient();
 
   async function restore(transaction: Transaction) {
-    const { id } = transaction;
-    try {
-      const { unlinked } = await send(api.transactions[':id'].restore.$post({ param: { id } }));
-      if (unlinked) {
-        toast(
-          `${nameOf(transaction)} is back, but no longer linked to its transfer: one of its sides has changed since.`,
-          { duration: undoTime },
-        );
-      }
-    } catch (error) {
-      // Nothing else in the app brings a deleted transaction back.
-      toast.error((error as Error).message, {
-        duration: undoTime,
-        action: { label: 'Try again', onClick: () => void restore(transaction) },
-      });
-    }
-    await refresh(client);
+    const param = { id: transaction.id };
+    const { unlinked } = await send(api.transactions[':id'].restore.$post({ param }));
+    return (
+      unlinked &&
+      `${nameOf(transaction)} is back, but no longer linked to its transfer: one of its sides has changed since.`
+    );
   }
 
   return useMutation({
@@ -130,10 +211,90 @@ export function useDeleteTransaction() {
     onSuccess: (_, transaction) => {
       toast(`${nameOf(transaction)} is deleted`, {
         duration: undoTime,
-        action: { label: 'Undo', onClick: () => void restore(transaction) },
+        action: { label: 'Undo', onClick: () => void undo(client, () => restore(transaction)) },
       });
       updateRows(client, (rows) => rows.filter(({ id }) => id !== transaction.id));
       void refresh(client);
     },
+  });
+}
+
+const count = (number: number, one: string, more: string) =>
+  `${number.toLocaleString('en-CA')} ${number === 1 ? one : more}`;
+export const countRows = (number: number) => count(number, 'transaction', 'transactions');
+
+/** Says what happened to the rows that were selected, and why some stayed as they were. */
+function report({ changed, partly, skipped: { split, unchanged, missing } }: BulkResult) {
+  const notes = [
+    partly > 0 && `${count(partly, 'split', 'splits')} changed only in the parts that match.`,
+    split > 0 &&
+      `${count(split, 'split keeps its categories', 'splits keep their categories')}, which its parts have.`,
+    unchanged > 0 && `${count(unchanged, 'was', 'were')} like that already.`,
+    missing > 0 && `${count(missing, 'is', 'are')} no longer there.`,
+  ];
+  toast(changed === 0 ? 'Nothing changed' : `${countRows(changed)} changed`, {
+    description: notes.filter(Boolean).join(' '),
+  });
+}
+
+interface BulkCallbacks {
+  /**
+   * Runs once it is saved, before the list shows the result, and also when nothing is left of the
+   * list by then. Callbacks given to `mutate` would not run when the buttons have gone meanwhile.
+   */
+  onSaved?: () => void;
+  /** Whether something on the screen says what went wrong. Otherwise a message does. */
+  showsError?: () => boolean;
+}
+
+function reportError(error: Error, { showsError }: BulkCallbacks) {
+  if (!showsError?.()) toast.error(error.message);
+}
+
+/** Changes the selected rows. It is done once the list shows the result. */
+export function useBulkChange() {
+  const client = useQueryClient();
+  type Change = BulkCallbacks & { target: BulkTarget; changes: BulkChanges };
+  return useMutation({
+    mutationFn: ({ target, changes }: Change) =>
+      send(api.transactions.bulk.$post({ json: { target, changes } })),
+    async onSuccess(result, { onSaved }) {
+      report(result);
+      onSaved?.();
+      await refresh(client);
+    },
+    onError: reportError,
+  });
+}
+
+/** Deletes the selected rows and offers to bring them back; see `useBulkChange`. */
+export function useBulkDelete() {
+  const client = useQueryClient();
+
+  async function restore(ids: string[]) {
+    const { unlinked } = await send(api.transactions.bulk.restore.$post({ json: { ids } }));
+    return (
+      unlinked > 0 &&
+      `${countRows(unlinked)} came back without the link to a transfer: one of its sides has changed since.`
+    );
+  }
+
+  return useMutation({
+    mutationFn: ({ target }: BulkCallbacks & { target: BulkTarget }) =>
+      send(api.transactions.bulk.delete.$post({ json: { target } })),
+    async onSuccess({ ids }, { onSaved }) {
+      if (ids.length === 0) toast('Nothing was left to delete');
+      else {
+        toast(`${countRows(ids.length)} deleted`, {
+          duration: undoTime,
+          action: { label: 'Undo', onClick: () => void undo(client, () => restore(ids)) },
+        });
+        const gone = new Set(ids);
+        updateRows(client, (rows) => rows.filter(({ id }) => !gone.has(id)));
+      }
+      onSaved?.();
+      await refresh(client);
+    },
+    onError: reportError,
   });
 }

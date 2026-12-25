@@ -7,6 +7,7 @@ import { ChipRow } from './chip-row';
 import {
   type ControlProps,
   chosenIn,
+  type OpenedProps,
   type Option,
   OptionPicker,
   type PickerProps,
@@ -48,7 +49,7 @@ export function SingleTagPicker({ allowNone, offers, ...props }: SingleTagPicker
   return <OptionPicker {...props} options={options} source={reference} />;
 }
 
-interface TagPickerProps extends ControlProps, OfferedTags {
+interface TagPickerProps extends ControlProps, OpenedProps, OfferedTags {
   label: string;
   value: string[];
   onChange: (value: string[]) => void;
@@ -59,6 +60,10 @@ interface TagPickerProps extends ControlProps, OfferedTags {
    */
   onCreate?: (name: string) => Promise<string | null>;
   disabled?: boolean;
+  /** On the button while no tag is chosen. */
+  placeholder?: string;
+  /** Names the tags on the button and leaves out the chips, where there is little room. */
+  compact?: boolean;
 }
 
 /** Several tags, shown as chips. */
@@ -70,6 +75,8 @@ export function TagPicker({
   offers,
   onCreate,
   disabled,
+  placeholder = 'Add tags',
+  compact = false,
   ...rest
 }: TagPickerProps) {
   const { options, reference } = useTagOptions({ allowNone, offers }, value);
@@ -106,7 +113,7 @@ export function TagPicker({
   return (
     <ChipRow
       label={label}
-      chips={reference.data ? chips : []}
+      chips={reference.data && !compact ? chips : []}
       onRemove={(id) => change(latest.current.value.filter((other) => other !== id))}
       disabled={disabled}
     >
@@ -115,7 +122,7 @@ export function TagPicker({
           {...rest}
           multiple
           label={label}
-          buttonText={value.length > 0 ? 'Change' : 'Add tags'}
+          buttonText={value.length === 0 ? placeholder : compact ? undefined : 'Change'}
           value={value}
           onChange={change}
           onCreate={onCreate && create}

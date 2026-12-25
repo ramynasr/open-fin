@@ -11,6 +11,7 @@ export const testRow = (number: number, rest: Partial<TransactionRow> = {}): Tra
     date: '2026-03-09',
     amount,
     matchedAmount: amount,
+    matchedPartIds: null,
     payeeId: testId(40),
     payeeName: 'Harbour Bakery',
     originalDescription: null,
@@ -26,6 +27,7 @@ export const testRow = (number: number, rest: Partial<TransactionRow> = {}): Tra
     recurringOccurrenceId: null,
     transfer: null,
     parts: [],
+    balance: null,
     ...rest,
   };
 };
@@ -35,7 +37,29 @@ export interface SentRequest {
   path: string;
   query: Record<string, string>;
   body: unknown;
+  signal?: AbortSignal | null;
 }
+
+/** A split of 9.00 into groceries, 6.00, and fuel, 3.00, of which a filter found the first. */
+export const partlyFound = (number: number): Partial<TransactionRow> => {
+  const own = {
+    notes: null,
+    tagIds: [],
+    excludeFromPlan: false,
+    excludeFromReports: false,
+    transfer: null,
+  };
+  return {
+    amount: -900,
+    matchedAmount: -600,
+    matchedPartIds: [testId(number + 1)],
+    categoryId: null,
+    parts: [
+      { ...own, id: testId(number + 1), amount: -600, categoryId: testId(11) },
+      { ...own, id: testId(number + 2), amount: -300, categoryId: testId(14) },
+    ],
+  };
+};
 
 /**
  * Stands in for the server and keeps what it was sent, apart from requests for the reference data.
@@ -51,6 +75,7 @@ export function stubServer(answer: (request: SentRequest) => object | null) {
       path: pathname.replace('/api/', ''),
       query: Object.fromEntries(searchParams),
       body: init.body ? JSON.parse(String(init.body)) : undefined,
+      signal: init.signal,
     };
     sent.push(request);
     const result = await answer(request);

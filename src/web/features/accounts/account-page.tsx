@@ -84,7 +84,7 @@ export function AccountPage({ accountId }: { accountId: string }) {
       }
     >
       <div className="grid gap-4 lg:grid-cols-[1fr_20rem] lg:items-start">
-        <div className="min-w-0 space-y-4">
+        <div className="min-w-0">
           <section
             aria-label="Balance"
             aria-busy={!data && !error}
@@ -118,12 +118,12 @@ export function AccountPage({ accountId }: { accountId: string }) {
               <BalanceChart account={account} series={series} />
             )}
           </section>
-          <AccountRegister account={account} />
         </div>
         <div className="min-w-0 space-y-4">
           <KeyFacts account={account} />
           <Corrections account={account} corrections={corrections} />
         </div>
+        <AccountRegister account={account} />
       </div>
       {dialogs}
     </PageShell>

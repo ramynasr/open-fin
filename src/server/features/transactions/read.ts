@@ -2,22 +2,27 @@ import { and, asc, count, desc, eq, isNull, or, type SQL, sql } from 'drizzle-or
 import type { Db } from '../../../db/client.ts';
 import { accounts, payees, transactions, transactionTags } from '../../../db/schema/index.ts';
 import { today } from '../../../shared/dates.ts';
-import { type Filter, toLedgerFilter } from '../../../shared/filters.ts';
+import { toLedgerFilter } from '../../../shared/filters.ts';
 import { defaultCurrency } from '../../../shared/money.ts';
-import type {
-  Transaction,
-  TransactionListQuery,
-  TransactionPage,
-  TransactionPart,
-  TransactionTotals,
+import {
+  onlyAccount,
+  type RegisterFilter,
+  type Transaction,
+  type TransactionListQuery,
+  type TransactionPage,
+  type TransactionPart,
+  type TransactionTotals,
 } from '../../../shared/transactions.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
-import { matchedTransactions } from '../../lib/ledger.ts';
+import { type LedgerFilter, matchedTransactions } from '../../lib/ledger.ts';
+import { balancesAfter } from './balances.ts';
 import { readTransfers } from './links.ts';
 
-const matching = (db: Db, filter: Filter) =>
-  matchedTransactions(db, toLedgerFilter(filter, 'all', today()));
+export const ledgerFilterOf = ({ view, ...filter }: RegisterFilter): LedgerFilter => ({
+  ...toLedgerFilter(filter, 'all', today()),
+  toReview: view === 'review',
+});
 
 interface SortKey {
   value: SQL<string | number>;
@@ -81,16 +86,17 @@ function readCursor(cursor: string, order: string, length: number): (string | nu
 /** One page of the transactions behind the lines that match. */
 export function listTransactions(
   db: Db,
-  filter: Filter,
-  { cursor, limit, ...by }: TransactionListQuery,
+  filter: RegisterFilter,
+  { cursor, limit, ...by }: Omit<TransactionListQuery, 'view'>,
 ): TransactionPage {
-  const matched = matching(db, filter);
+  const matched = matchedTransactions(db, ledgerFilterOf(filter));
   const keys = sortKeys(by, sql<number>`${matched.matchedAmount}`);
   const order = `${by.sort} ${by.order}`;
   const found = db
     .select({
       id: transactions.id,
       matchedAmount: matched.matchedAmount,
+      matchedPartIds: matched.matchedPartIds,
       keys: sql<string>`json_array(${sql.join(
         keys.map(({ value }) => value),
         sql`, `,
@@ -112,22 +118,29 @@ export function listTransactions(
       page.map(({ id }) => id),
     ).map((row) => [row.id, row]),
   );
+  const accountId = by.sort === 'date' ? onlyAccount(filter) : undefined;
+  const balances = accountId ? balancesAfter(db, accountId, [...byId.values()]) : undefined;
   return {
-    items: page.flatMap(({ id, matchedAmount }) => {
+    items: page.flatMap(({ id, matchedAmount, matchedPartIds: found }) => {
       const row = byId.get(id);
-      return row ? { ...row, matchedAmount } : [];
+      if (!row) return [];
+      const matchedPartIds = found.length < row.parts.length ? found : null;
+      return { ...row, matchedAmount, matchedPartIds, balance: balances?.get(id) ?? null };
     }),
     nextCursor: last ? writeCursor(order, JSON.parse(last.keys)) : null,
   };
 }
 
 /** How many transactions `listTransactions` finds, and the plain sums of the lines behind them. */
-export function totalTransactions(db: Db, filter: Filter): TransactionTotals {
-  const matched = matching(db, filter);
-  const currencies = db
+export function totalTransactions(db: Db, filter: RegisterFilter): TransactionTotals {
+  const matched = matchedTransactions(db, ledgerFilterOf(filter));
+  const found = sql`json_array_length(${matched.matchedPartIds})`;
+  const all = sql`(select count(*) from ${transactions} as part where part.parent_id = ${matched.id} and part.deleted_at is null)`;
+  const rows = db
     .select({
       currency: accounts.currency,
       count: count(),
+      partly: sql<number>`sum(${found} > 0 and ${found} < ${all})`,
       in: sql<number>`sum(${matched.matchedIn})`,
       out: sql<number>`sum(${matched.matchedOut})`,
       net: sql<number>`sum(${matched.matchedAmount})`,
@@ -138,7 +151,9 @@ export function totalTransactions(db: Db, filter: Filter): TransactionTotals {
     .groupBy(accounts.currency)
     .orderBy(desc(sql`${accounts.currency} = ${defaultCurrency}`), accounts.currency)
     .all();
-  return { count: currencies.reduce((sum, row) => sum + row.count, 0), currencies };
+  const sum = (key: 'count' | 'partly') => rows.reduce((total, row) => total + row[key], 0);
+  const currencies = rows.map(({ partly: _, ...row }) => row);
+  return { count: sum('count'), partly: sum('partly'), currencies };
 }
 
 /** These transactions, in no particular order, without those that are deleted or do not exist. */

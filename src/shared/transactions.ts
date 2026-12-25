@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { type Filter, filterSchema } from './filters.ts';
 import { idSchema } from './ids.ts';
 import { type ExclusionField, transactionFlags, transactionStatuses } from './lists.ts';
 import type { Currency } from './money.ts';
@@ -6,8 +7,22 @@ import type { Currency } from './money.ts';
 export const sortKeys = ['date', 'amount', 'payee'] as const;
 export const sortOrders = ['asc', 'desc'] as const;
 
+/** `review` is what is left to do: rows that are not reviewed, or have no category. */
+export const registerViews = ['review'] as const;
+const view = z.enum(registerViews).optional();
+/** What the register filters by: the filter every page has, and its own view. */
+export type RegisterFilter = Filter & { view?: (typeof registerViews)[number] };
+
+/** The account, when the filter leaves only one. */
+export const onlyAccount = ({ accountIds = [], exclude }: Filter): string | undefined =>
+  accountIds.length === 1 && !exclude?.includes('accounts') ? accountIds[0] : undefined;
+
+/** `GET /api/transactions/totals` takes this besides the filter. */
+export const transactionTotalsQuery = z.object({ view });
+
 /** `GET /api/transactions` takes these besides the filter. */
 export const transactionListQuery = z.object({
+  view,
   /** By date, what is pending comes before everything else, in either order. */
   sort: z.enum(sortKeys).default('date'),
   order: z.enum(sortOrders).default('desc'),
@@ -57,6 +72,74 @@ const tagChanges = { addTagIds: z.array(idSchema), removeTagIds: z.array(idSchem
 /** `PATCH /api/transactions/:id`: only what changes. `tagIds` replaces every tag. */
 export const transactionUpdate = z.strictObject({ ...fields, ...tagChanges }).partial();
 export type TransactionUpdate = z.infer<typeof transactionUpdate>;
+
+/**
+ * The rows an action is for, by their ids or as everything the register finds apart from `except`,
+ * which holds ids of transactions. The id of a transaction means all of it, and the id of a part of
+ * a split means that part alone. The lists can be long, so they go in the body of a request.
+ */
+const bulkTarget = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('rows'), ids: z.array(idSchema).min(1) }),
+  z.strictObject({
+    kind: z.literal('matching'),
+    filter: filterSchema,
+    view,
+    except: z.array(idSchema).default([]),
+  }),
+]);
+export type BulkTarget = z.infer<typeof bulkTarget>;
+
+const { payeeName, categoryId, notes, reviewed, flag, excludeFromPlan, excludeFromReports } =
+  fields;
+const bulkChanges = z
+  .strictObject({
+    payeeName,
+    categoryId,
+    ...tagChanges,
+    notes,
+    reviewed,
+    flag,
+    excludeFromPlan,
+    excludeFromReports,
+  })
+  .partial()
+  .refine((changes) => Object.keys(changes).length > 0, 'Nothing to change');
+export type BulkChanges = z.infer<typeof bulkChanges>;
+
+/** `POST /api/transactions/bulk` */
+export const bulkUpdate = z.strictObject({ target: bulkTarget, changes: bulkChanges });
+/** `POST /api/transactions/bulk/delete` */
+export const bulkDelete = z.strictObject({ target: bulkTarget });
+/** `POST /api/transactions/bulk/restore`, with the ids that the deletion gave. */
+export const bulkRestore = z.strictObject({ ids: z.array(idSchema).min(1) });
+
+/** Counts of transactions. */
+export interface BulkResult {
+  changed: number;
+  /** Those of `changed` that are splits of which only the parts that were meant changed. */
+  partly: number;
+  skipped: {
+    /** Picked by hand as a whole split, so its categories are chosen on its parts. */
+    split: number;
+    /** It was like that already. */
+    unchanged: number;
+    /** Ids of what was deleted since it was selected. */
+    missing: number;
+  };
+}
+
+export interface BulkDeletion {
+  /** What was deleted, to undo it with. */
+  ids: string[];
+  missing: number;
+}
+
+/** Counts of transactions. */
+export interface BulkRestoration {
+  changed: number;
+  /** Those that came back without their transfer; see `RestoredTransaction`. */
+  unlinked: number;
+}
 
 /** What a part of a split has of its own. */
 export interface TransactionPart {
@@ -110,6 +193,13 @@ export interface RestoredTransaction extends Transaction {
  */
 export interface TransactionRow extends Transaction {
   matchedAmount: number;
+  /** The parts that were found, when they are not all of it; otherwise null. */
+  matchedPartIds: string[] | null;
+  /**
+   * What the account held after this row, in a list of one account by date; otherwise null. What is
+   * pending comes last, on top of everything that cleared.
+   */
+  balance: number | null;
 }
 
 export interface TransactionPage {
@@ -135,6 +225,8 @@ export interface AmountTotals {
 
 export interface TransactionTotals {
   count: number;
+  /** Splits of which the filter finds some parts and not others. */
+  partly: number;
   /** The default currency first. Amounts in different currencies are never added up. */
   currencies: AmountTotals[];
 }

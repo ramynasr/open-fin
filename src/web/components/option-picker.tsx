@@ -35,8 +35,17 @@ export interface ControlProps {
   'aria-invalid'?: boolean;
 }
 
+/** For a picker that takes the place of what was pressed, for example in a table cell. */
+export interface OpenedProps {
+  /** Starts with its list open. */
+  defaultOpen?: boolean;
+  /** Called when the list closes, after a choice too. */
+  onClose?: () => void;
+}
+
 /** What every picker of records takes. */
 export type PickerProps = ControlProps &
+  OpenedProps &
   Selection & {
     /** What is chosen here, for example "Category". Shown to screen readers only. */
     label: string;
@@ -142,11 +151,13 @@ export function OptionPicker(props: OptionPickerProps) {
     disabled,
     filter: matches,
     limit,
+    defaultOpen: props.defaultOpen,
     onInputValueChange: setQuery,
     onOpenChange(isOpen: boolean, { reason }: { reason: string }) {
       if (isOpen) setChosenBefore(chosenIn(props));
       // Closed from elsewhere on the page: the focus does not come back to the button.
       if (!isOpen && (reason === 'outside-press' || reason === 'focus-out')) props.onBlur?.();
+      if (!isOpen) props.onClose?.();
     },
     isItemEqualToValue: (a: Option, b: Option) => a.value === b.value,
     autoHighlight: true,

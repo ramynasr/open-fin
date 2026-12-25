@@ -13,7 +13,7 @@ import {
   registerFilter,
   reportGroupings,
 } from '../../../shared/reports.ts';
-import { matchingLineIds } from '../../lib/ledger.ts';
+import { ledgerLines } from '../../lib/ledger.ts';
 import {
   addAccount,
   addCategory,
@@ -237,7 +237,8 @@ it('links to a filter that finds the same lines, whatever the figure', async () 
         const { type, by, level, bucket, refunds } = found;
         const config = { type, by, level, bucket, refunds };
         const link = registerFilter({ filter, config, drill, kinds, range, ...everyone });
-        const ids = matchingLineIds(db, toLedgerFilter(link.filter, 'reports', today()));
+        const lines = ledgerLines(db, toLedgerFilter(link.filter, 'reports', today()));
+        const ids = lines.map(({ id }) => id);
         const about = JSON.stringify([by, filter, drill, link]);
         expect(ids, about).toEqual(expect.arrayContaining(items.map(({ id }) => id)));
         if (link.isExact) expect(ids.length, about).toBe(total.count);

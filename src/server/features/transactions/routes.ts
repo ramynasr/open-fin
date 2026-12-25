@@ -3,13 +3,20 @@ import { z } from 'zod';
 import { filterQuery } from '../../../shared/filters.ts';
 import { idSchema } from '../../../shared/ids.ts';
 import {
+  type BulkRestoration,
+  type BulkResult,
+  bulkDelete,
+  bulkRestore,
+  bulkUpdate,
   type RestoredTransaction,
   transactionCreate,
   transactionListQuery,
+  transactionTotalsQuery,
   transactionUpdate,
 } from '../../../shared/transactions.ts';
 import { emitChanged } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
+import { changeInBulk, removeInBulk } from './bulk.ts';
 import { listTransactions, readTransaction, totalTransactions } from './read.ts';
 import {
   addTransaction,
@@ -26,13 +33,29 @@ export const transactionsRoutes = new Hono()
     const { sort, order, cursor, limit, ...filter } = c.req.valid('query');
     return c.json(listTransactions(c.var.db, filter, { sort, order, cursor, limit }));
   })
-  .get('/totals', validate('query', filterQuery), (c) =>
+  .get('/totals', validate('query', transactionTotalsQuery.and(filterQuery)), (c) =>
     c.json(totalTransactions(c.var.db, c.req.valid('query'))),
   )
   .post('/', validate('json', transactionCreate), async (c) => {
     const id = addTransaction(c.var.db, c.req.valid('json'));
     await emitChanged(c.var.db, [id]);
     return c.json(readTransaction(c.var.db, id), 201);
+  })
+  .post('/bulk', validate('json', bulkUpdate), async (c) => {
+    const { target, changes } = c.req.valid('json');
+    const { changedIds, ...counts } = changeInBulk(c.var.db, target, changes);
+    await emitChanged(c.var.db, changedIds);
+    return c.json<BulkResult>({ changed: changedIds.length, ...counts });
+  })
+  .post('/bulk/delete', validate('json', bulkDelete), async (c) => {
+    const deletion = removeInBulk(c.var.db, c.req.valid('json').target);
+    await emitChanged(c.var.db, deletion.ids);
+    return c.json(deletion);
+  })
+  .post('/bulk/restore', validate('json', bulkRestore), async (c) => {
+    const { changedIds, unlinkedIds } = restoreTransactions(c.var.db, c.req.valid('json').ids);
+    await emitChanged(c.var.db, changedIds);
+    return c.json<BulkRestoration>({ changed: changedIds.length, unlinked: unlinkedIds.length });
   })
   .get('/:id', param, (c) => c.json(readTransaction(c.var.db, c.req.valid('param').id)))
   .patch('/:id', param, validate('json', transactionUpdate), async (c) => {

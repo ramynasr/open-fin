@@ -111,7 +111,10 @@ export function FormDialog({
         )}
         {children}
       </div>
-      <div className="flex flex-wrap justify-end gap-2 border-t bg-muted/50 px-5 py-3">
+      <div
+        data-bottom-bar
+        className="flex flex-wrap justify-end gap-2 border-t bg-muted/50 px-5 py-3"
+      >
         {extraActions && <div className="mr-auto flex gap-2">{extraActions}</div>}
         <Button variant="outline" disabled={pending} onClick={requestClose}>
           Cancel

@@ -1,8 +1,10 @@
 import type { Page } from '@playwright/test';
 import { closeDatabase, openDatabase } from '../src/db/client';
+import { accountBalance } from '../src/server/lib/ledger';
 import { createTransaction } from '../src/server/lib/transactions';
 import type { AccountList } from '../src/shared/accounts';
 import { today } from '../src/shared/dates';
+import { formatMoney } from '../src/shared/money';
 import type { Reference } from '../src/shared/reference';
 import { expect, test } from './test';
 
@@ -335,7 +337,7 @@ test('the page of an account shows its balance over time, corrections and transa
   const chart = page.getByRole('figure', { name: 'Balance over time' });
   await expect(chart).toBeVisible();
   await expect(chart.locator('path.recharts-line-curve')).toBeVisible();
-  const accountId = page.url().split('/').at(-1);
+  const accountId = page.url().split('/').at(-1) ?? '';
 
   await page.getByRole('button', { name: /^Period:/ }).click();
   await page.getByRole('button', { name: 'All time' }).click();
@@ -353,7 +355,22 @@ test('the page of an account shows its balance over time, corrections and transa
   await expect(balance).not.toContainText('$99.99');
   await expect(page.getByRole('heading', { name: 'Balance corrections' })).toBeFocused();
 
+  // The register stands on the page and moves the balance above it.
+  const register = page.getByRole('region', { name: 'Transactions' });
+  const added = register.locator('tr[data-row]').filter({ hasText: 'Lantern Books' });
+  await expect(register.getByRole('group', { name: 'Totals' })).toContainText(/[1-9] transactions/);
+  const balanceNow = () =>
+    inDatabase(freshApp.databasePath, (db) => accountBalance(db, accountId, today()));
+  const before = (await balanceNow()) ?? 0;
+  await register.getByRole('button', { name: 'Add transaction' }).click();
+  const add = page.getByRole('dialog', { name: 'Add a transaction' });
+  await expect(add.getByRole('combobox', { name: /^Account: / })).toContainText('Bills Chequing');
+  await add.getByLabel('Payee').fill('Lantern Books');
+  await add.getByLabel('Amount', { exact: true }).fill('12.34');
+  await add.getByRole('button', { name: 'Add transaction' }).click();
+  await expect(add).toHaveCount(0);
+  await expect(added).toContainText('-$12.34');
+  expect(await balanceNow()).toBe(before - 1234);
+  await expect(balance).toContainText(`Balance today${formatMoney(before - 1234, 'CAD')}`);
   expect(await overflowOf(page)).toBe(0);
-  await page.getByRole('link', { name: 'See all transactions in Bills Chequing' }).click();
-  await expect(page).toHaveURL(`${freshApp.url}/transactions?account=${accountId}`);
 });

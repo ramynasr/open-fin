@@ -15,7 +15,7 @@ import type {
   TransactionPage,
   TransactionTotals,
 } from '../../../shared/transactions.ts';
-import { setOpeningBalance } from '../../lib/anchors.ts';
+import { saveAnchor, setOpeningBalance } from '../../lib/anchors.ts';
 import { registerListener } from '../../lib/hooks.ts';
 import { accountBalance, ledgerLines, totalsOf } from '../../lib/ledger.ts';
 import {
@@ -188,8 +188,15 @@ describe('the list', () => {
         [-50, -50],
       ]),
     );
+    const [whole] = (await list({ account: everyday, sort: 'amount', order: 'asc' })).items;
+    const [groceries, , refund] = whole?.parts ?? [];
+    expect(whole?.matchedPartIds, 'every part').toBeNull();
+    expect(items.map((row) => row.matchedPartIds)).toEqual(
+      expect.arrayContaining([[groceries?.id, refund?.id], null]),
+    );
     expect(await totals({ category: food.id })).toEqual({
       count: 2,
+      partly: 1,
       currencies: [{ currency: 'CAD', count: 2, in: 200, out: -750, net: -550 }],
     });
   });
@@ -217,12 +224,13 @@ describe('the list', () => {
     add({ amount: 1000, excludeFromReports: true });
     expect(await totals()).toEqual({
       count: 3,
+      partly: 0,
       currencies: [
         { currency: 'CAD', count: 2, in: 1000, out: -300, net: 700 },
         { currency: 'USD', count: 1, in: 700, out: 0, net: 700 },
       ],
     });
-    expect(await totals({ q: 'nothing like it' })).toEqual({ count: 0, currencies: [] });
+    expect(await totals({ q: 'nothing like it' })).toEqual({ count: 0, partly: 0, currencies: [] });
   });
 });
 
@@ -353,6 +361,92 @@ describe('sorting and paging', () => {
     const old = seen.filter((note) => note?.startsWith('old'));
     expect(old).toEqual([9, 8, 7, 6, 5, 4, 3, 2, 1].map((day) => `old ${day}`));
     expect(seen).not.toContain('on top');
+  });
+});
+
+describe('what is left to review', () => {
+  it('is listed and counted beside any filter', async () => {
+    const categoryId = addCategory(db, 'Food').id;
+    add({ categoryId, reviewed: true, notes: 'done' });
+    add({ categoryId, notes: 'not reviewed' });
+    add({ reviewed: true, notes: 'no category' });
+    const parts = [{ amount: -600, categoryId }, { amount: -400 }];
+    add({ reviewed: true, notes: 'half a split', parts });
+    const { items } = await list({ view: 'review' });
+    expect(items.map((row) => [row.notes, row.matchedAmount]).toSorted()).toEqual([
+      ['half a split', -400],
+      ['no category', -1000],
+      ['not reviewed', -1000],
+    ]);
+    expect((await totals({ view: 'review' })).count).toBe(3);
+    expect((await totals({ view: 'review', category: 'none' })).count).toBe(2);
+    await call('GET', '?view=all', undefined, 400);
+    await call('GET', '/totals?view=all', undefined, 400);
+  });
+});
+
+describe('the balance after each row', () => {
+  const balances = async (query: Record<string, string> = {}) =>
+    (await list({ account: everyday, ...query })).items.map((row) => [row.notes, row.balance]);
+
+  it('counts up from the opening balance, whichever way the list goes', async () => {
+    setOpeningBalance(db, everyday, '2026-03-01', 10_000);
+    add({ date: '2026-03-01', amount: -1000, notes: 'a' });
+    add({ date: '2026-03-02', amount: -200, notes: 'b' });
+    add({ date: '2026-03-02', amount: 500, notes: 'c' });
+    const parts = [{ amount: -100 }, { amount: -200 }];
+    add({ date: '2026-03-04', amount: -300, notes: 'd', parts });
+    const oldestFirst = [
+      ['a', 9000],
+      ['b', 8800],
+      ['c', 9300],
+      ['d', 9000],
+    ];
+    expect(await balances({ order: 'asc' })).toEqual(oldestFirst);
+    expect(await balances()).toEqual(oldestFirst.toReversed());
+    // It is that of the account, whatever else is filtered by and wherever a page begins.
+    expect(await balances({ q: 'b' })).toEqual([['b', 8800]]);
+    const first = await list({ account: everyday, limit: '2' });
+    const second = await list({ account: everyday, cursor: first.nextCursor as string });
+    expect(second.items.map((row) => row.balance)).toEqual([8800, 9000]);
+  });
+
+  it('puts what is pending on top of what has cleared, and ends at that of the account', async () => {
+    setOpeningBalance(db, everyday, '2026-03-01', 10_000);
+    add({ date: '2026-03-02', amount: -1000, status: 'pending', notes: 'pending, older' });
+    add({ date: '2026-03-03', amount: -200, notes: 'cleared' });
+    add({ date: '2026-03-04', amount: -30, status: 'pending', notes: 'pending, newer' });
+    expect(await balances()).toEqual([
+      ['pending, newer', 8770],
+      ['pending, older', 8800],
+      ['cleared', 9800],
+    ]);
+    expect(accountBalance(db, everyday, '2026-03-04')).toBe(8770);
+  });
+
+  it('agrees with a balance from the bank, which leaves out what was pending', async () => {
+    add({ date: '2026-03-01', amount: -500, notes: 'before' });
+    add({ date: '2026-03-05', amount: -40, status: 'pending', notes: 'pending' });
+    saveAnchor(db, { accountId: everyday, date: '2026-03-06', balance: 2000, source: 'sync' });
+    add({ date: '2026-03-07', amount: -100, notes: 'after' });
+    expect(await balances()).toEqual([
+      ['pending', 1860],
+      ['after', 1900],
+      ['before', 2000],
+    ]);
+  });
+
+  it('is only given for one account in order of date', async () => {
+    const other = addAccount(db, { name: 'Savings' }).id;
+    add({ notes: 'x' });
+    expect(await balances()).toEqual([['x', -1000]]);
+    const without: Record<string, string>[] = [
+      { sort: 'amount' },
+      { account: `${everyday}.${other}` },
+      { account: `not.${other}` },
+    ];
+    for (const query of without) expect(await balances(query)).toEqual([['x', null]]);
+    expect((await list()).items[0]?.balance).toBeNull();
   });
 });
 

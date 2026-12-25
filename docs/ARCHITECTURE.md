@@ -109,8 +109,11 @@ Requests for any other host name are refused, and so are changes sent by another
   while neither side, nor the split a side is part of, is deleted. Restoring brings the link back,
   in one currency and between two, unless an amount has changed since the first side was deleted or
   both sides are in one account by now; then the row goes. Other changes keep it. The row remembers
-  the amounts (`rememberLinks`), so delete through `src/server/features/transactions`. Whoever links
-  a side that has such a dormant row removes that row first.
+  the amounts (`rememberLinks`), so delete through `src/server/features/transactions`; one without
+  amounts, from before migration `0001_transfer-amounts`, comes back without that check. Whoever
+  links a side that has such a dormant row removes that row first.
+  Note: today a side that moved to a third account keeps its link also when that account has another
+  currency. F10 (splits and transfers) will treat a change of currency like a change of amount.
 - **Balances**: derived. `balance(account, D)` = latest anchor on or before D plus the
   transactions after the anchor up to D. An anchor is the balance at the end of its day.
   Before the first anchor the balance is worked out backwards from it. Pending transactions
@@ -163,10 +166,26 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
 - Totals over lines are pure and live in `src/shared/ledger.ts`, so the web app can use them.
 - Date filters scan the whole table. Read one range and group it in memory with `buildReport`; never
   send one query per month or per card.
-- `matchingLineIds(db, filter)` gives the lines a filter finds, and `matchingTransactionIds` the
-  transactions behind them. Bulk edits take lines for what each part of a split has of its own
-  (category, notes, tags, exclusions), and transactions for what it shares (account, date, payee,
-  status, reviewed, flag) and for deleting.
+- To change what a filter finds, take the `id` of the lines for what each part of a split has of its
+  own (category, notes, tags, exclusions), and their `transactionId` for what it shares (account,
+  date, payee, status, reviewed, flag) and for deleting.
+- Tags and exclusions of a split count for all of its parts. So whoever takes one from some parts by
+  their line ids must also take it from the split, and give it to the parts that were not meant.
+  `changeInBulk` in `src/server/features/transactions/bulk.ts` does this. It gives what all parts get
+  to the split itself. A part never gets what its split holds already, nor a split what each of its
+  parts holds, so neither counts as changed.
+- **A bulk action on a row changes what the row shows.** A filter may find only some parts of a split;
+  `matchedPartIds` on the row names them, and is null when the row is the whole transaction. A target
+  names a whole transaction by its id and the parts of a split by theirs, so a row that shows two of
+  three parts sends the ids of those two. "All matching" means the same without naming rows: the
+  lines the filter finds. What parts share, and deleting, always reach the whole split. The answer
+  counts the splits that changed only partly (`partly`).
+- The categories of a whole split picked by hand stay as they are, because its parts were given
+  different ones on purpose; "all matching" and parts that are named do change them.
+- `changeInBulk(db, target, changes, 'rule')` runs a rule over transactions that are there already:
+  it leaves alone what the owner set by hand. Emit `transactions.changed` with its `changedIds`.
+- `toReview` finds the lines that are not reviewed or have no category. It is only in `LedgerFilter`;
+  the register offers it as its own view, `?view=review`.
 - `text` finds accents and capitals either way: "epicerie" finds "ÉPICERIE". Other searches do the
   same with the SQL function `fold(column)` and `foldText(text)`.
 - Compare a column with a list of ids through `inIds`, not `inArray`, which fails on long lists.
@@ -343,7 +362,9 @@ invented data in all its states.
   `includeTransfers`; with `withDescendants` a chosen category covers everything under it. `allowNone`
   offers "Uncategorised" or "Untagged", whose value is `none` from `src/shared/filters.ts`.
   `offers` leaves out more, for example the record that is being replaced.
-  They take all that a `Controller` gives, like the fields below.
+  They take all that a `Controller` gives, like the fields below. To let one take the place of a
+  text that was pressed, for example in a table cell, give it `defaultOpen` and `onClose`; a
+  `TagPicker` fits in there with `compact`.
 - `MoneyInput` and `DatePicker` give null for an empty field and for text they cannot read. In the
   second case the browser also refuses to submit the form around them, so do not set `noValidate`.
 - In a form they take everything a `Controller` gives, and its error state:
@@ -362,18 +383,27 @@ invented data in all its states.
   chart, asks `useAmountsHidden()`.
 - `DataTable` selection is a `RowSelection`: either row ids, or `matching`, which means every row of
   the current query except some. Send the query and the exceptions to the server for the second kind.
+  Give `matchingCount` once the total is known: the header box then selects `matching` as soon as all
+  rows are loaded, and before that the table offers it.
+- A control in a cell gets a key with `aria-keyshortcuts="T"`, which presses it in the active row, and
+  `tabIndex={-1}`, because the table is one Tab stop. Say what the keys do in `keyHelp`, which screen
+  readers read out with the table, and in the control's `title`.
   Reset the selection when the query changes, and call `pruneSelection` when a complete list
-  refreshes without some of its rows. Give the query as `queryKey` too, so that the table goes back to
+  refreshes without some of its rows. A list with pages may do so too if a refresh loads as many pages
+  as before. Give the query as `queryKey` too, so that the table goes back to
   its top when it changes.
 - Category and tag icons are stored under their lucide name. `src/web/lib/category-icons.ts` lists
   the ones the app can draw, which must include every icon of the default category tree.
+- Say what was done with `toast` of sonner. `Messages` in `app.tsx` shows it at the bottom of the
+  window. A bar with buttons that can be at the bottom too gets the attribute `data-bottom-bar`, as
+  the foot of a dialog and the selection bar have, and messages stay above it.
 - A development-only route returns `notFound()` unless `import.meta.env.DEV`, and loads its page with
   a dynamic import behind the same check, which keeps the page out of the build.
 
 ### Filters
 
 One model, `Filter` in `src/shared/filters.ts`, serves the register, reports, spending and trackers. Its
-fields are those of `LedgerFilter`, except that `dates` is a rule. Parts combine with AND, values
+fields are those of `LedgerFilter`, except that `dates` is a rule and `toReview` is missing. Parts combine with AND, values
 inside a part with OR. `exclude` names the lists of ids that are turned around: everything but these.
 
 A page keeps its filter in the URL:

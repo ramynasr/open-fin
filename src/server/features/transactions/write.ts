@@ -9,7 +9,7 @@ import { createTransaction, updateTransactions } from '../../lib/transactions.ts
 import { dropStaleLinks, readTransfers, rememberLinks } from './links.ts';
 
 /** Turns the name of the payee into its id, and refuses ids of records that do not exist. */
-function resolve<T extends TransactionUpdate>(db: Db, { payeeName, ...values }: T) {
+export function resolve<T extends TransactionUpdate>(db: Db, { payeeName, ...values }: T) {
   const { accountId, categoryId, tagIds = [], addTagIds = [] } = values;
   if (accountId && !db.select().from(accounts).where(eq(accounts.id, accountId)).get()) {
     fail(422, 'That account no longer exists');
@@ -21,8 +21,8 @@ function resolve<T extends TransactionUpdate>(db: Db, { payeeName, ...values }: 
   if (db.select().from(tags).where(inIds(tags.id, wanted)).all().length < wanted.size) {
     fail(422, 'One of the tags no longer exists');
   }
-  if (payeeName === undefined) return values;
-  return { ...values, payeeId: payeeName && payeeIdFor(db, payeeName) };
+  const payeeId = payeeName && payeeIdFor(db, payeeName);
+  return { ...values, ...(payeeId !== undefined && { payeeId }) };
 }
 
 /** Adds what the owner entered and returns its id. */

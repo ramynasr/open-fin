@@ -1,13 +1,14 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { cn } from 'cn';
-import { ReceiptText, SearchX } from 'lucide-react';
+import { CircleCheck, ReceiptText, SearchX } from 'lucide-react';
 import { useMemo } from 'react';
 import { type Filter, filterToParams } from '@/shared/filters';
-import type { TransactionRow } from '@/shared/transactions';
+import { onlyAccount, type RegisterFilter, type TransactionRow } from '@/shared/transactions';
 import { DataTable, type SortState } from '@/web/components/data-table';
-import { FilterBar } from '@/web/components/filter-bar';
+import { type ExtraFilter, FilterBar } from '@/web/components/filter-bar';
 import { EmptyState, ErrorState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
+import { Checkbox } from '@/web/components/ui/checkbox';
 import {
   Select,
   SelectContent,
@@ -19,15 +20,27 @@ import { formatDate, formatMonth } from '@/web/lib/date-text';
 import { filterTypes } from '@/web/lib/filter-chips';
 import type { FilterChange, OwnParams } from '@/web/lib/url-filter';
 import { useMediaQuery } from '@/web/lib/use-media-query';
+import { BulkBar } from './bulk-bar';
 import { payeeText } from './cells';
 import { registerColumns, TransactionCard } from './columns';
 import { useLookup } from './lookup';
-import { type RegisterSort, transactionsQuery } from './queries';
+import {
+  queryName,
+  type RegisterSort,
+  totalsQuery,
+  transactionsQuery,
+  useEditRow,
+} from './queries';
 import { QuickSearch } from './quick-search';
 import { RegisterTotals } from './totals';
+import { readSelection, useSelection } from './use-selection';
 
 interface RegisterProps {
   filter: Filter;
+  /** The page's own view, a search param called `view`. Its changes come with those of the filter. */
+  view?: RegisterFilter['view'];
+  /** Shows this account only, whatever the filter says, and leaves out what would name it. */
+  accountId?: string;
   onFilterChange: (change: FilterChange, own?: OwnParams) => void;
   sort: RegisterSort;
   onSortChange: (sort: RegisterSort) => void;
@@ -37,6 +50,25 @@ interface RegisterProps {
 
 /** The text has a field of its own beside the panel. */
 const panelTypes = filterTypes.filter((type) => type !== 'text');
+const typesInAccount = panelTypes.filter((type) => type !== 'account');
+
+const viewFilter = (value: RegisterFilter['view']): ExtraFilter => ({
+  key: 'view',
+  label: 'Review',
+  value,
+  chip: () => 'To review',
+  control: (value, onChange) => (
+    // biome-ignore lint/a11y/noLabelWithoutControl: the checkbox brings its own input
+    <label className="flex min-h-9 items-center gap-2.5">
+      <Checkbox
+        aria-label="Only what is left to review"
+        checked={value === 'review'}
+        onCheckedChange={(checked) => onChange(checked ? 'review' : undefined)}
+      />
+      Only what is left to review
+    </label>
+  ),
+});
 
 /** Headings only make sense in order of date, where the server puts pending rows first. */
 function sectionOf({ status, date }: TransactionRow, sort: SortState | null) {
@@ -45,9 +77,11 @@ function sectionOf({ status, date }: TransactionRow, sort: SortState | null) {
   return { key: date.slice(0, 7), label: formatMonth(date.slice(0, 7)) };
 }
 
-/** The transactions a filter finds, with their totals. It holds no state of its own. */
+/** The transactions a filter finds, with their totals. Of its own it only holds the selection. */
 export function Register({
   filter,
+  view,
+  accountId,
   onFilterChange,
   sort,
   onSortChange,
@@ -56,7 +90,9 @@ export function Register({
 }: RegisterProps) {
   const lookup = useLookup();
   const isNarrow = useMediaQuery('(width < 40rem)');
-  const list = useInfiniteQuery(transactionsQuery(filter, sort));
+  const query: RegisterFilter = { ...filter, view, ...(accountId && { accountIds: [accountId] }) };
+  const list = useInfiniteQuery(transactionsQuery(query, sort));
+  const totals = useQuery(totalsQuery(query));
   const { data, isFetching, isPlaceholderData } = list;
 
   // A row that changes between two requests could be in both pages.
@@ -67,10 +103,25 @@ export function Register({
     [data],
   );
   const isGrouped = sort.id === 'date';
-  const columns = useMemo(() => registerColumns(lookup, isGrouped), [lookup, isGrouped]);
+  const isOneAccount = onlyAccount(query) !== undefined;
+  const { mutate: editRow } = useEditRow();
+  const columns = useMemo(
+    () =>
+      registerColumns({
+        lookup,
+        onEdit: (row, changes) => editRow({ row, changes }),
+        isGrouped,
+        isOneAccount,
+      }),
+    [lookup, editRow, isGrouped, isOneAccount],
+  );
 
-  const params = filterToParams(filter);
-  const isFiltered = Object.keys(params).length > 0;
+  const queryKey = queryName(query, sort);
+  const rowIds = useMemo(() => rows.map(({ id }) => id), [rows]);
+  const selection = useSelection(queryKey, isPlaceholderData ? undefined : rowIds);
+  const found = totals.isPlaceholderData ? undefined : totals.data;
+
+  const isFiltered = Object.keys(filterToParams(filter)).length > 0;
   // While the list refreshes, the next page has to wait: asking for it would stop the refresh. A
   // failed page counts as failed until its next answer, also while that is on its way.
   const more = isFetching ? 'loading' : list.isFetchNextPageError ? 'error' : 'idle';
@@ -80,7 +131,7 @@ export function Register({
       <DataTable
         label="Transactions"
         rows={rows}
-        queryKey={JSON.stringify([params, sort])}
+        queryKey={queryKey}
         columns={columns}
         columnsKey="transactions"
         getRowId={(row) => row.id}
@@ -90,6 +141,18 @@ export function Register({
         onSortChange={({ id, desc }) => onSortChange({ id: id as RegisterSort['id'], desc })}
         manualSort
         onRowActivate={onOpen}
+        keyHelp="C changes the category, T the tags, and R whether it is reviewed."
+        selection={{
+          value: selection.value,
+          onChange: selection.set,
+          matchingCount: found?.count,
+          actions: (
+            <BulkBar
+              selected={readSelection(selection.value, query, rows, found)}
+              onDone={() => selection.clear(selection.value)}
+            />
+          ),
+        }}
         more={list.hasNextPage ? more : undefined}
         onEndReached={() => void list.fetchNextPage()}
         // The rows of the filter before stay until the answer is there. If it had none, saying so
@@ -106,13 +169,24 @@ export function Register({
           )
         }
         empty={
-          isFiltered ? (
+          view === 'review' && !isFiltered ? (
+            <EmptyState
+              icon={CircleCheck}
+              title="Nothing left to review"
+              description="Every transaction is reviewed and has a category."
+              action={
+                <Button variant="outline" onClick={() => onFilterChange({}, { view: undefined })}>
+                  Show all transactions
+                </Button>
+              }
+            />
+          ) : isFiltered ? (
             <EmptyState
               icon={SearchX}
               title="Nothing matches"
               description="No transaction fits this search and these filters."
               action={
-                <Button variant="outline" onClick={() => onFilterChange({})}>
+                <Button variant="outline" onClick={() => onFilterChange({}, { view: undefined })}>
                   Clear the search and filters
                 </Button>
               }
@@ -133,11 +207,18 @@ export function Register({
               onChange={(text) => onFilterChange((previous) => ({ ...previous, text }))}
             />
             {isNarrow && <SortSelect value={sort} onChange={onSortChange} />}
-            <FilterBar value={filter} onChange={onFilterChange} types={panelTypes} />
+            <FilterBar
+              value={filter}
+              onChange={onFilterChange}
+              types={accountId ? typesInAccount : panelTypes}
+              extra={[viewFilter(view)]}
+            />
           </>
         }
-        footer={<RegisterTotals filter={filter} />}
-        renderCard={(row) => <TransactionCard row={row} lookup={lookup} />}
+        footer={<RegisterTotals filter={query} />}
+        renderCard={(row) => (
+          <TransactionCard row={row} lookup={lookup} isOneAccount={isOneAccount} />
+        )}
       />
     </div>
   );
