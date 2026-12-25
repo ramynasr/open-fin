@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { ArrowLeft, SearchX } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { type DateRange, periodRange } from '@/shared/dates';
@@ -22,7 +22,7 @@ import { PageShell } from '@/web/components/page-shell';
 import { StatCard } from '@/web/components/stat-card';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
-import { focusPage } from '@/web/features/accounts/use-kept-focus';
+import { findPage, focusPage } from '@/web/features/accounts/use-kept-focus';
 import { LinesPanel, LinesTable, RegisterLink } from '@/web/features/reports/lines-panel';
 import { reportLinesOptions } from '@/web/features/reports/queries';
 import { periodLabel } from '@/web/features/reports/report-search';
@@ -56,14 +56,19 @@ export function TrackerPage({ trackerId }: { trackerId: string }) {
   const { data, error, refetch } = useQuery(trackerQuery(trackerId));
   const { data: reference } = useReference();
   const navigate = useNavigate();
-  const { ask, dialogs } = useTrackerDialogs({
-    // The button that opened the dialog goes with this page.
-    onDeleted: () => void navigate({ to: '/trackers' }).then(focusPage),
-    afterDelete: () => document.querySelector('main'),
-  });
+  const router = useRouter();
+  const { ask, dialogs } = useTrackerDialogs({ onDeleted: leave, afterDelete: findPage });
+  async function leave() {
+    // The owner may have gone on to something else while it was being deleted.
+    if (router.latestLocation.pathname !== `/trackers/${trackerId}`) return;
+    await navigate({ to: '/trackers' });
+    // The button that opened the dialog is gone with this page.
+    focusPage();
+  }
 
+  const status = error instanceof ApiError ? error.status : null;
   // An id that is not one gets a 400, which to the owner is the same.
-  if (!data && error instanceof ApiError && [400, 404].includes(error.status)) {
+  if (status === 404 || (status === 400 && !data)) {
     return (
       <PageShell title="Tracker">
         <EmptyState
@@ -147,6 +152,7 @@ function Details({ detail, settings, figures, reference }: DetailsProps) {
       to: '/trackers/$trackerId',
       params: { trackerId: detail.tracker.id },
       search: { ...nothingOpen, ...search },
+      resetScroll: false,
     });
   const count = comparison.spans.length;
   const usual = `Average of ${count === 1 ? '1 month' : `${count} months`}`;
@@ -399,7 +405,9 @@ function MonthLines({
     <section className="space-y-3">
       <h2 className="text-base">Transactions, {spanLabel(range.from.slice(0, 7), range)}</h2>
       {count === 0 ? (
-        <p className="text-muted-foreground">Nothing spent on this so far this month.</p>
+        <p className="text-muted-foreground">
+          Nothing spent on this in {currency} so far this month.
+        </p>
       ) : (
         <>
           <LinesTable

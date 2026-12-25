@@ -39,17 +39,19 @@ export function useSaveTracker(id: string | undefined, onSaved: () => void) {
   });
 }
 
+/** `onDeleted` leaves a page about the tracker, before that page would ask for it again. */
 export function useDeleteTracker(
   { id, name }: Pick<Tracker, 'id' | 'name'>,
-  onDeleted: () => void,
+  onDeleted: () => Promise<void>,
 ) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => send(api.trackers[':id'].$delete({ param: { id } })),
-    onSuccess: () => {
+    onSuccess: async () => {
       toast.success(`${name} is deleted`);
-      onDeleted();
-      // Its page, which may still be fading out, must not ask for it again.
+      await onDeleted();
+      // Back must not show it once more.
+      client.removeQueries({ queryKey: ['trackers', 'detail', id] });
       void client.invalidateQueries({ queryKey: trackersQuery().queryKey });
     },
     onError: ({ message }) => toast.error(message),

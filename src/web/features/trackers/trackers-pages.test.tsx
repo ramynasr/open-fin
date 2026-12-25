@@ -75,7 +75,10 @@ const stored = (
 };
 
 /** Answers as the server does, from the lines above. */
-function serve(list: Stored[], { since = '2025-01-01' } = {}) {
+function serve(
+  list: Stored[],
+  { since = '2025-01-01', beforeDelete }: { since?: string; beforeDelete?: Promise<void> } = {},
+) {
   const month = on.slice(0, 7);
   const about = { month, range: currentSpan(month, on), since };
   const read = ({ id, name, settings, problem, gone = { items: 0, accounts: 0 } }: Stored) => {
@@ -90,7 +93,8 @@ function serve(list: Stored[], { since = '2025-01-01' } = {}) {
       items: trackerItems(own, settings, { categories: testReference.categories, on, since }),
     };
   };
-  return stubServer(({ method, path, body }) => {
+  return stubServer(async ({ method, path, body }) => {
+    if (method === 'DELETE') await beforeDelete;
     const { pathname, searchParams } = new URL(path, 'http://localhost');
     if (pathname === '/api/reference') return testReference;
     if (pathname === '/api/reports/lines') {
@@ -146,6 +150,8 @@ function open(path = '/trackers', isHidden = false) {
   return {
     path: () => router.state.location.pathname,
     search: () => router.state.location.search as Record<string, string | undefined>,
+    back: () => router.history.back(),
+    go: (to: string) => router.history.push(to),
   };
 }
 const detail = `/trackers/${testId(50)}`;
@@ -201,11 +207,25 @@ it('shows each tracker with this month, its average and where it is heading', as
   expect(first.textContent).toContain('Not counted this month, because nothing is converted');
   expect(first.textContent).toContain('US$25.00 in 1 line.');
   expect((await card('Over')).textContent).toContain('($10.00 over) Over target');
+  // 14 days left at 0.00 a day after the 17th: nothing more is expected.
   expect((await card('Heading over')).textContent).toContain('$80.00 of $110.00On track');
   // One line has both tags and counts once.
   const watched = await card('Watched');
   expect(watched.textContent).toContain('May 2026 so far$80.00Average month');
   expect(watched.textContent).not.toMatch(/target|On track/);
+});
+
+it('says when a month is near its target, and when it is on its way over it', async () => {
+  serve([
+    // 95.00 so far and heading for 109.74, on average over February to April.
+    stored(50, { name: 'Early', monthlyTarget: 10_900 }),
+    stored(51, { name: 'Close', itemIds: [groceries], monthlyTarget: 10_000 }),
+    stored(52, { name: 'Calm', itemIds: [groceries], monthlyTarget: 10_001 }),
+  ]);
+  open();
+  expect((await card('Early')).textContent).toContain('$95.00 of $109.00Heading over target');
+  expect((await card('Close')).textContent).toContain('$80.00 of $100.00Near target');
+  expect((await card('Calm')).textContent).toContain('$80.00 of $100.01On track');
 });
 
 it('adds a tracker for two categories with a target', async () => {
@@ -293,10 +313,16 @@ it('asks for what cannot be shown to be chosen again', async () => {
   expect((await card('No items')).textContent).toContain('Everything it tracked was deleted');
   expect((await card('No accounts')).textContent).not.toContain('so far');
 
-  // An empty choice of accounts must not turn into all of them without a word.
+  // An empty choice of accounts turns into all of them only when the owner says so.
   await act('No accounts', 'Edit…');
-  const hint = 'The accounts it watched were deleted. If you choose none, it counts all accounts.';
-  expect(await screen.findByText(hint)).toBeTruthy();
+  expect(await screen.findByText(/^The accounts it watched were deleted\. Choose/)).toBeTruthy();
+  await choose(/^Accounts/, /Everyday/);
+  fireEvent.click(screen.getByRole('option', { name: /Everyday/ }));
+  expect(await screen.findByText(/^The accounts it watched were deleted\. Choose/)).toBeTruthy();
+  press('Save');
+  press('Count all accounts');
+  expect(await screen.findByText('Choose none to count all of them.')).toBeTruthy();
+  expect(changesIn(sent)).toHaveLength(0);
   press('Save');
   await waitFor(() => expect(changesIn(sent)).toHaveLength(1));
   expect(changesIn(sent)[0]?.body).toEqual({ accountIds: null });
@@ -309,6 +335,43 @@ it('asks for what cannot be shown to be chosen again', async () => {
   press('Save');
   await waitFor(() => expect(changesIn(sent)).toHaveLength(2));
   expect(changesIn(sent)[1]?.body).toMatchObject({ name: 'Broken', itemIds: [car] });
+});
+
+it('does not count every account when its items are gone as well', async () => {
+  const lost = { itemIds: [testId(77)], accountIds: [testId(78)] };
+  const sent = serve([{ ...stored(50, lost, 'no_items'), gone: { items: 1, accounts: 1 } }]);
+  open();
+  await card('Food and car');
+  await act('Food and car', 'Edit…');
+  await screen.findByRole('dialog', { name: 'Edit Food and car' });
+  await choose(/^Categories/, /^Car/);
+  const warning = /^The accounts it watched were deleted\. Choose/;
+  expect(screen.getByText(warning)).toBeTruthy();
+  press('Save');
+  await choose(/^Accounts/, /Everyday/);
+  expect(screen.queryByText(warning)).toBeNull();
+  expect(changesIn(sent)).toHaveLength(0);
+  press('Save');
+  await waitFor(() => expect(changesIn(sent)).toHaveLength(1));
+  expect(changesIn(sent)[0]?.body).toEqual({ itemIds: [car], accountIds: [testId(1)] });
+});
+
+it('can rename a tracker of more items than may be chosen', async () => {
+  const itemIds = [groceries, ...Array.from({ length: 120 }, (_, index) => testId(1000 + index))];
+  const categories = itemIds.map((id, index) => ({
+    ...(testReference.categories.find((one) => one.id === groceries) as object),
+    ...{ id, name: `Part ${index}` },
+  }));
+  vi.spyOn(testReference, 'categories', 'get').mockReturnValue(categories as never);
+  const sent = serve([stored(50, { itemIds })]);
+  open();
+  await card('Food and car');
+  await act('Food and car', 'Edit…');
+  await screen.findByRole('dialog', { name: 'Edit Food and car' });
+  fill('Name', 'Parts');
+  press('Save');
+  await waitFor(() => expect(changesIn(sent)).toHaveLength(1));
+  expect(changesIn(sent)[0]?.body).toEqual({ name: 'Parts' });
 });
 
 it('moves and deletes trackers, and keeps the focus near', async () => {
@@ -373,6 +436,28 @@ it('has the year, the month and its items, and opens the lines of each', async (
   await close();
 });
 
+it('stays where it is on the page when a figure opens and closes', async () => {
+  serve([stored(50)]);
+  const { search } = open(detail);
+  const year = await chartTable('Spent by month');
+  await rowsIn(dataTable('Transactions of this month'));
+  const scrollTo = vi.fn();
+  vi.stubGlobal('scrollTo', scrollTo);
+  fireEvent.click(within(year).getByRole('button', { name: '$140.00' }));
+  await screen.findByRole('dialog', { name: 'Food and car' });
+  expect(search()).toEqual({ month: '2026-04' });
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(scrollTo).not.toHaveBeenCalled();
+});
+
+it('says in which currency nothing is spent', async () => {
+  serve([stored(50, { accountIds: [testId(3)] })]);
+  open(detail);
+  expect(await screen.findByText('Nothing spent on this in CAD so far this month.')).toBeTruthy();
+  expect(screen.getByRole('main').textContent).toContain('US$25.00 in 1 line.');
+});
+
 it('opens the lines up to a day, and ignores a link to what is not there', async () => {
   serve([stored(50)]);
   open(`${detail}?until=2026-05-02`);
@@ -426,6 +511,52 @@ it('goes back to the list after its tracker is deleted', async () => {
   expect(path()).toBe('/trackers');
   expect(screen.queryByRole('article', { name: 'Food and car' })).toBeNull();
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main')));
+});
+
+it('is gone when the owner goes back to it after it was deleted', async () => {
+  serve([stored(50), stored(51, { name: 'Other' })]);
+  const { path, back } = open(detail);
+  await heading('Food and car');
+  press('Delete');
+  await screen.findByRole('alertdialog', { name: 'Delete Food and car?' });
+  press('Delete tracker');
+  await card('Other');
+  back();
+  expect(await screen.findByText('No such tracker')).toBeTruthy();
+  expect(path()).toBe(detail);
+  expect(screen.queryByRole('heading', { name: 'Food and car' })).toBeNull();
+});
+
+it('is gone as soon as the server says so, whatever was shown before', async () => {
+  const list = [stored(50), stored(51, { name: 'Other' })];
+  serve(list);
+  const { go } = open(detail);
+  await heading('Food and car');
+  go('/trackers');
+  await card('Food and car');
+  // Deleted elsewhere, while its page is still in the cache.
+  list.shift();
+  go(detail);
+  expect(await screen.findByText('No such tracker')).toBeTruthy();
+});
+
+it('leaves the owner where they went while it was being deleted', async () => {
+  const slow = Promise.withResolvers<void>();
+  const sent = serve([stored(50), stored(51, { name: 'Other' })], { beforeDelete: slow.promise });
+  const { path, go } = open(detail);
+  await heading('Food and car');
+  press('Delete');
+  await screen.findByRole('alertdialog', { name: 'Delete Food and car?' });
+  press('Delete tracker');
+  await waitFor(() => expect(changesIn(sent)).toHaveLength(1));
+  const other = `/trackers/${testId(51)}`;
+  go(other);
+  await heading('Other');
+  slow.resolve();
+  expect(await screen.findByText('Food and car is deleted')).toBeTruthy();
+  // Long enough for a page to change.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(path()).toBe(other);
 });
 
 it('says so when there is no such tracker, or none at all', async () => {

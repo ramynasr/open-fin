@@ -1,9 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useState } from 'react';
 import { Controller, type Resolver, useForm } from 'react-hook-form';
 import { type Currency, currencies, defaultCurrency } from '@/shared/money';
 import type { Reference } from '@/shared/reference';
 import {
   averageMonths,
+  mostItems,
+  storedTrackerSettings,
   type Tracker,
   type TrackerSettings,
   type TrackerUpdate,
@@ -18,6 +21,7 @@ import { MoneyInput } from '@/web/components/money-input';
 import { PayeePicker } from '@/web/components/payee-input';
 import { SegmentedControl } from '@/web/components/segmented-control';
 import { TagPicker } from '@/web/components/tag-picker';
+import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
 import type { DialogProps } from '@/web/features/records/changes';
 import { currencyNames } from '@/web/features/reports/report-search';
@@ -32,12 +36,12 @@ const kindHints = {
   tag: 'A line with several of these tags counts once.',
 } as const;
 
+const lostAccountsText =
+  'The accounts it watched were deleted. Choose another account, or let it count all of them.';
+
 function valuesOf(tracker: Tracker | undefined, reference: Reference): TrackerSettings {
-  if (tracker?.settings) {
-    const settings = existing(tracker.settings, reference);
-    // With none of its accounts left the form says what choosing none means.
-    return { ...settings, accountIds: settings.accountIds?.length ? settings.accountIds : null };
-  }
+  // None left of its accounts is not the same as every account, which is null.
+  if (tracker?.settings) return existing(tracker.settings, reference);
   return {
     name: tracker?.name ?? '',
     kind: 'category',
@@ -58,10 +62,18 @@ interface TrackerFormProps extends DialogProps {
 
 /** Give it another `key` each time it opens. */
 export function TrackerForm({ tracker, reference, ...dialog }: TrackerFormProps) {
+  const [before] = useState(() => valuesOf(tracker, reference));
   const { control, formState, handleSubmit, register, setValue, watch } = useForm<TrackerSettings>({
-    defaultValues: valuesOf(tracker, reference),
-    resolver: zodResolver(trackerSettings) as Resolver<TrackerSettings>,
+    defaultValues: before,
+    resolver: (values, ...rest) => {
+      // The parts of a deleted category can be more than anyone may choose, and may stay.
+      const isAsBefore = values.itemIds.join() === before.itemIds.join();
+      const schema = isAsBefore ? storedTrackerSettings : trackerSettings;
+      return (zodResolver(schema) as Resolver<TrackerSettings>)(values, ...rest);
+    },
   });
+  /** It was only for accounts that are gone, and the owner has not said what for now. */
+  const [lostAccounts, setLostAccounts] = useState(before.accountIds?.length === 0);
   const { dirtyFields, errors, isDirty } = formState;
   const [kind, currency] = watch(['kind', 'currency']);
   const save = useSaveTracker(tracker?.id, () => dialog.onOpenChange(false));
@@ -70,9 +82,10 @@ export function TrackerForm({ tracker, reference, ...dialog }: TrackerFormProps)
   /** Only what the owner changed, or what was deleted since, which the form left out. */
   function changesOf(values: TrackerSettings): TrackerUpdate {
     if (!tracker?.settings) return values;
+    const canDropGone = tracker.gone.items > 0 && values.itemIds.length <= mostItems;
     const isSent = {
       ...dirtyFields,
-      itemIds: dirtyFields.itemIds || dirtyFields.kind || tracker.gone.items > 0,
+      itemIds: dirtyFields.itemIds || dirtyFields.kind || canDropGone,
       accountIds: dirtyFields.accountIds || tracker.gone.accounts > 0,
     };
     return Object.fromEntries(
@@ -144,26 +157,40 @@ export function TrackerForm({ tracker, reference, ...dialog }: TrackerFormProps)
       <Controller
         control={control}
         name="accountIds"
-        render={({ field: { value, onChange, ...field }, fieldState }) => (
-          <Field
-            label="Accounts"
-            hint={
-              tracker?.problem === 'no_accounts'
-                ? 'The accounts it watched were deleted. If you choose none, it counts all accounts.'
-                : 'Choose none to count all of them.'
-            }
-            error={fieldState.error?.message}
-          >
-            <AccountPicker
-              {...field}
+        render={({ field: { value, onChange, ...field }, fieldState }) => {
+          const isLost = value?.length === 0;
+          return (
+            <Field
               label="Accounts"
-              multiple
-              placeholder="All accounts"
-              value={value ?? []}
-              onChange={(ids) => onChange(ids.length > 0 ? ids : null)}
-            />
-          </Field>
-        )}
+              hint={!isLost && 'Choose none to count all of them.'}
+              // At once, because nothing can be saved until this is answered.
+              error={isLost ? lostAccountsText : fieldState.error?.message}
+            >
+              <AccountPicker
+                {...field}
+                label="Accounts"
+                multiple
+                placeholder={isLost ? 'Choose an account' : 'All accounts'}
+                value={value ?? []}
+                onChange={(ids) => onChange(ids.length > 0 || lostAccounts ? ids : null)}
+                aria-invalid={isLost || fieldState.invalid}
+              />
+              {isLost && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-2"
+                  onClick={() => {
+                    setLostAccounts(false);
+                    onChange(null);
+                  }}
+                >
+                  Count all accounts
+                </Button>
+              )}
+            </Field>
+          );
+        }}
       />
       <div className="grid items-start gap-4 sm:grid-cols-2">
         <Controller

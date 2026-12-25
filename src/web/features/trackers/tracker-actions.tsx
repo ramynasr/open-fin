@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 import type { Tracker } from '@/shared/trackers';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { type DialogProps, useDialogs } from '@/web/features/records/changes';
@@ -13,7 +13,7 @@ export function useTrackerDialogs({
   onDeleted,
   afterDelete,
 }: {
-  onDeleted?: () => void;
+  onDeleted?: () => Promise<void>;
   /** Where the focus goes after a deletion, which takes what opened the dialog along. */
   afterDelete: () => HTMLElement | null;
 }): { ask: (asked: Asked) => void; dialogs: ReactNode } {
@@ -53,12 +53,14 @@ function DeleteDialog({
   ...dialog
 }: DialogProps & {
   tracker: Tracker;
-  onDeleted?: () => void;
+  onDeleted?: () => Promise<void>;
   finalFocus: () => HTMLElement | null;
 }) {
-  const remove = useDeleteTracker(tracker, () => {
+  const isDeleted = useRef(false);
+  const remove = useDeleteTracker(tracker, async () => {
+    isDeleted.current = true;
     dialog.onOpenChange(false);
-    onDeleted?.();
+    await onDeleted?.();
   });
   return (
     <ConfirmDialog
@@ -70,7 +72,7 @@ function DeleteDialog({
       pending={remove.isPending}
       onConfirm={() => remove.mutate()}
       // Back to the button that opened it, unless that is gone with the tracker.
-      finalFocus={() => (remove.isSuccess ? finalFocus() : null)}
+      finalFocus={() => (isDeleted.current ? finalFocus() : null)}
     />
   );
 }
