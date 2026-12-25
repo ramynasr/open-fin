@@ -201,6 +201,24 @@ describe('an answer that goes against the balance', () => {
     expect(openIn(await upload(opposed(2)))).toEqual(['sign contradicted']);
   });
 
+  it('is not given by one that only went against the words', async () => {
+    const rows = (month: number, balances: string[]) =>
+      `Date,Description,Type,Amount,Balance\n${balances
+        .map(
+          (left, at) =>
+            `2026-0${month}-0${at + 2},SHOP,${at % 2 ? 'Debit' : 'Credit'},10.00,${left}\n`,
+        )
+        .join('')}`;
+    const { id, mapping } = await upload(rows(1, ['', '', '', '']));
+    const signed = { ...mapping, amount: { kind: 'signed', column: 3 }, negate: false };
+    expect(openIn(await setUp(id, { mapping: signed }))).toEqual(['sign contradicted']);
+    await confirm(id);
+    await commit(id);
+    expect((await upload(rows(2, ['', '', '', '']))).blockers).toEqual([]);
+    const opposing = await upload(rows(3, ['90.00', '80.00', '70.00', '60.00']));
+    expect(openIn(opposing)).toEqual(['sign contradicted']);
+  });
+
   it('does not come from a file that proves the usual way', async () => {
     await save(upwards(1), false);
     expect(openIn(await upload(opposed(2)))).toEqual(['sign contradicted']);
