@@ -1,9 +1,19 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
-import { syncRuns } from '../../../db/schema/index.ts';
-import type { SyncProviderId } from '../../../shared/sync.ts';
+import { syncRuns, transactionExternalIds, transactions } from '../../../db/schema/index.ts';
+import { addDays } from '../../../shared/dates.ts';
+import type { SyncRow } from '../../../shared/sync.ts';
 import { fail } from '../../lib/errors.ts';
-import { isChecked, type MappedLink, mappedLinks, readingOf, signed } from './service.ts';
+import { contentKey, keyOf } from '../imports/dedupe.ts';
+import { contentSource } from '../imports/known.ts';
+import {
+  idSourceOf,
+  isChecked,
+  type MappedLink,
+  mappedLinks,
+  readingOf,
+  signed,
+} from './service.ts';
 import {
   type Connection,
   changeState,
@@ -11,6 +21,7 @@ import {
   inOneStep,
   nextSince,
   stateOf,
+  type WaitingAccount,
 } from './store.ts';
 
 /** One row for the import. Its `accountKey` is the id of the link, which `routes` leads on. */
@@ -36,11 +47,17 @@ interface HandoverRow {
  */
 export interface Handover {
   runId: string;
-  /** Whose ids the rows have, as in `transaction_external_ids`. */
-  idSource: SyncProviderId;
+  /** Whose ids the rows have, as in `transaction_external_ids`; see `idSourceOf`. */
+  idSource: string;
   routes: { key: string; currency: string | null; rows: number; accountId: string }[];
   /** For each key, what the owner agreed with. `finishHandover` refuses when it has changed since. */
   readings: Record<string, string>;
+  /**
+   * How many rows at the end of `parsed.rows` are only there because the bank still has them, and how
+   * many of those have a transaction that is not deleted. The import finds their transactions by their
+   * ids, and so gives those to no other row.
+   */
+  known: { rows: number; live: number };
   parsed: {
     rows: HandoverRow[];
     balances: { accountKey: string; currency: string | null; date: string; balance: number }[];
@@ -49,6 +66,47 @@ export interface Handover {
     hasInvestments: boolean;
     balanceDisagrees: boolean;
   };
+}
+
+/** The transaction that has this id, also a deleted one, with all the contents it is known by. */
+function findImported(db: Db, id: { accountId: string; source: string; externalId: string }) {
+  const { accountId, source, externalId, transactionId } = transactionExternalIds;
+  const isIt = [eq(accountId, id.accountId), eq(source, id.source), eq(externalId, id.externalId)];
+  const found = db
+    .select({ row: transactions })
+    .from(transactionExternalIds)
+    .innerJoin(transactions, eq(transactions.id, transactionId))
+    .where(and(...isIt))
+    .get()?.row;
+  if (!found) return;
+  const later = db
+    .select({ print: externalId })
+    .from(transactionExternalIds)
+    .where(and(eq(transactionId, found.id), eq(source, contentSource)))
+    .all();
+  const prints = [found.fingerprint ?? '', ...later.map(({ print }) => print)];
+  return { ...found, contents: prints.map(keyOf) };
+}
+
+/**
+ * Of the rows that the bank still has, those that the import has to see beside the new ones: what is
+ * pending, and what a new row looks the same as. Without them, the second of two equal purchases of one
+ * day would be taken for the first when it comes in a later sync. One that is no longer here, such as
+ * after the import was undone, would come again.
+ */
+function knownBeside(db: Db, account: WaitingAccount, accountId: string, source: string) {
+  const contents = new Set(account.rows.map((row) => contentKey({ ...row, accountId })));
+  return (account.stillThere ?? []).flatMap((row) => {
+    const found = findImported(db, { accountId, source, externalId: row.externalId });
+    if (!found) return [];
+    const isLive = found.deletedAt === null;
+    const isPending = row.pending && isLive;
+    // The import would change one that the owner made pending again.
+    const isAlike =
+      (row.pending || found.status !== 'pending' || !isLive) &&
+      found.contents.some((content) => contents.has(content));
+    return isPending || isAlike ? [{ row, isLive }] : [];
+  });
 }
 
 /** The links whose rows may go to the import: read as the owner agreed, and in the same currency. */
@@ -68,6 +126,7 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
   const connection = findConnection(db, connectionId);
   const links = readyLinks(db, connection);
   for (const { runId, accounts } of stateOf(connection).waiting) {
+    const host = accounts[0]?.host ?? connection.name;
     const ready = accounts.flatMap((account) => {
       const link = links.get(account.linkId);
       const isSettled = account.host === connection.name || link?.lastSyncedAt;
@@ -76,16 +135,24 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
         : [];
     });
     if (ready.length === 0) continue;
-    const rows = ready.flatMap(({ rows, of }) =>
+    const idSource = idSourceOf(connection, host);
+    const toRows = ({ of }: (typeof ready)[number], rows: SyncRow[]) =>
       rows.map(({ date, amount, description, payee, externalId, pending }) => ({
         ...of,
         ...{ date, amount, description, name: payee ?? (description || null), externalId, pending },
         ...{ checkNumber: null, category: null, tags: [], notes: null },
+      }));
+    const rows = ready.flatMap((account) => toRows(account, account.rows));
+    const known = ready.flatMap((account) =>
+      knownBeside(db, account, account.link.accountId, idSource).map(({ row, isLive }) => ({
+        ...{ rows: toRows(account, [row]), isLive },
       })),
     );
     return {
       runId,
-      idSource: connection.provider as SyncProviderId,
+      // One run asks one host only.
+      idSource,
+      known: { rows: known.length, live: known.filter(({ isLive }) => isLive).length },
       routes: ready.map(({ link, rows }) => {
         return {
           ...{ key: link.id, currency: link.currency },
@@ -94,10 +161,14 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
       }),
       readings: Object.fromEntries(ready.map(({ link }) => [link.id, readingOf(connection, link)])),
       parsed: {
-        rows: rows.map((row, index) => ({ line: index + 1, ...row })),
-        balances: ready.flatMap(({ balance, link, of }) =>
-          balance ? [{ ...of, date: balance.date, balance: signed(balance.amount, link) }] : [],
-        ),
+        rows: [...rows, ...known.flatMap((one) => one.rows)].map((row, index) => ({
+          line: index + 1,
+          ...row,
+        })),
+        balances: ready.flatMap(({ link, of, ...account }) => {
+          const known = dayBefore(account, link);
+          return known ? [{ ...of, ...known }] : [];
+        }),
         periods: ready.map(({ since, until, of }) => ({ ...of, from: since, to: until })),
         ...{ linesLeftOut: 0, hasInvestments: false, balanceDisagrees: false },
       },
@@ -107,7 +178,20 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
 }
 
 /**
- * Notes which import has the rows by now. They no longer wait, and do not come again. Refuses when
+ * What the account held at the end of the day before the bank gave its balance. The balance itself is
+ * from the middle of a day: what posts later that day would be missing from it. Null when it is not
+ * certain that all rows of that day came.
+ */
+function dayBefore({ balance, postedThatDay }: WaitingAccount, link: MappedLink) {
+  if (!balance || postedThatDay === undefined) return null;
+  return {
+    date: addDays(balance.date, -1),
+    balance: signed(balance.amount, link) - postedThatDay,
+  };
+}
+
+/**
+ * Notes which import has the rows by now, or null when there were none to import. They no longer wait, and do not come again. Refuses when
  * the accounts were changed after `nextHandover`: the rows would be in the wrong place, and the right
  * one would never get them. Then undo the import and begin with `nextHandover` again.
  */
@@ -115,7 +199,7 @@ export function finishHandover(
   db: Db,
   connectionId: string,
   { runId, routes, readings }: Handover,
-  importBatchId: string,
+  importBatchId: string | null,
 ) {
   const taken = new Set(routes.map(({ key }) => key));
   inOneStep(db, (tx) => {
@@ -149,6 +233,8 @@ export function finishHandover(
       });
       return { waiting: rest, handedOver: rowsOf };
     });
-    tx.update(syncRuns).set({ importBatchId }).where(eq(syncRuns.id, runId)).run();
+    if (importBatchId) {
+      tx.update(syncRuns).set({ importBatchId }).where(eq(syncRuns.id, runId)).run();
+    }
   });
 }

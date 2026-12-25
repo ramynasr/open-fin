@@ -66,6 +66,8 @@ export const syncErrorCodes = [
   /** The bank says another currency than the account here has. */
   'currency',
   'incomplete',
+  /** The bank corrected a transaction that is no longer what it sent. */
+  'changed',
   'bank',
   'notice',
 ] as const;
@@ -78,7 +80,7 @@ export interface SyncProblem {
   remoteId?: string;
 }
 
-/** A row as the bank has it, waiting to be imported. */
+/** A row as the bank has it, on its way to the import. */
 export interface SyncRow {
   /**
    * The provider's id, unique within the account at the bank. Once stored it begins with the host and
@@ -103,8 +105,11 @@ export interface SyncRun {
   startedAt: string;
   finishedAt: string | null;
   requests: number;
-  /** How many of the rows it brought still wait. Null once they were imported. */
-  rows: number | null;
+  /** How many of the rows it brought still wait. */
+  waiting: number;
+  /** How many were imported: as new transactions, and as ones that were here already. */
+  added: number;
+  matched: number;
   errors: SyncProblem[];
 }
 

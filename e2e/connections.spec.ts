@@ -53,14 +53,14 @@ test.afterEach(async ({ page }) => {
   expect(overflow).toBe(0);
 });
 
-test('two accounts sync, and a second sync brings only what is new', async ({ page }) => {
+test('two accounts sync, and a second sync adds only what is new', async ({ page, freshApp }) => {
   await connect(page, 'demo');
   await expect(card(page).getByRole('button', { name: 'Sync now' })).toBeDisabled();
   await chooseAccount(page, 'Day to Day 4821', 'Everyday Chequing');
   await chooseAccount(page, 'US Dollars 7730', 'US Dollar Account');
 
   await sync(page);
-  await expect(page.getByText(/^[\d,]+ new rows to look at$/)).toBeVisible();
+  await expect(page.getByText(/^[\d,]+ rows waiting$/)).toBeVisible();
   const first = await countOf(page, 'Day to Day 4821');
   const dollars = await countOf(page, 'US Dollars 7730');
   expect(first).toBeGreaterThan(10);
@@ -72,17 +72,23 @@ test('two accounts sync, and a second sync brings only what is new', async ({ pa
   await expect(panel.getByRole('region', { name: 'Balance' })).toContainText('3,182.45');
   await panel.getByRole('button', { name: 'These are right' }).press('Enter');
   await expect(panel).toHaveCount(0);
+  await expect(rowsOf(page, 'Day to Day 4821')).toHaveCount(0);
 
+  // The checked account gets its new row at once, and the other one goes on waiting.
   await sync(page);
-  await expect(page.getByText('2 new rows to look at', { exact: true })).toBeVisible();
+  await expect(page.getByText('1 new transaction, 1 row waiting', { exact: true })).toBeVisible();
   // The message can be there just before the list has the new numbers.
-  await expect.poll(() => countOf(page, 'Day to Day 4821')).toBe(first + 1);
   await expect.poll(() => countOf(page, 'US Dollars 7730')).toBe(dollars + 1);
+  await expect(rowsOf(page, 'Day to Day 4821')).toHaveCount(0);
 
   await card(page).getByText('History').click();
   const runs = card(page).getByRole('list', { name: 'Earlier syncs' }).getByRole('listitem');
   await expect(runs).toHaveCount(2);
-  await expect(runs.first()).toContainText('2 rows waiting · 1 request');
+  await expect(runs.first()).toContainText('1 new transaction · 1 row waiting · 1 request');
+
+  // The demo data was at this café before, but never for a dollar.
+  await page.goto(`${freshApp.url}/transactions?q=dapper+marmot`);
+  await expect(page.getByText(/\D1\.00$/).filter({ visible: true })).toHaveCount(1);
 });
 
 test('a sync that fails says why, and can be tried again', async ({ page }) => {

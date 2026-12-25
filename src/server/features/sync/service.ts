@@ -147,7 +147,7 @@ function viewLink(db: Db, link: Link, connection: Connection): SyncLink {
 }
 
 function viewRun(run: typeof syncRuns.$inferSelect, connection: Connection): SyncRun {
-  const { id, trigger, startedAt, finishedAt, requests, importBatchId } = run;
+  const { id, trigger, startedAt, finishedAt, requests } = run;
   const { code, message } = new ProviderError('interrupted');
   const [status, errors] = isCutShort(run)
     ? ['failed' as const, [{ code, message }]]
@@ -156,7 +156,7 @@ function viewRun(run: typeof syncRuns.$inferSelect, connection: Connection): Syn
   const count = result?.accounts.reduce((sum, { rows }) => sum + rows.length, 0) ?? 0;
   return {
     ...{ id, trigger, status, startedAt, finishedAt, requests },
-    rows: importBatchId && !result ? null : count,
+    ...{ waiting: count, added: 0, matched: 0, ...stateOf(connection).imported[id] },
     errors,
   };
 }
@@ -262,7 +262,7 @@ export function mapLink(db: Db, linkId: string, mapping: LinkMapping): SyncConne
         .run();
       forgetRows(tx, link, accountId === null);
       dropCheck(tx, link);
-      if (accountId && link.accountId) moveIds(tx, link, accountId);
+      if (accountId) moveIds(tx, link, accountId);
     }
     changeState(tx, link.connectionId, ({ moved }) => ({
       moved: moved.filter((id) => id !== linkId),
@@ -333,19 +333,26 @@ const forgetRows = (db: Db, link: Link, isWaitingToo: boolean) => {
  */
 export const fullId = (host: string, remoteId: string, id: string) =>
   `${host}/${encodeURIComponent(remoteId)}/${id}`;
+/**
+ * Whose ids they are, as in `transaction_external_ids`. Each host is a source of its own, so the import
+ * knows a purchase that another host sent before by its day and amount, although both have an id.
+ */
+export const idSourceOf = ({ provider }: Pick<Connection, 'provider'>, host: string) =>
+  `${provider}:${host}`;
 const hostOf = (externalId: string) => externalId.slice(0, externalId.indexOf('/'));
 
 /**
  * The bank's ids of transactions go along to the account that will report them from now on: those of
- * this account at the bank, and not what an earlier provider or another one sent.
+ * this account at the bank, and not what an earlier provider or another one sent. So what was imported
+ * stays where it is and does not come again, also when the account was left out in between.
  */
 function moveIds(db: Db, link: Link, accountId: string) {
   const connection = findConnection(db, link.connectionId);
-  const { id: source } = providerOf(connection);
+  const source = idSourceOf(connection, connection.name);
   const ids = transactionExternalIds;
   const prefix = fullId(connection.name, link.remoteId, '');
   const isOld = and(
-    ...[eq(ids.accountId, link.accountId as string), eq(ids.source, source)],
+    ...[ne(ids.accountId, accountId), eq(ids.source, source)],
     sql`substr(${ids.externalId}, 1, length(${prefix})) = ${prefix}`,
   );
   const old = db.select().from(ids).where(isOld).all();

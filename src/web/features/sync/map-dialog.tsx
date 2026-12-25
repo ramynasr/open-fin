@@ -151,6 +151,12 @@ export function MapDialog({ link, taken, ...dialog }: MapDialogProps) {
         {to === 'none' && (
           <p className="text-muted-foreground">
             Open Fin does not ask for its transactions. Rows that wait to be imported are dropped.
+            Those imported before stay.
+          </p>
+        )}
+        {isElsewhere && link.account && (
+          <p className="text-muted-foreground">
+            What was imported already stays in {link.account.name}, and does not come again.
           </p>
         )}
         {isElsewhere && link.waitingFromBefore > 0 && (

@@ -1,4 +1,8 @@
+import type { Db } from '../../../db/client.ts';
+import type { LinkUpdate } from '../../../shared/sync.ts';
 import type { HttpClient, HttpRequest } from './provider.ts';
+import { runSync } from './run.ts';
+import { readConnection, updateLink } from './service.ts';
 
 /*
  * A SimpleFIN server that exists in memory only. The shape is that of the protocol; every name,
@@ -81,4 +85,17 @@ export function fakeBridge() {
     }) as HttpClient,
   };
   return bridge;
+}
+
+/** Both without the import that follows them in the app, to look at what waits for it. */
+export async function syncOnly(db: Db, id: string) {
+  await runSync(db, id, 'manual');
+  return readConnection(db, id);
+}
+export function updateOnly(db: Db, linkId: string, changes: LinkUpdate) {
+  try {
+    return { status: 200, body: updateLink(db, linkId, changes) };
+  } catch (error) {
+    return { status: (error as { status?: number }).status };
+  }
 }

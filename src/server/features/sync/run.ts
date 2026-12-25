@@ -1,13 +1,20 @@
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
-import { syncAccountLinks, syncConnections, syncRuns } from '../../../db/schema/index.ts';
+import {
+  syncAccountLinks,
+  syncConnections,
+  syncRuns,
+  transactionExternalIds,
+} from '../../../db/schema/index.ts';
 import { addDays, today, toIsoDate } from '../../../shared/dates.ts';
 import type { SyncProblem, SyncRow } from '../../../shared/sync.ts';
 import { fail } from '../../lib/errors.ts';
+import { inIds } from '../../lib/in-ids.ts';
 import { type Answer, type FetchedAccount, guarded, ProviderError } from './provider.ts';
 import {
   dropReplaced,
   fullId,
+  idSourceOf,
   type Link,
   mappedLinks,
   noteCurrency,
@@ -35,7 +42,7 @@ import {
 } from './store.ts';
 
 /** The daily work runs again every hour after a failure. That would soon use up the requests. */
-const DAILY_TRIES = 3;
+export const DAILY_TRIES = 3;
 
 type Trigger = 'manual' | 'daily';
 type Run = typeof syncRuns.$inferSelect;
@@ -190,9 +197,26 @@ function saveResult(
       // No rows at all proves nothing: a bank can lose sight of an account for a while.
       if (!isAffected && fetched.rows.length > 0)
         earlier = withoutOutdated(earlier, { linkId, host, since, reach, sent });
-      const rows = changedRows(sent, knownRows(linkId, handedOver, earlier));
+      const known = knownRows(linkId, handedOver, earlier);
+      const of = { accountId: current.accountId, source: idSourceOf(connection, host) };
+      for (const id of tellApart(tx, of, sent)) known.delete(id);
+      const rows = changedRows(sent, known);
       const { balance } = fetched;
-      waiting.push({ linkId, host, currency, since, until: today(), balance, rows });
+      const isDayComplete = !isAffected && balance !== null && balance.date >= since;
+      const postedThatDay = fetched.rows
+        .filter(({ date, pending }) => date === balance?.date && !pending)
+        .reduce((sum, { amount }) => sum + amount, 0);
+      waiting.push({
+        ...{ linkId, host, currency, since, until: today(), balance, rows },
+        ...(isDayComplete && { postedThatDay }),
+        stillThere: stillThere({
+          sent,
+          rows,
+          before: latestRows(linkId, handedOver, earlier),
+          host,
+          isAffected,
+        }),
+      });
       // After a problem some rows may be missing, so the next sync starts from the same day.
       if (isAffected) continue;
       // Not a row that the bank moved to a day that was not asked for: others may be missing there.
@@ -228,6 +252,65 @@ function saveResult(
   });
 }
 
+/**
+ * One transaction can have got the ids of two rows: when an answer lacked a pending row, one that posted
+ * with the same amount was taken for it. An answer that has both shows that they are two purchases. Then
+ * the transaction keeps the id that came last. This gives back the others, whose rows count as new again.
+ */
+function tellApart(
+  db: Db,
+  { accountId, source }: { accountId: string; source: string },
+  sent: SyncRow[],
+): string[] {
+  const known = transactionExternalIds;
+  const isOne = and(eq(known.accountId, accountId), eq(known.source, source));
+  const idsOf = (ids: string[]) => and(isOne, inIds(known.externalId, ids));
+  const found = db
+    .select()
+    .from(known)
+    .where(idsOf(sent.map(({ externalId }) => externalId)))
+    .orderBy(asc(known.createdAt))
+    .all();
+  const others = [...Map.groupBy(found, ({ transactionId }) => transactionId).values()].flatMap(
+    (same) => same.slice(0, -1).map(({ externalId }) => externalId),
+  );
+  if (others.length > 0) db.delete(known).where(idsOf(others)).run();
+  return others;
+}
+
+/**
+ * What is not in `rows`, as nothing about it changed. When an answer may lack some, those it does not
+ * have count too, but not a pending one with the amount of a row that posted: that one can be it.
+ */
+function stillThere({
+  sent,
+  rows,
+  before,
+  host,
+  isAffected,
+}: {
+  sent: SyncRow[];
+  rows: SyncRow[];
+  before: SyncRow[];
+  host: string;
+  isAffected: boolean;
+}): SyncRow[] {
+  const changed = new Set(rows.map(({ externalId }) => externalId));
+  const isOfUse = ({ pending }: SyncRow) => pending || rows.length > 0;
+  const still = sent.filter((row) => isOfUse(row) && !changed.has(row.externalId));
+  if (!isAffected) return still;
+  const seen = new Set(sent.map(({ externalId }) => externalId));
+  const posted = new Set(rows.filter(({ pending }) => !pending).map(({ amount }) => amount));
+  const lacking = before.filter(
+    (row) =>
+      isOfUse(row) &&
+      row.externalId.startsWith(`${host}/`) &&
+      !seen.has(row.externalId) &&
+      !(row.pending && posted.has(row.amount)),
+  );
+  return [...still, ...lacking];
+}
+
 const keyOf = (row: SyncRow) =>
   JSON.stringify([row.date, row.amount, row.description, row.payee, row.pending]);
 
@@ -250,6 +333,15 @@ function knownRows(linkId: string, handedOver: Record<string, SyncRow[]>, waitin
     for (const [id, version] of versions(account.rows)) known.set(id, version);
   }
   return known;
+}
+
+/** The same as `knownRows`, as rows. */
+function latestRows(linkId: string, handedOver: Record<string, SyncRow[]>, waiting: Waiting) {
+  const waits = waiting.flatMap(({ accounts }) =>
+    accounts.filter((account) => account.linkId === linkId).flatMap(({ rows }) => rows),
+  );
+  const all = [...(handedOver[linkId] ?? []), ...waits];
+  return [...new Map(all.map((row) => [row.externalId, row])).values()];
 }
 
 /** The rows of ids that are new or no longer what they last were, each once. */

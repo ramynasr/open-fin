@@ -51,6 +51,16 @@ export interface WaitingAccount {
   balance: { date: string; amount: number } | null;
   /** Only what no earlier waiting result has. */
   rows: SyncRow[];
+  /**
+   * What the rows posted on the day of the balance add up to, those that are known already included.
+   * Missing when some of them may not have come.
+   */
+  postedThatDay?: number;
+  /**
+   * Rows that are as they were. Another purchase must not be taken for one of them. Those that posted
+   * are only here beside rows that are new.
+   */
+  stillThere?: SyncRow[];
 }
 
 /** What one sync brought, as long as some of it waits. */
@@ -83,6 +93,8 @@ type ConnectionState = {
   waiting: WaitingResult[];
   /** For each link, the rows that went to the import and that the next sync can bring again. */
   handedOver: Record<string, SyncRow[]>;
+  /** What became of the rows of the latest runs. */
+  imported: Record<string, { added: number; matched: number }>;
 };
 
 // Rows of a connection are read without the secret, so that it cannot get anywhere by accident.
@@ -213,7 +225,7 @@ export const inOneStep = <T>(db: Db, change: (tx: Db) => T): T =>
 export function stateOf({ state }: Pick<Connection, 'state'>): ConnectionState {
   const empty = {
     ...{ requests: [], checked: {}, moved: [], waiting: [] },
-    ...{ sentFrom: {}, rowsAt: {}, replacedBy: {}, handedOver: {} },
+    ...{ sentFrom: {}, rowsAt: {}, replacedBy: {}, handedOver: {}, imported: {} },
   };
   return { ...empty, ...(state as Partial<ConnectionState> | null) };
 }

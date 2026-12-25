@@ -82,8 +82,9 @@ export function WaitingPanel({ link, open, onOpenChange }: DialogProps & { link:
         {data?.needsCheck && !isMissing && (
           <div data-bottom-bar className="space-y-3 border-t bg-muted/50 px-5 py-3">
             <p>
-              Is money out below zero, and money in above? Once you agree, later syncs of this
-              account are trusted to be written the same way. If not, close this and import a file
+              Is money out below zero, and money in above? Once you agree, these rows go to{' '}
+              {link.account?.name}, and what later syncs bring follows by itself. What is there
+              already is not added twice. If the signs are wrong, close this and import a file
               instead.
             </p>
             {/* A change to the switch has to be seen before anyone can agree with it. */}

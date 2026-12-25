@@ -25,11 +25,10 @@ On `main` today:
 - **Expected refunds**: what you wait for, in the calendar until you link the transaction it came with.
 - **Net worth** of cash and debt accounts.
 - **Import** of CSV, OFX and QFX files, with a preview, a check for duplicates and undo.
+- **Bank connections** through a provider you sign up for, which works with the SimpleFIN protocol. You check the
+  first rows of each account, and from then on a daily sync adds what is new.
 - **Overview and notices**: cards you can arrange, and news such as a large expense or a low balance.
 - **Backups** that can be restored from inside the app, an export of everything, and a switch that hides amounts.
-
-In part: **bank connections** through a provider you sign up for. You can connect one and sync, but what it
-brings does not reach your transactions yet.
 
 Still to come in v1: profiles for more Canadian banks.
 

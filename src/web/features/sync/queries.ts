@@ -1,8 +1,14 @@
-import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  type QueryClient,
+  type UseMutationResult,
+  useMutation,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { LinkMapping, LinkUpdate, SyncConnection, SyncRun } from '@/shared/sync';
 import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
+import { useOnePress } from '@/web/lib/use-one-press';
 
 export const isRunning = ({ runs: [latest] }: SyncConnection) => latest?.status === 'running';
 
@@ -42,44 +48,71 @@ export const isGone = (error: unknown) => error instanceof ApiError && error.sta
 export const plural = (count: number, one: string) =>
   `${count.toLocaleString('en-CA')} ${count === 1 ? one : `${one}s`}`;
 
-function announce({ status, rows, errors }: SyncRun) {
-  const brought = rows ? `${plural(rows, 'new row')} to look at` : 'Nothing new at your bank';
-  if (status === 'succeeded') toast.success(brought);
+/** What became of the rows of a sync, in the order in which the owner cares. */
+export const outcomeOf = ({ added, matched, waiting }: SyncRun) => [
+  ...(added > 0 ? [plural(added, 'new transaction')] : []),
+  ...(matched > 0 ? [`${matched.toLocaleString('en-CA')} already here`] : []),
+  ...(waiting > 0 ? [`${plural(waiting, 'row')} waiting`] : []),
+];
+
+/** What a sync changes besides the connection, when some of it was imported. */
+const refresh = (client: QueryClient) =>
+  invalidate(client, 'transactions', 'accounts', 'reference', 'payees', 'imports');
+
+function announce({ lastError, runs: [latest] }: SyncConnection) {
+  if (!latest) return;
+  const { status, errors } = latest;
+  const brought = outcomeOf(latest).join(', ') || 'Nothing new at your bank';
+  // The sync itself can work, and what it brought still not get into the accounts.
+  if (status === 'succeeded' && lastError) toast.error(lastError);
+  else if (status === 'succeeded') toast.success(brought);
   else if (status === 'partial') toast.warning(`${brought}, but not from every account`);
   else toast.error(errors[0]?.message ?? 'The sync did not work');
 }
 
+/** A double press sends one request. */
+function useOneRequest<Data, Variables>(mutation: UseMutationResult<Data, Error, Variables>) {
+  const { press } = useOnePress();
+  const mutate: typeof mutation.mutate = (...change) => press(() => mutation.mutate(...change));
+  return { ...mutation, mutate };
+}
+
 export function useSync({ id }: SyncConnection) {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: () => send(api.sync.connections[':id'].sync.$post({ param: { id } })),
-    onSuccess: (connection) => {
-      showConnection(client, connection);
-      if (connection.runs[0]) announce(connection.runs[0]);
-    },
-    onError: (error) => {
-      showError(error);
-      void invalidate(client, 'sync');
-    },
-  });
+  return useOneRequest(
+    useMutation({
+      mutationFn: () => send(api.sync.connections[':id'].sync.$post({ param: { id } })),
+      onSuccess: (connection) => {
+        showConnection(client, connection);
+        announce(connection);
+        void refresh(client);
+      },
+      onError: (error) => {
+        showError(error);
+        void invalidate(client, 'sync');
+      },
+    }),
+  );
 }
 
 /** Looks for accounts that were added at the provider. */
 export function useFindAccounts({ id, links }: SyncConnection) {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: () => send(api.sync.connections[':id'].accounts.$post({ param: { id } })),
-    onSuccess: (connection) => {
-      showConnection(client, connection);
-      const added = connection.links.length - links.length;
-      if (connection.lastError) toast.error(connection.lastError);
-      else toast.success(added > 0 ? `${plural(added, 'new account')} found` : 'No new accounts');
-    },
-    onError: (error) => {
-      showError(error);
-      void invalidate(client, 'sync');
-    },
-  });
+  return useOneRequest(
+    useMutation({
+      mutationFn: () => send(api.sync.connections[':id'].accounts.$post({ param: { id } })),
+      onSuccess: (connection) => {
+        showConnection(client, connection);
+        const added = connection.links.length - links.length;
+        if (connection.lastError) toast.error(connection.lastError);
+        else toast.success(added > 0 ? `${plural(added, 'new account')} found` : 'No new accounts');
+      },
+      onError: (error) => {
+        showError(error);
+        void invalidate(client, 'sync');
+      },
+    }),
+  );
 }
 
 export function useDeleteConnection({ id }: SyncConnection, name: string) {
@@ -116,9 +149,15 @@ export function useMapLink(id: string) {
 
 export function useUpdateLink(id: string) {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: (json: LinkUpdate) => send(api.sync.links[':id'].$patch({ param: { id }, json })),
-    onSuccess: (connection) => showConnection(client, connection),
-    onError: showError,
-  });
+  return useOneRequest(
+    useMutation({
+      mutationFn: (json: LinkUpdate) => send(api.sync.links[':id'].$patch({ param: { id }, json })),
+      onSuccess: (connection, { checkedFor }) => {
+        showConnection(client, connection);
+        // What the owner agrees with is imported at once.
+        if (checkedFor) void refresh(client);
+      },
+      onError: showError,
+    }),
+  );
 }
