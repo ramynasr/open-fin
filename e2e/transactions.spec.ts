@@ -150,6 +150,22 @@ test('every seeded row can be scrolled to, and few are drawn at once', async ({ 
   expect(await rows(page).count()).toBeLessThan(60);
 });
 
+test('a filter with many accounts does not make the page scroll sideways', async ({
+  page,
+  app,
+}) => {
+  const ids = withDatabase(app.databasePath, (db) =>
+    db.$client.prepare('select id from accounts order by sort_order limit 6').pluck().all(),
+  );
+  await page.goto(`/transactions?account=${ids.join('.')}`);
+  await expect(page.getByRole('button', { name: /^Remove Account: / })).toBeVisible();
+  await expect(rows(page).first()).toBeVisible();
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBe(0);
+});
+
 test('the order and the search live in the URL', async ({ page }) => {
   await page.goto('/transactions?sort=amount&q=parsnip');
   await expect(page.getByRole('searchbox')).toHaveValue('parsnip');
