@@ -87,7 +87,8 @@ interface EntryProps {
 function Entry({ entry, nameOf, onOpen }: EntryProps) {
   const status = statusOf(entry);
   const { label, icon: Icon } = statuses[status];
-  const seriesId = entry.source === 'occurrence' ? entry.seriesId : entry.paid?.seriesId;
+  const seriesId =
+    entry.source === 'occurrence' ? entry.seriesId : 'paid' in entry && entry.paid?.seriesId;
   return (
     <li className="space-y-2 py-3">
       <div className="flex items-baseline justify-between gap-4">

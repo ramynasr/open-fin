@@ -5,7 +5,7 @@ take them elsewhere.
 
 | File | Holds | Can be restored |
 |---|---|---|
-| `open-fin-backup-<date>.tar.gz` | Everything | Yes |
+| `open-fin-backup-<date>.tar.gz` | Everything, attached files too | Yes |
 | `open-fin-export-<date>.json` | Every record as text, without the keys to your bank connections | No |
 | `transactions-<date>.csv` | Every transaction, for a spreadsheet; see `docs/transaction-export.md` | No |
 
@@ -17,6 +17,12 @@ A gzipped tar file, with these files in this order. `tar xzf` opens it.
 
 - `manifest.json`: `{ "format": "open-fin-backup", "version": 1, "createdAt": "<UTC time>" }`
 - `openfin.db`: the SQLite database
+- `attachments/<sha256>`: each file attached to a transaction, named after the SHA-256 of its contents
+
+`version` is 2 when there are attached files, and 1 without them, so that an older version of the app can
+restore those. In the table `attachments`, `storage_key` begins with the name of the file, and
+`file_name` is the name it had. Two attachments with the same contents share one file. A file that was missing on
+the server is missing in the backup too, and the restore says how many are.
 
 A reader refuses a `version` above the ones it knows, and any file it does not know. The backup is not
 encrypted. **The secret of each bank connection is in it as plain text**, and whoever has that can read
@@ -55,7 +61,7 @@ Every table is there, also when it is empty. The fields of a table are those in 
 |---|---|
 | `accounts` | Accounts |
 | `accountBalanceAnchors` | Balances known for a day. All others are worked out from them |
-| `attachments` | Files attached to transactions, without their contents |
+| `attachments` | Files attached to transactions. Their contents are only in the backup |
 | `categories` | The category tree |
 | `expectedRefunds` | Refunds you are waiting for |
 | `goals`, `goalEntries` | Goals, and money put towards them |

@@ -4,7 +4,6 @@ import { ArrowLeftRight, RotateCw, Split } from 'lucide-react';
 import { type FormEvent, Fragment, type MouseEvent, useEffect, useRef, useState } from 'react';
 import { Controller, type Resolver, type UseFormReturn, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
-import { today } from '@/shared/dates';
 import { none } from '@/shared/filters';
 import { type ExclusionField, exclusionFields } from '@/shared/lists';
 import type { PayeeRef } from '@/shared/reference';
@@ -32,8 +31,10 @@ import { Textarea } from '@/web/components/ui/textarea';
 import { ApiError } from '@/web/lib/api';
 import { useDefaultCurrency } from '@/web/lib/preferences';
 import { useReference } from '@/web/lib/reference';
+import { today } from '@/web/lib/today';
 import { useIsHere } from '@/web/lib/use-is-here';
 import { useOnePress } from '@/web/lib/use-one-press';
+import { AttachmentsField } from '../attachments/attachments-field';
 import { useCreateTag, useIsCreatingTag } from '../tags/api';
 import { DeleteTransferDialog } from '../transfers/delete-dialog';
 import { LinkedNote } from '../transfers/linked-note';
@@ -678,6 +679,7 @@ export function TransactionDialog({
         <Field label="Notes" error={formState.errors.notes?.message}>
           {(props) => <Textarea rows={2} {...register('notes')} {...props} />}
         </Field>
+        {row && <AttachmentsField transactionId={row.id} />}
         <Controller
           control={control}
           name="status"

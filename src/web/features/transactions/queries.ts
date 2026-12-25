@@ -7,7 +7,6 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { today } from '@/shared/dates';
 import { filterToParams } from '@/shared/filters';
 import {
   type BulkChanges,
@@ -24,6 +23,7 @@ import {
 } from '@/shared/transactions';
 import { api, send, sendForFile } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
+import { today } from '@/web/lib/today';
 import { useOfferRule } from '../rules/offer';
 
 export interface RegisterSort {

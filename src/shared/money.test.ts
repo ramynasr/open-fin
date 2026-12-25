@@ -91,6 +91,11 @@ describe('formatMoney', () => {
     expect(formatMoney(0, 'CAD', { sign: 'always' })).toBe('$0.00');
   });
 
+  it('says no currency when none is known', () => {
+    expect(formatMoney(-123456, undefined)).toBe('-1,234.56');
+    expect(formatMoney(500, undefined, { cents: false, sign: 'always' })).toBe('+5');
+  });
+
   it('keeps every cent of a very large amount', () => {
     expect(formatMoney(Number.MAX_SAFE_INTEGER, 'CAD')).toBe('$90,071,992,547,409.91');
   });

@@ -2,12 +2,12 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Controller, type Resolver, useForm } from 'react-hook-form';
 import { type Account, type CorrectionCreate, correctionCreate } from '@/shared/accounts';
-import { today } from '@/shared/dates';
 import { DatePicker } from '@/web/components/date-picker';
 import { FormDialog } from '@/web/components/form-dialog';
 import { MoneyInput } from '@/web/components/money-input';
 import { api, send } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
+import { useToday } from '@/web/lib/today';
 import { FormField, FormFields } from './form-field';
 import { isDebt } from './labels';
 
@@ -23,8 +23,9 @@ interface CorrectionDialogProps {
 /** Sets what an account held at the end of a day. Give it another `key` each time it opens. */
 export function CorrectionDialog({ account, ...dialog }: CorrectionDialogProps) {
   const client = useQueryClient();
+  const lastDay = useToday();
   const { control, formState, handleSubmit } = useForm<Values, unknown, CorrectionCreate>({
-    defaultValues: { balance: null, date: today() },
+    defaultValues: { balance: null, date: lastDay },
     resolver: zodResolver(correctionCreate) as Resolver<Values, unknown, CorrectionCreate>,
   });
   const save = useMutation({
@@ -77,7 +78,7 @@ export function CorrectionDialog({ account, ...dialog }: CorrectionDialogProps) 
               hint="Later transactions count from this balance. Those of this day or before no longer change it."
               error={fieldState.error && 'Choose a day'}
             >
-              {(props) => <DatePicker max={today()} {...field} {...props} />}
+              {(props) => <DatePicker max={lastDay} {...field} {...props} />}
             </FormField>
           )}
         />

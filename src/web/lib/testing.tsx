@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render } from '@testing-library/react';
 import { type ReactNode, useState } from 'react';
+import { onTestFinished, vi } from 'vitest';
 import type { LedgerLine } from '@/shared/ledger';
 import type { AccountRef, CategoryRef, Reference } from '@/shared/reference';
 import { referenceQueryOptions } from './reference';
+import { learnToday } from './today';
 
 interface HeldProps<T> {
   initial: T;
@@ -18,6 +20,19 @@ export function Held<T>({ initial, onChange, children }: HeldProps<T>) {
   return children(value, (next) => {
     onChange(next);
     setValue(next);
+  });
+}
+
+/**
+ * Until the test is over, the browser is in 1 May 2026 already and the server, which decides, still in
+ * 30 April. Everything that goes by the browser is then a day and a month off.
+ */
+export function browserAhead() {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 4, 1, 9) });
+  learnToday('2026-04-30');
+  onTestFinished(() => {
+    vi.useRealTimers();
+    learnToday(null);
   });
 }
 

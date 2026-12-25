@@ -16,6 +16,7 @@ import { inIds } from '../../lib/in-ids.ts';
 import { type BalancePoint, balancesOf } from '../../lib/ledger.ts';
 import { readPreferences } from '../../lib/preferences.ts';
 import { listOccurrences } from '../recurring/read.ts';
+import { listExpected } from '../refunds/read.ts';
 
 type AccountRow = typeof accounts.$inferSelect;
 
@@ -27,9 +28,10 @@ export function readProjection(db: Db, query: ProjectionQuery, on: string): Proj
   const ids = chosen.map(({ id }) => id);
 
   const byId = new Map(all.map((account) => [account.id, account]));
-  const { horizon, events: recurring } = recurringEvents(db, { accounts: byId, to: range.to, on });
+  const { horizon, events: repeating } = recurringEvents(db, { accounts: byId, to: range.to, on });
   const isOverdue = ({ date }: ExpectedEvent) => date < on;
-  const overdue = recurring.filter((event) => isOverdue(event) && ids.includes(event.accountId));
+  const expected = [...repeating, ...refundEvents(db, byId, on)];
+  const overdue = expected.filter((event) => isOverdue(event) && ids.includes(event.accountId));
   const entered = enteredEvents(db, ids, range);
 
   const days = Array.from({ length: daysInRange(range) }, (_, index) => addDays(on, index));
@@ -43,9 +45,12 @@ export function readProjection(db: Db, query: ProjectionQuery, on: string): Proj
   const order = byCurrency(readPreferences(db).currency);
   return {
     ...{ today: on, range, horizon },
-    overdue: new Set(overdue.map((event) => 'occurrenceId' in event && event.occurrenceId)).size,
+    // A transfer is there twice, once for each side.
+    overdue: new Set(
+      overdue.map((event) => ('occurrenceId' in event ? event.occurrenceId : event.id)),
+    ).size,
     currencies: project(range, projected, [
-      ...recurring.filter((event) => query.overdue !== 'out' || !isOverdue(event)),
+      ...expected.filter((event) => query.overdue !== 'out' || !isOverdue(event)),
       ...entered,
       ...ids.flatMap((id) => knownBalances(id, balances.get(id) ?? [], entered)),
     ]).toSorted((a, b) => order(a.currency, b.currency)),
@@ -92,6 +97,22 @@ function recurringEvents(
   });
   return { horizon, events };
 }
+
+/**
+ * Refunds that have not come yet, however long ago they were expected. Once one has, it is in the
+ * balance through its credit, or comes with what is entered ahead.
+ */
+const refundEvents = (
+  db: Db,
+  accounts: ReadonlyMap<string, AccountRow>,
+  on: string,
+): ExpectedEvent[] =>
+  listExpected(db, on)
+    .filter(({ accountId }) => !accounts.get(accountId)?.closedAt)
+    .map(({ id, payeeName, accountId, amount, expectedDate }) => ({
+      ...{ source: 'refund', id, refundId: id, name: payeeName },
+      ...{ accountId, amount, date: expectedDate },
+    }));
 
 /** Transactions with a date after today. A split is one, with its total. */
 function enteredEvents(db: Db, accountIds: string[], { from, to }: DateRange): ExpectedEvent[] {

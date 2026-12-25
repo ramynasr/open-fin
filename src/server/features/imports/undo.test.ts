@@ -1,16 +1,18 @@
 import { eq, getTableName, type Table } from 'drizzle-orm';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   accounts,
   accountBalanceAnchors as anchors,
   attachments,
   categories,
+  expectedRefunds,
   goalEntries,
   goals,
   importProfiles,
   importTombstones,
   payeeAliases,
   payees,
+  recurringOccurrences,
   rules,
   tags,
   transactionExternalIds,
@@ -23,7 +25,14 @@ import type { ImportProfile, UndoPlan } from '../../../shared/imports.ts';
 import { saveAnchor } from '../../lib/anchors.ts';
 import { goalsInPlan } from '../../lib/goals.ts';
 import { accountBalance } from '../../lib/ledger.ts';
-import { addAccount, addCategory, addPayee, addTag, testApp } from '../../lib/testing.ts';
+import {
+  addAccount,
+  addCategory,
+  addPayee,
+  addTag,
+  requester,
+  testApp,
+} from '../../lib/testing.ts';
 import {
   createTransaction,
   setParts,
@@ -92,6 +101,8 @@ describe('undoing', () => {
         removed: 7,
         edited: 0,
         goalEntries: { withdrawals: 0, contributions: 0 },
+        refunds: 0,
+        payments: 0,
         restored: 0,
         deletedAgain: 0,
         balances: 1,
@@ -297,6 +308,29 @@ describe('an entry of a goal that names an imported transaction', () => {
     link(entryId, transactionId);
     expect(await planOf(third)).toMatchObject({ edited: 1, deletedAgain: 0 });
     expect(first.id).not.toBe(third);
+  });
+
+  it('is asked about for a row that was deleted, which can still be restored', async () => {
+    const { id } = await importFile('bank-sgml.ofx');
+    const { entryId, transactionId } = buy();
+    remove(transactionId);
+    const linkOf = () => entries().find((entry) => entry.id === entryId)?.transactionId;
+    expect(await planOf(id)).toMatchObject({ edited: 1, goalEntries: { withdrawals: 1 } });
+    await undo(id, 'keep');
+    expect(all().map((row) => row.id)).toEqual([transactionId]);
+    expect(read(transactionId).deletedAt).not.toBeNull();
+    expect(linkOf()).toBe(transactionId);
+    const again = await importFile('bank-sgml.ofx');
+    expect(again.counts).toMatchObject({ added: 3, deleted: 1 });
+  });
+
+  it('is not needed to remember what was deleted, when it goes after all', async () => {
+    const { id } = await importFile('bank-sgml.ofx');
+    remove(buy().transactionId);
+    await undo(id, 'remove');
+    expect(all()).toEqual([]);
+    expect(entries().map((entry) => entry.transactionId)).toEqual([null, null]);
+    expect((await upload('bank-sgml.ofx')).counts).toMatchObject({ added: 3, deleted: 1 });
   });
 
   it('goes with a pending purchase that a later import posts', async () => {
@@ -969,5 +1003,134 @@ describe('what the owner chose to do with edited rows', () => {
       null,
       expect.any(String),
     ]);
+  });
+});
+
+describe('a refund whose credit was imported', () => {
+  const refunds = () => db.select().from(expectedRefunds).all();
+  /** Links the pay of the file, which stands in for money that comes back. */
+  function wait() {
+    const { id, amount, date } = all().find((row) => row.amount > 0) ?? expect.fail('none');
+    db.insert(expectedRefunds)
+      .values({ accountId, amount, expectedDate: date, transactionId: id })
+      .run();
+    return id;
+  }
+  const planOf = (id: string) => call<UndoPlan>('GET', `/${id}/undo`);
+
+  it('is asked about, and is expected again when the credit goes', async () => {
+    const { id } = await importFile('signed.csv');
+    wait();
+    const before = refunds();
+    expect(await planOf(id)).toMatchObject({ removed: 6, edited: 1, refunds: 1 });
+    expect((await refused('POST', `/${id}/undo`, {}, 409)).code).toBe('edited_since');
+    await undo(id, 'remove');
+    expect(all()).toEqual([]);
+    expect(refunds()).toEqual(before.map((refund) => ({ ...refund, transactionId: null })));
+    // Only the owner says that it is the same money when it comes again.
+    await importFile('signed.csv');
+    expect(refunds()[0]?.transactionId).toBeNull();
+  });
+
+  it('keeps its credit when that stays, also one that was deleted', async () => {
+    const { id } = await importFile('signed.csv');
+    const creditId = wait();
+    remove(creditId);
+    expect(await planOf(id)).toMatchObject({ edited: 1, refunds: 1 });
+    await undo(id, 'keep');
+    expect(all().map((row) => row.id)).toEqual([creditId]);
+    expect(refunds()[0]?.transactionId).toBe(creditId);
+  });
+
+  it('is asked about again when it was linked after the question', async () => {
+    const { id } = await importFile('signed.csv');
+    change(all().find((row) => row.amount > 0)?.id, { notes: 'Mine' });
+    const { editedPlan, refunds: count } = await planOf(id);
+    expect(count).toBe(0);
+    wait();
+    const choice = { edited: 'remove', expect: editedPlan };
+    expect((await refused('POST', `/${id}/undo`, choice, 409)).code).toBe('edited_since');
+    expect(all()).toHaveLength(7);
+  });
+});
+
+describe('a bill that an imported transaction pays', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-03-20T12:00:00'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const planOf = (id: string) => call<UndoPlan>('GET', `/${id}/undo`);
+  const hydro = () => all().find((row) => row.amount === -9640);
+  const bill = () =>
+    db.select().from(recurringOccurrences).orderBy(recurringOccurrences.dueDate).get() ??
+    expect.fail('no bill');
+  /** A bill of the day that the file has its hydro payment on. */
+  async function expectBill(payeeName: string) {
+    const schedule = { every: 'month', interval: 1, days: [12] };
+    const { status, body } = await requester(app, '/api/recurring')('POST', '', {
+      ...{ kind: 'bill', payeeName, amount: -9640, accountId, schedule },
+      startDate: '2026-03-12',
+    });
+    expect(status, JSON.stringify(body)).toBe(201);
+  }
+  const hydroName = () =>
+    db
+      .select()
+      .from(payees)
+      .where(eq(payees.id, hydro()?.payeeId ?? ''))
+      .get()?.name ?? expect.fail('no payee');
+  /** Links it by hand to the bill of somebody else, which nothing would find by itself. */
+  async function linkByHand() {
+    const path = `/occurrences/${bill().id}/link`;
+    const body = { transactionId: hydro()?.id };
+    expect((await requester(app, '/api/recurring')('POST', path, body)).status).toBe(200);
+  }
+
+  it('is due again without a question when the next import would pay it as well', async () => {
+    const { id } = await importFile('signed.csv');
+    await expectBill(hydroName());
+    expect(hydro()?.recurringOccurrenceId).toBe(bill().id);
+    expect(bill().status).toBe('paid');
+    expect(await planOf(id)).toMatchObject({ removed: 7, edited: 0, payments: 0 });
+    await undo(id);
+    expect(bill().status).toBe('open');
+    await importFile('signed.csv');
+    expect(hydro()?.recurringOccurrenceId).toBe(bill().id);
+    expect(bill().status).toBe('paid');
+  });
+
+  it('is asked about when the owner linked the two', async () => {
+    const { id } = await importFile('signed.csv');
+    await expectBill('Teal Water');
+    const { editedPlan } = await planOf(id);
+    await linkByHand();
+    expect(await planOf(id)).toMatchObject({ removed: 6, edited: 1, payments: 1 });
+    const early = { edited: 'remove', expect: editedPlan };
+    expect((await refused('POST', `/${id}/undo`, early, 409)).code).toBe('edited_since');
+    await undo(id, 'keep');
+    expect(all().map((row) => row.recurringOccurrenceId)).toEqual([bill().id]);
+    expect(bill().status).toBe('paid');
+  });
+
+  it('is due again when the owner lets the payment go', async () => {
+    const { id } = await importFile('signed.csv');
+    await expectBill('Teal Water');
+    await linkByHand();
+    await undo(id, 'remove');
+    expect(all()).toEqual([]);
+    expect(bill().status).toBe('open');
+  });
+
+  it('is asked about for a payment that was deleted, which has it back once restored', async () => {
+    const { id } = await importFile('signed.csv');
+    await expectBill('Teal Water');
+    await linkByHand();
+    await requester(app, '/api/transactions')('DELETE', `/${hydro()?.id}`);
+    expect(hydro()).toMatchObject({ recurringOccurrenceId: bill().id });
+    expect(bill().status).toBe('open');
+    expect(await planOf(id)).toMatchObject({ edited: 1, payments: 1 });
   });
 });

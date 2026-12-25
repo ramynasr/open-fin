@@ -26,9 +26,17 @@ import {
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { listOccurrences } from '../recurring/read.ts';
+import { listExpected } from '../refunds/read.ts';
 import { readTransfers } from '../transactions/links.ts';
 
 type AccountRow = typeof accounts.$inferSelect;
+interface Scope {
+  /** The accounts asked for. */
+  chosen: Set<string>;
+  /** All of them. */
+  accounts: ReadonlyMap<string, AccountRow>;
+  on: string;
+}
 type EnteredEntry = Extract<CalendarEntry, { source: 'transaction' }>;
 
 /** What happened, is due and was dismissed on each day of a month, with the weeks around it full. */
@@ -46,6 +54,7 @@ export function readMonth(db: Db, query: CalendarMonthQuery, on: string): Calend
   const byId = new Map(all.map((account) => [account.id, account]));
 
   const { horizon, entries: due } = dueEntries(db, grid, { chosen, accounts: byId, on });
+  const refunds = refundEntries(db, grid, { chosen, accounts: byId, on });
   const entered = enteredEntries(db, grid, chosen);
   // A day may not show everything, so what is still to happen comes first, then what repeats.
   const rank = (entry: CalendarEntry) => {
@@ -53,7 +62,7 @@ export function readMonth(db: Db, query: CalendarMonthQuery, on: string): Calend
     return entry.status === 'dismissed' ? 3 : 0;
   };
   const byDay = Map.groupBy(
-    [...due, ...entered].toSorted((a, b) => rank(a) - rank(b)),
+    [...due, ...refunds, ...entered].toSorted((a, b) => rank(a) - rank(b)),
     ({ date }) => date,
   );
   const days = Array.from({ length: daysInRange(grid) }, (_, index) => {
@@ -76,11 +85,7 @@ export function readMonth(db: Db, query: CalendarMonthQuery, on: string): Calend
 function dueEntries(
   db: Db,
   range: DateRange,
-  {
-    chosen,
-    accounts: byId,
-    on,
-  }: { chosen: Set<string>; accounts: ReadonlyMap<string, AccountRow>; on: string },
+  { chosen, accounts: byId, on }: Scope,
 ): { horizon: string; entries: CalendarEntry[] } {
   const { horizon, occurrences } = listOccurrences(db, range, on);
   const entries = occurrences.flatMap((occurrence): CalendarEntry[] => {
@@ -107,6 +112,20 @@ function dueEntries(
   });
   return { horizon, entries };
 }
+
+/** Refunds that have not come yet, on the day they are expected. A closed account waits for nothing. */
+const refundEntries = (
+  db: Db,
+  { from, to }: DateRange,
+  { chosen, accounts: byId, on }: Scope,
+): CalendarEntry[] =>
+  listExpected(db, on)
+    .filter(({ expectedDate: day, accountId }) => day >= from && day <= to && chosen.has(accountId))
+    .filter(({ accountId }) => !byId.get(accountId)?.closedAt)
+    .map(({ id, payeeName, expectedDate, accountId, currency, amount, overdue }) => ({
+      ...{ source: 'refund', id, name: payeeName, date: expectedDate, accountId, currency, amount },
+      ...{ counted: inAndOut([amount]), status: overdue ? 'overdue' : 'upcoming' },
+    }));
 
 /** Transactions as the register lists them: a split once, and nothing that is deleted. */
 function enteredEntries(db: Db, { from, to }: DateRange, chosen: Set<string>): EnteredEntry[] {

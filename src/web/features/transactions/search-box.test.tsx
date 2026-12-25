@@ -8,7 +8,13 @@ import { searchNames } from '@/shared/search/names';
 import { parseSearch } from '@/shared/search/parse';
 import { PrivacyProvider } from '@/web/components/money';
 import { referenceQueryOptions } from '@/web/lib/reference';
-import { renderWithReference, testId, testReference, typeInto } from '@/web/lib/testing';
+import {
+  browserAhead,
+  renderWithReference,
+  testId,
+  testReference,
+  typeInto,
+} from '@/web/lib/testing';
 import { SearchBox, withoutAmounts } from './search-box';
 import { examples } from './search-help';
 
@@ -314,4 +320,12 @@ it.each([
   ['the amount 5', 'the amount 5'],
 ])('hides the amounts of "%s"', (search, shown) => {
   expect(withoutAmounts(search)).toBe(shown);
+});
+
+it('searches by the day of the server', () => {
+  browserAhead();
+  const asked = setUp();
+  type('date:today');
+  press('Enter');
+  expect(asked).toEqual([{ dates: { kind: 'fixed', from: '2026-04-30', to: '2026-04-30' } }]);
 });

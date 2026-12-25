@@ -69,6 +69,8 @@ export function useUndo() {
         <div className="space-y-2">
           <p>You have changed {plural(asked.plan.edited, 'transaction')} of this import since.</p>
           <GoalLinks {...asked.plan.goalEntries} />
+          <RefundLinks count={asked.plan.refunds} />
+          <PaymentLinks count={asked.plan.payments} />
           <RadioTiles
             label="Transactions you have changed"
             options={editedOptions}
@@ -96,6 +98,27 @@ function GoalLinks({ withdrawals, contributions }: UndoPlan['goalEntries']) {
     <p>
       {which.filter(Boolean).join(' and ')} {count === 1 ? 'names' : 'name'} a transaction of this
       import. If you remove it, the goal keeps its amounts and only the link is lost.
+    </p>
+  );
+}
+
+function RefundLinks({ count }: { count: number }) {
+  if (count === 0) return null;
+  return (
+    <p>
+      {plural(count, 'refund')} {count === 1 ? 'is' : 'are'} linked to a transaction of this import.
+      If you remove it, the refund is expected again.
+    </p>
+  );
+}
+
+function PaymentLinks({ count }: { count: number }) {
+  if (count === 0) return null;
+  return (
+    <p>
+      {plural(count, 'transaction')} of this import {count === 1 ? 'pays' : 'pay'} for a recurring
+      series. If you remove {count === 1 ? 'it, what it' : 'them, what they'} paid is due again, and
+      Open Fin does not link the same {count === 1 ? 'payment' : 'payments'} by itself.
     </p>
   );
 }

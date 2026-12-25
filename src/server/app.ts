@@ -2,7 +2,9 @@ import { extname } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import type { Database } from '../db/client.ts';
+import { today, todayHeader } from '../shared/dates.ts';
 import { accountsRoutes } from './features/accounts/routes.ts';
+import { attachmentsRoutes } from './features/attachments/routes.ts';
 import { calendarRoutes } from './features/calendar/routes.ts';
 import { categoriesRoutes } from './features/categories/routes.ts';
 import { dataRoutes } from './features/data/routes.ts';
@@ -48,6 +50,7 @@ const api = new Hono()
   .route('/payees', payeesRoutes)
   .route('/transactions', transactionsRoutes)
   .route('/transfers', transfersRoutes)
+  .route('/attachments', attachmentsRoutes)
   .route('/imports', importsRoutes)
   .route('/rules', rulesRoutes)
   .route('/reports', reportsRoutes)
@@ -89,6 +92,10 @@ export function createApp({ db, webRoot, allowedHosts = [] }: AppOptions) {
       }),
     )
     .use('/api/*', onlyCurrentData)
+    .use('/api/*', async (c, next) => {
+      await next();
+      c.header(todayHeader, today());
+    })
     .route('/', routes);
 
   if (webRoot) {

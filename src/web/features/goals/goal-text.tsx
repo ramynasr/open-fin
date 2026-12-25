@@ -1,10 +1,11 @@
-import { addPeriods, periodOf, today } from '@/shared/dates';
+import { addPeriods, periodOf } from '@/shared/dates';
 import type { EntryKind, Goal, LinkedTransaction, Pace } from '@/shared/goals';
 import { monthlyShare, mostMonths } from '@/shared/goals';
 import type { Currency } from '@/shared/money';
 import { Money } from '@/web/components/money';
 import { Badge } from '@/web/components/ui/badge';
 import { formatDate, formatMonth } from '@/web/lib/date-text';
+import { useToday } from '@/web/lib/today';
 
 export const kindTexts: Record<EntryKind, string> = {
   opening: 'Already saved',
@@ -49,11 +50,11 @@ export function GoalBadge({ goal: { status, pace } }: { goal: Goal }) {
 export function Outlook({ goal }: { goal: Goal }) {
   const { currency, contributionMode, monthlyAmount, targetDate, finish, endedOn, status } = goal;
   const { pace } = goal;
+  const thisMonth = periodOf(useToday(), 'month');
   if (endedOn) {
     return `${status === 'completed' ? 'Completed' : 'Ended'} on ${formatDate(endedOn)}.`;
   }
   if (!finish) return 'Everything it needs is saved.';
-  const thisMonth = periodOf(today(), 'month');
   const isFar = finish >= addPeriods(thisMonth, mostMonths);
   const isInTime = contributionMode === 'auto' && targetDate?.startsWith(finish);
   // What is due this month does not make up for what was taken back in it; the months after it do.

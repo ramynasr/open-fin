@@ -18,6 +18,7 @@ import {
   requester,
   testApp,
 } from '../../lib/testing.ts';
+import { payeeFinder } from '../imports/names.ts';
 
 let { app, db } = testApp();
 let call = requester(app, '/api/payees');
@@ -55,6 +56,32 @@ it('renames a payee, also in the rules that give it', async () => {
   expect((await call('PATCH', `/${id}`, { name: 'Lune' })).status).toBe(204);
   expect((await list())[0]?.name).toBe('Lune');
   expect(db.select().from(rules).get()?.actions).toEqual({ payeeName: 'Lune' });
+});
+
+it('remembers the name of before, so that an import does not bring it back', async () => {
+  const { id } = addPayee(db, 'Tiny Kettle Cafe');
+  const found = (name: string) => payeeFinder(db)(name, 'TINY KETTLE CAFE #118')?.id;
+  const rename = async (name: string) =>
+    expect((await call('PATCH', `/${id}`, { name })).status).toBe(204);
+  await rename('The Kettle');
+  await rename('Kettle');
+  for (const name of ['Tiny Kettle Cafe', 'THE KETTLE', 'Kettle']) expect(found(name)).toBe(id);
+  // Back and forth, or in other capitals only.
+  await rename('Tiny Kettle Cafe');
+  await rename('TINY kettle cafe');
+  expect(found('Kettle')).toBe(id);
+  const names = db
+    .select()
+    .from(payeeAliases)
+    .all()
+    .map(({ pattern }) => pattern);
+  expect(names.sort()).toEqual(['kettle', 'the kettle', 'tiny kettle cafe']);
+
+  // A payee that has the name by now goes first, and is remembered in turn.
+  const other = addPayee(db, 'The Kettle').id;
+  expect(found('The Kettle')).toBe(other);
+  await call('PATCH', `/${other}`, { name: 'Boiler' });
+  expect(found('The Kettle')).toBe(other);
 });
 
 it('refuses a name that is taken, also when only the accents differ', async () => {

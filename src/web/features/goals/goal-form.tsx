@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, type Resolver, useForm } from 'react-hook-form';
-import { periodOf, today } from '@/shared/dates';
+import { periodOf } from '@/shared/dates';
 import {
   type Goal,
   type GoalCreate,
@@ -23,6 +23,7 @@ import { Textarea } from '@/web/components/ui/textarea';
 import { api, send } from '@/web/lib/api';
 import { formatMonth } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
+import { today, useToday } from '@/web/lib/today';
 import { useGoalChange } from './queries';
 
 export type DialogState = Pick<FormDialogProps, 'open' | 'onOpenChange' | 'finalFocus'>;
@@ -62,6 +63,7 @@ export function GoalForm({ goal, ...dialog }: DialogState & { goal?: Goal }) {
     },
   });
   const { dirtyFields, isDirty } = formState;
+  const lastDay = useToday();
   const reference = useReference().data;
   const [accountId, mode] = watch(['accountId', 'contributionMode']);
   const currency =
@@ -163,7 +165,7 @@ export function GoalForm({ goal, ...dialog }: DialogState & { goal?: Goal }) {
               error={fieldState.error?.message}
               hint={goal && 'What was already saved then counts from this day.'}
             >
-              {(props) => <DatePicker max={today()} {...field} {...props} />}
+              {(props) => <DatePicker max={lastDay} {...field} {...props} />}
             </Field>
           )}
         />
@@ -246,7 +248,7 @@ interface ShareProps {
 /** What the amount a month comes to with what is filled in so far. */
 function Share({ values, goal, currency }: ShareProps) {
   const { targetAmount, targetDate, saved } = values;
-  const month = periodOf(today(), 'month');
+  const month = periodOf(useToday(), 'month');
   if (!targetAmount || !targetDate || periodOf(targetDate, 'month') < month) return null;
   const before = goal ? goal.saved - goal.thisMonth.contributed : (saved ?? 0);
   // A goal that began earlier is told the same amount as one that starts now.

@@ -118,7 +118,7 @@ const hasChange = ({ outcome }: Match) => Object.keys(outcome.changes).length > 
  * all, not just the rows it did not get to, and `onSlow` says what else that means. The one in
  * `only` gets its share of the time whatever the others took, so it is never refused because of them.
  */
-async function findRules(
+export async function findRules(
   book: RuleBook,
   rows: RuleRow[],
   onSlow: (ruleId: string) => void,

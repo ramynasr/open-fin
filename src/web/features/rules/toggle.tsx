@@ -5,11 +5,12 @@ interface ToggleProps {
   label: string;
   hint?: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: (checked: boolean) => void;
 }
 
 /** A switch with its label, and what it means below that. */
-export function Toggle({ label, hint, checked, onChange }: ToggleProps) {
+export function Toggle({ label, hint, checked, disabled, onChange }: ToggleProps) {
   const id = useId();
   return (
     <div className="flex items-start gap-3">
@@ -17,6 +18,7 @@ export function Toggle({ label, hint, checked, onChange }: ToggleProps) {
         id={id}
         className="mt-0.5"
         checked={checked}
+        disabled={disabled}
         onCheckedChange={onChange}
         aria-describedby={hint && `${id}note`}
       />

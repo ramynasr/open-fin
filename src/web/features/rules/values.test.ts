@@ -108,6 +108,39 @@ describe('what the form describes', () => {
   });
 });
 
+describe('what a stored rule does beyond the form', () => {
+  const stored = (actions: object): RuleItem => ({
+    ...{ id: testId(60), name: 'Sent', enabled: true, stopProcessing: false, applyToManual: false },
+    conditions: { payee: { field: 'original', match: 'starts_with', groups: [['Sent']] } },
+    ...{ actions, matchCount: 0, lastMatchedAt: null, version: 'v1', problems: [] },
+  });
+
+  it('keeps the payee from the text, for as long as the text is a beginning', () => {
+    const values = valuesOf(stored({ payeeFromText: true, addNote: 'Sent' }));
+    expect(readValues(values).rule?.actions).toEqual({ payeeFromText: true, addNote: 'Sent' });
+    expect(readValues({ ...values, match: 'contains' }).rule?.actions).toEqual({ addNote: 'Sent' });
+    // A name that was there before does not go along, and is back without it.
+    const named = { ...values, payeeName: 'Robin' };
+    expect(readValues(named).rule?.actions).not.toHaveProperty('payeeName');
+    const off = { ...named, payeeFromText: false };
+    expect(readValues(off).rule?.actions).toEqual({ payeeName: 'Robin', addNote: 'Sent' });
+  });
+
+  it('keeps an action that it does not know, also when that is all', () => {
+    const later = { fromLater: ['x'] };
+    for (const actions of [later, { ...later, addNote: 'Sent' }]) {
+      const values = { ...valuesOf(stored(actions)), name: 'Another name' };
+      const { rule, errors } = readValues(values);
+      expect(errors).toEqual({});
+      expect(rule).toMatchObject({ name: 'Another name', stopProcessing: false });
+      expect(rule?.actions).toEqual(actions);
+    }
+    expect(readValues(valuesOf(stored({}))).errors).toEqual({
+      categoryId: 'Choose what the rule does',
+    });
+  });
+});
+
 describe('a rule like a transaction', () => {
   it('looks for the bank text without its numbers', () => {
     const row = testRow(100, { originalDescription: 'HARBOUR BAKERY #204 "QUAY" 8871' });
