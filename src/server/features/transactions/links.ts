@@ -81,14 +81,16 @@ export function readTransfers(db: Db, ids: string[]): Map<string, TransferLink> 
   const links = linksOf(db, ids);
   const sides = readSides(
     db,
-    links.map(({ otherId }) => otherId),
+    links.flatMap(({ ownId, otherId }) => [ownId, otherId]),
   );
   return new Map(
     links.flatMap(({ id, ownId, otherId }) => {
-      const other = sides.get(otherId);
-      if (!other || other.isDeleted) return [];
+      const [own, other] = [sides.get(ownId), sides.get(otherId)];
+      if (!own || !other || other.isDeleted) return [];
       const { transactionId, partId, accountId } = other;
-      return [[ownId, { id, transactionId, partId, accountId }]];
+      // An account can get another currency while its transactions are linked.
+      const mirrorsAmount = own.currency === other.currency && own.amount === -other.amount;
+      return [[ownId, { id, transactionId, partId, accountId, mirrorsAmount }]];
     }),
   );
 }
@@ -117,6 +119,18 @@ export function rememberLinks(db: Db, ids: string[]) {
       ),
     )
     .run();
+}
+
+/** How many of these transactions are linked to one that is not among them. */
+export function countLinkedElsewhere(db: Db, ids: string[]): number {
+  const among = new Set(ids);
+  const links = [...readTransfers(db, withParts(db, ids))];
+  const own = readSides(
+    db,
+    links.map(([id]) => id),
+  );
+  const linked = links.filter(([, { transactionId }]) => !among.has(transactionId));
+  return new Set(linked.map(([id]) => own.get(id)?.transactionId)).size;
 }
 
 interface Worth {

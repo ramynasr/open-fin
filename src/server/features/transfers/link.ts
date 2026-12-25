@@ -8,10 +8,10 @@ import {
   transferRejections,
   transfers,
 } from '../../../db/schema/index.ts';
-import type { TransferInput, TransferRejection } from '../../../shared/transfers.ts';
+import type { TransferInput, TransferRejection, TransferUndo } from '../../../shared/transfers.ts';
 import { isTransfer, readCategoryTree } from '../../lib/category-tree.ts';
 import { fail } from '../../lib/errors.ts';
-import { createTransaction, updateTransactions } from '../../lib/transactions.ts';
+import { type ChangedBy, createTransaction, updateTransactions } from '../../lib/transactions.ts';
 import { readTransfers } from '../transactions/links.ts';
 
 /*
@@ -20,15 +20,28 @@ import { readTransfers } from '../transactions/links.ts';
  * ties one to the other.
  */
 
-/** Links what `input` stands for to this line. Returns the transactions that changed. */
+type Pair = [string, string];
+
+/** Links what the owner chose for this line. Returns the transactions that changed. */
 export const transferLine = (db: Db, lineId: string, input: TransferInput): string[] =>
   'lineId' in input
-    ? linkLines(db, lineId, input.lineId)
+    ? linkLines(db, [lineId, input.lineId], 'manual')
     : addOtherSide(db, lineId, input.accountId, input.amount);
 
-/** Links two lines. One without a category for transfers gets the one that fits. */
-export function linkLines(db: Db, ...lineIds: [string, string]): string[] {
+/**
+ * Links two lines, in any order. One without a category for transfers gets the one that fits. Returns
+ * the transactions to announce as changed.
+ *
+ * A rule or an import leaves alone what the owner decided: a category set by hand stays, also when it
+ * is not one for transfers, and a pair that was turned down or unlinked is refused (`rejected_pair`).
+ * For them, two lines that are linked to each other already are done, and nothing changes.
+ */
+export function linkLines(db: Db, lineIds: Pair, by: ChangedBy): string[] {
   return db.transaction((tx) => {
+    if (by !== 'manual') {
+      if (isLinked(tx, lineIds)) return [];
+      if (isRejected(tx, lineIds)) refuse('rejected_pair', 'The owner said these are no transfer');
+    }
     const [a, b] = [readLine(tx, lineIds[0]), readLine(tx, lineIds[1])];
     if (a.accountId === b.accountId) {
       refuse('same_account', 'The two sides of a transfer are in different accounts');
@@ -50,7 +63,7 @@ export function linkLines(db: Db, ...lineIds: [string, string]): string[] {
     const categoryId = categoryFor(tx, into.accountKind);
     for (const side of [out, into]) {
       if (isTransfer(tree, side.categoryId)) continue;
-      updateTransactions(tx, [side.id], { categoryId }, 'manual');
+      updateTransactions(tx, [side.id], { categoryId }, by);
     }
     return [out.transactionId, into.transactionId];
   });
@@ -70,7 +83,52 @@ function addOtherSide(db: Db, lineId: string, accountId: string, amount?: number
     { accountId, date, status, payeeId, amount: amount ?? -line.amount, reviewed: true },
     'manual',
   );
-  return linkLines(db, lineId, other.id);
+  return linkLines(db, [lineId, other.id], 'manual');
+}
+
+/** What `undoLink` needs to know from before two lines are linked. */
+export function readUndo(db: Db, lineIds: Pair): TransferUndo {
+  const lineBefore = (id: string) => {
+    const row = db.select().from(transactions).where(eq(transactions.id, id)).get();
+    if (!row) fail(404, 'One of the transactions no longer exists');
+    const { categoryId, categorySource, manualFields } = row;
+    return {
+      id,
+      categoryId,
+      chosenBy: manualFields.includes('category') ? 'manual' : categorySource,
+    };
+  };
+  const [a, b] = lineIds;
+  return { lines: [lineBefore(a), lineBefore(b)], isRejected: isRejected(db, lineIds) } as const;
+}
+
+/**
+ * Makes it as if two lines had not been linked, so they can be suggested again. A category that was
+ * changed since stays.
+ */
+export function undoLink(db: Db, { lines, isRejected }: TransferUndo): string[] {
+  return db.transaction((tx) => {
+    const [a, b] = lines;
+    const gone = tx
+      .delete(transfers)
+      .where(isPair(transfers, [a.id, b.id]))
+      .returning()
+      .get();
+    if (!gone) fail(404, 'These transactions are no longer linked');
+    if (isRejected)
+      rejectPair(tx, { outLineId: gone.outTransactionId, inLineId: gone.inTransactionId });
+    const tree = readCategoryTree(tx);
+    return lines.flatMap(({ id, categoryId, chosenBy }) => {
+      const row = tx.select().from(transactions).where(eq(transactions.id, id)).get();
+      if (!row) return [];
+      const isStillThere = categoryId === null || tree.has(categoryId);
+      if (isStillThere && !isTransfer(tree, categoryId) && isTransfer(tree, row.categoryId)) {
+        const by = chosenBy ?? 'rule';
+        updateTransactions(tx, [id], { categoryId }, by, { overwriteManual: true });
+      }
+      return row.parentId ?? id;
+    });
+  });
 }
 
 /** Makes the sides independent. They stay transfers, and are not suggested as a pair again. */
@@ -104,11 +162,28 @@ export function rejectPair(db: Db, { outLineId, inLineId }: TransferRejection) {
 }
 
 export function allowPair(db: Db, { outLineId, inLineId }: TransferRejection) {
-  const { outTransactionId, inTransactionId } = transferRejections;
   db.delete(transferRejections)
-    .where(and(eq(outTransactionId, outLineId), eq(inTransactionId, inLineId)))
+    .where(isPair(transferRejections, [outLineId, inLineId]))
     .run();
 }
+
+/** In either order, because the amounts of two lines may have changed sign since. */
+const isPair = (
+  { outTransactionId, inTransactionId }: typeof transfers | typeof transferRejections,
+  [a, b]: Pair,
+) =>
+  or(
+    and(eq(outTransactionId, a), eq(inTransactionId, b)),
+    and(eq(outTransactionId, b), eq(inTransactionId, a)),
+  );
+
+const isRejected = (db: Db, pair: Pair) =>
+  !!db.select().from(transferRejections).where(isPair(transferRejections, pair)).get();
+
+/** To each other, and neither of them is deleted. */
+const isLinked = (db: Db, pair: Pair) =>
+  !!db.select().from(transfers).where(isPair(transfers, pair)).get() &&
+  readTransfers(db, pair).size === 2;
 
 /**
  * Puts the outgoing side first again after both amounts changed sign. The columns are unique, so the
@@ -134,21 +209,23 @@ function refuse(code: string, message: string): never {
 function readLine(db: Db, id: string) {
   const parent = alias(transactions, 'parent');
   const found = db
-    .select({ row: transactions, account: accounts })
+    .select({ row: transactions, parent, account: accounts })
     .from(transactions)
     .innerJoin(accounts, eq(accounts.id, transactions.accountId))
     .leftJoin(parent, eq(parent.id, transactions.parentId))
     .where(and(eq(transactions.id, id), isNull(transactions.deletedAt), isNull(parent.deletedAt)))
     .get();
   if (!found) fail(404, 'One of the transactions no longer exists');
-  const { row, account } = found;
+  const { row, parent: whole, account } = found;
   if (db.select().from(transactions).where(eq(transactions.parentId, id)).get()) {
     refuse('split_side', 'Link one part of a split, not the whole');
   }
   if (readTransfers(db, [id]).size > 0) {
     refuse('already_linked', 'It is linked to a transfer already. Unlink that one first.');
   }
-  const { accountId, amount, date, status, payeeId, categoryId } = row;
+  const { accountId, amount, date, categoryId } = row;
+  // A part has neither of its own.
+  const { status, payeeId } = whole ?? row;
   return {
     ...{ id, accountId, amount, date, status, payeeId, categoryId },
     transactionId: row.parentId ?? id,

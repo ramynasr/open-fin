@@ -78,16 +78,15 @@ export function changeTransaction(db: Db, id: string, changes: TransactionUpdate
       ...updateTransactions(tx, [id], { excludeFromPlan, excludeFromReports }, 'manual'),
       ...linked.flatMap((side) => mirrorAmount(tx, side)),
       ...(changes.date && changes.date !== row.date ? moveOtherSides(tx, id, changes.date) : []),
+      // Last, because the account and the day decide what these can be linked to and how.
       ...(transfer ? transferLine(tx, id, transfer) : []),
+      ...(parts ? linkParts(tx, id, parts) : []),
     ];
     return [...new Set(changed)];
   });
 }
 
-/**
- * The exclusions of existing parts come after their category, as in `changeTransaction`, and the
- * transfers last.
- */
+/** The exclusions of existing parts come after their category, as in `changeTransaction`. */
 function replaceParts(db: Db, id: string, parts: PartInput[], amount?: number): string[] {
   const wanted = parts.map(({ transfer: _, ...part }) => {
     // A new part takes its exclusions along with its category, like a new transaction.
@@ -100,7 +99,7 @@ function replaceParts(db: Db, id: string, parts: PartInput[], amount?: number): 
     if (!partId) continue;
     updateTransactions(db, [partId], { excludeFromPlan, excludeFromReports }, 'manual');
   }
-  return [id, ...linkParts(db, id, parts)];
+  return [id];
 }
 
 /** Links the parts that are to be sides of transfers, once all of them are there. */
@@ -127,26 +126,22 @@ interface LinkedLine {
   id: string;
   amount: number;
   link: TransferLink;
-  /** Both sides are in one currency, so their amounts are each other's opposite. */
-  isMirrored: boolean;
 }
 
 /** The transaction or the parts of it that are linked, as they are before a change. */
 function readLinked(db: Db, id: string): LinkedLine[] {
   const links = readTransfers(db, withParts(db, [id]));
   if (links.size === 0) return [];
-  const others = [...links.values()].map(({ transactionId, partId }) => partId ?? transactionId);
-  const sides = readSides(db, [...links.keys(), ...others]);
+  const sides = readSides(db, [...links.keys()]);
   return [...links].flatMap(([ownId, link]) => {
-    const [own, other] = [sides.get(ownId), sides.get(link.partId ?? link.transactionId)];
-    if (!own || !other) return [];
-    return [{ id: ownId, amount: own.amount, link, isMirrored: own.currency === other.currency }];
+    const own = sides.get(ownId);
+    return own ? [{ id: ownId, amount: own.amount, link }] : [];
   });
 }
 
 /**
- * Refuses what the other side of a transfer cannot follow. Amounts it can, unless the other side is
- * a part of a split: that would no longer add up, so it is changed there.
+ * Refuses what the other side of a transfer cannot follow. Amounts it can, or it does not have to; see
+ * `mirrorsAmount`. But a part of a split cannot, as that would no longer add up: it is changed there.
  */
 function keepLinks(
   row: { id: string; accountId: string },
@@ -167,18 +162,18 @@ function keepLinks(
     const next = isWhole ? amount : part?.amount;
     if (next === undefined || next === side.amount) continue;
     if (next === 0) refuse('A side of a transfer has an amount');
-    if (!side.isMirrored && next < 0 !== side.amount < 0) {
+    if (!side.link.mirrorsAmount && next < 0 !== side.amount < 0) {
       refuse('One side of a transfer is money out and the other money in');
     }
-    if (side.isMirrored && side.link.partId) {
+    if (side.link.mirrorsAmount && side.link.partId) {
       refuse('The other side is a part of a split, so change the amount there');
     }
   }
 }
 
-/** Gives the other side the opposite of what the amount is by now. */
-function mirrorAmount(db: Db, { id, amount: before, link, isMirrored }: LinkedLine): string[] {
-  if (!isMirrored) return [];
+/** Gives the other side the opposite of what the amount is by now, if it was that before. */
+function mirrorAmount(db: Db, { id, amount: before, link }: LinkedLine): string[] {
+  if (!link.mirrorsAmount) return [];
   const own = db.select().from(transactions).where(eq(transactions.id, id)).get();
   if (!own || own.amount === before) return [];
   if (own.amount < 0 !== before < 0) turnTransfer(db, link.id);

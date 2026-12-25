@@ -158,6 +158,11 @@ export type BulkChanges = z.infer<typeof bulkChanges>;
 export const bulkUpdate = z.strictObject({ target: bulkTarget, changes: bulkChanges });
 /** `POST /api/transactions/bulk/delete` */
 export const bulkDelete = z.strictObject({ target: bulkTarget });
+/** `POST /api/transactions/bulk/delete/check` says beforehand what the owner may not expect. */
+export interface BulkDeletionCheck {
+  /** How many are linked, or have a part that is, to a transaction that is not deleted with them. */
+  transferSides: number;
+}
 /** `POST /api/transactions/bulk/restore`, with the ids that the deletion gave. */
 export const bulkRestore = z.strictObject({ ids: z.array(idSchema).min(1) });
 
@@ -176,7 +181,7 @@ export interface BulkResult {
   };
 }
 
-export interface BulkDeletion {
+export interface BulkDeletion extends BulkDeletionCheck {
   /** What was deleted, to undo it with. */
   ids: string[];
   missing: number;
@@ -211,6 +216,11 @@ export interface TransferLink {
   /** The part of a split that is linked, if it is one. */
   partId: string | null;
   accountId: string;
+  /**
+   * A new amount of one side goes to the other: both accounts have one currency, and the amounts are
+   * each other's opposite. Otherwise each side keeps its own.
+   */
+  mirrorsAmount: boolean;
 }
 
 /** One movement on one account, with the parts it is split into, if any. */

@@ -5,7 +5,11 @@ import { transactions as table, transferRejections, transfers } from '../../../d
 import { addDays } from '../../../shared/dates.ts';
 import { newId } from '../../../shared/ids.ts';
 import type { Transaction } from '../../../shared/transactions.ts';
-import type { TransferSide, TransferSuggestions } from '../../../shared/transfers.ts';
+import type {
+  TransferCandidate,
+  TransferSuggestions,
+  TransferUndo,
+} from '../../../shared/transfers.ts';
 import {
   addAccount,
   addCategory,
@@ -14,6 +18,8 @@ import {
   heardDuring,
   testApp,
 } from '../../lib/testing.ts';
+import { updateTransactions } from '../../lib/transactions.ts';
+import { linkLines } from './link.ts';
 
 let db: Db;
 let app: ReturnType<typeof testApp>['app'];
@@ -57,8 +63,12 @@ const change = async <T = Transaction>(id: string, json: object, status = 200) =
 };
 const refused = async (id: string, json: object) =>
   (await change<{ error: { code: string } }>(id, json, 422)).error.code;
-const link = (a: string, b: string, status = 204) =>
-  call<{ error: { code: string } }>('POST', 'transfers', { lineIds: [a, b] }, status);
+const link = (a: string, b: string) => call<TransferUndo>('POST', 'transfers', { lineIds: [a, b] });
+const notLinked = async (a: string, b: string, status = 422) => {
+  const answer = call<{ error: { code: string } }>;
+  return (await answer('POST', 'transfers', { lineIds: [a, b] }, status)).error.code;
+};
+const setCurrency = (id: string, currency: string) => call('PATCH', `accounts/${id}`, { currency });
 const pairs = () =>
   db
     .select({ out: transfers.outTransactionId, in: transfers.inTransactionId })
@@ -133,6 +143,39 @@ describe('adding the other side', () => {
     expect(await otherSideOf(row)).toMatchObject({ amount: 730, accountId: dollars });
   });
 
+  it('takes the payee and the status of a split for the other side of a part', async () => {
+    const values = { ...entered, accountId: everyday, amount: -300, status: 'pending' };
+    const parts = [{ amount: -100, transfer: { accountId: savings } }, { amount: -200 }];
+    const split = await call('POST', 'transactions', { ...values, parts }, 201);
+    const other = await otherSideOf(split.parts[0] as Transaction);
+    expect(other).toMatchObject({ ...entered, status: 'pending', amount: 100 });
+  });
+
+  it('links parts once the split is in its new account and on its new day', async () => {
+    const split = await read(
+      add(everyday, -300, { parts: [{ amount: -100 }, { amount: -200, categoryId: food }] }),
+    );
+    const [a, b] = split.parts as [Transaction, Transaction];
+    const to = (transfer: object) => [
+      { id: a.id, amount: -100, transfer },
+      { id: b.id, amount: -200 },
+    ];
+    expect(await refused(split.id, { accountId: card, parts: to({ accountId: card }) })).toBe(
+      'same_account',
+    );
+    expect(pairs()).toEqual([]);
+    // The same as for a whole transaction, a line that is there already keeps its day.
+    const there = add(everyday, 100, { date: '2026-03-08' });
+    const moved = await change(split.id, {
+      accountId: card,
+      date: '2026-03-12',
+      parts: to({ lineId: there }),
+    });
+    expect(moved).toMatchObject({ accountId: card, date: '2026-03-12' });
+    expect(moved.parts[0]?.transfer).toMatchObject({ transactionId: there, accountId: everyday });
+    expect((await read(there)).date).toBe('2026-03-08');
+  });
+
   it('links parts of a split, new ones and those that are there', async () => {
     const parts = [
       { amount: -100, transfer: { accountId: savings } },
@@ -190,12 +233,12 @@ describe('linking two transactions', () => {
       [add(savings, 501), 'other_amount'],
       [split.id, 'split_side'],
     ] as const) {
-      expect((await link(out, other, 422)).error.code).toBe(code);
+      expect(await notLinked(out, other)).toBe(code);
     }
-    await link(out, newId(), 404);
-    await link(out, add(savings, 500, { deletedAt: '2026-03-11T00:00:00.000Z' }), 404);
+    await notLinked(out, newId(), 404);
+    await notLinked(out, add(savings, 500, { deletedAt: '2026-03-11T00:00:00.000Z' }), 404);
     await link(out, add(savings, 500));
-    expect((await link(out, add(savings, 500), 422)).error.code).toBe('already_linked');
+    expect(await notLinked(out, add(savings, 500))).toBe('already_linked');
     expect(pairs()).toHaveLength(1);
   });
 
@@ -212,6 +255,84 @@ describe('linking two transactions', () => {
     expect(pairs()).toEqual([{ out, in: second }]);
     const back = await call('POST', `transactions/${first}/restore`);
     expect(back).toMatchObject({ transfer: null });
+  });
+});
+
+describe('taking back a link', () => {
+  const stored = (id: string) => db.select().from(table).where(eq(table.id, id)).get();
+  const withoutTime = (id: string) => ({ ...stored(id), updatedAt: null });
+
+  it('brings back the categories, with who chose them, and the suggestion', async () => {
+    const [out, into] = [add(everyday, -500), add(savings, 500)];
+    updateTransactions(db, [into], { categoryId: food }, 'rule');
+    const before = [out, into].map(withoutTime);
+    const undo = await link(into, out);
+    expect(await suggested()).toEqual([]);
+    const heard = await heardDuring(() => call('POST', 'transfers/undo', undo, 204));
+    expect(heard).toEqual([[out, into].toSorted()]);
+    expect([out, into].map(withoutTime)).toEqual(before);
+    expect(pairs()).toEqual([]);
+    expect(await suggested()).toEqual([[out, into]]);
+    await call('POST', 'transfers/undo', undo, 404);
+  });
+
+  it('brings back a refusal, and leaves a category alone that was changed since', async () => {
+    const [out, into] = [add(everyday, -500), add(savings, 500, { categoryId: food })];
+    await call('POST', 'transfers/rejections', { outLineId: out, inLineId: into }, 204);
+    const undo = await link(out, into);
+    await change(into, { categoryId: null });
+    await call('POST', 'transfers/undo', undo, 204);
+    expect((await read(into)).categoryId).toBeNull();
+    expect(await suggested()).toEqual([]);
+  });
+});
+
+describe('linking for an import or a rule', () => {
+  const codeOf = (run: () => unknown) => {
+    try {
+      run();
+    } catch (error) {
+      return (error as { code?: string }).code ?? String(error);
+    }
+    return undefined;
+  };
+
+  it('keeps a category that was chosen by hand, and sets the others for whoever links', async () => {
+    const [out, into] = [add(everyday, -500), add(savings, 500, { categoryId: food })];
+    await change(out, { categoryId: food });
+    updateTransactions(db, [into], { categoryId: food }, 'rule');
+    expect(linkLines(db, [out, into], 'import').toSorted()).toEqual([out, into].toSorted());
+    expect(await read(out)).toMatchObject({ categoryId: food, excludeFromReports: false });
+    expect(await read(into)).toMatchObject({ categoryId: move, ...leftOut });
+    const { categorySource, manualFields } =
+      db.select().from(table).where(eq(table.id, into)).get() ?? {};
+    expect({ categorySource, manualFields }).toEqual({
+      categorySource: 'import',
+      manualFields: [],
+    });
+  });
+
+  it('never links a pair that was turned down, in either order', async () => {
+    const [out, into] = [add(everyday, -500), add(savings, 500)];
+    await call('POST', 'transfers/rejections', { outLineId: out, inLineId: into }, 204);
+    expect(codeOf(() => linkLines(db, [out, into], 'import'))).toBe('rejected_pair');
+    await change(out, { amount: 500 });
+    await change(into, { amount: -500 });
+    expect(codeOf(() => linkLines(db, [out, into], 'rule'))).toBe('rejected_pair');
+    expect(await suggested()).toEqual([]);
+    expect(pairs()).toEqual([]);
+    // The owner still can.
+    linkLines(db, [out, into], 'manual');
+    expect(db.select().from(transferRejections).all()).toEqual([]);
+  });
+
+  it('is done when the two are linked already, but not when one is linked elsewhere', async () => {
+    const [out, into] = [add(everyday, -500), add(savings, 500)];
+    linkLines(db, [out, into], 'import');
+    expect(linkLines(db, [into, out], 'import')).toEqual([]);
+    expect(codeOf(() => linkLines(db, [out, add(savings, 500)], 'import'))).toBe('already_linked');
+    expect(codeOf(() => linkLines(db, [out, into], 'manual'))).toBe('already_linked');
+    expect(pairs()).toEqual([{ out, in: into }]);
   });
 });
 
@@ -305,6 +426,29 @@ describe('changing one side', () => {
     expect(await read(usd)).toMatchObject({ amount: 730, date: '2026-03-25' });
     expect(await refused(cad, { amount: 1100 })).toBe('linked_transfer');
   });
+
+  it('never overwrites an amount that was not the opposite, whatever the currencies are', async () => {
+    const [cad, usd] = [add(everyday, -1000), add(dollars, 730)];
+    await link(cad, usd);
+    await setCurrency(dollars, 'CAD');
+    expect(pairs()).toHaveLength(2);
+    expect((await read(cad)).transfer).toMatchObject({ mirrorsAmount: false });
+    await change(cad, { amount: -1100, date: '2026-03-25' });
+    expect(await read(usd)).toMatchObject({ amount: 730, date: '2026-03-25' });
+    expect(await refused(cad, { amount: 1100 })).toBe('linked_transfer');
+    // Once they are opposites again, one follows the other.
+    await change(cad, { amount: -730 });
+    expect((await read(usd)).transfer).toMatchObject({ mirrorsAmount: true });
+    await change(usd, { amount: 800 });
+    expect((await read(cad)).amount).toBe(-800);
+  });
+
+  it('stops following when an account gets another currency', async () => {
+    await setCurrency(savings, 'USD');
+    expect(pairs()).toEqual([{ out, in: into }]);
+    await change(out, { amount: -650 });
+    expect((await read(into)).amount).toBe(500);
+  });
 });
 
 describe('a part of a split as a side', () => {
@@ -335,6 +479,14 @@ describe('a part of a split as a side', () => {
     const gone = [{ id: kept, amount: 3400 }, { amount: -400 }];
     expect(await refused(split.id, { parts: gone })).toBe('linked_transfer');
     expect(await refused(split.id, { parts: [] })).toBe('linked_transfer');
+    expect((await read(split.id)).parts.map(({ amount }) => amount)).toEqual([3400, -400]);
+  });
+
+  it('lets the other side change its amount when that is in another currency', async () => {
+    const usd = add(dollars, -2500);
+    await link(kept, usd);
+    expect((await read(usd)).transfer).toMatchObject({ partId: kept, mirrorsAmount: false });
+    await change(usd, { amount: -2600 });
     expect((await read(split.id)).parts.map(({ amount }) => amount)).toEqual([3400, -400]);
   });
 
@@ -407,6 +559,20 @@ describe('suggestions', () => {
     expect(await suggested()).toEqual([]);
   });
 
+  it('takes the older line of two on days that are equally near', async () => {
+    const [early, late] = ['2026-03-08', '2026-03-12'];
+    const first = add(everyday, -100, { date: '2026-03-10' });
+    const older = add(card, 100, { date: early });
+    add(savings, 100, { date: late });
+    expect(await suggested()).toContainEqual([first, older]);
+    // Also when the later day, or the one paid out, was entered first.
+    const into = add(savings, 200, { date: '2026-03-10' });
+    const oldest = add(everyday, -200, { date: late });
+    add(card, -200, { date: early });
+    expect(await suggested()).toContainEqual([oldest, into]);
+    expect((await suggestions()).count).toBe(2);
+  });
+
   it('remembers what was turned down, until that is taken back', async () => {
     const pair = { outLineId: add(everyday, -100), inLineId: add(savings, 100) };
     await call('POST', 'transfers/rejections', pair, 204);
@@ -432,9 +598,9 @@ describe('candidates for the other side', () => {
     const params = new URLSearchParams(
       Object.entries(all).map(([key, value]) => [key, `${value}`]),
     );
-    return call<TransferSide[]>('GET', `transfers/candidates?${params}`);
+    return call<TransferCandidate[]>('GET', `transfers/candidates?${params}`);
   };
-  const idsOf = (sides: TransferSide[]) => sides.map(({ id }) => id);
+  const idsOf = (sides: TransferCandidate[]) => sides.map(({ id }) => id);
 
   it('finds the same amount in a month around, the nearest first', async () => {
     const [late, near] = [
@@ -451,6 +617,23 @@ describe('candidates for the other side', () => {
     expect(await find({ amount: -100, accountId: everyday })).toEqual([]);
   });
 
+  it('says which ones were unlinked from this line or turned down', async () => {
+    const own = add(everyday, -100);
+    const [unlinked, other] = [add(savings, 100), add(savings, 100, { date: '2026-03-11' })];
+    await link(own, unlinked);
+    await call('DELETE', `transfers/${(await read(own)).transfer?.id}`, undefined, 204);
+    const said = async (query: object) =>
+      (await find({ amount: -100, ...query })).map(({ id, isRejected }) => [id, isRejected]);
+    expect(await said({ lineId: own })).toEqual([
+      [unlinked, true],
+      [other, false],
+    ]);
+    expect(await said({})).toEqual([
+      [unlinked, false],
+      [other, false],
+    ]);
+  });
+
   it('finds a plausible amount in another currency', async () => {
     const [less, more] = [add(dollars, 730), add(dollars, 1990, { date: '2026-03-15' })];
     for (const amount of [499, 2001, -730]) add(dollars, amount);
@@ -458,6 +641,15 @@ describe('candidates for the other side', () => {
     expect(idsOf(await find({ amount: -1000, accountId: dollars }))).toEqual([less, more]);
   });
 });
+
+interface Line {
+  id: string;
+  amount: number;
+  gone: number;
+  currency: string;
+  link: string | null;
+  other: string | null;
+}
 
 it('never leaves half a pair, whatever is changed, linked, unlinked and deleted', async () => {
   let seed = 7;
@@ -467,12 +659,44 @@ it('never leaves half a pair, whatever is changed, linked, unlinked and deleted'
   };
   const pick = <T>(list: T[]) => list[random(list.length)] as T;
   const accountIds = [everyday, savings, card, dollars];
+  /** Every line, with what it is linked to and whether that follows its amount. */
+  const readLines = () => {
+    const lines = db.all<Line>(sql`
+      select t.id, t.amount, t.deleted_at is not null as gone, a.currency, x.id as link,
+        case t.id when x.out_transaction_id then x.in_transaction_id else x.out_transaction_id end as other
+      from transactions t join accounts a on a.id = t.account_id
+      left join transfers x on t.id in (x.out_transaction_id, x.in_transaction_id)`);
+    return new Map(lines.map((line) => [line.id, line]));
+  };
+  const isLive = (line?: Line) => !!line && !line.gone;
+  let [mostLinked, mirrored, independent] = [0, 0, 0];
+  /** Only an exact opposite in one currency follows. Nothing else ever changes an amount. */
+  const checkAmounts = (id: string, before: Map<string, Line>, round: number) => {
+    const after = readLines();
+    const [own, now] = [before.get(id) as Line, after.get(id) as Line];
+    const other = isLive(own) ? before.get(own.other ?? '') : undefined;
+    const isChanged = own.amount !== now.amount;
+    const follows =
+      isChanged &&
+      isLive(other) &&
+      other?.currency === own.currency &&
+      other.amount === -own.amount;
+    if (follows) mirrored += 1;
+    else if (isChanged && isLive(other)) independent += 1;
+    for (const line of after.values()) {
+      if (line.id === id) continue;
+      const isFollower = follows && line.id === own.other;
+      const expected = isFollower ? -now.amount : before.get(line.id)?.amount;
+      expect(line.amount, `round ${round}`).toBe(expected);
+    }
+  };
   const ids = Array.from({ length: 24 }, (_, index) =>
     add(accountIds[index % 4] as string, (index % 8 < 4 ? -1 : 1) * 100 * (1 + (index % 3))),
   );
-  let mostLinked = 0;
-  for (let round = 0; round < 250; round += 1) {
-    const id = pick(ids);
+  for (let round = 0; round < 600; round += 1) {
+    // Half of the time one that is linked, as there would be few otherwise.
+    const linked = pairs().flatMap(({ out, in: into }) => [out, into]);
+    const id = pick(linked.length > 0 && random(2) === 0 ? linked : ids);
     const row = await app.request(`/api/transactions/${id}`);
     const isThere = row.status === 200;
     const { transfer } = isThere ? ((await row.json()) as Transaction) : { transfer: null };
@@ -484,27 +708,44 @@ it('never leaves half a pair, whatever is changed, linked, unlinked and deleted'
       });
     const actions = [
       () => send('PATCH', `transactions/${id}`, { amount: (random(9) - 4) * 100 }),
+      () => send('PATCH', `transactions/${id}`, { amount: (random(9) - 4) * 100 }),
       () => send('PATCH', `transactions/${id}`, { date: addDays('2026-03-10', random(9)) }),
       () => send('PATCH', `transactions/${id}`, { accountId: pick(accountIds) }),
       () => send('POST', 'transfers', { lineIds: [id, pick(ids)] }),
-      () => send('POST', 'transfers', { lineIds: [id, pick(ids)] }),
+      () => send('POST', 'transfers', { lineIds: [id, opposite()] }),
+      () => send('POST', 'transfers', { lineIds: [id, opposite()] }),
+      () => send('POST', 'transfers', { lineIds: [id, opposite()] }),
+      () => changeCurrency(),
       () => (transfer ? send('DELETE', `transfers/${transfer.id}`) : undefined),
       () => send(isThere ? 'DELETE' : 'POST', `transactions/${id}${isThere ? '' : '/restore'}`),
     ];
+    const before = readLines();
+    const opposite = () => {
+      const isOpposite = ({ amount }: Line) => amount === -(before.get(id)?.amount ?? 0);
+      return pick([...before.values()].filter(isOpposite))?.id ?? pick(ids);
+    };
+    const changeCurrency = async () => {
+      const links = db.select().from(transfers).all();
+      const currency = pick(['CAD', 'CAD', 'USD']);
+      const answer = await send('PATCH', `accounts/${pick(accountIds)}`, { currency });
+      expect(answer.status).toBe(200);
+      expect(db.select().from(transfers).all()).toEqual(links);
+      return answer;
+    };
     const answer = await pick(actions)();
     expect(answer?.status ?? 200).toBeLessThan(500);
+    checkAmounts(id, before, round);
 
     const broken = db.all(sql`
       select o.id, i.id from transfers x
       join transactions o on o.id = x.out_transaction_id
       join transactions i on i.id = x.in_transaction_id
-      join accounts a on a.id = o.account_id
-      join accounts b on b.id = i.account_id
       where o.deleted_at is null and i.deleted_at is null and (
-        o.account_id = i.account_id or o.amount >= 0 or i.amount <= 0
-        or (a.currency = b.currency and o.amount <> -i.amount))`);
+        o.account_id = i.account_id or o.amount >= 0 or i.amount <= 0)`);
     expect(broken, `round ${round}`).toEqual([]);
     mostLinked = Math.max(mostLinked, pairs().length);
   }
   expect(mostLinked).toBeGreaterThan(2);
+  expect(mirrored).toBeGreaterThan(5);
+  expect(independent).toBeGreaterThan(5);
 });

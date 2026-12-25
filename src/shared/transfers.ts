@@ -6,6 +6,14 @@ export const suggestedWithin = 5;
 
 const amount = z.int('Enter an amount');
 
+/** The category a line had, and who chose it. */
+const lineBefore = z.strictObject({
+  id: idSchema,
+  categoryId: idSchema.nullable(),
+  /** `manual` also when the owner chose to have none. */
+  chosenBy: z.enum(['manual', 'rule', 'import']).nullable(),
+});
+
 /**
  * What makes a transaction, or a part of a split, one side of a transfer. A line is either of them.
  */
@@ -23,6 +31,17 @@ export type TransferInput = z.infer<typeof transferInput>;
 /** `POST /api/transfers` links two lines that are there already, in any order. */
 export const transferCreate = z.strictObject({ lineIds: z.tuple([idSchema, idSchema]) });
 
+/**
+ * What `POST /api/transfers` answers, and `POST /api/transfers/undo` takes to make it as if the two
+ * had never been linked. Unlinking is something else: that remembers that they do not belong together.
+ */
+export const transferUndo = z.strictObject({
+  lines: z.tuple([lineBefore, lineBefore]),
+  /** The pair had been turned down. */
+  isRejected: z.boolean(),
+});
+export type TransferUndo = z.infer<typeof transferUndo>;
+
 const pair = { outLineId: idSchema, inLineId: idSchema };
 /** `POST /api/transfers/rejections`, and `/rejections/undo` to take it back. */
 export const transferRejection = z.strictObject(pair);
@@ -35,6 +54,8 @@ export const candidateQuery = z.object({
   ownAccountId: idSchema,
   amount: z.coerce.number().pipe(amount),
   date: z.iso.date(),
+  /** The line that needs another side, when it is stored already. */
+  lineId: idSchema.optional(),
 });
 export type CandidateQuery = z.infer<typeof candidateQuery>;
 
@@ -49,6 +70,12 @@ export interface TransferSide {
   /** The payee, or else the text of the bank. */
   name: string | null;
   categoryId: string | null;
+}
+
+/** What could be the other side of a line. */
+export interface TransferCandidate extends TransferSide {
+  /** The owner said that these two do not belong together, or unlinked them. They still can be linked. */
+  isRejected: boolean;
 }
 
 export interface TransferSuggestion {

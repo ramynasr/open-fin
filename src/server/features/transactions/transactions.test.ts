@@ -145,6 +145,7 @@ describe('the list', () => {
       transactionId: out.id,
       partId: null,
       accountId: everyday,
+      mirrorsAmount: true,
     });
   });
 
