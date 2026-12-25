@@ -55,6 +55,21 @@ describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it('ignores the second click of a double click that landed inside it, and no later ones', () => {
+    const { onOpenChange } = open();
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    const clickWith = (detail: number) => {
+      const wasTaken = !fireEvent.mouseDown(cancel, { detail });
+      return [wasTaken, !fireEvent.click(cancel, { detail })];
+    };
+    expect(clickWith(2)).toEqual([true, true]);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    // Pressing something quickly again and again starts in the dialog, so it counts each time.
+    clickWith(1);
+    clickWith(2);
+    expect(onOpenChange).toHaveBeenCalledTimes(2);
+  });
+
   it('asks before it drops unsaved changes', async () => {
     const { onOpenChange } = open({ dirty: true });
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
