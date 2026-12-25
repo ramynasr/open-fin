@@ -181,7 +181,7 @@ export function SeriesForm({ series, ...dialog }: SeriesFormProps) {
     setValue(key, value as never, { shouldDirty: true, shouldValidate: isSubmitted });
 
   function submit(event: FormEvent<HTMLFormElement>) {
-    void handleSubmit((checked) => {
+    return handleSubmit((checked) => {
       const request = checked as unknown as SeriesCreate;
       const json = series ? changesTo(series, request) : request;
       if (Object.keys(json).length === 0) return dialog.onOpenChange(false);
