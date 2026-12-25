@@ -561,6 +561,10 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   when it comes in. Only then does a figure have `leftOut`, the number of such lines among those of its
   `amount`, and `leftOutRefunds`, the same for refunds shown apart. The page says so above the figures
   and beside each group.
+- A share or a change in percent comes from `shareOf` in `src/shared/rounding.ts`, and is shown with
+  `shareText`. It is rounded once, from the exact ratio to the tenth of a percent that is shown, halves
+  away from zero. Never round it on the way. Only the donut works out its own, in whole percents, also
+  rounded once. A column of shares sorts by `shareOrder`, as two that differ can look the same.
 - Averages come from `src/shared/report-table.ts`, for the screen, the file and paper alike.
   `fullPeriods` gives the periods that are over and that the dates cover from the first day to the last:
   a month in progress, or cut short by the dates, is not in an average. A period without lines counts as
