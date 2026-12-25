@@ -36,11 +36,13 @@ export interface Stored {
   fingerprints: string[];
 }
 
+/** All that is known of one transaction that is gone. */
 export interface Tombstone {
-  id?: string;
-  accountId: string;
-  externalId?: string | null;
-  fingerprint?: string | null;
+  /** That of the transaction. */
+  id: string;
+  /** `<account>|<id>`, of the source the rows come from. */
+  externalIds: string[];
+  fingerprints: string[];
 }
 
 export interface Known {
@@ -57,6 +59,8 @@ export interface Verdict {
   notes: RowNote[];
   /** What says that the row was deleted, when the transaction itself is gone. */
   tombstone?: Tombstone;
+  /** The bank used the id of a deleted transaction again, for something else. */
+  isOther?: true;
 }
 
 /** What makes two rows the same when there is no id: account, day, amount and text. */
@@ -98,6 +102,28 @@ function saysOther(row: Incoming, { payeeName, text }: Stored) {
   return !sharesWords(wordsOf(row.text), wordsOf(payeeName, text));
 }
 
+const isElsewhere = (row: Incoming, item: Stored) =>
+  daysBetween(item.date, row.date) > matchDays || saysOther(row, item);
+
+const hasPrint = (row: Incoming, { fingerprints }: Pick<Stored, 'fingerprints'>) =>
+  fingerprints.some((fingerprint) => keyOf(fingerprint) === row.key);
+
+/**
+ * Whether the bank used the id of a deleted transaction again, for something else. That goes by what
+ * the bank sent then and not by what the owner made of it. The content key says so exactly, and
+ * nothing else keeps it. So a row that differs a little, as a day or the text can, is only taken for
+ * the same one while the transaction still is as the bank sent it. Whoever adds any other row gets it
+ * as a new one, never a transaction that they did not mean.
+ */
+function isOtherPurchase(row: Incoming, existing: Stored) {
+  if (hasPrint(row, existing)) return false;
+  const { text, fingerprints } = existing;
+  const now = contentKey({ ...existing, description: text });
+  if (fingerprints.length === 0) return now !== row.key;
+  const isAsSent = fingerprints.some((fingerprint) => keyOf(fingerprint) === now);
+  return !isAsSent || existing.amount !== row.amount || isElsewhere(row, existing);
+}
+
 /** Whether most words of the shorter text are in the other one. */
 function sharesWords(a: Set<string>, b: Set<string>) {
   const smaller = Math.min(a.size, b.size);
@@ -109,8 +135,9 @@ const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
  * Says of each row what it is, in the order given. Every existing transaction is claimed by one row
- * at most. Which one does not depend on the order: rows take turns by day, amount, text and id, so
- * only equal rows can trade places. The steps, each for the rows the ones before left over:
+ * at most, unless the bank's ids say that several rows are the same one. Which one does not depend on
+ * the order: rows take turns by day, amount, text and id, so only equal rows can trade places. The
+ * steps, each for the rows the ones before left over:
  *
  * 1. the bank's id;
  * 2. the content, counting repeats;
@@ -122,6 +149,8 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
   const verdicts = new Map<Incoming, Verdict>();
   const claimed = new Set<Stored>();
   const distrusted = new Set<Incoming>();
+  /** Rows with an id that was used again, whose own content is known: how to go by the id after all. */
+  const reused = new Map<Incoming, () => void>();
   /** A removed row can be known by its id and by its content, and still is one row. */
   const used = new Set<Tombstone>();
   const sorted = rows.toSorted(
@@ -135,7 +164,7 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
   );
   const stored = known.stored.toSorted((a, b) => order(a.date, b.date) || order(a.id, b.id));
   const tombstones = known.tombstones.toSorted(
-    (a, b) => order(a.fingerprint ?? '', b.fingerprint ?? '') || order(a.id ?? '', b.id ?? ''),
+    (a, b) => order(a.fingerprints[0] ?? '', b.fingerprints[0] ?? '') || order(a.id, b.id),
   );
 
   const settle = (row: Incoming, existing: Stored) => {
@@ -153,17 +182,30 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
           : 'amount_changed';
       notes.unshift(reason);
     }
-    verdicts.set(row, { proposal, existing, notes });
+    const isOther = existing.deleted && isOtherPurchase(row, existing);
+    if (isOther || (proposal === 'duplicate' && isReused(row, existing))) notes.push('id_reused');
+    verdicts.set(row, { proposal, existing, notes, ...(isOther && { isOther }) });
   };
+  /**
+   * Whether only the id says that they are the same, while the day, the text or the amount says
+   * otherwise. What is not posted yet can still change its amount.
+   */
+  const isReused = (row: Incoming, existing: Stored) =>
+    !hasPrint(row, existing) &&
+    (isElsewhere(row, existing) || (row.amount !== existing.amount && !row.pending));
+  const isNotThis = (row: Incoming, existing: Stored) =>
+    existing.deleted ? isOtherPurchase(row, existing) : isReused(row, existing);
   const isKnown = (row: Incoming, existing: Stored) =>
     (!known.idsUnstable &&
       row.externalId !== null &&
       existing.externalIds.includes(`${row.accountId}|${row.externalId}`)) ||
-    existing.fingerprints.some((fingerprint) => keyOf(fingerprint) === row.key) ||
+    hasPrint(row, existing) ||
     (row.pending && existing.pending);
   const bury = (row: Incoming, tombstone: Tombstone) => {
     used.add(tombstone);
     const notes: RowNote[] = distrusted.has(row) ? ['id_repeated'] : [];
+    // Of a removed row, only the content says whether it is the same.
+    if (!hasPrint(row, tombstone)) notes.push('id_reused');
     verdicts.set(row, { proposal: 'deleted', existing: null, notes, tombstone });
   };
   const open = () => sorted.filter((row) => !verdicts.has(row));
@@ -171,25 +213,33 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
   if (!known.idsUnstable) {
     const byId = new Map(stored.flatMap((item) => item.externalIds.map((id) => [id, item])));
     const buried = Map.groupBy(
-      tombstones.filter((item) => item.externalId),
-      (item) => `${item.accountId}|${item.externalId}`,
+      tombstones.flatMap((item) => item.externalIds.map((id) => ({ id, item }))),
+      ({ id }) => id,
     );
     const withId = sorted.filter((row) => row.externalId !== null);
+    const contents = new Set(stored.flatMap(({ fingerprints }) => fingerprints.map(keyOf)));
     const groups = Map.groupBy(withId, (row) => `${row.accountId}|${row.externalId}`);
     for (const [id, same] of groups) {
       const [row] = same;
       const existing = byId.get(id);
       const isOther = (row: Incoming, item: Stored) =>
-        item.amount !== row.amount &&
-        (daysBetween(item.date, row.date) > matchDays || saysOther(row, item));
+        item.amount !== row.amount && isElsewhere(row, item);
       if (!row) continue;
       // Several removed rows can have had the id. The one with the same content is this one.
-      const gone = buried.get(id) ?? [];
+      const gone = (buried.get(id) ?? []).map(({ item }) => item);
       const tombstone =
-        gone.find(({ fingerprint }) => fingerprint && keyOf(fingerprint) === row.key) ?? gone[0];
+        gone.find(({ fingerprints }) => fingerprints.some((print) => keyOf(print) === row.key)) ??
+        gone[0];
       if (same.length > 1 || (existing && isOther(row, existing)))
         for (const each of same) distrusted.add(each);
+      // The other purchase was added since, and the next step finds it by its content.
+      else if (existing && isNotThis(row, existing) && contents.has(row.key))
+        reused.set(row, () => settle(row, existing));
       else if (existing && !claimed.has(existing)) settle(row, existing);
+      // A file can have a row both as pending and as posted. The bank's ids say that it is one.
+      else if (existing) verdicts.set(row, { proposal: 'duplicate', existing, notes: [] });
+      else if (tombstone && !hasPrint(row, tombstone) && contents.has(row.key))
+        reused.set(row, () => bury(row, tombstone));
       else if (tombstone) bury(row, tombstone);
     }
   }
@@ -199,7 +249,7 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
       item.fingerprints.map((print) => ({ print, item, tombstone: null })),
     ),
     ...tombstones.flatMap((tombstone) =>
-      tombstone.fingerprint ? [{ print: tombstone.fingerprint, item: null, tombstone }] : [],
+      tombstone.fingerprints.map((print) => ({ print, item: null, tombstone })),
     ),
   ].sort((a, b) => occurrenceOf(a.print) - occurrenceOf(b.print));
   const byKey = Map.groupBy(prints, ({ print }) => keyOf(print));
@@ -213,6 +263,8 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
     if (first?.item) settle(row, first.item);
     else if (first?.tombstone) bury(row, first.tombstone);
   }
+  // Another row was that purchase, so the owner is asked about this one as before.
+  for (const [row, goById] of reused) if (!verdicts.has(row)) goById();
 
   const rest = { ...known, stored, periods: coverage(rows, known) };
   matchNearby(open(), rest, claimed, settle);

@@ -30,6 +30,16 @@ export interface AdjustedFilter {
   name: string;
 }
 
+/**
+ * A planned item that covers more since a category took the place of another. The answer to a merge, and
+ * to a deletion with a replacement, names them in `planned` for the owner to look at.
+ */
+export interface WidenedItem {
+  name: string;
+  /** Another item is planned for some of the same spending in the same months. */
+  overlaps: boolean;
+}
+
 /** How many records of each sort refer to one directly, not through what is under it. */
 export interface Usage {
   /** A split counts once, and deleted ones not at all. */

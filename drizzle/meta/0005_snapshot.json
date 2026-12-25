@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e4ed1661-5387-4f4d-b267-4d38b76a1560",
+  "id": "942a2ece-503f-4af1-a06f-5ee2bd2cec09",
   "prevId": "780af40f-820b-4402-8a34-8290201ea6ee",
   "tables": {
     "account_balance_anchors": {
@@ -859,6 +859,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "account_ids": {
+          "name": "account_ids",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "profile": {
           "name": "profile",
           "type": "text",
@@ -1032,6 +1039,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "answers": {
+          "name": "answers",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "confirmed": {
           "name": "confirmed",
           "type": "integer",
@@ -1105,6 +1119,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false
+        },
+        "row_id": {
+          "name": "row_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         },
         "source": {
@@ -2107,14 +2128,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "amount_is_kept": {
-          "name": "amount_is_kept",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
         },
         "status": {
           "name": "status",
