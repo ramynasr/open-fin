@@ -16,6 +16,7 @@ function pages(databasePath: string): string[] {
       .pluck()
       .get(),
     $trackerId: db.prepare('select id from trackers order by position limit 1').pluck().get(),
+    $seriesId: db.prepare('select id from recurring_series limit 1').pluck().get(),
     $by: 'category',
     $key: db.prepare(`select id from categories where name = 'Groceries'`).pluck().get(),
   };
@@ -95,6 +96,8 @@ test('no page shows an amount while amounts are hidden', async ({ page, freshApp
     '/accounts',
     '/trackers',
     '/calendar',
+    '/recurring',
+    '/net-worth',
     '/spending',
     '/reports',
     ...views,

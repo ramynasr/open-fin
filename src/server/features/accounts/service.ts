@@ -1,4 +1,4 @@
-import { and, count, desc, eq, isNull, lte, max, min, ne, or } from 'drizzle-orm';
+import { and, count, desc, eq, isNull, lte, max, ne, or } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
@@ -33,9 +33,10 @@ import {
   goalsNeeding,
 } from '../../lib/goals.ts';
 import { inIds } from '../../lib/in-ids.ts';
-import { accountBalance, balanceSeries } from '../../lib/ledger.ts';
+import { accountBalance, balanceSeries, readBalances } from '../../lib/ledger.ts';
 import { readPreferences } from '../../lib/preferences.ts';
 import { forgetAccount } from '../../lib/reassign.ts';
+import { afterReopening } from '../recurring/closed-accounts.ts';
 
 type Row = typeof accounts.$inferSelect;
 
@@ -45,8 +46,8 @@ const SERIES_POINTS = 180;
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 const listOf = new Intl.ListFormat('en-CA', { type: 'conjunction' });
 
-/** In the order of the pickers; see `readReference`. */
-const readRows = (db: Db): Row[] =>
+/** Every account, in the order of the pickers; see `readReference`. */
+export const readRows = (db: Db): Row[] =>
   db
     .select()
     .from(accounts)
@@ -156,17 +157,8 @@ export function readDetail(db: Db, id: string, query: Partial<DateRange>): Accou
 
 /** The day of the first balance or transaction, or `latest` when there is none before it. */
 function firstRecord(db: Db, id: string, latest: string): string {
-  const anchor = db
-    .select({ date: min(anchors.date) })
-    .from(anchors)
-    .where(eq(anchors.accountId, id))
-    .get();
-  const transaction = db
-    .select({ date: min(transactions.date) })
-    .from(transactions)
-    .where(and(eq(transactions.accountId, id), isNull(transactions.deletedAt)))
-    .get();
-  return [anchor?.date ?? latest, transaction?.date ?? latest, latest].sort()[0] as string;
+  const since = readBalances(db, [id]).get(id)?.since;
+  return since && since < latest ? since : latest;
 }
 
 export function createAccount(db: Db, values: AccountCreate): Account {
@@ -210,6 +202,7 @@ export function updateAccount(db: Db, id: string, changes: AccountUpdate): Accou
       if (kind !== 'credit') next.creditLimit = null;
     }
     tx.update(accounts).set(next).where(eq(accounts.id, id)).run();
+    if (closed === false && row.closedAt) afterReopening(tx, id, row.closedAt, today());
     changeOpening(tx, id, openingBalance, openingDate);
     return readAccount(tx, id);
   });

@@ -280,6 +280,17 @@ it('keeps a saved order even when the list cannot load again', async () => {
 });
 
 it.each([
+  [false, true],
+  [true, false],
+])('says that closing changes net worth, left out of it: %s', async (excludeFromNetWorth, says) => {
+  open(serverWith(testAccount(1, 'Everyday', { balance: 120_000, excludeFromNetWorth })));
+  await choose('Everyday', 'Close…');
+  const question = await screen.findByRole('alertdialog');
+  expect(question.textContent).toContain('It still has a balance of $1,200.00. Closing keeps');
+  expect(/your net worth leaves it out/.test(question.textContent)).toBe(says);
+});
+
+it.each([
   ['Hide', { hidden: true }, 'Everyday is hidden', { hidden: false }],
   ['Close', { closed: true }, 'Everyday is closed', { closed: false }],
 ])('%s can be undone, and the focus stays on the page', async (action, change, message, undo) => {
