@@ -302,9 +302,23 @@ export function updateTransactions(
   ids: string[],
   changes: TransactionChanges,
   by: ChangedBy,
-  { overwriteManual = false, keepProvenance = false } = {},
+  options?: UpdateOptions,
 ): string[] {
-  const { categoryId: _, ...withoutCategory } = changes;
+  return updateEach(db, new Map(ids.map((id) => [id, changes])), by, options);
+}
+
+interface UpdateOptions {
+  overwriteManual?: boolean;
+  keepProvenance?: boolean;
+}
+
+/** `updateTransactions` with changes of its own for each id, such as those of a file. */
+export function updateEach(
+  db: Db,
+  changes: Map<string, TransactionChanges>,
+  by: ChangedBy,
+  { overwriteManual = false, keepProvenance = false }: UpdateOptions = {},
+): string[] {
   return db.transaction((tx) => {
     const options: ChangeOptions = {
       by: keepProvenance ? null : by,
@@ -318,20 +332,24 @@ export function updateTransactions(
         .where(
           and(
             isNotNull(transactions.parentId),
-            inIds(transactions.parentId, ids),
+            inIds(transactions.parentId, changes.keys()),
             isNull(transactions.deletedAt),
           ),
         )
         .all()
         .map((row) => row.id),
     );
+    const ids = [...changes.keys()];
     const rows = tx.select().from(transactions).where(inIds(transactions.id, ids)).all();
-    const changesTags = changes.tagIds || changes.addTagIds || changes.removeTagIds;
+    const changesTags = [...changes.values()].some(
+      ({ tagIds, addTagIds, removeTagIds }) => tagIds || addTagIds || removeTagIds,
+    );
     const tags = changesTags ? readTags(tx, ids) : undefined;
     const changed = new Set<string>();
     const planned = rows.map((row) => {
       const isSplit = splits.has(row.id);
-      const wanted = isSplit && by !== 'manual' ? withoutCategory : changes;
+      const { categoryId, ...others } = changes.get(row.id) ?? {};
+      const wanted = isSplit && by !== 'manual' ? others : { ...others, categoryId };
       const change = planChange(row, tags?.get(row.id), wanted, options);
       if (!keepProvenance) checkSplit(row, isSplit, change.touched);
       if (change.touched.length > 0) changed.add(row.parentId ?? row.id);

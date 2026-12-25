@@ -15,6 +15,7 @@ import {
   createTransactions,
   type NewPart,
   setParts,
+  updateEach,
   updateTransactions,
 } from './transactions.ts';
 
@@ -609,4 +610,32 @@ it('adds more than fit in one statement as if they came one by one', () => {
   const wrong = [...Array.from({ length: 1200 }, base), { ...base(), accountId: 'nobody' }];
   expect(() => createTransactions(db, wrong, 'import')).toThrow();
   expect(db.select().from(transactions).all()).toHaveLength(count);
+});
+
+it('gives each transaction its own changes, or none of them any', () => {
+  const [one, two, split, same] = createTransactions(
+    db,
+    [base(), base(), { ...base(), parts: [{ amount: -600 }, { amount: -400 }] }, base()],
+    'import',
+  );
+  if (!one || !two || !split || !same) throw new Error('Nothing was added');
+  const changes = new Map([
+    [one.id, { categoryId: transfer }],
+    [two.id, { notes: 'Two', categoryId: food }],
+    [split.id, { notes: 'Split', categoryId: food }],
+    [same.id, {}],
+    ['gone', { notes: 'Nobody' }],
+  ]);
+  const changed = updateEach(db, changes, 'import');
+  expect(changed.toSorted()).toEqual([one.id, two.id, split.id].toSorted());
+  expect(read(one.id)).toMatchObject({ ...excluded, categoryId: transfer });
+  expect(read(two.id)).toMatchObject({ ...counted, notes: 'Two', categoryId: food });
+  expect(read(split.id)).toMatchObject({ notes: 'Split', categoryId: null });
+
+  const wrong = new Map([
+    [one.id, { notes: 'One' }],
+    [split.id, { amount: -1 }],
+  ]);
+  expect(() => updateEach(db, wrong, 'manual')).toThrow('split');
+  expect(read(one.id).notes).toBeNull();
 });
