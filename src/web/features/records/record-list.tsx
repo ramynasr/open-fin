@@ -10,7 +10,7 @@ import { Button } from '@/web/components/ui/button';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/web/components/ui/dropdown-menu';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/web/components/ui/input-group';
 import { noRows, pruneSelection, type RowSelection } from '@/web/lib/row-selection';
-import { type DialogProps, type RecordFeature, useDialogs } from './changes';
+import { type RecordFeature, type RecordFormProps, useDialogs } from './changes';
 import { DeleteDialog, MergeDialog, nouns, type TargetPickerProps } from './dialogs';
 import { RowMenu, UsageLink } from './parts';
 
@@ -37,9 +37,10 @@ interface RecordListProps<T extends ListedRecord> {
   /** Offers the records it is given true for. */
   picker: (props: TargetPickerProps, offers: (record: { id: string }) => boolean) => ReactNode;
   /** The dialog that edits a record. */
-  form: (record: T, props: DialogProps) => ReactNode;
+  form: (record: T, props: RecordFormProps) => ReactNode;
   mergeNote?: string;
-  deleteNote: string;
+  /** What a deletion means for what uses the record. */
+  consequence: (usage: Usage) => ReactNode;
   empty: ReactNode;
 }
 
@@ -56,10 +57,11 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
   const noun = nouns[feature];
   const label = feature === 'tags' ? 'Tags' : 'Payees';
 
-  const rows = useMemo(() => {
-    const wanted = foldText(search.trim());
-    return data?.filter(({ name }) => foldText(name).includes(wanted)) ?? [];
-  }, [data, search]);
+  const wanted = foldText(search.trim());
+  const rows = useMemo(
+    () => data?.filter(({ name }) => foldText(name).includes(wanted)) ?? [],
+    [data, wanted],
+  );
 
   const menu = (record: T) => (
     <RowMenu name={record.name}>
@@ -94,13 +96,25 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
     [columns],
   );
 
-  /** The row that had the focus is about to go, and would take it along. */
-  function focusList() {
-    list.current?.querySelector<HTMLElement>('[role=grid]')?.focus();
+  /** These rows are about to go, and the one that had the focus would take it along. */
+  function handleGone(...ids: string[]) {
+    // Without rows there is no grid either.
+    const isLeft = rows.some(({ id }) => !ids.includes(id));
+    const next = isLeft ? '[role=grid]' : 'input[type=search]';
+    list.current?.querySelector<HTMLElement>(next)?.focus();
   }
 
-  const existing = pruneSelection(selection, data?.map(({ id }) => id) ?? []);
-  const chosen = data?.filter(({ id }) => existing.kind === 'rows' && existing.ids.has(id)) ?? [];
+  function handleMerged(ids: string[]) {
+    setSelection(noRows);
+    handleGone(...ids);
+  }
+
+  // Of the rows in sight: a new name can take one out of what the search finds.
+  const existing = pruneSelection(
+    selection,
+    rows.map(({ id }) => id),
+  );
+  const chosen = rows.filter(({ id }) => existing.kind === 'rows' && existing.ids.has(id));
   const merging = shown?.name === 'merge' ? shown.records : [];
   const mergingIds = merging.map(({ id }) => id);
   const isOne = merging.length === 1;
@@ -181,7 +195,15 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
         )}
       />
       {shown?.name === 'edit' && (
-        <Fragment key={key}>{props.form(shown.record, dialogProps)}</Fragment>
+        <Fragment key={key}>
+          {props.form(shown.record, {
+            ...dialogProps,
+            onSaved: (name) => {
+              if (!foldText(name).includes(wanted)) handleGone(shown.record.id);
+            },
+            onMerged: () => handleMerged([shown.record.id]),
+          })}
+        </Fragment>
       )}
       {shown?.name === 'merge' && (
         <MergeDialog
@@ -197,10 +219,7 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
               toId,
             )
           }
-          onMerged={() => {
-            setSelection(noRows);
-            focusList();
-          }}
+          onMerged={(toId) => handleMerged(mergingIds.filter((id) => id !== toId))}
         />
       )}
       {shown?.name === 'delete' && (
@@ -210,9 +229,9 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
           feature={feature}
           record={shown.record}
           usage={() => props.usage(shown.record.id)}
-          consequence={({ transactions }) => transactions > 0 && <p>{props.deleteNote}</p>}
+          consequence={props.consequence}
           remove={() => props.remove(shown.record.id)}
-          onDeleted={focusList}
+          onDeleted={() => handleGone(shown.record.id)}
         />
       )}
     </div>

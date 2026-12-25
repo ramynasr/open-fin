@@ -105,6 +105,63 @@ it('merges several into one, and leaves out what a search hides', async () => {
   );
 });
 
+it('leaves out a selected row whose new name is out of the search', async () => {
+  let rows = list;
+  const changes = openPage('/settings/payees', ({ method, body }) => {
+    if (method === 'GET') return rows;
+    if (method === 'PATCH')
+      rows = rows.map((row) => (row.id === bakery ? { ...row, ...(body as object) } : row));
+    return null;
+  });
+  fireEvent.change(await screen.findByRole('searchbox', { name: 'Search payees' }), {
+    target: { value: 'r' },
+  });
+  for (const name of ['Harbour Bakery', 'Northside Fuel']) {
+    fireEvent.click(await screen.findByRole('checkbox', { name: `Select ${name}` }));
+  }
+  await act('Harbour Bakery', 'Edit…');
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), {
+    target: { value: 'Quay Loaf' },
+  });
+  press('Save');
+  await waitFor(() => expect(names()).toEqual(['Northside Fuel']));
+  const merge = screen.getByRole<HTMLButtonElement>('button', { name: 'Merge into one…' });
+  expect(merge.disabled, 'one alone').toBe(true);
+  expect(screen.queryByText(/not shown/)).toBeNull();
+  expect(changes).toHaveLength(1);
+});
+
+it('says that another change is lost when the owner merges instead', async () => {
+  const taken = { id: northside, name: 'Northside Fuel' };
+  openPage('/settings/payees', ({ method }) =>
+    method === 'GET' ? list : refusal(409, 'name_taken', '“Northside Fuel” already exists', taken),
+  );
+  const ask = async () => {
+    press('Save');
+    fireEvent.click(await screen.findByRole('button', { name: 'Merge into Northside Fuel…' }));
+    return (await screen.findByRole('alertdialog')).textContent;
+  };
+  await act('Quiet Kiosk', 'Edit…');
+  const name = await screen.findByRole('textbox', { name: 'Name' });
+  fireEvent.change(name, { target: { value: 'northside fuel' } });
+  expect(await ask()).not.toContain('your other changes');
+  const question = within(screen.getByRole('alertdialog'));
+  fireEvent.click(question.getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  await choose(/^Default category/, /^Fuel/);
+  expect(await ask()).toContain(
+    'Quiet Kiosk disappears. Northside Fuel stays as it is, without your other changes. This',
+  );
+});
+
+it('says that rules lose what they do with a deleted payee', async () => {
+  open({ rules: 1 });
+  await act('Quiet Kiosk', 'Delete…');
+  expect(await screen.findByText('Used by 1 rule.')).toBeTruthy();
+  expect(screen.getByText(/^Rules that give this payee stop doing so/)).toBeTruthy();
+  expect(screen.queryByText(/^Those transactions stay/)).toBeNull();
+});
+
 it('says what happens to the transactions of a deleted payee', async () => {
   const changes = open({ transactions: 12, rules: 2 });
   await act('Harbour Bakery', 'Delete…');

@@ -41,7 +41,12 @@ export function TagsPage() {
         merge={mergeTags}
         picker={(target, offers) => <SingleTagPicker label="Tag" {...target} offers={offers} />}
         form={(tag, dialog) => <TagForm tag={tag} {...dialog} />}
-        deleteNote="Those transactions stay, without this tag."
+        consequence={({ transactions, rules }) => (
+          <>
+            {transactions > 0 && <p>Those transactions stay, without this tag.</p>}
+            {rules > 0 && <p>Rules that add this tag stop doing so. What else they do stays.</p>}
+          </>
+        )}
         empty={
           <EmptyState
             icon={Tag}

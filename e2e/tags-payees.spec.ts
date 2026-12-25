@@ -73,6 +73,23 @@ test.describe('tags', () => {
     expect(transactionsWith(freshApp.databasePath, { tagIds: [halifax] })).toEqual(both);
   });
 
+  test('the keyboard stays in the list after a merge that a taken name led to', async ({
+    page,
+    consoleErrors,
+  }) => {
+    await act(page, 'Trip: Seattle', 'Edit…');
+    const form = page.getByRole('dialog', { name: 'Edit tag' });
+    await form.getByRole('textbox', { name: 'Name' }).fill('trip: halifax');
+    await form.getByRole('button', { name: 'Save' }).press('Enter');
+    await form.getByRole('button', { name: 'Merge into Trip: Halifax…' }).press('Enter');
+    expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 409')]);
+    const question = page.getByRole('alertdialog');
+    await question.getByRole('button', { name: 'Merge' }).press('Enter');
+    await expect(form).toHaveCount(0);
+    await expect(actions(page, 'Trip: Seattle')).toHaveCount(0);
+    await expect(page.getByRole('grid', { name: 'Tags' })).toBeFocused();
+  });
+
   test('a new tag gets a name of its own', async ({ page, consoleErrors }) => {
     await page.getByRole('button', { name: 'Add tag' }).press('Enter');
     const form = page.getByRole('dialog', { name: 'Add a tag' });
@@ -126,6 +143,7 @@ test.describe('payees', () => {
     await expect(merge).toHaveCount(0);
 
     await expect(page.getByText(/^No payee matches/)).toBeVisible();
+    await expect(search(page), 'the only row is gone').toBeFocused();
     await search(page).fill('marmot');
     await expect(usage(page, cafe)).toHaveText(asText(both.size));
     const kept = transactionsWith(freshApp.databasePath, { payeeIds: ids.slice(0, 1) });
@@ -151,6 +169,19 @@ test.describe('payees', () => {
     await question.getByRole('button', { name: 'Merge' }).press('Enter');
     await expect(form).toHaveCount(0);
     await expect(page.getByText(/^No payee matches/)).toBeVisible();
+    await expect(search(page)).toBeFocused();
+  });
+
+  test('the keyboard goes on in the search when the only row it shows is deleted', async ({
+    page,
+  }) => {
+    await search(page).fill(iceCream);
+    await act(page, iceCream, 'Delete…');
+    const question = page.getByRole('dialog', { name: `Delete ${iceCream}?` });
+    await question.getByRole('button', { name: 'Delete payee' }).press('Enter');
+    await expect(question).toHaveCount(0);
+    await expect(page.getByText(/^No payee matches/)).toBeVisible();
+    await expect(search(page)).toBeFocused();
   });
 
   test('a renamed payee keeps its transactions', async ({ page, freshApp }) => {
@@ -163,6 +194,8 @@ test.describe('payees', () => {
     await choose(page, /^Default category: /, 'Dining');
     await form.getByRole('button', { name: 'Save' }).press('Enter');
     await expect(form).toHaveCount(0);
+    await expect(page.getByText(/^No payee matches/)).toBeVisible();
+    await expect(search(page)).toBeFocused();
     await search(page).fill('corner');
     await expect(usage(page, 'Marmot Corner')).toHaveText(asText(before.size));
     await expect(page.getByText(/^Dining/)).toBeVisible();

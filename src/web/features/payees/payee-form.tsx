@@ -9,21 +9,29 @@ import { CategoryPicker } from '@/web/components/category-picker';
 import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
 import { api, send } from '@/web/lib/api';
-import { type DialogProps, useRecordChange } from '../records/changes';
+import { type RecordFormProps, useRecordChange } from '../records/changes';
 import { formErrors, NameField } from '../records/dialogs';
 import { mergePayees } from './api';
 
 const schema = z.object({ name: recordName, defaultCategoryId: idSchema.nullable() });
 
 /** Give it another `key` each time it opens. */
-export function PayeeForm({ payee, ...dialog }: DialogProps & { payee: PayeeItem }) {
+export function PayeeForm({
+  payee,
+  onSaved,
+  onMerged,
+  ...dialog
+}: RecordFormProps & { payee: PayeeItem }) {
   const { id, name, defaultCategoryId } = payee;
-  const { control, formState, handleSubmit } = useForm<z.infer<typeof schema>>({
+  const { control, formState, getValues, handleSubmit } = useForm<z.infer<typeof schema>>({
     defaultValues: { name, defaultCategoryId },
     resolver: zodResolver(schema),
   });
   const close = () => dialog.onOpenChange(false);
-  const change = useRecordChange('payees', close);
+  const change = useRecordChange('payees', () => {
+    close();
+    onSaved?.(getValues('name'));
+  });
   return (
     <FormDialog
       {...dialog}
@@ -46,7 +54,11 @@ export function PayeeForm({ payee, ...dialog }: DialogProps & { payee: PayeeItem
             saveError={change.error}
             self={payee}
             merge={(toId) => mergePayees([id], toId)}
-            onMerged={close}
+            hasOtherChanges={Boolean(formState.dirtyFields.defaultCategoryId)}
+            onMerged={() => {
+              close();
+              onMerged?.();
+            }}
           />
         )}
       />

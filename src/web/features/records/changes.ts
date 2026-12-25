@@ -36,6 +36,12 @@ export interface DialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
+/** What the form of a tag or payee takes, for a list to see to its rows afterwards. */
+export interface RecordFormProps extends DialogProps {
+  onSaved?: (name: string) => void;
+  onMerged?: () => void;
+}
+
 const clash = z.object({ id: z.string(), name: z.string() });
 
 /** The record that has the name already, when that is why a change was refused. */
