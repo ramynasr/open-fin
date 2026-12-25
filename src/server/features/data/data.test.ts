@@ -152,6 +152,28 @@ it('does not list the records in use as replaced, after a server was cut off bef
 });
 
 describe('restoring', () => {
+  it('brings back the preferences and when to give notices', async () => {
+    const { app, call, upload, backup } = fileApp();
+    const notices = requester(app, '/api/notifications/settings');
+    const read = async () => [
+      (await call('GET', '/preferences')).body,
+      (await notices('GET', '')).body,
+    ];
+    const [{ id: kind, isOn }] = (await notices('GET', '')).body.kinds;
+    await call('PATCH', '/preferences', { currency: 'USD', hideAmounts: true });
+    expect((await notices('PATCH', '', { isPaused: true })).status).toBeLessThan(300);
+    expect((await notices('PATCH', `/${kind}`, { isOn: !isOn })).status).toBeLessThan(300);
+    const before = await read();
+    const file = await backup();
+    await call('PATCH', '/preferences', { currency: 'CAD', hideAmounts: false });
+    await notices('PATCH', '', { isPaused: false });
+    await notices('PATCH', `/${kind}`, { isOn });
+    expect(await read()).not.toEqual(before);
+    const { id } = await (await upload(file)).json();
+    expect((await call('POST', `/restore/${id}`)).status).toBe(204);
+    expect(await read()).toEqual(before);
+  });
+
   it('brings the records back, keeps those it replaced, and can go back to them', async () => {
     const { db, live, app, call, upload, backup, names, leftovers } = fileApp();
     const account = addAccount(db, { name: 'Before' });
