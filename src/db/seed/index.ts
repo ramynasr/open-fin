@@ -3,6 +3,7 @@ import { readEnv } from '../../server/env.ts';
 import { today as currentDate } from '../../shared/dates.ts';
 import { closeDatabase, type Db, openDatabase } from '../client.ts';
 import { seedBase } from './base.ts';
+import { seedRules } from './rules.ts';
 
 export interface SeedContext {
   db: Db;
@@ -18,7 +19,10 @@ export interface SeedModule {
 }
 
 /** Run in this order. A later module can look up what the earlier ones made. */
-const seedModules: SeedModule[] = [{ name: 'base', run: seedBase }];
+const seedModules: SeedModule[] = [
+  { name: 'base', run: seedBase },
+  { name: 'rules', run: seedRules },
+];
 
 /** Each module draws its own numbers, so that adding one leaves the data of the others as it is. */
 export function randomFor(name: string): () => number {
