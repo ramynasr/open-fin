@@ -7,6 +7,7 @@ import {
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Filter } from '@/shared/filters';
+import { searchParams } from '@/web/lib/search-params';
 import { Held, renderWithReference, testId } from '@/web/lib/testing';
 import { useUrlFilter } from '@/web/lib/url-filter';
 import { FilterBar, type FilterBarProps } from './filter-bar';
@@ -160,7 +161,11 @@ function UrlPage() {
 
 it('keeps the filter in the URL beside the other search params', async () => {
   const history = createMemoryHistory({ initialEntries: ['/?view=grid&status=pending'] });
-  const router = createRouter({ routeTree: createRootRoute({ component: UrlPage }), history });
+  const router = createRouter({
+    routeTree: createRootRoute({ component: UrlPage }),
+    history,
+    ...searchParams,
+  });
   // biome-ignore lint/suspicious/noExplicitAny: not the router the app registers
   render(<RouterProvider router={router as any} />);
   const shown = () => screen.getByRole('status').textContent;
@@ -168,7 +173,7 @@ it('keeps the filter in the URL beside the other search params', async () => {
 
   await act(async () => press('Set'));
   expect(shown()).toBe('{"text":"2026","untagged":true}');
-  expect(history.location.search).toBe('?view=grid&q=%222026%22&tag=none');
+  expect(history.location.search).toBe('?view=grid&q=2026&tag=none');
 
   await act(async () => press('Clear'));
   expect(history.location.search).toBe('?view=grid');

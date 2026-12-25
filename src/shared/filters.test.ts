@@ -70,11 +70,6 @@ describe('a filter in the URL', () => {
     expect(tidyFilter({ exclude: ['payees'], payeeIds: [], untagged: false })).toEqual({});
   });
 
-  it('reads the numbers and booleans a router makes of text', () => {
-    expect(filterFromParams({ q: 2026 })).toEqual({ text: '2026' });
-    expect(filterFromParams({ q: true, page: 3 })).toEqual({ text: 'true' });
-  });
-
   it.each([
     'account=everyday',
     'date=2026-02-30..',

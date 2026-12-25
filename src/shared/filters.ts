@@ -159,8 +159,7 @@ function readParams(values: Record<string, unknown>): { filter: Filter; unreadab
   for (const [name, { read }] of Object.entries(params)) {
     const value = values[name];
     if (value === undefined) continue;
-    // The router turns text such as "2026" and "true" into a number and a boolean.
-    const part = typeof value === 'object' ? null : read(String(value));
+    const part = typeof value === 'string' ? read(value) : null;
     const { data } = filterSchema.safeParse(part);
     if (!data) unreadable.push(name);
     else {
