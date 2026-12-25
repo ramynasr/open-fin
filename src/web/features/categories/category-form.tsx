@@ -16,7 +16,7 @@ import { api, send } from '@/web/lib/api';
 import { kindLabels } from '@/web/lib/kind-labels';
 import { clashIn, type DialogProps, useRecordChange } from '../records/changes';
 import { formErrors, NameField } from '../records/dialogs';
-import { mergeCategory, usePlanNote } from './api';
+import { useMerge } from './api';
 
 export type CategoryTree = ReturnType<typeof treeOf<CategoryItem>>;
 
@@ -76,9 +76,9 @@ export function CategoryForm(props: CategoryFormProps) {
   // Two at the top level can be of different kinds, which cannot be merged.
   const canMerge =
     !isSystem && tree.byId.get(clashIn(change.error)?.id ?? '')?.kind === category?.kind;
-  const planNote = usePlanNote(
+  const { merge, planNote } = useMerge(
     category ?? { id: '', name: '' },
-    Boolean(category && canMerge && clashIn(change.error)),
+    dialog.open && Boolean(category && canMerge && clashIn(change.error)),
   );
 
   return (
@@ -104,7 +104,7 @@ export function CategoryForm(props: CategoryFormProps) {
             self={canMerge ? category : undefined}
             hasOtherChanges={hasOtherChanges}
             mergeNote={planNote}
-            merge={(toId) => mergeCategory(category?.id ?? '', toId)}
+            merge={merge}
             onMerged={(toId) => {
               close();
               onMerged?.(toId);

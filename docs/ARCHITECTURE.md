@@ -1291,6 +1291,9 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   `refunds`: `net` takes them off their group, `separate` leaves them out of the amounts and gives them
   as a figure of their own. For net income only `spending` changes with it: `amount` is what was left,
   refunds included, either way. Money paid back out of an income always nets against that income.
+- **The server decides which day it is.** The answers of `/api/reports`, its `/detail` and `/summary`, and
+  `/api/spending` have it as `today`. A page works with that and not with its own clock, which only
+  stands in until the first answer: `dayOf(report)`.
 - Lines outside the range are left out, so several reports can come from one read of a longer range.
   Give `reportLines` the same range then, as its last argument.
 - A range of more than 240 periods is shown from its first line to its last. By day, that is more than

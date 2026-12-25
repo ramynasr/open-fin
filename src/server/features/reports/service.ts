@@ -56,7 +56,8 @@ export function readReport(
   const build = (dates?: ReportRange) => {
     const { lines, range } = readLines(db, config, filter);
     const periods = periodsShown(lines, config.bucket, dates ?? range, { on, since });
-    return { ...buildReport(lines, config, reference, dates ?? range, periods), since };
+    const report = buildReport(lines, config, reference, dates ?? range, periods);
+    return { ...report, since, today: on };
   };
   if (!compare) return build();
 
