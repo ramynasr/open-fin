@@ -15,6 +15,7 @@ import { fail } from '../../lib/errors.ts';
 import { createTransaction } from '../../lib/transactions.ts';
 import { isWhileClosed } from './closed-accounts.ts';
 import { isAfterEnd, isOver, type SeriesRow } from './generate.ts';
+import { type Paid, payOtherSide } from './other-side.ts';
 import { findAccount, transferCategory } from './series.ts';
 import { forgetPayments, payOccurrences, refuse, settle, unrefuse } from './settle.ts';
 
@@ -98,12 +99,10 @@ export function restoreOccurrence(db: Db, id: string): string[] {
   });
 }
 
-/** Adds the transaction that pays it, as if the owner had entered it by hand. */
-export function payOccurrence(
-  db: Db,
-  id: string,
-  { date, amount }: OccurrencePayment,
-): { transactionId: string } {
+/**
+ * Adds the transaction that pays it, as if the owner had entered it by hand. A transfer also arrives.
+ */
+export function payOccurrence(db: Db, id: string, { date, amount }: OccurrencePayment): Paid {
   return db.transaction((tx) => {
     const { occurrence, of } = find(tx, id, 'open');
     checkDirection(of.kind, amount);
@@ -123,7 +122,7 @@ export function payOccurrence(
       'manual',
     );
     payOccurrences(tx, [{ transactionId: transaction.id, occurrenceId: id }]);
-    return { transactionId: transaction.id };
+    return payOtherSide(tx, transaction, of);
   });
 }
 

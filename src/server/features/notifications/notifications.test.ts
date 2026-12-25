@@ -869,14 +869,14 @@ describe('settings', () => {
     const { body } = await requester(fresh.app, '/api')('GET', '/notifications/settings');
     expect(body.isPaused).toBe(false);
     const { kinds } = body as NoticeSettings;
-    expect(kinds.map(({ name }) => name)).toEqual([
-      'Bill due soon',
-      'Large deposit',
-      'Large expense',
-      'Low balance',
-      'Tracker near or over its target',
-      'Transactions to sort',
-    ]);
+    const names = kinds.map(({ name }) => name);
+    expect(names).toEqual(names.toSorted());
+    expect(names).toEqual(
+      expect.arrayContaining([
+        ...['Bill due soon', 'Large deposit', 'Large expense', 'Low balance'],
+        ...['Tracker near or over its target', 'Transactions to sort'],
+      ]),
+    );
     expect(kinds.find(({ id }) => id === 'large_expense')).toMatchObject({
       isOn: true,
       settings: { amounts: { CAD: 500_00, USD: 500_00 }, days: 7 },

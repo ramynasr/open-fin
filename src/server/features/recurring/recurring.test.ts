@@ -11,6 +11,7 @@ import type {
   RecurringList,
   Series,
   SeriesCreate,
+  TransactionLinks,
 } from '../../../shared/recurring.ts';
 import { monthsAhead, totalRanges } from '../../../shared/recurring.ts';
 import { changePreferences } from '../../lib/preferences.ts';
@@ -474,18 +475,19 @@ describe('one occurrence', () => {
     expect(again).toMatchObject({ status: 409, body: { error: { code: 'is_paid' } } });
   });
 
-  it('is marked as paid for a transfer on the side it leaves, out of plan and reports', async () => {
+  it('is marked as paid for a transfer out of plan and reports, on both sides', async () => {
     addCategory(db, 'Moves', { kind: 'transfer', systemKey: 'transfer' });
     const savings = addAccount(db, { name: 'Savings', type: 'savings' }).id;
     const { categoryId } = await create({ kind: 'transfer', toAccountId: savings });
     const { id } = await at('2026-03-15');
     await call('POST', `/occurrences/${id}/pay`, { date: today, amount: -100_000 });
+    const isOut = {
+      ...{ categoryId, excludeFromPlan: true, excludeFromReports: true },
+      derivedExclusions: ['excludeFromPlan', 'excludeFromReports'],
+    };
     expect(db.select().from(transactions).all()).toMatchObject([
-      {
-        ...{ accountId, categoryId, amount: -100_000 },
-        ...{ excludeFromPlan: true, excludeFromReports: true },
-        derivedExclusions: ['excludeFromPlan', 'excludeFromReports'],
-      },
+      { ...isOut, accountId, amount: -100_000 },
+      { ...isOut, accountId: savings, amount: 100_000 },
     ]);
   });
 
@@ -664,6 +666,46 @@ describe('one occurrence', () => {
 
     await call('POST', `/occurrences/${id}/link`, { transactionId: first.id });
     expect(await offered()).toEqual(everything.slice(1));
+  });
+
+  it('offers a transaction the nearest open occurrence of each series', async () => {
+    const rentId = (await create({ matchMode: 'exact' })).id;
+    const other = { payeeName: 'Tin Walrus Internet', matchMode: 'exact' as const };
+    const internetId = (
+      await create({
+        ...other,
+        startDate: '2026-03-19',
+        schedule: { every: 'month', interval: 1, days: [19] },
+        amount: -500,
+      })
+    ).id;
+    await create({ ...other, kind: 'income', amount: 500 });
+    await create({ ...other, accountId: addAccount(db, { name: 'US', currency: 'USD' }).id });
+    const id = pay('2026-05-20', -7);
+    const links = async () => (await call('GET', `/transactions/${id}`)).body as TransactionLinks;
+    const summary = ({ open }: TransactionLinks) =>
+      open.map(({ seriesId, dueDate }) => [seriesId, dueDate]);
+    // Rent is not nearer, but it is of the same payee.
+    expect(summary(await links())).toEqual([
+      [rentId, '2026-05-15'],
+      [internetId, '2026-05-19'],
+    ]);
+    const [first] = (await links()).open;
+    await call('POST', `/occurrences/${first?.id}/link`, { transactionId: id });
+    expect(await links()).toMatchObject({ paid: { id: first?.id, amount: -7 }, open: [] });
+    expect((await call('GET', `/transactions/${first?.id}`)).status).toBe(404);
+  });
+
+  it('offers a transaction no date of a closed account, but still what was due before', async () => {
+    const card = addAccount(db, { name: 'Card', type: 'credit_card' }).id;
+    const weekly = { every: 'week', interval: 1 } as const;
+    await create({ accountId: card, startDate: '2026-03-04', schedule: weekly });
+    const id = pay('2026-03-18', -7);
+    const nearest = async () =>
+      ((await call('GET', `/transactions/${id}`)).body as TransactionLinks).open[0]?.dueDate;
+    expect(await nearest()).toBe('2026-03-18');
+    await requester(app, '/api/accounts')('PATCH', `/${card}`, { closed: true });
+    expect(await nearest()).toBe('2026-03-04');
   });
 });
 
