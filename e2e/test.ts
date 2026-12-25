@@ -57,10 +57,11 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
 
   baseURL: ({ app }, use) => use(app.url),
 
-  // biome-ignore lint/correctness/noEmptyPattern: Playwright requires a destructured argument
-  freshApp: async ({}, use) => {
+  freshApp: async ({ page }, use) => {
     const app = await startApp();
     await use(app);
+    // A page that is still loading something would log that the app is gone.
+    await page.close();
     await app.stop();
   },
 
