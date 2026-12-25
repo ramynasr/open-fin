@@ -201,8 +201,9 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   the net at the foot is the net of a report with the same filter only when no excluded line matches.
 
 **Writing transactions.** Never insert or update `transactions` directly. Use
-`createTransaction`, `updateTransactions` and `setParts` from `src/server/lib/transactions.ts`, and
-say who makes the change: `manual`, `rule` or `import`. They keep these rules:
+`createTransaction` (`createTransactions` for many), `updateTransactions` and `setParts` from
+`src/server/lib/transactions.ts`, and say who makes the change: `manual`, `rule` or `import`. They
+keep these rules:
 
 - `manual_fields` lists what the owner set by hand: payee, category, tags, notes, reviewed and each
   of the two exclusions. Changes by a rule or an import skip those fields, unless `overwriteManual`

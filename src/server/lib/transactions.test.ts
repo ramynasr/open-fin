@@ -10,7 +10,13 @@ import {
   transfers,
 } from '../../db/schema/index.ts';
 import { addAccount, addCategory, addPayee, addTag, createTestDb } from './testing.ts';
-import { createTransaction, type NewPart, setParts, updateTransactions } from './transactions.ts';
+import {
+  createTransaction,
+  createTransactions,
+  type NewPart,
+  setParts,
+  updateTransactions,
+} from './transactions.ts';
 
 let db: Database;
 let accountId: string;
@@ -536,4 +542,26 @@ describe('changing many at once', () => {
     expect(prepare.mock.calls.length).toBeLessThan(12);
     expect(ids.map(tagsOf)).toEqual(ids.map(() => [tag]));
   });
+});
+
+it('adds many at once like one by one, or none of them', () => {
+  const externalIds = [{ source: 'file', externalId: '1' }];
+  const parts = [{ amount: -600, categoryId: food }, { amount: -400 }];
+  const tagIds = [addTag(db, 'Trip').id];
+  const rows = createTransactions(
+    db,
+    [
+      { ...base(), categoryId: transfer },
+      { ...base(), parts, tagIds },
+      { ...base(), externalIds },
+    ],
+    'import',
+  );
+  expect(rows).toMatchObject([{ ...excluded, categorySource: 'import' }, counted, counted]);
+  const [, split] = rows;
+  expect(partsOf(split?.id ?? '')).toMatchObject(parts);
+  expect(tagsOf(split?.id ?? '')).toEqual(tagIds);
+  // The id is taken, so the first of the two is not added either.
+  expect(() => createTransactions(db, [base(), { ...base(), externalIds }], 'import')).toThrow();
+  expect(db.select().from(transactions).all()).toHaveLength(5);
 });

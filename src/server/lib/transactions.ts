@@ -83,16 +83,23 @@ const manualFieldOf: { [key in keyof TransactionChanges]?: ManualField } = {
  * an exclusion that is given, even `false`, takes the place of the one a transfer gets.
  */
 export function createTransaction(db: Db, values: NewTransaction, by: ChangedBy): Row {
-  const { parts = [], externalIds = [], ...own } = values;
+  return createTransactions(db, [values], by)[0] as Row;
+}
+
+/** `createTransaction` for many, such as those of a file, in the order given. Adds all or none. */
+export function createTransactions(db: Db, list: NewTransaction[], by: ChangedBy): Row[] {
   return db.transaction((tx) => {
-    const row = insertRow(tx, own, by, readCategoryTree(tx));
-    const { id: transactionId, accountId } = row;
-    for (const known of externalIds) {
-      tx.insert(transactionExternalIds)
-        .values({ ...known, accountId, transactionId })
-        .run();
-    }
-    return parts.length > 0 ? setParts(tx, transactionId, parts, by) : row;
+    const tree = readCategoryTree(tx);
+    return list.map(({ parts = [], externalIds = [], ...own }) => {
+      const row = insertRow(tx, own, by, tree);
+      const { id: transactionId, accountId } = row;
+      for (const known of externalIds) {
+        tx.insert(transactionExternalIds)
+          .values({ ...known, accountId, transactionId })
+          .run();
+      }
+      return parts.length > 0 ? setParts(tx, transactionId, parts, by) : row;
+    });
   });
 }
 
