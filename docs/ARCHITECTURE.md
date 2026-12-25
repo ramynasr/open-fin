@@ -1465,6 +1465,8 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   refusal leaves the payment alone. What it adds is announced in `newIds`, like any entry by hand. In a
   closed account nothing is added. The answer says in `undo` what to take back besides the payment.
   Matching links no other side, which is left to the suggestions.
+- **A credit that is an expected refund** pays nothing here: matching passes it by, and linking it is a 409
+  `already_linked`.
 - **Matching** is `settle(db)`, in the phase `match` of `transactions.changed` and `daily`. It looks at
   all open occurrences, so it needs no list of what changed and may run at any time. Rules are in
   `matching.ts` and in `amountFits` of `src/shared/recurring.ts`: same payee, same account, 10 days, the
@@ -1541,7 +1543,9 @@ and the web app never works one out.
 - **Running short** (`shortfall`) is the first day an account ends below zero, or a credit account past
   its limit. A loan, and a card without a limit, never does.
 - When `horizon` is before the end of the range, repeating items are missing after it. The page says so.
-- **To add a source**, such as refunds that are expected: add a member to `ExpectedEvent` in
+- **An expected refund** counts as money in on its day, or as due today once that is over, like anything else
+  overdue. In a closed account it counts nothing. See "Refunds".
+- **To add a source**: add a member to `ExpectedEvent` in
   `src/shared/calendar.ts`, read its events in `readProjection`, and say what it is in
   `src/web/features/calendar/event-text.tsx`. The engine stays as it is.
 - A request reads the balances once with `balancesOf(db, accountIds, dates)`, the occurrences once with
@@ -1555,10 +1559,11 @@ another one with 422 (`unusual_year`): a mistyped year would ask for thousands o
 
 - **Each thing is there once.** An open or dismissed occurrence stands on its due date, also when it is
   overdue. A paid one stands on the day it was paid, as its transaction, with the name of its series.
+- **An expected refund** stands on its expected day, and once received only as its transaction.
 - **Transactions** are those of the register for the same day and accounts, so the link to it shows exactly
   them: a split once, nothing deleted, hidden and closed accounts included.
-- **Totals** are of transactions and open occurrences, per currency (`counted`). Those of transactions are
-  the register's: a split counts line by line, so 50.00 in and 3.00 out, not 47.00 in. Two things differ.
+- **Totals** are of transactions, open occurrences and expected refunds, per currency (`counted`). Those of
+  transactions are the register's: a split counts line by line, so 50.00 in and 3.00 out, not 47.00 in. Two things differ.
   Dismissed occurrences do not count, nor does what moves between two of the chosen accounts and cancels
   out there. Between currencies nothing cancels out, so there both sides count. Days outside the month have
   totals of their own and are not in those of the month.
@@ -1578,6 +1583,30 @@ another one with 422 (`unusual_year`): a mistyped year would ask for thousands o
 - As above, nothing falls due when an account of the series is closed, only the side of the amount counts
   when the accounts have different currencies, and the page says when `horizon` is before the end of the
   month.
+
+## Refunds
+
+Money the owner waits for: `GET /api/refunds` lists it, and the same path adds, changes and deletes. The
+contract is `src/shared/refunds.ts`.
+
+- **The amount** is above zero and in the currency of the account. Another account in another currency needs
+  the amount along with it (422 `other_currency`).
+- **Received is not stored** but read from the credit (`readRefunds`): a transaction that is not deleted, is
+  money in, and is in the currency of the refund. So a refund is expected again while its credit is deleted,
+  and received once that is restored. The column `status` is not used. Overdue is an expected one after its
+  day.
+- **Only the owner links a credit** (`POST /:id/link`). `GET /:id/suggestions` offers up to five: money in, in the
+  same account, at most 90 days from the expected day, of the same payee or of exactly the amount. They go
+  by payee, then amount, then day. The owner can also link any other credit in that currency.
+- **One credit is one thing**: not a part of a split, not the side of a transfer, not what pays a recurring
+  item, and not two refunds. The amounts may differ.
+- **Linking changes nothing in the credit**, with one exception: with `fileCredit` one without a category gets
+  that of the refund, as a choice of the owner. Unlinking leaves it.
+- **A `version`** goes with each change and link. An outdated one is a 409 `refund_changed`. One that was
+  received has to be unlinked before it can be changed.
+- Deleting a refund leaves its transaction. Deleting an account deletes the refunds expected in it. Those of a
+  closed account stay, for a credit from before it was closed.
+- To count what is still to come, use `listExpected(db, today)`.
 
 ## Comparing periods
 
