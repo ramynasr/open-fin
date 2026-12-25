@@ -489,12 +489,12 @@ So rules do run again when a pending row clears, on the text the bank posts, but
 chose the first time stays.
 
 *After saving*, outside the database transaction, emit `transactions.changed` once for the batch, with
-`source: 'import'` or `'sync'`, never with `isNew`, and with `ruleIds`: those on the draft of every new
-row and those that `fillFromDraft` returned for every match, one after another with repeats, which is
-how they are counted. Rules do not run on this event,
-except for what the owner has just entered (`isNew`), and then only those with `applyToManual`. That
-includes the other side of a transfer when it is made along with the entry, but not one that was there
-already. An edit never runs them: it would bring back a tag that the owner has just taken off.
+`source: 'import'` or `'sync'`, never with `newIds`, and with `ruleIds`: those on the draft of every new
+row and those that `fillFromDraft` returned for every match, one after another with repeats, which is how
+they are counted. Rules do not run on this event, except on what the owner has just entered (`newIds`),
+and then only those with `applyToManual`. That includes the other side of a transfer when it is made
+along with the entry, but not one that was there already, which is only in `transactionIds`. An edit
+never runs them: it would bring back a tag that the owner has just taken off.
 
 *Undoing an import* does not lower `match_count`. It says how often a rule was of use, not how many
 transactions it stands for now. Emit `transactions.changed` without `ruleIds`.

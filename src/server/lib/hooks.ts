@@ -46,8 +46,11 @@ export interface HookEvents {
     transactionIds: string[];
     /** What made the change, so that a listener can tell its own work from the owner's. */
     source: 'manual' | 'import' | 'sync' | 'rule' | 'recurring';
-    /** The owner has just entered them. Rules for entries by hand run now, and never on an edit. */
-    isNew?: boolean;
+    /**
+     * Those of them that the owner has just entered. Rules for entries by hand run on these now, and
+     * never on an edit.
+     */
+    newIds?: string[];
     /**
      * The rules to count, one after another with repeats: `ruleIds` of each draft that became a new
      * row, and what `fillFromDraft` returned for each that matched one.

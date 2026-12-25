@@ -1,8 +1,13 @@
 import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../../../db/client.ts';
-import { transactions as table, transferRejections, transfers } from '../../../db/schema/index.ts';
-import { addDays } from '../../../shared/dates.ts';
+import {
+  payees,
+  transactions as table,
+  transferRejections,
+  transfers,
+} from '../../../db/schema/index.ts';
+import { addDays, today } from '../../../shared/dates.ts';
 import { newId } from '../../../shared/ids.ts';
 import type { Transaction } from '../../../shared/transactions.ts';
 import type {
@@ -545,7 +550,28 @@ describe('rules on a side of a transfer', () => {
     });
     for (const entered of made) expect(entered).toMatchObject(sideOfRule);
     expect(await read(there)).toMatchObject({ categoryId: move, ...leftOut, tagIds: [] });
-    expect(heard).toEqual([[made[0]?.id], [there], [made[1]?.id], [part]]);
+    // One event for each entry, with both sides.
+    const idsOf = (index: number, other: string) => [made[index]?.id ?? '', other].toSorted();
+    expect(heard).toEqual([idsOf(0, there), idsOf(1, part)]);
+  });
+
+  it('is told once about a side that also turns out to pay a bill', async () => {
+    const date = today();
+    const pay = {
+      ...{ kind: 'income', payeeName: 'Quay Office', amount: 5000, accountId: savings },
+      ...{ schedule: { every: 'day', interval: 60 }, startDate: date },
+    };
+    await call('POST', 'recurring', pay, 201);
+    const payeeId = db.select().from(payees).where(eq(payees.name, 'Quay Office')).get()?.id;
+    // Nobody was told about it, so it is matched when the next thing happens.
+    const there = add(savings, 5000, { date, payeeId });
+    let entered: Transaction | undefined;
+    const heard = await heardDuring(async () => {
+      const entry = { date, accountId: everyday, amount: -5000, transfer: { lineId: there } };
+      entered = await call('POST', 'transactions', entry, 201);
+    });
+    expect(stored(there)?.recurringOccurrenceId).toBeTruthy();
+    expect(heard).toEqual([[entered?.id, there].toSorted()]);
   });
 });
 
