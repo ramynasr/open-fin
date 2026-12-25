@@ -177,6 +177,8 @@ describe('the plan of a month', () => {
     expect(await leading()).toEqual(['USD']);
     spend('2026-05-02', -100);
     expect(await leading()).toEqual(['CAD', 'USD']);
+    await ok('PATCH', '/data/preferences', { currency: 'USD' });
+    expect(await leading()).toEqual(['USD', 'CAD']);
     const empty = requester(testAppWithDollars(), '/api');
     expect((await empty('GET', '/plan')).body.currencies).toMatchObject([
       { currency: 'USD', isEmpty: true },
@@ -319,6 +321,36 @@ describe('bills and income', () => {
     const link = eq(transactions.recurringOccurrenceId, bill);
     const payment = db.select().from(transactions).where(link).get()?.id ?? '';
     expect(refusal(await mark(payment, 'bill'))).toEqual([422, 'in_series']);
+  });
+
+  it('offers a mark only where the whole of a split allows it', async () => {
+    const shop = [
+      { amount: -5_000, categoryId: ids.food },
+      { amount: 2_000, categoryId: ids.pay },
+    ];
+    const shopping = spend('2026-05-06', -3_000, null, { parts: shop });
+    const cheque = [
+      { amount: 9_000, categoryId: ids.pay },
+      { amount: -400, categoryId: ids.fun },
+    ];
+    const paid = spend('2026-05-07', 8_600, null, { parts: cheque });
+    const { income } = await plan();
+    expect(income.leftOut.map(({ key, amount, canCount }) => [key, amount, canCount])).toEqual([
+      [shopping, 2_000, false],
+      [paid, 9_000, true],
+    ]);
+    const { items } = await linesOf({ section: 'other' });
+    expect(items.map(({ transactionId, canBeBill }) => [transactionId, canBeBill])).toEqual([
+      [paid, false],
+      [shopping, true],
+    ]);
+    // Which is what the server then says as well.
+    const mark = (id: string, section: string) =>
+      call('PUT', `/plan/transactions/${id}`, { section, before: null });
+    expect(refusal(await mark(shopping, 'income'))).toEqual([422, 'wrong_direction']);
+    expect(refusal(await mark(paid, 'bill'))).toEqual([422, 'wrong_direction']);
+    expect((await mark(paid, 'income')).status).toBe(204);
+    expect((await mark(shopping, 'bill')).status).toBe(204);
   });
 
   it('marks a split as a whole', async () => {

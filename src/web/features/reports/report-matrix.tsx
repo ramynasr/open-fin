@@ -12,7 +12,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { periodRange, today } from '@/shared/dates';
+import { periodRange } from '@/shared/dates';
 import { formatMoney } from '@/shared/money';
 import { averageOfRow, fullPeriods, type PeriodSpan } from '@/shared/report-table';
 import type { Drill, Figure, Report, ReportGroup } from '@/shared/reports';
@@ -21,7 +21,7 @@ import { formatDate } from '@/web/lib/date-text';
 import { useMediaQuery } from '@/web/lib/use-media-query';
 import { LeftOutMark } from './left-out';
 import type { FigureProps } from './report-chart';
-import { groupingLabels, periodLabel, spanLabel, typeLabels } from './report-search';
+import { dayOf, groupingLabels, periodLabel, spanLabel, typeLabels } from './report-search';
 import { TrendBars } from './trend-bars';
 
 const ROW = 36;
@@ -61,7 +61,7 @@ export function ReportMatrix({ report, section, onDrill }: FigureProps) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [active, setActive] = useState({ row: '', column: 0 });
   const { currency, groups } = section;
-  const day = today();
+  const day = dayOf(report);
   const span = useMemo(() => fullPeriods(report, day, report.since ?? null), [report, day]);
 
   const { rows, foot } = useMemo(() => {

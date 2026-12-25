@@ -15,7 +15,7 @@ import { Switch } from '@/web/components/ui/switch';
 import type { DialogProps } from '@/web/features/records/changes';
 import { ApiError } from '@/web/lib/api';
 import { formatMonth } from '@/web/lib/date-text';
-import { usePlanChange } from './queries';
+import { usePlanChange, whyRefused } from './queries';
 
 export interface PlanDialogProps extends DialogProps {
   month: string;
@@ -82,14 +82,14 @@ export function ItemForm({ row, nameOf, month, currency, ...dialog }: ItemFormPr
           : isOnce
             ? `Planned for ${formatMonth(month)} only.`
             : row.endMonth === null
-              ? `Changes the plan from ${formatMonth(month)} on. The months before stay as they are.`
-              : `Changes the plan from ${formatMonth(month)} to ${formatMonth(row.endMonth)}. The other months stay as they are.`
+              ? `Changes the plan from ${formatMonth(month)} on. The amounts of the months before stay as they are.`
+              : `Changes the plan from ${formatMonth(month)} to ${formatMonth(row.endMonth)}. The amounts of the other months stay as they are.`
       }
       onSubmit={submit}
       submitLabel={row ? 'Save' : 'Add to plan'}
       pending={save.isPending}
       dirty={isDirty}
-      errors={save.error && !isTaken ? [save.error.message] : []}
+      errors={save.error && !isTaken ? [whyRefused(save.error)] : []}
     >
       <Controller
         control={control}
@@ -127,7 +127,11 @@ export function ItemForm({ row, nameOf, month, currency, ...dialog }: ItemFormPr
       />
       <Field
         label="Name"
-        hint="Leave it empty to use the name of the category."
+        hint={
+          row && row.startMonth < month
+            ? `Leave it empty to use the name of the category. A new name alone holds from ${formatMonth(row.startMonth)} on.`
+            : 'Leave it empty to use the name of the category.'
+        }
         error={errors.name?.message}
       >
         {(tied) => <Input autoComplete="off" {...register('name')} {...tied} />}
@@ -220,7 +224,7 @@ export function ItemMonthForm({
       onSubmit={submit}
       pending={save.isPending}
       dirty={isDirty}
-      errors={save.error ? [save.error.message] : []}
+      errors={save.error ? [whyRefused(save.error)] : []}
     >
       <Controller
         control={control}

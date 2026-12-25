@@ -1,4 +1,16 @@
-import { and, eq, exists, inArray, isNotNull, isNull, lt, ne, notExists, sql } from 'drizzle-orm';
+import {
+  and,
+  eq,
+  exists,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  ne,
+  not,
+  notExists,
+  sql,
+} from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
@@ -9,6 +21,7 @@ import {
 } from '../../../db/schema/index.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { linkOccurrences } from '../../lib/transactions.ts';
+import { isRefundCredit } from '../refunds/read.ts';
 import { readClosings } from './closed-accounts.ts';
 import type { SeriesRow } from './generate.ts';
 import { type Match, matchPayments, type OpenOccurrence, type Payment } from './matching.ts';
@@ -170,8 +183,8 @@ const readOpen = (db: Db): (OpenOccurrence & Pick<SeriesRow, 'toAccountId'>)[] =
     .all();
 
 /**
- * The transactions near an open occurrence of their payee that pay nothing yet. Each occurrence looks
- * its few days up in the index on payee and date. The `+` keeps SQLite from the one on account and
+ * The transactions near an open occurrence of their payee that pay nothing yet, and are no refund the
+ * owner waited for. Each occurrence looks its few days up in the index on payee and date. The `+` keeps SQLite from the one on account and
  * date, which would give it every row of the account in those days.
  */
 function readPayments(db: Db): Payment[] {
@@ -188,6 +201,7 @@ function readPayments(db: Db): Payment[] {
         sql`${transactions.date} between ${days('-')} and ${days('+')}`,
         sql`+${transactions.accountId} = ${series.accountId}`,
         isNull(transactions.recurringOccurrenceId),
+        not(isRefundCredit),
         isLive,
       ),
     )

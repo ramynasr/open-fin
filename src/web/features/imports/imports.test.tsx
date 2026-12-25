@@ -930,6 +930,7 @@ describe('undoing', () => {
       removed: 5,
       edited: 2,
       goalEntries: { withdrawals: 0, contributions: 0 },
+      refunds: 0,
       restored: 1,
       deletedAgain: 0,
       balances: 1,
@@ -964,6 +965,16 @@ describe('undoing', () => {
     goalEntries = { withdrawals: 1, contributions: 2 };
     fireEvent.click(screen.getByRole('button', { name: 'Undo…' }));
     await screen.findByText(/^1 goal withdrawal and 2 goal contributions name a transaction/);
+  });
+
+  it('names the refunds that would be expected again', async () => {
+    open(batch, ({ path, method }) =>
+      path.endsWith('/undo') && method === 'GET' ? { ...plan, refunds: 1 } : undefined,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo…' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('1 refund is linked to a transaction of this import.');
+    expect(dialog.textContent).not.toContain('goal');
   });
 
   it('asks again when more was changed since it asked', async () => {
