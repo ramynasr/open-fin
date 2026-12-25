@@ -10,6 +10,7 @@ import {
 } from '../../../db/schema/index.ts';
 import type { Refund, RefundCredit, RefundList } from '../../../shared/refunds.ts';
 import { fail } from '../../lib/errors.ts';
+import { inIds } from '../../lib/in-ids.ts';
 
 const creditAccount = alias(accounts, 'credit_account');
 const creditPayee = alias(payees, 'credit_payee');
@@ -18,6 +19,18 @@ const isSplit = sql<boolean>`exists (select 1 from ${transactions} as part where
 
 /** That a transaction is a refund, for a query that must leave it to that. */
 export const isRefundCredit = sql<boolean>`(${transactions.amount} > 0 and exists (select 1 from ${refunds} as refund where refund.transaction_id = ${transactions.id}))`;
+
+/** The refunds that name these transactions as their credit, by the id of the transaction. */
+export function refundsNaming(db: Db, transactionIds: Iterable<string>): Map<string, string[]> {
+  const rows = db
+    .select({ id: refunds.id, transactionId: refunds.transactionId })
+    .from(refunds)
+    .where(inIds(refunds.transactionId, transactionIds))
+    .orderBy(asc(refunds.id))
+    .all();
+  const byCredit = Map.groupBy(rows, ({ transactionId }) => transactionId ?? '');
+  return new Map([...byCredit].map(([id, own]) => [id, own.map((refund) => refund.id)]));
+}
 
 /** What is shown of a credit. `payee` is the table that is joined for it. */
 export const creditFields = (payee: typeof payees | typeof creditPayee) => ({

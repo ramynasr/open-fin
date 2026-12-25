@@ -964,7 +964,8 @@ import may have posted a pending row that this one added, so the earlier values 
 that one is undone. The answers are 409 `edited_since` and 409 `later_import`, with details. Whoever
 says what happens to the edited ones names them as they were shown (`editedPlan`), so nobody removes
 work that was done after the question. Rows that this import had brought back count too, and so do rows that
-an entry of a goal names: `goalEntries` in the plan says how many entries that are. What the
+an entry of a goal names or that are the credit of a refund: `goalEntries` and `refunds` in the plan say how
+many. Those count also when the owner had deleted the row, because restoring it brings the link back. What the
 owner changed since on a matched row stays, and so does a payee, category or tag they have worked on.
 
 Everything else that an import leaves follows from the imports that are still in place: the profile
@@ -1602,8 +1603,11 @@ contract is `src/shared/refunds.ts`.
   item, and not two refunds. The amounts may differ.
 - **Linking changes nothing in the credit**, with one exception: with `fileCredit` one without a category gets
   that of the refund, as a choice of the owner. Unlinking leaves it.
-- **A `version`** goes with each change and link. An outdated one is a 409 `refund_changed`. One that was
-  received has to be unlinked before it can be changed.
+- **A `version`** goes with each change, link and deletion. An outdated one is a 409 `refund_changed`. One that
+  was received has to be unlinked before it can be changed, but not before it can be deleted.
+- **The credit of a refund is left alone** by what works by itself: it pays no recurring item, is not proposed as
+  one, and is not taken as the other side of a repeating transfer. Undoing the import it came with asks first
+  (see "Importing"), and then the refund is expected again.
 - Deleting a refund leaves its transaction. Deleting an account deletes the refunds expected in it. Those of a
   closed account stay, for a credit from before it was closed.
 - To count what is still to come, use `listExpected(db, today)`.
@@ -1895,7 +1899,7 @@ transaction (`transactionId`), only to remember it by: a change to the transacti
 - When the transaction goes for good, as with an import that is undone, the entry stays with its amount and date
   and only loses the link, so no figure of the goal changes. Undo asks first (see "Importing"). If the
   same purchase is imported again, it is not linked by itself: until the owner does that, the plan counts it as
-  other spending. A row that the owner had deleted before goes without a question.
+  other spending.
 
 The card `goals` on the overview (`GoalsCard`) shows the first four active goals, each in its own currency and never
 added up, with the figures of the goals page. It uses the query of that page.
