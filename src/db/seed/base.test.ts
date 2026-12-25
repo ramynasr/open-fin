@@ -259,6 +259,20 @@ describe('demo data', () => {
     suits('One-off', 'Car upkeep', 'Eyes', 'Teeth', 'Furnishings');
   });
 
+  it('has purchases directly in a category that has others under it', () => {
+    const parents = new Set(
+      db
+        .select()
+        .from(categories)
+        .all()
+        .map(({ parentId }) => parentId),
+    );
+    const direct = lines.filter(({ categoryId }) => categoryId && parents.has(categoryId));
+    expect(direct.map(nameOf)).toEqual(
+      expect.arrayContaining(['Giving', 'Food and drink', 'Kids and pets', 'Trips', 'Outdoors']),
+    );
+  });
+
   it('has ordinary purchases that were excluded by hand', () => {
     const excluded = lines.filter((line) => line.kind === 'expense' && !line.inReports);
     expect(excluded.filter((line) => line.parentId === null)).toHaveLength(2);

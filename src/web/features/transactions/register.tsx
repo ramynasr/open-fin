@@ -25,6 +25,7 @@ import { BulkBar } from './bulk-bar';
 import { payeeText } from './cells';
 import { registerColumns, TransactionCard } from './columns';
 import { useLookup } from './lookup';
+import { partRows, type RegisterRow } from './part-rows';
 import {
   queryName,
   type RegisterSort,
@@ -108,7 +109,7 @@ export function Register({
   const isOneAccount = onlyAccount(query) !== undefined;
   const { mutate: editRow } = useEditRow();
   const box = useRef<HTMLDivElement>(null);
-  const rule = useRuleFrom(() => box.current?.querySelector<HTMLElement>('[role=grid]') ?? null);
+  const rule = useRuleFrom(() => box.current?.querySelector('table') ?? null);
   // Always the same function, or every render would make the columns anew.
   const createRule = useRef(rule.create);
   createRule.current = rule.create;
@@ -146,7 +147,7 @@ export function Register({
       aria-busy={isPlaceholderData}
       className={cn(isPlaceholderData && '**:[tbody]:opacity-60')}
     >
-      <DataTable
+      <DataTable<RegisterRow>
         label="Transactions"
         rows={rows}
         queryKey={queryKey}
@@ -158,8 +159,9 @@ export function Register({
         sort={sort}
         onSortChange={({ id, desc }) => onSortChange({ id: id as RegisterSort['id'], desc })}
         manualSort
-        onRowActivate={onOpen}
-        keyHelp="C changes the category, T the tags, and R whether it is reviewed. M opens a menu of actions."
+        getSubRows={partRows}
+        onRowActivate={(row) => onOpen(row.part?.whole ?? row)}
+        keyHelp="C changes the category, T the tags, and R whether it is reviewed. M opens a menu of actions. The right arrow shows the parts of a split, and the left arrow hides them."
         selection={{
           value: selection.value,
           onChange: selection.set,

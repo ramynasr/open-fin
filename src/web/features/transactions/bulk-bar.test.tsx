@@ -487,7 +487,7 @@ describe('changes in the table', () => {
 
   it('can be made with the keyboard', async () => {
     const { changes } = await show(() => ({}));
-    const grid = screen.getByRole('grid', { name: 'Transactions' });
+    const grid = screen.getByRole('treegrid', { name: 'Transactions' });
     fireEvent.focus(grid);
     fireEvent.keyDown(grid, { key: 'ArrowDown' });
     fireEvent.keyDown(grid, { key: 'r' });

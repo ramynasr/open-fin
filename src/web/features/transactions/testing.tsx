@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import type { TransactionRow } from '@/shared/transactions';
+import type { TransactionPart, TransactionRow } from '@/shared/transactions';
 import { testId, testReference } from '@/web/lib/testing';
 
 /** A row of the register. Its number is its id, from 100 to stay clear of the reference data. */
@@ -32,6 +32,20 @@ export const testRow = (number: number, rest: Partial<TransactionRow> = {}): Tra
   };
 };
 
+/** A part of a split. Its number is its id. */
+export const testPart = (number: number, rest: Partial<TransactionPart> = {}): TransactionPart => ({
+  id: testId(number),
+  amount: -100,
+  categoryId: null,
+  notes: null,
+  tagIds: [],
+  excludeFromPlan: false,
+  excludeFromReports: false,
+  derivedExclusions: [],
+  transfer: null,
+  ...rest,
+});
+
 export interface SentRequest {
   method: string;
   path: string;
@@ -41,25 +55,16 @@ export interface SentRequest {
 }
 
 /** A split of 9.00 into groceries, 6.00, and fuel, 3.00, of which a filter found the first. */
-export const partlyFound = (number: number): Partial<TransactionRow> => {
-  const own = {
-    notes: null,
-    tagIds: [],
-    excludeFromPlan: false,
-    excludeFromReports: false,
-    transfer: null,
-  };
-  return {
-    amount: -900,
-    matchedAmount: -600,
-    matchedPartIds: [testId(number + 1)],
-    categoryId: null,
-    parts: [
-      { ...own, id: testId(number + 1), amount: -600, categoryId: testId(11) },
-      { ...own, id: testId(number + 2), amount: -300, categoryId: testId(14) },
-    ],
-  };
-};
+export const partlyFound = (number: number): Partial<TransactionRow> => ({
+  amount: -900,
+  matchedAmount: -600,
+  matchedPartIds: [testId(number + 1)],
+  categoryId: null,
+  parts: [
+    testPart(number + 1, { amount: -600, categoryId: testId(11) }),
+    testPart(number + 2, { amount: -300, categoryId: testId(14) }),
+  ],
+});
 
 /**
  * Stands in for the server and keeps what it was sent, apart from requests for the reference data

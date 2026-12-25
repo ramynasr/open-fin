@@ -107,12 +107,22 @@ export function useSaveTransaction(id: string | undefined) {
   });
 }
 
-/** Which parts of a split a filter finds is not in the answer, but a save does not change them. */
-const merge = (row: TransactionRow, saved: Transaction): TransactionRow => ({
-  ...row,
-  ...saved,
-  matchedAmount: saved.parts.length > 0 ? row.matchedAmount : saved.amount,
-});
+/**
+ * Which parts of a split the filter finds is not in the answer. Until the refresh says so, they are
+ * those that it found before.
+ */
+function merge(row: TransactionRow, saved: Transaction): TransactionRow {
+  const found = saved.parts.filter(({ id }) => row.matchedPartIds?.includes(id));
+  if (found.length === 0) {
+    return { ...row, ...saved, matchedAmount: saved.amount, matchedPartIds: null };
+  }
+  return {
+    ...row,
+    ...saved,
+    matchedAmount: found.reduce((sum, part) => sum + part.amount, 0),
+    matchedPartIds: found.map(({ id }) => id),
+  };
+}
 
 /** What can be changed in the table itself. */
 export type RowChanges = Pick<

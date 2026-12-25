@@ -7,7 +7,7 @@ import { ErrorState, LoadingState } from '@/web/components/states';
 import { Switch } from '@/web/components/ui/switch';
 import { formatDate } from '@/web/lib/date-text';
 import { type Lookup, useLookup } from '../transactions/lookup';
-import { countTransactions, previewQuery } from './queries';
+import { countTransactions, previewQuery, slowRule } from './queries';
 import { describeActions } from './words';
 
 /** The text as it was once it stopped changing for a moment. */
@@ -68,6 +68,14 @@ export function OverwriteSwitch({
   );
 }
 
+/** Takes the place of a preview that is out of date, until the owner asks for the one of now. */
+export const OutdatedNote = () => (
+  <p role="alert" className="rounded-lg bg-muted px-3 py-2">
+    Your transactions or rules have changed since this preview, so none was changed now. Preview
+    again to see what the run would do.
+  </p>
+);
+
 /** How many transactions a run finds, what it does with them, and some of them. */
 export function PreviewPanel({
   preview: { query, current },
@@ -81,6 +89,18 @@ export function PreviewPanel({
 }) {
   const lookup = useLookup();
   const { data, error, isPending, refetch } = query;
+  const slow = slowRule(error);
+  if (slow !== null) {
+    // It would take as long again, so there is nothing to try again.
+    return (
+      <div role="alert" className="space-y-1 rounded-lg bg-muted px-3 py-2">
+        <p className="font-medium">{`${nameOf?.(slow) ?? 'This rule'} takes too long to look through your transactions`}</p>
+        <p className="text-muted-foreground">
+          Use fewer or shorter patterns, or plain words. An import may leave the rule out as it is.
+        </p>
+      </div>
+    );
+  }
   if (error && !data) {
     return (
       <ErrorState

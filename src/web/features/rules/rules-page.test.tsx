@@ -232,8 +232,9 @@ describe('the form', () => {
     await fill();
     fireEvent.click(screen.getByRole('switch', { name: 'Also change the transactions so far' }));
     fireEvent.click(await screen.findByRole('button', { name: /^Save and change/ }));
-    expect(await screen.findByText('Look at it again')).toBeTruthy();
+    expect(await screen.findByText(/have changed since this preview/)).toBeTruthy();
     expect(screen.getByText(/The rule is saved, but/)).toBeTruthy();
+    press('Preview again');
     await waitFor(() => expect(asked()).toMatchObject({ ruleId: testId(63) }));
     fireEvent.click(await screen.findByRole('button', { name: /^Save and change/ }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -290,6 +291,42 @@ describe('a run', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(changes()[0]?.body).toEqual({ overwriteManual: false, token: 'agreed' });
     expect(await screen.findByText('2 keep what you set by hand.')).toBeTruthy();
+  });
+
+  it('says that its preview is out of date, and shows the new one when asked', async () => {
+    let tries = 0;
+    const { changes } = await open({
+      'POST /api/rules/preview': () =>
+        tries === 0 ? preview() : preview({ changed: 4, token: 'later' }),
+      'POST /api/rules/apply': () =>
+        ++tries === 1 ? refusal(409, 'preview_outdated', 'Look at it again') : preview(),
+    });
+    await screen.findByText('Bread');
+    press('Run all rules…');
+    fireEvent.click(await screen.findByRole('button', { name: 'Change 3 transactions' }));
+    expect(await screen.findByText(/have changed since this preview/)).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Some of the matches' })).toBeNull();
+    press('Preview again');
+    fireEvent.click(await screen.findByRole('button', { name: 'Change 4 transactions' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(changes().map(({ body }) => body)).toMatchObject([
+      { token: 'agreed' },
+      { token: 'later' },
+    ]);
+  });
+
+  it('names the rule that takes too long, and cannot be confirmed', async () => {
+    await open({
+      'POST /api/rules/preview': () =>
+        refusal(422, 'rule_too_slow', 'Too long', { ruleId: testId(61) }),
+    });
+    await screen.findByText('Bread');
+    press('Run all rules…');
+    const text = '“Category: Fuel” takes too long to look through your transactions';
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Change transactions' });
+    expect(button.disabled).toBe(true);
   });
 
   it('of one rule can find nothing to change', async () => {

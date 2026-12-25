@@ -4,7 +4,7 @@ import { idSchema } from './ids.ts';
 import { type ExclusionField, exclusionFields, type ManualField } from './lists.ts';
 import type { Currency } from './money.ts';
 import { foldText, nameKey } from './names.ts';
-import { PatternError, readPattern, type TextPattern } from './text-pattern.ts';
+import { PatternError, readPattern, readPatterns, type Work } from './text-pattern.ts';
 
 /* What a rule is, what the API says about rules, and at the end the engine that runs them. */
 
@@ -13,6 +13,12 @@ export const matchText = (text: string): string => foldText(text).replaceAll(/\s
 
 /** A pattern sees no more of a text than this. No bank writes that much. */
 const longestText = 200;
+
+/** A run looks at every transaction once for each rule, so there cannot be any number of them. */
+export const mostRules = 300;
+export const mostGroups = 50;
+const mostAccounts = 200;
+const mostTags = 50;
 
 export const textFields = ['original', 'payee'] as const;
 export const textMatches = ['contains', 'exact', 'starts_with', 'regex'] as const;
@@ -33,7 +39,7 @@ const textCondition = z
      * Any one group may match. For `contains`, the words of a group must all be there, in that order.
      * The other matches take one text in each group.
      */
-    groups: z.array(z.array(words).min(1).max(10)).min(1, 'Enter some text').max(50),
+    groups: z.array(z.array(words).min(1).max(10)).min(1, 'Enter some text').max(mostGroups),
   })
   .superRefine(({ match, groups }, context) => {
     groups.forEach((group, index) => {
@@ -43,12 +49,24 @@ const textCondition = z
       const problem = match === 'regex' && patternProblem(group[0] ?? '');
       if (problem) fault(problem);
     });
+    const sources = groups.map(([source = '']) => source);
+    if (match !== 'regex' || sources.some(patternProblem)) return;
+    const problem = problemOf(() => readPatterns(sources));
+    if (problem) context.addIssue({ code: 'custom', path: ['groups'], message: problem });
   });
 
 /** What is wrong with a pattern, or null. */
-export function patternProblem(source: string): string | null {
+export const patternProblem = (source: string): string | null =>
+  problemOf(() => {
+    if (readPattern(source).test('')) {
+      throw new PatternError('This pattern also fits no text at all');
+    }
+  });
+
+function problemOf(read: () => unknown): string | null {
   try {
-    return readPattern(source).test('') ? 'This pattern also fits no text at all' : null;
+    read();
+    return null;
   } catch (error) {
     if (error instanceof PatternError) return error.message;
     throw error;
@@ -82,7 +100,10 @@ export const ruleConditions = z
   .strictObject({
     payee: textCondition,
     /** Any one of these accounts. */
-    accountIds: z.array(idSchema).min(1, 'Choose an account'),
+    accountIds: z
+      .array(idSchema)
+      .min(1, 'Choose an account')
+      .max(mostAccounts, `Choose at most ${mostAccounts} accounts`),
     amount: amountCondition,
   })
   .partial()
@@ -98,7 +119,7 @@ export const ruleActions = z
     payeeName: z.string().trim().min(1, 'Enter a payee').max(200, 'Use at most 200 characters'),
     categoryId: idSchema,
     /** Empty once the last of its tags was deleted. */
-    addTagIds: z.array(idSchema),
+    addTagIds: z.array(idSchema).max(mostTags, `Choose at most ${mostTags} tags`),
     addNote: z.string().trim().min(1, 'Enter a note').max(2000, 'Use at most 2000 characters'),
     excludeFromPlan: z.boolean(),
     excludeFromReports: z.boolean(),
@@ -203,7 +224,7 @@ export interface RuleRunCounts {
 }
 
 export interface RulePreview extends RuleRunCounts {
-  /** Stands for exactly these changes. */
+  /** Stands for exactly these changes to these transactions as they are now. */
   token: string;
   /** Some of the matches, those that change first and then the newest. */
   samples: RuleSample[];
@@ -251,6 +272,8 @@ export interface RuleRow {
   isManual: boolean;
   /** It is one side of a transfer, whose category follows from that. */
   isLinked: boolean;
+  /** It is on its way in, so its payee may be new and is then written as it is here. */
+  isDraft?: boolean;
 }
 
 export interface RuleChanges {
@@ -331,11 +354,11 @@ export interface RuleBook {
   isTransfer: (categoryId: string | null) => boolean;
 }
 
-interface ReadyRule {
+export interface ReadyRule {
   id: string;
   stops: boolean;
-  runsOnManual: boolean;
-  matches: (row: RuleRow, texts: Texts) => boolean;
+  /** Give the texts of the row, which are the same for every rule. Adds to `work` what it cost. */
+  matches: (row: RuleRow, texts: Texts, work: Work) => boolean;
   actions: RuleActions;
 }
 type Texts = Record<(typeof textFields)[number], string | null>;
@@ -356,8 +379,7 @@ export function prepareRules(rules: StoredRule[], known: KnownRecords): RuleBook
         {
           id: rule.id,
           stops: rule.stopProcessing,
-          runsOnManual: rule.applyToManual,
-          matches: matcherOf(conditions),
+          matches: matcherOf(conditions, rule.applyToManual),
           actions: {
             ...others,
             ...(categoryId && known.categories.has(categoryId) && { categoryId }),
@@ -369,29 +391,37 @@ export function prepareRules(rules: StoredRule[], known: KnownRecords): RuleBook
   };
 }
 
-function matcherOf({ payee, accountIds, amount }: RuleConditions): ReadyRule['matches'] {
+function matcherOf(
+  { payee, accountIds, amount }: RuleConditions,
+  runsOnManual: boolean,
+): ReadyRule['matches'] {
   const accounts = accountIds && new Set(accountIds);
   const fits = payee && textMatcher(payee);
-  return (row, texts) => {
+  return (row, texts, work) => {
+    work.done += 5;
+    if (row.isManual && !runsOnManual) return false;
     if (accounts && !accounts.has(row.accountId)) return false;
     if (amount && !fitsAmount(row.amount, amount)) return false;
     if (!payee || !fits) return true;
     const text = texts[payee.field];
-    return text !== null && fits(text);
+    return text !== null && fits(text, work);
   };
 }
 
-function textMatcher({ match, groups }: NonNullable<RuleConditions['payee']>) {
+type Fits = (text: string, work: Work) => boolean;
+
+function textMatcher({ match, groups }: NonNullable<RuleConditions['payee']>): Fits {
   if (match === 'regex') {
-    const patterns = groups.map(([source = '']): TextPattern => readPattern(source));
-    return (text: string) => patterns.some(({ test }) => test(text.slice(0, longestText)));
+    const { test } = readPatterns(groups.map(([source = '']) => source));
+    return (text, work) => test(text.slice(0, longestText), work);
   }
   const wanted = groups.map((group) => group.map(matchText));
   if (match === 'contains') {
-    return (text: string) =>
+    return (text, work) =>
       wanted.some((group) => {
         let from = 0;
         return group.every((word) => {
+          work.done += 5 + (text.length >>> 5);
           const at = text.indexOf(word, from);
           from = at + word.length;
           return at >= 0;
@@ -399,9 +429,12 @@ function textMatcher({ match, groups }: NonNullable<RuleConditions['payee']>) {
       });
   }
   const starts = wanted.map(([text = '']) => text);
-  return match === 'exact'
-    ? (text: string) => starts.includes(text)
-    : (text: string) => starts.some((start) => text.startsWith(start));
+  return (text, work) => {
+    work.done += 5 * starts.length;
+    return match === 'exact'
+      ? starts.includes(text)
+      : starts.some((start) => text.startsWith(start));
+  };
 }
 
 function fitsAmount(
@@ -425,7 +458,7 @@ function fitsAmount(
 }
 
 /** Each text is only made once a rule looks at it, and then kept for the next rule. */
-function textsOf({ payeeName, originalDescription }: RuleRow): Texts {
+export function textsOf({ payeeName, originalDescription }: RuleRow): Texts {
   const lazily = (text: string | null) => {
     let made: string | null | undefined;
     return () => {
@@ -445,6 +478,11 @@ function textsOf({ payeeName, originalDescription }: RuleRow): Texts {
   };
 }
 
+interface RunOptions {
+  overwriteManual?: boolean;
+  only?: string;
+}
+
 /**
  * Runs the rules over one row, or gives null when none matches. From the top down, the first rule to
  * name a field decides on it, and tags add up. Every rule sees the row as it was before.
@@ -455,17 +493,33 @@ function textsOf({ payeeName, originalDescription }: RuleRow): Texts {
  * - `only` leaves out what other rules decide. They still go first, as they do in a run of them all.
  */
 export function runRules(
-  { rules, isTransfer }: RuleBook,
+  book: RuleBook,
   row: RuleRow,
-  { overwriteManual = false, only }: { overwriteManual?: boolean; only?: string } = {},
+  options: RunOptions = {},
 ): RuleOutcome | null {
   const texts = textsOf(row);
+  const work: Work = { done: 0 };
+  const matching: ReadyRule[] = [];
+  for (const rule of book.rules) {
+    if (!rule.matches(row, texts, work)) continue;
+    matching.push(rule);
+    if (rule.stops) break;
+  }
+  return decide(book, row, matching, options);
+}
+
+/** The second half of `runRules`: `matching` are the rules that match, down to one that stops. */
+export function decide(
+  { isTransfer }: RuleBook,
+  row: RuleRow,
+  matching: ReadyRule[],
+  { overwriteManual = false, only }: RunOptions = {},
+): RuleOutcome | null {
   const wanted: RuleActions = {};
   const deciding: Record<string, string> = {};
   const tags = new Map<string, string>();
   let isMatched = false;
-  for (const { id, stops, runsOnManual, matches, actions } of rules) {
-    if ((row.isManual && !runsOnManual) || !matches(row, texts)) continue;
+  for (const { id, actions } of matching) {
     if (!only || only === id) isMatched = true;
     const { addTagIds = [], ...others } = actions;
     for (const tagId of addTagIds) if (!tags.has(tagId)) tags.set(tagId, id);
@@ -474,7 +528,6 @@ export function runRules(
       deciding[key] = id;
       Object.assign(wanted, { [key]: value });
     }
-    if (stops) break;
   }
   if (!isMatched) return null;
 
@@ -499,7 +552,8 @@ export function runRules(
   };
 
   const { payeeName, categoryId, addNote, reviewed } = wanted;
-  const isNewPayee = nameKey(payeeName ?? '') !== nameKey(row.payeeName ?? '');
+  const [oldName, newName] = [row.payeeName ?? '', payeeName ?? ''];
+  const isNewPayee = row.isDraft ? newName !== oldName : nameKey(newName) !== nameKey(oldName);
   if (decides('payeeName', 'payee', isNewPayee)) set.payeeName = payeeName;
   if (decides('categoryId', 'category', categoryId !== row.categoryId && !row.isLinked)) {
     set.categoryId = categoryId;

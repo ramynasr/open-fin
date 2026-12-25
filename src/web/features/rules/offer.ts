@@ -1,8 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { nameKey } from '@/shared/names';
 import type { Reference } from '@/shared/reference';
-import type { RuleConditions, RuleItem } from '@/shared/rules';
+import { matchText, type RuleConditions, type RuleItem } from '@/shared/rules';
 import type { Transaction } from '@/shared/transactions';
 import { api, send } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
@@ -22,14 +21,25 @@ const onlyPayee = (name: string): RuleConditions => ({
   payee: { field: 'payee', match: 'exact', groups: [[name]] },
 });
 
-/** Whether this payee, with nothing else, is what the rule looks for. */
-function isForPayee({ conditions }: RuleItem, name: string) {
+/**
+ * Whether this payee, with nothing else, is what the rule looks for. After a rename or a merge the
+ * rule has the old name too, which is no other payee by now.
+ */
+function isForPayee({ conditions }: RuleItem, name: string, { payees }: Reference) {
   if (!conditions?.payee || conditions.accountIds || conditions.amount) return false;
   const { field, match, groups } = conditions.payee;
-  const [[text = ''] = []] = groups;
-  return (
-    field === 'payee' && match === 'exact' && groups.length === 1 && nameKey(text) === nameKey(name)
-  );
+  if (field !== 'payee' || match !== 'exact') return false;
+  const names = new Set(groups.map(([text = '']) => matchText(text)));
+  if (!names.delete(matchText(name))) return false;
+  return !payees.some((payee) => names.has(matchText(payee.name)));
+}
+
+/** Pressing a button in a message takes the message away, and with it the focus. */
+function focusTable() {
+  if (document.querySelector('[role=dialog]')) return;
+  document
+    .querySelector<HTMLElement>('[role=grid], [role=treegrid]')
+    ?.focus({ preventScroll: true });
 }
 
 /**
@@ -43,13 +53,13 @@ export async function offerRule(client: QueryClient, saved: Transaction) {
   if (!payeeName || !categoryId || parts.length > 0 || transfer) return;
   const reference = client.getQueryData<Reference>(referenceQueryOptions.queryKey);
   const category = reference?.categories.find(({ id }) => id === categoryId);
-  if (!category) return;
+  if (!reference || !category) return;
 
   /** It runs on entries by hand when this was one, or it would never find another like it. */
   const isManual = !originalDescription;
   const findRule = async () => {
     const rules = await client.fetchQuery({ ...rulesQuery, staleTime: 0 });
-    return rules.find((rule) => isForPayee(rule, payeeName));
+    return rules.find((rule) => isForPayee(rule, payeeName, reference));
   };
   try {
     const rule = await findRule();
@@ -63,6 +73,7 @@ export async function offerRule(client: QueryClient, saved: Transaction) {
 
   // First, because it was asked for after all the others, and the first rule that fits decides.
   async function accept() {
+    focusTable();
     try {
       const rule = await findRule();
       if (rule) {

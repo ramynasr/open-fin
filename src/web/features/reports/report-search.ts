@@ -1,10 +1,14 @@
 import { type DateRangeSpec, periodOf, resolveRange, today } from '@/shared/dates';
-import { type Filter, filterFromParams, filterSearch } from '@/shared/filters';
-import { currencies } from '@/shared/money';
+import { type Filter, filterFromParams, filterSearch, filterToParams } from '@/shared/filters';
+import { idSchema } from '@/shared/ids';
+import { type Currency, currencies } from '@/shared/money';
+import type { Reference } from '@/shared/reference';
 import {
+  type CurrencyReport,
+  type Drill,
   drillQuery,
+  periodEnds,
   type Report,
-  type ReportConfig,
   type ReportGroup,
   refundPolicies,
   reportBuckets,
@@ -13,11 +17,15 @@ import {
   reportQuery,
   reportTypes,
 } from '@/shared/reports';
-import { formatMonth } from '@/web/lib/date-text';
+import {
+  type ChartKind,
+  chartKinds,
+  reportViews,
+  type SavedReportConfig,
+} from '@/shared/saved-reports';
+import { formatDate, formatMonth } from '@/web/lib/date-text';
+import { filterChips, withoutFilter } from '@/web/lib/filter-chips';
 import { ownSearch } from '@/web/lib/search-params';
-
-export const chartKinds = ['bars', 'donut', 'time'] as const;
-export type ChartKind = (typeof chartKinds)[number];
 
 const { level } = reportQuery.shape;
 const { period, group } = drillQuery.shape;
@@ -27,7 +35,11 @@ const ownParams = ownSearch({
   level: (text) => level.safeParse(text).success,
   bucket: reportBuckets,
   refunds: refundPolicies,
+  excluded: ['show'],
   chart: chartKinds,
+  view: reportViews,
+  /** The saved report this was opened from. */
+  saved: (text) => idSchema.safeParse(text).success,
   // The figure whose lines are open beside the report.
   currency: currencies,
   period: (text) => period.safeParse(text).success,
@@ -50,17 +62,17 @@ export const noDrill = {
   group: undefined,
 };
 
-const defaultDates: Record<ReportConfig['type'], DateRangeSpec> = {
-  spending: { kind: 'last-full', count: 1, unit: 'month' },
-  income: { kind: 'last-full', count: 1, unit: 'month' },
-  net: { kind: 'recent', count: 12, unit: 'month' },
-};
+const lastMonth: DateRangeSpec = { kind: 'last-full', count: 1, unit: 'month' };
+const lastYear: DateRangeSpec = { kind: 'recent', count: 12, unit: 'month' };
 
 /** What the search params ask for, with the defaults filled in. */
 export function readSearch(search: ReportSearch) {
   const config = reportQuery.parse(search);
+  // Net income always is a table of periods, with a row for each.
+  const view = config.type === 'net' ? 'totals' : (search.view ?? 'totals');
+  const isOverTime = config.type === 'net' || view === 'matrix';
   const filter: Filter & { dates: DateRangeSpec } = {
-    dates: defaultDates[config.type],
+    dates: isOverTime ? lastYear : lastMonth,
     ...filterFromParams(search),
   };
   const { from, to } = resolveRange(filter.dates, today());
@@ -72,7 +84,43 @@ export function readSearch(search: ReportSearch) {
   const chart =
     charts.find((kind) => kind === search.chart) ?? (isOneMonth ? 'bars' : ('time' as ChartKind));
   const drill = search.currency ? drillQuery.parse(search) : null;
-  return { config, filter, charts, chart, drill, isOneMonth };
+  /** For saving it. The dates are a rule, and the chart is only named when the owner chose one. */
+  const saved: SavedReportConfig = { ...config, view, chart: search.chart, filter };
+  return { config, filter, view, charts, chart, drill, isOneMonth, saved };
+}
+export type ReportState = ReturnType<typeof readSearch>;
+
+/** The search params that show a saved report. */
+export const searchFor = (
+  { filter, level, ...config }: SavedReportConfig,
+  id?: string,
+): ReportSearch =>
+  reportSearch({ ...filterToParams(filter), ...config, level: `${level}`, saved: id });
+
+/** Whether two reports have the same settings, whatever the order of the ids in their filters. */
+export const isSameReport = (a: SavedReportConfig, b: SavedReportConfig) =>
+  JSON.stringify(searchFor(a)) === JSON.stringify(searchFor(b));
+
+/** For example "Spending by category, per month". */
+export function describeReport({
+  type,
+  by,
+  bucket,
+  view,
+}: Pick<SavedReportConfig, 'type' | 'by' | 'bucket' | 'view'>): string {
+  if (type === 'net') return `${typeLabels.net}, per ${bucket}`;
+  const what = `${typeLabels[type]} by ${groupingLabels[by].toLowerCase()}`;
+  return view === 'matrix' ? `${what}, per ${bucket}` : what;
+}
+
+/** The first and last day a report covers. */
+export const datesOf = ({ range: { from, to } }: Pick<Report, 'range'>) =>
+  `${from ? formatDate(from) : 'the first line'} to ${formatDate(to ?? today())}`;
+
+/** What a report is narrowed to besides its dates, for paper, where the filter bar is not. */
+export function describeFilter(filter: Filter, reference: Reference | undefined): string {
+  const chips = filterChips(withoutFilter(filter, 'date'), reference);
+  return chips.length > 0 ? chips.map(({ label }) => label).join('. ') : 'No filters';
 }
 
 /**
@@ -90,6 +138,16 @@ export function periodLabel(key: string): string {
   return formatMonth(key).replace(/^(\w{3})\w*/, '$1');
 }
 
+/** One period, or the first and last of several: "Jan 2026 to Mar 2026". */
+export function spanLabel(period: string): string {
+  const [first, last] = periodEnds(period);
+  return first === last ? periodLabel(first) : `${periodLabel(first)} to ${periodLabel(last)}`;
+}
+
+export const currencyNames: Record<Currency, string> = {
+  CAD: 'Canadian dollars',
+  USD: 'US dollars',
+};
 export const typeLabels = { spending: 'Spending', income: 'Income', net: 'Net income' } as const;
 export const partLabels = { spending: 'Spending', income: 'Income', refunds: 'Refunds' } as const;
 export const groupingLabels = {
@@ -106,4 +164,21 @@ export function findGroup(groups: readonly ReportGroup[], key: string): ReportGr
     if (found) return found;
   }
   return undefined;
+}
+
+/** What the open figure is of. Until the report is there, only the type is known. */
+export function drillTitle(
+  { currency, group, part }: Drill,
+  report: Report | undefined,
+  type: string,
+) {
+  const what = part ? partLabels[part] : type;
+  if (!group) return what;
+  if (group.except) return `${what}: everything else`;
+  const section: CurrencyReport | undefined = report?.currencies.find(
+    (other) => other.currency === currency,
+  );
+  const names = group.keys.map((key) => findGroup(section?.groups ?? [], key)?.name);
+  const known = names.filter((name) => name !== undefined);
+  return known.length > 0 ? `${what}: ${known.join(', ')}` : what;
 }

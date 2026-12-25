@@ -6,6 +6,7 @@ import { Money, useAmountsHidden } from '@/web/components/money';
 import { categoryIcon } from '@/web/lib/category-icons';
 import { seriesColor } from '@/web/lib/chart-colors';
 import { currencyOf, type Lookup } from './lookup';
+import type { RegisterRow } from './part-rows';
 
 export interface CellProps {
   row: TransactionRow;
@@ -86,6 +87,18 @@ export function AmountCell({ row, lookup }: CellProps) {
       <span className="mr-1.5 text-xs text-muted-foreground">part</span>
       {amount}
     </span>
+  );
+}
+
+/** What a part says in place of a payee, which is that of the whole. */
+export function PartText({ row }: { row: RegisterRow }) {
+  if (!row.part) return null;
+  const { whole, number, isCounted } = row.part;
+  return (
+    <>
+      {row.notes ?? `Part ${number} of ${whole.parts.length}`}
+      {!isCounted && <span className="ml-1.5 text-xs italic">does not count here</span>}
+    </>
   );
 }
 

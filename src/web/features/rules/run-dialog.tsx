@@ -3,8 +3,8 @@ import type { RuleItem } from '@/shared/rules';
 import { FormDialog } from '@/web/components/form-dialog';
 import type { DialogProps } from '../records/changes';
 import { useLookup } from '../transactions/lookup';
-import { OverwriteSwitch, PreviewPanel, useRulePreview } from './preview';
-import { countTransactions, useApplyRules } from './queries';
+import { OutdatedNote, OverwriteSwitch, PreviewPanel, useRulePreview } from './preview';
+import { countTransactions, isOutdated, useApplyRules } from './queries';
 import { ruleTitle } from './words';
 
 /** Runs one rule, or all that are on, over the transactions there are, once it is shown what for. */
@@ -20,6 +20,7 @@ export function RunDialog({
   const preview = useRulePreview(open ? run : null);
   const apply = useApplyRules();
   const { current } = preview;
+  const needsPreview = isOutdated(apply.error);
   const changed = current?.changed ?? 0;
   const nameOf = (id: string) => {
     const found = rules.find((other) => other.id === id);
@@ -35,19 +36,35 @@ export function RunDialog({
       description={
         rule
           ? 'It changes the transactions so far that it finds. Rules above it still go first.'
-          : 'They change the transactions so far. Rules that are off do not run, and for each thing to change the topmost rule decides.'
+          : 'They change the transactions so far. Rules that are off do not run, and for each thing to change the topmost rule decides. Each rule sees a transaction as it was before the run, so a second run can find more to change.'
       }
-      onSubmit={() =>
-        current &&
-        apply.mutate({ ...run, token: current.token }, { onSuccess: () => onOpenChange(false) })
+      onSubmit={() => {
+        // A new preview is on its way since the refusal. It shows once it is asked for.
+        if (needsPreview) apply.reset();
+        else if (current) {
+          const json = { ...run, token: current.token };
+          apply.mutate(json, { onSuccess: () => onOpenChange(false) });
+        }
+      }}
+      submitLabel={
+        needsPreview
+          ? 'Preview again'
+          : changed > 0
+            ? `Change ${countTransactions(changed)}`
+            : current
+              ? 'Nothing to change'
+              : 'Change transactions'
       }
-      submitLabel={changed > 0 ? `Change ${countTransactions(changed)}` : 'Nothing to change'}
-      submitDisabled={changed === 0}
+      submitDisabled={!needsPreview && changed === 0}
       pending={apply.isPending}
-      errors={apply.error ? [apply.error.message] : []}
+      errors={apply.error && !needsPreview ? [apply.error.message] : []}
     >
       <OverwriteSwitch checked={overwriteManual} onChange={setOverwriteManual} />
-      <PreviewPanel preview={preview} isOneRule={!!rule} nameOf={rule ? undefined : nameOf} />
+      {needsPreview ? (
+        <OutdatedNote />
+      ) : (
+        <PreviewPanel preview={preview} isOneRule={!!rule} nameOf={rule ? undefined : nameOf} />
+      )}
     </FormDialog>
   );
 }

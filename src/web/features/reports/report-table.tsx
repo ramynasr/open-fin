@@ -2,11 +2,13 @@ import type { ReactNode } from 'react';
 import type { Figure, ReportGroup, ReportPart } from '@/shared/reports';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { Money } from '@/web/components/money';
+import { LeftOutMark, leftOutIn } from './left-out';
 import type { FigureProps } from './report-chart';
 import { groupingLabels, partLabels, periodLabel, typeLabels } from './report-search';
 
 const percent = new Intl.NumberFormat('en-CA', { style: 'percent', minimumFractionDigits: 1 });
-const shareText = (share: number | null) => (share === null ? '–' : percent.format(share / 10_000));
+export const shareText = (share: number | null) =>
+  share === null ? '–' : percent.format(share / 10_000);
 
 /** A figure in a row that opens lines of its own, other than those of the row. */
 function DrillCell({ onClick, children }: { onClick: () => void; children: ReactNode }) {
@@ -37,6 +39,12 @@ export function GroupTable({ report, section, onDrill }: FigureProps) {
       id: 'name',
       header: groupingLabels[report.by],
       value: ({ name }) => name,
+      cell: (group) => (
+        <>
+          {group.name}
+          <LeftOutMark count={leftOutIn(group)} />
+        </>
+      ),
       width: 240,
       footer: 'Total',
     },
@@ -89,7 +97,10 @@ export function GroupTable({ report, section, onDrill }: FigureProps) {
       onRowActivate={({ key }) => onDrill({ currency, group: { keys: [key] } })}
       renderCard={(group) => (
         <div className="flex justify-between gap-3">
-          <span className="min-w-0 truncate">{group.name}</span>
+          <span className="min-w-0 truncate">
+            {group.name}
+            <LeftOutMark count={leftOutIn(group)} />
+          </span>
           <span className="text-right">
             <Money amount={group.amount} currency={currency} />
             <span className="block text-xs text-muted-foreground">

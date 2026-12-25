@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../db/client.ts';
 import {
@@ -20,6 +20,7 @@ import {
 import type { ManualField } from '../../shared/lists.ts';
 import { nameKey } from '../../shared/names.ts';
 import type { Usage } from '../../shared/records.ts';
+import { matchText, mostGroups, type RuleConditions, ruleConditions } from '../../shared/rules.ts';
 import { fail } from './errors.ts';
 import { inIds } from './in-ids.ts';
 import { updateTransactions } from './transactions.ts';
@@ -128,7 +129,8 @@ const readableRules = (db: Db) =>
 
 /**
  * Call it for a new name too, or a rule would bring the payee back under the old one. A rule that
- * looks for exactly this payee goes on finding it, and keeps the old name when there is no new one.
+ * looks for exactly this payee looks for both names from then on: the bank goes on sending the old
+ * one, and what is there already has the new one.
  */
 export function renamePayeeInRules(db: Db, from: string, to: string | null) {
   for (const { id, actions } of rulesForPayee(db, from)) {
@@ -137,17 +139,24 @@ export function renamePayeeInRules(db: Db, from: string, to: string | null) {
     db.update(rules).set({ actions: next }).where(eq(rules.id, id)).run();
   }
   if (to === null) return;
-  const key = nameKey(from);
   for (const { id, conditions } of readableRules(db)) {
-    const payee = conditions?.payee;
-    if (payee?.field !== 'payee' || payee.match !== 'exact') continue;
-    const groups = payee.groups.map((group) =>
-      group.map((name) => (nameKey(name) === key ? to : name)),
-    );
-    if (JSON.stringify(groups) === JSON.stringify(payee.groups)) continue;
-    const next = { ...conditions, payee: { ...payee, groups } };
-    db.update(rules).set({ conditions: next }).where(eq(rules.id, id)).run();
+    const next = withPayee(conditions, from, to);
+    if (next) db.update(rules).set({ conditions: next }).where(eq(rules.id, id)).run();
   }
+}
+
+/** The conditions with a second name for a payee, or null when they stay as they are. */
+function withPayee(stored: unknown, from: string, to: string): RuleConditions | null {
+  const { data } = ruleConditions.safeParse(stored);
+  if (data?.payee?.field !== 'payee' || data.payee.match !== 'exact') return null;
+  const { groups } = data.payee;
+  const isFor = (name: string) => (group: string[]) =>
+    matchText(group[0] ?? '') === matchText(name);
+  if (!groups.some(isFor(from)) || groups.some(isFor(to))) return null;
+  // When there is no room for another, the new name takes the place of the old one.
+  const kept = groups.length < mostGroups ? groups : groups.filter((group) => !isFor(from)(group));
+  const next = { ...data, payee: { ...data.payee, groups: [...kept, [to]] } };
+  return ruleConditions.safeParse(next).data ?? null;
 }
 
 export function reassignTag(db: Db, from: string, to: string | null): string[] {
@@ -212,7 +221,8 @@ function replaceStoredId(db: Db, from: string, to: string | null, released: stri
     const rows = db
       .select({ rowid: sql<number>`rowid`, value: sql<string>`${column}` })
       .from(table)
-      .where(holdsId(column, from))
+      // One that is cut short holds no id that anything could still read.
+      .where(and(holdsId(column, from), sql`json_valid(${column})`))
       .all();
     for (const { rowid, value } of rows) {
       const next = JSON.stringify(replaceId(JSON.parse(value), { from, to, inList, isFilter }));

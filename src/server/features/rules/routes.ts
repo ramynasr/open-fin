@@ -14,13 +14,17 @@ import { validate } from '../../lib/validate.ts';
 import { applyRules, countUses, previewRules, runOnDrafts, runOnNew } from './run.ts';
 import { createRule, deleteRule, listRules, moveRule, updateRule } from './service.ts';
 
-registerListener('import.normalise', ({ db, drafts }) => runOnDrafts(db, drafts), {
-  ...{ name: 'run rules', phase: 'rules' },
-});
+registerListener(
+  'import.normalise',
+  ({ db, drafts, slowRuleIds }) => runOnDrafts(db, drafts, slowRuleIds),
+  {
+    ...{ name: 'run rules', phase: 'rules' },
+  },
+);
 registerListener(
   'transactions.changed',
-  ({ db, transactionIds, isNew, ruleIds = [] }) => {
-    if (isNew) runOnNew(db, transactionIds);
+  async ({ db, transactionIds, isNew, ruleIds = [] }) => {
+    if (isNew) await runOnNew(db, transactionIds);
     countUses(db, ruleIds);
   },
   { name: 'run rules', phase: 'rules' },
@@ -33,12 +37,12 @@ export const rulesRoutes = new Hono()
   .post('/', validate('json', ruleCreate), (c) =>
     c.json(createRule(c.var.db, c.req.valid('json')), 201),
   )
-  .post('/preview', validate('json', rulePreviewRequest), (c) =>
-    c.json(previewRules(c.var.db, c.req.valid('json'))),
+  .post('/preview', validate('json', rulePreviewRequest), async (c) =>
+    c.json(await previewRules(c.var.db, c.req.valid('json'))),
   )
   .post('/apply', validate('json', ruleApplyRequest), async (c) => {
     const { db } = c.var;
-    const { counts, changedIds } = applyRules(db, c.req.valid('json'));
+    const { counts, changedIds } = await applyRules(db, c.req.valid('json'));
     if (changedIds.length > 0) {
       await emit('transactions.changed', { db, transactionIds: changedIds, source: 'rule' });
     }

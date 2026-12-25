@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { Db } from '../../db/client.ts';
 import { settings } from '../../db/schema/index.ts';
 import { today } from '../../shared/dates.ts';
+import type { ManualField } from '../../shared/lists.ts';
 
 /** A row on its way in from a file or a bank. `import.normalise` listeners change it in place. */
 export interface DraftTransaction {
@@ -25,11 +26,18 @@ export interface DraftTransaction {
   checkNumber?: string | null;
   /** The rules that decided something about the row. Pass them on in `transactions.changed`. */
   ruleIds?: string[];
+  /** What the owner chose in the preview. Rules leave it alone, and it is saved as set by hand. */
+  manualFields?: ManualField[];
 }
 
 export interface HookEvents {
   /** Parsed rows, before they are compared with existing ones and saved. */
-  'import.normalise': { db: Db; drafts: DraftTransaction[] };
+  'import.normalise': {
+    db: Db;
+    drafts: DraftTransaction[];
+    /** Give an empty list to hear which rules took too long. They changed none of the drafts. */
+    slowRuleIds?: string[];
+  };
   /** After transactions were added, changed or deleted. `transactionIds` are never split parts. */
   'transactions.changed': {
     db: Db;

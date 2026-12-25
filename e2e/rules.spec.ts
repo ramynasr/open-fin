@@ -139,7 +139,7 @@ test('a new category offers a rule for the payee', async ({ page, freshApp }) =>
     await form.getByRole('button', { name: 'Save' }).click();
     await expect(form).toHaveCount(0);
   } else {
-    await page.getByRole('grid', { name: 'Transactions' }).focus();
+    await page.getByRole('treegrid', { name: 'Transactions' }).focus();
     await page.keyboard.press('Home');
     await page.keyboard.press('c');
     await page.getByRole('combobox', { name: 'Search: Category' }).fill('dining');
@@ -147,8 +147,9 @@ test('a new category offers a rule for the payee', async ({ page, freshApp }) =>
     await page.keyboard.press('Enter');
   }
   await expect(page.getByText('Always categorise “Flannel Loaf Bakery” as Dining?')).toBeVisible();
-  await page.getByRole('button', { name: 'Always', exact: true }).click();
+  await page.getByRole('button', { name: 'Always', exact: true }).press('Enter');
   await expect(page.getByText('“Flannel Loaf Bakery” is always Dining from now on')).toBeVisible();
+  await expect(page.getByRole('treegrid', { name: 'Transactions' })).toBeFocused();
 
   await page.goto(`${freshApp.url}/settings/rules`);
   const added = rows(page).first();

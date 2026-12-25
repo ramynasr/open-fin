@@ -27,8 +27,8 @@ import { api, send } from '@/web/lib/api';
 import type { DialogProps } from '../records/changes';
 import { useCreateTag } from '../tags/api';
 import { type Lookup, useLookup } from '../transactions/lookup';
-import { OverwriteSwitch, PreviewPanel, useRulePreview } from './preview';
-import { countTransactions, refreshAfterRun, sayResult } from './queries';
+import { OutdatedNote, OverwriteSwitch, PreviewPanel, useRulePreview } from './preview';
+import { countTransactions, isOutdated, refreshAfterRun, sayResult } from './queries';
 import { emptyValues, type FieldName, type RuleValues, readValues, valuesOf } from './values';
 import { exclusionWords, fieldLabels, matchLabels, problemTexts, sizeLabels } from './words';
 
@@ -110,10 +110,13 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
     onSettled: () => void refreshAfterRun(client),
   });
   const isOnlySaved = save.isError && ruleId !== undefined && !rule;
+  const needsPreview = isOutdated(save.error);
 
   const set = (changes: Partial<RuleValues>) => setValues((before) => ({ ...before, ...changes }));
 
   function submit(_: FormEvent) {
+    // A new preview is on its way since the refusal. It shows once it is asked for.
+    if (needsPreview) return save.reset();
     if (!draft) {
       flushSync(() => setShowsErrors(true));
       body.current?.querySelector<HTMLElement>('[aria-invalid=true]')?.focus();
@@ -134,11 +137,15 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
       description="A rule files what you import. It leaves alone what you set by hand, and every split."
       onSubmit={submit}
       submitLabel={
-        appliesNow && changed > 0 ? `Save and change ${countTransactions(changed)}` : 'Save'
+        needsPreview
+          ? 'Preview again'
+          : appliesNow && changed > 0
+            ? `Save and change ${countTransactions(changed)}`
+            : 'Save'
       }
       pending={save.isPending}
       // It has to be known what it changes before it is agreed to.
-      submitDisabled={appliesNow && !!draft && !current}
+      submitDisabled={!needsPreview && appliesNow && !!draft && !current}
       dirty={JSON.stringify(values) !== JSON.stringify(initial)}
       extraActions={
         // The button has a count of its own once it changes something, and a phone room for one.
@@ -151,7 +158,7 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
       }
       errors={[
         ...(isOnlySaved ? ['The rule is saved, but it has not changed any transaction yet.'] : []),
-        ...(save.error ? [save.error.message] : []),
+        ...(save.error && !needsPreview ? [save.error.message] : []),
       ]}
     >
       <div ref={body} className="space-y-6">
@@ -227,7 +234,9 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
           {appliesNow && (
             <OverwriteSwitch checked={overwriteManual} onChange={setOverwriteManual} />
           )}
-          {draft ? (
+          {needsPreview ? (
+            <OutdatedNote />
+          ) : draft ? (
             <PreviewPanel preview={preview} isOneRule />
           ) : (
             <p className="text-muted-foreground">

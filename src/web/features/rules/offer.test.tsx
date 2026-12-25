@@ -78,6 +78,22 @@ describe('the offer of a rule', () => {
     ]);
   });
 
+  it('still knows that rule after the payee was renamed, but not one for others too', async () => {
+    const groups = (names: string[]) => ({
+      payee: { field: 'payee' as const, match: 'exact' as const, groups: names.map((n) => [n]) },
+    });
+    const right = { actions: { categoryId: testId(11) } };
+    await offer(testRow(100, fromBank), [
+      forBakery({ conditions: groups(['Old bakery 12', 'HARBOUR BAKERY']), ...right }),
+    ]);
+    expect(screen.queryByText(/^Always/)).toBeNull();
+    cleanup();
+    await offer(testRow(100, fromBank), [
+      forBakery({ conditions: groups(['Northside Fuel', 'Harbour Bakery']), ...right }),
+    ]);
+    expect(await screen.findByText(always)).toBeTruthy();
+  });
+
   it('can be tried again', async () => {
     let tries = 0;
     const sent = await offer(testRow(100, fromBank), [], () =>
@@ -150,6 +166,14 @@ describe('in the register', () => {
     fireEvent.click(await screen.findByRole('button', cell, { timeout: 20_000 }));
     fireEvent.click(await screen.findByRole('option', { name: /Fuel/ }));
     expect(await screen.findByText('Always categorise “Harbour Bakery” as Fuel?')).toBeTruthy();
+    const button = screen.getByRole('button', { name: 'Always' });
+    button.focus();
+    fireEvent.click(button);
+    const table = screen.getByRole('treegrid', { name: 'Transactions' });
+    expect(document.activeElement).toBe(table);
+    await screen.findByText('“Harbour Bakery” is always Fuel from now on');
+    await waitFor(() => expect(screen.queryByText(/^Always categorise/)).toBeNull());
+    expect(document.activeElement, 'also once the message is gone').toBe(table);
   });
 
   it('opens the form for a rule like a row with M, but not for a split', async () => {
@@ -157,7 +181,11 @@ describe('in the register', () => {
       { ...row, categoryId: testId(11) },
       testRow(110, { ...partlyFound(110), payeeName: 'Market Hall' }),
     ]);
-    const table = await screen.findByRole('grid', { name: 'Transactions' }, { timeout: 20_000 });
+    const table = await screen.findByRole(
+      'treegrid',
+      { name: 'Transactions' },
+      { timeout: 20_000 },
+    );
     await screen.findByText('Harbour Bakery');
     fireEvent.focus(table);
     fireEvent.keyDown(table, { key: 'Home' });

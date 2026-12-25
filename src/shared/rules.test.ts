@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { newId } from './ids.ts';
 import {
+  mostRules,
   prepareRules,
   type RuleActions,
   type RuleConditions,
@@ -287,6 +288,34 @@ it('leaves entries by hand alone unless the rule says so, and linked transfers t
   expect(runRules(forAll, row({ isLinked: true, categoryId: moves }))?.changes).toEqual({
     reviewed: true,
   });
+});
+
+it('writes a name as the rule does while the row is on its way in, and leaves a stored payee', () => {
+  const spelled = book(rule('a', anywhere, { payeeName: 'Bakery Lune' }));
+  const name = (values: Partial<RuleRow>) =>
+    runRules(spelled, row({ payeeName: 'BAKERY LUNE', ...values }))?.changes;
+  expect(name({ isDraft: true })).toEqual({ payeeName: 'Bakery Lune' });
+  expect(name({ isDraft: true, payeeName: 'Bakery Lune' })).toEqual({});
+  expect(name({})).toEqual({});
+});
+
+it('refuses more than a run can go through', () => {
+  const ids = (count: number) => Array.from({ length: count }, () => newId());
+  const isFine = (conditions: object, actions: object = { reviewed: true }) =>
+    ruleCreate.safeParse({ conditions, actions }).success;
+  expect(isFine({ accountIds: ids(200) })).toBe(true);
+  expect(isFine({ accountIds: ids(201) })).toBe(false);
+  expect(isFine(anywhere, { addTagIds: ids(50) })).toBe(true);
+  expect(isFine(anywhere, { addTagIds: ids(51) })).toBe(false);
+  expect(isFine(text('regex', [['[a-m].{25}!'], ['lune$']]))).toBe(true);
+  const { error } = ruleCreate.safeParse({
+    conditions: text('regex', Array(50).fill(['\\w(?:[^c]{50}){3}!'])),
+    actions: { reviewed: true },
+  });
+  expect(error?.issues).toMatchObject([
+    { path: ['conditions', 'payee', 'groups'], message: expect.stringContaining('too large') },
+  ]);
+  expect(mostRules).toBeGreaterThanOrEqual(200);
 });
 
 describe('a stored rule', () => {

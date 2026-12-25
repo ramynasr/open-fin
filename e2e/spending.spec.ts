@@ -1,0 +1,297 @@
+import type { Page } from '@playwright/test';
+import {
+  addDays,
+  addPeriods,
+  daysInRange,
+  periodOf,
+  periodRange,
+  today,
+} from '../src/shared/dates';
+import type { LedgerLine } from '../src/shared/ledger';
+import { formatMoney } from '../src/shared/money';
+import { inCurrency, readLines, rowCount, spent, spentBy } from './ledger';
+import { expect, test } from './test';
+
+const thisMonth = periodOf(today(), 'month');
+const lastMonth = addPeriods(thisMonth, -1);
+const cad = (amount: number) => formatMoney(amount, 'CAD');
+
+const section = (page: Page) => page.getByRole('region', { name: 'Canadian dollars', exact: true });
+/** The card with a headline figure. */
+const card = (page: Page, label: RegExp) =>
+  section(page)
+    .locator('.bg-card', { has: page.getByText(label) })
+    .first();
+const total = (page: Page) => card(page, /^Total spent, /);
+const row = (page: Page, key: string) => section(page).locator(`tr[data-row="${key}"]`);
+const panel = (page: Page) => page.getByRole('dialog');
+const choose = (page: Page, name: string) =>
+  page.getByRole('radio', { name, exact: true }).press('Space');
+async function compareWith(page: Page, name: string) {
+  await page.getByRole('combobox', { name: 'Compare with' }).click();
+  await page.getByRole('option', { name, exact: true }).click();
+  await expect(page.getByRole('option')).toHaveCount(0);
+}
+const settled = (page: Page) => expect(page.locator('[aria-busy=false]')).toBeVisible();
+const overflow = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+const groupings = {
+  category: { label: 'Category', keysOf: (line: LedgerLine) => [line.rootCategoryId ?? 'none'] },
+  payee: { label: 'Payee', keysOf: (line: LedgerLine) => [line.payeeId ?? 'none'] },
+  tag: {
+    label: 'Tag',
+    keysOf: ({ tagIds }: LedgerLine) => (tagIds.length > 0 ? tagIds : ['none']),
+  },
+};
+const expenses = (lines: LedgerLine[]) =>
+  inCurrency(lines, 'CAD').filter(({ countsAs }) => countsAs === 'expense');
+
+test('a period has the total of the spending report, with the same filter', async ({
+  page,
+  app,
+}) => {
+  const quarter = addPeriods(periodOf(today(), 'quarter'), -1);
+  const year = periodOf(today(), 'year');
+  const cases = [
+    { period: lastMonth, filter: '', keeps: () => true },
+    {
+      period: lastMonth,
+      filter: '&category=not.none',
+      keeps: (line: LedgerLine) => line.categoryId,
+    },
+    { period: thisMonth, filter: '', keeps: () => true },
+    { period: quarter, filter: '', keeps: () => true },
+    { period: year, filter: '', keeps: () => true },
+  ];
+  for (const { period, filter, keeps } of cases) {
+    const { from, to: end } = periodRange(period);
+    const [to = end] = [end, today()].sort();
+    const lines = expenses(readLines(app.databasePath, { from, to })).filter(keeps);
+    const expected = cad(spent(lines));
+    await page.goto(`/spending?period=${period}${filter}`);
+    await expect(total(page)).toContainText(expected);
+    await page.goto(`/reports?date=${from}..${to}${filter}`);
+    await expect(section(page).getByText('Total spending').locator('..')).toContainText(expected);
+  }
+});
+
+for (const [by, { label, keysOf }] of Object.entries(groupings)) {
+  test(`each view shows spending by ${by}, and a group opens its lines`, async ({ page, app }) => {
+    const from = periodRange(addPeriods(lastMonth, -11)).from;
+    const { from: start, to } = periodRange(lastMonth);
+    const history = expenses(readLines(app.databasePath, { from, to }));
+    const lines = history.filter(({ date }) => date >= start);
+    const [largest] = spentBy(lines, keysOf);
+    if (!largest) throw new Error('Nothing was spent last month');
+    const own = lines.filter((line) => keysOf(line).includes(largest.key));
+    const amount = cad(largest.amount);
+    const expectLines = async () => {
+      await expect(panel(page)).toContainText(`${amount}${own.length} line`);
+      const grid = panel(page).getByRole('grid');
+      await expect(grid).toHaveAttribute('aria-rowcount', rowCount(own.length));
+      for (const { id } of own.toReversed().slice(0, 3)) {
+        await expect(panel(page).locator(`tr[data-row="${id}"]`)).toBeVisible();
+      }
+      await page.keyboard.press('Escape');
+      await expect(panel(page)).toHaveCount(0);
+    };
+
+    await page.goto(`/spending?period=${lastMonth}`);
+    if (by !== 'category') await choose(page, label);
+    const over = page.getByRole('figure', { name: `Spending by ${by} over time, CAD` });
+    await expect(over.getByRole('row')).toHaveCount(13);
+    await expect(over.locator('.recharts-bar-rectangle').first()).toBeVisible();
+    await over.getByRole('row').last().getByRole('button', { name: amount }).first().press('Enter');
+    await expectLines();
+    await row(page, largest.key).click();
+    await expectLines();
+    expect(await overflow(page)).toBe(0);
+
+    await choose(page, 'Shares');
+    const shares = page.getByRole('figure', { name: `Spending by ${by}, CAD` });
+    // Bars instead of a ring for tags, which overlap, and when more came back than was spent.
+    const isRing = by !== 'tag' && spentBy(lines, keysOf).every(({ amount }) => amount >= 0);
+    await expect(shares.locator('.recharts-pie')).toHaveCount(isRing ? 1 : 0);
+    const mark = shares.locator('.recharts-pie-sector path, .recharts-bar-rectangle path').first();
+    await mark.scrollIntoViewIfNeeded();
+    // The middle of a large slice is in the hole of the ring.
+    const point = await mark.evaluate((shape) => {
+      const { left, top, width, height } = shape.getBoundingClientRect();
+      for (let step = 0; step < 400; step += 1) {
+        const x = left + (width * ((step % 20) + 0.5)) / 20;
+        const y = top + (height * (Math.floor(step / 20) + 0.5)) / 20;
+        if (document.elementFromPoint(x, y) === shape) return { x, y };
+      }
+      throw new Error('Nothing of the shape can be clicked');
+    });
+    await page.mouse.click(point.x, point.y);
+    await expectLines();
+    await shares.getByRole('button', { name: amount }).first().press('Enter');
+    await expectLines();
+    await expect(total(page)).toContainText(cad(spent(lines)));
+    expect(await overflow(page)).toBe(0);
+
+    await choose(page, 'List');
+    const list = section(page).getByRole('grid');
+    await expect(list).toHaveAttribute('aria-rowcount', /\d/);
+    await expect(row(page, lines.at(-1)?.id ?? '')).toBeVisible();
+    expect(await overflow(page)).toBe(0);
+  });
+}
+
+test('the difference follows what the month is compared with', async ({ page, app }) => {
+  const days = daysInRange({ from: `${thisMonth}-01`, to: today() });
+  /** What was spent in the same days of the month so many months ago. */
+  const soFar = (back: number) => {
+    const { from, to } = periodRange(addPeriods(thisMonth, -back));
+    const lines = expenses(readLines(app.databasePath, { from, to }));
+    return spent(lines.filter(({ date }) => date < addDays(from, days)));
+  };
+  const average = (count: number) =>
+    Math.round(
+      Array.from({ length: count }, (_, i) => soFar(i + 1)).reduce((a, b) => a + b) / count,
+    );
+  const now = soFar(0);
+
+  await page.goto('/spending');
+  await expect(total(page)).toContainText(cad(now));
+  const expectComparison = async (label: RegExp, before: number) => {
+    await expect(card(page, label)).toContainText(cad(before));
+    const change = now - before;
+    const words = change > 0 ? 'Up ' : change < 0 ? 'Down ' : 'No change, ';
+    await expect(total(page)).toContainText(`${words}${cad(Math.abs(change))}`);
+  };
+  await expectComparison(/^Prior month, /, soFar(1));
+  await compareWith(page, 'Same month last year');
+  await expectComparison(/^Same month last year, /, soFar(12));
+  await compareWith(page, 'Average of 3 months');
+  await expectComparison(/^Average of 3 months/, average(3));
+  await compareWith(page, 'Average of 6 months');
+  await expectComparison(/^Average of 6 months/, average(6));
+  await compareWith(page, 'Average of 12 months');
+  await expectComparison(/^Average of 12 months/, average(12));
+  await compareWith(page, 'Nothing');
+  await expect(total(page)).not.toContainText(/Up |Down |No change/);
+  await expect(page).toHaveURL(/compare=none/);
+});
+
+test('the line of the month ends at its total, and a day opens what was spent by then', async ({
+  page,
+  app,
+}) => {
+  const { from, to } = periodRange(lastMonth);
+  const lines = expenses(readLines(app.databasePath, { from, to }));
+  await page.goto(`/spending?period=${lastMonth}`);
+  const chart = page.getByRole('figure', { name: 'Spending so far, day by day, CAD' });
+  const days = chart.getByRole('row');
+  const count = daysInRange({ from, to });
+  const last = days.nth(count).getByRole('button');
+  await expect(last).toHaveText(cad(spent(lines)));
+  const tenth = addDays(from, 9);
+  const early = lines.filter(({ date }) => date <= tenth);
+  await days.nth(10).getByRole('button').press('Enter');
+  await expect(panel(page)).toContainText(`${cad(spent(early))}${early.length} line`);
+  await expect(page).toHaveURL(new RegExp(`until=${tenth}`));
+});
+
+test('a view is the same again from its URL, after a reload and with Back', async ({
+  page,
+  context,
+}) => {
+  // Without the axes of the charts, which leave out days depending on what was drawn before.
+  const content = (of: Page) =>
+    of.getByRole('main').evaluate((main) => {
+      const copy = main.cloneNode(true) as HTMLElement;
+      for (const drawing of copy.querySelectorAll('svg')) drawing.remove();
+      return copy.textContent;
+    });
+  await page.goto('/spending');
+  await settled(page);
+  const start = await content(page);
+  await page.getByRole('button', { name: 'Previous month' }).press('Enter');
+  await expect(page).toHaveURL(new RegExp(`period=${lastMonth}`));
+  await choose(page, 'Quarter');
+  await expect(page.getByRole('button', { name: 'Previous quarter' })).toBeVisible();
+  await page.getByRole('button', { name: 'Previous quarter' }).press('Enter');
+  await expect(page).toHaveURL(/period=\d{4}-Q\d/);
+  await choose(page, 'Payee');
+  await compareWith(page, 'Same quarter last year');
+  await choose(page, 'Shares');
+  await expect(page).toHaveURL(/by=payee.*view=shares/);
+  await expect(page.getByRole('figure', { name: 'Spending by payee, CAD' })).toBeVisible();
+  await settled(page);
+  const view = await content(page);
+  expect(view).not.toBe(start);
+
+  await page.reload();
+  await settled(page);
+  await expect.poll(() => content(page)).toBe(view);
+  const copy = await context.newPage();
+  await copy.goto(page.url());
+  await settled(copy);
+  await expect.poll(() => content(copy)).toBe(view);
+  await copy.close();
+
+  for (const step of [/compare=last-year/, /by=payee/, /period=\d{4}-Q\d/]) {
+    await page.goBack();
+    await expect(page).toHaveURL(step);
+  }
+  while (new URL(page.url()).search) {
+    const before = page.url();
+    await page.goBack();
+    await expect(page).not.toHaveURL(before);
+  }
+  await expect.poll(() => content(page)).toBe(start);
+});
+
+test('what needs a category or a look leads to its lines in the register', async ({
+  page,
+  app,
+}) => {
+  const linesOf = (period: string) =>
+    expenses(readLines(app.databasePath, periodRange(period))).filter(
+      ({ categoryId, reviewed }) => categoryId === null || !reviewed,
+    );
+  // The latest month with both, as the seeded records do not promise them for each month.
+  const period = Array.from({ length: 12 }, (_, i) => addPeriods(lastMonth, -i)).find((key) => {
+    const lines = linesOf(key);
+    return lines.some((line) => !line.categoryId) && lines.some((line) => !line.reviewed);
+  });
+  if (!period) throw new Error('No month has uncategorised lines and lines to review');
+  const { from, to } = periodRange(period);
+  const uncategorised = linesOf(period).filter(({ categoryId }) => categoryId === null);
+  const unreviewed = linesOf(period).filter(({ reviewed }) => !reviewed);
+  const cases = [
+    { lines: uncategorised, text: /^\d+ uncategorised lines?$/, name: 'category', value: 'none' },
+    { lines: unreviewed, text: /^\d+ lines? to review$/, name: 'reviewed', value: 'no' },
+  ];
+  for (const { lines, text, name, value } of cases) {
+    await page.goto(`/spending?period=${period}`);
+    const link = section(page).getByRole('link', { name: text });
+    await expect(link).toHaveText(new RegExp(`^${lines.length} `));
+    await link.press('Enter');
+    await expect(page).toHaveURL(/\/transactions\?/);
+    const params = new URL(page.url()).searchParams;
+    expect(params.get(name)).toBe(value);
+    expect(params.get('date')).toBe(`${from}..${to}`);
+    const totals = page.getByRole('group', { name: 'Totals' });
+    await expect(totals).toContainText(`${lines.length} transaction`);
+    await expect(totals.getByText('Net').locator('..')).toContainText(cad(-spent(lines)));
+    const rows = page.locator('tr[data-row]');
+    await expect(rows.first()).toBeVisible();
+    const shown = await rows.evaluateAll((all) => all.map((row) => row.getAttribute('data-row')));
+    expect(lines.map(({ id }) => id)).toEqual(expect.arrayContaining(shown));
+  }
+});
+
+test('quarters and years fit the screen in every view', async ({ page }) => {
+  for (const per of ['quarter', 'year']) {
+    for (const view of ['bars', 'shares', 'list']) {
+      await page.goto(`/spending?per=${per}&view=${view}`);
+      await settled(page);
+      await expect(total(page)).toBeVisible();
+      expect(await overflow(page), `${per}, ${view}`).toBe(0);
+    }
+  }
+});

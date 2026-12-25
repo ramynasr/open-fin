@@ -13,7 +13,7 @@ import type {
   RuleRunCounts,
   RuleUpdate,
 } from '@/shared/rules';
-import { api, send } from '@/web/lib/api';
+import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 
 /** What a rule refers to. Deleting one of these can leave a rule with a problem. */
@@ -49,6 +49,17 @@ export function sayResult({ changed, partly, kept }: RuleRunCounts) {
   toast.success(changed === 0 ? 'Nothing changed' : `${countTransactions(changed)} changed`, {
     description: stayed > 0 ? `${count(stayed, 'keeps', 'keep')} what you set by hand.` : undefined,
   });
+}
+
+/** Whether a run was refused because it would no longer do what its preview showed. */
+export const isOutdated = (error: Error | null) =>
+  error instanceof ApiError && error.code === 'preview_outdated';
+
+/** The rule that takes too long for a run or its preview, if that is what went wrong. */
+export function slowRule(error: Error | null): string | null {
+  if (!(error instanceof ApiError) || error.code !== 'rule_too_slow') return null;
+  const { ruleId } = (error.details ?? {}) as { ruleId?: string };
+  return ruleId ?? '';
 }
 
 export function useApplyRules() {

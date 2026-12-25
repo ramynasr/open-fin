@@ -1,35 +1,44 @@
 import { useSearch } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { ChartColumn } from 'lucide-react';
-import type { Currency } from '@/shared/money';
-import { type CurrencyReport, type Drill, drillToParams, type Report } from '@/shared/reports';
+import { useRef } from 'react';
+import { type Drill, drillToParams } from '@/shared/reports';
+import type { ChartKind, ReportView } from '@/shared/saved-reports';
 import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { StatCard } from '@/web/components/stat-card';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { describeRange } from '@/web/lib/date-text';
+import { useReference } from '@/web/lib/reference';
 import { useUrlFilter } from '@/web/lib/url-filter';
+import { LeftOutNotice } from './left-out';
 import { LinesPanel } from './lines-panel';
 import { useReport } from './queries';
 import { type FigureProps, ReportChart } from './report-chart';
 import { ReportControls } from './report-controls';
+import { ReportMatrix } from './report-matrix';
 import {
-  type ChartKind,
   canBeDonut,
-  findGroup,
+  currencyNames,
+  datesOf,
+  describeFilter,
+  describeReport,
+  drillTitle,
   noDrill,
-  partLabels,
   readSearch,
   typeLabels,
 } from './report-search';
 import { GroupTable, NetTable } from './report-table';
-
-const currencyNames: Record<Currency, string> = { CAD: 'Canadian dollars', USD: 'US dollars' };
+import { PinnedReports, ReportActions, useOpenReport } from './saved-actions';
 
 export function ReportsPage() {
-  const state = readSearch(useSearch({ from: '/reports' }));
+  const search = useSearch({ from: '/reports/' });
+  const state = readSearch(search);
+  const { saved, isMissing } = useOpenReport(search.saved);
   const [, change] = useUrlFilter();
   const { config, filter, drill } = state;
   const report = useReport(config, filter);
+  const { data: reference } = useReference();
   // Only the figures tell whether there is a donut to offer.
   const hasDonut = !report.data || canBeDonut(report.data);
   const charts = state.charts.filter((kind) => kind !== 'donut' || hasDonut);
@@ -39,13 +48,47 @@ export function ReportsPage() {
     change((previous) => previous, { ...noDrill, ...(next && drillToParams(next)) });
 
   return (
-    <PageShell title="Reports" description="Spending, income and net income over any period.">
-      <ReportControls
-        state={{ ...state, charts, chart }}
-        onChange={(filter, own) => change(filter, { ...own, ...noDrill })}
-      />
+    <PageShell
+      title={saved?.name ?? 'Reports'}
+      description={
+        saved
+          ? `Saved report: ${describeReport(saved.config ?? state.saved).toLowerCase()}.`
+          : 'Spending, income and net income over any period.'
+      }
+      actions={
+        <div className="contents print:hidden">
+          <ReportActions search={search} state={state} saved={saved} />
+        </div>
+      }
+    >
+      <PinnedReports openId={saved?.id} />
+      {isMissing && (
+        <p role="status" className="mb-4 rounded-lg border bg-card px-3 py-2">
+          The saved report of this link was deleted. Its settings are in the link, so here it is all
+          the same.
+        </p>
+      )}
+      {saved?.config === null && (
+        <p role="alert" className="mb-4 rounded-lg border border-destructive/50 bg-card px-3 py-2">
+          What was saved as “{saved.name}” can no longer be read, so this is a new report. Save your
+          changes to replace it, or delete it.
+        </p>
+      )}
+      {/* The tables only draw the rows in sight, which on paper would pass for all of them. */}
+      <p className="mb-5 hidden print:block">
+        {describeReport(state.saved)}. {describeRange(filter.dates)}
+        {report.data && !report.isPlaceholderData && `: ${datesOf(report.data)}`}.{' '}
+        {describeFilter(filter, reference)}. This page has totals only on paper. For the chart and
+        every row, choose Export, then Print view.
+      </p>
+      <div className="print:hidden">
+        <ReportControls
+          state={{ ...state, charts, chart }}
+          onChange={(filter, own) => change(filter, { ...own, ...noDrill })}
+        />
+      </div>
       {config.type !== 'net' && state.charts.includes('donut') && !hasDonut && (
-        <p className="mb-3 text-xs text-muted-foreground">
+        <p className="mb-3 text-xs text-muted-foreground print:hidden">
           No donut here: a group below zero has no share of the whole.
         </p>
       )}
@@ -56,12 +99,14 @@ export function ReportsPage() {
           aria-busy={report.isPlaceholderData}
           className={cn('space-y-10', report.isPlaceholderData && 'opacity-60')}
         >
+          {report.data.excluded === 'show' && <LeftOutNotice report={report.data} />}
           {report.data.currencies.map((section) => (
             <CurrencySection
               key={section.currency}
               report={report.data}
               section={section}
               chart={chart}
+              view={state.view}
               onDrill={open}
             />
           ))}
@@ -89,15 +134,21 @@ export function ReportsPage() {
   );
 }
 
-function CurrencySection({ chart, ...props }: FigureProps & { chart: ChartKind }) {
+interface SectionProps extends FigureProps {
+  chart: ChartKind;
+  view: ReportView;
+}
+
+function CurrencySection({ chart, view, ...props }: SectionProps) {
   const { report, section } = props;
   const { currency, total } = section;
+  const table = useRef<HTMLDivElement>(null);
   const isNet = report.type === 'net';
   const isApart = report.refunds === 'separate' && report.type !== 'income';
   const card = (label: string, amount: number) => (
     <StatCard label={label} value={<Money amount={amount} currency={currency} />} />
   );
-  const Table = isNet ? NetTable : GroupTable;
+  const Table = isNet ? NetTable : view === 'matrix' ? ReportMatrix : GroupTable;
   return (
     <section aria-label={currencyNames[currency]} className="space-y-5">
       {report.currencies.length > 1 && <h2 className="text-lg">{currencyNames[currency]}</h2>}
@@ -108,23 +159,19 @@ function CurrencySection({ chart, ...props }: FigureProps & { chart: ChartKind }
         {isApart && card('Refunds', total.refunds)}
         {isNet && card('Net income', total.amount)}
       </div>
-      <div className="rounded-xl border bg-card p-4">
+      <button
+        type="button"
+        className="sr-only rounded-md bg-primary text-primary-foreground focus:not-sr-only focus:px-3 focus:py-2 print:hidden"
+        onClick={() => table.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus()}
+      >
+        Skip to the table
+      </button>
+      <div className="rounded-xl border bg-card p-4 print:hidden">
         <ReportChart {...props} chart={chart} />
       </div>
-      <Table {...props} />
+      <div ref={table} className="print:hidden">
+        <Table {...props} />
+      </div>
     </section>
   );
-}
-
-/** What the open figure is of. Until the report is there, only the type is known. */
-function drillTitle({ currency, group, part }: Drill, report: Report | undefined, type: string) {
-  const what = part ? partLabels[part] : type;
-  if (!group) return what;
-  if (group.except) return `${what}: everything else`;
-  const section: CurrencyReport | undefined = report?.currencies.find(
-    (other) => other.currency === currency,
-  );
-  const names = group.keys.map((key) => findGroup(section?.groups ?? [], key)?.name);
-  const known = names.filter((name) => name !== undefined);
-  return known.length > 0 ? `${what}: ${known.join(', ')}` : what;
 }

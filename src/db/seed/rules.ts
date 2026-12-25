@@ -1,8 +1,8 @@
 import { eq, sql } from 'drizzle-orm';
-import { previewRules } from '../../server/features/rules/run.ts';
+import { readBook, readRows } from '../../server/features/rules/run.ts';
 import { createRule } from '../../server/features/rules/service.ts';
 import { named } from '../../shared/names.ts';
-import type { RuleActions, RuleConditions } from '../../shared/rules.ts';
+import { type RuleActions, type RuleConditions, runRules } from '../../shared/rules.ts';
 import { categories, rules, type tags } from '../schema/index.ts';
 import type { SeedContext } from './index.ts';
 
@@ -22,12 +22,17 @@ export function seedRules({ db, today }: SeedContext) {
     if (!row) throw new Error(`The base data has no "${name}"`);
     return row.id;
   };
+  const rows = readRows(db);
   const add = (name: string, conditions: RuleConditions, actions: RuleActions) => {
     const flags = { enabled: true, stopProcessing: false, applyToManual: false };
     const { id } = createRule(db, { name, conditions, actions, ...flags, place: 'last' });
-    const { matched, samples } = previewRules(db, { ruleId: id, overwriteManual: false });
-    const lastMatchedAt = `${samples[0]?.date ?? today}T12:00:00.000Z`;
-    db.update(rules).set({ matchCount: matched, lastMatchedAt }).where(eq(rules.id, id)).run();
+    const book = readBook(db, { ruleId: id });
+    const matched = rows.filter((row) => runRules(book, row, { only: id }));
+    const lastMatchedAt = `${matched[0]?.date ?? today}T12:00:00.000Z`;
+    db.update(rules)
+      .set({ matchCount: matched.length, lastMatchedAt })
+      .where(eq(rules.id, id))
+      .run();
   };
 
   add('Coffee places', bankText(['cafe'], ['coffee'], ['espresso']), {

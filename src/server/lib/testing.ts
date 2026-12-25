@@ -68,3 +68,43 @@ export async function heardDuring(request: () => Promise<unknown>): Promise<stri
   stopListening();
   return heard;
 }
+
+/**
+ * The lines that count, put together without the ledger helper, so that a mistake in either shows.
+ * `size` is positive for money spent and for money that came in.
+ */
+const countedLines = `
+  with recursive tree(id, top, kind) as (
+    select id, id, kind from categories where parent_id is null
+    union all
+    select c.id, tree.top, tree.kind from categories c join tree on c.parent_id = tree.id
+  ),
+  whole as (
+    select t.id, t.amount, t.category_id, t.date, t.payee_id, t.account_id, null as parent_id
+    from transactions t
+    where t.parent_id is null and t.deleted_at is null and t.exclude_from_reports = 0
+      and t.id not in (
+        select parent_id from transactions where parent_id is not null and deleted_at is null)
+    union all
+    select part.id, part.amount, part.category_id, t.date, t.payee_id, t.account_id, t.id
+    from transactions part join transactions t on t.id = part.parent_id
+    where part.deleted_at is null and t.deleted_at is null
+      and part.exclude_from_reports = 0 and t.exclude_from_reports = 0
+  ),
+  signed as (
+    select whole.*, a.currency, a.name as account, tree.top,
+      case when tree.kind in ('income', 'expense') then tree.kind
+        when whole.amount < 0 then 'expense' else 'income' end as side
+    from whole join accounts a on a.id = whole.account_id
+      left join tree on tree.id = whole.category_id
+    where a.exclude_from_reports = 0
+  ),
+  line as (
+    select *, case side when 'expense' then -amount else amount end as size,
+      side = 'expense' and amount > 0 as is_refund
+    from signed
+  )`;
+
+/** Reads the table `line` of the lines that count in reports, with their `side`, `size`, `top` category and `currency`. */
+export const queryCounted = (db: ReturnType<typeof createTestDb>, sql: string) =>
+  db.$client.prepare(`${countedLines} ${sql}`).all() as Record<string, string | number | null>[];

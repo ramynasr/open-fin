@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { setImmediate as breathe } from 'node:timers/promises';
 import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
@@ -8,9 +9,12 @@ import {
   transactions,
   transactionTags,
 } from '../../../db/schema/index.ts';
+import { type ExclusionField, exclusionFields } from '../../../shared/lists.ts';
 import {
+  decide,
   draftId,
   prepareRules,
+  type ReadyRule,
   type RuleBook,
   type RuleCreate,
   type RuleOutcome,
@@ -18,18 +22,30 @@ import {
   type RuleRow,
   type RuleRunCounts,
   rulesBehind,
-  runRules,
+  textsOf,
 } from '../../../shared/rules.ts';
+import type { Work } from '../../../shared/text-pattern.ts';
 import { defaultExclusions, readCategoryTree } from '../../lib/category-tree.ts';
 import { fail } from '../../lib/errors.ts';
 import type { DraftTransaction } from '../../lib/hooks.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { payeeIdFor } from '../../lib/payees.ts';
-import { updateTransactions } from '../../lib/transactions.ts';
+import { type OwnChanges, updateEach } from '../../lib/transactions.ts';
 import { readTransfers } from '../transactions/links.ts';
 import { readKnown, readStored } from './service.ts';
 
 const mostSamples = 25;
+
+/*
+ * Looking through every transaction can take long, and there is only one thread. So the work is done
+ * in slices, with other requests in between, and stops when it is too much. These limits are in
+ * steps, not in time, so that a rule that works today does not fail tomorrow on a busy machine: a
+ * slice takes some 20 ms, one rule at most about a second, and all together a few.
+ */
+const slice = 10_000_000;
+const mostForRule = 500_000_000;
+const mostForAll = 2_000_000_000;
+const rowsInSlice = 5000;
 
 interface Run {
   ruleId?: string;
@@ -37,7 +53,7 @@ interface Run {
 }
 
 /** The rules that are on, and the one that was asked for also when it is off. */
-function readBook(db: Db, { ruleId, draft }: { ruleId?: string; draft?: RuleCreate } = {}) {
+export function readBook(db: Db, { ruleId, draft }: { ruleId?: string; draft?: RuleCreate } = {}) {
   const stored = readStored(db).filter(({ id, enabled }) => enabled || id === ruleId);
   if (ruleId && !stored.some(({ id }) => id === ruleId)) fail(404, 'No such rule');
   const wanted = stored.map((rule) => (draft && rule.id === ruleId ? { ...rule, ...draft } : rule));
@@ -49,7 +65,7 @@ function readBook(db: Db, { ruleId, draft }: { ruleId?: string; draft?: RuleCrea
 type StoredRow = ReturnType<typeof readRows>[number];
 
 /** Every transaction rules may change, the newest first: neither deleted nor split, nor a part. */
-function readRows(db: Db, ids?: string[]) {
+export function readRows(db: Db, ids?: string[]) {
   const { id, date, accountId, amount, originalDescription, categoryId, notes } = transactions;
   const { reviewed, excludeFromPlan, excludeFromReports, derivedExclusions } = transactions;
   const { manualFields, importBatchId, parentId, deletedAt } = transactions;
@@ -99,18 +115,117 @@ interface Match {
 
 const hasChange = ({ outcome }: Match) => Object.keys(outcome.changes).length > 0;
 
-const findMatches = (book: RuleBook, rows: StoredRow[], { ruleId, overwriteManual }: Run) =>
-  rows.flatMap((row): Match[] => {
-    const outcome = runRules(book, row, { overwriteManual, only: ruleId });
-    return outcome ? [{ row, outcome }] : [];
-  });
-
-/** The same for the same changes to the same transactions, and for nothing else. */
-function tokenOf(changing: Match[]): string {
-  const hash = createHash('sha256');
-  for (const { row, outcome } of changing) hash.update(JSON.stringify([row.id, outcome.set]));
-  return hash.digest('base64url');
+/**
+ * Which rules match each row, down to one that stops. A rule that takes too long matches nothing at
+ * all, not just the rows it did not get to, and `onSlow` says what else that means.
+ */
+async function findRules(
+  book: RuleBook,
+  rows: RuleRow[],
+  onSlow: (ruleId: string) => void,
+  only?: string,
+): Promise<ReadyRule[][]> {
+  const work: Work = { done: 0 };
+  const texts = rows.map(textsOf);
+  const matching = rows.map((): ReadyRule[] => []);
+  const isStopped = new Uint8Array(rows.length);
+  let pause = slice;
+  for (const rule of book.rules) {
+    // What is left for all of them, and always enough for a rule that asks nothing special.
+    const most = work.done + Math.max(slice, Math.min(mostForRule, mostForAll - work.done));
+    const own: number[] = [];
+    let isSlow = false;
+    for (let index = 0; index < rows.length && !isSlow; index++) {
+      if (isStopped[index]) continue;
+      const [row, text] = [rows[index] as RuleRow, texts[index] as ReturnType<typeof textsOf>];
+      if (rule.matches(row, text, work)) own.push(index);
+      if (work.done > most) isSlow = true;
+      else if (work.done > pause) {
+        await breathe();
+        pause = work.done + slice;
+      }
+    }
+    if (isSlow) {
+      onSlow(rule.id);
+      continue;
+    }
+    for (const index of own) {
+      matching[index]?.push(rule);
+      if (rule.stops) isStopped[index] = 1;
+    }
+    // Those further down decide nothing about it.
+    if (rule.id === only) break;
+  }
+  return matching;
 }
+
+interface Found {
+  matches: Match[];
+  changing: Match[];
+  /** The same for the same changes to the same transactions, and for nothing else. */
+  token: string;
+}
+
+/** What the rules would do with these rows. */
+async function findMatches(
+  book: RuleBook,
+  rows: StoredRow[],
+  { ruleId, overwriteManual }: Run,
+  onSlow: (ruleId: string) => void,
+): Promise<Found> {
+  const matching = await findRules(book, rows, onSlow, ruleId);
+  const matches: Match[] = [];
+  const hash = createHash('sha256').update(String(overwriteManual));
+  for (const [index, row] of rows.entries()) {
+    if (index % rowsInSlice === rowsInSlice - 1) await breathe();
+    const outcome = decide(book, row, matching[index] ?? [], { overwriteManual, only: ruleId });
+    if (!outcome) continue;
+    const match = { row, outcome };
+    matches.push(match);
+    // The row too: what is replaced is as much a part of the change as what comes instead.
+    if (hasChange(match)) hash.update(JSON.stringify([row, outcome.set, outcome.changes]));
+  }
+  return { matches, changing: matches.filter(hasChange), token: hash.digest('base64url') };
+}
+
+/** Refuses a run that the owner is waiting for, and says which rule is to blame. */
+const refuseSlow = (db: Db) => (ruleId: string) => {
+  const name = db.select().from(rules).where(eq(rules.id, ruleId)).get()?.name;
+  fail(
+    422,
+    `${name ? `“${name}”` : 'This rule'} takes too long to look through your transactions. Use fewer or shorter patterns, or plain words.`,
+    { code: 'rule_too_slow', details: { ruleId } },
+  );
+};
+
+/**
+ * Works something out while other requests are answered, and then writes it if nothing at all was
+ * written in between. Otherwise it starts over.
+ */
+async function writeUnchanged<Plan, Result>(
+  db: Db,
+  workOut: () => Promise<Plan>,
+  write: (tx: Db, plan: Plan) => Result,
+): Promise<Result> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const before = versionOf(db);
+    const plan = await workOut();
+    const written = db.transaction((tx) =>
+      versionOf(tx) === before ? { result: write(tx, plan) } : null,
+    );
+    if (written) return written.result;
+  }
+  return refuseOutdated();
+}
+
+/** Different after every write, whether through this connection or another. */
+const versionOf = (db: Db) =>
+  JSON.stringify(db.get(sql`select total_changes(), data_version from pragma_data_version`));
+
+const refuseOutdated = () =>
+  fail(409, 'Something changed since this preview. Look at it again first.', {
+    code: 'preview_outdated',
+  });
 
 function countsOf(matches: Match[], changing: Match[]): RuleRunCounts {
   const isKept = ({ outcome }: Match) => outcome.kept.length > 0;
@@ -120,15 +235,23 @@ function countsOf(matches: Match[], changing: Match[]): RuleRunCounts {
   return { matched, changed, partly, kept, unchanged: matched - changed - kept };
 }
 
-export function previewRules(db: Db, { draft, ...run }: Run & { draft?: RuleCreate }): RulePreview {
-  const only = run.ruleId ?? (draft && draftId);
+export async function previewRules(
+  db: Db,
+  { draft, ...run }: Run & { draft?: RuleCreate },
+): Promise<RulePreview> {
+  const ruleId = run.ruleId ?? (draft && draftId);
   const book = readBook(db, { ruleId: run.ruleId, draft });
-  const matches = findMatches(book, readRows(db), { ...run, ruleId: only });
-  const changing = matches.filter(hasChange);
+  const rows = readRows(db);
+  const { matches, changing, token } = await findMatches(
+    book,
+    rows,
+    { ...run, ruleId },
+    refuseSlow(db),
+  );
   const others = matches.filter((match) => !hasChange(match));
   return {
     ...countsOf(matches, changing),
-    token: tokenOf(changing),
+    token,
     samples: [...changing.slice(0, mostSamples), ...others.slice(0, mostSamples)]
       .slice(0, mostSamples)
       .map(({ row, outcome: { set: _, ...outcome } }) => ({
@@ -147,46 +270,48 @@ export function previewRules(db: Db, { draft, ...run }: Run & { draft?: RuleCrea
 export function applyRules(
   db: Db,
   { token, ...run }: Run & { token: string },
-): { counts: RuleRunCounts; changedIds: string[] } {
-  return db.transaction((tx) => {
-    const matches = findMatches(readBook(tx, run), readRows(tx), run);
-    const changing = matches.filter(hasChange);
-    if (tokenOf(changing) !== token) {
-      fail(409, 'Something changed since this preview. Look at it again first.', {
-        code: 'preview_outdated',
-      });
-    }
-    return { counts: countsOf(matches, changing), changedIds: write(tx, changing, run) };
-  });
+): Promise<{ counts: RuleRunCounts; changedIds: string[] }> {
+  return writeUnchanged(
+    db,
+    async () => {
+      const found = await findMatches(readBook(db, run), readRows(db), run, refuseSlow(db));
+      if (found.token !== token) refuseOutdated();
+      return found;
+    },
+    (tx, { matches, changing }) => ({
+      counts: countsOf(matches, changing),
+      changedIds: write(tx, changing, run),
+    }),
+  );
 }
 
 /** Runs the rules for entries by hand over what the owner has just added. */
-export function runOnNew(db: Db, ids: string[]) {
-  db.transaction((tx) => {
-    const run = { overwriteManual: false };
-    const matches = findMatches(readBook(tx), readRows(tx, ids), run);
-    write(tx, matches.filter(hasChange), run);
-  });
+export async function runOnNew(db: Db, ids: string[]) {
+  const run = { overwriteManual: false };
+  await writeUnchanged(
+    db,
+    () => findMatches(readBook(db), readRows(db, ids), run, logSlow),
+    (tx, { changing }) => write(tx, changing, run),
+  );
 }
 
-/** Rows that change alike are written together, so it takes about as long as the rules are many. */
+const logSlow = (ruleId: string) => console.warn(`Rule ${ruleId} took too long and was left out`);
+
+/** Writes what differs from row to row together, so it does not take longer with more rules. */
 function write(db: Db, changing: Match[], { overwriteManual }: Run): string[] {
-  const change = (ids: string[], values: Parameters<typeof updateTransactions>[2]) =>
-    Object.keys(values).length > 0 &&
-    updateTransactions(db, ids, values, 'rule', { overwriteManual });
-  for (const alike of Map.groupBy(changing, ({ outcome }) =>
-    JSON.stringify(outcome.set),
-  ).values()) {
-    const ids = alike.map(({ row }) => row.id);
-    const { payeeName, excludeFromPlan, excludeFromReports, ...others } =
-      alike[0]?.outcome.set ?? {};
-    change(ids, { ...others, ...(payeeName && { payeeId: payeeIdFor(db, payeeName) }) });
-    // After the category, whose own exclusions these replace.
-    change(ids, {
-      ...(excludeFromPlan !== undefined && { excludeFromPlan }),
-      ...(excludeFromReports !== undefined && { excludeFromReports }),
-    });
-  }
+  const payeeIds = new Map<string, string>();
+  const payeeId = (name: string) => {
+    const id = payeeIds.get(name) ?? payeeIdFor(db, name);
+    payeeIds.set(name, id);
+    return id;
+  };
+  const list = changing.map(({ row: { id }, outcome }): OwnChanges => {
+    const { payeeName, excludeFromPlan, excludeFromReports, ...others } = outcome.set;
+    const changes = { ...others, ...(payeeName && { payeeId: payeeId(payeeName) }) };
+    if (excludeFromPlan === undefined && excludeFromReports === undefined) return { id, changes };
+    return { id, changes, exclusions: { excludeFromPlan, excludeFromReports } };
+  });
+  updateEach(db, list, 'rule', { overwriteManual });
   countUses(
     db,
     changing.flatMap(({ outcome }) => rulesBehind(outcome.by)),
@@ -209,27 +334,45 @@ export function countUses(db: Db, ruleIds: string[]) {
   }
 }
 
-/** Runs the rules over rows on their way in and changes the drafts. Nothing is saved or counted. */
-export function runOnDrafts(db: Db, drafts: DraftTransaction[]) {
+/**
+ * Runs the rules over rows on their way in and changes the drafts. Nothing is saved or counted. A
+ * rule that takes too long is left out for all of them, so that an import never waits for it, and
+ * its id goes in `slowRuleIds`.
+ */
+export async function runOnDrafts(
+  db: Db,
+  drafts: DraftTransaction[],
+  slowRuleIds: string[] = [],
+): Promise<void> {
   const book = readBook(db);
   const tree = readCategoryTree(db);
-  for (const draft of drafts) {
-    const { categoryId = null, notes = null, reviewed = false, tagIds } = draft;
-    const usual = defaultExclusions(tree, categoryId);
-    const { excludeFromPlan, excludeFromReports } = draft;
-    const given = { excludeFromPlan, excludeFromReports };
-    const outcome = runRules(book, {
+  const rows = drafts.map((draft): RuleRow => {
+    const { categoryId = null, notes = null, reviewed = false, tagIds, manualFields = [] } = draft;
+    const { derivedExclusions, ...usual } = defaultExclusions(tree, categoryId);
+    return {
       ...{ accountId: draft.accountId, amount: draft.amount, payeeName: draft.payeeName },
       ...{ originalDescription: draft.originalDescription, categoryId, tagIds, notes, reviewed },
-      excludeFromPlan: given.excludeFromPlan ?? usual.excludeFromPlan,
-      excludeFromReports: given.excludeFromReports ?? usual.excludeFromReports,
-      derivedExclusions: usual.derivedExclusions.filter((field) => given[field] === undefined),
-      ...{ manualFields: [], isManual: false, isLinked: false },
-    });
+      excludeFromPlan: draft.excludeFromPlan ?? usual.excludeFromPlan,
+      excludeFromReports: draft.excludeFromReports ?? usual.excludeFromReports,
+      derivedExclusions: derivedExclusions.filter((field) => draft[field] === undefined),
+      ...{ manualFields, isManual: false, isLinked: false, isDraft: true },
+    };
+  });
+  const matching = await findRules(book, rows, (ruleId) => {
+    slowRuleIds.push(ruleId);
+    logSlow(ruleId);
+  });
+  drafts.forEach((draft, index) => {
+    const outcome = decide(book, rows[index] as RuleRow, matching[index] ?? []);
     draft.ruleIds = outcome ? rulesBehind(outcome.by) : [];
-    if (!outcome) continue;
+    if (!outcome) return;
     const { addTagIds = [], ...values } = outcome.set;
     Object.assign(draft, values, values.categoryId && { categorySource: 'rule' });
-    draft.tagIds = [...tagIds, ...addTagIds];
-  }
+    draft.tagIds = [...draft.tagIds, ...addTagIds];
+    // What the draft says about an exclusion wins when it is saved, so it must not be outdated.
+    const isGiven = (field: ExclusionField) => draft[field] !== undefined;
+    for (const field of exclusionFields.filter(isGiven)) {
+      draft[field] = outcome.changes[field] ?? draft[field];
+    }
+  });
 }

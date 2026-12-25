@@ -69,6 +69,10 @@ describe('what the form describes', () => {
       { max: expect.any(String) as string },
     ],
     [{ texts: ['fuel'], payeeName: 'x'.repeat(201) }, { payeeName: 'Use at most 200 characters' }],
+    [
+      { ...fuel, match: 'regex', texts: Array(4).fill('\\w(?:[^c]{50}){3}!') },
+      { 'texts.0': expect.stringContaining('too large together') as string },
+    ],
   ])('says what is wrong at the field: %j', (values, errors) => {
     expect(read(values)).toEqual({ errors });
   });

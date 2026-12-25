@@ -1,20 +1,29 @@
 import type { ReactNode } from 'react';
-import type { TransactionRow } from '@/shared/transactions';
 import type { DataColumn } from '@/web/components/data-table';
 import { Money } from '@/web/components/money';
 import { formatDate } from '@/web/lib/date-text';
-import { AmountCell, CategoryCell, FlagMark, PendingMark, payeeText, ReviewedMark } from './cells';
+import {
+  AmountCell,
+  CategoryCell,
+  FlagMark,
+  PartText,
+  PendingMark,
+  payeeText,
+  ReviewedMark,
+  TagsCell,
+} from './cells';
 import { EditableCategory, EditableReviewed, EditableTags, type EditRow } from './editable-cells';
 import { allNotes, currencyOf, type Lookup } from './lookup';
+import type { RegisterRow } from './part-rows';
 
-const accountColumn = ({ accounts }: Lookup): DataColumn<TransactionRow> => ({
+const accountColumn = ({ accounts }: Lookup): DataColumn<RegisterRow> => ({
   id: 'account',
   header: 'Account',
   cell: (row) => accounts.get(row.accountId)?.name,
   width: 140,
 });
 
-const balanceColumn = (lookup: Lookup): DataColumn<TransactionRow> => ({
+const balanceColumn = (lookup: Lookup): DataColumn<RegisterRow> => ({
   id: 'balance',
   header: 'Balance',
   cell: (row) =>
@@ -32,16 +41,32 @@ interface ColumnOptions {
   /** All rows are of one account, which the filter or the page already names. */
   isOneAccount: boolean;
   /** The menu at the end of a row. */
-  renderMenu: (row: TransactionRow) => ReactNode;
+  renderMenu: (row: RegisterRow) => ReactNode;
 }
 
-export const registerColumns = ({
+/** What the row of a part shows: what it has of its own. The rest is that of the row above it. */
+const partCells = (lookup: Lookup): Record<string, (row: RegisterRow) => ReactNode> => ({
+  payee: (row) => <PartText row={row} />,
+  category: (row) => <CategoryCell row={row} lookup={lookup} />,
+  amount: (row) => <AmountCell row={row} lookup={lookup} />,
+  tags: ({ tagIds }) => <TagsCell tagIds={tagIds} lookup={lookup} />,
+});
+
+export function registerColumns(options: ColumnOptions): DataColumn<RegisterRow>[] {
+  const ofParts = partCells(options.lookup);
+  return wholeColumns(options).map((column) => ({
+    ...column,
+    cell: (row) => (row.part ? ofParts[column.id]?.(row) : column.cell?.(row)),
+  }));
+}
+
+const wholeColumns = ({
   lookup,
   onEdit,
   isGrouped,
   isOneAccount,
   renderMenu,
-}: ColumnOptions): DataColumn<TransactionRow>[] => [
+}: ColumnOptions): DataColumn<RegisterRow>[] => [
   {
     id: 'date',
     header: 'Date',
@@ -112,7 +137,7 @@ export const registerColumns = ({
 ];
 
 interface TransactionCardProps {
-  row: TransactionRow;
+  row: RegisterRow;
   lookup: Lookup;
   /** All rows are of one account, so its name says nothing. */
   isOneAccount: boolean;
@@ -120,6 +145,19 @@ interface TransactionCardProps {
 }
 
 export function TransactionCard({ row, lookup, isOneAccount, menu }: TransactionCardProps) {
+  if (row.part) {
+    return (
+      <div className="flex justify-between gap-3">
+        <div className="min-w-0 space-y-0.5">
+          <CategoryCell row={row} lookup={lookup} />
+          <div className="truncate text-xs">
+            <PartText row={row} />
+          </div>
+        </div>
+        <AmountCell row={row} lookup={lookup} />
+      </div>
+    );
+  }
   return (
     <div className="flex items-center gap-3">
       <div className="min-w-0 flex-1 space-y-0.5">
