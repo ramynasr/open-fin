@@ -1,0 +1,211 @@
+import { and, eq, isNull, lt } from 'drizzle-orm';
+import type { Db } from '../../../db/client.ts';
+import {
+  accounts,
+  categories,
+  recurringOccurrences as occurrences,
+  payees,
+  recurringSeries as series,
+  transactions,
+} from '../../../db/schema/index.ts';
+import { directionOf, type SeriesCreate, type SeriesUpdate } from '../../../shared/recurring.ts';
+import { isTransfer, readCategoryTree } from '../../lib/category-tree.ts';
+import { fail } from '../../lib/errors.ts';
+import { payeeIdFor } from '../../lib/payees.ts';
+import {
+  dropAfterEnd,
+  dropMissed,
+  extendAll,
+  generateFirst,
+  regenerate,
+  type SeriesRow,
+} from './generate.ts';
+import { settle } from './settle.ts';
+
+/*
+ * Every function that changes something returns the ids of the transactions whose link changed with
+ * it, for `emit('transactions.changed')`.
+ */
+
+type Values = Omit<SeriesRow, 'id' | 'createdAt' | 'updatedAt' | 'payeeId' | 'matchWindowDays'>;
+
+export const findSeries = (db: Db, id: string): SeriesRow =>
+  db.select().from(series).where(eq(series.id, id)).get() ?? fail(404, 'No such recurring series');
+
+export const findAccount = (db: Db, id: string) =>
+  db.select().from(accounts).where(eq(accounts.id, id)).get() ??
+  fail(422, 'That account no longer exists');
+
+/**
+ * The category of a transfer that has none of its own: the one for card payments when it pays a card,
+ * otherwise the one for transfers.
+ */
+export function transferCategory(db: Db, toAccountId: string | null): string | null {
+  const to = toAccountId && findAccount(db, toAccountId);
+  const bySystemKey = (key: 'card_payment' | 'transfer') =>
+    db.select().from(categories).where(eq(categories.systemKey, key)).get()?.id;
+  const own = to && to.kind === 'credit' ? bySystemKey('card_payment') : undefined;
+  return own ?? bySystemKey('transfer') ?? null;
+}
+
+/** Refuses what cannot be a series, and fills in the category of a transfer. */
+function check(db: Db, values: Values): Values {
+  const { kind, amount, accountId, toAccountId, categoryId } = values;
+  findAccount(db, accountId);
+  if (Math.sign(amount) !== directionOf(kind)) {
+    const message = kind === 'income' ? 'Income is above zero' : 'Money going out is below zero';
+    fail(422, message, { code: 'wrong_direction' });
+  }
+  if (kind === 'transfer') {
+    if (!toAccountId) fail(422, 'Choose the account it goes to', { code: 'no_destination' });
+    findAccount(db, toAccountId);
+    if (toAccountId === accountId) {
+      fail(422, 'Choose two different accounts', { code: 'same_account' });
+    }
+  } else if (toAccountId) {
+    fail(422, 'Only a transfer has an account it goes to');
+  }
+  if (!categoryId) {
+    return kind === 'transfer'
+      ? { ...values, categoryId: transferCategory(db, toAccountId) }
+      : values;
+  }
+  const tree = readCategoryTree(db);
+  if (!tree.has(categoryId)) fail(422, 'That category no longer exists');
+  if (isTransfer(tree, categoryId) !== (kind === 'transfer')) {
+    const message =
+      kind === 'transfer' ? 'A transfer needs a transfer category' : 'Only a transfer has this one';
+    fail(422, message, { code: 'wrong_category' });
+  }
+  return values;
+}
+
+function checkEnd({ startDate, endDate }: Pick<Values, 'startDate' | 'endDate'>) {
+  if (endDate !== null && endDate < startDate) {
+    fail(422, 'It ends before it starts', { code: 'ends_first' });
+  }
+}
+
+export function createSeries(db: Db, { payeeName, ...given }: SeriesCreate, on: string) {
+  return db.transaction((tx) => {
+    const values = check(tx, {
+      toAccountId: null,
+      categoryId: null,
+      endDate: null,
+      matchMode: 'auto',
+      excludeFromPlan: false,
+      excludeFromReports: false,
+      notes: null,
+      ...given,
+      name: given.name ?? payeeName,
+    });
+    checkEnd(values);
+    const payeeId = payeeIdFor(tx, payeeName);
+    const row = tx
+      .insert(series)
+      .values({ ...values, payeeId })
+      .returning()
+      .get();
+    generateFirst(tx, row, on);
+    const changedIds = settle(tx);
+    dropMissed(tx, row, on);
+    return { id: row.id, changedIds };
+  });
+}
+
+/**
+ * Changes a series for everything that is open and due from today on. What was due before keeps the
+ * amount it had, and a paid one shows its transaction anyway. Occurrences with values of their own
+ * keep those, and stay where they are when the schedule changes; see `regenerate`.
+ */
+export function updateSeries(
+  db: Db,
+  id: string,
+  { payeeName, name, ...changes }: SeriesUpdate,
+  on: string,
+): string[] {
+  return db.transaction((tx) => {
+    const row = findSeries(tx, id);
+    const kind = changes.kind ?? row.kind;
+    if (directionOf(kind) !== directionOf(row.kind)) {
+      const message = 'Money in cannot become money out. End this series and add another one.';
+      fail(422, message, { code: 'direction_changed' });
+    }
+    // A bill that becomes a transfer, or the other way round, cannot keep the category it had.
+    const switches = (kind === 'transfer') !== (row.kind === 'transfer');
+    const payee = payeeNameOf(tx, row);
+    // A name nobody chose goes with the payee.
+    const isNamedAfter = name === undefined && row.name === payee;
+    const { id: _, payeeId: known, matchWindowDays: __, createdAt, updatedAt, ...current } = row;
+    const next = check(tx, {
+      ...current,
+      ...(switches && { categoryId: null, toAccountId: null }),
+      ...changes,
+      name: name ?? (isNamedAfter || name === null ? (payeeName ?? payee) : row.name),
+    });
+    if (findAccount(tx, next.accountId).currency !== findAccount(tx, row.accountId).currency) {
+      const message = 'That account has another currency. End this series and add another one.';
+      fail(422, message, { code: 'currency_changed' });
+    }
+    if (changes.startDate !== undefined || changes.endDate) checkEnd(next);
+    if (next.amount !== row.amount) keepPastAmounts(tx, row, on);
+
+    const payeeId = payeeName === undefined ? known : payeeIdFor(tx, payeeName);
+    const saved = tx
+      .update(series)
+      .set({ ...next, payeeId })
+      .where(eq(series.id, id))
+      .returning()
+      .get();
+    const timing = ({ schedule, startDate, endDate }: SeriesRow) =>
+      JSON.stringify([schedule, startDate, endDate]);
+    if (timing(saved) !== timing(row)) regenerate(tx, saved, on);
+    dropAfterEnd(tx, saved);
+    return settle(tx);
+  });
+}
+
+const payeeNameOf = (db: Db, row: SeriesRow) =>
+  (row.payeeId && db.select().from(payees).where(eq(payees.id, row.payeeId)).get()?.name) ||
+  row.name;
+
+function keepPastAmounts(db: Db, { id, amount }: SeriesRow, on: string) {
+  const isPast = and(lt(occurrences.dueDate, on), isNull(occurrences.amount));
+  db.update(occurrences)
+    .set({ amount })
+    .where(and(eq(occurrences.seriesId, id), isPast))
+    .run();
+}
+
+/** Nothing falls due after today any more. Everything that was paid, dismissed or overdue stays. */
+export function endSeries(db: Db, id: string, on: string): string[] {
+  return db.transaction((tx) => {
+    const { endDate } = findSeries(tx, id);
+    if (endDate !== null && endDate <= on) return [];
+    const isThis = eq(series.id, id);
+    dropAfterEnd(tx, tx.update(series).set({ endDate: on }).where(isThis).returning().get());
+    return settle(tx);
+  });
+}
+
+/** Deletes a series with its history. The transactions stay, and can then pay another series. */
+export function deleteSeries(db: Db, id: string): string[] {
+  return db.transaction((tx) => {
+    findSeries(tx, id);
+    const paid = tx
+      .select({ id: transactions.id })
+      .from(transactions)
+      .innerJoin(occurrences, eq(occurrences.id, transactions.recurringOccurrenceId))
+      .where(and(eq(occurrences.seriesId, id), isNull(transactions.deletedAt)))
+      .all()
+      .map((row) => row.id);
+    tx.delete(series).where(eq(series.id, id)).run();
+    return [...new Set([...paid, ...settle(tx)])];
+  });
+}
+
+/** What every day needs: the next dates of each series, and the payments for them. */
+export function keepUp(db: Db, on: string): string[] {
+  extendAll(db, on);
+  return settle(db);
+}

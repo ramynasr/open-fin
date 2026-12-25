@@ -1,0 +1,219 @@
+import { z } from 'zod';
+import { addMonths, type DateRange, isoDate, periodOf, periodRange } from './dates.ts';
+import { idSchema } from './ids.ts';
+import { type Currency, moneySchema } from './money.ts';
+import { type Schedule, scheduleSchema } from './recurrence.ts';
+
+/** The order they are listed in. */
+export const seriesKinds = ['income', 'bill', 'subscription', 'transfer'] as const;
+export type SeriesKind = (typeof seriesKinds)[number];
+
+export const matchModes = ['auto', 'any', 'exact', 'range'] as const;
+export type MatchMode = (typeof matchModes)[number];
+
+/** How far ahead occurrences are made, which covers this month and the 12 full ones after it. */
+export const monthsAhead = 13;
+/** How many days before or after its due date a transaction can still pay an occurrence. */
+export const matchReach = 10;
+
+/** Income is money in, everything else money out. A transfer is seen from the account it leaves. */
+export const directionOf = (kind: SeriesKind): 1 | -1 => (kind === 'income' ? 1 : -1);
+
+const within = (percent: number, expected: number, difference: number) =>
+  100 * difference <= percent * Math.abs(expected);
+
+/**
+ * Whether an amount can pay for an expected one. Money the other way, such as a refund, never does.
+ *
+ * - `exact`: to the cent.
+ * - `range`: up to 15% more or less.
+ * - `auto`: up to 25% more or less, or up to 2.00 for small amounts. That lets a yearly raise, a new
+ *   price and a change of tax through, and keeps apart two bills of one payee that are not alike.
+ * - `any`: whatever it is.
+ */
+export function amountFits(mode: MatchMode, expected: number, amount: number): boolean {
+  if (amount === 0 || Math.sign(amount) !== Math.sign(expected)) return false;
+  const difference = Math.abs(amount - expected);
+  switch (mode) {
+    case 'any':
+      return true;
+    case 'exact':
+      return difference === 0;
+    case 'range':
+      return within(15, expected, difference);
+    case 'auto':
+      return difference <= 200 || within(25, expected, difference);
+  }
+}
+
+const optionalText = (longest: number) =>
+  z
+    .string()
+    .trim()
+    .max(longest, `Use at most ${longest} characters`)
+    .transform((text) => text || null)
+    .nullable();
+
+/** A mistyped year such as 0202 is more likely than a series that old. */
+const seriesDay = isoDate.refine((day) => day >= '1900-01-01', 'Choose a day after 1899');
+const amount = moneySchema.refine((value) => value !== 0, 'Enter an amount');
+
+const seriesFields = z.strictObject({
+  /** Empty takes the name of the payee. */
+  name: optionalText(80),
+  kind: z.enum(seriesKinds),
+  /** Finds the payee with this name, or adds one. Transactions are matched by it. */
+  payeeName: z
+    .string()
+    .trim()
+    .min(1, 'Enter who it is with')
+    .max(200, 'Use at most 200 characters'),
+  /** What to expect, below zero for money out. */
+  amount,
+  accountId: z.uuid('Choose an account'),
+  /** Where a transfer arrives. Only a transfer has one, and it must. */
+  toAccountId: idSchema.nullable(),
+  /** A transfer without one gets the category for transfers. */
+  categoryId: idSchema.nullable(),
+  schedule: scheduleSchema,
+  startDate: seriesDay,
+  /** The last day it can fall due. */
+  endDate: seriesDay.nullable(),
+  matchMode: z.enum(matchModes),
+  excludeFromPlan: z.boolean(),
+  excludeFromReports: z.boolean(),
+  notes: optionalText(2000),
+});
+
+/** `POST /api/recurring` */
+export const seriesCreate = seriesFields.partial({
+  name: true,
+  toAccountId: true,
+  categoryId: true,
+  endDate: true,
+  matchMode: true,
+  excludeFromPlan: true,
+  excludeFromReports: true,
+  notes: true,
+});
+export type SeriesCreate = z.infer<typeof seriesCreate>;
+
+/** `PATCH /api/recurring/:id`: only what changes. What is due from today on follows the change. */
+export const seriesUpdate = seriesFields.partial();
+export type SeriesUpdate = z.infer<typeof seriesUpdate>;
+
+/** `PATCH /api/recurring/occurrences/:id`: this one alone. A null amount follows the series again. */
+export const occurrenceUpdate = z
+  .strictObject({
+    dueDate: seriesDay,
+    amount: amount.nullable(),
+    excludeFromPlan: z.boolean().nullable(),
+    notes: optionalText(2000),
+  })
+  .partial();
+export type OccurrenceUpdate = z.infer<typeof occurrenceUpdate>;
+
+/** `POST /api/recurring/occurrences/:id/pay` adds the transaction that pays it. */
+export const occurrencePayment = z.strictObject({ date: seriesDay, amount });
+export type OccurrencePayment = z.infer<typeof occurrencePayment>;
+
+/** `POST /api/recurring/occurrences/:id/link` */
+export const occurrenceLink = z.strictObject({ transactionId: idSchema });
+
+export const occurrenceStatuses = ['open', 'paid', 'dismissed'] as const;
+export type OccurrenceStatus = (typeof occurrenceStatuses)[number];
+
+/** `GET /api/recurring/occurrences`: those due in a range, both ends included. */
+export const occurrenceQuery = z.object({
+  from: isoDate.optional(),
+  to: isoDate.optional(),
+  status: z.enum(occurrenceStatuses).optional(),
+  seriesId: idSchema.optional(),
+});
+export type OccurrenceQuery = z.infer<typeof occurrenceQuery>;
+
+/** One due date of a series. */
+export interface Occurrence {
+  id: string;
+  seriesId: string;
+  /** From the series. */
+  name: string;
+  kind: SeriesKind;
+  accountId: string;
+  toAccountId: string | null;
+  categoryId: string | null;
+  currency: Currency;
+  status: OccurrenceStatus;
+  /** The date the schedule gave. */
+  scheduledDate: string;
+  dueDate: string;
+  /** What it was expected to be: its own amount, or that of the series. */
+  expected: number;
+  /** The amount to count: that of the transaction once it is paid. */
+  amount: number;
+  /** Open, and due before today. */
+  overdue: boolean;
+  /** It has values of its own, so a change of the series leaves it alone. */
+  edited: boolean;
+  excludeFromPlan: boolean;
+  notes: string | null;
+  /** What paid it. */
+  transaction: { id: string; date: string; amount: number; accountId: string } | null;
+}
+
+export interface Series {
+  id: string;
+  name: string;
+  kind: SeriesKind;
+  payeeId: string | null;
+  payeeName: string | null;
+  amount: number;
+  currency: Currency;
+  accountId: string;
+  toAccountId: string | null;
+  categoryId: string | null;
+  schedule: Schedule;
+  startDate: string;
+  endDate: string | null;
+  matchMode: MatchMode;
+  excludeFromPlan: boolean;
+  excludeFromReports: boolean;
+  notes: string | null;
+  /** Nothing falls due from today on. */
+  ended: boolean;
+  /** Why no transaction can be matched, or nothing should fall due any more. */
+  problem: 'no_payee' | 'account_closed' | null;
+  /** The first open occurrence from today on. */
+  next: { id: string; dueDate: string; amount: number } | null;
+  overdueCount: number;
+  /** What the 12 full months after this one add up to. */
+  yearly: number;
+}
+
+/** Plain sums of occurrences by kind, in the bank's own sign. Dismissed ones do not count. */
+export interface KindTotals {
+  currency: Currency;
+  month: Record<SeriesKind, number>;
+  year: Record<SeriesKind, number>;
+}
+
+/** `GET /api/recurring` */
+export interface RecurringList {
+  today: string;
+  /** By kind and name. Ended ones are included. */
+  series: Series[];
+  /** The default currency first. Amounts in different currencies are never added up. */
+  totals: KindTotals[];
+}
+
+/**
+ * The months the totals are about: this one, and the 12 full ones after it. Counted by due date, so
+ * that rent paid a day early stays in its month. Whole months hold every monthly bill exactly 12
+ * times whatever day it is, which 365 days from today do not. A weekly bill counts as often as it
+ * falls in them.
+ */
+export function totalRanges(today: string): { month: DateRange; year: DateRange } {
+  const month = periodRange(periodOf(today, 'month'));
+  const from = addMonths(month.from, 1);
+  return { month, year: { from, to: periodRange(periodOf(addMonths(from, 11), 'month')).to } };
+}

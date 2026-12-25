@@ -18,7 +18,12 @@ import { type DateRange, isoDate } from './dates.ts';
 
 const weekday = z.int().min(0).max(6);
 const interval = (longest: number) => z.int().min(1).max(longest);
-const several = <T extends z.ZodType>(item: T) => z.array(item).min(1, 'Choose at least one');
+/** Sorted and without doubles, so that equal schedules are stored alike. */
+const several = <T extends string | number>(item: z.ZodType<T, T>) =>
+  z
+    .array(item)
+    .min(1, 'Choose at least one')
+    .transform((items) => [...new Set(items)].sort((a, b) => (a < b ? -1 : 1)));
 
 /** `MM-DD`, with 29 February. */
 const monthDay = z
