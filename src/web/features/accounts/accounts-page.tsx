@@ -237,13 +237,13 @@ function NameLink({ account: { id, name, closed, hidden } }: { account: Account 
 
 function NameCell({ account }: { account: Account }) {
   return (
-    <>
+    <div className="py-1">
       <NameLink account={account} />
       <span className="block truncate text-xs text-muted-foreground">
         {describeAccount(account)}
       </span>
       <ImportReminder account={account} />
-    </>
+    </div>
   );
 }
 

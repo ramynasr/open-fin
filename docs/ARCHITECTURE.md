@@ -369,6 +369,10 @@ the form for a rule like a transaction, as does `/settings/rules?like=<transacti
 `/settings/rules?rule=<id>` opens that of a stored one. Whatever
 changes existing transactions shows a preview first, and its button states the count; there is no undo.
 
+- `templates.ts` has ready-made rules for what banks in Canada write: pay, card payments, fees and so
+  on. Choosing one only fills in the form, so the owner sees what it finds before anything is saved. It
+  names one of the categories that Open Fin starts with, and leaves that open when the owner has none
+  by that name.
 - Every rule comes with a `version`, which stands for what its form holds. A change, a switch and a move
   send the one they were shown, and get a 409 `rule_changed` when the rule is another by now, so a form
   that is out of date never takes back what another window did. It keeps what was typed and offers to

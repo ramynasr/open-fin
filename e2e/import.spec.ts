@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './test';
 
@@ -18,7 +19,8 @@ async function addAccount(page: Page, url: string, name: string) {
 /** Chooses a fixture for the account that is open on the import page. */
 async function choose(page: Page, file: string) {
   await page.getByLabel('Statement file').setInputFiles(`fixtures/imports/${file}`);
-  await expect(page.getByRole('heading', { name: file, level: 1 })).toBeVisible();
+  const name = basename(file);
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
 }
 
 /** Chooses from a menu, and waits until it is gone: it would be in the way of the next one. */
@@ -28,17 +30,17 @@ async function pick(page: Page, menu: Locator, option: string) {
   await expect(page.getByRole('option')).toHaveCount(0);
 }
 
-/** Agrees to all that is asked, one after another. */
+/** Agrees to all that is asked, one after another. A question can wait for the one before it. */
 async function agreeToAll(page: Page) {
   const agree = page.getByRole('button', { name: 'This is right' });
+  const open = page.getByRole('list', { name: 'Still open' }).getByRole('listitem');
   await expect(agree.first()).toBeVisible();
-  while ((await agree.count()) > 0) {
+  while ((await open.count()) > 0) {
     await expect(agree.first()).toBeEnabled();
-    const before = await agree.count();
+    const before = await open.count();
     await agree.first().click();
-    await expect(agree).not.toHaveCount(before);
+    await expect(open).not.toHaveCount(before);
   }
-  await expect(page.getByRole('list', { name: 'Still open' })).toHaveCount(0);
 }
 
 async function openAccount(page: Page, name: string) {
@@ -194,6 +196,43 @@ test('one file of RBC fills accounts in two currencies, and its QFX file adds no
   await expect(page.getByText(/already here/)).toBeVisible();
   await expect(page.getByText(/added/)).toHaveCount(0);
   await balanceIs(page, url, 'Teal Everyday', '$1,313.83');
+});
+
+test('a file of another bank is known by its account, which then says how far it is imported', async ({
+  page,
+  freshApp: { url },
+}) => {
+  const response = await page.request.post(`${url}/api/accounts`, {
+    data: { name: 'Puffin', type: 'chequing', institution: 'TD Canada Trust' },
+  });
+  expect(response.ok()).toBe(true);
+
+  // A ready-made rule, before there is anything that it could find.
+  await page.goto(`${url}/settings/rules`);
+  await page.getByRole('button', { name: 'Ready-made' }).click();
+  await page.getByRole('menuitem', { name: 'Bank fees' }).click();
+  const form = page.getByRole('dialog', { name: 'Add a rule' });
+  await expect(form.getByRole('combobox', { name: 'Category: Account fees' })).toBeVisible();
+  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page.locator('tr[data-row]').filter({ hasText: 'Bank fees' })).toBeVisible();
+
+  await importInto(page, url, 'Puffin', 'ca/td.csv');
+  await expect(page.getByText('It looks like a file from TD')).toBeVisible();
+  await agreeToAll(page);
+  await page.getByRole('button', { name: /^Import 5/ }).click();
+  await expect(page.getByRole('heading', { name: 'td.csv', level: 1 })).toBeVisible();
+
+  await page.goto(`${url}/accounts`);
+  await expect(page.getByText('Not imported since Apr 15, 2026')).toBeVisible();
+  expect(await overflowOf(page)).toBe(0);
+  await openAccount(page, 'Puffin');
+  const details = page.getByRole('region', { name: 'Details' });
+  await expect(details).toContainText('Imported through');
+  await expect(details.getByRole('note')).toContainText('the last 120 days');
+  expect(await overflowOf(page)).toBe(0);
+  const fee = page.locator('[data-row]').filter({ hasText: 'Monthly Account Fee' });
+  await expect(fee).toContainText('Account fees');
 });
 
 test('what a file does not say is asked, and nothing is saved before', async ({
