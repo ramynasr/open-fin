@@ -9,6 +9,7 @@ import { type ExportLayout, reportCsv, reportFileName } from '../../../shared/re
 import {
   buildReport,
   type Drill,
+  periodsShown,
   type Report,
   type ReportConfig,
   type ReportLinesPage,
@@ -19,6 +20,7 @@ import {
 import { ledgerLines, recordsBegin } from '../../lib/ledger.ts';
 import { readReference } from '../reference/service.ts';
 
+/** The accounts whose lines a report counts. Its records begin with the first line of these. */
 const scopeOf = ({ excluded }: ReportConfig) => (excluded === 'show' ? 'all' : 'reports');
 
 /** One read: every line of the dates that counts, whatever the report is about. */
@@ -36,18 +38,16 @@ export function readReport(
   compare?: RangeComparison,
   reference = readReference(db, true),
 ): Report {
-  const build = (range?: ReportRange) => {
-    const { lines, range: whole } = readLines(db, config, filter);
-    return buildReport(lines, config, reference, range ?? whole);
+  const on = today();
+  const since = recordsBegin(db, scopeOf(config));
+  const build = (dates?: ReportRange) => {
+    const { lines, range } = readLines(db, config, filter);
+    const periods = periodsShown(lines, config.bucket, dates ?? range, { on, since });
+    return { ...buildReport(lines, config, reference, dates ?? range, periods), since };
   };
   if (!compare) return build();
 
-  const { range, ...found } = compareRange(
-    filter.dates ?? { kind: 'all' },
-    compare,
-    today(),
-    recordsBegin(db, scopeOf(config)),
-  );
+  const { range, ...found } = compareRange(filter.dates ?? { kind: 'all' }, compare, on, since);
   const comparison = { compare, ...found };
   const now = build(range);
   if (!found.other) return { ...now, comparison };

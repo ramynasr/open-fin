@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { Db } from '../../db/client.ts';
 import { settings } from '../../db/schema/index.ts';
 import { today } from '../../shared/dates.ts';
+import type { ExclusionField, ManualField } from '../../shared/lists.ts';
 
 /** A row on its way in from a file or a bank. `import.normalise` listeners change it in place. */
 export interface DraftTransaction {
@@ -23,17 +24,35 @@ export interface DraftTransaction {
   /** The bank's id for the row. The batch it came in says which source it belongs to. */
   externalId?: string | null;
   checkNumber?: string | null;
+  /** The rules that decided something about the row. Pass them on in `transactions.changed`. */
+  ruleIds?: string[];
+  /** The exclusions that a rule names itself, apart from what a category brings. */
+  ruleExclusions?: Partial<Record<ExclusionField, boolean>>;
+  /** What the owner chose in the preview. Rules leave it alone, and it is saved as set by hand. */
+  manualFields?: ManualField[];
 }
 
 export interface HookEvents {
   /** Parsed rows, before they are compared with existing ones and saved. */
-  'import.normalise': { db: Db; drafts: DraftTransaction[] };
+  'import.normalise': {
+    db: Db;
+    drafts: DraftTransaction[];
+    /** Give an empty list to hear which rules took too long. They changed none of the drafts. */
+    slowRuleIds?: string[];
+  };
   /** After transactions were added, changed or deleted. `transactionIds` are never split parts. */
   'transactions.changed': {
     db: Db;
     transactionIds: string[];
     /** What made the change, so that a listener can tell its own work from the owner's. */
     source: 'manual' | 'import' | 'sync' | 'rule' | 'recurring';
+    /** The owner has just entered them. Rules for entries by hand run now, and never on an edit. */
+    isNew?: boolean;
+    /**
+     * The rules to count, one after another with repeats: `ruleIds` of each draft that became a new
+     * row, and what `fillFromDraft` returned for each that matched one.
+     */
+    ruleIds?: string[];
   };
   /** Once a day. `date` is today. */
   daily: { db: Db; date: string };
