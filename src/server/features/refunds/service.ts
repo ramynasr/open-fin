@@ -85,9 +85,11 @@ export function updateRefund(
 }
 
 /** The transaction stays as it is. */
-export function deleteRefund(db: Db, id: string) {
-  const { changes } = db.delete(refunds).where(eq(refunds.id, id)).run();
-  if (changes === 0) fail(404, 'No such refund');
+export function deleteRefund(db: Db, id: string, version: string, on: string) {
+  db.transaction((tx) => {
+    findAsShown(tx, id, version, on);
+    tx.delete(refunds).where(eq(refunds.id, id)).run();
+  });
 }
 
 /** A transaction that can be the refund: a whole one with money in, that is nothing else yet. */

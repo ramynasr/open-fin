@@ -131,7 +131,7 @@ describe('changing one', () => {
     expect(body.version).not.toBe(version);
   });
 
-  it('refuses to change or link what was changed in the meantime', async () => {
+  it('refuses to change, link or delete what was changed in the meantime', async () => {
     const { id, version } = await add();
     await change(id, { amount: 1 });
     const { id: transactionId } = credit();
@@ -139,6 +139,7 @@ describe('changing one', () => {
       ['PATCH', '', { amount: 2 }],
       ['POST', '/link', { transactionId }],
       ['POST', '/unlink', {}],
+      ['DELETE', '', {}],
     ] as const) {
       const { status, body } = await call(method, `/refunds/${id}${path}`, { version, ...values });
       expect([status, body.error.code]).toEqual([409, 'refund_changed']);
@@ -169,7 +170,8 @@ describe('changing one', () => {
       ['DELETE', ''],
       ['GET', '/suggestions'],
     ] as const) {
-      expect((await call(method, `/refunds/${clothing}${path}`)).status).toBe(404);
+      const values = method === 'DELETE' ? { version: 'any' } : undefined;
+      expect((await call(method, `/refunds/${clothing}${path}`, values)).status).toBe(404);
     }
   });
 });
@@ -304,7 +306,9 @@ describe('linking its credit', () => {
     const { id } = await add();
     const { id: creditId } = credit();
     await link(id, creditId);
-    expect((await call('DELETE', `/refunds/${id}`)).status).toBe(204);
+    const { version } = await read(id);
+    expect((await call('DELETE', `/refunds/${id}`)).status).toBe(400);
+    expect((await call('DELETE', `/refunds/${id}`, { version })).status).toBe(204);
     expect(await list()).toEqual([]);
     expect(rowOf(creditId)).toMatchObject({ deletedAt: null, amount: 8000 });
   });
@@ -327,6 +331,12 @@ describe('linking its credit', () => {
       409,
       expect.stringMatching(/refund already/),
     ]);
+
+    // So it is not offered either, on either side.
+    const { body: found } = await call('GET', due.replace(/link$/, 'payments'));
+    expect(found).toEqual([]);
+    const { body: links } = await call('GET', `/recurring/transactions/${creditId}`);
+    expect(links).toEqual({ paid: null, open: [] });
 
     // And the other way round: what pays the income is no refund.
     const other = credit({ payeeId, date: on });
@@ -474,7 +484,7 @@ describe('in the calendar', () => {
     const { days } = (await call('GET', `/calendar/month?${query}`)).body as CalendarMonth;
     const day = days.find((each) => each.date === date);
     return (day?.entries ?? []).map((entry) => [
-      ...[entry.source, 'status' in entry ? entry.status : null, entry.name, entry.counted],
+      ...[entry.source, 'status' in entry ? entry.status : null, entry.name, entry.counted.in],
     ]);
   }
 

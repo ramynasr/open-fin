@@ -504,8 +504,8 @@ it('has a refund that is expected, in words, with nothing to open', async () => 
     ],
   });
   await grid();
-  expect(cell(/May 10, 2026, Left Radish Shoes \(Overdue\), in \$80\.00$/)).toBeTruthy();
-  const day = cell(/May 20, 2026, Refund \(Upcoming\), in \$80\.00$/);
+  expect(cell(/May 10, 2026, 1 item, in \$80\.00, Left Radish Shoes \(Overdue\)$/)).toBeTruthy();
+  const day = cell(/May 20, 2026, 1 item, in \$80\.00, Refund \(Upcoming\)$/);
   fireEvent.click(day);
   const item = within(await panel('May 20, 2026')).getByRole('listitem');
   expect(item.textContent).toMatch(/^Refund\+\$80\.00Expected refund · .*Upcoming$/);

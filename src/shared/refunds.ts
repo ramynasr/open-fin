@@ -58,6 +58,9 @@ export type RefundLink = z.infer<typeof refundLink>;
 /** `POST /api/refunds/:id/unlink` */
 export const refundUnlink = z.strictObject({ version });
 
+/** `DELETE /api/refunds/:id` */
+export const refundDelete = z.strictObject({ version });
+
 /** Money in that is, or could be, a refund. */
 export interface RefundCredit {
   id: string;
