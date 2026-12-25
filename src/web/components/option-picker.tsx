@@ -51,6 +51,8 @@ type OptionPickerProps = PickerProps & {
   source: { data: unknown; isError: boolean; refetch: () => unknown };
   /** Offers to create what was searched for when no option has that name. */
   onCreate?: (name: string) => void;
+  /** Names that exist without being among the options, and cannot be created either. */
+  takenNames?: string[];
   /** Replaces the chosen names on the button, for a picker that shows them elsewhere. */
   buttonText?: string;
   /**
@@ -93,7 +95,8 @@ export function OptionPicker(props: OptionPickerProps) {
   );
   const name = query.trim();
   // The server tells names apart by their accents, although a search does not.
-  const isNew = name && !options.some((option) => nameKey(option.label) === nameKey(name));
+  const names = [...options.map((option) => option.label), ...(props.takenNames ?? [])];
+  const isNew = name && !names.some((other) => nameKey(other) === nameKey(name));
   let offered = options;
   if (onCreate && isNew) {
     offered = [...options, { value: createValue, label: `Create “${name}”` }];

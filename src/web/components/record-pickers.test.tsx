@@ -233,6 +233,41 @@ describe('TagPicker', () => {
     expect(onChange).toHaveBeenCalledTimes(2);
   });
 
+  it('does not bring back a tag that was refused', async () => {
+    const onChange = vi.fn();
+    renderWithReference(
+      <TagPicker
+        label="Tags"
+        value={[testId(30), testId(31)]}
+        onChange={onChange}
+        onCreate={async () => testId(39)}
+      />,
+    );
+    fireEvent.click(screen.getByRole('combobox'));
+    await screen.findByRole('listbox');
+    search('Lake');
+    await act(async () => fireEvent.click(option('Create “Lake”')));
+    expect(onChange).toHaveBeenLastCalledWith([testId(30), testId(31), testId(39)]);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Cottage', hidden: true }));
+    expect(onChange).toHaveBeenLastCalledWith([testId(31)]);
+  });
+
+  it('does not offer to create a tag that exists but is left out', async () => {
+    await open<string[]>([], (value, change) => (
+      <TagPicker
+        label="Tags"
+        offers={({ id }) => id !== testId(30)}
+        value={value}
+        onChange={change}
+        onCreate={async () => null}
+      />
+    ));
+    search('cottage');
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+    search('cottages');
+    expect(options()).toEqual(['Create “cottages”']);
+  });
+
   it('cannot be changed at all while it is disabled', () => {
     renderWithReference(
       <TagPicker label="Tags" disabled value={[testId(30)]} onChange={() => {}} />,

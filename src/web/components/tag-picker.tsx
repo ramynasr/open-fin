@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { none } from '@/shared/filters';
 import type { TagRef } from '@/shared/reference';
 import { seriesColor } from '@/web/lib/chart-colors';
@@ -74,9 +74,12 @@ export function TagPicker({
   const { options, reference } = useTagOptions({ allowNone, offers }, value);
   // A tag is created some time after it was asked for, when both of these may be others.
   const latest = useRef({ value, onChange });
+  const [changes, setChanges] = useState(0);
+  // Also after a change that the owner refused, when the value is still the old one.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   useEffect(() => {
     latest.current.value = value;
-  }, [value]);
+  }, [value, changes]);
   useEffect(() => {
     latest.current.onChange = onChange;
   }, [onChange]);
@@ -90,6 +93,7 @@ export function TagPicker({
     // The next change may come before the owner has given this one back.
     latest.current.value = next;
     latest.current.onChange(next);
+    setChanges((count) => count + 1);
   }
 
   async function create(name: string) {
@@ -113,6 +117,7 @@ export function TagPicker({
           value={value}
           onChange={change}
           onCreate={onCreate && create}
+          takenNames={reference.data?.tags.map(({ name }) => name)}
           options={options}
           source={reference}
           disabled={disabled}
