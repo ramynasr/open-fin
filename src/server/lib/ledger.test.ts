@@ -6,6 +6,7 @@ import { saveAnchor, setOpeningBalance } from './anchors.ts';
 import {
   accountBalance,
   balanceSeries,
+  balancesOf,
   countsIn,
   type LedgerFilter,
   ledgerLines,
@@ -554,6 +555,21 @@ describe('balances', () => {
     expect(accountBalance(db, chequing, '2026-03-10')).toBe(4970);
     expect(accountBalance(db, chequing, '2026-03-11')).toBe(4963);
     expect(accountBalance(db, chequing, '2026-03-08'), 'worked out backwards').toBe(5000);
+  });
+
+  it('keep what is pending in one account out of the others', () => {
+    const [other, third] = [addAccount(db, { name: 'Other' }).id, addAccount(db).id];
+    const ids = [chequing, other, third];
+    for (const [index, accountId] of ids.entries()) {
+      const amount = -(10 ** index);
+      spend(amount, { accountId, date: '2026-03-09', status: 'pending' });
+      const balance = 1000 * (index + 1);
+      saveAnchor(db, { accountId, date: '2026-03-10', balance, source: 'sync' });
+    }
+    const dates = ['2026-03-10'];
+    const together = balancesOf(db, ids, dates);
+    expect(ids.map((id) => together.get(id)?.[0]?.balance)).toEqual([999, 1990, 2900]);
+    for (const id of ids) expect(together.get(id)).toEqual(balanceSeries(db, id, dates));
   });
 
   it('do not jump when a pending row clears after the bank reported its balance', () => {

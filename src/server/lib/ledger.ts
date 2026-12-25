@@ -300,10 +300,21 @@ export function readBalances(db: Db, accountIds: string[]): Map<string, AccountB
 }
 
 /** The balance of one account at the end of each day given; see `readBalances`. */
-export function balanceSeries(db: Db, account: string, dates: string[]): BalancePoint[] {
-  const balances = readBalances(db, [account]).get(account);
-  return dates.map((date) => ({ date, balance: balances?.on(date) ?? null }));
-}
+export const balanceSeries = (db: Db, account: string, dates: string[]): BalancePoint[] =>
+  balancesOf(db, [account], dates).get(account) ?? [];
+
+/** `balanceSeries` for several accounts, with one read for all of them. */
+export const balancesOf = (
+  db: Db,
+  accountIds: string[],
+  dates: string[],
+): Map<string, BalancePoint[]> =>
+  new Map(
+    [...readBalances(db, accountIds)].map(([id, { on }]) => [
+      id,
+      dates.map((date) => ({ date, balance: on(date) })),
+    ]),
+  );
 
 interface DayAmount {
   date: string;

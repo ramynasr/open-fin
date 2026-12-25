@@ -15,6 +15,7 @@ describe('navigation', () => {
       ['Accounts', '/accounts'],
       ['Net worth', '/net-worth'],
       ['Recurring', '/recurring'],
+      ['Calendar', '/calendar'],
       ['Plan', '/plan'],
       ['Goals', '/goals'],
       ['Settings', '/settings'],
