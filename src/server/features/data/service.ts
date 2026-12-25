@@ -5,15 +5,30 @@ import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeStream } from 'node:stream/web';
 import SqliteDatabase from 'better-sqlite3';
 import { HTTPException } from 'hono/http-exception';
-import type { Database } from '../../../db/client.ts';
+import type { Database, Db } from '../../../db/client.ts';
 import type { CheckedBackup } from '../../../shared/data.ts';
 import { newId } from '../../../shared/ids.ts';
 import { fail } from '../../lib/errors.ts';
 import type { LiveDatabase } from '../../lib/live-db.ts';
+import {
+  bringFiles,
+  cleanUp,
+  contentsIn,
+  countFiles,
+  deleteUnused,
+  gatherFiles,
+} from '../attachments/storage.ts';
 import { readArchive, writeArchive } from './archive.ts';
 import { kindOf, prepareDatabase } from './check.ts';
 import { writeJson } from './export.ts';
-import { findReplaced, nameForReplaced, newWorkFolder, removeFolder, roomBeside } from './files.ts';
+import {
+  findReplaced,
+  nameForReplaced,
+  newWorkFolder,
+  removeFolder,
+  roomBeside,
+  withoutRoom,
+} from './files.ts';
 
 const gigabyte = 1024 ** 3;
 export interface Limits {
@@ -22,7 +37,11 @@ export interface Limits {
   /** What comes out of it. */
   unpacked: number;
 }
-const defaultLimits: Limits = { upload: gigabyte, unpacked: 4 * gigabyte };
+// Room for all the files that can be attached, twice over.
+const defaultLimits: Limits = { upload: 4 * gigabyte, unpacked: 6 * gigabyte };
+
+/** The attached files, in the folder of a piece of work. */
+const filesIn = (folder: string) => join(folder, 'files');
 
 /**
  * Copies the database as it is at one moment, while it stays in use, to a file that nobody else
@@ -39,7 +58,7 @@ async function takeSnapshot(databasePath: string, db: Database) {
     const copy = new SqliteDatabase(file);
     copy.pragma('journal_mode = DELETE');
     copy.close();
-    return { file, remove };
+    return { folder, file, remove };
   } catch (error) {
     remove();
     throw withoutRoom(error);
@@ -48,8 +67,15 @@ async function takeSnapshot(databasePath: string, db: Database) {
 
 export async function makeBackup(databasePath: string, db: Database) {
   const createdAt = new Date();
-  const { file, remove } = await takeSnapshot(databasePath, db);
-  return writeArchive(file, createdAt, remove);
+  const { folder, file, remove } = await takeSnapshot(databasePath, db);
+  try {
+    // At once, so that none of them can be deleted in between.
+    const files = gatherFiles(databasePath, file, filesIn(folder));
+    return writeArchive({ database: file, files, filesFolder: filesIn(folder) }, createdAt, remove);
+  } catch (error) {
+    remove();
+    throw withoutRoom(error);
+  }
 }
 
 export async function makeExport(databasePath: string, db: Database) {
@@ -94,7 +120,7 @@ export function checkUpload(
     if (kind === null) fail(422, 'This is not a backup of Open Fin', { code: 'not_a_backup' });
     const createdAt = await readArchive(
       upload,
-      file,
+      { database: file, filesFolder: filesIn(folder) },
       Math.min(limits.unpacked, roomBeside(live.path)),
     );
     if (kindOf(file) !== 'database') {
@@ -124,10 +150,13 @@ async function check(
   try {
     const createdAt = await bring(folder, file);
     const found = prepareDatabase(file);
+    // At once, so that what is found here is still there when the owner agrees to it.
+    gatherFiles(live.path, file, filesIn(folder));
+    const files = countFiles(file, filesIn(folder));
     forgetChecked(live);
     const id = newId();
     waiting.set(live, { id, folder, file });
-    return { id, createdAt, ...found };
+    return { id, createdAt, ...found, ...files };
   } catch (error) {
     removeFolder(folder);
     throw withoutRoom(error);
@@ -140,16 +169,27 @@ export async function restoreChecked(live: LiveDatabase, id: string) {
   if (checked?.id !== id) {
     return fail(404, 'That backup is no longer ready to be restored. Choose the file again.');
   }
-  await live.replaceWith(checked.file, nameForReplaced(live.path));
+  await live.replaceWith(checked.file, nameForReplaced(live.path), {
+    bringAlong: () => bringFiles(live.path, checked.file, filesIn(checked.folder)),
+  });
   forgetChecked(live);
+  // Files that were put aside, because nothing referred to them, may be needed again.
+  await live.use(cleanUp);
+}
+
+/** Deletes what a restore replaced, with the files that nothing else refers to. */
+export function deleteReplaced(db: Db, databasePath: string, id: string) {
+  const { file } = findReplaced(databasePath, id);
+  let contents = new Set<string>();
+  try {
+    contents = contentsIn(file);
+  } catch {
+    // It can still be deleted when it is damaged. The daily work finds its files.
+  }
+  rmSync(file);
+  deleteUnused(db, contents);
 }
 
 const tooLarge = () => {
   throw new HTTPException(413, { message: 'The file is larger than this server can take' });
 };
-
-function withoutRoom(error: unknown): unknown {
-  const { code } = error as NodeJS.ErrnoException;
-  if (code !== 'ENOSPC' && code !== 'SQLITE_FULL') return error;
-  return new HTTPException(507, { message: 'There is not enough room on the disk of the server' });
-}

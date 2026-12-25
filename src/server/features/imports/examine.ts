@@ -38,6 +38,7 @@ import {
   usualWidth,
 } from './csv.ts';
 import { shownKey } from './keys.ts';
+import type { ParsedRow } from './parsed.ts';
 import {
   detectDateOrder,
   detectDecimal,
@@ -187,6 +188,7 @@ function examineDates({ table, mapping, reading, columns }: File, today: string)
   const others = columns.filter((column) => column.hasDates && isLikePosted(column));
   // A column of which every day is damaged is one too. A word such as "Pending" stands for none.
   const isBroken = (text: string) => isFilled(text) && !pendingWords.test(foldText(text));
+  const isNamedDay = (header: string) => /\b(?:date|jour|day)\b|post|^(?:when|on)$/.test(header);
   const broken = columns.filter(
     (column) =>
       isLikePosted(column) &&
@@ -194,7 +196,7 @@ function examineDates({ table, mapping, reading, columns }: File, today: string)
       column.filled.some(
         (text) =>
           isBroken(text) &&
-          (/\b(?:date|jour|day)\b|post/.test(column.header) || (!column.hasNumbers && isDay(text))),
+          (isNamedDay(column.header) || (column.hasNumbers ? isLostDay(text) : isDay(text))),
       ),
   );
   const dayAt = (line: number, column: number) => {
@@ -237,6 +239,10 @@ function examineDates({ table, mapping, reading, columns }: File, today: string)
   );
   return { doubts: found, isProven: isOnly && !!dates?.sure && dates.order === mapping.dateOrder };
 }
+
+/** Eight digits that would be a day if that month were longer. */
+const isLostDay = (text: string) =>
+  /^(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:29|3[01])$/.test(text) && parseDate(text, 'YMD') === null;
 
 const linesOf = (rows: { line: number }[]) => rows.map(({ line }) => line);
 
@@ -293,15 +299,89 @@ function findUnknown({ mapping, columns }: File): number[] {
 
 function isMostlyNumbers(lines: string[][], index: number) {
   const filled = lines.flatMap((cells) => textOf(cells, index) ?? []);
-  return filled.filter(readsAsNumber).length * 2 > filled.length;
+  return filled.length > 0 && filled.filter(readsAsNumber).length * 2 >= filled.length;
 }
 
 const typeOf = (amount: CsvMapping['amount']) => (amount?.kind === 'typed' ? amount.type : null);
+
+/**
+ * Those that say something else than the mapping in at least one row. Where another column has the
+ * same, zero or nothing in all of them, it does not matter which of the two holds the money. But a
+ * column that has the same in some rows and says zero in another can be the one that holds it, and
+ * then no money moved there. Not when it is half of a pair, whose other half has the money there.
+ */
+function findDiffering({ table, mapping, reading }: File, rivals: Rivals) {
+  const rows = reading.source.rows.map(({ line, amount }) => ({
+    amount: Math.abs(amount ?? Number.NaN),
+    /** Undefined when there is no money, and null when it cannot be read. */
+    sizes: rivals.map(({ index, holdsMoney }) => {
+      const text = table[line - 1]?.[index] ?? '';
+      const size = parseAmount(text, mapping.decimal);
+      if (size !== 0 && !holdsMoney(text)) return undefined;
+      return size === null ? null : Math.abs(size);
+    }),
+  }));
+  const isPair = memoizePairs((one, other) =>
+    rows.every(({ sizes }) => !sizes[one] || !sizes[other]),
+  );
+  return rivals.filter((_, i) => {
+    const isAlike = rows.some(({ amount, sizes }) => amount !== 0 && sizes[i] === amount);
+    return rows.some(({ amount, sizes }) => {
+      const size = sizes[i];
+      if (size === undefined || size === amount) return false;
+      return size !== 0 || (isAlike && !sizes.some((it, j) => it === amount && isPair(i, j)));
+    });
+  });
+}
+
+/** What programs write where they have no value. */
+const isErrorMark = (text: string) =>
+  /^(?:#[a-z\d/]+[!?]?|\?+|n\/?a|n\.a\.?|unknown|error)$/i.test(text);
+
+/** Whether most of a column says what kind of row it is, such as "Credit" or "Posted". */
+function isOfWords({ filled }: Column) {
+  const known = filled.filter((cell) => {
+    const text = foldText(cell).trim();
+    return pendingWords.test(text) || /^(?:posted|cleared|completed)$/.test(text) || wordWay(text);
+  });
+  return known.length * 2 > filled.length && !filled.some((text) => /\d/.test(text));
+}
 
 const isRival = (rivals: Rivals, cells: string[]) =>
   rivals.some(({ index, holdsMoney }) => holdsMoney(cells[index] ?? ''));
 
 const isFilled = (text: string) => textOf([text], 0) !== null;
+
+type CellKind = 'number' | 'day' | 'text';
+const kindOf = (text: string): CellKind | null =>
+  !isFilled(text) ? null : readsAsNumber(text) ? 'number' : isDay(text) ? 'day' : 'text';
+
+/**
+ * Whether each cell of a row holds the kind of thing that these rows have in its column. Where one
+ * does not, the cells can have moved, even when there are as many as there should be.
+ */
+function layoutOf(rows: string[][]): (cells: string[]) => boolean {
+  const counts: Partial<Record<CellKind, number>>[] = [];
+  for (const cells of rows) {
+    for (const [index, text] of cells.entries()) {
+      const kind = kindOf(text);
+      const column = counts[index] ?? {};
+      if (kind) column[kind] = (column[kind] ?? 0) + 1;
+      counts[index] = column;
+    }
+  }
+  const among = new Set(rows);
+  return (cells) =>
+    cells.every((text, index) => {
+      const kind = kindOf(text);
+      if (!kind) return true;
+      const own = among.has(cells) ? 1 : 0;
+      const column = counts[index] ?? {};
+      if ((column[kind] ?? 0) > own) return true;
+      const others = Object.values(column).reduce((sum, count) => sum + count, 0) - own;
+      return others === 0 && !isMoneyText(text);
+    });
+}
 
 /** Half of a number in brackets, whose cents went into the next cell. */
 const isTorn = (text: string) =>
@@ -348,11 +428,22 @@ function examineRows({ table, mapping, reading, columns }: File, rivals: Rivals)
   // With the wrong column for the days, any of the others can say that it is a row.
   const isUndated = source.rows.every((row) => row.date === null);
   const hasDay = (cells: string[]) =>
-    isDay(cells[date] ?? '') || (isUndated && cells.some((text) => isDay(text)));
+    isDay(cells[date] ?? '') ||
+    cells.some((text, i) => (isUndated || columns[i]?.hasDates) && isDay(text));
+  const names = mapping.hasHeader ? (table[mapping.skipRows] ?? []).map(clean) : null;
+  const [start, end] = [source.rows[0]?.line ?? 0, source.rows.at(-1)?.line ?? 0];
+  const isNames = (line: number, cells: string[]) =>
+    names !== null && line > above && cells.every((text, i) => clean(text) === names[i]);
+  // What is left of a row that lost its day or its end. A title stands in the first cell alone.
+  const isRemains = (line: number, cells: string[]) => {
+    const places = cells.flatMap((text, i) => (isFilled(text) ? i : []));
+    return places.length >= 3 || (line > start && line < end && places.some((i) => i > 0));
+  };
   const lines = [
     ...leftOut.filter((line) => {
       const cells = table[line - 1] ?? [];
-      return (line <= above || hasDay(cells) || holdsMoney(cells)) && !isTotal(cells);
+      const isRow = line <= above || hasDay(cells) || holdsMoney(cells) || isRemains(line, cells);
+      return isRow && !isTotal(cells) && !isNames(line, cells);
     }),
     ...source.rows.flatMap((row) => {
       const cells = table[row.line - 1] ?? [];
@@ -360,7 +451,7 @@ function examineRows({ table, mapping, reading, columns }: File, rivals: Rivals)
       // A word that the mapping does not know is a question of its own.
       if (row.date !== null && isNewWord(cells, mapping)) return [];
       // With a day it is a row, also when what is missing is in a column that nobody looked at.
-      const isRow = hasDay(cells) && !isTotal(cells);
+      const isRow = (hasDay(cells) || isRemains(row.line, cells)) && !isTotal(cells);
       return row.amount !== null || isRow || holdsMoney(cells) ? row.line : [];
     }),
   ].toSorted((a, b) => a - b);
@@ -392,7 +483,15 @@ function examineAmounts(file: File, rivals: Rivals): Found {
   // Where no name tells, a column that holds the money of one row can hold it in all of them.
   const isUnnamed = !own.every((index) => isAmountName(columns[index]?.header));
   // A column that is all words can be the one with the money too, when each amount is damaged.
-  const unknown = isUnnamed ? findUnknown(file) : [];
+  // A zero beside the only amount of a file says nothing: it can be what was paid, and the other the
+  // balance.
+  const differing = isUnnamed && rows.length === 1 ? rivals : findDiffering(file, rivals);
+  const unknown = findUnknown(file).filter((index) => {
+    const column = columns[index];
+    // Those of numbers are among the ones above.
+    if (!column || column.hasNumbers) return false;
+    return column.filled.some(isErrorMark) || (isUnnamed && !isOfWords(column));
+  });
   const isPair =
     amount.kind === 'debitCredit' &&
     own.some((index) => nameWay(columns[index]?.header ?? '') === null);
@@ -400,6 +499,27 @@ function examineAmounts(file: File, rivals: Rivals): Found {
   const named = mapping.hasHeader ? (table[mapping.skipRows]?.length ?? 0) : 0;
   // Every row can have one more mark at its end than the names have.
   const width = inRows.some((cells) => cells.length === named) ? named : usualWidth(inRows).width;
+  const withBoth = inRows.filter(
+    (cells) => own.filter((index) => isAmount(cells[index] ?? '')).length > 1,
+  ).length;
+  // One of them is what the other comes to, and a row with a single amount does not say which.
+  const isConverted = amount.kind === 'perCurrency' && withBoth > 0 && withBoth * 2 >= rows.length;
+  const isOddFile = reading.traces.some(({ shape }) => shape !== null);
+  const balanceOf = (cells: string[]) => textOf(cells, mapping.balance ?? -1);
+  const withBalance = inRows.filter((cells) => balanceOf(cells) !== null).length;
+  const hasBalances = withBalance * 2 >= rows.length;
+  /** Whether a cell before the balance was lost, so that this one can stand for the amount. */
+  const isBalanceGone = (row: ParsedRow, cells: string[]) =>
+    hasBalances &&
+    !row.pending &&
+    !readsAsNumber(balanceOf(cells) ?? '') &&
+    (isOddFile || mapping.payee.some((index) => isOddText(cells[index] ?? '')));
+  /** Whether the cents went into the next cell: "-188,81" between commas. */
+  const isSplit = (cells: string[], column: number) =>
+    isOddFile &&
+    mapping.delimiter === ',' &&
+    /^\D*\d+(?:[ .']\d{3})*$/.test(cells[column] ?? '') &&
+    /^\d\d$/.test((cells[column + 1] ?? '').trim());
   const isEither = memoizePairs((one, other) =>
     rows.every(({ line }) => {
       const cells = table[line - 1] ?? [];
@@ -410,6 +530,7 @@ function examineAmounts(file: File, rivals: Rivals): Found {
     const followed = new Set(isTrusted ? run?.followed : []);
     const isDisputed = findDisputes(file, isEither, [...followed]);
     const seen = new Set([...followed].map((place) => reading.traces[place]?.column));
+    const isLaidOut = layoutOf([...followed].map((place) => inRows[place] ?? []));
     return places.flatMap((place) => {
       const [row, trace] = [rows[place], reading.traces[place]];
       if (!row || !trace || row.amount === null) return [];
@@ -424,16 +545,25 @@ function examineAmounts(file: File, rivals: Rivals): Found {
           return holdsMoney(text) && (isAmount(text) || !readsAsNumber(text));
         });
       // One column short, the balance can stand where the amount belongs in the same way.
-      const isInPlace = !isLonger && cells.length >= width;
+      // One that only leaves out empty cells at its end has all others where they belong.
+      // Unless it says zero, and the amount can have been in one of those.
+      const isCutOff = row.amount === 0 && differing.some(({ index }) => index >= cells.length);
+      const isShortened = cells.length > (mapping.balance ?? -1) && isLaidOut(cells) && !isCutOff;
+      const isInPlace = !isLonger && (cells.length >= width || isShortened);
       if (followed.has(place) && isInPlace && !isPassedOver) return [];
       const isMoved =
         trace.shape !== null ||
+        isBalanceGone(row, cells) ||
+        isSplit(cells, trace.column ?? -1) ||
         cells.some((text) => isTorn(text) || isJoined(text, mapping.delimiter));
       const isUnknown = unknown.some((index) => isFilled(cells[index] ?? ''));
-      const isRivalled = isUnnamed ? rivals.length > 0 || isUnknown : isRival(rivals, cells);
+      const isRivalled =
+        isConverted || isUnknown || (isUnnamed ? differing.length > 0 : isRival(differing, cells));
       const isSeen =
         !isLonger &&
         !isPassedOver &&
+        !isBalanceGone(row, cells) &&
+        !isSplit(cells, trace.column ?? -1) &&
         trace.shape === null &&
         seen.has(trace.column) &&
         !isDisputed(place);
@@ -584,6 +714,8 @@ function findDisputes(
     });
 }
 
+const isOddText = (text: string) => !isFilled(text) || isErrorMark(text) || isDay(text);
+
 const isAmountName = (name = '') =>
   [plainAmountNames, debitNames, creditNames, ...Object.values(currencyNames)].some((names) =>
     names.test(name),
@@ -730,7 +862,7 @@ function examineSigns(
  * same as one that has them, until the balance says otherwise.
  */
 function findProven(
-  { mapping, columns, reading }: File,
+  { table, mapping, columns, reading }: File,
   moved: Moved[],
   places: Set<number>,
 ): Set<Moved> {
@@ -740,6 +872,7 @@ function findProven(
   const isPair =
     mapping.amount?.kind === 'debitCredit' &&
     amountColumns(mapping.amount).every((index) => nameWay(columns[index]?.header ?? '') !== null);
+  const isLaidOut = layoutOf(checked.map(({ line }) => table[line - 1] ?? []));
   const isTelling = (row: Moved) =>
     /[a-z]/.test(row.marks) ||
     (isPair && row.said !== null) ||
@@ -753,6 +886,7 @@ function findProven(
   const isWitnessed = (row: Moved) =>
     // In a row whose cells are out of their places, the column says nothing.
     reading.traces[row.place]?.shape === null &&
+    isLaidOut(table[row.line - 1] ?? []) &&
     witnesses.has(notationOf(row)) &&
     (row.said ?? row.way) === row.way &&
     isTelling(row);

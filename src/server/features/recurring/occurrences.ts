@@ -13,6 +13,7 @@ import {
 } from '../../../shared/recurring.ts';
 import { fail } from '../../lib/errors.ts';
 import { createTransaction } from '../../lib/transactions.ts';
+import { isRefundCredit } from '../refunds/read.ts';
 import { isWhileClosed } from './closed-accounts.ts';
 import { isAfterEnd, isOver, type SeriesRow } from './generate.ts';
 import { type Paid, payOtherSide } from './other-side.ts';
@@ -152,6 +153,10 @@ export function linkTransaction(db: Db, id: string, transactionId: string): stri
     if (row.parentId) fail(422, 'Link the whole transaction instead of one part of it');
     if (row.recurringOccurrenceId) {
       fail(409, 'That transaction already pays something else', { code: 'already_linked' });
+    }
+    const isRefund = and(eq(transactions.id, transactionId), isRefundCredit);
+    if (tx.select().from(transactions).where(isRefund).get()) {
+      fail(409, 'That transaction is a refund already', { code: 'already_linked' });
     }
     if (findAccount(tx, row.accountId).currency !== findAccount(tx, of.accountId).currency) {
       fail(422, 'That transaction is in another currency', { code: 'wrong_currency' });

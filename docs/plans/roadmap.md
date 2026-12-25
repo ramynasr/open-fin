@@ -68,7 +68,7 @@ Dev ports: feature `Fnn` uses web port `52nn` and API port `53nn` (`PORT`/`API_P
 
 ## Status
 
-As of 25 December 2026, `main` at `d8267ed`. Update it when a feature merges.
+As of 25 December 2026, `main` at `a4bfa86`. Update it when a feature merges.
 All six gates passed on `main` at `stable-2026-12-25-3` (`e88f281`) and `stable-2026-12-25-4` (`35df87f`).
 
 | id | slug | wave | deps | status | PR | merge sha |
@@ -86,20 +86,20 @@ All six gates passed on `main` at `stable-2026-12-25-3` (`e88f281`) and `stable-
 | F10 | splits-transfers | 2 | F06 | merged | #23, #26, #45 | `6354638`, `bcacc16`, `be8b4cf` |
 | F11 | search-export | 2 | F06 | merged | #24, #25 | `f0cb1d7`, `24979c4` |
 | F12 | reports-advanced | 3 | F09 | merged | #20, #31 | `2d0b5c8`, `8b1f474` |
-| F13 | reports-insights | 3 | F09 | part 1 merged, part 2 open | #35, #51 | `0255ade` |
+| F13 | reports-insights | 3 | F09 | merged | #35, #51 | `0255ade`, `a4bfa86` |
 | F14 | spending | 3 | F09 | merged | #19, #21 | `8cd9843`, `c54cb82` |
 | F15 | trackers | 3 | F06 | merged | #34, #74 | `04e139f`, `18913d1` |
 | F16 | overview | 3 | F09, F14, F15 | merged | #48 | `e34b0a5` |
 | F17 | import-profiles-ca | 4 | F08 | part 1 merged | #58 | `1bdb7ea` |
 | F18 | bank-sync | 4 | F08 | part 1 merged | #37 | `9b07c0f` |
 | F19 | bank-sync-provider-2 | 4 | F18 | dropped for this run: neither candidate provider can be tested without the owner's own account; the `SyncProvider` interface is where one is added | | |
-| F20 | recurring | 5 | F06 | merged | #28, #32, #53, #66, #70 | `37f40c2`, `dee4b94`, `c3f7d12`, `9402cc3`, `752c94e` |
+| F20 | recurring | 5 | F06 | merged | #28, #32, #53, #66, #70, #77 | `37f40c2`, `dee4b94`, `c3f7d12`, `9402cc3`, `752c94e`, `93091da` |
 | F21 | calendar-projection | 5 | F20 | merged | #40, #43 | `3d8d28c`, `7b9c380` |
-| F22 | goals | 5 | F04 | merged; overview card open | #38, #39, #64, #73 | `fecf2f8`, `799c0dc`, `54ae4a9` |
-| F23 | plan | 5 | F20, F22 | part 1 merged, part 2 open | #60, #72 | `a0c0c77` |
+| F22 | goals | 5 | F04 | merged | #38, #39, #64, #73 | `fecf2f8`, `799c0dc`, `54ae4a9`, `21aaa5c` |
+| F23 | plan | 5 | F20, F22 | merged | #60, #76, #72, #80, #86, #91 | `a0c0c77`, `c45d48d`, `637da01`, `1df475d`, `decc2c8`, `1b2cfe6` |
 | F24 | notifications | 5 | F15 | merged | #47, #59, #64 | `5e00ea2`, `5ba272c`, `54ae4a9` |
 | F25 | data-preferences | 5 | F08 | part 1 open | #55 | |
-| F26 | refunds | 5 | F10 | in progress | | |
+| F26 | refunds | 5 | F10 | part A open, part B in progress | #81 | |
 | F27 | net-worth | 5 | F04 | merged | #42 | `e88f281` |
 | — | investments | — | — | noted, not built | | |
 | — | asset management | — | — | noted, not built | | |

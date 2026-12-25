@@ -147,20 +147,23 @@ function detectMapping(
     mapping,
     signature,
     bank,
-    alike,
   }: Pick<Detected, 'bank'> & {
     mapping: ImportMapping;
     signature: string;
-    alike: string[];
   } =
     format === 'csv'
       ? detectCsv(text, today(), kinds, {
           institutions: institutions.flatMap((name) => name ?? []),
         })
       : detectOfx(text, institutions);
-  // Until the account is known, the file can be one that only its bank tells apart.
-  const signatures = accountIds.some(Boolean) ? [signature] : [signature, ...alike];
-  const profiles = readProfiles(db, inArray(importProfiles.headerHash, signatures));
+  // Rows without names that many banks write say neither whose file it is nor which way its signs
+  // go. So before the account is known, they find nothing that was saved for one of those banks. Nor
+  // for an account at any other bank, unless the number of the account is there to go by.
+  const isNameless = mapping.format === 'csv' && !mapping.hasHeader && !bank;
+  const isAnyones = isNameless && !accountIds.some(Boolean);
+  const profiles = readProfiles(db, eq(importProfiles.headerHash, signature)).filter(
+    ({ mapping }) => !isAnyones || (mapping.format === 'csv' && mapping.accountKey.length > 0),
+  );
   const profile = pickProfile(profiles, only(accountIds));
   const settled = profiles.flatMap(({ answers }) => answers.filter(isPerAccount));
   if (!profile || profile.mapping.format !== format || !hasColumns(text, profile.mapping)) {
@@ -169,7 +172,8 @@ function detectMapping(
   }
   return {
     ...{ mapping: profile.mapping, signature, bank, mappingFrom: 'profile' },
-    ...{ profileName: profile.name, profileAccountId: profile.accountId },
+    profileName: profile.name,
+    profileAccountId: isAnyones ? null : profile.accountId,
     known: joinAnswers(settled, profile.answers),
   };
 }
@@ -184,7 +188,7 @@ function detectOfx(text: string, institutions: (string | null)[]) {
     .update(JSON.stringify(['ofx', ...parts]))
     .digest('hex');
   const plain = { format: 'ofx', negate: false, idsUnstable: false, memoAsPayee: false } as const;
-  return { mapping: bank?.mapping ?? plain, signature, bank, alike: [] };
+  return { mapping: bank?.mapping ?? plain, signature, bank };
 }
 
 /** Whether the file has all the columns that the mapping names. */
@@ -257,8 +261,8 @@ async function fill(
     balance,
     isAvailable,
   }: (typeof next.balances)[number]): BalanceLeftOut['reason'] | null => {
-    if (mapping.format === 'ofx') return null;
     if (isAvailable) return 'available';
+    if (mapping.format === 'ofx') return null;
     // A card says what is left to spend in the same column where others say what is owed.
     return accounts[accountId] === 'cash' || balance <= 0 ? null : 'left';
   };

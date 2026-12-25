@@ -7,6 +7,7 @@ import {
   importDecision,
   importFolder,
   importListQuery,
+  importReminder,
   importRowsQuery,
   importSetup,
   importUndo,
@@ -17,6 +18,7 @@ import { fail } from '../../lib/errors.ts';
 import { validate } from '../../lib/validate.ts';
 import { commitBatch } from './commit.ts';
 import { saveFolder, viewFolder } from './folder.ts';
+import { dismissReminder } from './progress.ts';
 import {
   checkSeen,
   createFromFile,
@@ -61,6 +63,10 @@ export const importsRoutes = new Hono()
   .put('/folder', validate('json', importFolder), async (c) => {
     await saveFolder(c.var.db, c.req.valid('json'));
     return c.json(viewFolder(c.var.db));
+  })
+  .put('/reminders/:id', param, validate('json', importReminder), (c) => {
+    dismissReminder(c.var.db, c.req.valid('param').id, c.req.valid('json').through);
+    return c.body(null, 204);
   })
   .get('/:id', param, (c) => {
     const { db } = c.var;

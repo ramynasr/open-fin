@@ -1,7 +1,7 @@
 import { and, asc, eq, gte, inArray, isNull, lte } from 'drizzle-orm';
 import type { Db } from '../../db/client.ts';
-import { accounts, goalEntries, goals, transactions } from '../../db/schema/index.ts';
-import { type DateRange, periodRange, toIsoDate } from '../../shared/dates.ts';
+import { accounts, goalEntries, goals, transactions, transfers } from '../../db/schema/index.ts';
+import { type DateRange, periodOf, periodRange, toIsoDate } from '../../shared/dates.ts';
 import { type GoalMonth, goalMonth, setAsideBy } from '../../shared/goals.ts';
 import type { Currency } from '../../shared/money.ts';
 import { inIds } from './in-ids.ts';
@@ -164,4 +164,48 @@ export function purchasesFromGoals(
     left.set(row.transactionId, spent - amount);
     return [{ ...row, amount }];
   });
+}
+
+/**
+ * What was put into the goals in the plan with transfers that count there too, by the line that went out.
+ * The entry names the transfer, by either side. Only as much as the goal still counts: not what was
+ * released in the month of the entry. With both of its sides in the plan a transfer cancels itself, so
+ * it is not here.
+ */
+export function transfersToGoals(db: Db, range: DateRange): Map<string, number> {
+  const found = new Map<string, number>();
+  const sent = ledgerLines(db, {
+    ...{ scope: 'plan', kinds: ['transfer'], countsAs: 'expense', ...range },
+  });
+  if (sent.length === 0) return found;
+  const sentIds = sent.map(({ id }) => id);
+  const pairs = db.select().from(transfers).where(inIds(transfers.outTransactionId, sentIds)).all();
+  const transactionIds = pairs.map(({ inTransactionId }) => inTransactionId);
+  const arrived = ledgerLines(db, { scope: 'all', transactionIds });
+  const named = sent.flatMap((line) => {
+    const pair = pairs.find(({ outTransactionId }) => outTransactionId === line.id);
+    const other = arrived.find(({ id }) => id === pair?.inTransactionId);
+    return other?.inPlan ? [] : [{ line, by: [line.transactionId, other?.transactionId] }];
+  });
+  for (const { goal, entries } of readGoalRecords(db)) {
+    if (!goal.includeInPlan) continue;
+    for (const own of Map.groupBy(entries, ({ date }) => periodOf(date, 'month')).values()) {
+      const sum = (kind: EntryRow['kind']) =>
+        own.reduce((total, entry) => total + (entry.kind === kind ? entry.amount : 0), 0);
+      let left = sum('contribute') - sum('withdraw_released');
+      for (const { kind, transactionId, amount } of own) {
+        if (kind !== 'contribute' || !transactionId) continue;
+        let due = Math.min(amount, left);
+        for (const { line, by } of named) {
+          if (!by.includes(transactionId) || line.currency !== goal.currency) continue;
+          const before = found.get(line.id) ?? 0;
+          const taken = Math.max(0, Math.min(due, 0 - line.amount - before));
+          found.set(line.id, before + taken);
+          due -= taken;
+          left -= taken;
+        }
+      }
+    }
+  }
+  return found;
 }

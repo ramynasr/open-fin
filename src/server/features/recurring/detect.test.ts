@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../../db/client.ts';
-import { transfers } from '../../../db/schema/index.ts';
+import { expectedRefunds, transfers } from '../../../db/schema/index.ts';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import { seedRecurring } from '../../../db/seed/recurring.ts';
@@ -75,6 +75,17 @@ it('is not proposed once it is a series, also after that has ended', async () =>
   // Deleting it says nothing about the payments, so they can be proposed again.
   await call('DELETE', `/${body.id}`);
   expect(await list()).toEqual([found]);
+});
+
+it('finds nothing in the refunds that the owner waited for', async () => {
+  addMonthly(5, 1199);
+  expect(await list()).toHaveLength(1);
+  const credits = db.query.transactions.findMany().sync();
+  const refund = { accountId, amount: 1199, expectedDate: today };
+  db.insert(expectedRefunds)
+    .values(credits.map(({ id }) => ({ ...refund, transactionId: id })))
+    .run();
+  expect(await list()).toEqual([]);
 });
 
 it('stays dismissed when the price changes a little, and comes back when that is undone', async () => {

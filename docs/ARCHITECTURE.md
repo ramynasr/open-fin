@@ -155,7 +155,7 @@ Requests for any other host name are refused, and so are changes sent by another
   this one after its answer: a restore replaces it. See "Backup and restore".
 - Lists that can grow (transactions) are cursor-paginated: `{ items, nextCursor }`.
 - Money crosses the wire as integer minor units; formatting happens in the web layer with
-  `formatMoney()`.
+  `formatMoney()`. It writes no currency when that is not known; never guess one.
 - `GET` and `HEAD` handlers never change state. The check that refuses other sites' requests does
   not cover them, so a link or image on any page could trigger the change.
 - Never add permissive CORS headers to the API. The browser's refusal to let other sites read
@@ -465,6 +465,11 @@ preview showed. `runRules` does the same for a single row, without the pauses an
 - A field the owner set by hand stays as it is, whatever happens to the others, unless
   `overwriteManual` is set. A note is only added where there is none, also then. A side of a linked
   transfer keeps its category.
+- `payeeFromText` takes the payee from what follows the text, so only with `starts_with`, and after the
+  longest of the texts that fits. `payeeAfter` drops references and numbers around the name and writes
+  capitals as an import does. When no name is left, or one with a number like that of a card or an account,
+  the rule names no payee and one below may. `payeeNamed` in `KnownRecords` then finds the payee there is:
+  by its name, by that of one merged into it, or by a name with other accents.
 - An exclusion that a rule names wins over the one a transfer category brings, also when two
   different rules give them. One that is the same as what the category brings is the category's, and
   goes when that does.
@@ -487,11 +492,32 @@ changes existing transactions shows a preview first, and its button states the c
   send the one they were shown, and get a 409 `rule_changed` when the rule is another by now, so a form
   that is out of date never takes back what another window did. It keeps what was typed and offers to
   load the rule again. Moving a rule, using it or turning it on or off leaves its version as it is.
+- What a rule does that the form has no field for (`otherActions`) goes back with the save as it came. Give
+  a new action a field in the form, and its key in `shownActions`.
 - The form never drops a condition by itself: when all accounts of a rule are gone, it asks which to look
   in now.
 - `useOfferRule` gives a function to call after the owner has given a transaction another category, or
   taken it away. It asks `GET /api/rules/offer`, where `planOffer` in
   `src/server/features/rules/offer.ts` says what to offer.
+
+**Rule templates.** Ready-made rules for texts that many Canadian banks write are in
+`src/server/features/rules/templates.ts`: a name, how the bank text begins, in or out, what the rule
+does, and a made-up example. None is on by itself. "Add from templates…" on the rules page lists them
+(`GET /api/rules/templates`) with how many transactions each would match now, the same number as in a
+preview of that rule. `POST /api/rules/templates` makes ordinary rules of those that were picked, below
+the rules there are, and changes no transaction.
+
+- A rule does not store that it came from a template. It is known by its texts: while any rule looks for
+  one of them, the template shows as added and is not offered. So a rule stays known with another name,
+  other actions or some other texts, a rule of the owner's own for the same text counts too, and a
+  template is offered again once its rule is deleted. That is why no two templates may share a text.
+- A category is named as in the default tree and looked up by name and kind, wherever the owner moved it.
+  When it was deleted, merged, renamed or hidden, or several have the name, the rule is added without
+  one and the list says so. It never gets another. So each template also does something else.
+- Where the text goes on to say who was paid, as after "e-Transfer sent", the rule takes the payee from
+  there and adds a note.
+- To add one, use shapes that are publicly known, and give it a line in `templates.test.ts` that it finds
+  and one that it must not.
 
 **What an offer promises.** "Always" is only offered for a rule that was tried: `runOnDrafts`, the same
 step an import goes through, runs with it over the bank's text of the transaction, once with each payee
@@ -954,13 +980,13 @@ the preview until someone chooses another one.
 - `transactions.fingerprint` holds the content key and how many equal rows came before it. A
   transaction that was seen with another content too has that key in `transaction_external_ids`,
   under the source `content`.
-- The name of a payee that was merged stays as an alias, so the next file finds the one that is left.
+- The name of a payee that was merged or renamed stays as an alias, so the next file finds the one there is.
 - A balance from a file never replaces one the owner gave for the same day. It is the one after all
   rows, so it gets the latest day among them, whichever row is last.
-- A balance after the rows of a CSV file that can be something else than what the account holds is not
-  kept, and `balancesLeftOut` says why. `left`: a card or a loan with one above zero, as what is left
-  to spend is. A card that was overpaid looks the same. `available`: the only balance is called that,
-  so it can leave out what is on hold or add a credit limit.
+- A balance in a file that can be something else than what the account holds is not kept, and
+  `balancesLeftOut` says why. `left`: a card or a loan in a CSV file with one above zero, as what is
+  left to spend is. A card that was overpaid looks the same. `available`: the only balance is called
+  that, so it can leave out what is on hold or add a credit limit.
 - Some banks use an id again. A row that is skipped for its id, although its day, text or amount is
   not that of the transaction it is taken for, has the note `id_reused`, and `reusedIds` counts them.
   When the owner adds one of them, it comes in as a row of its own, and later files find it by its
@@ -980,7 +1006,9 @@ the preview until someone chooses another one.
   period in the file, or its last row. `readProgress` (`progress.ts`) turns it into the last day on
   which a new download still joins up, by how far back the bank lets the owner go. The account pages
   remind the owner in the two weeks before that day, and say that days may be missing after it. A bank
-  of which nobody wrote that down counts as 90 days.
+  of which nobody wrote that down counts as 90 days. Dismissing the reminder keeps the last day imported
+  in `settings` (`imports.dismissedReminders`), and it stays away until an import covers a later day.
+  So undoing an import, or one of older days, does not bring it back.
 - An import links no transfers. No file names both sides of one, and two amounts that fit are a
   suggestion for the owner, which the page for transfers makes.
 - Restoring and deleting one side of a transfer go through
@@ -993,8 +1021,12 @@ import may have posted a pending row that this one added, so the earlier values 
 that one is undone. The answers are 409 `edited_since` and 409 `later_import`, with details. Whoever
 says what happens to the edited ones names them as they were shown (`editedPlan`), so nobody removes
 work that was done after the question. Rows that this import had brought back count too, and so do rows that
-an entry of a goal names: `goalEntries` in the plan says how many entries that are. What the
-owner changed since on a matched row stays, and so does a payee, category or tag they have worked on.
+an entry of a goal names or that are the credit of a refund: `goalEntries` and `refunds` in the plan say how
+many. `payments` counts those that pay an occurrence which matching would not give them again
+(`linksToLose`), such as one that was linked by hand to the bill of another payee. A link that the next
+import would make by itself is no reason to ask. All of these count also when the owner had deleted the
+row, because restoring it brings the link back. What the owner changed since on a matched row stays, and
+so does a payee, category or tag they have worked on.
 
 Everything else that an import leaves follows from the imports that are still in place: the profile
 (a wrong mapping is a good reason to undo), how far an account is imported, and its numbers. When all
@@ -1129,7 +1161,12 @@ invented data in all its states.
 - `DatePicker` takes `min` and `max`. A date from before that lies outside them is kept. `MoneyInput` refuses an amount typed in another currency than
   its `currency`.
 - The value of `DateRangePicker` is a rule (`DateRangeSpec`), such as "the last 3 full quarters". Store
-  the rule, and call `resolveRange(rule, today())` each time it is used. `describeRange` names it.
+  the rule, and call `resolveRange(rule, useToday())` each time it is used. `describeRange` names it.
+- **The server decides what day it is.** Every answer of the API has it in the header `Open-Fin-Today`, and
+  `useToday()` from `src/web/lib/today.ts` gives it to a component (`today()` from there to other code). `today()` from
+  `src/shared/dates.ts` is the clock of the machine it runs on: in the web app that is the browser's, which can be
+  in another time zone, so nothing there decides a figure, a period or a link by it. An answer that has a `today` of its
+  own comes first, as its figures are of that day. `browserAhead()` from `src/web/lib/testing.tsx` puts a test on a day the two disagree on.
 - Amounts are hidden under a `PrivacyProvider`, and until the preferences are known. An amount that
   `Money` cannot show, for example in a chart, a label or a field, asks `useAmountsHidden()` and gives
   `hiddenAmount` instead. Files that are downloaded always have the amounts. `e2e/privacy.spec.ts` opens
@@ -1529,6 +1566,8 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   refusal leaves the payment alone. What it adds is announced in `newIds`, like any entry by hand. In a
   closed account nothing is added. The answer says in `undo` what to take back besides the payment.
   Matching links no other side, which is left to the suggestions.
+- **A credit that is an expected refund** pays nothing here: matching passes it by, and linking it is a 409
+  `already_linked`.
 - **Matching** is `settle(db)`, in the phase `match` of `transactions.changed` and `daily`. It looks at
   all open occurrences, so it needs no list of what changed and may run at any time. Rules are in
   `matching.ts` and in `amountFits` of `src/shared/recurring.ts`: same payee, same account, 10 days, the
@@ -1608,7 +1647,9 @@ and the web app never works one out.
 - **Running short** (`shortfall`) is the first day an account ends below zero, or a credit account past
   its limit. A loan, and a card without a limit, never does.
 - When `horizon` is before the end of the range, repeating items are missing after it. The page says so.
-- **To add a source**, such as refunds that are expected: add a member to `ExpectedEvent` in
+- **An expected refund** counts as money in on its day, or as due today once that is over, like anything else
+  overdue. In a closed account it counts nothing. See "Refunds".
+- **To add a source**: add a member to `ExpectedEvent` in
   `src/shared/calendar.ts`, read its events in `readProjection`, and say what it is in
   `src/web/features/calendar/event-text.tsx`. The engine stays as it is.
 - A request reads the balances once with `balancesOf(db, accountIds, dates)`, the occurrences once with
@@ -1622,10 +1663,11 @@ another one with 422 (`unusual_year`): a mistyped year would ask for thousands o
 
 - **Each thing is there once.** An open or dismissed occurrence stands on its due date, also when it is
   overdue. A paid one stands on the day it was paid, as its transaction, with the name of its series.
+- **An expected refund** stands on its expected day, and once received only as its transaction.
 - **Transactions** are those of the register for the same day and accounts, so the link to it shows exactly
   them: a split once, nothing deleted, hidden and closed accounts included.
-- **Totals** are of transactions and open occurrences, per currency (`counted`). Those of transactions are
-  the register's: a split counts line by line, so 50.00 in and 3.00 out, not 47.00 in. Two things differ.
+- **Totals** are of transactions, open occurrences and expected refunds, per currency (`counted`). Those of
+  transactions are the register's: a split counts line by line, so 50.00 in and 3.00 out, not 47.00 in. Two things differ.
   Dismissed occurrences do not count, nor does what moves between two of the chosen accounts and cancels
   out there. Between currencies nothing cancels out, so there both sides count. Days outside the month have
   totals of their own and are not in those of the month.
@@ -1645,6 +1687,33 @@ another one with 422 (`unusual_year`): a mistyped year would ask for thousands o
 - As above, nothing falls due when an account of the series is closed, only the side of the amount counts
   when the accounts have different currencies, and the page says when `horizon` is before the end of the
   month.
+
+## Refunds
+
+Money the owner waits for: `GET /api/refunds` lists it, and the same path adds, changes and deletes. The
+contract is `src/shared/refunds.ts`.
+
+- **The amount** is above zero and in the currency of the account. Another account in another currency needs
+  the amount along with it (422 `other_currency`).
+- **Received is not stored** but read from the credit (`readRefunds`): a transaction that is not deleted, is
+  money in, and is in the currency of the refund. So a refund is expected again while its credit is deleted,
+  and received once that is restored. The column `status` is not used. Overdue is an expected one after its
+  day.
+- **Only the owner links a credit** (`POST /:id/link`). `GET /:id/suggestions` offers up to five: money in, in the
+  same account, at most 90 days from the expected day, of the same payee or of exactly the amount. They go
+  by payee, then amount, then day. The owner can also link any other credit in that currency.
+- **One credit is one thing**: not a part of a split, not the side of a transfer, not what pays a recurring
+  item, and not two refunds. The amounts may differ.
+- **Linking changes nothing in the credit**, with one exception: with `fileCredit` one without a category gets
+  that of the refund, as a choice of the owner. Unlinking leaves it.
+- **A `version`** goes with each change, link and deletion. An outdated one is a 409 `refund_changed`. One that
+  was received has to be unlinked before it can be changed, but not before it can be deleted.
+- **The credit of a refund is left alone** by what works by itself: it pays no recurring item, is not proposed as
+  one, and is not taken as the other side of a repeating transfer. Undoing the import it came with asks first
+  (see "Importing"), and then the refund is expected again.
+- Deleting a refund leaves its transaction. Deleting an account deletes the refunds expected in it. Those of a
+  closed account stay, for a credit from before it was closed.
+- To count what is still to come, use `listExpected(db, today)`.
 
 ## Comparing periods
 
@@ -1750,6 +1819,29 @@ when the row is unreadable.
 what is spent in other currencies and what was deleted, so that no figure is lower than expected without
 a word. Each leads to its own page, which has the lines of this month and the way to the register.
 
+## Attached files
+
+`src/server/features/attachments/`. A transaction can have up to 20 files of 20 MB each; its parts and new
+transactions that are not saved yet have none. They are added and deleted at once, not when the form is saved.
+
+- **Where.** In `<database>.files/`, each named after the SHA-256 of its contents, so a file never changes
+  and two attachments can share it. `storage_key` is that name, a dot, and the id of the attachment.
+  `contentOf` in `storage.ts` is the only way from a key to a path, and gives null for any other text. The
+  name that the owner's file had is only shown, and never used as a path.
+- **What.** PDF and images, told by their first bytes (`names.ts`) and not by what the upload says. No SVG
+  and nothing that a browser would run.
+- **Out.** `GET /api/attachments/:id/file` is always a download, with a type from the list, `nosniff` and a
+  sandbox, because a file that opens under the app's own address could act for the owner. Do not
+  show one in a page.
+- **Deleting.** Whatever deletes transactions for good takes the contents of their files first and calls
+  `deleteUnused` after its database transaction, as undoing an import does. A transaction in the bin keeps
+  its files. `deleteUnused` and `cleanUp` leave a file alone when these records or any that a restore
+  replaced refer to it, and do nothing when one of those cannot be read.
+- **`cleanUp`** runs at the start and once a day. It renames a file that nothing refers to, to
+  `<sha256>.unused`, deletes it thirty days later, and gives it its name back when it is needed again. So an owner
+  who puts another database in place by hand does not lose every file at once.
+- Adding a file and cleaning up both hold the write lock of the database, for two copies of the app.
+
 ## Backup and restore
 
 `docs/data-export.md` describes the files for the owner. The code is in `src/server/features/data/`.
@@ -1759,12 +1851,13 @@ a word. Each leads to its own page, which has the lines of this month and the wa
   does. Never keep a `Db` between two pieces of work, nor anything in memory that was read from it, unless
   a `WeakMap` has the database as its key.
 - **A backup** is a copy that SQLite makes with its online backup, never a copy of the file: what was
-  written last can still be in the `-wal` file. It is a `.tar.gz` with a manifest, so that files can go
-  with it. A new kind of file raises the version of the format, which older versions of the app refuse.
+  written last can still be in the `-wal` file. It is a `.tar.gz` with a manifest, the database and the
+  attached files, which are given a second name (a hard link) first, so that none goes during the download.
+  A new kind of file raises the version of the format, which older versions of the app refuse.
 - **A restore has two steps.** The upload is unpacked and checked in a folder beside the database:
   whether it is sound, has the tables, indexes and triggers that this app's own migrations make, and is
-  not from a newer version. An older one is brought up to date there. The second step waits up to ten
-  seconds for other work to end, keeps the current file under `<database>.replaced/` and renames the
+  not from a newer version. An older one is brought up to date there. An attached file has to match its name. The second step waits up to ten
+  seconds for other work to end, puts the attached files in place, keeps the current database under `<database>.replaced/` and renames the
   checked one into its place. A server that is cut off at any moment starts with either the old records or the new ones.
 - **No name from an upload is ever used as a path**, and an id in a request is only looked up in a list.
 - **Open pages.** Every answer has the header `Open-Fin-Data`, which changes with a restore. A page that
@@ -1958,7 +2051,7 @@ transaction (`transactionId`), only to remember it by: a change to the transacti
 - When the transaction goes for good, as with an import that is undone, the entry stays with its amount and date
   and only loses the link, so no figure of the goal changes. Undo asks first (see "Importing"). If the
   same purchase is imported again, it is not linked by itself: until the owner does that, the plan counts it as
-  other spending. A row that the owner had deleted before goes without a question.
+  other spending.
 
 The card `goals` on the overview (`GoalsCard`) shows the first four active goals, each in its own currency and never
 added up, with the figures of the goals page. It uses the query of that page.
@@ -1972,9 +2065,9 @@ added up, with the figures of the goals page. It uses the query of that page.
 `src/shared/plan.ts` does the arithmetic. It is pure: `buildPlan(source, { month, on })` gets the records and
 the day. `src/server/features/plan/read.ts` reads them, with one read of the ledger over `planRange`. Each rule
 below has a worked example in `plan.test.ts`, which also checks a few thousand made-up plans against a second
-way of working them out. Every currency has a plan of its own. The server puts the default one first when it
-has anything to show, then the other. With nothing at all it is an empty plan in the currency of the first
-account.
+way of working them out. Every currency has a plan of its own. One with figures comes first, and
+among equals the owner's default (`leadingFirst`). With nothing at all it is an empty plan in the default
+currency, or in that of the first account when the owner has none in the default one.
 
 **Each line has one place** (`placeOf`), so nothing counts twice. The first that fits decides:
 
@@ -2016,6 +2109,11 @@ in planned items, other spending and bills alike. Of a split, it comes off the p
 order they are stored, each to nothing before the next. Income and refunds among the parts stay as they are:
 with 50.00 linked to a split of -50.00 for food and +20.00 of income, food counts nothing and the income is
 still 20.00. `fromGoals` says how much it was.
+
+**A transfer into a goal** that the owner counts in is one thing with the contribution that names it, by either
+side (`transfersToGoals`). The goal counts it, so it comes off the transfer: of 500.00 with 200.00 for a goal,
+300.00 is a bill. `toGoals` says how much it was. What the goal released in that month stays with the transfer.
+Nothing is guessed: a contribution without a link, or a transfer with both sides in the plan, changes nothing.
 
 **A planned item** covers its category and everything under it, for one currency, from its first month to its last.
 
@@ -2070,6 +2168,8 @@ say so.
 **Changes** carry the `version` of what they were made from, and get a 409 `plan_changed` when that is outdated:
 that of the row for an item, of the plan for its custom income, and of `settings`. The versions are made from the
 contents (`src/server/lib/version.ts`). `PUT /api/plan/transactions/:id` sends `before` instead.
+Such a mark is for a whole split, so whether money came in or went out is judged by all its parts together:
+`canCount` of a one-off and `canBeBill` of a line say whether the owner can be offered it.
 
 **Opening a figure.** `GET /api/plan/lines?month&currency&section&key` has the lines behind it, with what each
 counts for, and they add up to it. Rows of planned items and groups of other spending also have a `register` link.
@@ -2079,8 +2179,9 @@ a line that is out of the plan, counts as a bill, or was paid from a goal: show 
 **The page** is `src/web/features/plan/plan-page.tsx`. The URL holds the month, the currency and the figure that is
 open (`plan-search.ts`), so each of them can be linked to. `Summary` shows the sum with the totals of the server and
 adds nothing up itself. Every change goes through `usePlanChange` in `queries.ts`, which refreshes the plan also
-when something was refused, because the page is usually out of date then. The dialogs keep the month they were opened
-in. The figures wait for the names of the categories.
+when something was refused, because the page is usually out of date then. A dialog keeps the month and
+the figures it was opened with. When those are outdated (`plan_changed`) it says to open it again. The figures
+wait for the names of the categories.
 
 **On the overview**, `PlanCard` shows `available` and `perDay` of this month, with the query of the page
 (`plan-query.ts`). Spending alone is no plan: without income, bills, goals and planned items it says that there is
@@ -2133,6 +2234,9 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
   the `freshApp` fixture instead: its own server and database for that one test, opened with
   `page.goto(freshApp.url)`. It costs a server start, so use it only for those cases.
 - One e2e run per checkout: a second one at the same time would delete the first one's databases.
+- `e2e/crawl.spec.ts` opens every page of the router at both widths, and fails on an error, a failed request,
+  a missing record or heading, and sideways scroll. A new page is in it without being listed. One with a
+  parameter needs a line in `e2e/pages.ts` that says which record of the demo data to open.
 - `page.goto('/path')` opens the built app. Routes that exist only in development are opened
   through the `devUrl` fixture.
 - Unit, API and e2e tests all run in the time zone `America/Toronto` (`vite.config.ts` and

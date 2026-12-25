@@ -111,9 +111,10 @@ export function parseOfx(
     else if (name === `/${section}`) section = '';
     else if (name === 'CURDEF') statement.currency = value.toUpperCase() || null;
     else if (name === 'ACCTID' && section.endsWith('ACCTFROM')) statement.accountKey = value;
-    else if (/^(?:BALAMT|DTASOF)$/.test(name) ? section === 'LEDGERBAL' : /^DT/.test(name)) {
-      statement.values.set(name, value);
-    }
+    else if (/^(?:BALAMT|DTASOF)$/.test(name)) {
+      if (section === 'LEDGERBAL') statement.values.set(name, value);
+      else if (section === 'AVAILBAL') statement.values.set(`${section}.${name}`, value);
+    } else if (/^DT/.test(name)) statement.values.set(name, value);
   }
   // What is missing could be rows, the end of an amount or another account.
   if (statement || !isWhole)
@@ -174,9 +175,16 @@ export function parseOfx(
     questions,
     rows,
     balances: statements.flatMap(({ accountKey, currency, values }) => {
-      const date = readDay(values.get('DTASOF'));
-      const balance = turn(parseOfxBalance(values.get('BALAMT') ?? ''));
-      return date && balance !== null ? [{ accountKey, currency, date, balance }] : [];
+      const read = (section = '') => {
+        const date = readDay(values.get(`${section}DTASOF`));
+        const balance = turn(parseOfxBalance(values.get(`${section}BALAMT`) ?? ''));
+        return date && balance !== null ? { accountKey, currency, date, balance } : null;
+      };
+      const known = read();
+      if (known) return [known];
+      // Not kept, but the owner is told why.
+      const available = read('AVAILBAL.');
+      return available ? [{ ...available, isAvailable: true as const }] : [];
     }),
     periods: statements.flatMap(({ accountKey, currency, values }) => {
       const [from, to] = [readDay(values.get('DTSTART')), readDay(values.get('DTEND'))];
@@ -191,6 +199,6 @@ export function parseOfx(
 interface Statement {
   accountKey: string;
   currency: string | null;
-  /** Its own fields and those of its ledger balance. */
+  /** Its own fields and those of its balances. */
   values: Map<string, string>;
 }

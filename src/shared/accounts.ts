@@ -130,7 +130,7 @@ export interface Account {
     /** The last day on which a new download still joins up with that, as far as anyone knows. */
     until: string;
     daysBack: number;
-    /** `soon` in the two weeks up to that day, and `late` after it. */
+    /** `soon` in the two weeks up to that day, and `late` after it, unless that was dismissed. */
     state: 'fine' | 'soon' | 'late';
   } | null;
   /** The part of the balance that is set aside for goals. */

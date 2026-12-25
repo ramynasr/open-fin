@@ -6,7 +6,7 @@ import { addDays, today } from '@/shared/dates';
 import type { DetectedSeries, Occurrence, RecurringList, Series } from '@/shared/recurring';
 import { App } from '@/web/app';
 import { formatDate } from '@/web/lib/date-text';
-import { testId, testReference } from '@/web/lib/testing';
+import { browserAhead, testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { refusal, type SentRequest, stubServer } from '../accounts/testing';
 import { testRow } from '../transactions/testing';
@@ -192,6 +192,14 @@ it.each(['', '?view=series'])('scrolls by itself only when it is long (%s)', asy
 });
 
 describe('one date', () => {
+  it('is paid today by the server, whatever day it is in the browser', async () => {
+    browserAhead();
+    open('/recurring', { occurrences: [testOccurrence(210, '2026-05-02')] });
+    await press('Mark Rent as paid, May 2, 2026');
+    const dialog = await screen.findByRole('dialog', { name: 'Mark Rent as paid' });
+    expect(within(dialog).getByLabelText<HTMLInputElement>('Date').value).toBe('2026-04-30');
+  });
+
   it('is marked as paid on the day it was due, and that can be undone', async () => {
     const [late] = everyOccurrence();
     const transaction = {

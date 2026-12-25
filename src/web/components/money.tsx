@@ -18,7 +18,8 @@ export const useAmountsHidden = () => useContext(HiddenContext);
 interface MoneyProps extends Pick<FormatMoneyOptions, 'cents' | 'sign'> {
   /** Minor units; negative is money out. */
   amount: number;
-  currency: Currency;
+  /** Undefined when it is not known. The amount then stands without one, and never with a guess. */
+  currency: Currency | undefined;
   /** `direction` colours money in, and leaves money out in ink. */
   tone?: 'plain' | 'direction';
   className?: string;

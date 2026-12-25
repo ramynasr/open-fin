@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isoDate } from './dates.ts';
 import { idSchema } from './ids.ts';
 import { type Currency, currencies } from './money.ts';
 
@@ -444,6 +445,10 @@ export interface UndoPlan {
   editedPlan: string;
   /** Entries of goals that name one of those. They stay without that link when it goes. */
   goalEntries: { withdrawals: number; contributions: number };
+  /** Expected refunds that have one of those as their credit. They are expected again when it goes. */
+  refunds: number;
+  /** Those that pay a bill or another recurring item which would not find them again by itself. */
+  payments: number;
   /** Existing ones that lose what the import gave them. */
   restored: number;
   /** Deleted ones that are deleted again. */
@@ -500,3 +505,6 @@ export interface ImportFolderStatus extends ImportFolder {
   /** When a file from the folder last became an import. */
   changedAt: string | null;
 }
+
+/** Dismisses the reminder to import again, for as long as `through` is the last day imported. */
+export const importReminder = z.strictObject({ through: isoDate });

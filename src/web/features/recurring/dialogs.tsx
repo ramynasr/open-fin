@@ -1,7 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useCallback, useRef, useState } from 'react';
 import { Controller, type Resolver, useForm } from 'react-hook-form';
-import { today } from '@/shared/dates';
 import {
   type DetectedSeries,
   directionOf,
@@ -19,6 +18,7 @@ import { MoneyInput } from '@/web/components/money-input';
 import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
 import { formatDate } from '@/web/lib/date-text';
+import { today } from '@/web/lib/today';
 import { FormFields } from '../accounts/form-field';
 import { menuId } from './labels';
 import { LinkPaymentDialog } from './link-payment';

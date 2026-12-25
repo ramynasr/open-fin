@@ -36,7 +36,7 @@ import { inIds } from '../../lib/in-ids.ts';
 import { accountBalance, balanceSeries, readBalances } from '../../lib/ledger.ts';
 import { readPreferences } from '../../lib/preferences.ts';
 import { forgetAccount } from '../../lib/reassign.ts';
-import { readProgress } from '../imports/progress.ts';
+import { readDismissed, readProgress } from '../imports/progress.ts';
 import { afterReopening } from '../recurring/closed-accounts.ts';
 
 type Row = typeof accounts.$inferSelect;
@@ -108,7 +108,7 @@ function toAccount(
     recurring: recurring.map((series) => series.name),
     // Null is an account whose first record is still to come.
     balance: balance ?? 0,
-    imported: readProgress(row, today()),
+    imported: readProgress(row, today(), readDismissed(db)[id]),
     setAside,
     available: (balance ?? 0) - setAside,
     goals: names,

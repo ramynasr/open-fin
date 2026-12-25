@@ -7,6 +7,8 @@ import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { PageShell } from '@/web/components/page-shell';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { formatDate } from '@/web/lib/date-text';
+import { fileSize } from '@/web/lib/file-size';
+import { plural } from '@/web/lib/plural';
 import {
   giveUpRestore,
   replacedQuery,
@@ -16,11 +18,6 @@ import {
 } from './queries';
 
 const time = new Intl.DateTimeFormat('en-CA', { dateStyle: 'medium', timeStyle: 'short' });
-const whole = new Intl.NumberFormat('en-CA');
-const amountOf = (count: number, one: string) =>
-  `${whole.format(count)} ${one}${count === 1 ? '' : 's'}`;
-const sizeOf = (bytes: number) =>
-  bytes < 1024 ** 2 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 
 export function DataPage() {
   const check = useCheckBackup();
@@ -46,7 +43,7 @@ export function DataPage() {
       <div className="max-w-3xl space-y-6">
         <Section
           title="Back up"
-          text="One file with everything Open Fin knows, to restore here or on another machine. It is not encrypted, and holds the keys to your bank connections as plain text. Keep it where only you can read it."
+          text="One file with everything Open Fin knows, also what you attached, to restore here or on another machine. It is not encrypted, and holds the keys to your bank connections as plain text. Keep it where only you can read it."
         >
           <FileLink href="/api/data/backup">Download a backup</FileLink>
         </Section>
@@ -104,7 +101,7 @@ export function DataPage() {
                 return (
                   <li key={kept.id} className="flex flex-wrap items-center gap-2 py-2">
                     <span className="mr-auto">
-                      {when} <span className="text-muted-foreground">({sizeOf(kept.bytes)})</span>
+                      {when} <span className="text-muted-foreground">({fileSize(kept.bytes)})</span>
                     </span>
                     <Button
                       variant="outline"
@@ -135,7 +132,7 @@ export function DataPage() {
 
         <Section
           title="Export"
-          text="Your records as text, to read or to take elsewhere. These files cannot be restored. They always have the amounts, also while amounts are hidden on the screen."
+          text="Your records as text, to read or to take elsewhere. These files cannot be restored, and what you attached is only in the backup. They always have the amounts, also while amounts are hidden on the screen."
         >
           <FileLink href="/api/data/export">Everything, as JSON</FileLink>
           <FileLink href="/api/transactions/export">Transactions, as CSV</FileLink>
@@ -175,13 +172,17 @@ export function DataPage() {
 }
 
 function Summary({ found }: { found: CheckedBackup }) {
-  const { createdAt, accounts, transactions, from, to, isUpgraded } = found;
+  const { createdAt, accounts, transactions, from, to, isUpgraded, files, missingFiles } = found;
   const dates = from && to && `, from ${formatDate(from)} to ${formatDate(to)}`;
   return (
     <>
       {createdAt ? `This backup from ${time.format(new Date(createdAt))}` : 'This file'} has{' '}
-      {amountOf(accounts, 'account')} and {amountOf(transactions, 'transaction')}
-      {dates}.{isUpgraded && ' It is from an older version of Open Fin and was brought up to date.'}{' '}
+      {plural(accounts, 'account')} and {plural(transactions, 'transaction')}
+      {dates}
+      {files > 0 && `, with ${plural(files, 'attached file')}`}.
+      {missingFiles > 0 &&
+        ` ${plural(missingFiles, 'attached file is', 'attached files are')} missing: neither in the backup nor on the server.`}
+      {isUpgraded && ' It is from an older version of Open Fin and was brought up to date.'}{' '}
       Everything you have now is replaced, on every device, and kept under “Replaced records”.
     </>
   );

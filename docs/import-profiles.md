@@ -115,8 +115,8 @@ banks, and nobody compared it with a file that one of them made.
 A CSV file is recognised by the names of its columns, or without names by what its first 20 rows look
 like. Some layouts are the same at many banks. Those profiles have `isCommon`, and only count when the
 owner's account is at that bank, by the name in its "Institution" field. Until the account is chosen
-the file is read like any other. An OFX file is recognised by the name of the bank in it, or by the
-institution of the account it goes to.
+the file is read like any other, and without names it does not go to an account by itself. An OFX file
+is recognised by the name of the bank in it, or by the institution of the account it goes to.
 
 What a file proves goes before what the profile says: the order of its dates, its decimal mark, and
 the words for money in and out when no amount has a sign.

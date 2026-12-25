@@ -4,11 +4,12 @@ import type { Db } from '../../../db/client.ts';
 import { attachments, transactions, transactionTags } from '../../../db/schema/index.ts';
 import { entriesNaming } from '../../lib/goals.ts';
 import { inIds } from '../../lib/in-ids.ts';
+import { refundsNaming } from '../refunds/read.ts';
 import { readTransfers } from '../transactions/links.ts';
 
 /**
  * Stands for all that the owner can have worked on in each of these transactions: its fields, tags,
- * parts, files and links, also those from entries of goals. Two that are the same say that nothing was
+ * parts, files and links, also those from entries of goals and from refunds. Two that are the same say that nothing was
  * changed in between. Marking one as reviewed is no work that would be lost, and an occurrence is found
  * again.
  */
@@ -34,6 +35,7 @@ export function readWork(db: Db, ids: string[]): Map<string, string> {
     .orderBy(asc(attachments.id))
     .all();
   const entriesOf = entriesNaming(db, ids);
+  const refundsOf = refundsNaming(db, ids);
   const tagsOf = Map.groupBy(tags, ({ transactionId }) => transactionId);
   const filesOf = Map.groupBy(files, ({ transactionId }) => transactionId);
   const groups = Map.groupBy(rows, (row) => row.parentId ?? row.id);
@@ -46,6 +48,7 @@ export function readWork(db: Db, ids: string[]): Map<string, string> {
         links.get(row.id),
         // Only when there are any: what is stored for rows without them stays right.
         ...(entriesOf.get(row.id)?.map((entry) => entry.id) ?? []),
+        ...(refundsOf.get(row.id) ?? []),
       ]);
       return [id, createHash('sha256').update(JSON.stringify(parts)).digest('hex')];
     }),

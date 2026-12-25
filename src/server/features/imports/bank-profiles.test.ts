@@ -2,10 +2,12 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { payees, transactions } from '../../../db/schema/index.ts';
 import type { AccountType } from '../../../shared/accounts.ts';
+import type { CsvMapping } from '../../../shared/imports.ts';
 import { addAccount, testApp } from '../../lib/testing.ts';
 import { csvProfiles, ofxProfiles } from './bank-profiles.ts';
 import { decode } from './decode.ts';
 import { detectCsv } from './detect.ts';
+import { routeKey } from './keys.ts';
 import { fixture, importCalls, nothing, openIn, statement } from './testing.ts';
 
 const today = '2026-06-01';
@@ -173,9 +175,11 @@ describe('the file of', () => {
       ...{ blockers: [], bank: { name: bank } },
       counts: { ...nothing, duplicate: rows.length },
     });
-    // The account is known from the last time, also by a file that only its bank tells apart.
+    // The account is known from the last time, unless only the account tells whose file it is.
     const { routes, blockers } = await upload(nameOf(id), null);
-    expect([routes[0]?.accountId, blockers]).toEqual([account, []]);
+    const isCommon = csvProfiles.some((one) => one.id === id && one.isCommon && one.row);
+    if (isCommon) expect(blockers).toContainEqual(expect.objectContaining({ about: 'account' }));
+    else expect([routes[0]?.accountId, blockers]).toEqual([account, []]);
     expect(saved()).toHaveLength(rows.length);
   });
 
@@ -211,11 +215,11 @@ describe('a file that several banks could have written', () => {
   it.each(common.map(({ id }) => id))('%s is only that of a bank for its account', (id) => {
     const other = detectCsv(text(id), today, 'cash', { institutions: ['Puffin Savings'] });
     expect(other.bank).toBeNull();
-    expect(other.alike).toHaveLength(1);
     const [bank] = csvProfiles.flatMap((profile) => (profile.id === id ? profile.bank : []));
     const own = detectCsv(text(id), today, 'cash', { institutions: ['Puffin', bank ?? ''] });
     expect(own.bank).toMatchObject({ id });
-    expect(own.signature).toBe(other.alike[0]);
+    // Names tell files apart by themselves.
+    expect(own.signature === other.signature).toBe(own.mapping.hasHeader);
   });
 
   it('is that of the bank as soon as the account is chosen', async () => {
@@ -225,6 +229,65 @@ describe('a file that several banks could have written', () => {
     const [route] = routes;
     const wanted = { key: route?.key, currency: route?.currency, accountId: account };
     expect(await setUp(id, { routes: [wanted] })).toMatchObject({ bank: { name: 'TD' } });
+  });
+
+  it('does not go to the account of one of them, with the signs of that one', async () => {
+    const account = add('Scotiabank', 'credit_card');
+    const { id } = await upload('ca/scotia-old-card.csv', account);
+    await confirm(id);
+    await commit(id);
+    // Another bank writes what was bought without a minus.
+    const file = '5/4/2026,"SHOP A",4.75\n5/9/2026,"SHOP B",23.50\n5/14/2026,"PAID",-250.00';
+    const { routes, blockers } = await upload(file, null);
+    expect(routes[0]).not.toHaveProperty('accountId');
+    expect(blockers[0]).toMatchObject({ about: 'account', reason: 'missing' });
+  });
+
+  it.each([null, 'Puffin Credit Union'])(
+    'does not go to an account of a bank that is not known either: %s',
+    async (institution) => {
+      const { id: account } = addAccount(db, { name: 'Mine', institution });
+      // The same bytes in the layouts of a card, of CIBC and of TD.
+      for (const [ours, theirs] of [
+        ['SHOP,-4.75|PAID,250.00', 'SHOP,4.75|PAID,-250.00'],
+        ['SHOP,4.75,|PAID,,250.00', 'SHOP,,4.75|PAID,250.00,'],
+        ['SHOP,4.75,,95.25|PAID,,250.00,345.25', 'SHOP,,4.75,95.25|PAID,250.00,,345.25'],
+      ] as const) {
+        const file = (rows: string) =>
+          rows
+            .split('|')
+            .map((row, i) => `2026-05-1${3 + i},${row}\n`)
+            .join('');
+        const { id } = await upload(file(ours), account);
+        await confirm(id);
+        await commit(id);
+        const { routes, blockers, mappingFrom } = await upload(file(theirs), null);
+        expect(routes[0], theirs).not.toHaveProperty('accountId');
+        expect(blockers[0]).toMatchObject({ about: 'account', reason: 'missing' });
+        expect(mappingFrom).toBe('detected');
+        // Its own files are still read the way it was agreed on, once it is chosen.
+        expect(await upload(file(ours), account)).toMatchObject({
+          ...{ mappingFrom: 'profile', blockers: [] },
+        });
+      }
+    },
+  );
+
+  it('goes by the number of an account when the owner said where that is', async () => {
+    const { id: account } = addAccount(db, { name: 'Mine' });
+    const file = (key: string, name: string) =>
+      `${key},2026-05-13,${name},-4.75\n${key},2026-05-14,PAID,250.00\n`;
+    const { id, mapping } = await upload(file('00000-1110001', 'SHOP'), account);
+    await setUp(id, {
+      mapping: { ...mapping, accountKey: [0], checkNumber: null } as CsvMapping,
+    });
+    await confirm(id);
+    await commit(id);
+    const own = await upload(file('00000-1110001', 'CAFE'), null);
+    expect([own.routes[0]?.accountId, own.blockers]).toEqual([account, []]);
+    const other = await upload(file('00000-2220002', 'CAFE'), null);
+    expect(other.routes[0]).not.toHaveProperty('accountId');
+    expect(other.blockers[0]).toMatchObject({ about: 'account', reason: 'missing' });
   });
 
   it('needs the account to be chosen when two could have had it', async () => {
@@ -315,6 +378,25 @@ describe('a built-in profile', () => {
   it('never takes the number of a bank card for that of an account', async () => {
     const { routes } = await upload('ca/bmo-bank.csv', add('BMO'));
     expect(routes.map(({ key }) => key)).toEqual(['']);
+  });
+
+  it('shows and keeps no whole number that a file has in quotes', async () => {
+    const card = '9000005780879999';
+    const file = text('ca.bmo.bank.csv').replaceAll('0000000000009999', card);
+    const preview = await upload(file, add('BMO'));
+    expect(preview.columns[0]?.samples).toEqual([routeKey(card)]);
+    // Also when the owner takes the column for something else.
+    const mapping = { ...preview.mapping, memo: [0] };
+    const next = await setUp(preview.id, { mapping });
+    await confirm(preview.id);
+    await commit(preview.id);
+    const written = JSON.stringify([preview, next, db.select().from(transactions).all()]);
+    expect(written).not.toContain(card);
+  });
+
+  it('knows a card by its number with and without quotes', async () => {
+    const { routes } = await upload('ca/bmo-card.csv', add('BMO', 'credit_card'));
+    expect(routes.map(({ key }) => key)).toEqual([routeKey('0000000000004242')]);
   });
 
   it('keeps both of two rows that share an id where a bank repeats them', async () => {

@@ -150,7 +150,7 @@ export interface PlanAnswer {
   records: { since: string | null; covers: 'all' | 'partly' | 'none' };
   /** Repeating items are known up to this day only, and it is before the end of the month. */
   missingAfter: string | null;
-  /** At least one. The first is the one to show: the default currency when it has anything here. */
+  /** At least one. The first is the one to show: one with figures, and among equals the owner's default. */
   currencies: MonthPlan[];
 }
 
@@ -159,6 +159,10 @@ export interface PlanLine extends LedgerLine {
   counted: number;
   /** What was paid from goals, and is not in `counted`. */
   fromGoals: number;
+  /** What went into goals and counts there, and is not in `counted`. */
+  toGoals: number;
+  /** Spending that the owner can count as a bill. A mark is for a whole split, which went out. */
+  canBeBill: boolean;
 }
 
 export interface PlanLinesPage {

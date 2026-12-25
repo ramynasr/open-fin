@@ -1,12 +1,12 @@
 import { eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { categories, payees } from '../../../db/schema/index.ts';
-import { named } from '../../../shared/names.ts';
+import { named, nameKey } from '../../../shared/names.ts';
 import type { PayeeItem, PayeeUpdate } from '../../../shared/payees.ts';
 import type { AdjustedFilter, MergeRequest, Usage } from '../../../shared/records.ts';
 import { fail } from '../../lib/errors.ts';
 import { refuseTakenName } from '../../lib/names.ts';
-import { reassignPayee, renamePayeeInRules } from '../../lib/reassign.ts';
+import { reassignPayee, rememberName, renamePayeeInRules } from '../../lib/reassign.ts';
 import { countByPayee, readUsage } from '../../lib/usage.ts';
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
@@ -38,6 +38,7 @@ export function updatePayee(db: Db, id: string, { name, defaultCategoryId }: Pay
     if (name !== undefined) {
       refuseTakenName(tx, payees, name, { self: payee });
       renamePayeeInRules(tx, payee.name, named(name).name);
+      if (nameKey(name) !== payee.nameKey) rememberName(tx, id, payee.nameKey);
     }
     const updatedAt = new Date().toISOString();
     tx.update(payees)

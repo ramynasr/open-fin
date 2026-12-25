@@ -2,9 +2,10 @@ import { createMemoryHistory } from '@tanstack/react-router';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Account, AccountDetail, AccountGroup, AccountList } from '@/shared/accounts';
-import { today } from '@/shared/dates';
+import { today, todayHeader } from '@/shared/dates';
 import { App } from '@/web/app';
-import { testId, testReference } from '@/web/lib/testing';
+import { browserAhead, testId, testReference } from '@/web/lib/testing';
+import { learnToday } from '@/web/lib/today';
 import { createAppRouter } from '@/web/router';
 import { refusal, type SentRequest, stubServer, testAccount } from './testing';
 
@@ -433,6 +434,16 @@ it('corrects a balance from the first key typed', async () => {
   });
 });
 
+it('corrects a balance on the day of the server, and on no later one', async () => {
+  browserAhead();
+  open(serverWith(testAccount(1, 'Everyday')));
+  await choose('Everyday', 'Correct the balance…');
+  const day = await screen.findByLabelText<HTMLInputElement>('At the end of');
+  expect(day.value).toBe('2026-04-30');
+  fireEvent.change(day, { target: { value: '2026-05-01' } });
+  expect(day.validationMessage).toBe('Enter a date on or before Apr 30, 2026');
+});
+
 it('invites to add the first account', async () => {
   open(() => ({ groups: [], hiddenCount: 0 }));
   expect(await screen.findByRole('heading', { name: 'No accounts yet' })).toBeTruthy();
@@ -508,6 +519,21 @@ describe('the page of an account', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Period:/ }));
     fireEvent.click(await screen.findByRole('button', { name }));
   }
+
+  it('asks for the period up to the day of the server, once that is known', async () => {
+    browserAhead();
+    learnToday(null);
+    const asked = (): string[] =>
+      sent.flatMap(({ path: each }) => (each.startsWith('/api/accounts/') ? [each] : []));
+    const sent = open(
+      () => Response.json(detail, { headers: { [todayHeader]: '2026-04-30' } }),
+      path,
+    );
+    await screen.findByRole('region', { name: 'Balance' });
+    await waitFor(() => expect(asked().at(-1)).toBe(`/api${path}?to=2026-04-30&from=2026-02-01`));
+    const period = screen.getByRole('button', { name: 'Period: Recent 3 months' });
+    expect(period.title).toBe('Feb 1, 2026 to Apr 30, 2026');
+  });
 
   it('says so when it does not exist', async () => {
     open(() => refusal(404, 'not_found', 'No such account'), path);
@@ -632,5 +658,34 @@ describe('how far an account is imported', () => {
     expect((await details()).getByRole('note').textContent).toBe(
       'Your bank may only let you download the last 90 days, so the days after Mar 31, 2026 may not all be there any more. Import what you can get, and correct the balance if it is off.',
     );
+  });
+
+  it('has a reminder that can be dismissed, in the list and on the page', async () => {
+    for (const path of ['/accounts', `/accounts/${testId(1)}`]) {
+      let state: 'late' | 'fine' = 'late';
+      const sent = open((request) => {
+        if (request.method === 'PUT') {
+          state = 'fine';
+          return null;
+        }
+        const account = importedAs(state);
+        return path === '/accounts'
+          ? listWith(account)
+          : {
+              ...{ account: testAccount(1, 'Everyday', account), series: [], corrections: [] },
+              range: { from: '2026-01-01', to: today() },
+            };
+      }, path);
+      const name = 'Dismiss the import reminder of Everyday';
+      const button = await screen.findByRole('button', { name });
+      button.focus();
+      fireEvent.click(button);
+      await waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull());
+      expect(sent.filter(({ method }) => method === 'PUT')).toMatchObject([
+        { path: `/api/imports/reminders/${testId(1)}`, body: { through: '2026-03-31' } },
+      ]);
+      expect(document.activeElement).toBe(document.querySelector('main'));
+      cleanup();
+    }
   });
 });
