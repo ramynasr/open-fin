@@ -61,8 +61,9 @@ export function Heatgrid({
 }: HeatgridProps) {
   const frame = useRef<HTMLDivElement>(null);
   const isEmpty = groups.length === 0 || periods.length === 0;
-  const last = isEmpty ? undefined : periods.at(-1)?.key;
-  const columns = periods.length + extraColumns.length;
+  const state = { label, status, onRetry, emptyText, className: cn('h-56', className), isEmpty };
+  const placeholder = chartPlaceholder(state);
+  const last = placeholder ? undefined : periods.at(-1)?.key;
   useEffect(() => {
     const { current: box } = frame;
     if (!last || !box) return;
@@ -71,22 +72,21 @@ export function Heatgrid({
     // view, as on a phone, the latest one stands beside the names.
     const place = () => {
       const [names, ...others] = box.querySelectorAll<HTMLElement>('thead th');
-      const latest = others[others.length - 1 - (columns - periods.length)];
+      const latest = others[periods.length - 1];
       if (names && latest) {
         box.scrollLeft = Math.min(end(), latest.offsetLeft - names.offsetWidth);
       }
       return box.scrollLeft;
     };
     let placed = place();
-    // The columns change width when the font arrives. Someone who has scrolled is left alone.
+    // The columns change width when the font arrives, and their number with the comparison.
+    // Someone who has scrolled is left alone.
     const observer = new ResizeObserver(() => {
       if (Math.abs(box.scrollLeft - Math.min(placed, end())) <= 1) placed = place();
     });
     for (const element of [box, ...box.children]) observer.observe(element);
     return () => observer.disconnect();
-  }, [last, columns, periods.length]);
-  const state = { label, status, onRetry, emptyText, className: cn('h-56', className), isEmpty };
-  const placeholder = chartPlaceholder(state);
+  }, [last, periods.length]);
   if (placeholder) return placeholder;
 
   const largest = Math.max(

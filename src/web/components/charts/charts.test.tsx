@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seriesColors } from '@/web/lib/chart-colors';
 import { type ChartGroup, OTHER_KEY } from '@/web/lib/chart-groups';
 import { BarSeries, Donut, LineSeries, StackedBars } from './charts';
@@ -333,6 +333,22 @@ describe('Heatgrid extras', () => {
   });
 
   describe('where it starts', () => {
+    let resize = () => {};
+    beforeEach(() => {
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(callback: () => void) {
+            resize = callback;
+          }
+          observe() {}
+          disconnect() {}
+        },
+      );
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
     /** A frame of `width` around 100 px of names and columns of 80 px, which is all this DOM knows. */
     const giveWidths = (width: number) => {
       const define = (name: string, get: (this: HTMLElement) => number) =>
@@ -359,25 +375,43 @@ describe('Heatgrid extras', () => {
       heading,
       cell: () => heading,
     }));
-    const grid = (extra: number) => (
+    const grid = (extra: number, status?: 'loading' | 'error') => (
       <Heatgrid
         label="Grid"
+        status={status}
         {...{ formatValue, periods: many, groups: wide }}
         extraColumns={columns.slice(0, extra)}
       />
     );
-    const scrolled = () => screen.getByRole('table').parentElement?.scrollLeft;
+    const frame = () => screen.getByRole('table').parentElement as HTMLElement;
+    const scrolled = () => frame().scrollLeft;
 
-    it('is its end, also after a column is added, and not again when nothing changes', () => {
+    it('is its end, also after a column is added', () => {
       giveWidths(600);
       const view = render(grid(1));
       expect(scrolled()).toBe(1140 - 600);
       view.rerender(grid(3));
+      resize();
       expect(scrolled()).toBe(1300 - 600);
-      const frame = screen.getByRole('table').parentElement as HTMLElement;
-      frame.scrollLeft = 20;
+    });
+
+    it('stays where someone scrolled to when a column comes or goes', () => {
+      giveWidths(600);
+      const view = render(grid(2));
+      frame().scrollLeft = 20;
+      for (const extra of [3, 1]) {
+        view.rerender(grid(extra));
+        resize();
+        expect(scrolled()).toBe(20);
+      }
+    });
+
+    it.each(['loading', 'error'] as const)('is the same after %s', (status) => {
+      giveWidths(600);
+      const view = render(grid(3, status));
+      expect(screen.queryByRole('table')).toBeNull();
       view.rerender(grid(3));
-      expect(scrolled()).toBe(20);
+      expect(scrolled()).toBe(1300 - 600);
     });
 
     it('is the latest period beside the names where the end would leave no period in view', () => {
@@ -388,29 +422,16 @@ describe('Heatgrid extras', () => {
     });
 
     it('stays right when the sizes change, as when a font arrives, until someone scrolls', () => {
-      let resize = () => {};
-      vi.stubGlobal(
-        'ResizeObserver',
-        class {
-          constructor(callback: () => void) {
-            resize = callback;
-          }
-          observe() {}
-          disconnect() {}
-        },
-      );
       giveWidths(600);
       render(grid(3));
       expect(scrolled()).toBe(1300 - 600);
       giveWidths(300);
       resize();
       expect(scrolled()).toBe(11 * 80);
-      const frame = screen.getByRole('table').parentElement as HTMLElement;
-      frame.scrollLeft = 20;
+      frame().scrollLeft = 20;
       giveWidths(600);
       resize();
       expect(scrolled()).toBe(20);
-      vi.unstubAllGlobals();
     });
   });
 
