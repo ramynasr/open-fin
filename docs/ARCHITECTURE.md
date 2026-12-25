@@ -1002,6 +1002,9 @@ needs:
   adds its routes, queries and invalidations without touching a shared file. Name every feature the answer
   reads from, as `dependsOn` is not followed any further. A query made without the helper, such as an
   infinite one, gives the same list in `meta: { dependsOn: [...] }`.
+  `invalidate` is done once the queries on the page have their new answers, and forms wait for that. Give
+  `isBackground: true` to one that every page has, such as the count on the bell, so that no form waits
+  for it.
   - `featureQuery` refuses `skipToken`. A query that has to wait uses `enabled`.
   - Define a query once and share its options. A second one with the same key but without `meta`
     takes the dependencies away from the first.

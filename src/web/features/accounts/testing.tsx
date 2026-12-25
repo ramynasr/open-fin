@@ -45,6 +45,8 @@ export function stubServer(answer: (request: SentRequest) => Answer | Promise<An
   const sent: SentRequest[] = [];
   vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
     const { pathname, search } = new URL(input, 'http://localhost');
+    // The bell is on every page, and no matter of the test.
+    if (pathname === '/api/notifications/unread') return Response.json({ count: 0 });
     const request = {
       method: init.method ?? 'GET',
       path: pathname + search,
