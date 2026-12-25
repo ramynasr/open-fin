@@ -28,7 +28,7 @@ import { expectedAmount } from './settle.ts';
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 
 /** In the order they are due. */
-function readOccurrences(db: Db, where: SQL | undefined, on: string): Occurrence[] {
+export function readOccurrences(db: Db, where: SQL | undefined, on: string): Occurrence[] {
   const own = getTableColumns(occurrences);
   // Without the schedule, which would be read and checked again for each date.
   const { schedule: _, ...of } = getTableColumns(series);

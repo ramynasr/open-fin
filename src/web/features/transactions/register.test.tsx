@@ -2,9 +2,11 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Filter } from '@/shared/filters';
+import type { Occurrence } from '@/shared/recurring';
 import type { TransactionPage, TransactionRow, TransactionTotals } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
 import { renderWithReference, testId } from '@/web/lib/testing';
+import { testOccurrence } from '../recurring/testing';
 import { AccountTransactions } from './account-transactions';
 import type { RegisterSort } from './queries';
 import { Register } from './register';
@@ -315,4 +317,37 @@ it('does not repeat the name of the account on the cards of its own page', async
   const card = await rowOf('Harbour Bakery');
   expect(card.textContent).toContain('-$12.50');
   expect(card.textContent).not.toContain('Everyday');
+});
+
+it('links a row to a series, and shows what a linked one pays', async () => {
+  const due = testOccurrence(210, '2026-03-12', { name: 'Bread box', amount: -1200 });
+  let paid: Occurrence | null = null;
+  const sent = stubServer(({ path, method }) => {
+    if (path === 'transactions') return { items: [testRow(100)], nextCursor: null };
+    if (path === `recurring/transactions/${testId(100)}`) return { paid, open: [due] };
+    return method === 'GET' ? noTotals : due;
+  });
+  show();
+  const openMenu = async () => {
+    // From the keyboard: M, in the active row.
+    const grid = await screen.findByRole('treegrid');
+    act(() => grid.focus());
+    fireEvent.keyDown(grid, { key: 'm' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Link to a recurring series…' }));
+  };
+  await rowOf('Harbour Bakery');
+  await openMenu();
+  fireEvent.click(await screen.findByRole('radio', { name: 'Bread box, due Mar 12, 2026' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  paid = { ...due, status: 'paid' };
+  await openMenu();
+  await screen.findByRole('dialog', { name: 'Linked to Bread box' });
+  fireEvent.click(screen.getByRole('button', { name: 'Remove the link' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(sent.filter(({ method }) => method === 'POST').map(({ path }) => path)).toEqual([
+    `recurring/occurrences/${due.id}/link`,
+    `recurring/occurrences/${due.id}/unlink`,
+  ]);
 });

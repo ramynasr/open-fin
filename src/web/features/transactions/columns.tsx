@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import type { TransactionRow } from '@/shared/transactions';
 import type { DataColumn } from '@/web/components/data-table';
 import { Money } from '@/web/components/money';
 import { formatDate } from '@/web/lib/date-text';
@@ -15,6 +16,7 @@ import {
 import { EditableCategory, EditableReviewed, EditableTags, type EditRow } from './editable-cells';
 import { allNotes, currencyOf, type Lookup } from './lookup';
 import type { RegisterRow } from './part-rows';
+import { TransactionMenu } from './row-menu';
 
 const accountColumn = ({ accounts }: Lookup): DataColumn<RegisterRow> => ({
   id: 'account',
@@ -36,6 +38,7 @@ const balanceColumn = (lookup: Lookup): DataColumn<RegisterRow> => ({
 interface ColumnOptions {
   lookup: Lookup;
   onEdit: EditRow;
+  onLinkSeries: (row: TransactionRow) => void;
   /** A heading above the rows says which of them are pending. */
   isGrouped: boolean;
   /** All rows are of one account, which the filter or the page already names. */
@@ -61,6 +64,7 @@ export function registerColumns(options: ColumnOptions): DataColumn<RegisterRow>
 const wholeColumns = ({
   lookup,
   onEdit,
+  onLinkSeries,
   isGrouped,
   isOneAccount,
 }: ColumnOptions): DataColumn<RegisterRow>[] => [
@@ -130,6 +134,14 @@ const wholeColumns = ({
     defaultHidden: true,
     width: 60,
   },
+  {
+    id: 'actions',
+    header: 'Actions',
+    cell: (row) => <TransactionMenu row={row} onLinkSeries={onLinkSeries} />,
+    align: 'end',
+    hideable: false,
+    width: 66,
+  },
 ];
 
 interface TransactionCardProps {
@@ -137,9 +149,10 @@ interface TransactionCardProps {
   lookup: Lookup;
   /** All rows are of one account, so its name says nothing. */
   isOneAccount: boolean;
+  onLinkSeries: (row: TransactionRow) => void;
 }
 
-export function TransactionCard({ row, lookup, isOneAccount }: TransactionCardProps) {
+export function TransactionCard({ row, lookup, isOneAccount, onLinkSeries }: TransactionCardProps) {
   if (row.part) {
     return (
       <div className="flex justify-between gap-3">
@@ -154,8 +167,8 @@ export function TransactionCard({ row, lookup, isOneAccount }: TransactionCardPr
     );
   }
   return (
-    <div className="flex justify-between gap-3">
-      <div className="min-w-0 space-y-0.5">
+    <div className="flex items-center gap-1">
+      <div className="min-w-0 flex-1 space-y-0.5 pr-2">
         <div className="truncate font-medium">{payeeText(row)}</div>
         <div className="truncate text-xs">
           <CategoryCell row={row} lookup={lookup} />
@@ -175,6 +188,7 @@ export function TransactionCard({ row, lookup, isOneAccount }: TransactionCardPr
           </span>
         )}
       </div>
+      <TransactionMenu row={row} onLinkSeries={onLinkSeries} />
     </div>
   );
 }

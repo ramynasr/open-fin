@@ -138,6 +138,14 @@ export interface PaymentCandidate {
   name: string | null;
 }
 
+/** `GET /api/recurring/transactions/:id` */
+export interface TransactionLinks {
+  /** What it pays already. */
+  paid: Occurrence | null;
+  /** Otherwise what it could pay: of each series the open occurrence nearest to its date. */
+  open: Occurrence[];
+}
+
 export const occurrenceStatuses = ['open', 'paid', 'dismissed'] as const;
 export type OccurrenceStatus = (typeof occurrenceStatuses)[number];
 

@@ -52,6 +52,14 @@ export const paymentsQuery = (id: string, text: string) =>
     placeholderData: keepPreviousData,
   });
 
+/** What a transaction pays, or could pay. */
+export const linksQuery = (transactionId: string) =>
+  featureQuery({
+    queryKey: ['recurring', 'links', transactionId],
+    dependsOn,
+    queryFn: () => send(api.recurring.transactions[':id'].$get({ param: { id: transactionId } })),
+  });
+
 /** Links belong to the transactions as much as to the series. What they add up to follows. */
 const refresh = (client: QueryClient) => invalidate(client, 'recurring', 'transactions');
 

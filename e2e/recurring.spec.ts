@@ -126,6 +126,24 @@ test('a new bill links the transaction that is added for it, and lets go of it a
   await link.getByRole('button', { name: 'Link', exact: true }).click();
   await expect(link).toHaveCount(0);
   await expect(row(page, '-$47.25')).toContainText('Tin Parsnip Internet');
+
+  // The register shows that link, takes it away and makes another one.
+  await page.goto(`${url}/transactions`);
+  await act(page, /^Actions for Mossy Kettle Repairs/, 'Linked to a recurring series…');
+  const linked = page.getByRole('dialog', { name: 'Linked to Tin Parsnip Internet' });
+  await linked.getByRole('button', { name: 'Remove the link' }).click();
+  await expect(linked).toHaveCount(0);
+  await act(page, /^Actions for Mossy Kettle Repairs/, 'Link to a recurring series…');
+  const series = page.getByRole('dialog', { name: 'Link to a recurring series' });
+  await expect(series.getByRole('radio').first()).toHaveAccessibleName(
+    /^Mossy Kettle Repairs, due/,
+  );
+  await series.getByRole('radio').first().check();
+  await series.getByRole('button', { name: 'Link', exact: true }).click();
+  await expect(series).toHaveCount(0);
+  expect(await overflowOf(page)).toBe(0);
+  await page.goto(`${url}/recurring`);
+  await expect(row(page, '-$47.25')).toContainText('Mossy Kettle Repairs');
 });
 
 test('a series is changed for one date, dismissed for another, and ended', async ({

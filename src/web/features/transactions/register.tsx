@@ -20,6 +20,7 @@ import { formatDate, formatMonth } from '@/web/lib/date-text';
 import { filterTypes } from '@/web/lib/filter-chips';
 import type { FilterChange, OwnParams } from '@/web/lib/url-filter';
 import { useMediaQuery } from '@/web/lib/use-media-query';
+import { useLinkSeries } from '../recurring/link-series';
 import { BulkBar } from './bulk-bar';
 import { payeeText } from './cells';
 import { registerColumns, TransactionCard } from './columns';
@@ -106,15 +107,17 @@ export function Register({
   const isGrouped = sort.id === 'date';
   const isOneAccount = onlyAccount(query) !== undefined;
   const { mutate: editRow } = useEditRow();
+  const { open: linkSeries, dialog: linkDialog } = useLinkSeries();
   const columns = useMemo(
     () =>
       registerColumns({
         lookup,
         onEdit: (row, changes) => editRow({ row, changes }),
+        onLinkSeries: linkSeries,
         isGrouped,
         isOneAccount,
       }),
-    [lookup, editRow, isGrouped, isOneAccount],
+    [lookup, editRow, linkSeries, isGrouped, isOneAccount],
   );
 
   const queryKey = queryName(query, sort);
@@ -143,7 +146,7 @@ export function Register({
         manualSort
         getSubRows={partRows}
         onRowActivate={(row) => onOpen(row.part?.whole ?? row)}
-        keyHelp="C changes the category, T the tags, and R whether it is reviewed. The right arrow shows the parts of a split, and the left arrow hides them."
+        keyHelp="C changes the category, T the tags, and R whether it is reviewed. The right arrow shows the parts of a split, and the left arrow hides them. M opens its actions."
         selection={{
           value: selection.value,
           onChange: selection.set,
@@ -219,9 +222,15 @@ export function Register({
         }
         footer={<RegisterTotals filter={query} />}
         renderCard={(row) => (
-          <TransactionCard row={row} lookup={lookup} isOneAccount={isOneAccount} />
+          <TransactionCard
+            row={row}
+            lookup={lookup}
+            isOneAccount={isOneAccount}
+            onLinkSeries={linkSeries}
+          />
         )}
       />
+      {linkDialog}
     </div>
   );
 }
