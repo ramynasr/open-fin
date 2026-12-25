@@ -231,6 +231,23 @@ describe('rules', () => {
     expect(read(mine)).toEqual({ ...before, updatedAt: expect.any(String) });
   });
 
+  it('change nothing any more when it is saved, not even those for entries by hand', async () => {
+    const { id } = await upload(file);
+    await confirm(id);
+    const late = { name: 'late', enabled: true, stopProcessing: false, applyToManual: true };
+    const conditions = {
+      payee: { field: 'original' as const, match: 'contains' as const, groups: [['alpha']] },
+    };
+    const actions = { addTagIds: [addTag(db, 'Trip').id], addNote: 'From a rule' };
+    createRule(db, { ...late, place: 'last', conditions, actions });
+    await commit(id);
+    const { notes, tagIds } = read(find('ALPHA MART'));
+    expect({ notes, tags: tagIds.length }, 'what the preview showed').toEqual({
+      notes: null,
+      tags: 1,
+    });
+  });
+
   it('that take too long are named, in the preview and once it is saved', async () => {
     const stop = registerListener(
       'import.normalise',
