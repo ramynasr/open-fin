@@ -125,8 +125,8 @@ function MoneyRows({
   return (
     <Rows label={label}>
       {rows.map((row) => {
-        const { key, name, seriesId, transactionId, leftOut, fromGoals, kind, amount, canCount } =
-          row;
+        const { key, name, seriesId, transactionId, leftOut, fromGoals, toGoals } = row;
+        const { kind, amount, canCount } = row;
         const title = name ?? names.get(key) ?? 'No name';
         // A transfer is in the plan because it was included itself, and not by a mark.
         const canStop = leftOut === null && kind === 'one-time';
@@ -160,6 +160,11 @@ function MoneyRows({
                 {fromGoals > 0 && (
                   <>
                     , and <Money amount={fromGoals} currency={currency} /> from a goal
+                  </>
+                )}
+                {toGoals > 0 && (
+                  <>
+                    , and <Money amount={toGoals} currency={currency} /> counts under goals
                   </>
                 )}
               </div>
