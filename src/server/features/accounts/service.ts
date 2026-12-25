@@ -26,6 +26,7 @@ import { addDays, type DateRange, daysInRange, today } from '../../../shared/dat
 import { accountKinds } from '../../../shared/lists.ts';
 import { saveAnchor, setOpeningBalance } from '../../lib/anchors.ts';
 import { fail } from '../../lib/errors.ts';
+import { type AccountGoals, goalsByAccount } from '../../lib/goals.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { accountBalance, balanceSeries } from '../../lib/ledger.ts';
 
@@ -35,6 +36,7 @@ const TREND_DAYS = 90;
 const SERIES_POINTS = 180;
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
+const listOf = new Intl.ListFormat('en-CA', { type: 'conjunction' });
 
 /** In the order of the pickers; see `readReference`. */
 const readRows = (db: Db): Row[] =>
@@ -65,7 +67,12 @@ const readOpening = (db: Db, accountId: string) =>
 const repeatsOn = (accountId: string) =>
   or(eq(recurringSeries.accountId, accountId), eq(recurringSeries.toAccountId, accountId));
 
-function toAccount(db: Db, row: Row, balance: number | null): Account {
+function toAccount(
+  db: Db,
+  row: Row,
+  balance: number | null,
+  { setAside, names }: AccountGoals = { setAside: 0, names: [] },
+): Account {
   const { id, name, type, kind, institution, currency, creditLimit, interestRateBps } = row;
   const { excludeFromPlan, excludeFromReports, excludeFromNetWorth, closedAt, hidden } = row;
   const opening = readOpening(db, id);
@@ -92,11 +99,14 @@ function toAccount(db: Db, row: Row, balance: number | null): Account {
     recurring: recurring.map((series) => series.name),
     // Null is an account whose first record is still to come.
     balance: balance ?? 0,
+    setAside,
+    available: (balance ?? 0) - setAside,
+    goals: names,
   };
 }
 
 const readAccount = (db: Db, id: string): Account =>
-  toAccount(db, findRow(db, id), accountBalance(db, id, today()));
+  toAccount(db, findRow(db, id), accountBalance(db, id, today()), goalsByAccount(db).get(id));
 
 export function listAccounts(db: Db, includeHidden: boolean): AccountList {
   const rows = readRows(db);
@@ -105,11 +115,12 @@ export function listAccounts(db: Db, includeHidden: boolean): AccountList {
   const days = Array.from({ length: TREND_DAYS }, (_, index) =>
     addDays(on, index + 1 - TREND_DAYS),
   );
+  const goals = goalsByAccount(db);
   const listed = rows
     .filter((row) => includeHidden || isOpen(row))
     .map((row): ListedAccount => {
       const trend = balanceSeries(db, row.id, days).map(({ balance }) => balance);
-      return { ...toAccount(db, row, trend.at(-1) ?? null), trend };
+      return { ...toAccount(db, row, trend.at(-1) ?? null, goals.get(row.id)), trend };
     });
   return { groups: groupAccounts(listed), hiddenCount: rows.filter((row) => !isOpen(row)).length };
 }
@@ -180,6 +191,9 @@ export function updateAccount(db: Db, id: string, changes: AccountUpdate): Accou
     }
     const kind = kindOf(details.type ?? row.type);
     checkLimit(kind, details.creditLimit);
+    if (kind !== row.kind || (details.currency ?? row.currency) !== row.currency) {
+      refuseForGoals(tx, row);
+    }
     if (kind !== row.kind) {
       next.sortOrder = nextPosition(tx, kind);
       if (kind !== 'credit') next.creditLimit = null;
@@ -188,6 +202,14 @@ export function updateAccount(db: Db, id: string, changes: AccountUpdate): Accou
     changeOpening(tx, id, openingBalance, openingDate);
     return readAccount(tx, id);
   });
+}
+
+/** Goals hold money of one currency, and only in accounts that have money in them. */
+function refuseForGoals(db: Db, { id, name }: Row) {
+  const names = goalsByAccount(db).get(id)?.names;
+  if (!names) return;
+  const message = `${name} is used by ${listOf.format(names)}, so it keeps its currency and stays an account for money. Take it out of its goals first.`;
+  fail(422, message, { code: 'used_by_goals' });
 }
 
 function checkLimit(kind: AccountKind, limit: number | null | undefined) {
@@ -297,9 +319,10 @@ export function removeCorrection(db: Db, accountId: string, id: string) {
 }
 
 /**
- * Deletes an account with everything the database hangs on it: transactions, split parts, balances
- * and what repeats from or into it. The other side of a transfer stays, because the money did leave
- * or reach that account. It keeps its transfer category, so it does not turn into spending or income.
+ * Deletes an account with everything the database hangs on it: transactions, split parts, balances,
+ * what repeats from or into it, and what goals have set aside or spent from it. The other side of a
+ * transfer stays, because the money did leave or reach that account. It keeps its transfer category,
+ * so it does not turn into spending or income.
  *
  * Returns the ids for `emit('transactions.changed')`: the removed transactions, and those that lost
  * the link to one or to what repeated.
