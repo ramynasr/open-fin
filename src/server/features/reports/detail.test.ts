@@ -290,6 +290,44 @@ describe('a few records', () => {
     expect((await detail('date=last-1-month')).currencies[0]?.total.count).toBe(0);
   });
 
+  it.each([
+    // The dates decide whether a line dated after today counts, in a bar and in its lines alike.
+    ['1990-01-01..9999-12-31', true],
+    [`1990-01-01..${periodRange(thisMonth).to}`, true],
+    [`1990-01-01..${today()}`, false],
+    ['all', false],
+    [usual, false],
+  ])(
+    'has the same lines behind a bar as in it, up to the last one, for %s',
+    async (date, isAll) => {
+      const { app, db } = testApp();
+      const accountId = addAccount(db).id;
+      const key = addCategory(db, 'Food').id;
+      const add = (date: string, amount: number) =>
+        addTransaction(db, { accountId, categoryId: key, date, amount });
+      const end = periodRange(thisMonth).to;
+      add(`${month(2)}-03`, -100);
+      add(today(), -20);
+      if (end > today()) add(end, -7);
+      const path = `by=category&key=${key}&type=spending&date=${date}`;
+      const { months, bars, currencies } = await get<Detail>(`detail?${path}`, app);
+      expect(months.at(-1)).toBe(thisMonth);
+      const figures = currencies[0]?.months ?? [];
+      expect(figures.at(-1)?.amount).toBe(isAll && end > today() ? 27 : 20);
+      for (const [index, period] of months.entries()) {
+        // What the page asks for when a bar is pressed.
+        const { total } = await get<ReportLinesPage>(
+          `lines?by=category&type=spending&currency=CAD&group=${key}&period=${period}&date=${bars.from}..${bars.to}`,
+          app,
+        );
+        expect(total, period).toEqual({
+          amount: figures[index]?.amount ?? 0,
+          count: figures[index]?.count ?? 0,
+        });
+      }
+    },
+  );
+
   it('answers without records, and for a category that is gone', async () => {
     const empty = await get<Detail>('detail?by=payee&key=none', testApp().app);
     expect([empty.currencies, empty.span, empty.since]).toEqual([[], null, null]);

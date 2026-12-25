@@ -1,6 +1,7 @@
 import { type ExclusionField, exclusionFields } from '@/shared/lists';
 import type { PartInput, TransactionPart } from '@/shared/transactions';
 import type { Direction } from '@/web/components/money-input';
+import { type FormSide, noTransfer, type TransferValues } from '../transfers/transfer-values';
 
 type Exclusions = Record<ExclusionField, boolean>;
 
@@ -15,6 +16,8 @@ export interface PartValues extends Exclusions {
   notes: string;
   /** The exclusions the owner or a rule chose, not those that come with a transfer category. */
   own: Exclusions;
+  /** The other side it gets, for a part that is not linked yet. */
+  transfer: TransferValues;
 }
 
 /**
@@ -55,6 +58,7 @@ export const emptyPart = (categoryId: string | null = null): PartValues => ({
   excludeFromPlan: false,
   excludeFromReports: false,
   own: ownExclusions(),
+  transfer: noTransfer,
 });
 
 export const partValuesOf = (part: TransactionPart): PartValues => ({
@@ -66,12 +70,25 @@ export const partValuesOf = (part: TransactionPart): PartValues => ({
   excludeFromPlan: part.excludeFromPlan,
   excludeFromReports: part.excludeFromReports,
   own: ownExclusions(part),
+  transfer: noTransfer,
 });
+
+/** The parts as sides of transfers, in the same order. */
+export const sidesOfParts = ({
+  accountId,
+  date,
+  parts,
+}: Pick<FormSide['own'], 'accountId' | 'date'> & { parts: PartValues[] }): FormSide[] =>
+  parts.map(({ partId, amount, transfer }) => ({
+    own: { lineId: partId, accountId, date, amount },
+    value: transfer,
+  }));
 
 /**
  * What to send for the parts, or undefined when they are as they were. A part that is stored
  * already goes with its amount and what was changed; exclusions also when its category crossed the
- * line to or from a transfer, which would change them by itself.
+ * line to or from a transfer, which would change them by itself. The other sides of transfers are
+ * for `readTransfer`, in the same order.
  */
 export function changedParts(
   before: TransactionPart[],
@@ -79,7 +96,8 @@ export function changedParts(
   isTransfer: (categoryId: string | null) => boolean,
 ): PartInput[] | undefined {
   let isChanged = before.length !== parts.length;
-  const sent = parts.map(({ partId, own: _, ...values }) => {
+  const sent = parts.map(({ partId, own: _, transfer, ...values }) => {
+    if (transfer.accountId) isChanged = true;
     // A part without an amount is refused by the schema, which names the field.
     const part = { ...values, notes: stored(values.notes), amount: values.amount as number };
     const old = before.find(({ id }) => id === partId);

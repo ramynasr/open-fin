@@ -13,6 +13,7 @@ import { type ExportLayout, reportCsv, reportFileName } from '../../../shared/re
 import {
   buildReport,
   type Drill,
+  periodsShown,
   type Report,
   type ReportConfig,
   type ReportLinesPage,
@@ -36,7 +37,9 @@ export function readReport(
   reference = readReference(db, true),
 ): Report {
   const { lines, range } = readLines(db, config, filter);
-  return buildReport(lines, config, reference, range);
+  const since = recordsBegin(db);
+  const periods = periodsShown(lines, config.bucket, range, { on: today(), since });
+  return { ...buildReport(lines, config, reference, range, periods), since };
 }
 
 /** All about one category, payee or tag, from one read of its months. */
