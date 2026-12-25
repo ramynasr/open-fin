@@ -1,7 +1,7 @@
 import { type CsvMapping, maxWords } from '../../../shared/imports.ts';
 import { foldText } from '../../../shared/names.ts';
 import { findShapes, isBlank, textOf, usualWidth } from './csv.ts';
-import { detectDateOrder, parseAmount } from './values.ts';
+import { detectDateOrder, isAmount, readsAsNumber } from './values.ts';
 
 /* What the columns are called. Such names shape the proposal and never prove a direction. */
 export const postedNames = /post|inscription|comptab/;
@@ -100,7 +100,12 @@ function readColumns(header: string[], body: string[][], today: string): Column[
     const cents = numbers && share((text) => /\d[.,]\d{1,2}\D*$/.test(text) && readsAsNumber(text));
     return {
       ...{ index, filled, isDate, hasNumbers, header: clean(header[index] ?? '') },
-      hasDates: isDate || (!hasNumbers && days.some((text) => readsAsDate(text, today))),
+      // Eight digits are a number too, and stay days when most of them do not exist.
+      hasDates:
+        isDate ||
+        ((!hasNumbers ||
+          days.filter((text) => /^(?:19|20)\d{6}$/.test(text)).length * 2 > days.length) &&
+          days.some((text) => readsAsDate(text, today))),
       hasAmounts: numbers > 0 && body.some((cells) => isAmount(cells[index] ?? '')),
       isCode:
         codeNames.test(clean(header[index] ?? '')) &&
@@ -115,13 +120,6 @@ export const clean = (header: string) =>
     .replaceAll(/[^a-z\d]+/g, ' ')
     .trim();
 
-export const readsAsNumber = (text: string) =>
-  parseAmount(text, '.') !== null || parseAmount(text, ',') !== null;
-/** Whether it is a number other than zero. */
-export const isAmount = (text: string) => /[1-9]/.test(text) && readsAsNumber(text);
-/** The same with cents or a sign, which numbers of other things do not have. */
-export const isMoneyText = (text: string) =>
-  /[.,]\d{2}\D*$|^\W*[-(]|-$/.test(text) && isAmount(text);
 export const readsAsDate = (text: string, today: string) => detectDateOrder([text], today) !== null;
 
 /** The different texts of a column and how often it has each, or none when there are too many. */

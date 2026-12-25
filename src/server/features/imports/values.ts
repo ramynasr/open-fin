@@ -74,6 +74,14 @@ export function parseAmount(input: string, decimal: '.' | ','): number | null {
   return isOut && minor !== 0 ? -minor : minor;
 }
 
+export const readsAsNumber = (text: string) =>
+  parseAmount(text, '.') !== null || parseAmount(text, ',') !== null;
+/** Whether it is a number other than zero. */
+export const isAmount = (text: string) => /[1-9]/.test(text) && readsAsNumber(text);
+/** The same with cents or a sign, which numbers of other things do not have. */
+export const isMoneyText = (text: string) =>
+  /[.,]\d{2}\D*$|^\W*[-(]|-$/.test(text) && isAmount(text);
+
 /**
  * Reads an amount of OFX in cents. The format has no marks between thousands, so a comma or a point
  * is always the decimal mark: "-20,000" is twenty. Null when it is no amount, or not one in cents.
@@ -85,6 +93,19 @@ export function parseOfxAmount(input: string): number | null {
   const minor = Number(whole + kept.padEnd(2, '0'));
   if (!Number.isSafeInteger(minor)) return null;
   return sign === '-' && minor !== 0 ? -minor : minor;
+}
+
+/**
+ * The same for the balance of a statement, which nobody is asked about. Some banks do mark its
+ * thousands. With several marks it is clear which ones those are: "1,234.56". A single one is the
+ * decimal mark here too.
+ */
+export function parseOfxBalance(input: string): number | null {
+  const marks = input.replaceAll(/[^.,]/g, '');
+  const last = marks.at(-1) === ',' ? ',' : '.';
+  // One that comes back is between thousands.
+  const isDecimal = marks.indexOf(last) === marks.length - 1;
+  return parseAmount(input, (last === ',') === isDecimal ? ',' : '.');
 }
 
 /**

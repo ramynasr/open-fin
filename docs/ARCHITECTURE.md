@@ -504,7 +504,9 @@ one account says nothing about another. It is proven in three cases and no other
 - A column that is called a balance goes up with money in, in an account that holds money. A card or a
   loan can show what is owed or what is left, so no balance proves it there. Neither does a column
   with another name: a total of what was spent moves with the amounts too, the other way. A balance
-  checks the rows whose steps it follows, once the dates and the order of the rows are certain.
+  checks the rows whose steps it follows, once the dates and the order of the rows are certain. It
+  proves nothing while it could as well be the balance *before* each row, or that of the start or the
+  end of the day, with other signs than the file seems to have.
 - A profile states it: a built-in one, or the owner's answer for this account.
 - The file is OFX, where the specification defines the sign. A type such as `DEBIT` on a positive
   amount is a question, and so is every amount when the mapping turns the signs around.
@@ -521,12 +523,18 @@ Names of columns, words such as "Debit", the share of minus signs and the kind o
 proposal. They never prove a sign and never take a question away. What else can be wrong:
 
 - `amount`: another column holds money too, whatever it is called, and no balance moves by the chosen
-  one. Rows with more or fewer cells than the others are a question of their own.
+  one. Rows with more or fewer cells than the others are a question of their own. A balance settles
+  the rows it checked. It settles the others only if no other column, or pair of columns, says the
+  same as the chosen one in every row it checked: an amount in another currency can be the same for
+  years, and differ in the one row that no balance reaches. A column that is called a balance is
+  never taken for the amount without this question.
 - `date`: another column has other dates, and the chosen one is not the only one called posted.
 - `dateOrder`, `decimal`: another way reads the column just as well.
 - `words`: a type column has a word that nobody placed. Its rows cannot be read until then.
-- `rows`: rows that hold money and cannot be read, such as one that is shifted by a cell. **Every row of
-  a file is read, or is named by a question, or has no money in it and is counted.**
+- `rows`: rows that hold money and cannot be read, such as one that is shifted by a cell, and every
+  row with a day and no amount, unless it says that it is a balance or a total. An amount that cannot
+  be read is never taken from another column. **Every row of a file is read, or is named by a question,
+  or has no money in it and is counted.**
 
 The reasons are `missing` and `several` for columns, `unproven` when nothing in the file can check it,
 `contradicted` when the file also says otherwise, `reversal` for single rows that go against their

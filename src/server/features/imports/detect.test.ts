@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CsvMapping } from '../../../shared/imports.ts';
-import { parseCsv, readTable } from './csv.ts';
+import { followBalance, parseCsv, readTable } from './csv.ts';
 import { detectCsv } from './detect.ts';
 import { examine, type Kinds } from './examine.ts';
 import { changeMapping, createRandom, judge, today, writeFile } from './generator.ts';
@@ -71,7 +71,8 @@ describe('a sign is proven by the balance of an account that holds money', () =>
     const equal = ['2026-01-06,A,-20.00,40.00', '2026-01-05,A,-20.00,60.00'];
     const text = file('Date,Description,Amount,Balance', ...equal);
     expect(read(text, 'cash')).toMatchObject({
-      asked: ['sign unproven: 3 of 1'],
+      // It could as well be what was there before each row.
+      asked: ['sign unproven: 2 of 2'],
       balances: [{ date: '2026-01-06', balance: 4000 }],
     });
     const sameDay = text.replace('01-06', '01-05');
@@ -112,6 +113,77 @@ describe('a sign is proven by the balance of an account that holds money', () =>
     const turns = ['2026-01-02,A,-20.00,100.00', '2026-01-03,B,20.00,80.00'];
     const misnamed = file('Date,Description,Amount,Balance', ...turns);
     expect(signOf(read(misnamed, 'cash'))).toEqual(['sign unproven: 2, 3 of 2']);
+    // Nor when they all go the same way, or only seem to.
+    const same = ['17 Sep 2026,5 GUYS,Purchase,CAD 20.00,CAD 2344.69'];
+    same.push('18 Sep 2026,HYDRO,Payment,CAD 20.00,CAD 2324.69');
+    const sized = file('When,What,Kind,Amount,Balance', ...same);
+    expect(signOf(read(sized, 'cash'))).toEqual(['sign unproven: 2 of 2']);
+  });
+
+  it('and not by one balance a day, of its start or beside any row, that others make up for', () => {
+    const [head, asked] = ['Date,Description,Amount,Balance', ['sign unproven: 2 of 4']];
+    // The start of the day beside its last row. The second day was money out: 5 in, 20 in, 20 out.
+    const start = ['2026-01-02,A,5.00,', '2026-01-02,B,20.00,', '2026-01-02,CAFE,20.00,100.00'];
+    expect(signOf(read(file(head, ...start, '2026-01-03,DELI,5.00,105.00'), 'cash'))).toEqual(
+      asked,
+    );
+    // The end of the day beside its first row, which was money out: 5 out and 10 in.
+    const end = ['2026-01-01,A,30.00,', '2026-01-02,B,8.00,100.00', '2026-01-03,CAFE,5.00,105.00'];
+    expect(signOf(read(file(head, ...end, '2026-01-03,DELI,10.00,'), 'cash'))).toEqual(asked);
+    // Nor when a row whose day is lost can belong to the same one.
+    const lost = file(head, ...end, '2026-02-30,DELI,10.00,');
+    expect(signOf(read(lost, 'cash'))).toEqual(asked);
+    // Other rows of the day that do not add up to that leave it proven.
+    const other = file(head, ...end, '2026-01-03,DELI,7.00,');
+    expect(signOf(read(other, 'cash'))).toEqual(['sign unproven: 2 of 3']);
+  });
+
+  it('and never a wrong one, whichever balance is printed beside which row', () => {
+    const { int, pick } = createRandom('balances');
+    let [wrong, proven] = [0, 0];
+    for (let i = 0; i < 60_000; i++) {
+      const sizes = pick([[5], [5, 10], [5, 10, 20], [5, 7, 12, 19, 33]]);
+      const isLost = pick([false, false, true]);
+      let [day, now] = [1, 100];
+      const rows = Array.from({ length: int(2, 8) }, (_, at) => {
+        if (at > 0 && int(0, 2) > 0) day++;
+        const [amount, before] = [pick(sizes) * pick([1, -1]), now];
+        now += amount;
+        return { day, amount, before, after: now };
+      });
+      const [meaning, beside] = [
+        pick(['before', 'after', 'start', 'end'] as const),
+        pick(['first', 'last', 'any', 'all'] as const),
+      ];
+      const signs = pick(['none', 'turned', 'any', 'right'] as const);
+      const lost = isLost ? int(0, rows.length - 1) : -1;
+      const steps = [...Map.groupBy(rows, (row) => row.day).values()].flatMap((own) => {
+        const at = { first: 0, last: own.length - 1, any: int(0, own.length - 1), all: -1 }[beside];
+        return own.map((row, place) => {
+          const start = own[0]?.before ?? 0;
+          const { before, after } = row;
+          const balance = { before, after, start, end: own.at(-1)?.after ?? 0 }[meaning];
+          const size = Math.abs(row.amount);
+          return {
+            truth: row.amount,
+            date: rows[lost] === row ? null : `2026-01-0${row.day}`,
+            balance: at === -1 || at === place ? balance : null,
+            amount: {
+              ...{ none: size, turned: -row.amount, any: size * pick([1, -1]) },
+              right: row.amount,
+            }[signs],
+          };
+        });
+      });
+      if (pick([true, false])) steps.reverse();
+      const { fits, checked } = followBalance(steps);
+      // Only a balance that goes up with money in is one of an account that holds money.
+      if (fits.length === 0 || fits.some(({ sign }) => sign === -1)) continue;
+      if (checked.some((place) => steps[place]?.amount !== steps[place]?.truth)) wrong++;
+      if (checked.length > 0) proven++;
+    }
+    expect(wrong).toBe(0);
+    expect(proven).toBeGreaterThan(1000);
   });
 
   it('with whichever of several balances goes with the amounts', () => {
@@ -562,7 +634,10 @@ describe('the column with the money is a question', () => {
     const mapping = detectCsv(text, today).mapping;
     const both = { ...mapping, amount: { kind: 'signed', column: 2 }, balance: 2 } as const;
     const { questions } = examine(readTable(text, ','), both, today, 'cash');
-    expect(questions).toMatchObject([{ about: 'sign', reason: 'unproven', rows: 1 }]);
+    expect(questions).toMatchObject([
+      { about: 'amount', reason: 'several', rows: 2 },
+      { about: 'sign', reason: 'unproven', rows: 1 },
+    ]);
   });
 
   it('when a column was chosen that holds days or numbers of cheques', () => {
@@ -739,6 +814,134 @@ describe('a column without a name for a balance', () => {
       mapping: { balance: 4, amount: { kind: 'debitCredit', debit: 2, credit: 3 } },
       asked: ['amount several: 1, 2 of 2', 'sign unproven: 1, 2 of 2'],
     });
+  });
+});
+
+describe('two readings that the balance cannot tell apart', () => {
+  const several = ({ asked }: { asked: string[] }) =>
+    asked.filter((one) => one.startsWith('amount'));
+  const abroad = [
+    ...['2026-03-13,HOTEL NEW YORK,-100.00,-135.00,865.00', '2026-03-14,CAFE,-20.00,-20.00,845.00'],
+    '2026-03-15,DELI,-5.00,-5.00,840.00',
+  ];
+  const names = 'Date,Description,Foreign Amount,Billed,Balance';
+
+  it('are a question about each row that it does not check and where they differ', () => {
+    for (const rows of [abroad, abroad.toReversed()]) {
+      const line = rows === abroad ? 2 : 4;
+      expect(several(read(file(names, ...rows), 'cash'))).toEqual([`amount several: ${line} of 1`]);
+    }
+    const fee = ['2026-03-13,HOTEL,-100.00,-101.50,898.50', '2026-03-14,CAFE,-20.00,-20.00,878.50'];
+    const total = file('Date,Description,Amount,Total,Balance', ...fee);
+    expect(several(read(total, 'cash'))).toEqual(['amount several: 2 of 1']);
+    // Also when the other one has nothing there, or something that cannot be read.
+    for (const cell of ['', 'tbd']) {
+      const text = file(names, ...abroad).replace('-135.00', cell);
+      expect(several(read(text, 'cash')), cell).toEqual(['amount several: 2 of 1']);
+    }
+  });
+
+  it('are one for a row that is still pending', () => {
+    const rows = [
+      ...[
+        '2026-03-13,HOTEL,-10.00,-10.00,990.00,Posted',
+        '2026-03-14,CAFE,-20.00,-20.00,970.00,Posted',
+      ],
+      '2026-03-15,DELI,-5.00,-6.75,,Pending',
+    ];
+    const text = file('Date,Description,Foreign Amount,Billed,Balance,Status', ...rows);
+    expect(several(read(text, 'cash'))).toEqual(['amount several: 4 of 1']);
+  });
+
+  it('can be a single column and two of which each row fills one', () => {
+    const rows = [
+      ...['2026-03-13,HOTEL,100.00,,-135.00,865.00', '2026-03-14,CAFE,20.00,,-20.00,845.00'],
+      ...['2026-03-15,PAY,,50.00,50.00,895.00', '2026-03-16,CAFE,5.00,,-5.00,890.00'],
+    ];
+    const text = file('Date,Description,Withdrawals,Deposits,Billed,Balance', ...rows);
+    expect(read(text, 'cash').asked).toEqual(['amount several: 2 of 1']);
+    // The other way round, with the single one as what was detected.
+    const single = file('Date,Description,Spent,Received,Amount,Balance', ...rows);
+    expect(read(single, 'cash').mapping.amount).toEqual({ kind: 'signed', column: 4 });
+    expect(several(read(single, 'cash'))).toEqual(['amount several: 2 of 1']);
+  });
+
+  it('are one where the column with a telling name has nothing to compare with', () => {
+    const text = file(names.replace('Foreign ', ''), ...abroad).replace('-135.00', '');
+    expect(several(read(text, 'cash'))).toEqual(['amount several: 2 of 1']);
+  });
+
+  it('are two columns only if no row fills both', () => {
+    const rows = [
+      ...['2026-03-13,HOTEL,-30.00,-10.00,-20.00,970.00', '2026-03-14,CAFE,-20.00,-20.00,,950.00'],
+      ...['2026-03-15,DELI,-5.00,,-5.00,945.00', '2026-03-16,INN,-7.00,-7.00,,938.00'],
+    ];
+    const text = file('Date,Description,Amount,By card,In cash,Balance', ...rows);
+    expect(several(read(text, 'cash'))).toEqual([]);
+  });
+
+  it('are taken for granted when there are too many columns to compare', () => {
+    // Each of fourteen fills one row, so no two of them make a reading.
+    const cells = (at: number) => Array.from({ length: 14 }, (_, i) => (i === at ? '-5.00' : ''));
+    const rows = Array.from({ length: 16 }, (_, i) => {
+      const day = `2026-03-${10 + i}`;
+      return [day, 'SHOP', '-5.00', ...cells(i - 1), `${1000 - 5 * i}.00`].join(',');
+    });
+    const heads = cells(-1).map((_, i) => `Part ${i}`);
+    const text = file(['Date,Description,Amount', ...heads, 'Balance'].join(','), ...rows);
+    expect(several(read(text, 'cash'))).toEqual(['amount several: 2 of 1']);
+  });
+
+  it('are two as well when the other one cannot be read where they could be compared', () => {
+    const rows = [
+      abroad[0] ?? '',
+      '2026-03-14,CAFE,-20.00,n.a.,845.00',
+      '2026-03-15,DELI,-5.00,n.a.,840.00',
+    ];
+    expect(several(read(file(names, ...rows), 'cash'))).toEqual(['amount several: 2 of 1']);
+  });
+
+  it('are none when a row that it does check, or every row, tells them apart', () => {
+    const other = names.replace('Foreign Amount', 'Amount');
+    expect(several(read(file(other, ...abroad), 'cash'))).toEqual(['amount several: 2 of 1']);
+    const told = file(other, ...abroad, '2026-03-16,INN,-10.00,-13.50,830.00');
+    expect(several(read(told, 'cash'))).toEqual([]);
+    const same = file(names, ...abroad).replace('-100.00', '-135.00');
+    expect(several(read(same, 'cash'))).toEqual([]);
+  });
+});
+
+it('asks which column has the days when most in one of them do not exist', () => {
+  const rows = [
+    '20240230,A,20240223,-5.00',
+    '20240230,B,20240224,-6.00',
+    '20240301,C,20240301,-7.00',
+  ];
+  const text = file('Posted Date,Description,Value Date,Amount', ...rows);
+  expect(read(text, 'cash').asked).toContainEqual(expect.stringMatching(/^date several/));
+});
+
+describe('a balance is never the amount without a question about that', () => {
+  it('when there is no other column, or it goes with another balance', () => {
+    const only = ['2026-01-02,100.00,90.00', '2026-01-03,80.00,70.00'];
+    expect(read(file('Date,Available Balance,Balance', ...only), 'cash').asked).toContainEqual(
+      expect.stringMatching(/^amount several: 2, 3 of 2/),
+    );
+    const day = ['2026-01-02,A,-5.00,90.00,95.00', '2026-01-02,B,-4.00,86.00,91.00'];
+    const text = file('Date,Description,Settled,Available Balance,Balance', ...day);
+    for (const kind of ['cash', undefined] as const) {
+      const { asked, mapping } = read(text, kind);
+      const isSettled = mapping.amount?.kind === 'signed' && mapping.amount.column === 2;
+      expect(isSettled || asked.some((one) => /^amount several: .* of 2/.test(one)), kind).toBe(
+        true,
+      );
+    }
+    // Whoever chooses one is asked too.
+    const amount = { kind: 'signed', column: 4 } as const;
+    const mapping = { ...detectCsv(text, today).mapping, amount, balance: null };
+    expect(examine(readTable(text, ','), mapping, today).questions).toContainEqual(
+      expect.objectContaining({ about: 'amount', reason: 'several', rows: 2 }),
+    );
   });
 });
 
