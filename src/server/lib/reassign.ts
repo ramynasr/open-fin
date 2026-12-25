@@ -92,6 +92,7 @@ export function reassignCategory(
 const withoutMark = (field: ManualField) =>
   sql`(select json_group_array(value) from json_each(${transactions.manualFields}) where value <> ${field})`;
 
+/** The name of `from` becomes an alias of `to`, so that imports find it. */
 export function reassignPayee(
   db: Db,
   from: string,
@@ -103,6 +104,17 @@ export function reassignPayee(
     const payeeId = to;
     if (to) {
       tx.update(payeeAliases).set({ payeeId: to }).where(eq(payeeAliases.payeeId, from)).run();
+      // The next file may use the old name again, and must not bring the payee back.
+      const merged = tx.select().from(payees).where(eq(payees.id, from)).get();
+      if (merged) {
+        tx.insert(payeeAliases)
+          .values({ payeeId: to, match: 'exact', pattern: merged.nameKey })
+          .onConflictDoUpdate({
+            target: [payeeAliases.match, payeeAliases.pattern],
+            set: { payeeId: to },
+          })
+          .run();
+      }
     }
     tx.update(expectedRefunds).set({ payeeId }).where(eq(expectedRefunds.payeeId, from)).run();
     const moved = tx
