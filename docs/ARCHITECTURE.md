@@ -32,6 +32,7 @@ src/shared/            zod contracts + pure domain logic shared by server and we
   reference.ts         the lists of accounts, categories, tags and payees behind the pickers
   reports.ts           report data from ledger lines; see "Reports"
   comparison.ts        what a period is compared with; see "Comparing periods"
+  search/              the text of the search box, to and from a filter; see "Search"
   names.ts             the keys that keep names unique, and accent-free text for searching
   <feature>.ts         request/response schemas and types for one feature
 src/db/
@@ -413,6 +414,8 @@ invented data in all its states.
 One model, `Filter` in `src/shared/filters.ts`, serves the register, reports, spending and trackers. Its
 fields are those of `LedgerFilter`, except that `dates` is a rule and `toReview` is missing. Parts combine with AND, values
 inside a part with OR. `exclude` names the lists of ids that are turned around: everything but these.
+`except` leaves out records beside the ones a list includes. Read and change both through `pickedIn` and
+`withPicked`, which hide the two ways to say it.
 
 A page keeps its filter in the URL:
 
@@ -437,13 +440,17 @@ validate('query', ownQuery.and(filterQuery)); // then toLedgerFilter(filter, 're
 |---|---|---|
 | `q` | `coffee` | Text in the payee, notes or bank text |
 | `account`, `category`, `tag`, `payee` | `<id>.<id>` | Any of these; a category includes all under it |
-| | `<id>.none` | Also what has no category or tag. `category` and `tag` only |
-| | `not.<id>` | Everything but these |
+| | `<id>.none` | Also what has no category, tag or payee. Not for `account` |
+| | `own_<id>` | Only what is directly in the category. `category` only |
+| | `not.<id>`, `<id>.not.<id>` | Everything but these; the first but not the second |
 | `date` | `2026-01-01..2026-03-31`, `2026-01-01..` | Between two dates; since a date |
 | | `last-3-month`, `recent-2-quarter`, `all` | Full periods; the current one and those before it; up to today |
 | `amount` | `1000..5000`, `1000..`, `..5000` | Size in minor units, whichever way the money went |
 | `status`, `kind` | `pending`, `income.transfer` | |
 | `reviewed`, `flagged` | `yes`, `no` | |
+| `direction` | `in`, `out` | Above zero, or not |
+| `counts` | `income`, `expense` | What a line counts as in reports, so nothing that is left out of them |
+| `reports` | `yes`, `no` | Whether a line is in reports |
 
 - A page must not use these names for anything else. The same filter always gives the same text.
 - The page leaves out a part it cannot read. The API refuses it with a 400, because without it the
@@ -487,6 +494,35 @@ validate('query', ownQuery.and(filterQuery));
 `onChange` of `FilterBar` gets a filter or a function that makes one from the filter there is by then,
 like the setter of `useState`. The changed values of `extra` are its second argument.
 
+### Search
+
+The search box of the register is the whole filter as text, for example
+`tea category:groceries amount:>50 date:this-month`. The box, the chips and the URL are three views of
+one `Filter`. `src/shared/search/` has no state and no requests:
+
+- `parseSearch(text, { names, today })` takes any text and gives `{ filter, problems }`. A problem has a
+  `start`, an `end` and a message. What it does not understand is always a problem, never left out or
+  searched for as text. Do not run a search that has problems.
+- `printSearch(filter, names)` writes a filter, and reading that gives the same filter. A name that is
+  not unique gets the category above it, or `#<id>` when that does not help either.
+- `searchNames(reference)` is the index of names. `suggest(text, caret, …)` completes what is typed.
+
+| Term | Meaning |
+|---|---|
+| `tea`, `"note: tea"` | Text, found as one piece. A quotation mark inside quotes is written twice |
+| `category:`, `payee:`, `tag:`, `account:` | Names, with commas for any of them. `none` is without one |
+| `category:"Food > Other"`, `category:=food` | By its place in the tree; only what is directly in it |
+| `-category:fuel` | Everything but these. It can stand beside `category:` |
+| `amount:50`, `>50`, `<=20`, `50..100` | A size without a sign. Several terms narrow each other |
+| `date:this-month`, `last-3-months`, `recent-3-months`, `ytd`, `all` | Stored as a rule that moves with today |
+| `date:today`, `2026-03`, `2026-q1`, `2026`, `2026-01-15..`, `>2026-03-01` | Stored as dates. An open end is today |
+| `kind:income`, `spending`, `transfer` | The kind of category |
+| `is:pending`, `not:reviewed` | The states in `states` of `fields.ts`, which has every word there is |
+
+A new field of `Filter` needs a term here too, or `printSearch` would lose it. Add it to `randomFilter` in
+`search.test.ts`, which then fails until the parser and the printer agree. A search takes 300 records and
+300 characters of text at most, so that its URL stays within what the server accepts.
+
 ## Reports
 
 `src/shared/reports.ts` turns ledger lines into report data. It is pure, so any feature can use it, on
@@ -525,8 +561,8 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   the category above, it could not be told apart from its neighbours.
 - A `Drill` names one figure. `reportLines` gives exactly its lines and `sumLines` their amount.
   `registerFilter` makes the `filter` that shows them in the register. The register always lists
-  excluded rows as well, and splits whole. `isExact` is false when the filter finds still more, because
-  it cannot say what the figure is of, such as "no payee" or refunds only.
+  splits whole. `isExact` is false when the filter finds other lines still: for two conditions on tags
+  that do not fit in one list, and for a figure without lines because the filter contradicts it.
 - `GET /api/reports` takes the config and the shared filter as its query and gives a `Report`.
   `GET /api/reports/lines` takes a drill-down as well (`currency`, `period`, `part`, `group`), with
   `cursor` and `limit`. Both read the ledger once. Without a `date` they cover every date; the page
