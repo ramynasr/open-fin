@@ -533,7 +533,7 @@ it('links what needs sorting or a look to the register', async () => {
     q: 'tea',
     account: `${testId(1)}.${testId(2)}`,
     date: '2026-05-01..2026-05-17',
-    kind: 'expense',
+    counts: 'expense',
   };
   expect(await paramsOf('1 uncategorised line')).toEqual({ ...shared, category: 'none' });
   expect(await paramsOf('1 line to review')).toEqual({ ...shared, reviewed: 'no' });
@@ -758,7 +758,7 @@ it.each([
     // Without the five that are shown.
     {
       date: thisMonth,
-      kind: 'income',
+      counts: 'income',
       category: `not.${[pay, ...[0, 1, 2, 3].map((n) => testId(700 + n))].join('.')}`,
     },
   ],
@@ -766,19 +766,19 @@ it.each([
     'a cell of the grid',
     'grid',
     /^Food, Apr 2026/,
-    { date: '2026-04-01..2026-04-30', kind: 'expense', category: food },
+    { date: '2026-04-01..2026-04-30', counts: 'expense', category: food },
   ],
   [
     'a month in total',
     'grid',
     /^Total, Apr 2026/,
-    { date: '2026-04-01..2026-04-30', kind: 'expense' },
+    { date: '2026-04-01..2026-04-30', counts: 'expense' },
   ],
   [
     'the days up to one',
     'shares',
     /^\$90\.00$/,
-    { date: '2026-05-01..2026-05-02', kind: 'expense' },
+    { date: '2026-05-01..2026-05-02', counts: 'expense' },
   ],
 ])('leads from %s to the same lines in the register', async (_, view, button, expected) => {
   const others = [0, 1, 2, 3].map((n) => earned('2026-05-02', 1000 * (n + 1), [testId(700 + n)]));
