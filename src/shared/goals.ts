@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { addPeriods, isoDate, periodOf } from './dates.ts';
+import { addPeriods, periodOf } from './dates.ts';
 import { idSchema } from './ids.ts';
-import { type Currency, moneySchema } from './money.ts';
+import type { Currency } from './money.ts';
 
 /**
  * Money set aside for something. No money moves: an entry says that a part of what an account holds is
@@ -84,6 +84,10 @@ const monthsBetween = (from: string, to: string) => {
   return last - first;
 };
 
+/** An amount shared out over the months from one to another, both included. The last one gets less. */
+export const monthlyShare = (amount: number, from: string, to: string): number =>
+  Math.ceil(Math.max(0, amount) / (monthsBetween(from, to) + 1));
+
 /**
  * The amount a month that the goal began with. For `auto` it shares out what was missing at the start
  * over all months from the first to that of the target date, both included.
@@ -91,8 +95,8 @@ const monthsBetween = (from: string, to: string) => {
 export function steadyAmount(goal: GoalTerms, entries: readonly EntryAmount[]): number {
   const { targetDate, startDate, targetAmount, monthlyAmount } = goal;
   if (goal.contributionMode === 'manual' || !targetDate) return monthlyAmount ?? 0;
-  const missing = Math.max(0, targetAmount - sumOf(entries, 'opening'));
-  return Math.ceil(missing / (monthsBetween(monthOf(startDate), monthOf(targetDate)) + 1));
+  const missing = targetAmount - sumOf(entries, 'opening');
+  return monthlyShare(missing, monthOf(startDate), monthOf(targetDate));
 }
 
 /** The amount that is due in a month, when `saved` was there as it began. */
@@ -100,8 +104,7 @@ function dueIn(month: string, saved: number, goal: GoalTerms, steady: number): n
   const left = Math.max(0, goal.targetAmount - saved);
   const target = goal.targetDate && monthOf(goal.targetDate);
   if (goal.contributionMode === 'auto' && target && month <= target) {
-    // Rounded up, so that the last month is the smaller one and nothing is missing at the end.
-    return Math.ceil(left / (monthsBetween(month, target) + 1));
+    return monthlyShare(left, month, target);
   }
   return Math.min(steady || left, left);
 }
@@ -237,8 +240,10 @@ export function goalFinish(
 }
 
 /** Not before 1900: a mistyped year such as 0202 would make a goal that is ages behind. */
-const day = isoDate.refine((date) => date >= '1900-01-01', 'Choose a day after 1899');
-const amount = moneySchema.min(1, 'Enter an amount above zero');
+const day = z.iso
+  .date('Choose a day')
+  .refine((date) => date >= '1900-01-01', 'Choose a day after 1899');
+const amount = z.int('Enter an amount').min(1, 'Enter an amount above zero');
 const notes = z
   .string()
   .trim()
