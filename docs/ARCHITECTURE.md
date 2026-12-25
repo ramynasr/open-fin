@@ -1673,9 +1673,11 @@ makes the whole answer from one read of the ledger: `current` is the spending re
 `income` the income report of the same days, by the categories under the top one, and `history` the
 spending of the twelve periods up to it. `current` has a section for each currency in any of these or
 in the comparison. Each also has what it is compared with, the running total per day, and what is
-uncategorised or not reviewed.
+uncategorised or not reviewed. Without a `period` it is about the current month, or with `per` the
+current quarter or year. `period` and `today` in the answer say which that is.
 
-`/spending` keeps its settings in its URL. Without `period` a link moves with today. Pressing a group
+`/spending` keeps its settings in its URL. Without `period` a link moves with today: the day it is to
+the server, not to the browser. Pressing a group
 goes through `groupTarget` in `src/web/features/spending/spending-search.ts`, whichever view it is in,
 and opens [its page](#one-category-payee-or-tag) with the dates of the period, or of all twelve from the
 grid. Everything else, and figures of a single one of the twelve, open their lines.

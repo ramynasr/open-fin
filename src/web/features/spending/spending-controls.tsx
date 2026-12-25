@@ -1,6 +1,6 @@
 import { comparisonsFor } from '@/shared/comparison';
 import { periodOf } from '@/shared/dates';
-import { spendingGroupings } from '@/shared/spending';
+import { spendingGroupings, spendingUnits } from '@/shared/spending';
 import { FilterBar } from '@/web/components/filter-bar';
 import { LabelledSelect } from '@/web/components/labelled-select';
 import { SegmentedControl } from '@/web/components/segmented-control';
@@ -15,7 +15,6 @@ import {
   periodParams,
   type readSearch,
   samePlace,
-  units,
   views,
 } from './spending-search';
 
@@ -49,7 +48,7 @@ export function SpendingControls({ state, on, since, onChange }: SpendingControl
         <Setting label="Length">
           <SegmentedControl
             label="Length"
-            options={units.map((value) => ({ value, label: unitLabels[value] }))}
+            options={spendingUnits.map((value) => ({ value, label: unitLabels[value] }))}
             value={unit}
             onChange={(next) =>
               isChosen ? goTo(samePlace(query.period, next, on)) : set(currentParams(next))
