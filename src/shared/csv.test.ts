@@ -1,6 +1,6 @@
 import Papa from 'papaparse';
 import { describe, expect, it } from 'vitest';
-import { csvLine, csvStart, toCsv } from './csv.ts';
+import { csvLine, csvStart, readCsvText, toCsv } from './csv.ts';
 
 describe('toCsv', () => {
   it('starts with a byte-order mark and ends each line with CRLF', () => {
@@ -36,6 +36,45 @@ describe('toCsv', () => {
     expect(csvLine(['old\rMac', '\r=1+1', '\n=1+1', '\r\n'])).toBe(
       `"old\rMac","'\r=1+1","'\n=1+1","'\r\n"\r\n`,
     );
+  });
+
+  it('gives back exactly what there was, whatever it starts with', () => {
+    expect(['-Fees', "'-Fees", "''=1", "'tis", "'", '-'].map((cell) => csvLine([cell]))).toEqual(
+      ["'-Fees", "''-Fees", "'''=1", "'tis", "'", "'-"].map((cell) => `${cell}\r\n`),
+    );
+    let state = 7;
+    const below = (count: number) => {
+      state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+      return Math.floor((state / 2 ** 32) * count);
+    };
+    const signs = [
+      "'",
+      "'",
+      '=',
+      '+',
+      '-',
+      '@',
+      '\t',
+      '\r',
+      '\n',
+      '"',
+      ',',
+      ';',
+      ' ',
+      'é',
+      '1',
+      'a',
+    ];
+    const text = () => Array.from({ length: below(7) }, () => signs[below(signs.length)]).join('');
+    const rows = Array.from({ length: 5000 }, () => ['x', text(), text(), text()]);
+    const { data } = Papa.parse<string[]>(toCsv(rows).slice(1), {
+      delimiter: ',',
+      newline: '\r\n',
+      skipEmptyLines: true,
+    });
+    // No spreadsheet sees a formula in any of them.
+    expect(data.flat().filter((cell) => /^[=+\-@\t\r\n]/.test(cell))).toEqual([]);
+    expect(data.map((row) => row.map(readCsvText))).toEqual(rows);
   });
 
   it('keeps text that looks like a formula from running, and negative amounts as they are', () => {

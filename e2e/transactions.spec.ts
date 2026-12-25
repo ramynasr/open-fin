@@ -504,3 +504,30 @@ test('what is reviewed leaves the list of what is left to review', async ({ page
   await expect(page.getByText(/rows? selected/)).toHaveCount(0);
   await expect(totals(page)).toContainText('1 transaction');
 });
+
+test('in a low window the keyboard acts on no row under the bars at the bottom', async ({
+  page,
+}) => {
+  const width = page.viewportSize()?.width ?? 1280;
+  await page.setViewportSize({ width, height: 520 });
+  await page.goto('/transactions');
+  const list = page.getByRole('treegrid', { name: 'Transactions' });
+  await expect(list.locator('[data-row]').first()).toBeVisible();
+  await list.focus();
+  await page.keyboard.press('Space');
+  await expect(page.getByText('1 row selected')).toBeVisible();
+  for (let row = 2; row <= 12; row += 1) {
+    await page.keyboard.press('ArrowDown');
+    const { bottom, covered } = await list.evaluate((table) => {
+      const active = document.getElementById(table.getAttribute('aria-activedescendant') ?? '');
+      const bar = document.querySelector('[data-bottom-bar]');
+      return {
+        bottom: active?.getBoundingClientRect().bottom ?? Number.NaN,
+        covered: bar?.getBoundingClientRect().top ?? Number.NaN,
+      };
+    });
+    expect(bottom, `row ${row}`).toBeLessThanOrEqual(covered + 1);
+    await page.keyboard.press('Space');
+    await expect(page.getByText(`${row} rows selected`)).toBeVisible();
+  }
+});

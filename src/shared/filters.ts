@@ -171,6 +171,12 @@ export function tooMuchFor(filter: Filter): string | null {
   return count > mostRecords ? `This names too many records. ${mostRecords} is the most` : null;
 }
 
+/** For a schema of what is sent: `.superRefine(refuseTooMuch)`. What is stored is still read. */
+export function refuseTooMuch(filter: Filter, context: z.core.$RefinementCtx) {
+  const message = tooMuchFor(filter);
+  if (message) context.addIssue({ code: 'custom', message });
+}
+
 type FieldsOf<List extends RecordList> =
   (typeof recordFields)[List][keyof (typeof recordFields)[List]] & keyof Filter;
 
@@ -394,8 +400,7 @@ export const filterQuery = z
         message: 'Not a filter this can be read as',
       });
     }
-    const message = tooMuchFor(filter);
-    if (message) context.addIssue({ code: 'custom', message });
+    refuseTooMuch(filter, context);
     return filter;
   });
 
