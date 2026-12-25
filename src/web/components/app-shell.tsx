@@ -1,0 +1,138 @@
+import { Link } from '@tanstack/react-router';
+import { cn } from 'cn';
+import { Menu, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
+import { Button } from '@/web/components/ui/button';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger,
+} from '@/web/components/ui/sheet';
+import { mainNav } from '@/web/lib/nav';
+import { readStored, writeStored } from '@/web/lib/storage';
+import { FinMark } from './fin-mark';
+import { ThemeToggle } from './theme-toggle';
+
+const COLLAPSED_KEY = 'openfin.sidebar-collapsed';
+
+/** The frame around every page: a sidebar on wide screens, a top bar and drawer on narrow ones. */
+export function AppShell({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-h-dvh flex-col md:flex-row">
+      <a
+        href="#content"
+        className="sr-only z-50 rounded-md bg-primary px-3 py-2 text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
+      >
+        Skip to content
+      </a>
+      <Sidebar />
+      <TopBar />
+      <main id="content" tabIndex={-1} className="min-w-0 flex-1 outline-none">
+        {children}
+      </main>
+    </div>
+  );
+}
+
+function Sidebar() {
+  const [collapsed, setCollapsed] = useState(() => readStored(COLLAPSED_KEY) === 'true');
+  const label = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+  const Icon = collapsed ? PanelLeftOpen : PanelLeftClose;
+
+  function toggle() {
+    writeStored(COLLAPSED_KEY, String(!collapsed));
+    setCollapsed(!collapsed);
+  }
+
+  return (
+    <div
+      className={cn(
+        'sticky top-0 hidden h-dvh shrink-0 flex-col bg-sidebar px-3 py-4 transition-[width] duration-200 md:flex',
+        collapsed ? 'w-16' : 'w-56',
+      )}
+    >
+      <Brand collapsed={collapsed} />
+      <MainNav collapsed={collapsed} />
+      <div className={cn('flex gap-1 pt-3', collapsed ? 'flex-col' : 'justify-between')}>
+        <ThemeToggle />
+        <Button variant="ghost" size="icon-lg" aria-label={label} title={label} onClick={toggle}>
+          <Icon />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function TopBar() {
+  const [open, setOpen] = useState(false);
+  return (
+    <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-sidebar px-2 md:hidden">
+      <Sheet open={open} onOpenChange={setOpen}>
+        <SheetTrigger
+          render={<Button variant="ghost" className="size-11" aria-label="Open menu" />}
+        >
+          <Menu className="size-5" />
+        </SheetTrigger>
+        <SheetContent side="left" className="gap-0 bg-sidebar px-3 py-4">
+          <SheetTitle className="sr-only">Menu</SheetTitle>
+          <SheetDescription className="sr-only">Sections of Open Fin</SheetDescription>
+          <Brand />
+          <MainNav onNavigate={() => setOpen(false)} />
+        </SheetContent>
+      </Sheet>
+      <Brand />
+      <div className="ml-auto">
+        <ThemeToggle />
+      </div>
+    </header>
+  );
+}
+
+function Brand({ collapsed = false }: { collapsed?: boolean }) {
+  return (
+    <div className="flex h-9 items-center gap-2.5 px-2.5 md:mb-4">
+      <FinMark className="h-5 shrink-0 text-signal" />
+      <span className={cn('text-base font-bold font-stretch-[116%]', collapsed && 'sr-only')}>
+        Open Fin
+      </span>
+    </div>
+  );
+}
+
+function MainNav({
+  collapsed = false,
+  onNavigate,
+}: {
+  collapsed?: boolean;
+  onNavigate?: () => void;
+}) {
+  return (
+    <nav
+      aria-label="Main"
+      className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto max-md:mt-3"
+    >
+      {mainNav.map(({ to, label, icon: Icon }) => (
+        <Link
+          key={to}
+          to={to}
+          onClick={onNavigate}
+          title={collapsed ? label : undefined}
+          activeOptions={{ exact: to === '/' }}
+          className="group relative flex h-9 shrink-0 items-center gap-3 rounded-md px-2.5 text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-[status=active]:bg-card data-[status=active]:font-semibold data-[status=active]:text-foreground max-md:h-11 last:mt-auto"
+        >
+          <Icon aria-hidden className="size-4.5 shrink-0" strokeWidth={1.75} />
+          <span className={cn(collapsed && 'sr-only')}>{label}</span>
+          {/* The current section carries the fin, breaking the row's bottom edge. */}
+          <FinMark
+            className={cn(
+              'absolute bottom-0 hidden text-signal group-data-[status=active]:block',
+              collapsed ? 'right-0.5 h-2' : 'right-2.5 h-3.5',
+            )}
+          />
+        </Link>
+      ))}
+    </nav>
+  );
+}
