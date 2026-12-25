@@ -12,7 +12,7 @@ import {
   transactions,
   transactionTags,
 } from '../../../db/schema/index.ts';
-import type { ImportPreview, UndoPlan } from '../../../shared/imports.ts';
+import { type ImportPreview, maxOwnFileRows, type UndoPlan } from '../../../shared/imports.ts';
 import { named } from '../../../shared/names.ts';
 import { ruleCreate } from '../../../shared/rules.ts';
 import {
@@ -388,6 +388,15 @@ describe('the file', () => {
     const names = await header();
     expect(() => parseOwn(`${names}\r\n2026-03-04,Shop`)).toThrow('Row 2 of this export');
     expect(() => parseOwn(`${names}\r\n2026-03-04,"Shop`)).toThrow('A quote in row 2');
+  });
+
+  it('is read no further than just past the most lines it may have', async () => {
+    const names = await header();
+    const empty = `${','.repeat(names.split(',').length - 1)}\n`;
+    expect(parseOwn(`${names}\n${empty.repeat(3)}`).rows).toEqual([]);
+    // Reading on would find the quote that never closes, and say that instead.
+    const long = `${names}\n${empty.repeat(maxOwnFileRows + 1000)}"never closed`;
+    expect(() => parseOwn(long)).toThrow('This export has more than 100,000 lines');
   });
 
   it('can be larger than the file of a bank', async () => {
