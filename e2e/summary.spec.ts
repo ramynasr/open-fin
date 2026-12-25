@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { addPeriods, type DateRange, periodOf, periodRange, today } from '../src/shared/dates';
 import type { LedgerLine } from '../src/shared/ledger';
 import { formatMoney } from '../src/shared/money';
@@ -18,6 +18,16 @@ const list = (page: Page, name: string) => section(page).getByRole('list', { nam
 const settled = (page: Page) => expect(page.locator('[aria-busy=false]')).toBeVisible();
 const overflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+/** How many pixels are free around an element before the box that cuts off what sticks out. */
+const ringRoom = (element: Locator) =>
+  element.evaluate((node) => {
+    let box = node.parentElement;
+    while (box && getComputedStyle(box).overflowX === 'visible') box = box.parentElement;
+    if (!box) return Number.POSITIVE_INFINITY;
+    const [inner, outer] = [node.getBoundingClientRect(), box.getBoundingClientRect()];
+    const { left, top, right, bottom } = inner;
+    return Math.min(left - outer.left, top - outer.top, outer.right - right, outer.bottom - bottom);
+  });
 const byCategory = (line: LedgerLine) => [line.rootCategoryId ?? 'none'];
 
 test('the summary of last month has its totals, top category and biggest increase', async ({
@@ -35,6 +45,15 @@ test('the summary of last month has its totals, top category and biggest increas
   await expect(card(page, 'Spending')).toContainText(cad(spent(now)));
   await expect(card(page, 'Net income')).toContainText(cad(earned(now) - spent(now)));
   await expect(card(page, 'Savings rate')).toContainText('%');
+
+  const total = card(page, 'Spending').getByRole('button', { name: cad(spent(now)), exact: true });
+  await total.focus();
+  expect(await ringRoom(total)).toBeGreaterThanOrEqual(2);
+  await total.press('Enter');
+  await expect(page.getByRole('dialog')).toContainText(cad(spent(now)));
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page).toHaveURL(/\/reports\/summary$/);
 
   const [largest] = spentBy(now, byCategory);
   const was = new Map(spentBy(before, byCategory).map(({ key, amount }) => [key, amount]));
