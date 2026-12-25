@@ -513,7 +513,11 @@ describe('planned items', () => {
     expect(await row(id)).toMatchObject({ categoryId: ids.cafes, spent: 3_000 });
 
     const other = await addItem({ categoryId: ids.fun });
-    await ok('POST', `/categories/${ids.cafes}/merge`, { toId: ids.fun });
+    const merge = { toId: ids.fun };
+    // And afterwards, by the names that both have now.
+    expect(await ok('POST', `/categories/${ids.cafes}/merge`, merge)).toEqual({
+      planned: [{ name: 'Fun', overlaps: true }],
+    });
     const { planned, ...rest } = await plan();
     // Both are for one category now. Nothing counts twice, and each says which other one there is.
     expect(planned.rows.map((each) => [each.id, each.spent, each.overlaps])).toEqual([
@@ -521,6 +525,42 @@ describe('planned items', () => {
       [other, 0, id],
     ]);
     expect(rest.other.total).toBe(70);
+  });
+
+  it('are named after a merge when they cover more, and only then', async () => {
+    await addItem({ name: 'Eating out' });
+    await addItem({ categoryId: ids.fun, name: 'Days out' });
+    const bakeries = addCategory(db, 'Bakeries', { parentId: ids.food }).id;
+    const bars = addCategory(db, 'Bars', { parentId: ids.dining }).id;
+    const merge = (id: string, toId: string) => ok('POST', `/categories/${id}/merge`, { toId });
+    // Both were covered already.
+    expect(await merge(bars, ids.cafes)).toBeNull();
+    // This one comes under the category of an item.
+    expect(await merge(bakeries, ids.cafes)).toEqual({
+      planned: [{ name: 'Eating out', overlaps: false }],
+    });
+    const replacement = { replacementId: ids.dining };
+    expect(await ok('DELETE', `/categories/${ids.fun}`, replacement)).toEqual({
+      planned: [
+        { name: 'Eating out', overlaps: true },
+        { name: 'Days out', overlaps: true },
+      ],
+    });
+  });
+
+  it('stay two after a merge of what both are for, until the owner takes one out', async () => {
+    spend('2026-05-02', -3_000, ids.cafes);
+    const id = await addItem({ categoryId: ids.cafes, target: 5_000 });
+    const other = await addItem({ categoryId: ids.fun, target: 7_000 });
+    await ok('POST', `/categories/${ids.cafes}/merge`, { toId: ids.fun });
+    expect((await plan()).planned.rows).toMatchObject([
+      { id, target: 5_000, spent: 3_000, overlaps: other },
+      { id: other, target: 7_000, spent: 0, overlaps: id },
+    ]);
+    await ok('DELETE', `/plan/items/${id}`, { month: '2026-05', version: await versionOf(id) });
+    expect((await plan()).planned.rows).toMatchObject([
+      { id: other, spent: 3_000, overlaps: null },
+    ]);
   });
 });
 
