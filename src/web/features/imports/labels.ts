@@ -3,6 +3,7 @@ import type {
   BalanceLeftOut,
   DateOrder,
   Delimiter,
+  FolderFileState,
   ImportAction,
   ImportBatch,
   ImportBlocker,
@@ -235,3 +236,6 @@ export const delimiterLabels: Record<Delimiter, string> = {
   '\t': 'Tabs',
   '|': 'Upright lines',
 };
+
+export const folderFileText = (state: FolderFileState, message: string | null) =>
+  message ?? (state === 'new' ? 'Not read yet, as it may still be written.' : 'It cannot be read.');

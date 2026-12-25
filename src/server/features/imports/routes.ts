@@ -5,6 +5,7 @@ import { idSchema } from '../../../shared/ids.ts';
 import {
   importCommit,
   importDecision,
+  importFolder,
   importListQuery,
   importReminder,
   importRowsQuery,
@@ -16,6 +17,7 @@ import {
 import { fail } from '../../lib/errors.ts';
 import { validate } from '../../lib/validate.ts';
 import { commitBatch } from './commit.ts';
+import { saveFolder, viewFolder } from './folder.ts';
 import { dismissReminder } from './progress.ts';
 import {
   checkSeen,
@@ -56,6 +58,11 @@ export const importsRoutes = new Hono()
   .delete('/profiles/:id', param, (c) => {
     deleteProfile(c.var.db, c.req.valid('param').id);
     return c.body(null, 204);
+  })
+  .get('/folder', (c) => c.json(viewFolder(c.var.db)))
+  .put('/folder', validate('json', importFolder), async (c) => {
+    await saveFolder(c.var.db, c.req.valid('json'));
+    return c.json(viewFolder(c.var.db));
   })
   .put('/reminders/:id', param, validate('json', importReminder), (c) => {
     dismissReminder(c.var.db, c.req.valid('param').id, c.req.valid('json').through);

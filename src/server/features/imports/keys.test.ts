@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hideNumbers, routeKey, shownKey } from './keys.ts';
+import { hideNumbers, maskNumbers, routeKey, shownKey } from './keys.ts';
 
 describe('the number of an account', () => {
   it('is known again however it is written, and by its key', () => {
@@ -31,6 +31,19 @@ describe('the number of an account', () => {
       ['no number.csv', 'no number.csv'],
     ]) {
       expect(hideNumbers(name ?? '', keys)).toBe(hidden);
+    }
+  });
+
+  it('is cut in a name whose accounts are not known, and days are not', () => {
+    for (const [name, masked] of [
+      ['4111 1111-1111 4242.csv', '4242.csv'],
+      ['a_00000-1110001.csv', 'a_0001.csv'],
+      ['csv 2026-03-31 0000000000004242 (2).csv', 'csv 2026-03-31 4242 (2).csv'],
+      ['from 20260301 to 20260331.csv', 'from 20260301 to 20260331.csv'],
+      ['20261331.csv', '1331.csv'],
+      ['march 123456.csv', 'march 123456.csv'],
+    ]) {
+      expect(maskNumbers(name ?? '')).toBe(masked);
     }
   });
 });
