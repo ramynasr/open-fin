@@ -10,8 +10,12 @@ const percent = new Intl.NumberFormat('en-CA', { style: 'percent', minimumFracti
 export const shareText = (share: number | null) =>
   share === null ? '–' : percent.format(share / 10_000);
 
+/** How a figure changed, with its sign: "+12.5%". */
+export const changeText = (share: number | null) =>
+  share === null ? '–' : `${share > 0 ? '+' : ''}${percent.format(share / 10_000)}`;
+
 /** A figure in a row that opens lines of its own, other than those of the row. */
-function DrillCell({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+export function DrillCell({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
     <button
       type="button"

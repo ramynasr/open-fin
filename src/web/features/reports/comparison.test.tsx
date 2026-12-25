@@ -1,0 +1,356 @@
+import { createMemoryHistory } from '@tanstack/react-router';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { compareReports } from '@/shared/compared-report';
+import { compareQuery, compareRange } from '@/shared/comparison';
+import { resolveRange, today } from '@/shared/dates';
+import { filterQuery } from '@/shared/filters';
+import type { LedgerLine } from '@/shared/ledger';
+import {
+  buildReport,
+  drillQuery,
+  type ReportLinesPage,
+  reportLines,
+  reportQuery,
+  sumLines,
+} from '@/shared/reports';
+import type { SavedReport } from '@/shared/saved-reports';
+import { App } from '@/web/app';
+import { testId, testReference } from '@/web/lib/testing';
+import { createAppRouter } from '@/web/router';
+
+const food = testId(10);
+const groceries = testId(11);
+const car = testId(13);
+const pay = testId(16);
+
+const line = (id: number, date: string, amount: number, path: string[], rest = {}): LedgerLine => ({
+  ...{ id: testId(id), transactionId: testId(id), parentId: null, accountId: testId(1) },
+  ...{ currency: 'CAD', date, amount, payeeId: null, payeeName: null },
+  ...{ categoryId: path.at(-1) ?? null, rootCategoryId: path[0] ?? null, categoryPath: path },
+  kind: path[0] === pay ? 'income' : 'expense',
+  countsAs: path[0] === pay ? 'income' : 'expense',
+  ...{ tagIds: [], notes: null, originalDescription: `Line ${id}`, status: 'cleared' },
+  ...{ reviewed: true, flag: null, recurringOccurrenceId: null, planSection: null },
+  ...{ inPlan: true, inReports: true },
+  ...rest,
+});
+const lines = [
+  line(101, '2026-05-02', -6000, [food, groceries]),
+  line(102, '2026-05-03', -1500, [food]),
+  line(103, '2026-05-04', 90000, [pay]),
+  line(104, '2026-04-05', -5000, [food, groceries]),
+  line(105, '2026-04-06', -2500, [car]),
+  line(106, '2026-04-07', 80000, [pay]),
+  // Not in the first 17 days of April.
+  line(107, '2026-04-18', -70000, [car]),
+];
+
+/** Answers as the server does, from these lines, of which the first is from the day `since`. */
+function serve(lines: LedgerLine[], since = '2020-01-01', saved: SavedReport[] = []) {
+  const asked: URL[] = [];
+  vi.stubGlobal('fetch', async (input: string) => {
+    const url = new URL(input, 'http://localhost');
+    asked.push(url);
+    if (url.pathname === '/api/reference') return Response.json(testReference);
+    if (url.pathname === '/api/reports/saved') return Response.json(saved);
+    const query = Object.fromEntries(url.searchParams);
+    const config = reportQuery.parse(query);
+    const dates = filterQuery.parse(query).dates ?? { kind: 'all' as const };
+    const range = resolveRange(dates, today());
+    if (url.pathname === '/api/reports') {
+      const { compare } = compareQuery.parse(query);
+      const build = (range: Parameters<typeof buildReport>[3]) =>
+        buildReport(lines, config, testReference, range);
+      if (!compare) return Response.json(build(range));
+      const { range: now, ...found } = compareRange(dates, compare, today(), since);
+      const comparison = { compare, ...found };
+      return Response.json(
+        found.other
+          ? compareReports(build(now), build(found.other), comparison)
+          : { ...build(now), comparison },
+      );
+    }
+    const drill = drillQuery.parse(query);
+    const items = reportLines(lines, config, testReference, drill, range);
+    const page: ReportLinesPage = {
+      items,
+      nextCursor: null,
+      total: { amount: sumLines(items, config, drill.part), count: items.length },
+      kinds: ['expense'],
+      range,
+    };
+    return Response.json(page);
+  });
+  return asked;
+}
+
+function open(search = '') {
+  const router = createAppRouter(createMemoryHistory({ initialEntries: [`/reports${search}`] }));
+  render(<App router={router} />);
+  return () => router.state.location.search as Record<string, string | undefined>;
+}
+const table = (name: string) => screen.findByLabelText(name, { selector: 'table' });
+const byCategory = 'Spending by category, compared, CAD';
+const texts = (grid: HTMLElement) =>
+  [...grid.querySelectorAll('tbody tr[data-row], tfoot tr')].map((row) =>
+    [...row.querySelectorAll('td')]
+      .map((cell) => cell.textContent)
+      .filter(Boolean)
+      .join(' | '),
+  );
+const inRow = (grid: HTMLElement, name: string) =>
+  within(within(grid).getByText(name).closest('tr') as HTMLElement);
+const register = (panel: HTMLElement) => {
+  const link = within(panel).getByRole('link', { name: 'Open in Transactions' });
+  return new URL(link.getAttribute('href') ?? '', 'http://localhost').searchParams;
+};
+async function choose(option: string) {
+  fireEvent.click(await screen.findByRole('combobox', { name: 'Compare with' }));
+  const item = await screen.findByRole('option', { name: option });
+  // The list ignores a click that did not begin on it.
+  fireEvent.pointerDown(item);
+  fireEvent.click(item);
+  await waitFor(() => expect(screen.queryByRole('option')).toBeNull());
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-05-17T12:00:00') });
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it('sets this month to date beside the same days of the last one', async () => {
+  serve(lines);
+  open('?date=recent-1-month&compare=prior');
+  const grid = await table(byCategory);
+  expect(texts(grid)).toEqual([
+    'Food | $75.00 | 100.0% | $50.00 | Up $25.00 (50.0%)',
+    'Car | $0.00 | 0.0% | $25.00 | Down $25.00 (100.0%)',
+    'Total | $75.00 | $75.00 | No change, $0.00',
+  ]);
+  expect(screen.getByRole('note').textContent).toBe(
+    'May 1, 2026 to May 17, 2026, compared with the prior period, Apr 1, 2026 to Apr 17, 2026.',
+  );
+  // Largest rise first, then largest fall first.
+  const heading = within(grid).getByRole('button', { name: /Difference/ });
+  fireEvent.click(heading);
+  expect(texts(grid)[0]).toMatch(/^Food/);
+  fireEvent.click(heading);
+  expect(texts(grid)[0]).toMatch(/^Car/);
+  // The chart takes the place of the others, with the same figures.
+  const chart = screen.getByRole('region', {
+    name: 'Spending by category, compared, as a table',
+  });
+  expect(
+    [...chart.querySelectorAll('tr')].map((row) => [...row.children].map((c) => c.textContent)),
+  ).toEqual([
+    ['Category', 'This period', 'Prior period'],
+    ['Food', '$75.00', '$50.00'],
+    ['Car', '$0.00', '$25.00'],
+  ]);
+  expect(screen.queryByRole('radio', { name: 'By period' })).toBeNull();
+  expect(screen.queryByRole('radio', { name: 'Donut' })).toBeNull();
+});
+
+it('opens the lines of either period, and the same ones in the register', async () => {
+  const asked = serve(lines);
+  const search = open('?date=recent-1-month&compare=prior');
+  const grid = await table(byCategory);
+  fireEvent.click(inRow(grid, 'Food').getByRole('button', { name: '$50.00' }));
+  const other = await screen.findByRole('dialog', { name: 'Spending: Food' });
+  expect(await within(other).findByText('Line 104')).toBeTruthy();
+  expect(within(other).queryByText('Line 101')).toBeNull();
+  expect(other.textContent).toContain('Apr 1, 2026 to Apr 17, 2026');
+  expect(register(other).get('date')).toBe('2026-04-01..2026-04-17');
+  expect(other.textContent).toContain('That list shows splits whole');
+  expect(search()).toMatchObject({ of: 'other', group: food, currency: 'CAD' });
+  fireEvent.click(within(other).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(search().of).toBeUndefined();
+
+  fireEvent.click(inRow(grid, 'Food').getByRole('button', { name: '$75.00' }));
+  const now = await screen.findByRole('dialog', { name: 'Spending: Food' });
+  expect(await within(now).findByText('Line 101')).toBeTruthy();
+  // The rule is kept, because its dates are the ones compared.
+  expect(register(now).get('date')).toBe('recent-1-month');
+  expect(asked.at(-1)?.searchParams.get('group')).toBe(food);
+});
+
+it('opens the other period from a row that has nothing in this one', async () => {
+  serve(lines);
+  const search = open('?date=recent-1-month&compare=prior');
+  const grid = await table(byCategory);
+  expect(inRow(grid, 'Car').queryByRole('button', { name: '$0.00' })).toBeNull();
+  fireEvent.click(within(grid).getByText('Car'));
+  const panel = await screen.findByRole('dialog', { name: 'Spending: Car' });
+  expect(await within(panel).findByText('Line 105')).toBeTruthy();
+  expect(within(panel).queryByText('Line 107')).toBeNull();
+  expect(search().of).toBe('other');
+});
+
+it('counts fixed dates in progress up to today, and opens those lines only', async () => {
+  serve([...lines, line(108, '2026-05-25', -900, [food])]);
+  open('?date=2026-05-01..2026-05-31&compare=prior');
+  const grid = await table(byCategory);
+  expect(texts(grid)[0]).toMatch(/^Food \| \$75\.00/);
+  fireEvent.click(within(grid).getByText('Food'));
+  const panel = await screen.findByRole('dialog', { name: 'Spending: Food' });
+  await within(panel).findByText('Line 101');
+  expect(within(panel).queryByText('Line 108')).toBeNull();
+  expect(register(panel).get('date')).toBe('2026-05-01..2026-05-17');
+});
+
+it('has the sides of net income, where more income is good news', async () => {
+  serve(lines);
+  open('?type=net&date=recent-1-month&compare=prior');
+  const grid = await table('Net income, compared, CAD');
+  expect(texts(grid)).toEqual([
+    'Income | $900.00 | $800.00 | Up $100.00 (12.5%)',
+    'Spending | $75.00 | $75.00 | No change, $0.00',
+    'Net | $825.00 | $725.00 | Up $100.00 (13.8%)',
+  ]);
+  const rise = inRow(grid, 'Income').getByText('$100.00');
+  expect(rise.className).toContain('text-money-in');
+  fireEvent.click(within(grid).getByRole('button', { name: '$800.00' }));
+  const panel = await screen.findByRole('dialog', { name: 'Income' });
+  expect(await within(panel).findByText('Line 106')).toBeTruthy();
+});
+
+it('gives no percentage, and calls nothing new, when records begin inside the other period', async () => {
+  serve([...lines.slice(0, 5), line(109, '2026-05-06', -100, [car])], '2026-04-05');
+  open('?date=recent-1-month&compare=prior');
+  const grid = await table(byCategory);
+  expect(texts(grid)).toEqual([
+    'Food | $75.00 | 98.7% | $50.00 | Up $25.00',
+    'Car | $1.00 | 1.3% | $25.00 | Down $24.00',
+    'Total | $76.00 | $75.00 | Up $1.00',
+  ]);
+  expect(screen.getByRole('note').textContent).toContain(
+    'Records begin on Apr 5, 2026, so this covers only part of that period.',
+  );
+  cleanup();
+  const rent = line(110, '2026-05-06', -100, [car]);
+  serve([lines[0] as LedgerLine, rent], '2026-04-05');
+  open('?date=recent-1-month&compare=prior');
+  expect(texts(await table(byCategory)).join()).not.toMatch(/new|%\)/);
+  cleanup();
+  serve([lines[0] as LedgerLine, rent]);
+  open('?date=recent-1-month&compare=prior');
+  expect(texts(await table(byCategory))[1]).toMatch(/Up \$1\.00 \(new\)$/);
+});
+
+it.each([
+  ['?date=all&compare=prior', /all time has no period before it/],
+  ['?date=2026-06-01..2026-06-30&compare=last-year', /these dates have not begun/],
+  ['?date=recent-1-month&compare=last-year', /there are no records from those days/],
+])('says why there is nothing to compare with, and shows the report: %s', async (search, why) => {
+  serve([...lines, line(108, '2026-06-25', -900, [food])], '2026-04-05');
+  open(search);
+  const note = await screen.findByRole('note');
+  expect(note.textContent).toMatch(why);
+  expect(await table('Spending by category, CAD')).toBeTruthy();
+  // With the settings that go with it.
+  expect(screen.getByRole('radio', { name: 'By period' })).toBeTruthy();
+  expect(screen.getByRole('combobox', { name: 'Compare with' })).toBeTruthy();
+});
+
+it('takes its comparison from a choice, and other dates in order only', async () => {
+  serve(lines);
+  const search = open('?date=recent-1-month');
+  await table('Spending by category, CAD');
+  await choose('Same period last year');
+  await waitFor(() => expect(search().compare).toBe('last-year'));
+  // Other dates start as the ones that were compared.
+  await choose('Other dates');
+  await waitFor(() => expect(search().compare).toBe('2025-05-01..2025-05-17'));
+  fireEvent.click(screen.getByRole('button', { name: /^Dates to compare with/ }));
+  const picker = await screen.findByRole('dialog');
+  const type = (name: string, value: string) => {
+    const input = within(picker).getByLabelText(name, { selector: 'input' });
+    fireEvent.change(input, { target: { value } });
+    fireEvent.blur(input);
+  };
+  const use = () => fireEvent.click(within(picker).getByRole('button', { name: 'Use this range' }));
+  type('From', '2026-04-30');
+  type('To', '2026-04-01');
+  use();
+  expect(within(picker).getByRole('alert').textContent).toBe('The range ends before it starts.');
+  expect(search().compare).toBe('2025-05-01..2025-05-17');
+  type('From', '2026-04-01');
+  type('To', '2026-04-30');
+  use();
+  await waitFor(() => expect(search().compare).toBe('2026-04-01..2026-04-30'));
+  await waitFor(() =>
+    expect(screen.getByRole('note').textContent).toBe(
+      'May 1, 2026 to May 17, 2026, compared with Apr 1, 2026 to Apr 30, 2026. These are not equally long: 17 days against 30 days.',
+    ),
+  );
+  await choose('Nothing');
+  await waitFor(() => expect(search().compare).toBeUndefined());
+});
+
+it('leaves out a comparison in the URL that is no range, or a backwards one', async () => {
+  const asked = serve(lines);
+  open('?date=recent-1-month&compare=2026-04-30..2026-04-01&of=other&currency=CAD');
+  await table('Spending by category, CAD');
+  expect(asked.some(({ searchParams }) => searchParams.has('compare'))).toBe(false);
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('exports both periods, and prints them', async () => {
+  serve(lines);
+  open('?date=recent-1-month&compare=prior');
+  await table(byCategory);
+  fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+  const inOneRow = await screen.findByRole('menuitem', { name: 'CSV, both periods in a row' });
+  expect(inOneRow.getAttribute('href')).toContain('compare=prior&layout=nested');
+  expect(screen.getByRole('menuitem', { name: 'CSV, a row per group and period' })).toBeTruthy();
+  cleanup();
+  open('/print?date=recent-1-month&compare=prior');
+  const paper = await table('Spending by category, compared with the prior period, CAD');
+  expect(
+    [...paper.querySelectorAll('tr')].map((row) =>
+      [...row.children].map((cell) => cell.textContent).join(' | '),
+    ),
+  ).toEqual([
+    'Category | This period | Prior period | Difference | In percent | Lines | Lines, other period',
+    'Food | $75.00 | $50.00 | +$25.00 | +50.0% | 2 | 1',
+    'Groceries | $60.00 | $50.00 | +$10.00 | +20.0% | 1 | 1',
+    'Food, no sub-category | $15.00 | $0.00 | +$15.00 | – | 1 | 0',
+    'Car | $0.00 | $25.00 | -$25.00 | -100.0% | 0 | 1',
+    'Total | $75.00 | $75.00 | $0.00 | 0.0% | 2 | 2',
+  ]);
+  expect(screen.getByRole('note').textContent).toContain('Apr 1, 2026 to Apr 17, 2026');
+});
+
+it('opens a saved comparison with the dates of today', async () => {
+  const id = testId(90);
+  const saved: SavedReport = {
+    ...{ id, name: 'Month by month', pinned: true, updatedAt: '2026-01-01' },
+    config: {
+      ...{ type: 'spending', by: 'category', level: 1, bucket: 'month', refunds: 'net' },
+      ...{ view: 'totals', compare: 'prior' },
+      filter: { dates: { kind: 'recent', count: 1, unit: 'month' } },
+    },
+  };
+  serve(lines, undefined, [saved]);
+  const search = open('/saved');
+  expect(
+    await screen.findByText('Spending by category, compared with the prior period'),
+  ).toBeTruthy();
+  const [link] = screen.getAllByRole('link', { name: 'Month by month' });
+  fireEvent.click(link as HTMLElement);
+  await table(byCategory);
+  expect(search()).toMatchObject({ compare: 'prior', date: 'recent-1-month', saved: id });
+  expect(screen.getByRole('note').textContent).toContain('Apr 1, 2026 to Apr 17, 2026');
+  expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+  await choose('Same period last year');
+  expect(await screen.findByRole('button', { name: 'Save changes' })).toBeTruthy();
+});

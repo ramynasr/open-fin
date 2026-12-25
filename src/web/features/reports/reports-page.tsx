@@ -11,6 +11,7 @@ import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { describeRange } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { useUrlFilter } from '@/web/lib/url-filter';
+import { ComparisonCards, ComparisonChart, ComparisonNote, ComparisonTable } from './comparison';
 import { LeftOutNotice } from './left-out';
 import { LinesPanel } from './lines-panel';
 import { useReport } from './queries';
@@ -36,16 +37,22 @@ export function ReportsPage() {
   const state = readSearch(search);
   const { saved, isMissing } = useOpenReport(search.saved);
   const [, change] = useUrlFilter();
-  const { config, filter, drill } = state;
-  const report = useReport(config, filter);
+  const { config, filter, compare, drill, drillFilter } = state;
+  const report = useReport(config, filter, compare);
+  // Until the report is there, it is not known whether there are records to compare with.
+  const isCompared = Boolean(compare && (!report.data?.comparison || report.data.comparison.other));
   const { data: reference } = useReference();
   // Only the figures tell whether there is a donut to offer.
   const hasDonut = !report.data || canBeDonut(report.data);
   const charts = state.charts.filter((kind) => kind !== 'donut' || hasDonut);
   const chart = charts.includes(state.chart) ? state.chart : 'bars';
 
-  const open = (next: Drill | null) =>
-    change((previous) => previous, { ...noDrill, ...(next && drillToParams(next)) });
+  const open = (next: Drill | null, isOther = false) =>
+    change((previous) => previous, {
+      ...noDrill,
+      ...(next && drillToParams(next)),
+      of: isOther ? 'other' : undefined,
+    });
 
   return (
     <PageShell
@@ -57,7 +64,7 @@ export function ReportsPage() {
       }
       actions={
         <div className="contents print:hidden">
-          <ReportActions search={search} state={state} saved={saved} />
+          <ReportActions search={search} state={state} saved={saved} isCompared={isCompared} />
         </div>
       }
     >
@@ -84,10 +91,11 @@ export function ReportsPage() {
       <div className="print:hidden">
         <ReportControls
           state={{ ...state, charts, chart }}
+          isCompared={isCompared}
           onChange={(filter, own) => change(filter, { ...own, ...noDrill })}
         />
       </div>
-      {config.type !== 'net' && state.charts.includes('donut') && !hasDonut && (
+      {config.type !== 'net' && !isCompared && state.charts.includes('donut') && !hasDonut && (
         <p className="mb-3 text-xs text-muted-foreground print:hidden">
           No donut here: a group below zero has no share of the whole.
         </p>
@@ -100,6 +108,7 @@ export function ReportsPage() {
           className={cn('space-y-10', report.isPlaceholderData && 'opacity-60')}
         >
           {report.data.excluded === 'show' && <LeftOutNotice report={report.data} />}
+          <ComparisonNote report={report.data} />
           {report.data.currencies.map((section) => (
             <CurrencySection
               key={section.currency}
@@ -126,7 +135,7 @@ export function ReportsPage() {
       <LinesPanel
         title={drill ? drillTitle(drill, report.data, typeLabels[config.type]) : ''}
         config={config}
-        filter={filter}
+        filter={drillFilter}
         drill={drill}
         onClose={() => open(null)}
       />
@@ -148,16 +157,29 @@ function CurrencySection({ chart, view, ...props }: SectionProps) {
   const card = (label: string, amount: number) => (
     <StatCard label={label} value={<Money amount={amount} currency={currency} />} />
   );
-  const Table = isNet ? NetTable : view === 'matrix' ? ReportMatrix : GroupTable;
+  const isCompared = Boolean(report.comparison?.other);
+  const Table = isCompared
+    ? ComparisonTable
+    : isNet
+      ? NetTable
+      : view === 'matrix'
+        ? ReportMatrix
+        : GroupTable;
   return (
     <section aria-label={currencyNames[currency]} className="space-y-5">
       {report.currencies.length > 1 && <h2 className="text-lg">{currencyNames[currency]}</h2>}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {isNet && card('Income', total.income)}
-        {isNet && card('Spending', total.spending)}
-        {!isNet && card(`Total ${typeLabels[report.type].toLowerCase()}`, total.amount)}
-        {isApart && card('Refunds', total.refunds)}
-        {isNet && card('Net income', total.amount)}
+        {isCompared ? (
+          <ComparisonCards {...props} />
+        ) : (
+          <>
+            {isNet && card('Income', total.income)}
+            {isNet && card('Spending', total.spending)}
+            {!isNet && card(`Total ${typeLabels[report.type].toLowerCase()}`, total.amount)}
+            {isApart && card('Refunds', total.refunds)}
+            {isNet && card('Net income', total.amount)}
+          </>
+        )}
       </div>
       <button
         type="button"
@@ -167,7 +189,7 @@ function CurrencySection({ chart, view, ...props }: SectionProps) {
         Skip to the table
       </button>
       <div className="rounded-xl border bg-card p-4 print:hidden">
-        <ReportChart {...props} chart={chart} />
+        {isCompared ? <ComparisonChart {...props} /> : <ReportChart {...props} chart={chart} />}
       </div>
       <div ref={table} className="print:hidden">
         <Table {...props} />

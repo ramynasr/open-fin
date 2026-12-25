@@ -5,7 +5,13 @@ import { ArrowLeft, Printer } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { today } from '@/shared/dates';
 import { formatMoney } from '@/shared/money';
-import { averageOfRow, fullPeriods, type ReportRow, reportRows } from '@/shared/report-table';
+import {
+  averageOfRow,
+  changeOfRow,
+  fullPeriods,
+  type ReportRow,
+  reportRows,
+} from '@/shared/report-table';
 import type { CurrencyReport, Report, ReportGroup } from '@/shared/reports';
 import type { ReportView } from '@/shared/saved-reports';
 import { Money } from '@/web/components/money';
@@ -13,11 +19,13 @@ import { ErrorState, LoadingState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { describeRange, formatDate } from '@/web/lib/date-text';
 import { referenceQueryOptions } from '@/web/lib/reference';
-import { LeftOutMark, LeftOutNotice, leftOutIn } from './left-out';
+import { ComparisonChart, ComparisonNote } from './comparison';
+import { LeftOutMark, LeftOutNotice, leftOutIn, leftOutInBoth } from './left-out';
 import { useReport } from './queries';
 import { ReportChart } from './report-chart';
 import { MatrixNotes } from './report-matrix';
 import {
+  compareLabel,
   currencyNames,
   datesOf,
   describeFilter,
@@ -27,16 +35,16 @@ import {
   readSearch,
   typeLabels,
 } from './report-search';
-import { shareText } from './report-table';
+import { changeText, shareText } from './report-table';
 import { useOpenReport } from './saved-actions';
 
 /** A report as one sheet for paper or a PDF: light, whole, and without anything to press. */
 export function PrintPage() {
   const search = useSearch({ from: '/reports/print' });
-  const { config, filter, view, chart, saved: settings } = readSearch(search);
+  const { config, filter, view, chart, compare, saved: settings } = readSearch(search);
   const { saved } = useOpenReport(search.saved);
   const reference = useQuery(referenceQueryOptions);
-  const report = useReport(config, filter);
+  const report = useReport(config, filter, compare);
   const title = saved?.name ?? describeReport(settings);
   return (
     <div className="px-4 py-5 md:px-8 print:p-0">
@@ -71,6 +79,7 @@ export function PrintPage() {
           {report.data ? (
             <>
               {report.data.excluded === 'show' && <LeftOutNotice report={report.data} />}
+              <ComparisonNote report={report.data} />
               {report.data.currencies.length === 0 && (
                 <p>No lines match these dates and filters.</p>
               )}
@@ -82,12 +91,16 @@ export function PrintPage() {
                 >
                   <h2 className="text-lg">{currencyNames[section.currency]}</h2>
                   <div inert className="break-inside-avoid">
-                    <ReportChart
-                      report={report.data}
-                      section={section}
-                      chart={chart}
-                      onDrill={() => {}}
-                    />
+                    {report.data.comparison?.other ? (
+                      <ComparisonChart report={report.data} section={section} onDrill={() => {}} />
+                    ) : (
+                      <ReportChart
+                        report={report.data}
+                        section={section}
+                        chart={chart}
+                        onDrill={() => {}}
+                      />
+                    )}
                   </div>
                   <PaperTables report={report.data} section={section} view={view} />
                 </section>
@@ -117,7 +130,56 @@ function PaperTables({ report, section, view }: PaperProps) {
   const span = fullPeriods(report, today());
   const money = (amount: number) => <Money amount={amount} currency={currency} />;
   const rows = reportRows(report, section);
-  const label = `${describeReport({ ...report, view })}, ${currency}`;
+  const { comparison } = report;
+  const label = `${describeReport({ ...report, view, compare: comparison?.other ? comparison.compare : undefined })}, ${currency}`;
+
+  if (comparison?.other) {
+    return (
+      <>
+        <PaperTable
+          label={label}
+          headings={[
+            type === 'net' ? 'Net income' : groupingLabels[by],
+            'This period',
+            compareLabel(comparison.compare),
+            'Difference',
+            'In percent',
+            ...(type === 'net' ? [] : ['Lines', 'Lines, other period']),
+          ]}
+          rows={rows.map((row) => {
+            const { total, other, amountOf, hasCount } = row;
+            const change = changeOfRow(row, report);
+            const lines = [total, other].map((figure) =>
+              hasCount ? (figure?.count ?? 0).toLocaleString() : '',
+            );
+            return {
+              name: (
+                <>
+                  {row.name}
+                  {row.key && <LeftOutMark count={leftOutInBoth({ ...total, other })} />}
+                </>
+              ),
+              depth: row.level - 1,
+              isTotal: row.kind === 'Total',
+              cells: [
+                money(amountOf(total)),
+                money(other ? amountOf(other) : 0),
+                <Money
+                  key="change"
+                  amount={change?.amount ?? 0}
+                  currency={currency}
+                  sign="always"
+                />,
+                changeText(change?.share ?? null),
+                ...(type === 'net' ? [] : lines),
+              ],
+            };
+          })}
+        />
+        {by === 'tag' && type !== 'net' && <TagNote />}
+      </>
+    );
+  }
 
   if (type === 'net') {
     const averages = span && {
@@ -199,11 +261,7 @@ function PaperTables({ report, section, view }: PaperProps) {
     return (
       <>
         {totals}
-        {by === 'tag' && (
-          <p className="text-xs text-muted-foreground">
-            A line with several tags is listed under each of them, but counts once in the total.
-          </p>
-        )}
+        {by === 'tag' && <TagNote />}
       </>
     );
   }
@@ -227,6 +285,12 @@ function PaperTables({ report, section, view }: PaperProps) {
     </>
   );
 }
+
+const TagNote = () => (
+  <p className="text-xs text-muted-foreground">
+    A line with several tags is listed under each of them, but counts once in the total.
+  </p>
+);
 
 /** Splits the periods over as many tables as it takes for the longest amount to fit the paper. */
 export function periodChunks(
