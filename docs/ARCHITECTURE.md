@@ -630,6 +630,11 @@ the preview until someone chooses another one.
 - Some banks use an id again. A row that is skipped for its id, although its day, text or amount is
   not that of the transaction it is taken for, has the note `id_reused`, and `reusedIds` counts them.
   When the owner adds one of them, it comes in as a row of its own.
+- Whether the id of a deleted transaction came back for the same purchase goes by what the bank sent,
+  which the content key says, and not by what the owner made of it. The same content restores the
+  transaction with all that the owner changed. Other content only does so when it differs by a few days
+  or some words and nobody changed the day or the amount since; without a content key it has to be the
+  same in all. Any other row that the owner adds is a new one, and the deleted one stays deleted.
 - A match also gets what the rules decided and the category and tags of the file, by `fillFromDrafts`,
   as under "A draft that matches a transaction" above. For a single row, the owner only chooses
   whether it is saved, so no draft has `manualFields`.

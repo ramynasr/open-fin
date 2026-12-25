@@ -105,6 +105,25 @@ function saysOther(row: Incoming, { payeeName, text }: Stored) {
 const isElsewhere = (row: Incoming, item: Stored) =>
   daysBetween(item.date, row.date) > matchDays || saysOther(row, item);
 
+const hasPrint = (row: Incoming, { fingerprints }: Pick<Stored, 'fingerprints'>) =>
+  fingerprints.some((fingerprint) => keyOf(fingerprint) === row.key);
+
+/**
+ * Whether the bank used the id of a deleted transaction again, for something else. That goes by what
+ * the bank sent then and not by what the owner made of it. The content key says so exactly, and
+ * nothing else keeps it. So a row that differs a little, as a day or the text can, is only taken for
+ * the same one while the transaction still is as the bank sent it. Whoever adds any other row gets it
+ * as a new one, never a transaction that they did not mean.
+ */
+function isOtherPurchase(row: Incoming, existing: Stored) {
+  if (hasPrint(row, existing)) return false;
+  const { text, fingerprints } = existing;
+  const now = contentKey({ ...existing, description: text });
+  if (fingerprints.length === 0) return now !== row.key;
+  const isAsSent = fingerprints.some((fingerprint) => keyOf(fingerprint) === now);
+  return !isAsSent || existing.amount !== row.amount || isElsewhere(row, existing);
+}
+
 /** Whether most words of the shorter text are in the other one. */
 function sharesWords(a: Set<string>, b: Set<string>) {
   const smaller = Math.min(a.size, b.size);
@@ -161,13 +180,10 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
           : 'amount_changed';
       notes.unshift(reason);
     }
-    const isOther =
-      existing.deleted && (existing.amount !== row.amount || isElsewhere(row, existing));
+    const isOther = existing.deleted && isOtherPurchase(row, existing);
     if (isOther || (proposal === 'duplicate' && isReused(row, existing))) notes.push('id_reused');
     verdicts.set(row, { proposal, existing, notes, ...(isOther && { isOther }) });
   };
-  const hasPrint = (row: Incoming, { fingerprints }: Pick<Stored, 'fingerprints'>) =>
-    fingerprints.some((fingerprint) => keyOf(fingerprint) === row.key);
   /**
    * Whether only the id says that they are the same, while the day, the text or the amount says
    * otherwise. What is not posted yet can still change its amount.

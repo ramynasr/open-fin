@@ -9,7 +9,7 @@ import {
 } from '../../../db/schema/index.ts';
 import type { ImportPreview } from '../../../shared/imports.ts';
 import { registerListener } from '../../lib/hooks.ts';
-import { addAccount, testApp } from '../../lib/testing.ts';
+import { addAccount, addPayee, testApp } from '../../lib/testing.ts';
 import { createTransaction, updateTransactions } from '../../lib/transactions.ts';
 import { importCalls, openIn, statement } from './testing.ts';
 
@@ -120,6 +120,93 @@ it('adds a row whose id the bank had used for one that was deleted', async () =>
   await commit(id);
   expect(live()).toMatchObject([{ date: '2026-03-20', originalDescription: 'GARAGE' }]);
 });
+
+describe('a deleted transaction whose id comes again', () => {
+  const bank: Sent = ['K1', '2026-03-03', '-5.00', 'CAFE'];
+  /** Imports one row, changes and deletes it, and adds what the bank sends next. */
+  async function sendAgain(changes: object, next: Sent, hasPrint = true) {
+    await importFile(statement([bank]));
+    const id = live()[0]?.id ?? '';
+    change(id, { notes: 'Mine', ...changes });
+    change(id, { deletedAt });
+    if (!hasPrint) db.update(transactions).set({ fingerprint: null }).run();
+    const before = db.select().from(transactions).get();
+    const preview = await upload(statement([next]));
+    // Nothing comes back or comes in before the owner says so.
+    expect(preview.counts).toMatchObject({ added: 0, restored: 0, deleted: 1 });
+    await decide(preview.id, { action: 'add', rows: { lines: [1] } });
+    const { counts } = await commit(preview.id);
+    return { id, before, noted: preview.reusedIds, counts };
+  }
+
+  it.each([
+    ['nothing', {}],
+    ['the day', { date: '2026-03-20' }],
+    ['the amount', { amount: -700 }],
+    ['the day and the amount', { date: '2026-03-20', amount: -700 }],
+  ])('comes back as the owner left it when they had changed %s', async (_, changes) => {
+    const { before, counts } = await sendAgain(changes, bank);
+    expect(counts).toMatchObject({ restored: 1, added: 0 });
+    expect(live()).toEqual([{ ...before, deletedAt: null, updatedAt: expect.any(String) }]);
+  });
+
+  it('comes back with the payee and the notes that the owner gave it', async () => {
+    const payeeId = addPayee(db, 'Tiny Kettle').id;
+    const { id, noted, counts } = await sendAgain({ payeeId }, bank);
+    expect([noted, counts]).toMatchObject([0, { restored: 1, added: 0 }]);
+    expect(live()).toMatchObject([{ id, payeeId, notes: 'Mine' }]);
+  });
+
+  it('comes back too when the bank dates it a day later', async () => {
+    const { id, counts } = await sendAgain({}, ['K1', '2026-03-04', '-5.00', 'CAFE']);
+    expect(counts).toMatchObject({ restored: 1, added: 0 });
+    expect(live()).toMatchObject([{ id, notes: 'Mine' }]);
+  });
+
+  it.each<[string, object, Sent]>([
+    ['another amount', {}, ['K1', '2026-03-03', '-9.00', 'CAFE']],
+    ['another text', {}, ['K1', '2026-03-03', '-5.00', 'GARAGE']],
+    ['a much later day', {}, ['K1', '2026-03-20', '-5.00', 'CAFE']],
+    ['the amount the owner gave it', { amount: -700 }, ['K1', '2026-03-03', '-7.00', 'CAFE']],
+    ['the day the owner gave it', { date: '2026-03-20' }, ['K1', '2026-03-20', '-5.00', 'CAFE']],
+  ])('stays deleted when the row has %s, which comes in as a new one', async (_, changes, next) => {
+    const { id, before, noted, counts } = await sendAgain(changes, next);
+    expect([noted, counts]).toMatchObject([1, { restored: 0, added: 1 }]);
+    const [, date, , originalDescription] = next;
+    expect(live()).toMatchObject([{ date, originalDescription, notes: null }]);
+    expect(db.select().from(transactions).where(eq(transactions.id, id)).get()).toEqual(before);
+  });
+
+  it('comes back without a content key only for a row that is the same in all', async () => {
+    const same = await sendAgain({}, bank, false);
+    expect([same.noted, same.counts]).toMatchObject([0, { restored: 1, added: 0 }]);
+  });
+
+  it.each<[string, object, Sent]>([
+    ['a day later', {}, ['K1', '2026-03-04', '-5.00', 'CAFE']],
+    ['after the owner changed the amount', { amount: -700 }, bank],
+  ])('is not guessed without a content key: %s', async (_, changes, next) => {
+    const { id, noted, counts } = await sendAgain(changes, next, false);
+    expect([noted, counts]).toMatchObject([1, { restored: 0, added: 1 }]);
+    expect(live().map((row) => row.id)).not.toContain(id);
+  });
+
+  it('is one entered by hand that the bank sent later', async () => {
+    const mine = createTransaction(
+      db,
+      { accountId, date: '2026-03-01', amount: -500, notes: 'Mine' },
+      'manual',
+    );
+    await importFile(statement([bank]));
+    expect(live()).toMatchObject([{ id: mine.id }]);
+    change(mine.id, { deletedAt });
+    const { id } = await upload(statement([bank]));
+    await decide(id, { action: 'add', rows: { lines: [1] } });
+    expect((await commit(id)).counts).toMatchObject({ restored: 1, added: 0 });
+    expect(live()).toMatchObject([{ id: mine.id, notes: 'Mine' }]);
+  });
+});
+type Sent = [id: string, day: string, amount: string, name: string];
 
 it('knows a purchase entered by hand again when it posts under another id', async () => {
   const mine = createTransaction(db, { accountId, date: '2026-03-02', amount: -4210 }, 'manual');
