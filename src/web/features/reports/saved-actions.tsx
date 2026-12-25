@@ -284,10 +284,12 @@ interface ReportActionsProps {
   search: ReportSearch;
   state: ReportState;
   saved: SavedReport | undefined;
+  /** Whether the report has two periods side by side, which its files then have as well. */
+  isCompared: boolean;
 }
 
 /** The buttons of the report page: the list of saved ones, saving, and taking it elsewhere. */
-export function ReportActions({ search, state, saved }: ReportActionsProps) {
+export function ReportActions({ search, state, saved, isCompared }: ReportActionsProps) {
   const navigate = useNavigate();
   const go = (search: ReportSearch) => navigate({ to: '/reports', search, resetScroll: false });
   const isStillOpen = useIsStillOpen();
@@ -310,7 +312,7 @@ export function ReportActions({ search, state, saved }: ReportActionsProps) {
   }
   const isChanged =
     saved !== undefined && !(saved.config && isSameReport(saved.config, state.saved));
-  const { config, filter } = state;
+  const { type, bucket } = state.config;
   return (
     <>
       <Link to="/reports/saved" className={cn(buttonVariants({ variant: 'outline' }))}>
@@ -321,11 +323,11 @@ export function ReportActions({ search, state, saved }: ReportActionsProps) {
           <Download aria-hidden /> Export <ChevronDown aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-72">
-          <DropdownMenuItem render={<a href={exportUrl(config, filter, 'flat')} download />}>
-            CSV, a row per {config.type === 'net' ? 'total' : 'group'} and {config.bucket}
+          <DropdownMenuItem render={<a href={exportUrl(state, 'flat')} download />}>
+            CSV, a row per {type === 'net' ? 'total' : 'group'} and {isCompared ? 'period' : bucket}
           </DropdownMenuItem>
-          <DropdownMenuItem render={<a href={exportUrl(config, filter, 'nested')} download />}>
-            CSV, a column per {config.bucket}
+          <DropdownMenuItem render={<a href={exportUrl(state, 'nested')} download />}>
+            {isCompared ? 'CSV, both periods in a row' : `CSV, a column per ${bucket}`}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem render={<Link to="/reports/print" search={search} />}>

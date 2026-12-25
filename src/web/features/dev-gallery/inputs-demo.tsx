@@ -3,6 +3,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { type DateRangeSpec, resolveRange, today } from '@/shared/dates';
 import { DatePicker } from '@/web/components/date-picker';
 import { DateRangePicker } from '@/web/components/date-range-picker';
+import { LabelledSelect } from '@/web/components/labelled-select';
 import { Money, PrivacyProvider } from '@/web/components/money';
 import { MoneyInput } from '@/web/components/money-input';
 import { MonthSwitcher } from '@/web/components/month-switcher';
@@ -69,6 +70,10 @@ export function DateDemo() {
     count: 1,
     unit: 'month',
   });
+  const [fixed, setFixed] = useState<DateRangeSpec | null>({
+    ...{ kind: 'fixed', from: '2026-01-01', to: '2026-01-31' },
+  });
+  const [compared, setCompared] = useState<'none' | 'prior' | 'last-year'>('prior');
   const dates = range && resolveRange(range, today());
   return (
     <div className="grid gap-4 rounded-xl border bg-card p-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -99,6 +104,30 @@ export function DateDemo() {
         <output aria-label="Resolved range" className="block text-muted-foreground">
           {dates ? `${dates.from ?? 'the start'} to ${dates.to}` : 'every date'}
         </output>
+      </div>
+      <div className="min-w-0 space-y-1.5">
+        <div aria-hidden>Two dates only</div>
+        <DateRangePicker
+          label="Two dates only"
+          allowAny={false}
+          onlyDates
+          value={fixed}
+          onChange={setFixed}
+        />
+      </div>
+      <div className="min-w-0 space-y-1.5">
+        <div aria-hidden>One choice of several</div>
+        <LabelledSelect
+          label="One choice of several"
+          value={compared}
+          options={[
+            { value: 'none', label: 'Nothing' },
+            { value: 'prior', label: 'Prior period' },
+            { value: 'last-year', label: 'Same period last year' },
+          ]}
+          onChange={setCompared}
+          className="w-full"
+        />
       </div>
     </div>
   );
