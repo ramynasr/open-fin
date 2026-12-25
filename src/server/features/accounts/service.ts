@@ -36,8 +36,8 @@ const SERIES_POINTS = 180;
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 
-/** In the order of the pickers; see `readReference`. */
-const readRows = (db: Db): Row[] =>
+/** Every account, in the order of the pickers; see `readReference`. */
+export const readRows = (db: Db): Row[] =>
   db
     .select()
     .from(accounts)

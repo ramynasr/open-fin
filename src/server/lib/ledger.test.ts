@@ -10,6 +10,7 @@ import {
   type LedgerFilter,
   ledgerLines,
   matchedTransactions,
+  readBalances,
   recordsBegin,
   sumByAccount,
   sumByCategory,
@@ -616,6 +617,36 @@ describe('balances', () => {
     expect(accountBalance(db, chequing, '2026-03-09')).toBe(5);
     setOpeningBalance(db, chequing, '2026-03-10', 6);
     expect(accountBalance(db, chequing, '2026-03-09'), 'an opening balance is its own').toBe(6);
+  });
+
+  it('of several accounts come from one read, each from its own records', () => {
+    const [bank, empty, unasked] = ['Bank', 'Empty', 'Unasked'].map(
+      (name) => addAccount(db, { name }).id,
+    ) as [string, string, string];
+    anchor('2026-03-02', 1000);
+    spend(-100, { status: 'pending' });
+    spend(-30, { date: '2026-02-01' });
+    // A balance from a bank leaves out what is pending.
+    saveAnchor(db, { accountId: bank, date: '2026-03-10', balance: 500, source: 'sync' });
+    spend(-7, { accountId: bank, status: 'pending' });
+    spend(-9, { accountId: unasked });
+
+    const balances = readBalances(db, [bank, chequing, empty]);
+    expect([...balances.keys()]).toEqual([bank, chequing, empty]);
+    const on = (id: string, day: string) => balances.get(id)?.on(day);
+    expect(['2026-01-31', '2026-02-01', '2026-03-10'].map((day) => on(chequing, day))).toEqual([
+      null,
+      1000,
+      900,
+    ]);
+    expect(on(bank, '2026-03-10')).toBe(493);
+    expect(on(empty, '2026-03-10')).toBe(0);
+    expect([...balances.values()].map(({ since }) => since)).toEqual([
+      '2026-03-10',
+      '2026-02-01',
+      null,
+    ]);
+    expect(readBalances(db, []).size).toBe(0);
   });
 
   it('can be asked for in any order', () => {

@@ -229,46 +229,81 @@ export interface BalancePoint {
   balance: number | null;
 }
 
+/** What one account held, whichever day is asked for. */
+export interface AccountBalances {
+  /** The day of the account's first balance or transaction. Null without either. */
+  since: string | null;
+  /** The balance at the end of a day. Null for days before the first record. */
+  on: (day: string) => number | null;
+}
+
 /**
- * The balance at the end of each day given. It is the latest anchor on or before the day plus the
- * transactions after that anchor. Before the first anchor it is worked out backwards from it;
- * without any anchor it starts from zero. Pending transactions count, so an anchor that leaves
- * them out gets those that were still pending when its day ended. Exclusions do not matter.
+ * The balances of several accounts, from one read of all of them. A balance is the latest anchor on or
+ * before the day plus the transactions after that anchor. Before the first anchor it is worked out
+ * backwards from it; without any anchor it starts from zero. Pending transactions count, so an anchor
+ * that leaves them out gets those that were still pending when its day ended. Exclusions do not matter.
  */
-export function balanceSeries(db: Db, account: string, dates: string[]): BalancePoint[] {
-  const known = db
-    .select()
-    .from(anchors)
-    .where(eq(anchors.accountId, account))
-    .orderBy(asc(anchors.date))
-    .all();
+export function readBalances(db: Db, accountIds: string[]): Map<string, AccountBalances> {
+  const anchorsOf = Map.groupBy(
+    db
+      .select()
+      .from(anchors)
+      .where(inIds(anchors.accountId, accountIds))
+      .orderBy(asc(anchors.date))
+      .all(),
+    ({ accountId }) => accountId,
+  );
   const isOwn = and(
-    eq(transactions.accountId, account),
+    inIds(transactions.accountId, accountIds),
     isNull(transactions.parentId),
     isNull(transactions.deletedAt),
   );
-  const moved = runningTotal(
+  const movedOf = Map.groupBy(
     db
-      .select({ date: transactions.date, amount: sql<number>`sum(${transactions.amount})` })
+      .select({
+        accountId: transactions.accountId,
+        date: transactions.date,
+        amount: sql<number>`sum(${transactions.amount})`,
+      })
       .from(transactions)
       .where(isOwn)
-      .groupBy(transactions.date)
+      .groupBy(transactions.accountId, transactions.date)
       .all(),
+    ({ accountId }) => accountId,
   );
-  const pending = known.some((anchor) => !anchor.includesPending)
-    ? runningTotal(pendingChanges(db, isOwn))
-    : [];
+  const leavesOutPending = [...anchorsOf]
+    .filter(([, known]) => known.some((anchor) => !anchor.includesPending))
+    .map(([id]) => id);
+  const pendingOf = Map.groupBy(
+    leavesOutPending.length > 0
+      ? pendingChanges(db, and(isOwn, inIds(transactions.accountId, leavesOutPending)))
+      : [],
+    ({ accountId }) => accountId,
+  );
 
-  const totalOn = (totals: DayAmount[], on: string) => latest(totals, on)?.amount ?? 0;
-  const firstDay = [known[0]?.date, moved[0]?.date].filter((day) => day !== undefined).sort()[0];
-  return dates.map((on) => {
-    if (firstDay && on < firstDay) return { date: on, balance: null };
-    const anchor = latest(known, on) ?? known[0];
-    if (!anchor) return { date: on, balance: totalOn(moved, on) };
-    const start = anchor.includesPending ? 0 : totalOn(pending, anchor.date);
-    const since = totalOn(moved, on) - totalOn(moved, anchor.date);
-    return { date: on, balance: anchor.balance + start + since };
-  });
+  const totalOn = (totals: DayAmount[], day: string) => latest(totals, day)?.amount ?? 0;
+  return new Map(
+    accountIds.map((id): [string, AccountBalances] => {
+      const known = anchorsOf.get(id) ?? [];
+      const moved = runningTotal(movedOf.get(id) ?? []);
+      const pending = runningTotal(pendingOf.get(id) ?? []);
+      const [since = null] = [known[0]?.date, moved[0]?.date].filter((day) => day != null).sort();
+      const on = (day: string) => {
+        if (since && day < since) return null;
+        const anchor = latest(known, day) ?? known[0];
+        if (!anchor) return totalOn(moved, day);
+        const start = anchor.includesPending ? 0 : totalOn(pending, anchor.date);
+        return anchor.balance + start + totalOn(moved, day) - totalOn(moved, anchor.date);
+      };
+      return [id, { since, on }];
+    }),
+  );
+}
+
+/** The balance of one account at the end of each day given; see `readBalances`. */
+export function balanceSeries(db: Db, account: string, dates: string[]): BalancePoint[] {
+  const balances = readBalances(db, [account]).get(account);
+  return dates.map((date) => ({ date, balance: balances?.on(date) ?? null }));
 }
 
 interface DayAmount {
@@ -277,17 +312,19 @@ interface DayAmount {
 }
 
 /** What each pending transaction adds to the pending money on its date, and takes off once cleared. */
-function pendingChanges(db: Db, condition: SQL | undefined): DayAmount[] {
-  const { date, amount, status, clearedAt } = transactions;
+function pendingChanges(db: Db, condition: SQL | undefined): (DayAmount & { accountId: string })[] {
+  const { accountId, date, amount, status, clearedAt } = transactions;
   const rows = db
-    .select({ date, amount, status, clearedAt })
+    .select({ accountId, date, amount, status, clearedAt })
     .from(transactions)
     .where(and(condition, or(eq(status, 'pending'), isNotNull(clearedAt))))
     .all();
   return rows.flatMap((row) => {
-    const start = { date: row.date, amount: row.amount };
+    const start = { accountId: row.accountId, date: row.date, amount: row.amount };
     if (row.status === 'pending' || !row.clearedAt) return [start];
-    return row.clearedAt > row.date ? [start, { date: row.clearedAt, amount: -row.amount }] : [];
+    return row.clearedAt > row.date
+      ? [start, { ...start, date: row.clearedAt, amount: -row.amount }]
+      : [];
   });
 }
 
