@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { AccountKind } from '../../../shared/accounts.ts';
 import { type CsvMapping, type Delimiter, delimiters } from '../../../shared/imports.ts';
-import { type BankReading, type CsvProfile, readAsBank } from './banks.ts';
+import type { CsvProfile } from './bank-profiles.ts';
+import { type BankReading, readAsBank } from './banks.ts';
 import {
   amountColumns,
   amountNames,
@@ -43,13 +44,22 @@ export interface Detection extends Examined {
   signature: string;
   /** The bank whose files look like this one. */
   bank: BankReading | null;
+  /** The signatures it would have as a file of another bank that writes the same. */
+  alike: string[];
+}
+
+/** What else is known about a file, or which profiles there are, for tests. */
+interface Hints {
+  /** The banks of the accounts it goes to, as the owner calls them. */
+  institutions?: string[];
+  profiles?: readonly CsvProfile[];
 }
 
 export function detectCsv(
   text: string,
   today: string,
   kinds?: Kinds,
-  profiles?: readonly CsvProfile[],
+  { institutions, profiles }: Hints = {},
 ): Detection {
   const kind = typeof kinds === 'function' ? undefined : kinds;
   const delimiter = detectDelimiter(text);
@@ -64,12 +74,22 @@ export function detectCsv(
   const readDecimal = ({ amount, balance }: Pick<CsvMapping, 'amount' | 'balance'>) =>
     detectDecimal([...amountColumns(amount), balance].flatMap((index) => cellsIn(body, index)))
       .decimal;
-  const bank = readAsBank({ delimiter, ...layout }, columns, body, profiles);
+  const { bank, alike } = readAsBank(
+    { delimiter, ...layout },
+    ...[columns, body, institutions, profiles],
+  );
   if (bank) {
     // What the file proves goes before what the profile says.
     const dates = readDates(bank.mapping.date);
     if (dates?.sure) bank.mapping.dateOrder = dates.order;
     bank.mapping.decimal = readDecimal(bank.mapping);
+    const { amount, negate, decimal } = bank.mapping;
+    const isBelow = (cell: string) => (parseAmount(cell, decimal) ?? 0) < 0;
+    if (amount?.kind === 'signed' && !negate && !cellsIn(body, amount.column).some(isBelow)) {
+      const told = guessDirections(bank.mapping, columns, body, kind)[0]?.amount;
+      const isTold = told?.kind === 'typed' && told.out.length > 0 && told.in.length > 0;
+      if (isTold) bank.mapping.amount = told;
+    }
   }
   const findGuess = (): CsvMapping => {
     const roles = findRoles(columns, body, today);
@@ -102,8 +122,9 @@ export function detectCsv(
   return {
     mapping,
     ...examine(table, mapping, today, kinds, reading),
-    signature: signatureOf(mapping, columns, bank),
+    signature: signatureOf(mapping, columns, bank?.id),
     bank,
+    alike: alike.map((id) => signatureOf(mapping, columns, id)),
   };
 }
 
@@ -404,12 +425,12 @@ function turnRound(mapping: CsvMapping): CsvMapping {
 function signatureOf(
   { delimiter, skipRows, hasHeader }: CsvMapping,
   columns: Column[],
-  bank: BankReading | null,
+  bankId?: string,
 ): string {
   // Without names, a column that happens to be empty would make it another file.
-  const isShape = bank && !hasHeader;
+  const isShape = bankId && !hasHeader;
   const shape = isShape
-    ? [bank.id]
+    ? [bankId]
     : columns.map(({ header, isDate, isMoney }) =>
         hasHeader ? header : isDate ? 'date' : isMoney ? 'money' : 'text',
       );

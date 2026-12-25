@@ -6,101 +6,17 @@ import {
   type FileAccount,
   type ImportMapping,
   type ImportQuestion,
-  type ofxMapping,
 } from '../../../shared/imports.ts';
 import { foldText } from '../../../shared/names.ts';
+import { type BuiltIn, type CsvProfile, csvProfiles, ofxProfiles } from './bank-profiles.ts';
 import type { Column } from './columns.ts';
 import type { ParsedRow } from './parsed.ts';
 
 /*
- * What Open Fin knows about the files of some banks. A profile proposes how to read a file and
- * settles nothing, until it is verified. See "Built-in profiles" in docs/import-profiles.md.
+ * Finds the built-in profile for a file, and what to ask because of it. A profile proposes how to
+ * read a file and settles nothing, until it is verified. See "Built-in profiles" in
+ * docs/import-profiles.md.
  */
-
-interface BuiltIn {
-  id: string;
-  /** The name the owner sees. */
-  bank: string;
-  /**
-   * True once it was checked with a file that the bank itself made, and never because of
-   * documentation, the settings of another program or what someone remembers. A verified profile
-   * proves the signs, so a wrong one turns someone's money round without a question.
-   */
-  isVerified: boolean;
-  /** The kinds of account that it speaks for. */
-  kinds: readonly AccountKind[];
-}
-
-export interface CsvProfile extends BuiltIn {
-  /** The names of the columns, in small letters and without accents and marks. */
-  header: readonly RegExp[];
-  /** What the cells of every row look like, to know a file without names. */
-  row?: readonly RegExp[];
-  reading: Partial<CsvMapping> & Pick<CsvMapping, 'date' | 'dateOrder' | 'amount'>;
-}
-
-export interface OfxProfile extends BuiltIn {
-  /** Fits what the file calls the bank, or what the owner does, in the same small letters. */
-  names: RegExp;
-  flags: Omit<ReturnType<typeof ofxMapping.parse>, 'format'>;
-}
-
-const amountOrNothing = /^(?:[-+(]?\s?\$?\s?\d[\d\s.,]*\$?\)?-?)?$/;
-
-/**
- * One file for all accounts, with a column for each currency. The English names come from three
- * sources that agree. The French ones are not certain, so only what they have in common is asked
- * for, each in its place.
- */
-const rbcCsv: CsvProfile = {
-  ...{ id: 'ca.rbc.csv', bank: 'RBC', isVerified: false, kinds: ['cash', 'credit'] },
-  header: [
-    /\btype\b/,
-    /account|compte/,
-    /\bdate\b/,
-    /cheque|check/,
-    /^description 1$/,
-    /^description 2$/,
-    /^cad?$/,
-    /^usd?$/,
-  ],
-  row: [
-    /^\p{L}[\p{L}\s]*$/u,
-    /^[\dX*][\dX*\s.,E+-]{3,}$/i,
-    /^\d{1,2}\/\d{1,2}\/\d{4}$/,
-    /^\d*$/,
-    /\S/,
-    /^/,
-    amountOrNothing,
-    amountOrNothing,
-  ],
-  reading: {
-    ...{ accountName: 0, accountKey: [1], date: 2, dateOrder: 'MDY', checkNumber: 3 },
-    amount: { kind: 'perCurrency', columns: { CAD: 6, USD: 7 } },
-    // The first text says what kind of payment it is, and the second who it went to. On a card the
-    // second one is empty, and the first names the merchant.
-    ...{ payee: [4], memo: [5], memoAsPayee: true },
-  },
-};
-
-export const csvProfiles: readonly CsvProfile[] = [rbcCsv];
-
-/** An OFX file describes itself, except for what a bank does differently from the specification. */
-export const ofxProfiles: readonly OfxProfile[] = [
-  {
-    ...{ id: 'ca.rbc.ofx', bank: 'RBC', isVerified: false, kinds: ['cash', 'credit'] },
-    names: /\brbc\b|\broyal bank of canada\b|\bbanque royale du canada\b/,
-    flags: {
-      // Owners report doubles after downloading the same days twice, as if the ids were new each
-      // time. Nobody compared the ids themselves yet, so rows go by their content.
-      idsUnstable: true,
-      // NAME has the kind of payment, cut off at 32 characters. The payee is in MEMO.
-      memoAsPayee: true,
-      // Nothing says that its files turn the signs round.
-      negate: false,
-    },
-  },
-];
 
 /** A file that looks like one of a bank, and how the profile would read it. */
 export interface BankReading {
@@ -124,41 +40,67 @@ const readingOf = (
 /** The rows that a file without names is recognised by. */
 const shapeRows = 20;
 
-/**
- * Finds the profile by the names of the columns, and without names by what the rows look like. Files
- * of two banks can look alike, so the latter proves nothing, whichever profile it is.
- */
-export function readAsBank(
-  layout: Pick<CsvMapping, 'delimiter' | 'skipRows' | 'hasHeader'>,
+type Layout = Pick<CsvMapping, 'delimiter' | 'skipRows' | 'hasHeader'>;
+
+/** Where a file has the columns of a profile, or null when it has others. */
+function placesOf(
+  { header, row, isLoose }: CsvProfile,
+  { hasHeader }: Layout,
   columns: Column[],
   body: string[][],
-  profiles = csvProfiles,
-): (BankReading & { mapping: CsvMapping }) | null {
+): number[] | null {
+  const patterns = hasHeader ? header : row;
+  if (!patterns) return null;
+  if (hasHeader && isLoose) {
+    const places = patterns.map((pattern) =>
+      columns.flatMap(({ index, header }) => (pattern.test(header) ? [index] : [])),
+    );
+    return places.every(({ length }) => length === 1) ? places.flat() : null;
+  }
   // Some files have more commas than columns, and others leave out the last ones.
-  const fits = (patterns: readonly RegExp[], cells: string[]) =>
+  const fits = (cells: string[]) =>
     patterns.every((pattern, index) => pattern.test((cells[index] ?? '').trim())) &&
     cells.slice(patterns.length).every((cell) => cell.trim() === '');
-  const found = profiles.find(({ header, row }) =>
-    layout.hasHeader
-      ? fits(
-          header,
-          columns.map((column) => column.header),
-        )
-      : row && body.slice(0, shapeRows).every((cells) => fits(row, cells)),
-  );
-  if (!found) return null;
-  const mapping = csvMapping.parse({ format: 'csv', decimal: '.', ...layout, ...found.reading });
-  return { ...readingOf(found, mapping, layout.hasHeader), mapping };
+  const lines = hasHeader ? [columns.map(({ header }) => header)] : body.slice(0, shapeRows);
+  return lines.every(fits) ? patterns.map((_, index) => index) : null;
 }
+
+/**
+ * Finds the profile by the names of the columns, and without names by what the rows look like. Files
+ * of two banks can look alike, so the latter proves nothing, whichever profile it is. The bank of the
+ * account comes first. Without it, a file that fits two profiles gets neither, and `alike` has those
+ * that would do for an account at their bank.
+ */
+export function readAsBank(
+  layout: Layout,
+  columns: Column[],
+  body: string[][],
+  institutions: string[] = [],
+  profiles = csvProfiles,
+): { bank: (BankReading & { mapping: CsvMapping }) | null; alike: string[] } {
+  const fitting = profiles.flatMap((profile) => {
+    const places = placesOf(profile, layout, columns, body);
+    return places ? [{ profile, places }] : [];
+  });
+  const own = fitting.filter(({ profile }) => isAt(profile, institutions));
+  const sure = fitting.filter(({ profile }) => !profile.isCommon);
+  const found = own[0] ?? (sure.length === 1 ? sure[0] : undefined);
+  if (!found) return { bank: null, alike: fitting.map(({ profile }) => profile.id) };
+  const { profile, places } = found;
+  const read = profile.read(...places);
+  const mapping = csvMapping.parse({ format: 'csv', decimal: '.', ...layout, ...read });
+  return { bank: { ...readingOf(profile, mapping, layout.hasHeader), mapping }, alike: [] };
+}
+
+const isAt = ({ names }: BuiltIn, institutions: (string | null | undefined)[]) =>
+  institutions.some((name) => name && names.test(foldText(name)));
 
 /** Finds the profile by the name of the bank, as the file or the owner's account has it. */
 export function readOfxAsBank(
   names: (string | null | undefined)[],
   profiles = ofxProfiles,
 ): BankReading | null {
-  const found = profiles.find((profile) =>
-    names.some((name) => name && profile.names.test(foldText(name))),
-  );
+  const found = profiles.find((profile) => isAt(profile, names));
   return found ? readingOf(found, { format: 'ofx', ...found.flags }) : null;
 }
 

@@ -1,0 +1,5 @@
+"date","transaction","description","amount","balance"
+"2026-04-02","SPEND","HOLLOW OAK GROCER","-64.18","935.82"
+"2026-04-03","SPEND","TINY KETTLE CAFE","-4.75","931.07"
+"2026-04-03","SPEND","TINY KETTLE CAFE","-4.75","926.32"
+"2026-04-10","AFT_IN","Direct deposit from ACME WIDGETS","1840.55","2766.87"

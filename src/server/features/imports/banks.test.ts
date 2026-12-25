@@ -4,7 +4,8 @@ import { accounts, importBatches, payees, transactions } from '../../../db/schem
 import type { AccountKind } from '../../../shared/accounts.ts';
 import type { ImportPreview, ImportQuestion, ImportRoute } from '../../../shared/imports.ts';
 import { addAccount, testApp } from '../../lib/testing.ts';
-import { askAboutBank, csvProfiles, ofxProfiles, readOfxAsBank } from './banks.ts';
+import { csvProfiles, ofxProfiles } from './bank-profiles.ts';
+import { askAboutBank, readOfxAsBank } from './banks.ts';
 import { readCsv, readTable } from './csv.ts';
 import { decode } from './decode.ts';
 import { detectCsv } from './detect.ts';
@@ -465,7 +466,7 @@ describe('an OFX file of a bank that Open Fin knows', () => {
 
 describe('a verified profile', () => {
   const verified = csvProfiles.map((profile) => ({ ...profile, isVerified: true }));
-  const { bank: byName } = detectCsv(text('rbc.csv'), today, 'cash', verified);
+  const { bank: byName } = detectCsv(text('rbc.csv'), today, 'cash', { profiles: verified });
 
   it('is one that was checked with a real file, and so far there is none', () => {
     for (const { id, isVerified } of [...csvProfiles, ...ofxProfiles]) {
@@ -478,7 +479,7 @@ describe('a verified profile', () => {
     const rows = ['4242,4/3/2026', '5151,4/5/2026'].map((row) => `Visa,${row},,CAFE,,-4.75,`);
     const { mapping, bank, questions } = detectCsv(
       [names, ...rows].join('\n'),
-      ...[today, undefined, verified],
+      ...[today, undefined, { profiles: verified }],
     );
     const ask = (
       kinds: Record<string, AccountKind>,
@@ -517,7 +518,7 @@ describe('a verified profile', () => {
 
   it('proves nothing for a file that was only recognised by what its rows look like', () => {
     expect(byName?.provenKinds).toEqual(['cash', 'credit']);
-    const { bank } = detectCsv(text('rbc-no-names.csv'), today, 'cash', verified);
+    const { bank } = detectCsv(text('rbc-no-names.csv'), today, 'cash', { profiles: verified });
     expect(bank).toMatchObject({ isVerified: true, provenKinds: [] });
     expect(readOfxAsBank(['RBC'])?.provenKinds).toEqual([]);
   });
