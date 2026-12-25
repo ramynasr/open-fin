@@ -122,6 +122,23 @@ describe('keeping rules', () => {
     expect(await versionOf(seen.id)).not.toBe(before);
   });
 
+  it.each([
+    ['its name', { name: 'Bread' }],
+    ['whether it stops the others', { stopProcessing: true }],
+    ['whether it is for entries by hand', { applyToManual: true }],
+    ['what it looks for', { conditions: looksFor('moon') }],
+    ['what it does', { actions: { reviewed: true } }],
+  ])('refuses an outdated form after a change elsewhere to %s', async (_, elsewhere) => {
+    const seen = await add(lune());
+    expect((await patch(seen.id, elsewhere)).status).toBe(200);
+    const { status, body } = await call('PATCH', `/${seen.id}`, {
+      ...{ name: '', ...lune(), stopProcessing: false, applyToManual: false },
+      version: seen.version,
+    });
+    expect([status, body.error?.code]).toEqual([409, 'rule_changed']);
+    expect(await list()).toMatchObject([elsewhere]);
+  });
+
   it('has room for a limited number', async () => {
     const values = { name: 'R', conditions: {}, actions: {} };
     db.insert(rules)

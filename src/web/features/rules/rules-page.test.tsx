@@ -723,6 +723,30 @@ describe('a run', () => {
     ]);
   });
 
+  it('cannot be confirmed with the preview of before while a new one is made', async () => {
+    let finish = () => {};
+    let previews = 0;
+    await open({
+      'POST /api/rules/apply': () => refusal(409, 'preview_outdated', 'Look at it again'),
+      'POST /api/rules/preview': async () => {
+        if (++previews === 1) return preview();
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        return preview({ changed: 2, unchanged: 2, token: 'new' });
+      },
+    });
+    await screen.findByText('Bread');
+    press('Run all rules…');
+    fireEvent.click(await screen.findByRole('button', { name: 'Change 3 transactions' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview again' }));
+    await waitFor(() => expect(previews).toBe(2));
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: /^Change / });
+    expect([button.textContent, button.disabled]).toEqual(['Change transactions', true]);
+    finish();
+    expect(await screen.findByRole('button', { name: 'Change 2 transactions' })).toBeTruthy();
+  });
+
   it('of all rules names those that are left out', async () => {
     await open({
       'POST /api/rules/preview': preview({ slowRuleIds: [testId(60), testId(61)] }),

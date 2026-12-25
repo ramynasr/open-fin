@@ -319,6 +319,21 @@ describe('after “Always” on an entry by hand', () => {
     expect(await broughtIn('MB*0417', ['MB*0417'])).toEqual([coffee]);
   });
 
+  it('leaves a rule alone that writes the payee another way, as it is for others too', async () => {
+    const { coffee, dining, add, accept, enter, list } = open();
+    const rule = await add({
+      conditions: looksFor('payee', 'contains', 'maple'),
+      actions: { payeeName: 'Café Maple', categoryId: coffee },
+      applyToManual: true,
+    });
+    expect(await accept({ text: null, payee: 'Cafe Maple' }, dining)).toMatchObject({
+      kind: 'add',
+    });
+    expect((await list()).at(-1)).toEqual(rule);
+    expect(await enter('Cafe Maple')).toMatchObject({ categoryId: dining });
+    expect(await enter('Maple Street')).toMatchObject({ categoryId: coffee });
+  });
+
   it('changes the rule for that payee, but only one for entries by hand', async () => {
     const { coffee, dining, transit, add, accept, enter, list } = open();
     const conditions = looksFor('payee', 'exact', 'maple bean');
@@ -375,79 +390,83 @@ it('is no offer for a split, a transfer or what has no payee', async () => {
   }
 });
 
-it('keeps every promise it makes, whatever rules there are', async () => {
-  const random = randomFor('offers');
-  const pick = <T>(values: readonly T[]) => values[Math.floor(random() * values.length)] as T;
-  const maybe = <T extends object>(chance: number, values: () => T) =>
-    random() < chance ? values() : {};
-  const { db, accountId, other, coffee, dining, transit, add, accept, bring, enter } = open();
-  const texts = ['MAPLE BEAN #118', 'MB*0417', 'STUDIO 54', 'BEAN', '4411 88-2', 'CAFE-7 QUAY'];
-  const names = ['Maple Bean', 'Studio', 'Studio 54', 'Bean', 'Cafe', 'Old Maple'];
-  for (const name of names.slice(0, 5)) addPayee(db, name);
-  const words = ['maple', 'bean', 'mb*', 'studio', 'cafe', '4411', 'quay', '1'];
-  const categories = [coffee, dining, transit];
-  const seen = { add: 0, change: 0, form: 0, none: 0 };
+// In parts, because all of them in one test can take longer than one may on a busy machine.
+it.each([1, 2, 3, 4, 5])(
+  'keeps every promise it makes, whatever rules there are: part %i',
+  async (part) => {
+    const random = randomFor(`offers ${part}`);
+    const pick = <T>(values: readonly T[]) => values[Math.floor(random() * values.length)] as T;
+    const maybe = <T extends object>(chance: number, values: () => T) =>
+      random() < chance ? values() : {};
+    const { db, accountId, other, coffee, dining, transit, add, accept, bring, enter } = open();
+    const texts = ['MAPLE BEAN #118', 'MB*0417', 'STUDIO 54', 'BEAN', '4411 88-2', 'CAFE-7 QUAY'];
+    const names = ['Maple Bean', 'Studio', 'Studio 54', 'Bean', 'Cafe', 'Old Maple'];
+    for (const name of names.slice(0, 5)) addPayee(db, name);
+    const words = ['maple', 'bean', 'mb*', 'studio', 'cafe', '4411', 'quay', '1'];
+    const categories = [coffee, dining, transit];
+    const seen = { add: 0, change: 0, form: 0, none: 0 };
 
-  for (let round = 0; round < 250; round++) {
-    db.delete(rules).run();
-    for (let count = Math.floor(random() * 6); count > 0; count--) {
-      const field = pick(['original', 'payee'] as const);
-      const match = pick(['contains', 'exact', 'starts_with']);
-      const word = match === 'contains' ? pick(words) : pick(field === 'payee' ? names : texts);
-      await add({
-        conditions: {
-          ...looksFor(field, match, word),
-          ...maybe(0.2, () => ({ accountIds: [pick([accountId, other])] })),
-          ...maybe(0.2, () => ({
-            amount: { direction: 'out', compare: { is: 'less', value: pick([300, 600]) } },
-          })),
-        },
-        actions: {
-          reviewed: true,
-          ...maybe(0.6, () => ({ reviewed: undefined, categoryId: pick(categories) })),
-          ...maybe(0.4, () => ({ reviewed: undefined, payeeName: pick(names) })),
-        },
-        ...{ enabled: random() < 0.8, stopProcessing: random() < 0.15 },
-        ...{ applyToManual: random() < 0.4 },
-      });
-    }
-    // Several yeses one after another, as they are what the next one finds.
-    for (let yes = 0; yes < 3; yes++) {
-      const row = {
-        text: pick([...texts, null]),
-        payee: pick(names),
-        amount: -pick([200, 450, 900]),
-      };
-      const categoryId = pick(categories);
-      const offer = await accept(row, categoryId);
-      seen[offer?.kind ?? 'none']++;
-      const where = `round ${round}: ${JSON.stringify([row, offer])}`;
-      if (offer?.kind === 'form') continue;
-      if (row.text === null) {
-        const { categoryId: found } = await enter(row.payee);
-        if (offer) expect(found, where).toBe(categoryId);
-        continue;
+    for (let round = 0; round < 50; round++) {
+      db.delete(rules).run();
+      for (let count = Math.floor(random() * 6); count > 0; count--) {
+        const field = pick(['original', 'payee'] as const);
+        const match = pick(['contains', 'exact', 'starts_with']);
+        const word = match === 'contains' ? pick(words) : pick(field === 'payee' ? names : texts);
+        await add({
+          conditions: {
+            ...looksFor(field, match, word),
+            ...maybe(0.2, () => ({ accountIds: [pick([accountId, other])] })),
+            ...maybe(0.2, () => ({
+              amount: { direction: 'out', compare: { is: 'less', value: pick([300, 600]) } },
+            })),
+          },
+          actions: {
+            reviewed: true,
+            ...maybe(0.6, () => ({ reviewed: undefined, categoryId: pick(categories) })),
+            ...maybe(0.4, () => ({ reviewed: undefined, payeeName: pick(names) })),
+          },
+          ...{ enabled: random() < 0.8, stopProcessing: random() < 0.15 },
+          ...{ applyToManual: random() < 0.4 },
+        });
       }
-      // Without an offer it is only known of the same amount.
-      for (const amount of offer ? [-200, -450, -900, 450] : [row.amount]) {
-        const accounts = offer ? [accountId, other] : [accountId];
-        for (const id of accounts) {
-          const given = [
-            row.text,
-            row.payee,
-            null,
-            ...names.filter((name) => row.text?.includes(name.toUpperCase())),
-          ];
-          const drafts = await bring(row.text, given, { amount, accountId: id });
-          for (const draft of drafts) expect(draft.categoryId, where).toBe(categoryId);
+      // Several yeses one after another, as they are what the next one finds.
+      for (let yes = 0; yes < 3; yes++) {
+        const row = {
+          text: pick([...texts, null]),
+          payee: pick(names),
+          amount: -pick([200, 450, 900]),
+        };
+        const categoryId = pick(categories);
+        const offer = await accept(row, categoryId);
+        seen[offer?.kind ?? 'none']++;
+        const where = `round ${round}: ${JSON.stringify([row, offer])}`;
+        if (offer?.kind === 'form') continue;
+        if (row.text === null) {
+          const { categoryId: found } = await enter(row.payee);
+          if (offer) expect(found, where).toBe(categoryId);
+          continue;
+        }
+        // Without an offer it is only known of the same amount.
+        for (const amount of offer ? [-200, -450, -900, 450] : [row.amount]) {
+          const accounts = offer ? [accountId, other] : [accountId];
+          for (const id of accounts) {
+            const given = [
+              row.text,
+              row.payee,
+              null,
+              ...names.filter((name) => row.text?.includes(name.toUpperCase())),
+            ];
+            const drafts = await bring(row.text, given, { amount, accountId: id });
+            for (const draft of drafts) expect(draft.categoryId, where).toBe(categoryId);
+          }
         }
       }
     }
-  }
-  for (const kind of ['add', 'change', 'none'] as const)
-    expect(seen[kind], kind).toBeGreaterThan(20);
-  expect(seen.form, 'a new rule always finds these').toBe(0);
-});
+    for (const kind of ['add', 'change', 'none'] as const)
+      expect(seen[kind], kind).toBeGreaterThan(4);
+    expect(seen.form, 'a new rule always finds these').toBe(0);
+  },
+);
 
 describe('what finds others like a transaction', () => {
   it.each([
