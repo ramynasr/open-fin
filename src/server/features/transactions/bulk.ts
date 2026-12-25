@@ -16,6 +16,7 @@ import {
   type TransactionChanges,
   updateTransactions,
 } from '../../lib/transactions.ts';
+import { rememberLinks } from './links.ts';
 import { ledgerFilterOf } from './read.ts';
 import { resolve } from './write.ts';
 
@@ -242,6 +243,7 @@ export function removeInBulk(db: Db, target: BulkTarget): BulkDeletion {
   return db.transaction((tx) => {
     const { transactionIds, missing } = readTarget(tx, target);
     const changes = { deletedAt: new Date().toISOString() };
+    rememberLinks(tx, transactionIds);
     return { ids: updateTransactions(tx, transactionIds, changes, 'manual'), missing };
   });
 }

@@ -486,6 +486,18 @@ describe('deleting', () => {
     expect((await read(changed[1])).transfer).toBeNull();
   });
 
+  it('of both sides of a transfer between currencies, one by one, keeps them linked', async () => {
+    const abroad = addAccount(db, { name: 'Abroad', currency: 'USD' }).id;
+    const [out, into] = [add({ amount: -1370 }), add({ amount: 1000, accountId: abroad })];
+    db.insert(transfers).values({ outTransactionId: out, inTransactionId: into }).run();
+    for (const id of [out, into]) await call('POST', '/bulk/delete', { target: rows(id) });
+    for (const id of [out, into]) {
+      const restored = await call('POST', '/bulk/restore', { ids: [id] });
+      expect(restored).toEqual({ changed: 1, unlinked: 0 });
+    }
+    expect((await read(out)).transfer).toMatchObject({ transactionId: into });
+  });
+
   it('counts the rows that were gone already', async () => {
     const target = rows(add(), newId());
     const deletion = await call<BulkDeletion>('POST', '/bulk/delete', { target });
