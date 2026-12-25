@@ -1,6 +1,5 @@
 import {
   chmodSync,
-  copyFileSync,
   cpSync,
   existsSync,
   mkdtempSync,
@@ -106,22 +105,18 @@ describe('the file', () => {
     expect(reopened((db) => db.delete(accounts).run())).toEqual([false, false]);
   });
 
-  it('has what a killed process left in the log, and not what that replaced, as soon as it is open', () => {
-    const [path, killed] = [join(dir, 'a.db'), join(dir, 'killed.db')];
-    const first = openDatabase(path);
-    first.insert(accounts).values({ name: 'first-Kq83hd', type: 'cash' }).run();
-    closeDatabase(first);
-    const second = openDatabase(path);
-    second.update(accounts).set({ name: 'second-Vm20xs' }).run();
-    // The files as they are now, which is how a kill would leave them.
-    for (const end of ['', '-wal']) copyFileSync(path + end, killed + end);
-    closeDatabase(second);
-    expect(readFileSync(killed).includes('first-Kq83hd')).toBe(true);
-    const next = openDatabase(killed);
-    expect(readFileSync(killed).includes('first-Kq83hd')).toBe(false);
-    expect(readFileSync(killed).includes('second-Vm20xs')).toBe(true);
-    expect(statSync(`${killed}-wal`).size).toBe(0);
-    closeDatabase(next);
+  it('can be opened once more without breaking a change that is under way', () => {
+    const path = join(dir, 'a.db');
+    const db = openDatabase(path);
+    const { $client: first } = db;
+    db.insert(accounts).values({ name: 'Before', type: 'cash' }).run();
+    // Once all of the log is in the main file, a second one could start the log anew.
+    first.pragma('wal_checkpoint(PASSIVE)');
+    first.exec('begin; select * from accounts');
+    closeDatabase(openDatabase(path));
+    first.exec("update accounts set name = 'After'; commit");
+    expect(db.query.accounts.findMany().sync()).toMatchObject([{ name: 'After' }]);
+    first.close();
   });
 });
 
