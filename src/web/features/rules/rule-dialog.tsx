@@ -95,6 +95,7 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
   /** The rule was saved, whatever became of the run after that. */
   const [isSaved, setSaved] = useState(false);
   const body = useRef<HTMLDivElement>(null);
+  const accountPicker = useRef<HTMLButtonElement>(null);
   const client = useQueryClient();
 
   const read = readValues(values);
@@ -150,6 +151,8 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
       setStored(values);
       setValues(values);
       save.reset();
+      // The button that was pressed goes away, and the focus would go with it.
+      body.current?.querySelector('input')?.focus();
     },
     onError: (error) => toast.error(error.message),
   });
@@ -252,6 +255,7 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
             error={isLost ? read.errors.accountIds : errors.accountIds}
           >
             <AccountPicker
+              ref={accountPicker}
               multiple
               includeHidden
               label="Accounts"
@@ -265,7 +269,10 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
                 variant="outline"
                 size="sm"
                 className="mt-2"
-                onClick={() => set({ lostAccounts: false })}
+                onClick={() => {
+                  set({ lostAccounts: false });
+                  accountPicker.current?.focus();
+                }}
               >
                 Look in every account
               </Button>

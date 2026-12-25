@@ -501,8 +501,11 @@ describe('the form', () => {
       expect(document.activeElement).toBe(screen.getByRole('combobox', { name: /^Accounts/ }));
       expect(changes()).toEqual([]);
       expect(asked()).toBeUndefined();
+      // As with the keyboard, which leaves the focus on a button that then goes away.
+      screen.getByRole('button', { name: 'Look in every account' }).focus();
       press('Look in every account');
       expect(screen.queryByText(error)).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole('combobox', { name: /^Accounts/ }));
       press('Save');
       await waitFor(() => expect(changes()).toHaveLength(1));
       expect(changes()[0]?.body).toMatchObject({ name: 'Found', conditions });
@@ -605,8 +608,10 @@ describe('the form', () => {
     expect(screen.getByLabelText<HTMLInputElement>('Text').value).toBe('loaf');
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true);
 
+    screen.getByRole('button', { name: 'Load the rule again' }).focus();
     press('Load the rule again');
     await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('Text').value).toBe('fuel'));
+    expect(document.activeElement).toBe(screen.getByLabelText('Name'));
     expect(screen.queryByText(/changed somewhere else/)).toBeNull();
     type('Name', 'Loaves');
     press('Save');
