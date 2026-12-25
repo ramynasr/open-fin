@@ -1,21 +1,16 @@
 import { and, countDistinct, eq, isNull, or, type SQL, sql } from 'drizzle-orm';
-import { alias, type SQLiteColumn, type SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { alias, type SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../db/client.ts';
 import {
   expectedRefunds,
-  notificationRules,
   payees,
   plannedItems,
   recurringSeries,
-  rules,
-  savedFilters,
-  savedReports,
-  trackers,
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
 import type { Usage } from '../../shared/records.ts';
-import { rulesForPayee } from './reassign.ts';
+import { holdsId, rulesForPayee, type StoredUse, storedIds } from './reassign.ts';
 
 const parent = alias(transactions, 'parent');
 /** A part of a split stands for the whole transaction. */
@@ -52,9 +47,11 @@ export function readUsage(db: Db, kind: 'category' | 'payee' | 'tag', id: string
       .from(table)
       .where(or(...either))
       .get()?.value ?? 0;
-  /** Records with the id somewhere in their JSON; see `storedJson` in reassign.ts. */
-  const naming = (table: SQLiteTable, ...json: SQLiteColumn[]) =>
-    count(table, ...json.map((column) => sql`instr(${column}, ${id}) > 0`));
+  /** Records with the id somewhere in their JSON. */
+  const storing = (use: StoredUse) => {
+    const places = storedIds.filter(({ countedAs }) => countedAs === use);
+    return places[0] ? count(places[0].table, ...places.map((at) => holdsId(at.column, id))) : 0;
+  };
 
   const isCategory = kind === 'category';
   /** Records that have a category and a payee, and never a tag. */
@@ -74,15 +71,13 @@ export function readUsage(db: Db, kind: 'category' | 'payee' | 'tag', id: string
   return {
     transactions: used?.count ?? 0,
     payees: isCategory ? count(payees, eq(payees.defaultCategoryId, id)) : 0,
-    rules: payee
-      ? rulesForPayee(db, payee.name).length
-      : naming(rules, rules.conditions, rules.actions),
-    trackers: naming(trackers, trackers.itemIds),
+    rules: payee ? rulesForPayee(db, payee.name).length : storing('rules'),
+    trackers: storing('trackers'),
     planned: isCategory ? count(plannedItems, eq(plannedItems.categoryId, id)) : 0,
     recurring: using(recurringSeries),
     refunds: using(expectedRefunds),
-    savedFilters: naming(savedFilters, savedFilters.filter),
-    savedReports: naming(savedReports, savedReports.config),
-    notifications: naming(notificationRules, notificationRules.settings),
+    savedFilters: storing('savedFilters'),
+    savedReports: storing('savedReports'),
+    notifications: storing('notifications'),
   };
 }

@@ -19,6 +19,7 @@ import {
 } from '../../db/schema/index.ts';
 import type { ManualField } from '../../shared/lists.ts';
 import { nameKey } from '../../shared/names.ts';
+import type { Usage } from '../../shared/records.ts';
 import { fail } from './errors.ts';
 import { inIds } from './in-ids.ts';
 import { updateTransactions } from './transactions.ts';
@@ -33,8 +34,18 @@ import { updateTransactions } from './transactions.ts';
  * They return the ids to pass to `emit('transactions.changed')`.
  */
 
-/** Sub-categories stay where they are. Without a replacement, no planned item may be left. */
-export function reassignCategory(db: Db, from: string, to: string | null): string[] {
+/**
+ * Sub-categories stay where they are. Without a replacement, no planned item may be left.
+ *
+ * A filter with a category also finds what is under it. Give what does not come under `to` as
+ * `released`, and the filters go on finding that too.
+ */
+export function reassignCategory(
+  db: Db,
+  from: string,
+  to: string | null,
+  released: string[] = [],
+): string[] {
   if (from === to) return [];
   return db.transaction((tx) => {
     const isPlanned = eq(plannedItems.categoryId, from);
@@ -50,7 +61,7 @@ export function reassignCategory(db: Db, from: string, to: string | null): strin
     for (const table of [recurringSeries, expectedRefunds]) {
       tx.update(table).set({ categoryId }).where(eq(table.categoryId, from)).run();
     }
-    replaceStoredId(tx, from, to);
+    replaceStoredId(tx, from, to, released);
 
     const rows = tx
       .select({ id: transactions.id })
@@ -139,29 +150,51 @@ export function reassignTag(db: Db, from: string, to: string | null): string[] {
   });
 }
 
+interface StoredIds {
+  table: SQLiteTable;
+  column: SQLiteColumn;
+  isFilter?: boolean;
+  /** What `readUsage` counts a row as. A row with the id in two columns counts once. */
+  countedAs: StoredUse | 'not counted';
+}
+export type StoredUse = keyof Pick<
+  Usage,
+  'rules' | 'trackers' | 'savedFilters' | 'savedReports' | 'notifications'
+>;
+
 /** JSON columns in which features keep ids, always as whole values and never as keys. */
-const storedJson: { table: SQLiteTable; column: SQLiteColumn; isFilter?: boolean }[] = [
-  { table: rules, column: rules.conditions },
-  { table: rules, column: rules.actions },
-  { table: importBatches, column: importBatches.preview },
-  { table: importBatches, column: importBatches.changes },
-  { table: settings, column: settings.value },
-  { table: notificationRules, column: notificationRules.settings, isFilter: true },
-  { table: trackers, column: trackers.itemIds, isFilter: true },
-  { table: savedFilters, column: savedFilters.filter, isFilter: true },
-  { table: savedReports, column: savedReports.config, isFilter: true },
+export const storedIds: StoredIds[] = [
+  { table: rules, column: rules.conditions, countedAs: 'rules' },
+  { table: rules, column: rules.actions, countedAs: 'rules' },
+  // What an import would change or has changed is nothing the owner set up.
+  { table: importBatches, column: importBatches.preview, countedAs: 'not counted' },
+  { table: importBatches, column: importBatches.changes, countedAs: 'not counted' },
+  { table: settings, column: settings.value, countedAs: 'not counted' },
+  {
+    table: notificationRules,
+    column: notificationRules.settings,
+    isFilter: true,
+    countedAs: 'notifications',
+  },
+  { table: trackers, column: trackers.itemIds, isFilter: true, countedAs: 'trackers' },
+  { table: savedFilters, column: savedFilters.filter, isFilter: true, countedAs: 'savedFilters' },
+  { table: savedReports, column: savedReports.config, isFilter: true, countedAs: 'savedReports' },
 ];
 
+/** Whether the JSON in a column has the id anywhere. */
+export const holdsId = (column: SQLiteColumn, id: string) => sql`instr(${column}, ${id}) > 0`;
+
 /** The database does not check ids inside JSON, so nothing else keeps these up to date. */
-function replaceStoredId(db: Db, from: string, to: string | null) {
-  for (const { table, column, isFilter = false } of storedJson) {
+function replaceStoredId(db: Db, from: string, to: string | null, released: string[] = []) {
+  for (const { table, column, isFilter = false } of storedIds) {
+    const inList = [...(to ? [to] : []), ...(isFilter ? released : [])];
     const rows = db
       .select({ rowid: sql<number>`rowid`, value: sql<string>`${column}` })
       .from(table)
-      .where(sql`instr(${column}, ${from}) > 0`)
+      .where(holdsId(column, from))
       .all();
     for (const { rowid, value } of rows) {
-      const next = JSON.stringify(replaceId(JSON.parse(value), from, to, isFilter));
+      const next = JSON.stringify(replaceId(JSON.parse(value), { from, to, inList, isFilter }));
       db.update(table)
         .set({ [column.name]: sql`${next}` })
         .where(sql`rowid = ${rowid}`)
@@ -170,20 +203,28 @@ function replaceStoredId(db: Db, from: string, to: string | null) {
   }
 }
 
+interface IdChange {
+  from: string;
+  /** What comes instead where there is room for one id, and in a list. */
+  to: string | null;
+  inList: string[];
+  isFilter: boolean;
+}
+
 /**
  * Without a new id the old one is dropped. A filter that lost its last id would match everything,
  * so there it stays behind and matches nothing.
  */
-function replaceId(value: unknown, from: string, to: string | null, isFilter: boolean): unknown {
-  const isDropped = (item: unknown) => item === from && !to;
-  const replace = (item: unknown) => replaceId(item, from, to, isFilter);
+function replaceId(value: unknown, change: IdChange): unknown {
+  const { from, to, inList, isFilter } = change;
+  const replace = (item: unknown) => replaceId(item, change);
   if (value === from) return to ?? (isFilter ? from : null);
   if (Array.isArray(value)) {
     if (!value.includes(from)) return value.map(replace);
-    const items = [...new Set(value.filter((item) => !isDropped(item)).map(replace))];
+    const items = [...new Set(value.flatMap((item) => (item === from ? inList : [replace(item)])))];
     return items.length === 0 && isFilter ? [from] : items;
   }
   if (value === null || typeof value !== 'object') return value;
-  const entries = Object.entries(value).filter(([, item]) => isFilter || !isDropped(item));
+  const entries = Object.entries(value).filter(([, item]) => isFilter || to || item !== from);
   return Object.fromEntries(entries.map(([key, item]) => [key, replace(item)]));
 }

@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   expectedRefunds,
+  importBatches,
   notificationRules,
   recurringSeries,
   rules,
@@ -8,8 +9,16 @@ import {
   tags,
 } from '../../db/schema/index.ts';
 import { refuseTakenName } from './names.ts';
-import { addAccount, addCategory, addPayee, addTag, createTestDb } from './testing.ts';
-import { readUsage } from './usage.ts';
+import {
+  addAccount,
+  addCategory,
+  addPayee,
+  addTag,
+  addTransaction,
+  createTestDb,
+} from './testing.ts';
+import { updateTransactions } from './transactions.ts';
+import { countByTag, readUsage } from './usage.ts';
 
 it('counts the records that refer to a category, a payee or a tag', () => {
   const db = createTestDb();
@@ -37,6 +46,8 @@ it('counts the records that refer to a category, a payee or a tag', () => {
   db.insert(notificationRules)
     .values({ kind: 'large_expense', settings: { categoryIds: [categoryId] } })
     .run();
+  const preview = [{ categoryId, payeeId, tagIds: [tagId] }];
+  db.insert(importBatches).values({ source: 'file', status: 'preview', preview }).run();
 
   const used = (kind: 'category' | 'payee' | 'tag', id: string) =>
     Object.fromEntries(Object.entries(readUsage(db, kind, id)).filter(([, count]) => count > 0));
@@ -50,6 +61,43 @@ it('counts the records that refer to a category, a payee or a tag', () => {
   expect(used('tag', tagId)).toEqual({ rules: 1, savedFilters: 1 });
 });
 
+it('counts a rule once that has a record in its conditions and its actions', () => {
+  const db = createTestDb();
+  const { id } = addTag(db, 'Trip');
+  const conditions = { tagIds: [id] } as never;
+  db.insert(rules)
+    .values({ name: 'R', conditions, actions: { addTagIds: [id] } })
+    .run();
+  expect(readUsage(db, 'tag', id).rules).toBe(1);
+});
+
+it('counts transactions as the owner sees them: a split once, and no deleted ones', () => {
+  const db = createTestDb();
+  const accountId = addAccount(db).id;
+  const [categoryId, payeeId] = [addCategory(db, 'Food').id, addPayee(db, 'Grocer').id];
+  const [trip, gift] = [addTag(db, 'Trip').id, addTag(db, 'Gift').id];
+  const count = () => ({
+    category: readUsage(db, 'category', categoryId).transactions,
+    payee: readUsage(db, 'payee', payeeId).transactions,
+    tags: [trip, gift].map((id) => readUsage(db, 'tag', id).transactions),
+    byTag: [trip, gift].map((id) => countByTag(db).get(id) ?? 0),
+  });
+  const one = { accountId, amount: -3, payeeId };
+  addTransaction(db, { ...one, categoryId, tagIds: [trip] });
+  const split = addTransaction(db, {
+    ...one,
+    // On the whole and on a part, and in two parts.
+    tagIds: [trip],
+    parts: [
+      { amount: -1, categoryId, tagIds: [trip, gift] },
+      { amount: -2, categoryId, tagIds: [gift] },
+    ],
+  });
+  expect(count()).toEqual({ category: 2, payee: 2, tags: [2, 1], byTag: [2, 1] });
+  updateTransactions(db, [split.id], { deletedAt: '2026-03-11T00:00:00Z' }, 'manual');
+  expect(count()).toEqual({ category: 1, payee: 1, tags: [1, 0], byTag: [1, 0] });
+});
+
 it('takes names for the same that differ only by case, accents or space around them', () => {
   const db = createTestDb();
   const summer = addTag(db, 'Été');
@@ -58,4 +106,16 @@ it('takes names for the same that differ only by case, accents or space around t
   }
   expect(() => refuseTakenName(db, tags, 'Étés')).not.toThrow();
   expect(() => refuseTakenName(db, tags, 'ETE', { self: summer })).not.toThrow();
+  expect(() => refuseTakenName(db, tags, 'かき')).not.toThrow();
+  addTag(db, 'かぎ');
+  expect(() => refuseTakenName(db, tags, 'かき'), 'another word').not.toThrow();
+});
+
+it('lets two that differ by accents already be written differently, but not alike', () => {
+  const db = createTestDb();
+  const [accented, plain] = [addTag(db, 'Été'), addTag(db, 'Ete')];
+  expect(() => refuseTakenName(db, tags, 'ÉTÉ', { self: accented })).not.toThrow();
+  expect(() => refuseTakenName(db, tags, 'ETE', { self: plain })).not.toThrow();
+  expect(() => refuseTakenName(db, tags, 'ete', { self: accented })).toThrow('“Ete” already');
+  expect(() => refuseTakenName(db, tags, 'été', { self: plain })).toThrow('“Été” already');
 });
