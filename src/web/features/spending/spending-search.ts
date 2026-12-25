@@ -1,9 +1,9 @@
 import {
   type Comparison,
-  type ComparisonSpan,
   comparisons,
   comparisonsFor,
   currentSpan,
+  type PeriodComparison,
 } from '@/shared/comparison';
 import {
   type DateRange,
@@ -155,19 +155,38 @@ export function compareLabel(compare: Comparison, unit: PeriodUnit): string {
   }
 }
 
-/** Which dates a comparison stands for, for example "Apr 1 – 17, 2026" or "days 1 to 17". */
+/**
+ * Which dates a comparison stands for, for example "Apr 1 – 17, 2026", or "3 months, Feb 2026 to
+ * Apr 2026, days 1 to 17". An average can have fewer periods than its name says.
+ */
 export function comparedDates(
-  spans: readonly ComparisonSpan[],
   compare: Comparison,
   unit: PeriodUnit,
-  { range, isInProgress }: Pick<Spending, 'range' | 'isInProgress'>,
+  { range, isInProgress, comparison }: Pick<Spending, 'range' | 'isInProgress' | 'comparison'>,
 ): string {
-  const [first] = spans;
-  if (!first) return '';
-  if (compare === 'prior' || compare === 'last-year') return spanLabel(first.period, first);
-  const isFewer = spans.length !== averageCount(compare);
+  const { spans } = comparison;
+  const [latest, earliest] = [spans[0], spans.at(-1)];
+  if (!latest || !earliest) return '';
+  if (compare === 'prior' || compare === 'last-year') return spanLabel(latest.period, latest);
+  const names = [...new Set([earliest, latest].map(({ period }) => periodLabel(period)))];
   return [
-    ...(isFewer ? [`${spans.length} ${unit}${spans.length === 1 ? '' : 's'} with records`] : []),
+    ...(spans.length === averageCount(compare)
+      ? []
+      : [`${spans.length} ${unit}${spans.length === 1 ? '' : 's'}`]),
+    names.join(' to '),
     ...(isInProgress ? [`days 1 to ${daysInRange(range)}`] : []),
   ].join(', ');
+}
+
+/** Why a comparison has no amount. */
+export function missingText(
+  { missing }: PeriodComparison,
+  compare: Comparison,
+  unit: PeriodUnit,
+): string {
+  if (missing === 'first-of-year') return `This is the first ${unit} of its year`;
+  if (missing === 'not-begun') return `This ${unit} has not begun`;
+  return compare === 'prior' || compare === 'last-year'
+    ? 'There are no records from then'
+    : `The records cover none of these ${unit}s in full`;
 }

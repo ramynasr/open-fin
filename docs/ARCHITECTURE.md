@@ -244,9 +244,10 @@ goes through `refuseTakenName` from `src/server/lib/names.ts` first, which does 
 never refused: `payeeIdFor(db, name)` in `src/server/lib/payees.ts` finds the one with its key, or adds
 one.
 
-**Periods.** "Prior period" always comes from `priorRange` or `comparisonSpans`, which compare finished
+**Periods.** "Prior period" always comes from `priorRange` or `comparePeriod`, which compare finished
 periods whole and the one in progress with the same days of its counterpart; see "Comparing periods".
-Move a date with `addMonths` and a period key with `addPeriods`. Stored date ranges are a `DateRangeSpec`, resolved when read.
+Move a date with `addMonths` and a period key with `addPeriods`. Stored date ranges are a
+`DateRangeSpec`, resolved when read.
 
 **Hooks.** `src/server/lib/hooks.ts` lets a feature react to another without importing it. Call
 `registerListener` once in the feature's `routes.ts`, with a name and a phase; phases run in the
@@ -538,16 +539,22 @@ quarter or year, and `priorRange` in `dates.ts` for the ranges of a filter. Both
 ```ts
 const since = recordsBegin(db); // the day the records begin, or null
 currentSpan('2026-05', '2026-05-17'); // { from: '2026-05-01', to: '2026-05-17' }
-comparisonSpans('2026-05', 'prior', today(), since); // [{ period: '2026-04', from, to }]
+const { spans, partlySince, missing } = comparePeriod('2026-05', 'prior', today(), since);
 const before = averageOf(spans.map(amountIn)); // null without spans
-changeFrom(amount, before); // { amount, share }, or null when there is nothing to compare with
+changeFrom(amount, before, { isPartly: partlySince !== null }); // { amount, share }, or null
 ```
 
 - A `Comparison` is `prior`, `last-year`, `year-average` (the earlier periods of the same year),
   `average-3`, `-6` or `-12`, or `none`. `comparisonsFor(unit)` lists those that a length of period has.
 - Averages follow the rule too: day N of a month is compared with the average of the first N days.
-- A period without lines counts as zero, but one that was over before the records begin is left out.
-  With none left there is nothing to compare with, which is not the same as zero: say so on the page.
+- **Records that begin inside a period.** An average takes only the periods that the records cover from
+  their first day. Name the periods it did take. A single other period (`prior`, `last-year`) that is
+  covered only partly is still compared: show both amounts and the difference in money, but no
+  percentage, and say from which day there are records. `partlySince` is that day, and null otherwise.
+- A covered period without lines counts as zero.
+- Without spans there is nothing to compare with, which is not the same as zero. `missing` says why:
+  `no-records`, `first-of-year` for a `year-average` in January or the first quarter, or `not-begun` for
+  a period that is still to come. Say it on the page.
 
 ## Spending
 

@@ -185,6 +185,50 @@ it('compares with what is chosen, or with nothing', async () => {
   expect(texts(await table('Spending by category, CAD'))[0]).toBe('Food | $90.00 | 75.0%');
 });
 
+it('names the periods of an average, which are those that the records cover', async () => {
+  serve(base, '2026-03-01');
+  open('?compare=average-12');
+  expect((await card(/^Average of 12 months/)).textContent).toMatch(
+    /2 months, Mar 2026 to Apr 2026, days 1 to 17.*\$70\.00/,
+  );
+  cleanup();
+  serve(base, '2026-03-02');
+  open('?compare=average-12');
+  expect((await card(/^Average of 12 months/)).textContent).toMatch(
+    /1 month, Apr 2026, days 1 to 17.*\$140\.00/,
+  );
+  cleanup();
+  serve(base, '2026-04-02');
+  open('?compare=average-12');
+  expect((await card(/^Average of 12 months/)).textContent).toMatch(
+    /The records cover none of these months in full/,
+  );
+});
+
+it('gives no percentage against a period that the records cover only partly', async () => {
+  serve(base, '2026-04-02');
+  open();
+  expect((await card(/^Prior month/)).textContent).toMatch(/\$140\.00/);
+  const total = (await card(/^Total spent/)).textContent;
+  expect(total).toMatch(/Down \$20\.00/);
+  expect(total).not.toContain('%');
+  expect(
+    screen.getByText('Records begin on Apr 2, 2026, so this covers only part of that period.'),
+  ).toBeTruthy();
+  const [first, second] = texts(await table('Spending by category, CAD'));
+  expect(first).toBe('Food | $90.00 | 75.0% | $100.00 | Down $10.00');
+  // Nor is it new: there may have been some before the records.
+  expect(second).toBe('Uncategorised | $30.00 | 25.0% | $0.00 | Up $30.00');
+});
+
+it('says that the first month of a year has none before it to average', async () => {
+  serve(base);
+  open('?period=2026-01&compare=year-average');
+  expect((await card(/^Year-to-date average/)).textContent).toMatch(
+    /This is the first month of its year/,
+  );
+});
+
 it('says when there are no records to compare with', async () => {
   serve(base.slice(4), '2026-05-02');
   open();
@@ -285,6 +329,21 @@ it('opens the lines behind a row of the table, and none behind an empty one', as
   expect(search().bar).toBeUndefined();
 });
 
+it('opens lines directly in a category that has parts only in the other period', async () => {
+  // A year ago is before the twelve months of the chart.
+  serve([spent('2025-05-03', 700, [food, groceries]), spent('2026-05-02', 1000, [food])]);
+  open('?compare=last-year');
+  const grid = await table('Spending by category, CAD');
+  fireEvent.click(within(grid).getByRole('button', { name: 'Show parts of Food' }));
+  expect(texts(grid).slice(1, 3)).toEqual([
+    'Food, no sub-category | $10.00 | 100.0% | $0.00 | Up $10.00 (new)',
+    'Groceries | $0.00 | 0.0% | $7.00 | Down $7.00 (100.0%)',
+  ]);
+  fireEvent.click(within(grid).getByText('Food, no sub-category'));
+  const panel = await screen.findByRole('dialog', { name: 'Spending: Food, no sub-category' });
+  expect(await within(panel).findByText('1 line')).toBeTruthy();
+});
+
 it('draws how the total grew, and opens what was spent up to a day', async () => {
   serve(base);
   const { search } = open();
@@ -303,6 +362,88 @@ it('draws how the total grew, and opens what was spent up to a day', async () =>
   expect(await within(panel).findByText('2 lines')).toBeTruthy();
   expect(within(panel).getByText('May 1, 2026 to May 2, 2026')).toBeTruthy();
   expect(search().until).toBe('2026-05-02');
+});
+
+it('counts the days that only the other period has', async () => {
+  serve([...base, spent('2026-01-31', 700, [car])]);
+  open('?period=2026-02');
+  const chart = await screen.findByRole('figure', { name: 'Spending so far, day by day' });
+  const rows = within(chart).getAllByRole('row');
+  expect(rows).toHaveLength(32);
+  expect(rows.slice(28).map(({ textContent }) => textContent)).toEqual([
+    'Feb 28$0.00$0.00',
+    'Day 29No data$0.00',
+    'Day 30No data$0.00',
+    'Day 31No data$7.00',
+  ]);
+});
+
+it('draws a year week by week, up to its last day and to that of the other', async () => {
+  serve([...base, spent('2024-12-31', 900, [car]), spent('2024-01-01', 100, [car])], '2020-01-01');
+  const { search } = open('?period=2025');
+  const chart = await screen.findByRole('figure', { name: 'Spending so far, week by week' });
+  let rows = within(chart).getAllByRole('row');
+  // 53 weeks that end on December 31, and day 366 of the leap year before.
+  expect(rows).toHaveLength(1 + 53 + 1);
+  expect(rows[1]?.textContent).toBe('Jan 1$0.00$1.00');
+  expect(rows.at(-2)?.textContent).toBe('Dec 31$200.00$1.00');
+  expect(rows.at(-1)?.textContent).toBe('Day 366No data$10.00');
+  expect((await card(/^Prior year/)).textContent).toMatch(/\$10\.00/);
+  cleanup();
+
+  serve(base, '2020-01-01');
+  const now = open('?per=year');
+  const current = await screen.findByRole('figure', { name: 'Spending so far, week by week' });
+  rows = within(current).getAllByRole('row');
+  // The weeks end on the day reached, so that one of them has the total so far.
+  const today = rows.find(({ textContent }) => textContent?.startsWith('May 17')) as HTMLElement;
+  expect(today.textContent).toBe('May 17$320.00$200.00');
+  fireEvent.click(within(today).getByRole('button', { name: '$320.00' }));
+  const panel = await screen.findByRole('dialog', { name: 'Spending' });
+  expect(within(panel).getByText('Jan 1, 2026 to May 17, 2026')).toBeTruthy();
+  expect(await within(panel).findByText('$320.00', { selector: 'p *' })).toBeTruthy();
+  expect(now.search().until).toBe('2026-05-17');
+  expect(search().until).toBeUndefined();
+});
+
+it('asks for the lines of a figure, and for the list, with the filter of the page', async () => {
+  const asked = serve(base);
+  const linesAsked = () =>
+    asked
+      .filter((url) => url.startsWith('/api/reports/lines'))
+      .map((url) => Object.fromEntries(new URL(url, 'http://localhost').searchParams));
+  open(`?q=bakery&category=${food}`);
+  const grid = await table('Spending by category, CAD');
+  fireEvent.click(within(grid).getByText('Food'));
+  const panel = await screen.findByRole('dialog', { name: 'Spending: Food' });
+  await within(panel).findByText('$90.00', { selector: 'p *' });
+  const kept = { q: 'bakery', category: food };
+  expect(linesAsked()).toEqual([expect.objectContaining({ ...kept, period: '2026-05' })]);
+  fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  choose('List');
+  await waitFor(() => expect(linesAsked()).toHaveLength(2));
+  expect(linesAsked()[1]).toMatchObject({ ...kept, date: '2026-05-01..2026-05-17' });
+});
+
+it('offers the current year only while there are no records', async () => {
+  serve([], null);
+  open('?per=year');
+  await screen.findByRole('heading', { name: 'Nothing spent' });
+  fireEvent.click(screen.getByRole('combobox', { name: 'Year to show' }));
+  expect((await screen.findAllByRole('option')).map(({ textContent }) => textContent)).toEqual([
+    '2026',
+  ]);
+  cleanup();
+  serve(base, '2024-12-03');
+  open('?per=year');
+  await card(/^Prior year/);
+  fireEvent.click(screen.getByRole('combobox', { name: 'Year to show' }));
+  expect((await screen.findAllByRole('option')).map(({ textContent }) => textContent)).toEqual([
+    '2026',
+    '2025',
+    '2024',
+  ]);
 });
 
 it('links what needs sorting or a look to the register', async () => {

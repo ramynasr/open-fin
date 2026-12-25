@@ -7,15 +7,18 @@ import { DeltaBadge, type DeltaBadgeProps } from '@/web/components/delta-badge';
 import { Money, useAmountsHidden } from '@/web/components/money';
 import { shareText } from '@/web/features/reports/report-table';
 
-/** What `DeltaBadge` needs for a figure and the one it is compared with. More spending is bad news. */
-export function useChange(currency: Currency) {
+/**
+ * What `DeltaBadge` needs for a figure and the one it is compared with. More spending is bad news. With
+ * `isPartly`, records of the other period are not complete, and there is no percentage.
+ */
+export function useChange(currency: Currency, isPartly: boolean) {
   const isHidden = useAmountsHidden();
   return (amount: number, before: number | null): DeltaBadgeProps => {
-    const change = changeFrom(amount, before);
+    const change = changeFrom(amount, before, { isPartly });
     const share =
       change?.share != null
         ? shareText(Math.abs(change.share))
-        : before === 0 && amount > 0 && 'new';
+        : !isPartly && before === 0 && amount > 0 && 'new';
     return {
       change: change?.amount ?? null,
       formatValue: (value) => (isHidden ? '••••' : formatMoney(value, currency)),
@@ -32,6 +35,8 @@ interface SpendingTableProps {
   heading: string;
   /** What the period is compared with. Null for nothing. */
   comparedWith: string | null;
+  /** Whether there are records of only a part of that. */
+  isPartly: boolean;
   isByTag: boolean;
   onOpenGroup: (key: string) => void;
 }
@@ -42,11 +47,12 @@ export function SpendingTable({
   label,
   heading,
   comparedWith,
+  isPartly,
   isByTag,
   onOpenGroup,
 }: SpendingTableProps) {
   const { currency, groups, total, compared } = section;
-  const change = useChange(currency);
+  const change = useChange(currency, isPartly);
   const money = (amount: number) => <Money amount={amount} currency={currency} />;
   const columns: DataColumn<SpendingGroup>[] = [
     { id: 'name', header: heading, value: ({ name }) => name, width: 220, footer: 'Total' },

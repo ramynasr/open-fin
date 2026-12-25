@@ -116,7 +116,7 @@ describe('the period', () => {
 describe('the comparison', () => {
   const compared = (query: Partial<SpendingQuery>, options = {}) => {
     const found = build(lines, query, options);
-    return [cad(found).compared, found.spans.map(({ from, to }) => `${from}..${to}`)];
+    return [cad(found).compared, found.comparison.spans.map(({ from, to }) => `${from}..${to}`)];
   };
 
   it('takes the same days of the other period', () => {
@@ -130,8 +130,19 @@ describe('the comparison', () => {
   it('counts a period without lines in an average, but none from before the records', () => {
     // 150 in April, nothing by 17 March, nothing in February.
     expect(compared({ compare: 'average-3' })[0]).toBe(50);
-    expect(compared({ compare: 'average-3' }, { since: '2026-03-02' })[0]).toBe(75);
+    expect(compared({ compare: 'average-3' }, { since: '2026-02-20' })[0]).toBe(75);
+    // March is covered only from its second day.
+    expect(compared({ compare: 'average-3' }, { since: '2026-03-02' })[0]).toBe(150);
     expect(compared({}, { since: '2026-05-01' })).toEqual([null, []]);
+    // A single other period is compared all the same, and known to be covered only partly.
+    expect(compared({}, { since: '2026-04-02' })).toEqual([150, ['2026-04-01..2026-04-17']]);
+    expect(build(lines, {}, { since: '2026-04-02' }).comparison.partlySince).toBe('2026-04-02');
+  });
+
+  it('is nothing for a period that has not begun', () => {
+    const { comparison } = build(lines, { period: '2026-06' });
+    expect(comparison).toEqual({ spans: [], partlySince: null, missing: 'not-begun' });
+    expect(compared({ period: '2026-06' })).toEqual([null, []]);
   });
 
   it('is there for each group and its parts, also for one with nothing now', () => {

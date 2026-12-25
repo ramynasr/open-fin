@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { seedBase } from '../../../db/seed/base.ts';
 import { randomFor } from '../../../db/seed/index.ts';
-import { comparisonSpans, comparisons } from '../../../shared/comparison.ts';
+import { comparePeriod, comparisons } from '../../../shared/comparison.ts';
 import { addPeriods, type DateRange, periodOf, today } from '../../../shared/dates.ts';
 import type { Report } from '../../../shared/reports.ts';
 import { type Spending, type SpendingGroup, spendingGroupings } from '../../../shared/spending.ts';
@@ -73,8 +73,9 @@ describe.each(periods)('the total of %s', (period) => {
   );
 
   it.each(comparisons)('is compared with what separate SQL gives for "%s"', async (compare) => {
-    const { spans, current } = await spending(`period=${period}&compare=${compare}`);
-    expect(spans).toEqual(comparisonSpans(period, compare, today(), recordsBegin(db)));
+    const { comparison, current } = await spending(`period=${period}&compare=${compare}`);
+    expect(comparison).toEqual(comparePeriod(period, compare, today(), recordsBegin(db)));
+    const { spans } = comparison;
     for (const { currency, compared, groups } of current.currencies) {
       const sums = spans.map(({ from, to }) => Number(spentBetween(from, to)[currency] ?? 0));
       const average = sums.reduce((sum, amount) => sum + amount, 0) / sums.length;
@@ -103,7 +104,8 @@ it('gives the parts of a category as separate SQL does, now and before', async (
   let [direct, onlyBefore] = [0, 0];
   for (const period of periods) {
     for (const compare of ['prior', 'last-year', 'average-3'] as const) {
-      const { range, spans, current } = await spending(`period=${period}&compare=${compare}`);
+      const { range, comparison, current } = await spending(`period=${period}&compare=${compare}`);
+      const { spans } = comparison;
       for (const { currency, groups } of current.currencies) {
         const check = (group: SpendingGroup) => {
           const about = `${period}, ${compare}, ${currency}: ${group.name}`;
@@ -162,11 +164,16 @@ it('leaves out what is excluded from reports, and what is dated after today', as
 });
 
 it('answers without any records', async () => {
-  const { current, history, spans, since } = await get<Spending>(
+  const { current, history, comparison, since } = await get<Spending>(
     'spending?period=2026-05',
     testApp().app,
   );
-  expect([current.currencies, history.currencies, spans, since]).toEqual([[], [], [], null]);
+  expect([current.currencies, history.currencies, comparison.missing, since]).toEqual([
+    [],
+    [],
+    'no-records',
+    null,
+  ]);
 });
 
 it.each([

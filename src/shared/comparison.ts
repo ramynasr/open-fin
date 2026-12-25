@@ -10,7 +10,7 @@ import {
 /**
  * What a period is compared with. One rule holds for all of them: a finished period is compared with
  * whole periods, and one in progress on its day N with the first N days of the others. The day is
- * always given by the caller.
+ * always given by the caller. An average takes only periods that the records cover from their first day.
  */
 export const comparisons = [
   'prior',
@@ -65,21 +65,51 @@ function periodsOf(period: string, comparison: Comparison): string[] {
   }
 }
 
+/** What to compare a period with, and what the owner has to know about it. */
+export interface PeriodComparison {
+  /** One, or several to take the average of, latest first. */
+  spans: ComparisonSpan[];
+  /**
+   * The day the records begin, when that is inside the one period compared with. Show both amounts and
+   * their difference then, but no percentage, and say from which day there are records.
+   */
+  partlySince: string | null;
+  /** Why there are no spans. Null when there are, or when none were asked for. */
+  missing: 'not-begun' | 'first-of-year' | 'no-records' | null;
+}
+
 /**
- * What to compare a period with: one span, or several to take the average of. Periods that were over
- * before the records begin, on the day `since`, are left out, because nothing was kept then. A later
- * one without lines stays, and counts as zero. None are left when there is nothing to compare with.
+ * What to compare a period with on the day `on`, when the records begin on the day `since`.
+ *
+ * - An average leaves out periods that the records do not cover from their first day. A later one
+ *   without lines stays, and counts as zero.
+ * - A single other period is left out only when it was over before the records begin.
+ * - A period that has not begun is compared with nothing.
  */
-export function comparisonSpans(
+export function comparePeriod(
   period: string,
   comparison: Comparison,
   on: string,
   since: string | null,
-): ComparisonSpan[] {
+): PeriodComparison {
+  const nothing = (missing: PeriodComparison['missing']) => ({
+    spans: [],
+    partlySince: null,
+    missing,
+  });
+  if (comparison === 'none') return nothing(null);
+  if (periodRange(period).from > on) return nothing('not-begun');
+  const periods = periodsOf(period, comparison);
+  if (periods.length === 0) return nothing('first-of-year');
+
   const { to } = currentSpan(period, on);
-  return periodsOf(period, comparison)
+  const isAverage = comparison !== 'prior' && comparison !== 'last-year';
+  const spans = periods
     .map((key) => ({ period: key, ...sameDays(key, to, on) }))
-    .filter((span) => since !== null && span.to >= since);
+    .filter((span) => since !== null && since <= (isAverage ? span.from : span.to));
+  const [first] = spans;
+  if (!first) return nothing('no-records');
+  return { spans, partlySince: since && since > first.from ? since : null, missing: null };
 }
 
 /** The average of amounts in minor units, one for each span. Null when there are none. */
@@ -91,13 +121,26 @@ export const averageOf = (amounts: readonly number[]): number | null =>
 export interface Change {
   /** Minor units. Above zero when there is more now. */
   amount: number;
-  /** Hundredths of a percent of what it is compared with. Null when that is zero or less. */
+  /**
+   * Hundredths of a percent of what it is compared with. Null when that is zero or less, or has records
+   * of only a part of its days.
+   */
   share: number | null;
 }
 
-/** How an amount differs from the one it is compared with. Null when there is none. */
-export function changeFrom(amount: number, before: number | null): Change | null {
+/**
+ * How an amount differs from the one it is compared with. Null when there is none. Set `isPartly` when
+ * `partlySince` of the comparison is.
+ */
+export function changeFrom(
+  amount: number,
+  before: number | null,
+  { isPartly = false }: { isPartly?: boolean } = {},
+): Change | null {
   if (before === null) return null;
   const change = amount - before;
-  return { amount: change, share: before > 0 ? Math.round((change * 10_000) / before) : null };
+  return {
+    amount: change,
+    share: before > 0 && !isPartly ? Math.round((change * 10_000) / before) : null,
+  };
 }

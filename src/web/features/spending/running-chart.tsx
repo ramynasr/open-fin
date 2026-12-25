@@ -1,4 +1,4 @@
-import { addDays } from '@/shared/dates';
+import { addDays, daysInRange, periodRange } from '@/shared/dates';
 import { formatMoney } from '@/shared/money';
 import type { SpendingSection } from '@/shared/spending';
 import { LineSeries } from '@/web/components/charts/charts';
@@ -7,8 +7,8 @@ import { useAmountsHidden } from '@/web/components/money';
 interface RunningChartProps {
   label: string;
   section: SpendingSection;
-  /** The first day of the period. */
-  from: string;
+  /** The key of the period. */
+  period: string;
   /** The name of the period, and of what it is compared with. */
   names: { current: string; compared: string };
   /** Opens what was spent up to and including a day. */
@@ -24,14 +24,18 @@ const dayText = new Intl.DateTimeFormat('en-CA', {
 });
 
 /** How the total of a period grew, beside the one it is compared with. */
-export function RunningChart({ label, section, from, names, onSelect }: RunningChartProps) {
+export function RunningChart({ label, section, period, names, onSelect }: RunningChartProps) {
   const isHidden = useAmountsHidden();
   const { currency, running } = section;
+  const { from, to } = periodRange(period);
+  const ownDays = daysInRange({ from, to });
   const today = running.current.findLastIndex((amount) => amount !== null);
-  // Weeks end on the day reached, so that the last figure is the total.
-  const shown = running.current.flatMap((_, day) =>
-    running.current.length <= dailyUpTo || (day - today) % 7 === 0 ? [day] : [],
-  );
+  // Weeks end on the day reached, so that one of them has the total. The other line ends on the last day.
+  const isShown = (day: number) =>
+    running.current.length <= dailyUpTo ||
+    (day - today) % 7 === 0 ||
+    day === running.current.length - 1;
+  const shown = running.current.flatMap((_, day) => (isShown(day) ? [day] : []));
   const pick = (amounts: readonly (number | null)[]) => shown.map((day) => amounts[day] ?? null);
   const format = (cents: boolean) => (amount: number) =>
     isHidden ? '••••' : formatMoney(amount, currency, { cents });
@@ -45,7 +49,9 @@ export function RunningChart({ label, section, from, names, onSelect }: RunningC
       label={label}
       periods={shown.map((index) => {
         const day = addDays(from, index);
-        return { key: day, label: dayText.format(new Date(day)) };
+        // The other period can be longer, and those days are not in this one.
+        const isOwn = index < ownDays;
+        return { key: day, label: isOwn ? dayText.format(new Date(day)) : `Day ${index + 1}` };
       })}
       lines={[
         { key: 'current', label: names.current, color: 'blue', values: pick(running.current) },

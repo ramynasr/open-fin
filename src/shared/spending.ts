@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import {
   averageOf,
-  type ComparisonSpan,
-  comparisonSpans,
+  comparePeriod,
   comparisons,
   currentSpan,
   isInProgress,
+  type PeriodComparison,
 } from './comparison.ts';
 import { addPeriods, type DateRange, daysInRange, periodRange, periodUnit } from './dates.ts';
 import type { LedgerLine } from './ledger.ts';
@@ -62,8 +62,8 @@ export interface Spending {
   /** Up to today while the period is in progress. */
   range: DateRange;
   isInProgress: boolean;
-  /** What it is compared with: none, one, or several to take the average of. */
-  spans: ComparisonSpan[];
+  /** What it is compared with, or why there is nothing. */
+  comparison: PeriodComparison;
   /** The day the records begin. Null without any. */
   since: string | null;
   /** The spending report of the period. */
@@ -98,7 +98,7 @@ export function spendingRange(
   since: string | null,
 ): DateRange {
   const range = historyRange(period, on);
-  const earliest = comparisonSpans(period, compare, on, since).at(-1);
+  const earliest = comparePeriod(period, compare, on, since).spans.at(-1);
   return earliest && earliest.from < range.from ? { ...range, from: earliest.from } : range;
 }
 
@@ -153,7 +153,8 @@ export function buildSpending(
   const { period, compare } = query;
   const config = spendingConfig(query);
   const range = currentSpan(period, on);
-  const spans = comparisonSpans(period, compare, on, since);
+  const comparison = comparePeriod(period, compare, on, since);
+  const { spans } = comparison;
   const current = buildReport(lines, config, records, range);
   const history = buildReport(lines, config, records, historyRange(period, on));
   const before = spans.map((span) => buildReport(lines, config, records, span));
@@ -173,7 +174,7 @@ export function buildSpending(
   return {
     range,
     isInProgress: isInProgress(period, on),
-    spans,
+    comparison,
     since,
     history,
     current: {

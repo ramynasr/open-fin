@@ -26,6 +26,7 @@ import {
   groupingLabels,
   periodLabel,
 } from '@/web/features/reports/report-search';
+import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { type OwnParams, useUrlFilter } from '@/web/lib/url-filter';
 import { useSpending } from './queries';
@@ -35,6 +36,7 @@ import {
   comparedDates,
   compareLabel,
   groupTarget,
+  missingText,
   nothingOpen,
   openFigure,
   readSearch,
@@ -92,7 +94,7 @@ export function SpendingPage() {
         <LoadingState label="Loading your spending" />
       )}
       <LinesPanel
-        title={open ? drillTitle(open.drill, data?.history, 'Spending') : ''}
+        title={open ? titleOf(open.drill, data) : ''}
         config={spendingConfig(query)}
         filter={open ? withDates(filter, open.dates) : filter}
         drill={open?.drill ?? null}
@@ -100,6 +102,15 @@ export function SpendingPage() {
       />
     </PageShell>
   );
+}
+
+/** The groups of the period have parts that the twelve periods can be without, and the other way round. */
+function titleOf(drill: Drill, spending: Spending | undefined): string {
+  const unnamed = drillTitle({ ...drill, group: undefined }, undefined, 'Spending');
+  const titles = [spending?.current, spending?.history].map((report) =>
+    drillTitle(drill, report, 'Spending'),
+  );
+  return titles.find((title) => title !== unnamed) ?? unnamed;
 }
 
 interface SectionProps {
@@ -112,13 +123,13 @@ interface SectionProps {
 
 function CurrencySection({ state, spending, section, show }: SectionProps) {
   const { query, unit, filter, view } = state;
-  const { range, spans, current } = spending;
+  const { range, comparison: other, current } = spending;
   const { currency, total, compared } = section;
-  const change = useChange(currency)(total.amount, compared);
+  const change = useChange(currency, other.partlySince !== null)(total.amount, compared);
   const suffix = current.currencies.length > 1 ? `, ${currency}` : '';
   const isCompared = query.compare !== 'none';
   const comparison = compareLabel(query.compare, unit);
-  const dates = comparedDates(spans, query.compare, unit, spending);
+  const dates = comparedDates(query.compare, unit, spending);
   return (
     <section aria-label={currencyNames[currency]} className="space-y-5">
       {suffix && <h2 className="text-lg">{currencyNames[currency]}</h2>}
@@ -134,12 +145,20 @@ function CurrencySection({ state, spending, section, show }: SectionProps) {
               label={dates ? `${comparison}, ${dates}` : comparison}
               value={
                 compared === null ? (
-                  <span className="text-sm font-normal">There are no records from then</span>
+                  <span className="text-sm font-normal whitespace-normal">
+                    {missingText(other, query.compare, unit)}
+                  </span>
                 ) : (
                   <Money amount={compared} currency={currency} />
                 )
               }
             />
+          )}
+          {other.partlySince && (
+            <p className="px-1 text-xs text-muted-foreground">
+              Records begin on {formatDate(other.partlySince)}, so this covers only part of that
+              period.
+            </p>
           )}
           <Callouts section={section} period={query.period} filter={withDates(filter, range)} />
         </div>
@@ -147,7 +166,7 @@ function CurrencySection({ state, spending, section, show }: SectionProps) {
           <RunningChart
             label={`Spending so far, ${unit === 'year' ? 'week by week' : 'day by day'}${suffix}`}
             section={section}
-            from={range.from}
+            period={query.period}
             names={{ current: periodLabel(query.period), compared: comparison }}
             onSelect={(day) => show(openFigure({ currency }, day))}
           />
@@ -163,6 +182,7 @@ function CurrencySection({ state, spending, section, show }: SectionProps) {
             label={`Spending by ${query.by}, ${currency}`}
             heading={groupingLabels[query.by]}
             comparedWith={isCompared ? comparison : null}
+            isPartly={other.partlySince !== null}
             isByTag={query.by === 'tag'}
             onOpenGroup={(key) => show(groupTarget(currency, key))}
           />

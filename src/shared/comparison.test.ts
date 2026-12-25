@@ -3,7 +3,7 @@ import {
   averageOf,
   type Comparison,
   changeFrom,
-  comparisonSpans,
+  comparePeriod,
   comparisonsFor,
   currentSpan,
   isInProgress,
@@ -11,7 +11,7 @@ import {
 import { addPeriods, priorRange } from './dates.ts';
 
 const spans = (period: string, comparison: Comparison, on: string, since = '2000-01-01') =>
-  comparisonSpans(period, comparison, on, since).map(({ from, to }) => `${from}..${to}`);
+  comparePeriod(period, comparison, on, since).spans.map(({ from, to }) => `${from}..${to}`);
 
 describe('the period itself', () => {
   it('runs to today while it is in progress, and is whole once it is over', () => {
@@ -108,27 +108,90 @@ describe('averages', () => {
     expect(spans('2026', 'year-average', '2026-01-10')).toEqual([]);
   });
 
-  it('leave out what was over before the records begin, but not a period without lines', () => {
-    expect(spans('2026-05', 'average-6', '2026-05-17', '2026-03-09')).toEqual([
-      '2026-04-01..2026-04-17',
-      '2026-03-01..2026-03-17',
-    ]);
-    // Up to the 17th there was nothing yet.
-    expect(spans('2026-05', 'average-6', '2026-05-17', '2026-03-20')).toHaveLength(1);
-    expect(spans('2026-05', 'prior', '2026-05-17', '2026-05-02')).toEqual([]);
-    expect(comparisonSpans('2026-05', 'average-3', '2026-05-17', null)).toEqual([]);
+  it('take only periods that the records cover from their first day', () => {
+    const april = '2026-04-01..2026-04-17';
+    const march = '2026-03-01..2026-03-17';
+    expect(spans('2026-05', 'average-6', '2026-05-17', '2026-03-01')).toEqual([april, march]);
+    expect(spans('2026-05', 'average-6', '2026-05-17', '2026-03-02')).toEqual([april]);
+    expect(spans('2026-05', 'average-6', '2026-05-17', '2026-02-28')).toEqual([april, march]);
+    expect(spans('2026-04', 'year-average', '2026-05-17', '2026-01-02')).toHaveLength(2);
+    // What is left is covered in full, so its share of the average can be trusted.
+    expect(comparePeriod('2026-05', 'average-6', '2026-05-17', '2026-03-02')).toMatchObject({
+      partlySince: null,
+      missing: null,
+    });
+    expect(comparePeriod('2026-05', 'average-6', '2026-05-17', '2026-04-02')).toEqual({
+      spans: [],
+      partlySince: null,
+      missing: 'no-records',
+    });
+  });
+
+  it('count a period without lines as zero', () => {
     expect(averageOf([300, 0, 0])).toBe(100);
     expect(averageOf([10, 0, 0])).toBe(3);
     expect(averageOf([])).toBeNull();
   });
 });
 
-it('compares with nothing when asked to', () => {
-  expect(spans('2026-05', 'none', '2026-05-17')).toEqual([]);
+describe('one other period that the records cover only partly', () => {
+  it.each(['prior', 'last-year'] as const)(
+    'is still compared, with the day they begin: %s',
+    (kind) => {
+      const [other, day] = kind === 'prior' ? ['2026-04', '2026-04-03'] : ['2025-05', '2025-05-03'];
+      const partly = comparePeriod('2026-05', kind, '2026-05-17', day);
+      expect(partly).toEqual({
+        spans: [{ period: other, from: `${other}-01`, to: `${other}-17` }],
+        partlySince: day,
+        missing: null,
+      });
+      // From its first day on it is covered, and up to the 17th there is nothing yet on the 18th.
+      expect(comparePeriod('2026-05', kind, '2026-05-17', `${other}-01`).partlySince).toBeNull();
+      expect(comparePeriod('2026-05', kind, '2026-05-17', `${other}-18`)).toEqual({
+        spans: [],
+        partlySince: null,
+        missing: 'no-records',
+      });
+    },
+  );
+});
+
+describe('why there is nothing to compare with', () => {
+  const missing = (period: string, comparison: Comparison, since: string | null = '2000-01-01') => {
+    const found = comparePeriod(period, comparison, '2026-05-17', since);
+    expect(found.missing === null).toBe(found.spans.length > 0 || comparison === 'none');
+    return found.missing;
+  };
+
+  it('is told, unless nothing was asked for', () => {
+    expect(missing('2026-05', 'none')).toBeNull();
+    expect(missing('2026-05', 'none', null)).toBeNull();
+    expect(missing('2026-05', 'prior')).toBeNull();
+    expect(missing('2026-05', 'prior', null)).toBe('no-records');
+    expect(missing('2026-05', 'average-3', null)).toBe('no-records');
+    expect(missing('2026-05', 'prior', '2026-05-02')).toBe('no-records');
+  });
+
+  it('is that the period is the first of its year, for the average of the year so far', () => {
+    expect(missing('2026-01', 'year-average')).toBe('first-of-year');
+    expect(missing('2025-Q1', 'year-average', null)).toBe('first-of-year');
+    expect(missing('2026-02', 'year-average')).toBeNull();
+  });
+
+  it('is that the period has not begun, whatever it would be compared with', () => {
+    // Its own days are still to come, so any other period would look like a lot.
+    for (const period of ['2026-06', '2026-Q3', '2027']) {
+      for (const comparison of comparisonsFor('month')) {
+        if (comparison === 'none') continue;
+        expect(missing(period, comparison), `${period}, ${comparison}`).toBe('not-begun');
+      }
+    }
+    expect(missing('2026-Q2', 'prior')).toBeNull();
+  });
 });
 
 it('names the period of each span', () => {
-  const found = comparisonSpans('2026-Q1', 'average-3', '2026-02-01', '2000-01-01');
+  const found = comparePeriod('2026-Q1', 'average-3', '2026-02-01', '2000-01-01').spans;
   expect(found.map(({ period }) => period)).toEqual(['2025-Q4', '2025-Q3', '2025-Q2']);
   expect(found[0]?.period).toBe(addPeriods('2026-Q1', -1));
 });
@@ -147,4 +210,6 @@ it('gives a change with its share of what it is compared with', () => {
   expect(changeFrom(300, 0)).toEqual({ amount: 300, share: null });
   expect(changeFrom(300, -100)).toEqual({ amount: 400, share: null });
   expect(changeFrom(300, null)).toBeNull();
+  // Records of a part of the other period are no base either.
+  expect(changeFrom(600, 400, { isPartly: true })).toEqual({ amount: 200, share: null });
 });
