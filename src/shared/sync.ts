@@ -30,8 +30,8 @@ export const linkUpdate = z
   .strictObject({
     /** The bank reports what is owed as a positive balance. */
     invertBalance: z.boolean(),
-    /** The owner agrees with the first rows and the balance, seen for this account of theirs. */
-    checkedFor: idSchema,
+    /** The owner agrees with the rows and the balance they saw: the `reading` of `WaitingRows`. */
+    checkedFor: z.string().min(1).max(10_000),
   })
   .partial();
 export type LinkUpdate = z.infer<typeof linkUpdate>;
@@ -63,6 +63,8 @@ export const syncErrorCodes = [
   'unexpected',
   /** Those below come with an answer, and are about some of it. */
   'missing',
+  /** The bank says another currency than the account here has. */
+  'currency',
   'incomplete',
   'bank',
   'notice',
@@ -78,7 +80,10 @@ export interface SyncProblem {
 
 /** A row as the bank has it, waiting to be imported. */
 export interface SyncRow {
-  /** The provider's id. Unique within its account only. */
+  /**
+   * The provider's id, unique within the account at the bank. Once stored it begins with the host and
+   * that account, and is unique everywhere.
+   */
   externalId: string;
   /** The day the bank posted it; for a pending row, the day it was made. */
   date: string;
@@ -111,6 +116,11 @@ export interface SyncLink {
   /** As the provider writes it, which may be one that Open Fin does not have. */
   currency: string | null;
   account: { id: string; name: string } | null;
+  /**
+   * What the owner has to look at: the bank says another currency than the account here has, or the
+   * ids are those of another provider since the connection was linked again.
+   */
+  problem: 'currency' | 'provider' | null;
   /** Rows that wait to be imported. */
   waiting: number;
   /** The owner has not yet agreed with what came for this account. */
@@ -156,4 +166,6 @@ export interface WaitingRows {
   balance: { date: string; bank: number; local: number | null } | null;
   invertBalance: boolean;
   needsCheck: boolean;
+  /** How all this was read. Agree with it by sending it back as `checkedFor`. */
+  reading: string;
 }

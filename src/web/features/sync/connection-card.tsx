@@ -15,9 +15,16 @@ export type Ask = (
 
 const statusText = { active: 'Connected', needs_relink: 'Needs a new link', paused: 'Paused' };
 
+type Props = {
+  connection: SyncConnection;
+  /** The host, told apart from other connections to the same one. */
+  name: string;
+  ask: Ask;
+};
+
 /** One connection: its state, the accounts at the bank and what earlier syncs did. */
-export function ConnectionCard({ connection, ask }: { connection: SyncConnection; ask: Ask }) {
-  const { host, status, links, runs, budget, lastSyncedAt } = connection;
+export function ConnectionCard({ connection, name, ask }: Props) {
+  const { status, links, runs, budget, lastSyncedAt } = connection;
   const card = useRef<HTMLElement>(null);
   const sync = useSync(connection);
   const findAccounts = useFindAccounts(connection);
@@ -27,13 +34,13 @@ export function ConnectionCard({ connection, ask }: { connection: SyncConnection
     <section
       ref={card}
       tabIndex={-1}
-      aria-label={host}
+      aria-label={name}
       className="rounded-xl border bg-card outline-none"
     >
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3 px-4 py-4 sm:px-5">
         <div className="min-w-0 flex-1 basis-56 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-base break-all">{host}</h2>
+            <h2 className="text-base break-all">{name}</h2>
             <Badge variant={status === 'active' ? 'secondary' : 'destructive'}>
               {statusText[status]}
             </Badge>
@@ -52,7 +59,7 @@ export function ConnectionCard({ connection, ask }: { connection: SyncConnection
             <RefreshCw aria-hidden />
             {isSyncing ? 'Syncing…' : 'Sync now'}
           </Button>
-          <RowMenu name={host}>
+          <RowMenu name={name}>
             <RowAction
               disabled={findAccounts.isPending || budget.left === 0}
               onClick={() => findAccounts.mutate()}
@@ -121,8 +128,9 @@ function Budget({ budget: { left, limit, freeAt } }: Pick<SyncConnection, 'budge
   }
   return (
     <p className="text-xs">
-      All {limit} requests are used up. {freeAt && `The next one is free ${formatMoment(freeAt)}.`}{' '}
-      The daily sync goes on.
+      All {limit} requests are used up. The daily sync goes on
+      {/* The time ends with a full stop of its own: “11:25 a.m.” */}
+      {freeAt ? `, and you can sync again from ${formatMoment(freeAt)}` : '.'}
     </p>
   );
 }
@@ -171,7 +179,8 @@ function Trouble({
 const isSupported = ({ currency }: SyncLink) => currency === 'CAD' || currency === 'USD';
 
 function LinkRow({ link, ask }: { link: SyncLink; ask: Ask }) {
-  const { id: linkId, name, institution, currency, account, waiting, needsCheck } = link;
+  const { id: linkId, name, institution, currency, account, problem, waiting, needsCheck } = link;
+  const rows = plural(waiting, 'row');
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-5">
       <div className="min-w-0 flex-1 basis-56">
@@ -182,23 +191,31 @@ function LinkRow({ link, ask }: { link: SyncLink; ask: Ask }) {
         <div className={account ? undefined : 'text-muted-foreground'}>
           {account ? `Goes to ${account.name}` : isSupported(link) ? 'Left out' : noCurrency}
         </div>
+        {account && problem && (
+          <p className="mt-1 flex gap-2">
+            <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
+            {problem === 'currency'
+              ? `Your bank says ${currency} now, and ${account.name} is in another currency. Nothing more is saved until you choose again.`
+              : `This connection leads to another provider now, so this may be a different account. ${
+                  needsCheck ? 'Check what came.' : 'Sync, then check what comes.'
+                }`}
+          </p>
+        )}
       </div>
-      {isSupported(link) && (
+      {(isSupported(link) || account) && (
         <div className="flex flex-wrap gap-2">
-          {waiting > 0 && (
+          {(waiting > 0 || needsCheck) && (
             <Button
               variant={needsCheck ? 'default' : 'outline'}
               className="max-md:h-10"
-              aria-label={`${needsCheck ? 'Check' : 'See'} ${plural(waiting, 'row')} of ${name}`}
+              aria-label={`${needsCheck ? 'Check' : 'See'} ${waiting > 0 ? rows : 'the balance'} of ${name}`}
               onClick={() => ask({ name: 'waiting', linkId })}
             >
-              {needsCheck
-                ? `Check ${plural(waiting, 'row')}…`
-                : `${plural(waiting, 'row')} waiting`}
+              {needsCheck ? `Check ${waiting > 0 ? rows : 'the balance'}…` : `${rows} waiting`}
             </Button>
           )}
           <Button
-            variant="outline"
+            variant={problem === 'currency' ? 'default' : 'outline'}
             className="max-md:h-10"
             aria-label={`${account ? 'Change' : 'Choose'} the account for ${name}`}
             onClick={() => ask({ name: 'map', linkId })}
@@ -233,7 +250,8 @@ function RunItem({ run }: { run: SyncRun }) {
         {runText[status]} · {formatMoment(startedAt)}
       </div>
       <div className="text-xs text-muted-foreground">{facts.filter(Boolean).join(' · ')}</div>
-      {errors.map(({ message }) => (
+      {/* Two accounts can have the same problem. */}
+      {[...new Set(errors.map(({ message }) => message))].map((message) => (
         <p key={message} className="text-xs break-words">
           {message}
         </p>

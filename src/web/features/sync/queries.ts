@@ -76,12 +76,12 @@ export function useFindAccounts({ id, links }: SyncConnection) {
   });
 }
 
-export function useDeleteConnection({ id, host }: SyncConnection) {
+export function useDeleteConnection({ id }: SyncConnection, name: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => send(api.sync.connections[':id'].$delete({ param: { id } })),
     onSuccess: () => {
-      toast.success(`The connection to ${host} is deleted`);
+      toast.success(`The connection to ${name} is deleted`);
       client.setQueryData(
         connectionsQuery.queryKey,
         (old) => old && { ...old, connections: old.connections.filter((one) => one.id !== id) },

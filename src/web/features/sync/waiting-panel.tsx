@@ -16,12 +16,14 @@ const ROWS_SHOWN = 50;
 
 /** What waits for one account. The first time, the owner says whether it is right. */
 export function WaitingPanel({ link, open, onOpenChange }: DialogProps & { link: SyncLink }) {
-  const { data, isError, refetch } = useQuery({ ...waitingQuery(link.id), enabled: open });
+  const { data, isError, isFetching, refetch } = useQuery({
+    ...waitingQuery(link.id),
+    enabled: open,
+  });
   const update = useUpdateLink(link.id);
-  const accountId = link.account?.id;
   const agree = () =>
     update.mutate(
-      { checkedFor: accountId },
+      { checkedFor: data?.reading },
       {
         onSuccess: () => {
           onOpenChange(false);
@@ -61,7 +63,8 @@ export function WaitingPanel({ link, open, onOpenChange }: DialogProps & { link:
               account are trusted to be written the same way. If not, close this and import a file
               instead.
             </p>
-            <Button disabled={update.isPending} onClick={agree}>
+            {/* A change to the switch has to be seen before anyone can agree with it. */}
+            <Button disabled={update.isPending || isFetching} onClick={agree}>
               These are right
             </Button>
           </div>

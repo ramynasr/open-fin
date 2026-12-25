@@ -56,7 +56,11 @@ type MapDialogProps = DialogProps & {
 export function MapDialog({ link, taken, ...dialog }: MapDialogProps) {
   const { control, formState, handleSubmit, watch } = useForm<Values>({
     defaultValues: {
-      ...{ to: 'account', accountId: link.account?.id ?? null },
+      // An account in another currency than the bank says now is no longer a choice.
+      ...{
+        to: 'account',
+        accountId: link.problem === 'currency' ? null : (link.account?.id ?? null),
+      },
       ...{ name: link.name, type: 'chequing' },
     },
     resolver: zodResolver(schema),

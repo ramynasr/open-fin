@@ -1,5 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { mockAccounts } from '../../server/features/sync/mock.ts';
+import { fullId } from '../../server/features/sync/run.ts';
+import { readingOf } from '../../server/features/sync/service.ts';
 import { addDays } from '../../shared/dates.ts';
 import { accounts, syncAccountLinks, syncConnections, syncRuns } from '../schema/index.ts';
 import type { SeedContext } from './index.ts';
@@ -62,12 +64,25 @@ export function seedSync({ db, today }: SeedContext) {
   const [checked] = mapped;
   const state = {
     requests: [],
-    checked: checked ? { [checked.link.id]: checked.link.accountId } : {},
+    checked: checked ? { [checked.link.id]: readingOf(connection, checked.link) } : {},
     waiting: [
       {
         runId,
         accounts: mapped.map(({ link, balance, rows }) => {
-          return { linkId: link.id, since, until: addDays(today, -1), balance, rows };
+          const period = { since, until: addDays(today, -1) };
+          return {
+            ...{
+              linkId: link.id,
+              host: connection.name,
+              currency: link.currency,
+              ...period,
+              balance,
+            },
+            rows: rows.map((row) => ({
+              ...row,
+              externalId: fullId(connection.name, link.remoteId, row.externalId),
+            })),
+          };
         }),
       },
     ],

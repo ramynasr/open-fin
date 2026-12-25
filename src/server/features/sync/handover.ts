@@ -1,10 +1,10 @@
 import { eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { syncRuns } from '../../../db/schema/index.ts';
-import { addDays } from '../../../shared/dates.ts';
 import type { SyncProviderId } from '../../../shared/sync.ts';
-import { mappedLinks, needsCheck, signed } from './service.ts';
-import { changeState, findConnection, OVERLAP_DAYS, stateOf } from './store.ts';
+import { fail } from '../../lib/errors.ts';
+import { isChecked, type MappedLink, mappedLinks, readingOf, signed } from './service.ts';
+import { type Connection, changeState, findConnection, nextSince, stateOf } from './store.ts';
 
 /** One row for the import. Its `accountKey` is the id of the link, which `routes` leads on. */
 interface HandoverRow {
@@ -32,6 +32,8 @@ export interface Handover {
   /** Whose ids the rows have, as in `transaction_external_ids`. */
   idSource: SyncProviderId;
   routes: { key: string; currency: string | null; rows: number; accountId: string }[];
+  /** For each key, what the owner agreed with. `finishHandover` refuses when it has changed since. */
+  readings: Record<string, string>;
   parsed: {
     rows: HandoverRow[];
     balances: { accountKey: string; currency: string | null; date: string; balance: number }[];
@@ -42,21 +44,25 @@ export interface Handover {
   };
 }
 
+/** The links whose rows may go to the import: read as the owner agreed, and in the same currency. */
+const readyLinks = (db: Db, connection: Connection): Map<string, MappedLink> =>
+  new Map(
+    mappedLinks(db, connection.id)
+      .filter((link) => link.account.currency === link.currency && isChecked(connection, link))
+      .map((link) => [link.id, link]),
+  );
+
 /**
  * The oldest result that may be imported, or null. It leaves out accounts whose first rows the owner
  * has not agreed with yet: those go on waiting and do not hold up the others.
  */
 export function nextHandover(db: Db, connectionId: string): Handover | null {
   const connection = findConnection(db, connectionId);
-  const links = new Map(
-    mappedLinks(db, connectionId)
-      .filter((link) => !needsCheck(connection, link))
-      .map((link) => [link.id, link]),
-  );
+  const links = readyLinks(db, connection);
   for (const { runId, accounts } of stateOf(connection).waiting) {
     const ready = accounts.flatMap((account) => {
       const link = links.get(account.linkId);
-      return link
+      return link && account.currency === link.currency
         ? [{ ...account, link, of: { accountKey: link.id, currency: link.currency } }]
         : [];
     });
@@ -77,6 +83,7 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
           ...{ rows: rows.length, accountId: link.accountId },
         };
       }),
+      readings: Object.fromEntries(ready.map(({ link }) => [link.id, readingOf(connection, link)])),
       parsed: {
         rows: rows.map((row, index) => ({ line: index + 1, ...row })),
         balances: ready.flatMap(({ balance, link, of }) =>
@@ -90,25 +97,43 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
   return null;
 }
 
-/** Notes which import has the rows by now. They no longer wait, and do not come again. */
+/**
+ * Notes which import has the rows by now. They no longer wait, and do not come again. Refuses when
+ * the accounts were changed after `nextHandover`: the rows would be in the wrong place, and the right
+ * one would never get them. Then undo the import and begin with `nextHandover` again.
+ */
 export function finishHandover(
   db: Db,
   connectionId: string,
-  { runId, routes }: Handover,
+  { runId, routes, readings }: Handover,
   importBatchId: string,
 ) {
   const taken = new Set(routes.map(({ key }) => key));
   db.transaction((tx) => {
+    const connection = findConnection(tx, connectionId);
+    const links = readyLinks(tx, connection);
+    const result = stateOf(connection).waiting.find((one) => one.runId === runId);
+    const isCurrent = routes.every(({ key, rows }) => {
+      const link = links.get(key);
+      const account = result?.accounts.find(({ linkId }) => linkId === key);
+      return link && readings[key] === readingOf(connection, link) && account?.rows.length === rows;
+    });
+    if (!isCurrent) {
+      fail(409, 'The accounts of this bank have changed since. Look at what waits again.', {
+        code: 'handover_outdated',
+      });
+    }
     changeState(tx, connectionId, ({ waiting, handedOver }) => {
       const rowsOf = { ...handedOver };
       const rest = waiting.flatMap((result) => {
         if (result.runId !== runId) return [result];
-        for (const { linkId, until, rows } of result.accounts) {
-          if (!taken.has(linkId)) continue;
-          const oldest = addDays(until, -OVERLAP_DAYS);
-          rowsOf[linkId] = [...(rowsOf[linkId] ?? []), ...rows].filter(
-            ({ date }) => date >= oldest,
-          );
+        for (const { linkId, rows } of result.accounts) {
+          const link = links.get(linkId);
+          if (!link || !taken.has(linkId)) continue;
+          const since = nextSince(connection, link);
+          const again = new Set(rows.map(({ externalId }) => externalId));
+          const earlier = (rowsOf[linkId] ?? []).filter(({ externalId }) => !again.has(externalId));
+          rowsOf[linkId] = [...earlier, ...rows].filter(({ date }) => date >= since);
         }
         const accounts = result.accounts.filter(({ linkId }) => !taken.has(linkId));
         return accounts.length > 0 ? [{ runId, accounts }] : [];

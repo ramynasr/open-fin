@@ -10,7 +10,7 @@ const TOKEN = 'very-secret-setup-token';
 
 const link = (id: number, name: string, rest: Partial<SyncLink> = {}): SyncLink => ({
   ...{ id: testId(id), name, institution: 'Copper Loon Bank', currency: 'CAD', account: null },
-  ...{ waiting: 0, needsCheck: false, lastSyncedAt: null, ...rest },
+  ...{ problem: null, waiting: 0, needsCheck: false, lastSyncedAt: null, ...rest },
 });
 const run = (id: number, rest: Partial<SyncRun> = {}): SyncRun => ({
   ...{ id: testId(id), trigger: 'manual', status: 'succeeded', requests: 1, rows: 3, errors: [] },
@@ -54,6 +54,12 @@ describe('connecting', () => {
     openPage('/settings/connections', () => refusal(400, 'invalid', 'Something went wrong'));
     await screen.findByText('Your connections could not load');
     press('Try again');
+  });
+
+  it('says where the access is kept', async () => {
+    open([]);
+    fireEvent.click(await button('Connect a bank'));
+    await screen.findByText(/kept as plain text in Open Fin’s database file/);
   });
 
   it.each([
@@ -158,7 +164,9 @@ describe('a connection', () => {
     cleanup();
     open([connection({ budget })]);
     expect(await isDisabled('Sync now')).toBe(true);
-    screen.getByText(/All 20 requests are used up\. The next one is free/);
+    screen.getByText(
+      /All 20 requests are used up\. The daily sync goes on, and you can sync again from .*[ap]\.m\.$/,
+    );
     cleanup();
     open([connection({ runs: [run(90, { status: 'running', finishedAt: null })] })]);
     expect(await isDisabled('Syncing…')).toBe(true);
@@ -175,7 +183,7 @@ describe('a connection', () => {
         },
       ],
       balance: { date: '2026-03-10', bank: 5000, local: 4000 },
-      ...{ invertBalance: false, needsCheck: true },
+      ...{ invertBalance: false, needsCheck: true, reading: 'as shown' },
     };
     const changes = open([connection({ links })], ({ method }) =>
       method === 'GET' ? waiting : connection(),
@@ -192,8 +200,58 @@ describe('a connection', () => {
     const path = `/api/sync/links/${testId(81)}`;
     expect(changes).toEqual([
       { method: 'PATCH', path, body: { invertBalance: true } },
-      { method: 'PATCH', path, body: { checkedFor: testId(1) } },
+      { method: 'PATCH', path, body: { checkedFor: 'as shown' } },
     ]);
+  });
+
+  it('asks for another account when the bank changed the currency', async () => {
+    const changed = { currency: 'USD', account: everyday, problem: 'currency' as const };
+    open([connection({ links: [link(81, 'Day to Day', changed)] })]);
+    await screen.findByText(/Your bank says USD now, and Everyday is in another currency/);
+    fireEvent.click(await button('Change the account for Day to Day'));
+    fireEvent.click(await screen.findByRole('combobox', { name: /^Account: / }));
+    await screen.findByRole('option', { name: /Travel card/ });
+    expect(screen.queryByRole('option', { name: /Everyday/ })).toBeNull();
+  });
+
+  it('says when the accounts may be others since it was linked again', async () => {
+    const moved = { account: everyday, problem: 'provider' as const };
+    open([connection({ links: [link(81, 'Day to Day', { ...moved, waiting: 2 })] })]);
+    await screen.findByText(/leads to another provider now.*Sync, then check what comes/);
+    cleanup();
+    open([connection({ links: [link(81, 'Day to Day', { ...moved, needsCheck: true })] })]);
+    await screen.findByText(/leads to another provider now.*Check what came/);
+  });
+
+  it('can be checked by its balance when there are no rows', async () => {
+    const links = [link(81, 'Day to Day', { account: everyday, needsCheck: true })];
+    const waiting: WaitingRows = {
+      ...{ currency: 'CAD', rows: [], balance: { date: '2026-03-10', bank: 5000, local: null } },
+      ...{ invertBalance: false, needsCheck: true, reading: 'as shown' },
+    };
+    const changes = open([connection({ links })], ({ method }) =>
+      method === 'GET' ? waiting : connection(),
+    );
+    fireEvent.click(await button('Check the balance of Day to Day'));
+    await screen.findByText('No transactions wait.');
+    await waitFor(async () => expect(await isDisabled('These are right')).toBe(false));
+    press('These are right');
+    await waitFor(() => expect(changes).toMatchObject([{ body: { checkedFor: 'as shown' } }]));
+  });
+
+  it('has a name of its own next to another one at the same provider', async () => {
+    open([connection(), connection({ id: testId(70) })]);
+    await screen.findByRole('region', { name: HOST });
+    screen.getByRole('region', { name: `${HOST} (2)` });
+    await act(`${HOST} (2)`, 'Delete…');
+    await screen.findByText(`Delete the connection to ${HOST} (2)?`);
+  });
+
+  it('says once what is wrong with two accounts', async () => {
+    const problem = { code: 'bank' as const, message: 'Failed to get all transactions' };
+    const errors = ['a', 'b'].map((remoteId) => ({ ...problem, remoteId }));
+    open([connection({ runs: [run(90, { status: 'partial', errors })] })]);
+    expect(await screen.findAllByText(problem.message)).toHaveLength(1);
   });
 
   it('is deleted only once the owner confirms', async () => {

@@ -16,6 +16,12 @@ type Asked = { name: 'add' } | (Parameters<Ask>[0] & { connection: SyncConnectio
 
 const addButtonId = 'connect-a-bank';
 
+/** The host, with a number for the second one there and so on. The oldest one comes first. */
+function nameOf({ id, host }: SyncConnection, all: SyncConnection[]) {
+  const place = all.filter((other) => other.host === host).findIndex((other) => other.id === id);
+  return place > 0 ? `${host} (${place + 1})` : host;
+}
+
 export function ConnectionsPage() {
   const { data, isError, refetch } = useQuery(connectionsQuery);
   const { shown, key, open, props } = useDialogs<Asked>();
@@ -47,6 +53,7 @@ export function ConnectionsPage() {
               <ConnectionCard
                 key={connection.id}
                 connection={connection}
+                name={nameOf(connection, connections)}
                 ask={(dialog) => open({ ...dialog, connection })}
               />
             ))}
@@ -105,7 +112,8 @@ function ConnectionDialog({
   taken: ReadonlySet<string>;
 }) {
   const connection = all.find(({ id }) => id === asked.connection.id) ?? asked.connection;
-  const remove = useDeleteConnection(connection);
+  const name = nameOf(connection, all);
+  const remove = useDeleteConnection(connection, name);
   if (asked.name === 'relink') {
     return <TokenDialog provider={connection.provider} connection={connection} {...props} />;
   }
@@ -113,7 +121,7 @@ function ConnectionDialog({
     return (
       <ConfirmDialog
         {...props}
-        title={`Delete the connection to ${connection.host}?`}
+        title={`Delete the connection to ${name}?`}
         description="Its access is erased here, with its history and the rows that wait. Your accounts and transactions stay. To end the access for good, remove it at your provider too."
         confirmLabel="Delete connection"
         destructive

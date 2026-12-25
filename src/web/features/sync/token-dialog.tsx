@@ -58,7 +58,7 @@ export function TokenDialog({ provider, connection, ...dialog }: TokenDialogProp
       title={connection ? 'Link again' : 'Connect a bank'}
       description={
         connection
-          ? 'Your accounts here, the history and the rows that wait all stay.'
+          ? 'Your accounts here, the history and the rows that wait all stay. With a token from another provider you check each account again.'
           : 'Paste the setup token that your provider made for you.'
       }
       submitLabel={connection ? 'Link again' : 'Connect'}
@@ -82,6 +82,11 @@ export function TokenDialog({ provider, connection, ...dialog }: TokenDialogProp
       <p className="text-muted-foreground">
         Never enter your bank password here. You sign in to your bank at the provider, and Open Fin
         neither sees nor stores it.
+      </p>
+      <p className="text-muted-foreground">
+        The access that a token gives is kept as plain text in Open Fin’s database file. Whoever can
+        read that file, or a backup of it, can read what your provider shares of your bank. Deleting
+        the connection removes it from the file.
       </p>
     </FormDialog>
   );
