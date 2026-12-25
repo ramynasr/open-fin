@@ -1,6 +1,6 @@
 import { type PeriodUnit, periodOf } from './dates.ts';
 import type { CategoryKind, directions, transactionFlags, transactionStatuses } from './lists.ts';
-import { type Currency, defaultCurrency } from './money.ts';
+import { byCurrency, type Currency } from './money.ts';
 
 /** The unit every total is made of: an unsplit transaction, or one part of a split. */
 export interface LedgerLine {
@@ -160,13 +160,11 @@ function summarise(
   return [...groups.values()];
 }
 
-const currencyOrder = ({ currency }: Totals) => (currency === defaultCurrency ? '' : currency);
-
-/** Totals per currency, never added across currencies. The default currency comes first. */
-export const totalsOf = (lines: Iterable<LedgerLine>): Totals[] =>
+/** Totals per currency, never added across currencies. `first`, the owner's default, leads. */
+export const totalsOf = (lines: Iterable<LedgerLine>, first?: Currency): Totals[] =>
   summarise(lines, () => [null])
     .map(({ key: _, ...totals }) => totals)
-    .sort((a, b) => currencyOrder(a).localeCompare(currencyOrder(b)));
+    .sort((a, b) => byCurrency(first)(a.currency, b.currency));
 
 const sumBy = (lines: LedgerLine[], keysOf: (line: LedgerLine) => (string | null)[]): Summary => ({
   groups: summarise(lines, (line) => {

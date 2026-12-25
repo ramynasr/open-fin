@@ -27,7 +27,15 @@ it.each<[RuleConditions, string]>([
   ],
   [{ amount: { direction: 'in' } }, 'Money in'],
 ])('says what a rule looks for', (conditions, text) => {
-  expect(sayConditions(conditions, lookup)).toBe(text);
+  expect(sayConditions(conditions, lookup, false)).toBe(text);
+});
+
+it('leaves the figures out of what a rule looks for while amounts are hidden', () => {
+  const amount = {
+    direction: 'out',
+    compare: { is: 'between', value: 1000, max: 123_456 },
+  } as const;
+  expect(sayConditions({ amount }, lookup, true)).toBe('Money out between •••• and ••••');
 });
 
 it('says what a rule does', () => {

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import type { GoalEntry } from '@/shared/goals';
 import { type Currency, formatMoney } from '@/shared/money';
-import { useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, useAmountsHidden } from '@/web/components/money';
 import { type ControlProps, OptionPicker } from '@/web/components/option-picker';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
@@ -32,7 +32,7 @@ export function TransactionPicker({
   const describe = (id: string, payee: string, amount: number, date: string) => ({
     value: id,
     // The amount is searched as well, as part of the label.
-    label: `${payee}, ${isHidden ? '••••' : formatMoney(amount, currency)}`,
+    label: `${payee}, ${isHidden ? hiddenAmount : formatMoney(amount, currency)}`,
     detail: formatDate(date),
   });
   const rows = (recent.data?.items ?? []).filter(({ accountId }) =>

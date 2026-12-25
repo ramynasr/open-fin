@@ -5,7 +5,7 @@ import type { SpendingSection } from '@/shared/spending';
 import { Heatgrid, type HeatgridColumn } from '@/web/components/charts/heatgrid';
 import { Sparkline } from '@/web/components/charts/sparkline';
 import { DeltaBadge } from '@/web/components/delta-badge';
-import { Money, useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { Button } from '@/web/components/ui/button';
 import { toSeries } from '@/web/features/reports/report-chart';
 import { periodLabel } from '@/web/features/reports/report-search';
@@ -50,7 +50,7 @@ export function SpendingGrid({
   const { currency } = section;
   const change = useChange(currency, isPartly, { marksNew: true });
   const now = new Map(section.groups.map((group) => [group.key, group]));
-  const format = (amount: number) => (isHidden ? '••••' : formatMoney(amount, currency));
+  const format = (amount: number) => (isHidden ? hiddenAmount : formatMoney(amount, currency));
   const extraColumns: HeatgridColumn[] = [
     {
       key: 'sum',

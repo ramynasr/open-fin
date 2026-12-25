@@ -1,6 +1,7 @@
 import { type ExclusionField, exclusionFields } from '@/shared/lists';
 import { defaultCurrency, formatMoney } from '@/shared/money';
 import type { RuleActions, RuleConditions, RuleItem, RuleProblem } from '@/shared/rules';
+import { hiddenAmount } from '@/web/components/money';
 import type { Lookup } from '../transactions/lookup';
 
 /* How the app words what a rule looks for and what it does. */
@@ -40,7 +41,11 @@ const eitherOf = new Intl.ListFormat('en-CA', { type: 'disjunction' });
 const allOf = new Intl.ListFormat('en-CA', { type: 'conjunction' });
 
 /** For example "Bank text contains “cafe” or “coffee”". One for each condition. */
-function describeConditions(conditions: RuleConditions, { accounts }: Lookup): string[] {
+function describeConditions(
+  conditions: RuleConditions,
+  { accounts }: Lookup,
+  isHidden: boolean,
+): string[] {
   const { payee, accountIds, amount } = conditions;
   const parts: string[] = [];
   if (payee) {
@@ -53,7 +58,8 @@ function describeConditions(conditions: RuleConditions, { accounts }: Lookup): s
     if (!compare) parts.push(money);
     else {
       const { is, value, max } = compare;
-      const sizes = max === undefined ? size(value) : `${size(value)} and ${size(max)}`;
+      const shown = (amount: number) => (isHidden ? hiddenAmount : size(amount));
+      const sizes = max === undefined ? shown(value) : `${shown(value)} and ${shown(max)}`;
       parts.push(`${money} ${sizeLabels[is]} ${sizes}`);
     }
   }
@@ -65,8 +71,12 @@ function describeConditions(conditions: RuleConditions, { accounts }: Lookup): s
 }
 
 /** All of them in one sentence, such as "Bank text contains “cafe”, and money out". */
-export const sayConditions = (conditions: RuleConditions, lookup: Lookup): string =>
-  describeConditions(conditions, lookup)
+export const sayConditions = (
+  conditions: RuleConditions,
+  lookup: Lookup,
+  isHidden: boolean,
+): string =>
+  describeConditions(conditions, lookup, isHidden)
     .map((part, index) => (index === 0 ? part : part.charAt(0).toLowerCase() + part.slice(1)))
     .join(', and ');
 

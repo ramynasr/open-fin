@@ -2,7 +2,7 @@ import { addDays, daysInRange, periodRange } from '@/shared/dates';
 import { formatMoney } from '@/shared/money';
 import type { SpendingSection } from '@/shared/spending';
 import { LineSeries } from '@/web/components/charts/charts';
-import { useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, useAmountsHidden } from '@/web/components/money';
 
 interface RunningChartProps {
   label: string;
@@ -38,7 +38,7 @@ export function RunningChart({ label, section, period, names, onSelect }: Runnin
   const shown = running.current.flatMap((_, day) => (isShown(day) ? [day] : []));
   const pick = (amounts: readonly (number | null)[]) => shown.map((day) => amounts[day] ?? null);
   const format = (cents: boolean) => (amount: number) =>
-    isHidden ? '••••' : formatMoney(amount, currency, { cents });
+    isHidden ? hiddenAmount : formatMoney(amount, currency, { cents });
   const isOpen = (day: string) => {
     const index = shown.findIndex((other) => addDays(from, other) === day);
     // Before the first day with spending there is nothing to open.

@@ -28,6 +28,8 @@ export type MergeRequest = z.infer<typeof mergeRequest>;
 export interface AdjustedFilter {
   use: 'savedFilters' | 'savedReports';
   name: string;
+  /** No part is gone, but it leaves out what went into something that it leaves out. */
+  findsLess?: true;
 }
 
 /**
@@ -38,6 +40,8 @@ export interface WidenedItem {
   name: string;
   /** Another item is planned for some of the same spending in the same months. */
   overlaps: boolean;
+  /** It goes on with what is left of an item that had ended, or what that was over. */
+  carriesOn: boolean;
 }
 
 /** How many records of each sort refer to one directly, not through what is under it. */

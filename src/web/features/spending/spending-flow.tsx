@@ -1,9 +1,8 @@
 import { formatMoney } from '@/shared/money';
 import type { CurrencyReport, ReportGroup } from '@/shared/reports';
 import { shareOf } from '@/shared/rounding';
-import type { SpendingSection } from '@/shared/spending';
 import { Flow, type FlowEnd } from '@/web/components/charts/flow';
-import { Money, useAmountsHidden } from '@/web/components/money';
+import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { toSeries } from '@/web/features/reports/report-chart';
 import { shareText } from '@/web/features/reports/report-table';
 import { foldGroups } from '@/web/lib/chart-groups';
@@ -22,7 +21,7 @@ export function IncomeSummary({
   section: { currency, total },
   income: report,
 }: {
-  section: SpendingSection;
+  section: CurrencyReport;
   income: CurrencyReport | undefined;
 }) {
   const income = report?.total.amount ?? 0;
@@ -56,7 +55,7 @@ export function IncomeSummary({
 
 interface SpendingFlowProps {
   label: string;
-  section: SpendingSection;
+  section: CurrencyReport;
   income: CurrencyReport | undefined;
   /** Opens one end. "Everything else" opens all but the groups with these keys. */
   onSelect: (keys: string[], options: { isIncome: boolean; isRest: boolean }) => void;
@@ -89,7 +88,7 @@ export function SpendingFlow({ label, section, income, onSelect }: SpendingFlowP
       from={endsOf(sources, { key: shortfall, label: 'Shortfall', value: -difference })}
       to={endsOf(groups, { key: 'left-over', label: 'Left over', value: difference })}
       emptyText="Nothing came in or was spent in this period."
-      formatValue={(amount) => (isHidden ? '••••' : formatMoney(amount, currency))}
+      formatValue={(amount) => (isHidden ? hiddenAmount : formatMoney(amount, currency))}
       note={({ key, value }) =>
         earned > 0 && key !== shortfall ? shareText(shareOf(value, earned)) : undefined
       }

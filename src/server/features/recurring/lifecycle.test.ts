@@ -210,7 +210,7 @@ describe('the daily work', () => {
     const count = (await dates()).length;
     const paid = pay('2026-03-19');
     goTo('2026-04-10');
-    const stop = startDailyTimer(db);
+    const stop = startDailyTimer((work) => work(db));
     await vi.waitFor(async () => expect((await dates()).length).toBeGreaterThan(count));
     stop();
     expect(linkOf(paid)).toBe((await at('2026-03-19')).id);

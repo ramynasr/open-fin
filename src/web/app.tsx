@@ -4,14 +4,19 @@ import { useState } from 'react';
 import { Messages } from '@/web/components/messages';
 import { TooltipProvider } from '@/web/components/ui/tooltip';
 import { createQueryClient } from '@/web/lib/api';
+import { useReplacements } from '@/web/lib/data-version';
+import { PreferencesProvider } from '@/web/lib/preferences';
 import type { AppRouter } from '@/web/router';
 
 export function App({ router }: { router: AppRouter }) {
   const [queryClient] = useState(createQueryClient);
+  const replacements = useReplacements(queryClient);
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider delay={300}>
-        <RouterProvider router={router} />
+        <PreferencesProvider key={replacements}>
+          <RouterProvider router={router} />
+        </PreferencesProvider>
         <Messages />
       </TooltipProvider>
     </QueryClientProvider>

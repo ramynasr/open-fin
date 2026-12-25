@@ -7,8 +7,14 @@ import {
   type Locale,
 } from "react-day-picker"
 
+import type { WeekStart } from "@/shared/data"
 import { Button, buttonVariants } from "@/web/components/ui/button"
 import { ChevronLeftIcon, ChevronRightIcon, ChevronDownIcon } from "lucide-react"
+
+const WeekStartContext = React.createContext<WeekStart>("sunday")
+/** Says on which day a week begins, for every calendar under it. */
+export const WeekStartProvider = WeekStartContext.Provider
+const dayNumbers = { sunday: 0, monday: 1, saturday: 6 } as const
 
 function Calendar({
   className,
@@ -24,9 +30,11 @@ function Calendar({
   buttonVariant?: React.ComponentProps<typeof Button>["variant"]
 }) {
   const defaultClassNames = getDefaultClassNames()
+  const weekStart = React.useContext(WeekStartContext)
 
   return (
     <DayPicker
+      weekStartsOn={dayNumbers[weekStart]}
       showOutsideDays={showOutsideDays}
       className={cn(
         "group/calendar bg-background p-2 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(7)] in-data-[slot=card-content]:bg-transparent in-data-[slot=popover-content]:bg-transparent",

@@ -55,6 +55,7 @@ const category = (
 
 /** Accounts 1 to 9, categories 10 to 29, tags 30 to 39, payees from 40. */
 export const testReference: Reference = {
+  defaultCurrency: 'CAD',
   accounts: [
     account(1, 'Everyday'),
     account(2, 'Old savings', { type: 'savings', closed: true }),

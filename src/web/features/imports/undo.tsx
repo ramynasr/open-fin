@@ -68,6 +68,7 @@ export function useUndo() {
       {!later && asked.plan.edited > 0 && (
         <div className="space-y-2">
           <p>You have changed {plural(asked.plan.edited, 'transaction')} of this import since.</p>
+          <GoalLinks {...asked.plan.goalEntries} />
           <RadioTiles
             label="Transactions you have changed"
             options={editedOptions}
@@ -81,6 +82,22 @@ export function useUndo() {
     </ConfirmDialog>
   );
   return { ask, isAsking: plan.isPending, dialog };
+}
+
+/** The entries of goals that name transactions the owner is asked about. */
+function GoalLinks({ withdrawals, contributions }: UndoPlan['goalEntries']) {
+  const count = withdrawals + contributions;
+  if (count === 0) return null;
+  const which = [
+    withdrawals > 0 && plural(withdrawals, 'goal withdrawal'),
+    contributions > 0 && plural(contributions, 'goal contribution'),
+  ];
+  return (
+    <p>
+      {which.filter(Boolean).join(' and ')} {count === 1 ? 'names' : 'name'} a transaction of this
+      import. If you remove it, the goal keeps its amounts and only the link is lost.
+    </p>
+  );
 }
 
 const editedOptions = [

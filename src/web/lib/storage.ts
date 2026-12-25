@@ -14,3 +14,11 @@ export function writeStored(key: string, value: string) {
     // The choice lasts until the page is closed.
   }
 }
+
+export function removeStored(key: string) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Then nothing was stored either.
+  }
+}

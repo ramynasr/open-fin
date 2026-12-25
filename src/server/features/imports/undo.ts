@@ -15,10 +15,12 @@ import {
   transactions,
   transactionTags,
 } from '../../../db/schema/index.ts';
+import { setAsideBy } from '../../../shared/goals.ts';
 import type { ImportUndo, UndoPlan } from '../../../shared/imports.ts';
 import { exclusionFields, type ManualField } from '../../../shared/lists.ts';
 import { saveAnchor } from '../../lib/anchors.ts';
 import { fail } from '../../lib/errors.ts';
+import { entriesNaming } from '../../lib/goals.ts';
 import { emit } from '../../lib/hooks.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { type OwnChanges, updateEach } from '../../lib/transactions.ts';
@@ -52,16 +54,16 @@ function readAdded(db: Db, batch: Batch) {
   const isOfBatch = eq(transactions.importBatchId, batch.id);
   const rows = db.select().from(transactions).where(isOfBatch).all();
   const hasMore = idsOf(db, and(isOfBatch, or(hasParts, hasFile)));
-  const links = readLinked(
-    db,
-    rows.map((row) => row.id),
-  );
+  const ids = rows.map((row) => row.id);
+  const links = readLinked(db, ids);
+  const named = entriesNaming(db, ids);
   const given = new Map((batch.changes as BatchChanges).given.map((row) => [row.id, row]));
   const isEdited = (row: Row) => {
     const { status, clearedAt, checkNumber } = given.get(row.id) ?? usual;
     return (
       hasMore.has(row.id) ||
       links.has(row.id) ||
+      named.has(row.id) ||
       row.flag !== null ||
       row.planSection !== null ||
       row.status !== status ||
@@ -135,11 +137,14 @@ function examine(db: Db, batch: Batch): { plan: UndoPlan; added: Added; back: Re
   const back = readRestored(db, batch.changes as BatchChanges);
   const edited = [...added.edited, ...back.edited].map((row) => row.id);
   const work = [...readWork(db, edited)].sort(([a], [b]) => (a < b ? -1 : 1));
+  const entries = [...entriesNaming(db, edited).values()].flat();
+  const withdrawals = entries.filter((entry) => setAsideBy(entry) < 0).length;
   const own = new Set([...added.rows, ...matched, ...restored].map((row) => row.id));
   const plan = {
     removed: added.untouched.length,
     edited: edited.length,
     editedPlan: createHash('sha256').update(JSON.stringify(work)).digest('hex'),
+    goalEntries: { withdrawals, contributions: entries.length - withdrawals },
     restored: matched.length,
     deletedAgain: back.untouched.length,
     balances: balances.length,

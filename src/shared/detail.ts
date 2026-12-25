@@ -157,7 +157,7 @@ function groupWith(groups: readonly ReportGroup[], key: string): ReportGroup | u
 }
 
 /** The largest first, and the newest of equal ones. `lines` are oldest first. */
-const largestOf = (lines: readonly LedgerLine[], config: ReportConfig) =>
+export const largestOf = (lines: readonly LedgerLine[], config: ReportConfig) =>
   lines
     .toReversed()
     .map((line) => ({ line, size: sumLines([line], config) }))
@@ -217,8 +217,10 @@ export function buildDetail(
       },
     ];
   });
-  const order = leadingFirst((currency) =>
-    sections.some(({ currency: other, total }) => other === currency && total.amount !== 0),
+  const order = leadingFirst(
+    (currency) =>
+      sections.some(({ currency: other, total }) => other === currency && total.amount !== 0),
+    records.defaultCurrency,
   );
   return {
     ...{ key, config, insideBy, range, months, bars, span, since },
