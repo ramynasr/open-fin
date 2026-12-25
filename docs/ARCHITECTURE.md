@@ -1642,8 +1642,9 @@ missing: a tracker with none of its items or accounts left has a problem instead
 never turns into one that counts everything. The form asks which accounts to use when none are left, and
 when the row is unreadable.
 
-`TrackersCard` in `src/web/features/trackers/trackers-card.tsx` is for the overview. It loads its own
-data.
+`TrackersCard` in `src/web/features/trackers/trackers-card.tsx` is for the overview: the first four, with
+what is spent in other currencies and what was deleted, so that no figure is lower than expected without
+a word. Each leads to its own page, which has the lines of this month and the way to the register.
 
 ## Overview
 
