@@ -1,10 +1,12 @@
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
-import { closeDatabase, openDatabase } from '../db/client.ts';
+import { openDatabase } from '../db/client.ts';
 import { addDefaultCategories } from '../db/default-categories.ts';
 import { createApp } from './app.ts';
 import { apiUrl, readEnv } from './env.ts';
+import { removeLeftovers } from './features/data/files.ts';
 import { startDailyTimer } from './lib/hooks.ts';
+import { LiveDatabase } from './lib/live-db.ts';
 
 const env = readEnv(process.env);
 const webRoot =
@@ -16,7 +18,7 @@ const db = open(env.databasePath);
 const app = createApp({ db, webRoot, allowedHosts: env.allowedHosts });
 const server = serve({ fetch: app.fetch, hostname: env.host, port: env.apiPort }, () => {
   console.log(`Open Fin is listening on ${apiUrl(env)}`);
-  startDailyTimer(db);
+  startDailyTimer((work) => db.use(work));
 });
 
 server.on('error', stopWith);
@@ -24,7 +26,7 @@ server.on('error', stopWith);
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () =>
     server.close(() => {
-      closeDatabase(db);
+      db.close();
       process.exit(0);
     }),
   );
@@ -34,7 +36,9 @@ function open(path: string) {
   try {
     const db = openDatabase(path);
     addDefaultCategories(db);
-    return db;
+    const live = new LiveDatabase(db);
+    removeLeftovers(live.path);
+    return live;
   } catch (error) {
     return stopWith(error as Error);
   }

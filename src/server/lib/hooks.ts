@@ -152,16 +152,17 @@ async function runDaily(db: Db) {
 /**
  * Runs the daily work now and checks again every hour. A listener that failed, took more than ten
  * minutes or was cut short by a restart runs again at the next check, so it must cope with being
- * repeated, even while a slow earlier run is still going.
+ * repeated, even while a slow earlier run is still going. `withDb` lends the database for each check,
+ * because a restore may have put another one in its place since the last.
  * Returns a way to stop.
  */
-export function startDailyTimer(db: Db) {
+export function startDailyTimer(withDb: (work: (db: Db) => Promise<void>) => Promise<void>) {
   let isRunning = false;
   const check = async () => {
     if (isRunning) return;
     isRunning = true;
     try {
-      await runDaily(db);
+      await withDb(runDaily);
     } catch (error) {
       console.error('The daily work could not run:', error);
     } finally {
