@@ -30,6 +30,11 @@ export const linkUpdate = z
   .strictObject({
     /** The bank reports what is owed as a positive balance. */
     invertBalance: z.boolean(),
+    /**
+     * Whether the bank writes money out above zero, in what this host sends. Open Fin never guesses it.
+     * A change does not touch what was imported.
+     */
+    amounts: z.strictObject({ host: z.string().min(1).max(300), isInverted: z.boolean() }),
     /** The owner agrees with the rows and the balance they saw: the `reading` of `WaitingRows`. */
     checkedFor: z.string().min(1).max(10_000),
   })
@@ -136,7 +141,16 @@ export interface SyncLink {
   needsCheck: boolean;
   /** Pending transactions that the bank no longer has and that the owner has worked on. */
   vanished: VanishedRow[];
+  /** Whether the bank writes money out above zero, in what the present host sends. Null until asked. */
+  invertAmounts: boolean | null;
+  /** Imports still in place from before the owner changed that, newest first. */
+  importedOtherwise: OtherwiseImport[];
   lastSyncedAt: string | null;
+}
+
+export interface OtherwiseImport {
+  id: string;
+  committedAt: string | null;
 }
 
 export interface VanishedRow {
@@ -197,6 +211,12 @@ export interface WaitingRows {
   /** The latest one the bank gave, next to what Open Fin has for that day. */
   balance: { date: string; bank: number; local: number | null } | null;
   invertBalance: boolean;
+  /**
+   * For each host that sent some of the rows, the present one first: whether it writes money out above
+   * zero. Null until the owner said so: its rows are as the bank sent them then, and nobody can agree
+   * with them. Else they are as Open Fin adds them.
+   */
+  signs: { host: string; isInverted: boolean | null }[];
   needsCheck: boolean;
   /** How all this was read. Agree with it by sending it back as `checkedFor`. */
   reading: string;

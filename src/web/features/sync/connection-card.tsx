@@ -17,10 +17,10 @@ import {
 } from './queries';
 
 const moment = new Intl.DateTimeFormat('en-CA', { dateStyle: 'medium', timeStyle: 'short' });
-const formatMoment = (time: string) => moment.format(new Date(time));
+export const formatMoment = (time: string) => moment.format(new Date(time));
 
 export type Ask = (
-  dialog: { name: 'relink' | 'delete' } | { name: 'map' | 'waiting'; linkId: string },
+  dialog: { name: 'relink' | 'delete' } | { name: 'map' | 'waiting' | 'amounts'; linkId: string },
 ) => void;
 
 const statusText = { active: 'Connected', needs_relink: 'Needs a new link', paused: 'Paused' };
@@ -263,6 +263,16 @@ function LinkRow({ link, ask }: { link: SyncLink; ask: Ask }) {
               onClick={() => ask({ name: 'waiting', linkId })}
             >
               {needsCheck ? `Check ${waiting > 0 ? rows : 'the balance'}…` : `${rows} waiting`}
+            </Button>
+          )}
+          {account && link.invertAmounts !== null && (
+            <Button
+              variant="outline"
+              className="max-md:h-10"
+              aria-label={`Change how the amounts of ${name} are read`}
+              onClick={() => ask({ name: 'amounts', linkId })}
+            >
+              Amounts…
             </Button>
           )}
           <Button

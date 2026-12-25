@@ -22,6 +22,7 @@ import { readLinked } from '../transactions/links.ts';
 import { finishHandover, type Handover, nextHandover } from './handover.ts';
 import { syncFailure } from './notices.ts';
 import { syncDaily } from './run.ts';
+import { asHere } from './signs.ts';
 import { changeState, findConnection, inOneStep, readConnections, stateOf } from './store.ts';
 import { noteVanished } from './vanished.ts';
 
@@ -163,13 +164,15 @@ function saveBalances(db: Db, { parsed, routes }: Handover) {
  * what the bank sent before, or is part of something larger. Then the owner has to decide.
  */
 function correctRows(db: Db, connectionId: string, { parsed, routes, idSource }: Handover) {
-  const { handedOver } = stateOf(findConnection(db, connectionId));
+  const connection = findConnection(db, connectionId);
+  const { handedOver } = stateOf(connection);
   const accountOf = new Map(routes.map(({ key, accountId }) => [key, accountId]));
   const once = [...Map.groupBy(parsed.rows, ({ externalId }) => externalId).values()].flatMap(
     (same) => (same.length === 1 ? same : []),
   );
   const changedRows = once.flatMap((row) => {
-    const was = only(handedOver[row.accountKey]?.filter((one) => isSameId(one, row)) ?? []);
+    const sent = only(handedOver[row.accountKey]?.filter((one) => isSameId(one, row)) ?? []);
+    const was = sent && asHere(connection, row.accountKey, sent);
     if (!was || (was.amount === row.amount && was.date === row.date)) return [];
     // One that posts is matched by the import, with all that changed.
     return was.pending === row.pending ? [{ row, was }] : [];
@@ -193,7 +196,7 @@ function correctRows(db: Db, connectionId: string, { parsed, routes, idSource }:
       .get()?.row;
     if (!found) continue;
     const { id, amount, date } = found;
-    if (amount === row.amount) continue;
+    if (amount === row.amount || was.amount === row.amount) continue;
     // With another text too, the bank may have used the id again for something else.
     const isWhole =
       row.description === was.description &&

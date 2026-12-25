@@ -15,6 +15,7 @@ import {
   refuse,
 } from './service.ts';
 import { isUsable, providerOf } from './setup.ts';
+import { readUndoneAgain } from './signs.ts';
 import {
   accessFor,
   type Connection,
@@ -48,6 +49,7 @@ type Run = typeof syncRuns.$inferSelect;
  */
 export async function runSync(db: Db, connectionId: string, trigger: Trigger): Promise<Run | null> {
   settleRequests(db, connectionId);
+  readUndoneAgain(db, connectionId);
   const connection = findConnection(db, connectionId);
   const provider = providerOf(connection);
   if (!isUsable(provider)) refuse(new ProviderError('demo_only'));

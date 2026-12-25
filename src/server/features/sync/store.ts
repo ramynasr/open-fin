@@ -99,6 +99,13 @@ type ConnectionState = {
    * owner is asked about it or said to keep it.
    */
   missing: Record<string, { linkId: string; since: string; is: 'missing' | 'asked' | 'kept' }>;
+  /**
+   * For each link and host, whether the owner said that money out is above zero there. See signs.ts.
+   * Without an answer nothing is imported.
+   */
+  invertAmounts: Record<string, Record<string, boolean>>;
+  /** For each link, the imports from before the owner changed that. */
+  importedOtherwise: Record<string, string[]>;
 };
 
 // Rows of a connection are read without the secret, so that it cannot get anywhere by accident.
@@ -230,6 +237,7 @@ export function stateOf({ state }: Pick<Connection, 'state'>): ConnectionState {
   const empty = {
     ...{ requests: [], checked: {}, moved: [], waiting: [] },
     ...{ sentFrom: {}, rowsAt: {}, replacedBy: {}, handedOver: {}, imported: {}, missing: {} },
+    ...{ invertAmounts: {}, importedOtherwise: {} },
   };
   return { ...empty, ...(state as Partial<ConnectionState> | null) };
 }

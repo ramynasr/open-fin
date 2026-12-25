@@ -93,6 +93,7 @@ it.each(Array.from({ length: 15 }, (_, index) => index))(
         ];
       }
       await syncOnly(db, id);
+      updateOnly(db, link.id, { amounts: { host: 'bridge.example', isInverted: false } });
       const { needsCheck, reading } = (await call('GET', `/links/${link.id}/waiting`))
         .body as WaitingRows;
       if (needsCheck) updateOnly(db, link.id, { checkedFor: reading });

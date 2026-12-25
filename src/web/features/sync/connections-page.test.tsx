@@ -16,6 +16,8 @@ const link = (id: number, name: string, rest: Partial<SyncLink> = {}): SyncLink 
     waitingFromBefore: 0,
     needsCheck: false,
     vanished: [],
+    invertAmounts: null,
+    importedOtherwise: [],
     lastSyncedAt: null,
     ...rest,
   },
@@ -251,6 +253,7 @@ describe('a connection', () => {
       balance: { date: '2026-03-10', bank: 5000, local: 4000 },
       ...{
         invertBalance: false,
+        signs: [{ host: HOST, isInverted: false }],
         needsCheck: true,
         replacesFrom: null,
         replaced: 0,
@@ -301,6 +304,7 @@ describe('a connection', () => {
       ...{ currency: 'CAD', rows: [], balance: { date: '2026-03-10', bank: 5000, local: null } },
       ...{
         invertBalance: false,
+        signs: [],
         needsCheck: true,
         replacesFrom: null,
         replaced: 0,
@@ -327,7 +331,7 @@ describe('a connection', () => {
 
   const seen = (rest: Partial<WaitingRows> = {}): WaitingRows => ({
     ...{ currency: 'CAD', rows: [], balance: null, invertBalance: false, needsCheck: true },
-    ...{ replacesFrom: null, replaced: 0, reading: 'as shown', ...rest },
+    ...{ signs: [], replacesFrom: null, replaced: 0, reading: 'as shown', ...rest },
   });
   const row = (id: string, date: string, from: string | null) => ({
     ...{ externalId: id, date, amount: -100, pending: false, description: id, payee: null, from },
@@ -352,6 +356,76 @@ describe('a connection', () => {
     fails = false;
     press('Try again');
     await waitFor(async () => expect(await isDisabled('These are right')).toBe(false));
+  });
+
+  it('asks how the bank writes money out, with nothing chosen, before anyone can agree', async () => {
+    const links = [link(81, 'Day to Day', { account: everyday, waiting: 1, needsCheck: true })];
+    let isInverted: boolean | null = null;
+    const changes = open([connection({ links })], ({ method, body }) => {
+      if (method !== 'GET') {
+        isInverted = (body as { amounts: { isInverted: boolean } }).amounts.isInverted;
+        return connection({ links });
+      }
+      const rows = [{ ...row('SHOP', '2026-03-09', null), amount: isInverted ? -100 : 100 }];
+      return seen({ rows, signs: [{ host: HOST, isInverted }] });
+    });
+    fireEvent.click(await button('Check 1 row of Day to Day'));
+    await screen.findByText(/The amounts are as your bank sent them/);
+    const group = screen.getByRole('group', { name: 'How your bank writes money out' });
+    const answers = within(group).getAllByRole('radio') as HTMLInputElement[];
+    expect(answers.map(({ checked }) => checked)).toEqual([false, false]);
+    expect(await isDisabled('These are right')).toBe(true);
+    screen.getByText(/First say above how your bank writes money out/);
+
+    fireEvent.click(within(group).getByRole('radio', { name: 'Without a minus' }));
+    await screen.findByText(/The amounts below are as Open Fin adds them/);
+    expect(changes).toMatchObject([{ body: { amounts: { host: HOST, isInverted: true } } }]);
+    screen.getByText(/[-−]\$?1\.00/);
+    await waitFor(async () => expect(await isDisabled('These are right')).toBe(false));
+  });
+
+  it('asks for each of two providers', async () => {
+    const rows = [row('NEW', '2026-03-09', null), row('OLD', '2026-01-09', 'old.example')];
+    const signs = [
+      { host: HOST, isInverted: false },
+      { host: 'old.example', isInverted: null },
+    ];
+    open([connection({ links: elsewhere })], () => seen({ rows, signs }));
+    fireEvent.click(await button('Check 3 rows of Day to Day'));
+    await screen.findByRole('group', { name: 'How your bank writes money out, from old.example' });
+    screen.getByRole('group', { name: `How your bank writes money out, from ${HOST}` });
+    expect(await isDisabled('These are right')).toBe(true);
+  });
+
+  it('changes the answer later, and shows the imports that only the owner can undo', async () => {
+    const checked = { account: everyday, invertAmounts: false };
+    const connections = [connection({ links: [link(81, 'Day to Day', checked)] })];
+    const others = Array.from({ length: 6 }, (_, index) => ({
+      ...{ id: testId(90 + index), committedAt: '2026-03-10T15:00:00.000Z' },
+    }));
+    const changes = open(connections, () => {
+      const now = { ...checked, invertAmounts: true, importedOtherwise: others };
+      connections[0] = connection({ links: [link(81, 'Day to Day', now)] });
+      return connections[0];
+    });
+    fireEvent.click(await button('Change how the amounts of Day to Day are read'));
+    await screen.findByText(/What was imported stays as it is/);
+    expect(await isDisabled('Save')).toBe(true);
+    expect(screen.queryByRole('region', { name: 'Imported the other way round' })).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'Without a minus' }));
+    press('Save');
+    const list = await screen.findByRole('region', { name: 'Imported the other way round' });
+    expect(changes).toMatchObject([{ body: { amounts: { host: HOST, isInverted: true } } }]);
+    const imports = within(list).getAllByRole('link') as HTMLAnchorElement[];
+    expect(imports).toHaveLength(5);
+    expect(imports[0]?.getAttribute('href')).toBe(`/settings/import/${testId(90)}`);
+    within(list).getByText(/And 1 more/);
+  });
+
+  it('has nothing to change before the first answer', async () => {
+    open([connection()]);
+    await button('Change the account for Day to Day');
+    expect(screen.queryByRole('button', { name: /how the amounts/ })).toBeNull();
   });
 
   it('says what becomes of the rows of an earlier provider', async () => {

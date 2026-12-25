@@ -1,0 +1,360 @@
+import { and, eq, isNull } from 'drizzle-orm';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Database } from '../../../db/client.ts';
+import { accountBalanceAnchors, transactions } from '../../../db/schema/index.ts';
+import type { UndoPlan } from '../../../shared/imports.ts';
+import type { LinkUpdate, SyncConnection, WaitingRows } from '../../../shared/sync.ts';
+import { addAccount, createTestDb, requester, testApp } from '../../lib/testing.ts';
+import { removeTransaction } from '../transactions/write.ts';
+import { configureSync } from './setup.ts';
+import { accessUrl, answerSigns, fakeBridge, seconds, setupToken } from './testing.ts';
+
+let db: Database;
+let call: ReturnType<typeof requester>;
+let bridge: ReturnType<typeof fakeBridge>;
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date('2026-03-10T16:00:00Z'), toFake: ['Date'] });
+  db = createTestDb();
+  call = requester(testApp({ db }).app, '/api');
+  bridge = fakeBridge();
+  configureSync({ http: bridge.http });
+});
+afterEach(() => {
+  configureSync({ http: null });
+  vi.useRealTimers();
+});
+
+const here = 'bridge.example';
+type Sent = Record<string, unknown>;
+const at = (date: string) => seconds(`${date}T12:00:00Z`);
+const posted = (id: string, date: string, amount: string, description = 'CAFE'): Sent => ({
+  ...{ id, posted: at(date), amount, description },
+});
+const pending = (id: string, date: string, amount: string, description = 'CAFE'): Sent => ({
+  ...{ id, posted: 0, transacted_at: at(date), pending: true, amount, description },
+});
+const sends = (...rows: Sent[]) => {
+  Object.assign(bridge.set.accounts[0] ?? {}, { transactions: rows });
+};
+const days = (count: number) => vi.setSystemTime(Date.now() + count * 86_400_000);
+
+async function ok(method: string, path: string, json?: object) {
+  const { status, body } = await call(method, path, json);
+  expect([200, 201], JSON.stringify(body)).toContain(status);
+  return body;
+}
+const linkOf = ({ links }: SyncConnection, name = 'Chequing') =>
+  links.find((link) => link.name.startsWith(name)) ?? expect.fail(`No ${name}`);
+const pathOf = (connection: SyncConnection, name?: string) =>
+  `/sync/links/${linkOf(connection, name).id}`;
+const sync = ({ id }: SyncConnection): Promise<SyncConnection> =>
+  ok('POST', `/sync/connections/${id}/sync`);
+const waitingOf = (connection: SyncConnection, name?: string): Promise<WaitingRows> =>
+  ok('GET', `${pathOf(connection, name)}/waiting`);
+const update = (connection: SyncConnection, json: LinkUpdate, name?: string) =>
+  call('PATCH', pathOf(connection, name), json);
+const answer = (connection: SyncConnection, isInverted: boolean, host = here) =>
+  ok('PATCH', pathOf(connection), { amounts: { host, isInverted } });
+const agree = async (connection: SyncConnection, name?: string): Promise<SyncConnection> => {
+  const { reading: checkedFor } = await waitingOf(connection, name);
+  return ok('PATCH', pathOf(connection, name), { checkedFor });
+};
+const undo = async (id = '', edited: 'keep' | 'remove' = 'keep') => {
+  const plan: UndoPlan = await ok('GET', `/imports/${id}/undo`);
+  const choice = plan.edited > 0 ? { edited, expect: plan.editedPlan } : {};
+  await ok('POST', `/imports/${id}/undo`, choice);
+};
+
+const connect = async (accountId = addAccount(db, { name: 'Everyday' }).id) => {
+  const token = { provider: 'simplefin', credential: setupToken };
+  const connection: SyncConnection = await ok('POST', '/sync/connections', token);
+  await ok('PUT', `${pathOf(connection)}/mapping`, { to: 'account', accountId });
+  return { accountId, connection };
+};
+/** The first rows are imported, read as the owner said. */
+const started = async (isInverted: boolean, ...rows: Sent[]) => {
+  const { accountId, connection } = await connect();
+  sends(...rows);
+  await sync(connection);
+  await answer(connection, isInverted);
+  const after = await agree(connection);
+  return { accountId, connection, after };
+};
+const moveTo = async ({ id }: SyncConnection, host: string) => {
+  const answers = [{ status: 200, body: accessUrl.replace(here, host) }];
+  bridge.answer = () => answers.shift() ?? { status: 200, body: JSON.stringify(bridge.set) };
+  await ok('POST', `/sync/connections/${id}/relink`, { credential: setupToken });
+  bridge.answer = null;
+};
+
+const live = (accountId?: string) =>
+  db
+    .select()
+    .from(transactions)
+    .where(
+      and(
+        isNull(transactions.deletedAt),
+        accountId ? eq(transactions.accountId, accountId) : undefined,
+      ),
+    )
+    .orderBy(transactions.date, transactions.amount)
+    .all();
+const amounts = (accountId?: string) => live(accountId).map(({ amount }) => amount);
+
+describe('the question', () => {
+  it('has no answer of its own, and nothing is imported without one', async () => {
+    const { connection } = await connect();
+    sends(posted('T1', '2026-03-09', '12.00'));
+    expect(linkOf(await sync(connection))).toMatchObject({ needsCheck: true, invertAmounts: null });
+    const { signs, rows, reading } = await waitingOf(connection);
+    expect(signs).toEqual([{ host: here, isInverted: null }]);
+    expect(rows).toMatchObject([{ amount: 1200 }]);
+    expect(await update(connection, { checkedFor: reading })).toMatchObject({
+      ...{ status: 422, body: { error: { code: 'sign_unknown' } } },
+    });
+    expect(live()).toEqual([]);
+  });
+
+  it('has to be agreed with as it was shown', async () => {
+    const { connection } = await connect();
+    sends(posted('T1', '2026-03-09', '12.00'));
+    await sync(connection);
+    await answer(connection, false);
+    const { reading } = await waitingOf(connection);
+    await answer(connection, true);
+    expect((await update(connection, { checkedFor: reading })).status).toBe(409);
+    expect((await waitingOf(connection)).rows).toMatchObject([{ amount: -1200 }]);
+    await agree(connection);
+    expect(amounts()).toEqual([-1200]);
+  });
+
+  it('is one for each account', async () => {
+    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' });
+    const { connection } = await connect();
+    const mapping = { to: 'account', accountId: dollars.id };
+    await ok('PUT', `${pathOf(connection, 'US')}/mapping`, mapping);
+    sends(posted('T1', '2026-03-09', '12.00'));
+    await sync(connection);
+    await answer(connection, true);
+    await agree(connection);
+    const { signs, reading } = await waitingOf(connection, 'US');
+    expect(signs).toEqual([{ host: here, isInverted: null }]);
+    expect((await update(connection, { checkedFor: reading }, 'US')).status).toBe(422);
+    expect(live(dollars.id)).toEqual([]);
+  });
+
+  it('comes with the first rows when there were none to look at', async () => {
+    const { connection } = await connect();
+    sends();
+    await sync(connection);
+    expect((await waitingOf(connection)).signs).toEqual([]);
+    expect(linkOf(await agree(connection)).needsCheck).toBe(false);
+    days(1);
+    sends(posted('T1', '2026-03-10', '12.00'));
+    expect(linkOf(await sync(connection))).toMatchObject({ needsCheck: true, waiting: 1 });
+    expect(live()).toEqual([]);
+    await answer(connection, true);
+    await agree(connection);
+    expect(amounts()).toEqual([-1200]);
+  });
+
+  it('is asked again when the rows go to another account here', async () => {
+    const { connection } = await started(true, posted('T1', '2026-03-09', '12.00'));
+    const { id: accountId } = addAccount(db, { name: 'Other' });
+    await ok('PUT', `${pathOf(connection)}/mapping`, { to: 'account', accountId });
+    expect(linkOf(await sync(connection))).toMatchObject({ needsCheck: true, invertAmounts: null });
+  });
+
+  it('is asked for each host whose rows wait, and compares them as they were meant', async () => {
+    const { connection } = await connect();
+    sends(posted('T1', '2026-03-01', '12.00'), posted('T2', '2026-03-09', '30.00', 'BAKERY'));
+    await sync(connection);
+    await moveTo(connection, 'other.example');
+    // It goes back less far, and has one of them on a day of its own.
+    sends(posted('N2', '2026-03-09', '-30.00', 'BAKERY'));
+    await sync(connection);
+    const other = 'other.example';
+    expect((await waitingOf(connection)).signs).toEqual([
+      { host: other, isInverted: null },
+      { host: here, isInverted: null },
+    ]);
+    await answer(connection, false, other);
+    const { reading } = await waitingOf(connection);
+    expect((await update(connection, { checkedFor: reading })).status).toBe(422);
+    await answer(connection, true);
+    await agree(connection);
+    expect(amounts()).toEqual([-1200, -3000]);
+    expect(
+      await update(connection, { amounts: { host: 'third.example', isInverted: true } }),
+      'a host that sent nothing',
+    ).toMatchObject({ status: 409, body: { error: { code: 'link_changed' } } });
+  });
+});
+
+describe('a bank that writes money out above zero', () => {
+  it('has its rows and its balance as everywhere else', async () => {
+    const { accountId } = await started(
+      true,
+      posted('T1', '2026-03-09', '30.00'),
+      posted('T2', '2026-03-10', '-2140.50', 'PAYROLL'),
+    );
+    expect(amounts()).toEqual([-3000, 214_050]);
+    const anchors = db.select().from(accountBalanceAnchors).all();
+    // 1520.75 at the bank, less what came in that day.
+    const known = anchors.map(({ accountId, date, balance }) => ({ accountId, date, balance }));
+    expect(known).toEqual([{ accountId, date: '2026-03-09', balance: 152_075 - 214_050 }]);
+  });
+
+  it('corrects an amount, and posts a pending row', async () => {
+    const hold = pending('P1', '2026-03-10', '4.50', 'CAFE');
+    const { connection } = await started(true, posted('T1', '2026-03-09', '10.00', 'SHOP'), hold);
+    expect(amounts()).toEqual([-1000, -450]);
+    days(1);
+    sends(posted('T1', '2026-03-09', '12.00', 'SHOP'), posted('P1', '2026-03-10', '4.75', 'CAFE'));
+    const { runs } = await sync(connection);
+    expect(live().map(({ amount, status }) => [amount, status])).toEqual([
+      [-1200, 'cleared'],
+      [-475, 'cleared'],
+    ]);
+    expect(runs[0]?.errors).toEqual([]);
+  });
+
+  it('matches what is in the account from the same purchase at another host', async () => {
+    const { connection } = await started(false, posted('T1', '2026-03-09', '-30.00'));
+    await moveTo(connection, 'other.example');
+    sends(posted('N1', '2026-03-09', '30.00'));
+    await sync(connection);
+    await answer(connection, true, 'other.example');
+    await agree(connection);
+    expect(amounts()).toEqual([-3000]);
+  });
+});
+
+describe('a later change', () => {
+  const first = [posted('T1', '2026-02-20', '12.00', 'SHOP'), posted('T2', '2026-03-09', '30.00')];
+
+  it('leaves what was imported, names its import, and holds for what comes next', async () => {
+    const { connection } = await started(false, ...first);
+    const changed = linkOf(await answer(connection, true));
+    expect(amounts(), 'nothing is flipped').toEqual([1200, 3000]);
+    expect(changed).toMatchObject({ invertAmounts: true, importedOtherwise: [{}] });
+
+    days(1);
+    sends(...first, posted('T3', '2026-03-11', '7.00', 'BAKERY'));
+    expect(linkOf(await sync(connection)).needsCheck, 'the owner looks again').toBe(true);
+    const { runs } = await agree(connection);
+    expect(amounts(), 'nothing twice').toEqual([1200, 3000, -700]);
+    expect(runs[0]).toMatchObject({ added: 1, errors: [] });
+  });
+
+  it('says nothing of imports when none was made', async () => {
+    const { connection } = await connect();
+    sends(...first);
+    await sync(connection);
+    await answer(connection, false);
+    const link = linkOf(await answer(connection, true));
+    expect(link.importedOtherwise).toEqual([]);
+    expect(link.lastSyncedAt, 'and reads nothing again').not.toBeNull();
+  });
+
+  it.each(['before the next sync', 'long after', 'after a later one', 'before the change'])(
+    'brings the rows of an import undone %s again, the right way round',
+    async (when) => {
+      const { connection } = await started(false, ...first);
+      const [{ importBatchId } = expect.fail()] = live();
+      const undoFirst = () => undo(importBatchId ?? '');
+      if (when === 'before the change') await undoFirst();
+      const { importedOtherwise } = linkOf(await answer(connection, true));
+      expect(importedOtherwise.map(({ id }) => id)).toEqual(
+        when === 'before the change' ? [] : [importBatchId],
+      );
+      if (when === 'before the next sync') await undoFirst();
+      days(1);
+      const newer = posted('T3', '2026-03-11', '7.00', 'BAKERY');
+      sends(...first, newer);
+      // A balance of the same day ties a later import to this one.
+      if (when === 'long after') {
+        Object.assign(bridge.set.accounts[0] ?? {}, { 'balance-date': at('2026-03-11') });
+      }
+      await sync(connection);
+      await agree(connection);
+      if (when === 'long after' || when === 'after a later one') {
+        days(3);
+        await sync(connection);
+        expect(amounts()).toEqual([1200, 3000, -700]);
+        const later = live().find(({ amount }) => amount === -700)?.importBatchId;
+        if (when === 'after a later one') await undo(later ?? '');
+        await undoFirst();
+        expect(linkOf(await sync(connection)).importedOtherwise).toEqual([]);
+      }
+      expect(amounts()).toEqual([-1200, -3000, -700]);
+      days(1);
+      await sync(connection);
+      expect(amounts(), 'and only once').toEqual([-1200, -3000, -700]);
+    },
+  );
+
+  it('brings the rows of the other accounts of that sync again too, and none that was deleted', async () => {
+    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' });
+    const { connection } = await connect();
+    const mapping = { to: 'account', accountId: dollars.id };
+    await ok('PUT', `${pathOf(connection, 'US')}/mapping`, mapping);
+    sends(posted('T0', '2026-03-08', '1.00', 'KIOSK'));
+    await sync(connection);
+    for (const name of ['Chequing', 'US']) {
+      await answerSigns(call, pathOf(connection, name));
+      await agree(connection, name);
+    }
+    days(1);
+    const usd = posted('U2', '2026-03-11', '-5.00', 'BOOKS');
+    bridge.set.accounts[1]?.transactions.push(usd as never);
+    sends(posted('T0', '2026-03-08', '1.00', 'KIOSK'), posted('T2', '2026-03-11', '30.00'));
+    await sync(connection);
+    expect(amounts(dollars.id)).toEqual([-999, -500]);
+    removeTransaction(db, live(dollars.id).find(({ amount }) => amount === -999)?.id ?? '');
+
+    const { importedOtherwise } = linkOf(await answer(connection, true));
+    expect(importedOtherwise).toHaveLength(2);
+    await undo(importedOtherwise[0]?.id);
+    expect(amounts(dollars.id)).toEqual([]);
+    days(1);
+    await sync(connection);
+    expect(amounts(dollars.id)).toEqual([-500]);
+    await agree(connection);
+    expect(live().map(({ amount }) => amount)).toEqual([100, -3000, -500]);
+  });
+
+  it('names the other imports when it is taken back', async () => {
+    const { connection } = await started(false, ...first);
+    await answer(connection, true);
+    days(1);
+    sends(...first, posted('T3', '2026-03-11', '7.00', 'BAKERY'));
+    await sync(connection);
+    await agree(connection);
+    const { importedOtherwise } = linkOf(await answer(connection, false));
+    const wrong = live().find(({ amount }) => amount === -700);
+    expect(importedOtherwise.map(({ id }) => id)).toEqual([wrong?.importBatchId]);
+  });
+
+  it('leaves the amount alone when the bank corrects one from before it, and says so', async () => {
+    const { connection } = await started(false, ...first);
+    await answer(connection, true);
+    days(1);
+    sends(first[0] ?? {}, posted('T2', '2026-03-09', '31.00'));
+    await sync(connection);
+    const { runs } = await agree(connection);
+    expect(amounts()).toEqual([1200, 3000]);
+    expect(runs[0]?.errors).toMatchObject([{ code: 'changed' }]);
+  });
+
+  it('lets a pending row from before it post the right way round, once', async () => {
+    const { connection } = await started(false, pending('P1', '2026-03-10', '4.50'));
+    await answer(connection, true);
+    days(1);
+    sends(posted('P1', '2026-03-10', '4.50'));
+    await sync(connection);
+    await agree(connection);
+    expect(live().map(({ amount, status }) => [amount, status])).toEqual([[-450, 'cleared']]);
+  });
+});

@@ -26,6 +26,7 @@ import { accountBalance } from '../../lib/ledger.ts';
 import { createAccount } from '../accounts/service.ts';
 import { guarded, ProviderError } from './provider.ts';
 import { offeredProviders, providerOf, sendRequest } from './setup.ts';
+import { answerSign, asHere, invertsAmounts, readOtherwise, signed } from './signs.ts';
 import {
   accessFor,
   budgetOf,
@@ -94,12 +95,15 @@ export const linksOf = (db: Db, connectionId: string): Link[] =>
  * reading, so a change to any part of it asks them again.
  */
 export const readingOf = (
-  { name: host }: Pick<Connection, 'name'>,
-  { remoteId, accountId, currency, invertBalance }: Link,
-): string => JSON.stringify([host, remoteId, accountId, currency, invertBalance]);
+  connection: Pick<Connection, 'name' | 'state'>,
+  { id, remoteId, accountId, currency, invertBalance }: Link,
+): string => {
+  const signs = Object.entries(stateOf(connection).invertAmounts[id] ?? {}).sort();
+  return JSON.stringify([connection.name, remoteId, accountId, currency, invertBalance, signs]);
+};
 
 /** Takes back what the owner agreed with, also for when the old reading returns later. */
-const dropCheck = (db: Db, { id, connectionId }: Link) =>
+export const dropCheck = (db: Db, { id, connectionId }: Link) =>
   changeState(db, connectionId, ({ checked: { [id]: _, ...checked } }) => ({ checked }));
 
 /** Notes that the bank changed the currency of an account. */
@@ -114,9 +118,20 @@ const waitingFor = (connection: Connection, link: Link): WaitingAccount[] =>
 const resultsOf = (waiting: WaitingResult[], link: Link): WaitingAccount[] =>
   waiting.flatMap(({ accounts }) => accounts.filter(({ linkId }) => linkId === link.id));
 
-/** Whether the owner has agreed with what comes from this account at the bank, read as it is now. */
+/** Whether it is known which way the money went in all rows that wait. */
+const hasSigns = (connection: Connection, link: Link): boolean =>
+  waitingFor(connection, link).every(
+    ({ host, rows }) =>
+      rows.length === 0 || invertsAmounts(connection, link.id, host) !== undefined,
+  );
+
+/**
+ * Whether the owner has agreed with what comes from this account at the bank, read as it is now. One
+ * that had no rows then is asked about again with the first ones.
+ */
 export const isChecked = (connection: Connection, link: Link): boolean =>
-  stateOf(connection).checked[link.id] === readingOf(connection, link);
+  stateOf(connection).checked[link.id] === readingOf(connection, link) &&
+  hasSigns(connection, link);
 
 /** Whether something came that shows how the account is read now. */
 const canCheck = (connection: Connection, link: Link): boolean =>
@@ -145,6 +160,8 @@ function viewLink(db: Db, link: Link, connection: Connection): SyncLink {
     waitingFromBefore: countOf(waiting.filter(({ host }) => host !== connection.name)),
     needsCheck: !hasOtherCurrency && needsCheck(connection, link),
     vanished: readVanished(db, connection, id),
+    invertAmounts: invertsAmounts(connection, id, connection.name) ?? null,
+    importedOtherwise: readOtherwise(db, connection, id),
   };
 }
 
@@ -311,25 +328,23 @@ function accountFor(db: Db, link: Link, mapping: LinkMapping): string | null {
  */
 const forgetRows = (db: Db, link: Link, isWaitingToo: boolean) => {
   const { name } = findConnection(db, link.connectionId);
-  changeState(
-    db,
-    link.connectionId,
-    ({ waiting, handedOver, replacedBy, missing, sentFrom: { [link.id]: _, ...sentFrom } }) => ({
-      sentFrom,
-      replacedBy: { ...replacedBy, [link.id]: {} },
-      handedOver: { ...handedOver, [link.id]: [] },
-      missing: Object.fromEntries(
-        Object.entries(missing).filter(([, { linkId }]) => linkId !== link.id),
+  changeState(db, link.connectionId, ({ waiting, sentFrom, missing, ...state }) => ({
+    sentFrom: Object.fromEntries(Object.entries(sentFrom).filter(([id]) => id !== link.id)),
+    invertAmounts: { ...state.invertAmounts, [link.id]: {} },
+    importedOtherwise: { ...state.importedOtherwise, [link.id]: [] },
+    replacedBy: { ...state.replacedBy, [link.id]: {} },
+    handedOver: { ...state.handedOver, [link.id]: [] },
+    missing: Object.fromEntries(
+      Object.entries(missing).filter(([, { linkId }]) => linkId !== link.id),
+    ),
+    waiting: waiting.map(({ runId, accounts }) => ({
+      runId,
+      accounts: accounts.filter(
+        ({ linkId, currency, host }) =>
+          linkId !== link.id || (!isWaitingToo && currency === link.currency && host === name),
       ),
-      waiting: waiting.map(({ runId, accounts }) => ({
-        runId,
-        accounts: accounts.filter(
-          ({ linkId, currency, host }) =>
-            linkId !== link.id || (!isWaitingToo && currency === link.currency && host === name),
-        ),
-      })),
-    }),
-  );
+    })),
+  }));
 };
 
 /**
@@ -344,7 +359,7 @@ export const fullId = (host: string, remoteId: string, id: string) =>
  */
 export const idSourceOf = ({ provider }: Pick<Connection, 'provider'>, host: string) =>
   `${provider}:${host}`;
-const hostOf = (externalId: string) => externalId.slice(0, externalId.indexOf('/'));
+export const hostOf = (externalId: string) => externalId.slice(0, externalId.indexOf('/'));
 
 /**
  * The bank's ids of transactions go along to the account that will report them from now on: those of
@@ -370,10 +385,13 @@ function moveIds(db: Db, link: Link, accountId: string) {
   }
 }
 
+const refuseChanged = (): never =>
+  fail(409, 'This account has changed since. Look at it again.', { code: 'link_changed' });
+
 export function updateLink(
   db: Db,
   linkId: string,
-  { invertBalance, checkedFor }: LinkUpdate,
+  { invertBalance, amounts, checkedFor }: LinkUpdate,
 ): SyncConnection {
   return inOneStep(db, (tx) => {
     const link = findLink(tx, linkId);
@@ -384,13 +402,22 @@ export function updateLink(
         .run();
       dropCheck(tx, link);
     }
+    if (amounts) {
+      const connection = findConnection(tx, link.connectionId);
+      const sentBy = waitingFor(connection, link).map(({ host }) => host);
+      // The page can be from before the connection was linked again.
+      if (![connection.name, ...sentBy].includes(amounts.host)) refuseChanged();
+      answerSign(tx, link, amounts);
+    }
     if (checkedFor) {
       const connection = findConnection(tx, link.connectionId);
       const current = findLink(tx, linkId);
       const { problem } = viewLink(tx, current, connection);
       const isSame = checkedFor === readingOf(connection, current) && canCheck(connection, current);
-      if (!isSame || problem === 'currency') {
-        fail(409, 'This account has changed since. Look at it again.', { code: 'link_changed' });
+      if (!isSame || problem === 'currency') refuseChanged();
+      if (!hasSigns(connection, current)) {
+        const message = 'Say first how your bank writes money out.';
+        fail(422, message, { code: 'sign_unknown' });
       }
       changeState(tx, link.connectionId, ({ checked, moved }) => ({
         checked: { ...checked, [linkId]: checkedFor },
@@ -424,7 +451,7 @@ function withoutReplaced(
   const from = replacesFrom(connection, link);
   const isOld = ({ linkId, host }: WaitingAccount) =>
     linkId === link.id && host !== connection.name;
-  const formOf = ({ date, amount }: SyncRow) => `${date} ${amount}`;
+  const formOf = (row: SyncRow) => `${row.date} ${asHere(connection, link.id, row).amount}`;
   const own = [
     ...waitingFor(connection, link).flatMap((account) => (isOld(account) ? [] : account.rows)),
     ...(handedOver[link.id] ?? []),
@@ -490,28 +517,30 @@ export function readWaiting(db: Db, linkId: string): WaitingRows {
     currency: account.currency,
     rows: waiting
       .flatMap(({ rows, host }) =>
-        rows.map((row) => ({ ...row, from: host === connection.name ? null : host })),
+        rows.map((row) => ({
+          ...asHere(connection, linkId, row),
+          from: host === connection.name ? null : host,
+        })),
       )
       .reverse()
       .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
     balance: balance
       ? {
           date: balance.date,
-          bank: signed(balance.amount, link),
+          bank: signed(balance.amount, link.invertBalance),
           local: accountBalance(db, account.id, balance.date),
         }
       : null,
     invertBalance: link.invertBalance,
+    signs: [
+      ...new Set([...own, ...waiting].flatMap(({ host, rows }) => (rows[0] ? [host] : []))),
+    ].map((host) => ({ host, isInverted: invertsAmounts(connection, linkId, host) ?? null })),
     needsCheck: viewLink(db, link, connection).needsCheck,
     replacesFrom: waiting.length > own.length ? replacesFrom(connection, link) : null,
     replaced: countOf(waiting) - countOf(left),
     reading: readingOf(connection, link),
   };
 }
-
-/** The balance with the sign that Open Fin uses: below zero for what is owed. */
-export const signed = (amount: number, { invertBalance }: Pick<Link, 'invertBalance'>): number =>
-  invertBalance && amount !== 0 ? -amount : amount;
 
 export type MappedLink = Link & {
   accountId: string;

@@ -4,14 +4,8 @@ import { syncRuns, transactionExternalIds, transactions } from '../../../db/sche
 import { addDays } from '../../../shared/dates.ts';
 import type { SyncRow } from '../../../shared/sync.ts';
 import { fail } from '../../lib/errors.ts';
-import {
-  idSourceOf,
-  isChecked,
-  type MappedLink,
-  mappedLinks,
-  readingOf,
-  signed,
-} from './service.ts';
+import { idSourceOf, isChecked, type MappedLink, mappedLinks, readingOf } from './service.ts';
+import { asHere, invertsAmounts, signed } from './signs.ts';
 import {
   type Connection,
   changeState,
@@ -118,12 +112,21 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
     });
     if (ready.length === 0) continue;
     const idSource = idSourceOf(connection, host);
-    const toRows = ({ of }: (typeof ready)[number], rows: SyncRow[]) =>
-      rows.map(({ date, amount, description, payee, externalId, pending }) => ({
-        ...of,
-        ...{ date, amount, description, name: payee ?? (description || null), externalId, pending },
-        ...{ checkNumber: null, category: null, tags: [], notes: null },
-      }));
+    const toRows = ({ of, linkId }: (typeof ready)[number], rows: SyncRow[]) =>
+      rows
+        .map((row) => asHere(connection, linkId, row))
+        .map(({ date, amount, description, payee, externalId, pending }) => ({
+          ...of,
+          ...{
+            date,
+            amount,
+            description,
+            name: payee ?? (description || null),
+            externalId,
+            pending,
+          },
+          ...{ checkNumber: null, category: null, tags: [], notes: null },
+        }));
     const rows = ready.flatMap((account) => toRows(account, account.rows));
     // One that is no longer here, such as after the import was undone, would come again.
     const stillPending = ready.flatMap((account) => {
@@ -149,7 +152,8 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
       parsed: {
         rows: [...rows, ...stillPending].map((row, index) => ({ line: index + 1, ...row })),
         balances: ready.flatMap(({ link, of, ...account }) => {
-          const known = dayBefore(account, link);
+          const isInverted = invertsAmounts(connection, link.id, account.host);
+          const known = dayBefore(account, link, isInverted);
           return known ? [{ ...of, ...known }] : [];
         }),
         periods: ready.map(({ since, until, of }) => ({ ...of, from: since, to: until })),
@@ -165,11 +169,15 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
  * from the middle of a day: what posts later that day would be missing from it. Null when it is not
  * certain that all rows of that day came.
  */
-function dayBefore({ balance, postedThatDay }: WaitingAccount, link: MappedLink) {
+function dayBefore(
+  { balance, postedThatDay }: WaitingAccount,
+  { invertBalance }: MappedLink,
+  invertAmounts: boolean | undefined,
+) {
   if (!balance || postedThatDay === undefined) return null;
   return {
     date: addDays(balance.date, -1),
-    balance: signed(balance.amount, link) - postedThatDay,
+    balance: signed(balance.amount, invertBalance) - signed(postedThatDay, invertAmounts),
   };
 }
 

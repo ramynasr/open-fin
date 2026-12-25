@@ -1,5 +1,5 @@
 import type { Db } from '../../../db/client.ts';
-import type { LinkUpdate } from '../../../shared/sync.ts';
+import type { LinkUpdate, WaitingRows } from '../../../shared/sync.ts';
 import type { HttpClient, HttpRequest } from './provider.ts';
 import { runSync } from './run.ts';
 import { readConnection, updateLink } from './service.ts';
@@ -97,5 +97,18 @@ export function updateOnly(db: Db, linkId: string, changes: LinkUpdate) {
     return { status: 200, body: updateLink(db, linkId, changes) };
   } catch (error) {
     return { status: (error as { status?: number }).status };
+  }
+}
+
+type Call = (
+  method: string,
+  path: string,
+  json?: object,
+) => Promise<{ status: number; body: unknown }>;
+/** Says for each host with rows that wait whether it writes money out above zero, as the owner does. */
+export async function answerSigns(call: Call, path: string, isInverted = (_host: string) => false) {
+  const { signs } = (await call('GET', `${path}/waiting`)).body as WaitingRows;
+  for (const { host } of signs) {
+    await call('PATCH', path, { amounts: { host, isInverted: isInverted(host) } });
   }
 }
