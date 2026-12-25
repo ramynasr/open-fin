@@ -3,6 +3,7 @@ import { type Filter, filterSchema } from './filters.ts';
 import { idSchema } from './ids.ts';
 import { type ExclusionField, transactionFlags, transactionStatuses } from './lists.ts';
 import type { Currency } from './money.ts';
+import { transferInput } from './transfers.ts';
 
 export const sortKeys = ['date', 'amount', 'payee'] as const;
 export const sortOrders = ['asc', 'desc'] as const;
@@ -77,6 +78,7 @@ const partInput = z
     notes,
     excludeFromPlan,
     excludeFromReports,
+    transfer: transferInput,
   })
   .partial()
   .required({ amount: true });
@@ -92,7 +94,7 @@ const parts = z
 
 /** `POST /api/transactions`. What the owner enters by hand counts as reviewed unless it says no. */
 export const transactionCreate = z
-  .strictObject({ ...fields, parts })
+  .strictObject({ ...fields, parts, transfer: transferInput })
   .partial()
   .required({ date: true, accountId: true, amount: true });
 export type TransactionCreate = z.infer<typeof transactionCreate>;
@@ -101,7 +103,9 @@ export type TransactionCreate = z.infer<typeof transactionCreate>;
  * `PATCH /api/transactions/:id`: only what changes. `tagIds` replaces every tag. `parts` replaces the
  * split, and existing parts that are left out go. The amount of a split changes along with them.
  * With `parts` go `amountBefore` and `partsBefore`, what the owner saw before the change. It is
- * refused with a 409 and the code `split_changed` when that is no longer what is stored.
+ * refused with a 409 and the code `split_changed` when that is no longer what is stored. What
+ * `transfer` stands for is linked last. A linked side takes its other side along to another date and,
+ * in one currency, to another amount.
  */
 export const transactionUpdate = z
   .strictObject({
@@ -110,6 +114,7 @@ export const transactionUpdate = z
     parts,
     amountBefore: fields.amount,
     partsBefore: z.array(z.strictObject({ id: idSchema, amount: fields.amount })),
+    transfer: transferInput,
   })
   .partial()
   .refine(

@@ -37,9 +37,9 @@ export const transactionsRoutes = new Hono()
     c.json(totalTransactions(c.var.db, c.req.valid('query'))),
   )
   .post('/', validate('json', transactionCreate), async (c) => {
-    const id = addTransaction(c.var.db, c.req.valid('json'));
-    await emitChanged(c.var.db, [id]);
-    return c.json(readTransaction(c.var.db, id), 201);
+    const ids = addTransaction(c.var.db, c.req.valid('json'));
+    await emitChanged(c.var.db, ids);
+    return c.json(readTransaction(c.var.db, ids[0] as string), 201);
   })
   .post('/bulk', validate('json', bulkUpdate), async (c) => {
     const { target, changes } = c.req.valid('json');
