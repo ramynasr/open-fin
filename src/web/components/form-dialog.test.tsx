@@ -119,6 +119,16 @@ describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
+  it('leaves the focus on the button while saving, for when that fails', () => {
+    const { onSubmit } = open({ pending: true });
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Saving…' });
+    // A button with this gives up the focus, and nothing gives it back.
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(button);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it('can be closed but not sent while there is nothing to send yet', () => {
     const { onOpenChange, onSubmit } = open({ submitDisabled: true });
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true);

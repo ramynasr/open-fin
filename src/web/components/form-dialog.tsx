@@ -128,6 +128,9 @@ export function FormDialog({
           type="submit"
           variant={destructive ? 'destructive' : 'default'}
           disabled={pending || submitDisabled}
+          // It has the focus when it was pressed, and keeps it for when saving fails.
+          focusableWhenDisabled={pending}
+          className="data-disabled:opacity-50"
         >
           {pending ? 'Saving…' : submitLabel}
         </Button>

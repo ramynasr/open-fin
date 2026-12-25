@@ -422,7 +422,13 @@ export function TransactionDialog({
             Delete
           </Button>
         ) : (
-          <Button variant="ghost" disabled={isBusy} onClick={submitAndStay}>
+          <Button
+            variant="ghost"
+            disabled={isBusy}
+            focusableWhenDisabled={isBusy}
+            className="data-disabled:opacity-50"
+            onClick={submitAndStay}
+          >
             Save and add another
           </Button>
         )
