@@ -1,4 +1,9 @@
-import type { SyncErrorCode, SyncProviderId, SyncRow } from '../../../shared/sync.ts';
+import {
+  notAToken,
+  type SyncErrorCode,
+  type SyncProviderId,
+  type SyncRow,
+} from '../../../shared/sync.ts';
 
 /** An account as a provider lists it. */
 export interface RemoteAccount {
@@ -67,8 +72,7 @@ export interface SyncProvider {
 }
 
 const messages: Partial<Record<SyncErrorCode, string>> = {
-  credential:
-    'This is not a setup token. Copy all of it from your provider, without anything before or after it.',
+  credential: notAToken,
   claimed:
     'This setup token does not exist or was used before. If you did not use it, someone else may have: remove it at your provider, then create a new one.',
   auth: 'Your provider no longer gives access. Create a new setup token there and link this connection again.',

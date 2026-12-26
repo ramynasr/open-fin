@@ -229,7 +229,8 @@ const yesOrNo = <Key extends 'reviewed' | 'flagged' | 'hasFiles' | 'inReports'>(
   read: (text) => (text === 'yes' || text === 'no' ? { [key]: text === 'yes' } : null),
 });
 
-function writeDates(spec: DateRangeSpec): string {
+/** A range of dates as text for a URL. */
+export function writeDates(spec: DateRangeSpec): string {
   switch (spec.kind) {
     case 'all':
       return 'all';
@@ -244,7 +245,8 @@ function writeDates(spec: DateRangeSpec): string {
   }
 }
 
-function readDates(text: string): Filter | null {
+/** Null for text that is not a range. */
+export function readDates(text: string): DateRangeSpec | null {
   const [, name, count, unit] = /^(last|recent)-(\d+)-(\w+)$/.exec(text) ?? [];
   const [from, to, ...rest] = text.split('..');
   const spec = name
@@ -253,8 +255,7 @@ function readDates(text: string): Filter | null {
       ? { kind: 'all' }
       : rest.length === 0 &&
         (to ? { kind: 'fixed', from, to } : to === '' && { kind: 'since', from });
-  const { data } = dateRangeSpec.safeParse(spec);
-  return data ? { dates: data } : null;
+  return dateRangeSpec.safeParse(spec).data ?? null;
 }
 
 const params = {
@@ -270,7 +271,10 @@ const params = {
   date: {
     fields: ['dates'],
     write: ({ dates }) => dates && writeDates(dates),
-    read: readDates,
+    read(text) {
+      const dates = readDates(text);
+      return dates && { dates };
+    },
   },
   amount: {
     fields: ['minAmount', 'maxAmount'],

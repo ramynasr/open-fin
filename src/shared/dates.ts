@@ -31,6 +31,14 @@ export function toIsoDate(moment: Date): string {
 
 export const today = (): string => toIsoDate(new Date());
 
+const day = new Intl.DateTimeFormat('en-CA', { dateStyle: 'medium', timeZone: 'UTC' });
+/** "Mar 9, 2026": how the app writes a date, also in what the server says. */
+export const formatDate = (date: string): string => day.format(new Date(date));
+
+const month = new Intl.DateTimeFormat('en-CA', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+/** "March 2026", for a month key */
+export const formatMonth = (key: string): string => month.format(new Date(`${key}-01`));
+
 /** On every answer of the API: the day it is to the server, which pages go by. See `useToday`. */
 export const todayHeader = 'Open-Fin-Today';
 

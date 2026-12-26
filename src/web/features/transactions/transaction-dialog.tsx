@@ -19,6 +19,7 @@ import {
 import { AccountPicker } from '@/web/components/account-picker';
 import { CategoryPicker } from '@/web/components/category-picker';
 import { DatePicker } from '@/web/components/date-picker';
+import { EditButton } from '@/web/components/edit-button';
 import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
 import { LabelledSelect } from '@/web/components/labelled-select';
@@ -651,17 +652,17 @@ export function TransactionDialog({
         ) : (
           !link && (
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" size="sm" onClick={split}>
+              <EditButton variant="outline" size="sm" onClick={split}>
                 <Split aria-hidden />
                 Split into parts
-              </Button>
+              </EditButton>
               {!isMove && (
-                <Button variant="outline" size="sm" onClick={makeTransfer}>
+                <EditButton variant="outline" size="sm" onClick={makeTransfer}>
                   <ArrowLeftRight aria-hidden />
                   {direction === 'in'
                     ? 'Transfer from another account'
                     : 'Transfer to another account'}
-                </Button>
+                </EditButton>
               )}
             </div>
           )

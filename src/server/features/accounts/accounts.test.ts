@@ -403,6 +403,7 @@ describe('changing', () => {
       const change = { name: 'New name', openingBalance: 1, openingDate };
       const { status, body } = await call('PATCH', `/${id}`, change);
       expect([status, body.error.code]).toEqual([422, 'balance_known']);
+      expect(body.error.message).toMatch(/^The balance on Mar 10, 2026 is already known/);
     }
     expect((await detail(id)).account).toMatchObject({ name: 'Everyday', balance: 700 });
   });
@@ -538,6 +539,8 @@ describe('correcting the balance', () => {
   it('never takes the place of the opening balance or of what a bank reported', async () => {
     const id = await create({ openingBalance: 1_000, openingDate: '2026-03-02' });
     saveAnchor(db, { accountId: id, date: '2026-03-10', balance: 700, source: 'sync' });
+    const { message } = (await correct(id, '2026-02-20', 5)).body.error;
+    expect(message).toMatch(/^This account opens on Mar 2, 2026\./);
     const codes = [];
     for (const date of ['2026-02-20', '2026-03-01', '2026-03-10', addDays(today(), 1)]) {
       const { status, body } = await correct(id, date, 5);

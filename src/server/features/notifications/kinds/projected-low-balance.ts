@@ -11,7 +11,15 @@ export const projectedLowBalance = defineKind({
     'What is still to come will take an account below its amount in “Low balance”. You hear it again only after it was not to be expected any more.',
   tells: 'change',
   fields: {
-    days: { type: 'number', label: 'This long ahead', unit: 'days', min: 1, max: 60, default: 14 },
+    days: {
+      type: 'number',
+      label: 'This long ahead',
+      unit: 'days',
+      unitOfOne: 'day',
+      min: 1,
+      max: 60,
+      default: 14,
+    },
   },
   goesBy: lowBalance.id,
   look({ db, today, settings }) {

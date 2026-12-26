@@ -776,17 +776,24 @@ describe('the form', () => {
   });
 
   it('says that an edit is stored when only the run was refused', async () => {
+    const answer = Promise.withResolvers<Response>();
     const { changes } = await open({
       [`PATCH ${theRule(60)}`]: rule(60),
-      'POST /api/rules/apply': () => refusal(409, 'preview_outdated', 'Look at it again'),
+      'POST /api/rules/apply': () => answer.promise,
     });
     await act('Bread', 'Edit…');
     await screen.findByRole('dialog', { name: 'Edit rule' });
     type('Name', 'Loaves');
     fireEvent.click(screen.getByRole('switch', { name: 'Also change the transactions so far' }));
     fireEvent.click(await screen.findByRole('button', { name: /^Save and change/ }));
+    await screen.findByRole('button', { name: 'Saving…' });
+    answer.resolve(refusal(409, 'preview_outdated', 'Look at it again'));
     expect(await screen.findByText(/^The rule is saved, but/)).toBeTruthy();
     expect(changes()[0]).toMatchObject({ method: 'PATCH', body: { name: 'Loaves' } });
+    // Still true after another edit, unlike what the server refused.
+    type('Name', 'Rolls');
+    expect(screen.getByText(/^The rule is saved, but/)).toBeTruthy();
+    type('Name', 'Loaves');
     // Nothing is lost by leaving, so nothing is asked.
     press('Cancel');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

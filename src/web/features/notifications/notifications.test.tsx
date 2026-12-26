@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { createMemoryHistory } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Feature } from '@/shared/features';
 import type {
@@ -361,7 +361,7 @@ const large: NoticeKindSettings = {
   fields: {
     amounts: { type: 'amounts', label: 'From this amount', default: { CAD: 1, USD: 1 } },
     days: {
-      ...{ type: 'number', label: 'Dated within the last', unit: 'days' },
+      ...{ type: 'number', label: 'Dated within the last', unit: 'days', unitOfOne: 'day' },
       ...{ min: 1, max: 60, default: 7 },
     },
   },
@@ -460,6 +460,47 @@ describe('the notification settings', () => {
     expect(screen.queryByText(/^None of the chosen accounts/)).toBeNull();
     expect(screen.getByText(/never what was already so/)).toBeTruthy();
     expect(screen.getByText(/At most 20 of a kind/)).toBeTruthy();
+  });
+
+  it('is called something else than the list of notifications', async () => {
+    openPage(path, serveSettings().answer);
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Notification settings' }),
+    ).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe('Notification settings – Open Fin'));
+  });
+
+  it('writes one day as one, also in the form', async () => {
+    const { days } = large.fields;
+    const one = { ...large, fields: { days }, settings: { days: 1 } } as NoticeKindSettings;
+    openPage(path, serveSettings({ kinds: [one] }).answer);
+    expect(await setting('1 day')).toBeTruthy();
+    press('Change Large expense');
+    const form = await screen.findByRole('dialog', { name: 'Large expense' });
+    expect(within(form).getByText('day')).toBeTruthy();
+    fireEvent.change(within(form).getByLabelText(/^Dated/), { target: { value: '2' } });
+    expect(within(form).getByText('days')).toBeTruthy();
+  });
+
+  it('says beside the field why an amount is refused', async () => {
+    const changes = openPage(path, serveSettings().answer);
+    await setting('$500.00 or US$400.00');
+    press('Change Large expense');
+    const field = await screen.findByRole<HTMLInputElement>('textbox', {
+      name: 'From this amount, CAD',
+    });
+    fireEvent.change(field, { target: { value: '-5' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    // As the browser does when Enter would send the form.
+    act(() => void field.form?.checkValidity());
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toBe('Enter an amount in CAD without a sign, such as 12.50');
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    const note = document.getElementById(field.getAttribute('aria-describedby') ?? '');
+    expect(note?.contains(alert)).toBe(true);
+    fireEvent.change(field, { target: { value: '5' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(changes).toEqual([]);
   });
 
   it('writes a percentage without a space', async () => {

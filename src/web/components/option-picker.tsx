@@ -4,6 +4,7 @@ import { Check, Search } from 'lucide-react';
 import { type FocusEvent, type ReactNode, type Ref, useState } from 'react';
 import { foldText, nameKey } from '@/shared/names';
 import { InputGroupInput } from '@/web/components/ui/input-group';
+import { useFormEdited } from '@/web/lib/form-edited';
 import { PickerButton } from './picker-button';
 
 export interface Option {
@@ -100,6 +101,7 @@ export function OptionPicker(props: OptionPickerProps) {
     emptyText = 'Nothing to choose from yet',
     limit,
   } = props;
+  const onEdit = useFormEdited();
   const [query, setQuery] = useState('');
   const [chosenBefore, setChosenBefore] = useState<string[]>([]);
   const chosen = chosenIn(props).map(
@@ -142,6 +144,7 @@ export function OptionPicker(props: OptionPickerProps) {
   }
 
   function choose(next: Option | Option[] | null) {
+    onEdit();
     const values = [next ?? []].flat().map(({ value }) => value);
     if (values.includes(createValue)) onCreate?.(name);
     else if (props.multiple) props.onChange(values);

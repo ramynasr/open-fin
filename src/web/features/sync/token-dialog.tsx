@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import type { SyncConnection, SyncProviderId } from '@/shared/sync';
+import { credential, type SyncConnection, type SyncProviderId } from '@/shared/sync';
 import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
 import { Input } from '@/web/components/ui/input';
@@ -15,6 +15,9 @@ const hints: Record<SyncProviderId, string> = {
     'It is one long line of letters and digits, and works only once. Open Fin does not show it again.',
   mock: 'This copy of Open Fin has demo banks only. Type demo, or demo-failing for a first sync that fails.',
 };
+
+/** Not every message ends in a full stop. */
+const asSentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 type TokenDialogProps = DialogProps & {
   provider: SyncProviderId;
@@ -30,9 +33,9 @@ export function TokenDialog({ provider, connection, ...dialog }: TokenDialogProp
   const client = useQueryClient();
   const field = useRef<HTMLInputElement>(null);
   const take = () => {
-    const credential = field.current?.value ?? '';
+    const pasted = field.current?.value ?? '';
     if (field.current) field.current.value = '';
-    return credential;
+    return pasted;
   };
   const save = useMutation({
     // Without variables, because a mutation remembers those.
@@ -57,6 +60,15 @@ export function TokenDialog({ provider, connection, ...dialog }: TokenDialogProp
   useEffect(() => {
     if (isError) field.current?.focus();
   }, [isError]);
+  /** Why it cannot be a token at all. It never says what was pasted. */
+  const [problem, setProblem] = useState<string>();
+  function submit() {
+    const { error } = credential.safeParse(field.current?.value ?? '');
+    setProblem(error?.issues[0]?.message);
+    if (!error) return save.mutate();
+    save.reset();
+    field.current?.focus();
+  }
   return (
     <FormDialog
       {...dialog}
@@ -67,19 +79,21 @@ export function TokenDialog({ provider, connection, ...dialog }: TokenDialogProp
           : 'Paste the setup token that your provider made for you.'
       }
       submitLabel={connection ? 'Link again' : 'Connect'}
-      onSubmit={() => save.mutate()}
+      onSubmit={submit}
       pending={save.isPending}
-      errors={save.error ? [`${save.error.message} Paste the token again to retry.`] : []}
+      errors={
+        save.error ? [`${asSentence(save.error.message)} Paste the token again to retry.`] : []
+      }
     >
       <FormFields locked={save.isPending}>
-        <Field label="Setup token" hint={hints[provider]}>
+        <Field label="Setup token" hint={hints[provider]} error={problem}>
           {(props) => (
             <Input
               {...props}
               ref={field}
               type="password"
-              required
-              maxLength={4000}
+              aria-required
+              onChange={() => setProblem(undefined)}
               autoComplete="off"
               spellCheck={false}
             />

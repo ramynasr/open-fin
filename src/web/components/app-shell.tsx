@@ -29,8 +29,14 @@ const COLLAPSED_KEYS = {
 export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-dvh flex-col md:flex-row print:block">
+      {/* biome-ignore lint/a11y/useValidAnchor: it leads to a place on the page, as a link does */}
       <a
         href="#content"
+        // Following the link would add a page to the history, for Back to go to.
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById('content')?.focus();
+        }}
         className="sr-only z-50 rounded-md bg-primary px-3 py-2 text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
       >
         Skip to content

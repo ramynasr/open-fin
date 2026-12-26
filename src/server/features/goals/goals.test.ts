@@ -166,6 +166,7 @@ describe('several accounts', () => {
       ...{ kind: 'withdraw_spent', accountId: chequing, amount: 5_001 },
     });
     expect(refusal(wrong)).toEqual([422, 'not_set_aside']);
+    expect(wrong.body.error.message).toMatch(/^On [A-Z][a-z]{2} \d+, \d{4} this goal has less/);
   });
 
   it('never sets aside more than an account holds, whatever the way', async () => {
@@ -484,7 +485,7 @@ describe('changing a goal', () => {
     const late = await move('2026-05-11');
     expect([...refusal(late), late.body.error.message]).toEqual([
       ...[422, 'before_start'],
-      'This goal has an entry on 2026-05-10. Choose that day or an earlier one.',
+      'This goal has an entry on May 10, 2026. Choose that day or an earlier one.',
     ]);
     const path = `/${goal.id}/entries/${entries.find(({ kind }) => kind === 'opening')?.id}`;
     const apart = await call('PATCH', path, { date: '2026-05-12' });

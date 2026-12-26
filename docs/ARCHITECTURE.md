@@ -157,6 +157,7 @@ Requests for any other host name are refused, and so are changes sent by another
 - Handlers read the database from `c.var.db`. There is no global connection, and no handler keeps
   this one after its answer: a restore replaces it. See "Backup and restore".
 - Lists that can grow (transactions) are cursor-paginated: `{ items, nextCursor }`.
+- A message with a date writes it with `formatDate()` from `src/shared/dates.ts`, as the pages do.
 - Money crosses the wire as integer minor units; formatting happens in the web layer with
   `formatMoney()`. It writes no currency when that is not known; never guess one.
 - `GET` and `HEAD` handlers never change state. The check that refuses other sites' requests does
@@ -1306,8 +1307,8 @@ invented data in all its states.
 | Component | Use it for |
 |---|---|
 | `DataTable` | Every list of records: sorting, selection, sections, sub-rows, loading on scroll, cards below 640 px. When the selected rows go and none are left, the focus goes to the first link or button of its empty state |
-| `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list. One press counts at a time (`useOnePress`), if `onSubmit` returns the promise of `handleSubmit`. `pending` from the press on Save until the answer: after "Discard changes" nothing may be written, so a form that waits for something before it sends the record adds `formState.isSubmitting` |
-| `Field` | A control in a form with its label, a hint, and what is wrong with it |
+| `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list. One press counts at a time (`useOnePress`), if `onSubmit` returns the promise of `handleSubmit`. `pending` from the press on Save until the answer: after "Discard changes" nothing may be written, so a form that waits for something before it sends the record adds `formState.isSubmitting`. With `dirty`, closing asks first, and so does Back in the browser. What the server refused goes once something is changed: a control without a `change` event of its own tells that with `useFormEdited()`, and a button that changes a value is an `EditButton` |
+| `Field` | A control in a form with its label, a hint, and what is wrong with it. An amount or a date that cannot be read says so there by itself |
 | `ConfirmDialog` | Asking before an action; `typeToConfirm` when it cannot be undone |
 | `StatCard`, `DeltaBadge` | One headline figure; how a figure compares, and whether that is good |
 | `OverviewCard`, `OtherCurrencies` | The frame of a card on the overview; its figures in further currencies. See "Overview" below |

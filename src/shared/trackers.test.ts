@@ -324,5 +324,7 @@ describe('what is sent', () => {
     expect(trackerUpdate.safeParse({ kind: 'tag' }).success).toBe(false);
     expect(trackerUpdate.safeParse({ kind: 'tag', itemIds: [work] }).success).toBe(true);
     expect(trackerUpdate.safeParse({ monthlyTarget: null }).success).toBe(true);
+    const { error } = trackerUpdate.safeParse({ monthlyTarget: 1_000_000_000_001 });
+    expect(error?.issues[0]?.message).toBe('Enter at most 10,000,000,000');
   });
 });

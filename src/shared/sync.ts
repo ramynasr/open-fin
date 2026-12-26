@@ -8,12 +8,11 @@ import { recordName } from './records.ts';
 export const syncProviderIds = ['simplefin', 'mock'] as const;
 export type SyncProviderId = (typeof syncProviderIds)[number];
 
+export const notAToken =
+  'This is not a setup token. Copy all of it from your provider, without anything before or after it.';
+
 /** What the owner pastes. It never comes back in an answer or a message. */
-const credential = z
-  .string()
-  .trim()
-  .min(1, 'Paste the token first')
-  .max(4000, 'This is too long to be a token');
+export const credential = z.string().trim().min(1, 'Paste the token first').max(4000, notAToken);
 
 export const connectionCreate = z.strictObject({ provider: z.enum(syncProviderIds), credential });
 export const connectionRelink = z.strictObject({ credential });

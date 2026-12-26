@@ -15,6 +15,7 @@ import {
 } from '@/shared/trackers';
 import { AccountPicker } from '@/web/components/account-picker';
 import { CategoryPicker } from '@/web/components/category-picker';
+import { EditButton } from '@/web/components/edit-button';
 import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
 import { LabelledSelect } from '@/web/components/labelled-select';
@@ -22,7 +23,6 @@ import { MoneyInput } from '@/web/components/money-input';
 import { PayeePicker } from '@/web/components/payee-input';
 import { SegmentedControl } from '@/web/components/segmented-control';
 import { TagPicker } from '@/web/components/tag-picker';
-import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
 import type { DialogProps } from '@/web/features/records/changes';
 import { currencyNames } from '@/web/features/reports/report-search';
@@ -180,7 +180,7 @@ export function TrackerForm({ tracker, reference, ...dialog }: TrackerFormProps)
                 aria-invalid={isLost || fieldState.invalid}
               />
               {isLost && (
-                <Button
+                <EditButton
                   variant="outline"
                   size="sm"
                   className="mt-2"
@@ -192,7 +192,7 @@ export function TrackerForm({ tracker, reference, ...dialog }: TrackerFormProps)
                   }}
                 >
                   Count all accounts
-                </Button>
+                </EditButton>
               )}
             </Field>
           );

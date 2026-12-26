@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { AccountList } from '../src/shared/accounts';
-import { addDays, today } from '../src/shared/dates';
+import { addDays, formatDate, today } from '../src/shared/dates';
 import { formatMoney } from '../src/shared/money';
 import { expect, test } from './test';
 
@@ -78,7 +78,15 @@ test('a goal from the first dollar to the last', async ({ page, freshApp, consol
   // Spending it on the goal frees the money and keeps the progress.
   await act(page, 'Garden shed', 'Withdraw…');
   const withdraw = page.getByRole('dialog', { name: 'Withdraw from Garden shed' });
+  await withdraw.getByRole('textbox', { name: 'Amount' }).fill('201');
+  await page.keyboard.press('Enter');
+  await expect(withdraw.getByRole('alert')).toHaveText(
+    `On ${formatDate(today())} this goal has less than that set aside in ${savings}`,
+  );
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 422')]);
   await withdraw.getByRole('textbox', { name: 'Amount' }).fill('150');
+  // The refusal was about the other amount.
+  await expect(withdraw.getByRole('alert')).toHaveCount(0);
   await page.keyboard.press('Enter');
   await expect(withdraw).toHaveCount(0);
   await expect(progress).toHaveAttribute('aria-valuetext', '$200.00 of $500.00');

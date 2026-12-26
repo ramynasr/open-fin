@@ -250,6 +250,22 @@ test('the settings keep the focus and the place on the page', async ({ page, fre
   await expect(toggle).not.toBeChecked();
 });
 
+test('an amount that is refused says why, beside its field', async ({ page }) => {
+  await page.goto('/settings/notifications');
+  await expect(page).toHaveTitle('Notification settings – Open Fin');
+  await expect(page.getByRole('definition').filter({ hasText: /^1 day$/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Change Large expense', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Large expense', exact: true });
+  const amount = dialog.getByLabel('From this amount, CAD');
+  await amount.fill('-5');
+  await amount.press('Enter');
+  const reason = 'Enter an amount in CAD without a sign, such as 12.50';
+  await expect(dialog.getByRole('alert')).toHaveText(reason);
+  await expect(amount).toHaveAccessibleDescription(reason);
+  await amount.fill('5');
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+});
+
 test('Back from the settings has the focus on what led there', async ({ page }) => {
   await page.goto('/notifications');
   const opener = page.getByRole('link', { name: 'Notification settings' });

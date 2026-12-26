@@ -4,6 +4,7 @@ import { none } from '@/shared/filters';
 import { matchText, nameKey } from '@/shared/names';
 import type { PayeeRef } from '@/shared/reference';
 import { Input } from '@/web/components/ui/input';
+import { useFormEdited } from '@/web/lib/form-edited';
 import { useReference } from '@/web/lib/reference';
 import {
   chosenIn,
@@ -35,6 +36,7 @@ export function PayeeInput({ value, onChange, ...props }: PayeeInputProps) {
   // While the names are missing this is a plain text field, which is still of use.
   const { data } = useReference();
   const payees = data?.payees ?? [];
+  const onEdit = useFormEdited();
 
   return (
     <Autocomplete.Root<Option>
@@ -46,6 +48,7 @@ export function PayeeInput({ value, onChange, ...props }: PayeeInputProps) {
       onValueChange={(name, { reason }) => {
         // Escape would empty the field, also when it was pressed to close the form around it.
         if (reason === 'escape-key') return;
+        onEdit();
         onChange(name, payees.find((payee) => nameKey(payee.name) === nameKey(name)) ?? null);
       }}
     >

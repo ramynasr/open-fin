@@ -19,7 +19,9 @@ export const kindOf = (type: AccountType): AccountKind =>
   'cash';
 
 /** A mistyped year such as 0202 would otherwise make every series start there. */
-const balanceDay = isoDate.refine((day) => day >= '1900-01-01', 'Choose a day after 1899');
+const balanceDay = z.iso
+  .date('Choose a day')
+  .refine((day) => day >= '1900-01-01', 'Choose a day after 1899');
 
 const details = z
   .strictObject({

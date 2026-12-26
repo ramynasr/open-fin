@@ -3,6 +3,7 @@ import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Controller, type ControllerRenderProps, useFieldArray, useForm } from 'react-hook-form';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DatePicker } from './date-picker';
+import { Field } from './field';
 import { MoneyInput } from './money-input';
 import { Button } from './ui/button';
 
@@ -117,6 +118,35 @@ describe('in a react-hook-form Controller', () => {
       expect(onSave.mock.calls[0]?.[0]).toEqual({ amount: 700, date: '2026-01-02' }),
     );
   });
+});
+
+function Day() {
+  const [value, setValue] = useState<string | null>(null);
+  return (
+    <Field label="Day">
+      {(props) => <DatePicker {...{ ...props, value }} onChange={setValue} />}
+    </Field>
+  );
+}
+
+it('says what is wrong with a text once it is left, and not while it is typed again', () => {
+  render(<Day />);
+  const says = () => screen.queryByRole('alert')?.textContent;
+  const leave = () => fireEvent.blur(field('Day'));
+  type('Day', '2026-03-09');
+  leave();
+  // Half of the next date is no mistake yet, though the one before it was left.
+  type('Day', '2026-0');
+  expect(says()).toBeUndefined();
+  leave();
+  expect(says()).toMatch(/^Enter a date/);
+  // What was said stays until the text can be read.
+  type('Day', '2026-04');
+  expect(says()).toMatch(/^Enter a date/);
+  type('Day', '2026-04-01');
+  expect(says()).toBeUndefined();
+  type('Day', '2026-04-0');
+  expect(says()).toBeUndefined();
 });
 
 it('forgets unreadable text when the form element itself is reset', () => {

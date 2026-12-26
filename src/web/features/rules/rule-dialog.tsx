@@ -7,6 +7,7 @@ import { exclusionFields } from '@/shared/lists';
 import { draftId, mostGroups, mostTags, payeeIn, type RuleItem } from '@/shared/rules';
 import { AccountPicker } from '@/web/components/account-picker';
 import { CategoryPicker } from '@/web/components/category-picker';
+import { EditButton } from '@/web/components/edit-button';
 import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
 import { MoneyInput } from '@/web/components/money-input';
@@ -206,12 +207,15 @@ export function RuleDialog(props: RuleDialogProps) {
           </span>
         )
       }
-      errors={[
-        ...(isOnlySaved ? ['The rule is saved, but it has not changed any transaction yet.'] : []),
-        ...(save.error && !needsPreview && !isOther ? [save.error.message] : []),
-      ]}
+      errors={save.error && !needsPreview && !isOther ? [save.error.message] : []}
     >
       <div ref={body} className="space-y-6">
+        {isOnlySaved && (
+          // Not one of the errors, which go with the next edit: this stays true.
+          <p role="alert" className="rounded-lg bg-muted px-3 py-2">
+            The rule is saved, but it has not changed any transaction yet.
+          </p>
+        )}
         {isOther && (
           <div role="alert" className="space-y-2 rounded-lg bg-muted px-3 py-2">
             <p>
@@ -269,7 +273,7 @@ export function RuleDialog(props: RuleDialogProps) {
               aria-invalid={isLost || !!errors.accountIds}
             />
             {isLost && (
-              <Button
+              <EditButton
                 variant="outline"
                 size="sm"
                 className="mt-2"
@@ -279,7 +283,7 @@ export function RuleDialog(props: RuleDialogProps) {
                 }}
               >
                 Look in every account
-              </Button>
+              </EditButton>
             )}
           </Field>
           <AmountFields {...{ values, set, errors }} />
@@ -444,7 +448,7 @@ function TextFields({ values, set, errors }: PartProps) {
                   onChange={(event) => change(index, event.target.value)}
                 />
                 {texts.length > 1 && (
-                  <Button
+                  <EditButton
                     variant="ghost"
                     size="icon"
                     aria-label={`Remove text ${index + 1}`}
@@ -454,14 +458,14 @@ function TextFields({ values, set, errors }: PartProps) {
                     }}
                   >
                     <X />
-                  </Button>
+                  </EditButton>
                 )}
               </div>
             )}
           </Field>
         ))}
         {texts.length < mostGroups && (
-          <Button
+          <EditButton
             variant="outline"
             size="sm"
             onClick={() => {
@@ -471,7 +475,7 @@ function TextFields({ values, set, errors }: PartProps) {
           >
             <Plus />
             Or another text
-          </Button>
+          </EditButton>
         )}
       </div>
     </>
@@ -571,14 +575,14 @@ function ActionFields({ values, set, errors }: PartProps) {
               aria-invalid={!!errors.categoryId}
             />
             {categoryId && (
-              <Button
+              <EditButton
                 variant="ghost"
                 size="icon"
                 aria-label="Set no category"
                 onClick={() => set({ categoryId: null })}
               >
                 <X />
-              </Button>
+              </EditButton>
             )}
           </div>
         </Field>

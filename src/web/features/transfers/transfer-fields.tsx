@@ -12,10 +12,10 @@ import { none } from '@/shared/filters';
 import type { Currency } from '@/shared/money';
 import type { TransferCandidate } from '@/shared/transfers';
 import { AccountPicker } from '@/web/components/account-picker';
+import { EditButton } from '@/web/components/edit-button';
 import { Field } from '@/web/components/field';
 import { Money } from '@/web/components/money';
 import { type Direction, MoneyInput } from '@/web/components/money-input';
-import { Button } from '@/web/components/ui/button';
 import { formatDate } from '@/web/lib/date-text';
 import { useDefaultCurrency } from '@/web/lib/preferences';
 import { useReference } from '@/web/lib/reference';
@@ -163,14 +163,14 @@ export function TransferFields({
             />
           </div>
           {other && (
-            <Button
+            <EditButton
               variant="ghost"
               size="sm"
               aria-label={named('Leave out the account')}
               onClick={() => onChange(noTransfer)}
             >
               Clear
-            </Button>
+            </EditButton>
           )}
         </div>
       </Field>

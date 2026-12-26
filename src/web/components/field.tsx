@@ -1,4 +1,5 @@
-import { type ReactNode, useId } from 'react';
+import { type ReactNode, useId, useState } from 'react';
+import { FieldRefusal } from '@/web/lib/use-typed-value';
 
 export interface ControlProps {
   id: string;
@@ -19,8 +20,11 @@ export interface FieldProps {
 }
 
 /** A control in a form with its label, a hint, and what is wrong with it. */
-export function Field({ label, hint, error, children }: FieldProps) {
+export function Field({ label, hint, error: problem, children }: FieldProps) {
   const id = useId();
+  const [refusal, setRefusal] = useState<string | null>(null);
+  // To the form, text that cannot be read is nothing. That there is something wrong with it says more.
+  const error = refusal ?? problem;
   const noteId = `${id}note`;
   const isTied = typeof children === 'function';
   const hasNote = Boolean(hint || error);
@@ -37,13 +41,15 @@ export function Field({ label, hint, error, children }: FieldProps) {
       )}
       {/* Pickers bring hidden inputs along, which must not add to the space below. */}
       <div>
-        {isTied
-          ? children({
-              id,
-              'aria-describedby': hasNote ? noteId : undefined,
-              'aria-invalid': Boolean(error),
-            })
-          : children}
+        <FieldRefusal value={setRefusal}>
+          {isTied
+            ? children({
+                id,
+                'aria-describedby': hasNote ? noteId : undefined,
+                'aria-invalid': Boolean(error),
+              })
+            : children}
+        </FieldRefusal>
       </div>
       {hasNote && (
         <div id={noteId} className="space-y-1 text-xs text-muted-foreground">

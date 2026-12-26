@@ -16,6 +16,7 @@ export const refundOverdue = defineKind({
       label: 'This long after its day',
       hint: 'You hear of each expected day once.',
       unit: 'days',
+      unitOfOne: 'day',
       min: 1,
       max: 60,
       default: 1,

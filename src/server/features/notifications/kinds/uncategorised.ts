@@ -17,6 +17,7 @@ export const uncategorised = defineKind({
       type: 'number',
       label: 'More than',
       unit: 'transactions',
+      unitOfOne: 'transaction',
       min: 0,
       max: 10_000,
       default: 25,

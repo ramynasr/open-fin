@@ -1,13 +1,15 @@
-import { addDays, type DateRangeSpec, dateRangePresets, isoDate } from '@/shared/dates';
+import {
+  addDays,
+  type DateRangeSpec,
+  dateRangePresets,
+  formatDate,
+  formatMonth,
+  isoDate,
+} from '@/shared/dates';
+
+export { formatDate, formatMonth };
 
 const locale = 'en-CA';
-const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
-const month = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' });
-
-/** "Mar 9, 2026" */
-export const formatDate = (date: string): string => day.format(new Date(date));
-/** "March 2026", for a month key */
-export const formatMonth = (key: string): string => month.format(new Date(`${key}-01`));
 
 export const monthNames = Array.from({ length: 12 }, (_, index) =>
   new Date(Date.UTC(2026, index)).toLocaleString(locale, { month: 'long', timeZone: 'UTC' }),
