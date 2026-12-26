@@ -327,13 +327,13 @@ describe('every filter', () => {
 });
 
 describe('sorting and paging', () => {
-  it('puts what is pending first by date, in either order', async () => {
+  it('puts what is pending first when the newest is, and last when the oldest is', async () => {
     add({ notes: 'new', date: '2026-03-09' });
     add({ notes: 'old', date: '2026-03-01' });
     add({ notes: 'waiting', date: '2026-02-01', status: 'pending' });
     add({ notes: 'hold', date: '2026-03-05', status: 'pending' });
     expect(await walk({}, 1)).toEqual(['hold', 'waiting', 'new', 'old']);
-    expect(await walk({ order: 'asc' }, 1)).toEqual(['waiting', 'hold', 'old', 'new']);
+    expect(await walk({ order: 'asc' }, 1)).toEqual(['old', 'new', 'waiting', 'hold']);
     expect(await walk({ sort: 'amount' }, 1)).toEqual(['new', 'hold', 'old', 'waiting']);
   });
 
@@ -447,6 +447,11 @@ describe('the balance after each row', () => {
       ['pending, newer', 8770],
       ['pending, older', 8800],
       ['cleared', 9800],
+    ]);
+    expect(await balances({ order: 'asc' })).toEqual([
+      ['cleared', 9800],
+      ['pending, older', 8800],
+      ['pending, newer', 8770],
     ]);
     expect(accountBalance(db, everyday, '2026-03-04')).toBe(8770);
   });

@@ -84,7 +84,7 @@ const viewFilter = (value: RegisterFilter['view']): ExtraFilter => ({
 /** Headings only make sense in order of date, where the server puts pending rows first. */
 function sectionOf({ status, date }: TransactionRow, sort: SortState | null) {
   if (sort?.id !== 'date') return null;
-  if (status === 'pending') return { key: 'pending', label: 'Pending', pinned: true };
+  if (status === 'pending') return { key: 'pending', label: 'Pending', pinned: sort.desc };
   return { key: date.slice(0, 7), label: formatMonth(date.slice(0, 7)) };
 }
 

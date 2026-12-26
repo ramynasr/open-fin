@@ -34,7 +34,7 @@ export const transactionTotalsQuery = z.object({ view });
 /** `GET /api/transactions` takes these besides the filter. */
 export const transactionListQuery = z.object({
   view,
-  /** By date, what is pending comes before everything else, in either order. */
+  /** By date, what is pending counts as later than everything that cleared. */
   sort: z.enum(sortKeys).default('date'),
   order: z.enum(sortOrders).default('desc'),
   /** The `nextCursor` of the page before, which must have had the same sort and order. */
