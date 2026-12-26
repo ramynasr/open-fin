@@ -213,7 +213,7 @@ test('the focus stays in the panel after a deletion or another date, and goes ba
   const figure = section(page).getByRole('figure').first();
   const plot = figure.locator('.recharts-cartesian-grid-horizontal');
   /** Presses the drawing at a day: the days of the table are spread evenly from edge to edge. */
-  const pressDay = async (date: string) => {
+  const pressDay = async (date: string, cursor: string) => {
     const days = await figure.locator('tbody tr').allTextContents();
     const index = days.findIndex((day) => day.startsWith(formatDate(date)));
     await plot.scrollIntoViewIfNeeded();
@@ -223,12 +223,19 @@ test('the focus stays in the panel after a deletion or another date, and goes ba
     const y = box.y + box.height / 2;
     await page.mouse.move(x, y);
     await expect(figure.locator('.recharts-tooltip-wrapper')).toContainText(formatDate(date));
+    const shown = () =>
+      page.evaluate(
+        ([left, top]) => getComputedStyle(document.elementFromPoint(left, top) as Element).cursor,
+        [x, y] as const,
+      );
+    await expect.poll(shown).toBe(cursor);
     await page.mouse.click(x, y);
   };
   // Nothing is left on the first day, and there is nothing to open.
-  await pressDay(first);
-  await pressDay(second);
+  await pressDay(first, 'default');
+  await pressDay(second, 'pointer');
   await expect(panel(page)).toHaveAccessibleName(formatDate(second));
+  await expect(panel(page).locator(':focus')).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(panel(page)).toHaveCount(0);
   await expect(section(page).getByText(/^At the end of each day/)).toBeFocused();
