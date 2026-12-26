@@ -4,7 +4,8 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, extname, isAbsolute, join, normalize, parse } from 'node:path';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { isDeepStrictEqual } from 'node:util';
+import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 import type { Db } from '../../../db/client.ts';
 import { accounts, importBatches, settings } from '../../../db/schema/index.ts';
@@ -20,7 +21,7 @@ import {
 } from '../../../shared/imports.ts';
 import { fail } from '../../lib/errors.ts';
 import { checkNotices } from '../../lib/notices.ts';
-import { commitBatch } from './commit.ts';
+import { type BatchChanges, commitBatch } from './commit.ts';
 import { maskNumbers, routeKey } from './keys.ts';
 import { createFromFile, discard, findBatch, tooLargeText, viewPreview } from './service.ts';
 
@@ -463,14 +464,47 @@ async function saveIfClear(db: Db, id: string, isWhole: boolean) {
   }
 }
 
+/** For each account, how the last OFX file was read that the owner saved for it themselves. */
+function readByHand(db: Db) {
+  const read = (name: 'keys' | 'byHand') =>
+    sql`json_extract(${importBatches.changes}, ${`$.${name}`})`;
+  const saved = db
+    .select({
+      keys: read('keys').mapWith((text: string): BatchChanges['keys'] => JSON.parse(text)),
+      byHand: read('byHand').mapWith(
+        (text: string): NonNullable<BatchChanges['byHand']> => JSON.parse(text),
+      ),
+    })
+    .from(importBatches)
+    .where(and(eq(importBatches.status, 'committed'), isNotNull(read('byHand'))))
+    .orderBy(importBatches.committedAt)
+    .all();
+  return new Map(
+    saved.flatMap(({ keys, byHand }) => keys.map(({ accountId }) => [accountId, byHand] as const)),
+  );
+}
+
 /**
  * Whether nothing is left to ask or to look at: the owner agreed to the way it is read before, or it
- * was checked with real files; every account is known by its number; and there is nothing that the
- * page of the import would point out.
+ * was checked with real files, or it is an OFX file that is read as the last one that the owner saved
+ * for the account; every account is known by its number; and there is nothing that the page of the
+ * import would point out.
  */
 export function isClear(db: Db, preview: ImportPreview): boolean {
   const { mapping, mappingFrom, bank, routes, categories, proposed } = preview;
-  const isConfirmed = mappingFrom === 'profile' || bank?.isVerified;
+  const isAsByHand = () => {
+    const byHand = readByHand(db);
+    return routes.every(({ accountId }) => {
+      const last = byHand.get(accountId ?? '');
+      // A saved way speaks for itself, and once it is forgotten the owner has to look again.
+      return last && !last.hasWay && isDeepStrictEqual(last.mapping, mapping);
+    });
+  };
+  const isConfirmed =
+    mappingFrom === 'profile' ||
+    bank?.isVerified ||
+    // The format says how to read the file. A CSV file needs a way that the owner agreed to.
+    (mappingFrom === 'detected' && mapping?.format === 'ofx' && isAsByHand());
   // Without names, a file is only known by what its rows look like, and another can look the same.
   const hasNames = mapping && (mapping.format !== 'csv' || mapping.hasHeader);
   const keys = new Map(

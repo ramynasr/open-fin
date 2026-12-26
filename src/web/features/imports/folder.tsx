@@ -132,7 +132,7 @@ function Watching({ folder }: { folder: ImportFolderStatus }) {
       <div className="space-y-3">
         <Choice
           label="Import by itself what needs no check"
-          hint="Only a file that says which account it is of, is read in a way you agreed to before, and has nothing to point out. You can undo each one."
+          hint="Only a file that says which account it is of, is read in a way you agreed to before, and has nothing to point out. An OFX or QFX file counts as agreed to once you have imported one of that account yourself. You can undo each one."
           isOn={autoSave}
           onChange={(isOn) => change({ autoSave: isOn })}
         />

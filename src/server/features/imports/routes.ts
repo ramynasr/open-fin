@@ -100,7 +100,7 @@ export const importsRoutes = new Hono()
     const { id } = c.req.valid('param');
     const { expect, profileName } = c.req.valid('json');
     const check = (plan: string) => checkSeen(db, id, plan, expect);
-    await commitBatch(db, id, { check, profileName });
+    await commitBatch(db, id, { check, profileName, isByHand: true });
     return c.json(viewSaved(db, findBatch(db, id)));
   })
   .get('/:id/undo', param, (c) =>

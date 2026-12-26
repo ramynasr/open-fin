@@ -1038,7 +1038,10 @@ one to `createFromFile`. It looks rather than wait to be told, because a network
   owner whatever the switches say. A file that changed takes the place of
   its own preview, unless the owner has been there.
 - It saves by itself only when the owner has switched that on *and* there is nothing left to agree to:
-  no blocker; the way it is read comes from a saved profile or a verified one; the columns have names;
+  no blocker; the way it is read comes from a saved profile or a verified one, or it is an OFX file that
+  is read as the last one that the owner saved for the account by hand (`byHand` in the changes of that
+  import, which counts until it is undone, and not when a saved profile had a part in it: forgetting that
+  one means looking again); the columns have names;
   the file gives every account by a number that is known for it, as two banks can both have an account
   called "Chequing"; a CSV file ends with a whole line, as a copy can stop within an amount; and there
   is nothing that the page would point out, such as a row that cannot be read, a match, a remark on a

@@ -459,6 +459,91 @@ describe('saving by itself', () => {
     expect(await imports()).toMatchObject([{ status: 'committed' }, { status: 'committed' }]);
   });
 
+  describe('once the owner has saved an OFX file of the account by hand, without a name', () => {
+    // At a bank that Open Fin knows, the owner is asked about it, and the answer is a saved way.
+    beforeEach(() => void db.update(accounts).set({ institution: null }).run());
+    const file = (id: string, day: string, account?: string) =>
+      month([[id, `2026-03-${day}`, '-9.00', `COPPER KITE ${id}`]], account);
+    /** Uploads a file and saves it, for the account that its number ends in. */
+    async function byHand(text = file('a', '02'), options = {}) {
+      const { id, routes } = await upload(text, null);
+      await confirm(id, {
+        routes: routes.map(({ key, currency }) => ({
+          ...{ key, currency, accountId: own[key.slice(0, 4)] },
+        })),
+      });
+      return commit(id, options);
+    }
+    const profiles = async () =>
+      (await call<{ items: { id: string }[] }>('GET', '/profiles')).items;
+    /** What became of a file that came into the folder just now. */
+    async function arrive(name: string, text: string) {
+      drop(name, text);
+      await settle();
+      const [last] = await imports();
+      expect(last?.fileName).toBe(name);
+      return last?.status;
+    }
+
+    it('happens to the next ones', async () => {
+      await byHand();
+      expect(await profiles()).toEqual([]);
+      await watch({ autoSave: true });
+      expect(await arrive('second.ofx', file('b', '09'))).toBe('committed');
+      expect(await arrive('third.qfx', file('c', '16'))).toBe('committed');
+      expect(saved()).toBe(3);
+    });
+
+    it('happens also when that one came from the folder', async () => {
+      await watch({ autoSave: true });
+      expect(await arrive('first.ofx', file('a', '02'))).toBe('preview');
+      await agree((await imports())[0]?.id ?? '');
+      expect(await arrive('second.ofx', file('b', '09'))).toBe('committed');
+    });
+
+    it('does not happen to an account of which only another kind of file was saved', async () => {
+      await byHand();
+      const importKeys = [routeKey('1234567-0002')];
+      db.update(accounts)
+        .set({ importKeys })
+        .where(eq(accounts.id, own['0002'] ?? ''))
+        .run();
+      await watch({ autoSave: true });
+      expect(await arrive('savings.ofx', file('b', '09', '1234567-0002'))).toBe('preview');
+    });
+
+    it('does not happen when that one was undone, and those saved by themselves say nothing', async () => {
+      const { id } = await byHand();
+      await watch({ autoSave: true });
+      expect(await arrive('second.ofx', file('b', '09'))).toBe('committed');
+      await undo(id);
+      expect(await arrive('third.ofx', file('c', '16'))).toBe('preview');
+    });
+
+    it('does not happen after the owner forgot the way that the last one was read in', async () => {
+      await byHand();
+      await byHand(file('b', '09'), { profileName: 'My bank' });
+      for (const { id } of await profiles())
+        await call('DELETE', `/profiles/${id}`, undefined, 204);
+      await watch({ autoSave: true });
+      expect(await arrive('third.ofx', file('c', '16'))).toBe('preview');
+      // Saving that one is agreeing again.
+      await agree((await imports())[0]?.id ?? '');
+      expect(await arrive('fourth.ofx', file('d', '23'))).toBe('committed');
+    });
+
+    it('happens only to a file that is read as that one was', async () => {
+      await byHand();
+      const clear = await upload(file('b', '09'), null);
+      expect(isClear(db, clear)).toBe(true);
+      const ofx = { format: 'ofx', negate: false, idsUnstable: false, memoAsPayee: false } as const;
+      expect(clear.mapping).toEqual(ofx);
+      for (const mapping of [{ ...ofx, memoAsPayee: true }, simpleMapping()]) {
+        expect(isClear(db, { ...clear, mapping })).toBe(false);
+      }
+    });
+  });
+
   // Many banks have files like these, so what the last one was says nothing about the next.
   it.each(['TD Canada Trust', 'Puffin Credit Union', null])(
     'never happens to a file without names and numbers, nor is it given an account (%s)',
