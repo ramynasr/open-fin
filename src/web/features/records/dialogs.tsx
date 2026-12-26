@@ -10,6 +10,7 @@ import { ErrorState, LoadingState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
 import { featureQuery } from '@/web/lib/invalidation';
+import { plural } from '@/web/lib/plural';
 import { clashIn, type DialogProps, holders, type RecordFeature, useRecordChange } from './changes';
 import { describeUsage } from './parts';
 
@@ -182,6 +183,57 @@ export function DeleteDialog(props: DeleteDialogProps) {
           {consequence?.(known, chosen)}
         </>
       )}
+    </FormDialog>
+  );
+}
+
+interface DeleteManyDialogProps extends DialogProps {
+  feature: Exclude<RecordFeature, 'categories'>;
+  /** None of them has a transaction. */
+  records: { id: string; name: string; isUsed?: boolean }[];
+  /** They are all that nothing uses, and nobody chose them one by one. */
+  isUnused: boolean;
+  remove: (ids: string[]) => Promise<unknown>;
+  onDeleted: (ids: string[]) => void;
+}
+
+/** Asks before several records without transactions are deleted. */
+export function DeleteManyDialog(props: DeleteManyDialogProps) {
+  const { feature, records, isUnused, remove, onDeleted, open, onOpenChange } = props;
+  const ids = records.map(({ id }) => id);
+  const noun = nouns[feature];
+  const all = plural(records.length, noun);
+  const used = records.filter(({ isUsed }) => isUsed).length;
+  const change = useRecordChange(feature, () => {
+    toast.success(`${all} ${records.length === 1 ? 'is' : 'are'} deleted`);
+    onOpenChange(false);
+    onDeleted(ids);
+  });
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={`Delete ${isUnused ? plural(records.length, `unused ${noun}`) : all}?`}
+      submitLabel={`Delete ${all}`}
+      destructive
+      pending={change.isPending}
+      errors={change.error ? [change.error.message] : []}
+      onSubmit={() => change.mutate(() => remove(ids))}
+    >
+      <p className="line-clamp-4 wrap-anywhere">{records.map(({ name }) => name).join(', ')}</p>
+      {used > 0 && (
+        <p>
+          {records.length === 1
+            ? 'It is'
+            : `${used.toLocaleString('en-CA')} of them ${used === 1 ? 'is' : 'are'}`}{' '}
+          still used elsewhere, for example by a rule, something recurring or a deleted transaction,
+          which goes on without a {noun}.
+        </p>
+      )}
+      <p>
+        {used === 0 && `Nothing uses ${records.length === 1 ? 'it' : 'them'}. `}This cannot be
+        undone.
+      </p>
     </FormDialog>
   );
 }

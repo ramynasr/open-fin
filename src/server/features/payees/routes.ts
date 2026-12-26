@@ -1,11 +1,11 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { idSchema } from '../../../shared/ids.ts';
-import { payeeUpdate } from '../../../shared/payees.ts';
+import { payeesDelete, payeeUpdate } from '../../../shared/payees.ts';
 import { type AdjustedFilter, mergeRequest } from '../../../shared/records.ts';
 import { emitChanged } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
-import { listPayees, readPayeeUsage, replacePayees, updatePayee } from './service.ts';
+import { deletePayees, listPayees, readPayeeUsage, replacePayees, updatePayee } from './service.ts';
 
 const param = validate('param', z.object({ id: idSchema }));
 
@@ -17,6 +17,11 @@ export const payeesRoutes = new Hono()
     const adjusted: AdjustedFilter[] = [];
     await emitChanged(db, replacePayees(db, fromIds, toId, adjusted));
     return adjusted.length > 0 ? c.json({ adjusted }) : c.body(null, 204);
+  })
+  .post('/delete', validate('json', payeesDelete), async (c) => {
+    const { db } = c.var;
+    await emitChanged(db, deletePayees(db, c.req.valid('json').ids));
+    return c.body(null, 204);
   })
   .patch('/:id', param, validate('json', payeeUpdate), (c) => {
     updatePayee(c.var.db, c.req.valid('param').id, c.req.valid('json'));

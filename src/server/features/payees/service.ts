@@ -7,7 +7,7 @@ import type { AdjustedFilter, MergeRequest, Usage } from '../../../shared/record
 import { fail } from '../../lib/errors.ts';
 import { refuseTakenName } from '../../lib/names.ts';
 import { reassignPayee, rememberName, renamePayeeInRules } from '../../lib/reassign.ts';
-import { countByPayee, readUsage } from '../../lib/usage.ts';
+import { countByPayee, readUsage, usedPayees } from '../../lib/usage.ts';
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 
@@ -17,13 +17,14 @@ const find = (db: Db, id: string) =>
 export function listPayees(db: Db): PayeeItem[] {
   const { id, name, defaultCategoryId } = payees;
   const uses = countByPayee(db);
+  const used = usedPayees(db);
   return db
     .select({ id, name, defaultCategoryId })
     .from(payees)
     .all()
     .map((payee) => {
       const { count = 0, lastUsed = null } = uses.get(payee.id) ?? {};
-      return { ...payee, usageCount: count, lastUsed };
+      return { ...payee, usageCount: count, isUsed: used.has(payee.id), lastUsed };
     })
     .sort((a, b) => compare(a.name, b.name));
 }
@@ -89,5 +90,18 @@ export function replacePayees(
       return ids;
     });
     return [...new Set(changed)];
+  });
+}
+
+/** Deletes payees that no transaction has, except in the bin. Returns the ids as `replacePayees`. */
+export function deletePayees(db: Db, ids: string[]): string[] {
+  return db.transaction((tx) => {
+    const uses = countByPayee(tx);
+    const used = ids.find((id) => uses.has(id));
+    if (used) {
+      const message = `“${find(tx, used).name}” has transactions, so it is not deleted here`;
+      fail(409, message, { code: 'in_use' });
+    }
+    return replacePayees(tx, [...new Set(ids)]);
   });
 }

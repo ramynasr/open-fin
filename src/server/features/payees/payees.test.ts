@@ -41,10 +41,46 @@ it('lists payees with their use, a split once and deleted ones not at all', asyn
   db.update(transactions).set({ deletedAt: 'x' }).where(eq(transactions.id, id)).run();
   const none = { defaultCategoryId: null };
   expect(await list()).toEqual([
-    { id: never, name: 'Bakery', usageCount: 0, lastUsed: null, ...none },
-    { id: often, name: 'Grocer', usageCount: 2, lastUsed: '2026-02-01', ...none },
+    { id: never, name: 'Bakery', usageCount: 0, isUsed: false, lastUsed: null, ...none },
+    { id: often, name: 'Grocer', usageCount: 2, isUsed: true, lastUsed: '2026-02-01', ...none },
   ]);
   expect((await call('GET', `/${often}/usage`)).body.transactions).toBe(2);
+});
+
+it('says of a payee without transactions whether anything else uses it', async () => {
+  const [ruled, saved, binned] = ['Ruled', 'Saved', 'Binned'].map((name) => addPayee(db, name).id);
+  addPayee(db, 'Unused');
+  db.insert(rules)
+    .values({ name: 'R', conditions: {}, actions: { payeeName: 'RULED' } })
+    .run();
+  const config = { filter: { payeeIds: [saved] } };
+  db.insert(savedReports)
+    .values({ name: 'S', type: 'spending', config } as typeof savedReports.$inferInsert)
+    .run();
+  const { id } = spend(binned as string);
+  db.update(transactions).set({ deletedAt: 'x' }).where(eq(transactions.id, id)).run();
+  expect((await call('GET', `/${ruled}/usage`)).body.rules).toBe(1);
+  expect((await list()).map(({ name, usageCount, isUsed }) => [name, usageCount, isUsed])).toEqual([
+    ['Binned', 0, true],
+    ['Ruled', 0, true],
+    ['Saved', 0, true],
+    ['Unused', 0, false],
+  ]);
+});
+
+it('deletes several without transactions at once, and none when one has some', async () => {
+  const [one, two, used] = ['One', 'Two', 'Used'].map((name) => addPayee(db, name).id);
+  spend(used as string);
+  expect(await call('POST', '/delete', { ids: [one, used] })).toMatchObject({
+    status: 409,
+    body: {
+      error: { code: 'in_use', message: '“Used” has transactions, so it is not deleted here' },
+    },
+  });
+  expect(await list()).toHaveLength(3);
+  expect((await call('POST', '/delete', { ids: [] })).status).toBe(400);
+  expect((await call('POST', '/delete', { ids: [one, two] })).status).toBe(204);
+  expect((await list()).map(({ name }) => name)).toEqual(['Used']);
 });
 
 it('renames a payee, also in the rules that give it', async () => {

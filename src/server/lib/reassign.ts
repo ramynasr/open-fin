@@ -206,7 +206,7 @@ export function rulesForPayee(db: Db, name: string) {
 }
 
 /** Without those whose text is no JSON, which the owner sees on the page of the rules. */
-const readableRules = (db: Db) =>
+export const readableRules = (db: Db) =>
   db
     .select({ id: rules.id, actions: rules.actions, conditions: rules.conditions })
     .from(rules)

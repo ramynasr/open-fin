@@ -18,7 +18,12 @@ export const payeeUpdate = z
   .partial();
 export type PayeeUpdate = z.infer<typeof payeeUpdate>;
 
+/** Payees without transactions, to delete together. */
+export const payeesDelete = z.strictObject({ ids: z.array(idSchema).min(1) });
+
 export interface PayeeItem extends PayeeRef {
+  /** Whether anything has it: a transaction, also a deleted one, a rule, something recurring, … */
+  isUsed: boolean;
   /** The date of the latest transaction, or null without any. */
   lastUsed: string | null;
 }

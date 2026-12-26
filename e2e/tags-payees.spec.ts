@@ -1,9 +1,12 @@
 import type { Page } from '@playwright/test';
 import { closeDatabase, openDatabase } from '../src/db/client';
+import { rules } from '../src/db/schema';
 import { ledgerLines } from '../src/server/lib/ledger';
+import { addPayee } from '../src/server/lib/testing';
 import { today } from '../src/shared/dates';
 import type { Filter } from '../src/shared/filters';
 import type { Reference } from '../src/shared/reference';
+import { changeDatabase } from './register';
 import { expect, test } from './test';
 
 const actions = (page: Page, name: string) =>
@@ -266,6 +269,45 @@ test.describe('payees', () => {
       await expect(activeRow(page)).toContainText(fourth);
       await expect(actions(page, first)).toBeVisible();
     });
+  });
+
+  test('payees without transactions are deleted together', async ({ page, freshApp }) => {
+    changeDatabase(freshApp.databasePath, (db) => {
+      for (const name of ['QA One', 'QA Two', 'QA Three', 'QA Ruled']) addPayee(db, name);
+      const actions = { payeeName: 'QA Ruled' };
+      db.insert(rules).values({ name: 'QA', conditions: {}, actions }).run();
+    });
+    await page.reload();
+    await search(page).fill('qa  ');
+    const select = (name: string) =>
+      page.getByRole('checkbox', { name: `Select ${name}`, exact: true }).press('Space');
+    await select('QA One');
+    await select('QA Ruled');
+    await page.getByRole('button', { name: 'Delete…' }).press('Enter');
+    const question = page.getByRole('dialog', { name: 'Delete 2 payees?' });
+    await expect(question).toContainText('1 of them is still used elsewhere');
+    await question.getByRole('button', { name: 'Cancel' }).press('Enter');
+    await expect(question).toHaveCount(0);
+    await select('QA Ruled');
+    await page.getByRole('button', { name: 'Delete…' }).press('Enter');
+    const one = page.getByRole('dialog', { name: 'Delete 1 payee?' });
+    await one.getByRole('button', { name: 'Delete 1 payee' }).press('Enter');
+    await expect(one).toHaveCount(0);
+    await expect(actions(page, 'QA One')).toHaveCount(0);
+    await expect(page.getByRole('grid', { name: 'Payees' })).toBeFocused();
+
+    await search(page).fill('');
+    await page.getByRole('button', { name: 'Delete unused payees…' }).press('Enter');
+    const all = page.getByRole('dialog', { name: /^Delete [\d,]+ unused payees\?$/ });
+    await expect(all).toContainText('QA Three, QA Two');
+    await expect(all).not.toContainText('QA Ruled');
+    await all.getByRole('button', { name: /^Delete [\d,]+ payees$/ }).press('Enter');
+    await expect(all).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Delete unused payees…' })).toHaveCount(0);
+    await expect(page.getByRole('grid', { name: 'Payees' })).toBeFocused();
+    await search(page).fill('qa');
+    await expect(actions(page, 'QA Ruled')).toBeVisible();
+    await expect(actions(page, 'QA Two')).toHaveCount(0);
   });
 
   test('a payee with a long name can be edited as it is', async ({ page, freshApp }) => {
