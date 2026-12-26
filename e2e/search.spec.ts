@@ -49,7 +49,7 @@ test('a search by category, amount and date narrows the list, and comes back aft
   const expectFound = async () => {
     await expect(totals(page)).toContainText(`${count} transaction`);
     for (const { currency, net } of expected) {
-      await expect(totals(page)).toContainText(`Net${formatMoney(net, currency)}`);
+      await expect(totals(page)).toContainText(`Net ${formatMoney(net, currency)}`);
     }
   };
   await expectFound();

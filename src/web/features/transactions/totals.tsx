@@ -47,7 +47,7 @@ function Sums({ totals: { count, currencies } }: { totals: TransactionTotals }) 
             )}
             {sums.map(([label, key]) => (
               <span key={key} className={cn(key === 'net' && 'font-semibold')}>
-                <span className="mr-1.5 text-xs font-normal text-muted-foreground">{label}</span>
+                <span className="mr-0.5 text-xs font-normal text-muted-foreground">{label}</span>{' '}
                 <Money amount={row[key]} currency={row.currency} />
               </span>
             ))}

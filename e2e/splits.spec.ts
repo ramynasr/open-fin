@@ -93,7 +93,7 @@ test('a purchase is split three ways with the keyboard, and reports count each p
   }
   await expectNoSidewaysScroll(page);
   await expect(page.getByRole('group', { name: 'Totals' })).toContainText('1 transaction');
-  await expect(page.getByRole('group', { name: 'Totals' })).toContainText('Net-$100.00');
+  await expect(page.getByRole('group', { name: 'Totals' })).toContainText('Net -$100.00');
 
   const parts = spentByCategory(app.databasePath, account);
   expect(parts.map(({ amount }) => amount)).toEqual([6000, 2449, 1551]);
@@ -134,21 +134,21 @@ test('a split gets another total, and is made whole again', async ({ page, app }
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(totals).toContainText(/In\s*\$10\.00/);
-  await expect(totals).toContainText('Net-$90.00');
+  await expect(totals).toContainText('Net -$90.00');
 
   await open();
   await dialog.getByLabel('Amount of part 1', { exact: true }).fill('120');
   await dialog.getByRole('button', { name: 'Make the amount -$110.00' }).click();
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(totals).toContainText('Net-$110.00');
+  await expect(totals).toContainText('Net -$110.00');
 
   await open();
   await dialog.getByRole('button', { name: 'Remove the split' }).click();
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(row(page, payee)).not.toContainText('Split');
-  await expect(totals).toContainText('Net-$110.00');
+  await expect(totals).toContainText('Net -$110.00');
   const stored = withDatabase(app.databasePath, (db) =>
     db.$client.prepare('select amount from transactions where account_id = ?').all(account),
   );

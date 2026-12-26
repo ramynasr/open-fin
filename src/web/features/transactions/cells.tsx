@@ -99,8 +99,7 @@ export function AmountCell({ row }: Pick<CellProps, 'row'>) {
   const whole = isHidden ? 'more' : formatMoney(row.amount, currency);
   return (
     <span title={`The whole split is ${whole}. Only the parts that match count here.`}>
-      <span className="mr-1.5 text-xs text-muted-foreground">part</span>
-      {amount}
+      <span className="mr-0.5 text-xs text-muted-foreground">part</span> {amount}
     </span>
   );
 }
@@ -112,7 +111,11 @@ export function PartText({ row }: { row: RegisterRow }) {
   return (
     <>
       {row.notes ?? `Part ${number} of ${whole.parts.length}`}
-      {!isCounted && <span className="ml-1.5 text-xs italic">does not count here</span>}
+      {!isCounted && (
+        <>
+          , <span className="text-xs italic">does not count here</span>
+        </>
+      )}
     </>
   );
 }

@@ -226,10 +226,13 @@ const payeeCell = (line: LedgerLine) => (
   <>
     {payeeOf(line)}
     {!line.inReports && (
-      <span className="ml-1.5 text-xs text-muted-foreground">
-        <EyeOff aria-hidden className="mr-1 inline size-3.5" />
-        Normally left out
-      </span>
+      <>
+        ,{' '}
+        <span className="text-xs text-muted-foreground">
+          <EyeOff aria-hidden className="mr-1 inline size-3.5" />
+          Normally left out
+        </span>
+      </>
     )}
   </>
 );
