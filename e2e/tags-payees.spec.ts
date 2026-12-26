@@ -1,8 +1,8 @@
 import type { Page } from '@playwright/test';
 import { closeDatabase, openDatabase } from '../src/db/client';
-import { rules } from '../src/db/schema';
+import { accounts, rules } from '../src/db/schema';
 import { ledgerLines } from '../src/server/lib/ledger';
-import { addPayee } from '../src/server/lib/testing';
+import { addPayee, addTransaction } from '../src/server/lib/testing';
 import { today } from '../src/shared/dates';
 import type { Filter } from '../src/shared/filters';
 import type { Reference } from '../src/shared/reference';
@@ -308,6 +308,36 @@ test.describe('payees', () => {
     await search(page).fill('qa');
     await expect(actions(page, 'QA Ruled')).toBeVisible();
     await expect(actions(page, 'QA Two')).toHaveCount(0);
+  });
+
+  test('a payee with a transaction in the bin says so before it is deleted', async ({
+    page,
+    freshApp,
+  }) => {
+    changeDatabase(freshApp.databasePath, (db) => {
+      const { id: payeeId } = addPayee(db, 'QA Binned');
+      const account = db.select().from(accounts).get();
+      const deletedAt = '2026-03-11T10:00:00.000Z';
+      const values = { accountId: account?.id ?? '', payeeId, date: '2026-03-10', deletedAt };
+      addTransaction(db, { ...values, amount: -500 });
+    });
+    await page.reload();
+    await search(page).fill('qa binned');
+    const text = '1 transaction in the bin comes back without a payee if you restore it.';
+    await page.getByRole('checkbox', { name: 'Select QA Binned', exact: true }).press('Space');
+    await page.getByRole('button', { name: 'Delete…' }).press('Enter');
+    const several = page.getByRole('dialog', { name: 'Delete 1 payee?' });
+    await expect(several).toContainText(text);
+    await several.getByRole('button', { name: 'Cancel' }).press('Enter');
+    await expect(several).toHaveCount(0);
+
+    await act(page, 'QA Binned', 'Delete…');
+    const one = page.getByRole('dialog', { name: 'Delete QA Binned?' });
+    await expect(one).toContainText('Used by 1 transaction in the bin.');
+    await expect(one).toContainText(text);
+    await one.getByRole('button', { name: 'Delete payee' }).press('Enter');
+    await expect(one).toHaveCount(0);
+    await expect(actions(page, 'QA Binned')).toHaveCount(0);
   });
 
   test('a payee with a long name can be edited as it is', async ({ page, freshApp }) => {

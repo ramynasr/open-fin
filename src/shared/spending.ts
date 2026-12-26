@@ -146,9 +146,15 @@ export function spendingRange(
   return earliest && earliest.from < range.from ? { ...range, from: earliest.from } : range;
 }
 
-/** Puts beside each group what it is compared with: the average over the same group in `before`. */
-export const compareGroups = (now: ReportGroup[], before: ReportGroup[][]): SpendingGroup[] =>
-  alignGroups(now, before, 1).map(withAverage);
+/**
+ * Puts beside each group what it is compared with: the average over the same group in `before`. With
+ * `isShared` false no group has a share, as of a total that is zero or less.
+ */
+export const compareGroups = (
+  now: ReportGroup[],
+  before: ReportGroup[][],
+  isShared?: boolean,
+): SpendingGroup[] => alignGroups(now, before, 1, isShared).map(withAverage);
 
 const withAverage = ({ others, ...group }: AlignedGroup): SpendingGroup => ({
   ...group,
@@ -228,6 +234,7 @@ export function buildSpending(
           groups: compareGroups(
             section?.groups ?? [],
             others.map((other) => other?.groups ?? []),
+            (section?.total.amount ?? 0) > 0,
           ),
           compared: averageOf(others.map((other) => other?.total.amount ?? 0)),
           running: runningTotals(period, runningOf(daysNow), daysBefore.map(runningOf)),

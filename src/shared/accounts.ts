@@ -88,7 +88,7 @@ export const currencyUse = z.object({
   inBin: z.int().optional(),
   /** Transfers between two currencies now, which would be in one with two amounts that differ. */
   unequalTransfers: z.int().optional(),
-  /** What repeats, and was paid by a transaction that would be in another currency. */
+  /** Payments of what repeats that would be in another currency than it. One series can have several. */
   reopened: z.int().optional(),
 });
 export type CurrencyUse = z.infer<typeof currencyUse>;

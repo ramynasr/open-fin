@@ -48,6 +48,8 @@ export interface WidenedItem {
 export interface Usage {
   /** A split counts once, and deleted ones not at all. */
   transactions: number;
+  /** Deleted ones, which can come back. Only counted for a payee. */
+  inBin?: number;
   /** Payees with this default category. */
   payees: number;
   rules: number;

@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { tidyName } from '@/shared/names';
+import { isSameName } from '@/shared/names';
 import { recordName } from '@/shared/records';
 import { ApiError } from '@/web/lib/api';
 import { Field } from './field';
@@ -44,7 +44,7 @@ export function NameDialog({
   });
   const { mutate, error, isPending, variables } = useMutation({ mutationFn: save });
   const isTaken = error instanceof ApiError && error.code === 'name_taken';
-  const isSent = tidyName(watch('name')) === tidyName(variables?.name ?? '');
+  const isSent = isSameName(watch('name'), variables?.name ?? '');
   return (
     <FormDialog
       {...dialog}

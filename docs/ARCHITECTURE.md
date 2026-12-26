@@ -97,7 +97,9 @@ Requests for any other host name are refused, and so are changes sent by another
 - **Currency**: each account has a currency (CAD by default, USD supported). v1 does no FX
   conversion; aggregates are computed per currency. Another currency for an account with transactions,
   also when they are all in the bin, leaves every figure as it is, so the server answers 409 `currency_in_use`, with what it would change in the
-  details, until the request has `currencyConfirmed: true`.
+  details, until the request has `currencyConfirmed: true`. An account without transactions changes freely,
+  also when another account paid a bill of it: the next `settle` lets go of that payment, and its date is
+  open again.
 - **Dates**: posted dates are `YYYY-MM-DD` text, compared lexically. Timestamps are ISO-8601 UTC
   text. A month key is `YYYY-MM`.
 - **Ids**: UUIDv7 text primary keys.
@@ -386,12 +388,15 @@ name of a payee has one limit wherever it is made or changed: `payeeNameSchema` 
 `updateAccount` refuse a name that another one has, also a closed or hidden one.
 
 **Unused payees.** `usedPayees` in `src/server/lib/usage.ts` gives those that anything refers to,
-for `isUsed` in the list of payees. It counts as `readUsage` does, and also the transactions in the
-bin, which come back with their payee. A new place that keeps a payee's id has to be in both;
+for `isUsed` in the list of payees. It counts as `readUsage` does, with the transactions in the
+bin (`inBin`), which come back with their payee. A new place that keeps a payee's id has to be in both;
 `usage.test.ts` has one test for each. `POST /api/payees/delete` deletes several, and refuses when
 one of them has a transaction. With `onlyUnused`, which the page sends when it says that nothing
 uses them, it refuses when anything does by now. Otherwise the page sends as `usedIds` the ones it
-showed as still used elsewhere, and it refuses when that goes for any other by now.
+showed as still used elsewhere, and it refuses when that goes for any other by now. This request and
+`DELETE /api/payees/:id` take as `inBin` how many transactions in the bin the owner was told of, for a
+selection of all its payees together, and refuse when there are more. So none loses its payee before
+the page has said that it comes back without one.
 
 **Periods.** "Prior period" always comes from `comparePeriod`, or `compareRange` for the dates of a
 filter, which compare finished periods whole and the one in progress with the same days of its counterpart; see "Comparing periods".
@@ -1143,8 +1148,9 @@ the preview until someone chooses another one.
 - `ledger` in a balance of the preview is what the records come to on its day with the rows that come in
   (`movementsOf`), without pending money. So the gap that the page shows is one that these rows do not
   explain. A balance of the bank from before is of some moment in its day, so these count on top of it:
-  new rows of that same day, and a match that was still pending then, whatever its day is. When the file
-  has the same balance for the day again, that one holds them already. A balance that
+  new rows of that same day, and a match that was still pending then, whatever its day is. When the bank
+  still had that balance at the end of the day, which is that of the file without its rows from after the
+  day (`balanceBefore`), it holds them already. A balance that
   the owner entered holds the whole day. The account hides the gap once the balance is saved, so the import
   keeps `ledger` in its changes. It is no part of `plan`: a transaction added elsewhere changes it, and
   does not change what the import does.
@@ -1166,9 +1172,14 @@ the preview until someone chooses another one.
   whether it is saved, so no draft has `manualFields`.
 - A row that the owner deleted stays deleted. One that is gone for good leaves tombstones with the
   bank's ids and its content, one for each time the bank reported it. `import_tombstones.row_id` says
-  which are of one transaction, because together they hide one row of a file and no more. So undoing an
-  import does not remember again what a row that it added had been known by, when that row was deleted for
-  good since and a later import added it once more (`findHeirs` in `undo.ts`).
+  which are of one transaction, because together they hide one row of a file and no more. So undoing
+  an import does not remember again what a row that it added had been known by, when that row was
+  deleted for good since and a later import added it once more (`findHeirs` in `undo.ts`). When the
+  owner adds it again after all, the new row takes over all those ids and content keys (`inherit` in
+  `commit.ts`), and the id that the earlier one had here as an id of `formerSource`, so every file
+  that had the purchase goes on finding it, also when it is deleted again. A transaction that is
+  still in the bin can have tombstones too, for what an import that was undone had known it by, and
+  `loadKnown` counts them as its own. `bin-walk.test.ts` tries all of this in many orders.
 - `accounts.imported_through` is the last day that any import still in place covers: the end of the
   period in the file, or its last row. Rows more than a year ahead do not count. `readProgress`
   (`progress.ts`) turns it into the last day on which a new download still joins up, by how far back the
@@ -1592,8 +1603,9 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - A line with several tags is in several groups, and once in the totals. So tags are no shares of a
   whole: do not stack them or draw them as a donut. `canBeDonut(report)` checks this, and that no group
   is below zero, with more money back than spent. `ReportChart` then draws bars.
-- `share` is null for every group, and for all inside them, when one of them is below zero or more than the
-  total, as a tag can be. The others would add up to more than the whole. The same goes for the
+- `share` is null for every group, and for all inside them, when the total is zero or less, or when one of
+  them is below zero or more than the total, as a tag can be. The others would add up to more than the
+  whole. The same goes for the
   sub-categories of one category. On `/spending`, a share of the income is missing only beside or
   inside a group below zero, and without income.
 - A sub-category has a colour in a report only when it has one of its own. In the colour it takes from

@@ -111,9 +111,9 @@ function describeCurrencyChange(use: CurrencyUse, currency: string) {
     ),
     some(
       reopened,
-      'recurring item is',
-      'recurring items are',
-      'open again, as the payment is then in another currency.',
+      'payment of a recurring item no longer counts,',
+      'payments of recurring items no longer count,',
+      `as the currencies then differ, so ${reopened === 1 ? 'its date is' : 'their dates are'} open again.`,
     ),
   ]
     .filter(Boolean)

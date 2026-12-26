@@ -23,6 +23,7 @@ import {
   MergeDialog,
   nouns,
   type TargetPickerProps,
+  type ToldOfMany,
 } from './dialogs';
 import { ListSearch, NoMatches } from './list-search';
 import { isFocusFree, RowMenu, UsageLink } from './parts';
@@ -33,6 +34,8 @@ interface ListedRecord {
   usageCount: number;
   /** Whether anything has it, also without a transaction. Goes with `removeMany`. */
   isUsed?: boolean;
+  /** How many transactions in the bin have it. */
+  inBin?: number;
   defaultCategoryId?: string | null;
 }
 
@@ -48,12 +51,14 @@ interface RecordListProps<T extends ListedRecord> {
   cardDetail?: (record: T) => ReactNode;
   filterFor: (id: string) => Filter;
   usage: (id: string) => Promise<Usage>;
-  remove: (id: string) => Promise<unknown>;
+  /** Gets the use that the owner was told of. */
+  remove: (id: string, told: Usage) => Promise<unknown>;
   /**
    * Deletes records without transactions together, for lists that fill up by themselves. The owner was
-   * told that something uses those of `usedIds`: it has to refuse when that goes for another by now.
+   * told that something uses those of `usedIds`, and of so many in the bin: it has to refuse when that goes
+   * for another by now.
    */
-  removeMany?: (ids: string[], usedIds: string[]) => Promise<unknown>;
+  removeMany?: (ids: string[], told: ToldOfMany) => Promise<unknown>;
   merge: (fromIds: string[], toId: string) => Promise<unknown>;
   /** Offers the records it is given true for. */
   picker: (props: TargetPickerProps, offers: (record: { id: string }) => boolean) => ReactNode;
@@ -343,7 +348,7 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
           record={shown.record}
           usage={() => props.usage(shown.record.id)}
           consequence={props.consequence}
-          remove={() => props.remove(shown.record.id)}
+          remove={(_, told) => props.remove(shown.record.id, told)}
           onDeleted={() => takeFocus(shown.record.id)}
         />
       )}

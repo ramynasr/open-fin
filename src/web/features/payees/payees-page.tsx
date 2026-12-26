@@ -9,8 +9,9 @@ import { Badge } from '@/web/components/ui/badge';
 import { api, send } from '@/web/lib/api';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
+import { comesBack } from '../records/dialogs';
 import { RecordList } from '../records/record-list';
-import { deletePayees, mergePayees, payeesQuery } from './api';
+import { deletePayee, deletePayees, mergePayees, payeesQuery } from './api';
 import { mergeNote, PayeeForm } from './payee-form';
 
 export function PayeesPage() {
@@ -66,13 +67,13 @@ export function PayeesPage() {
         }}
         filterFor={(id) => ({ payeeIds: [id] })}
         usage={(id) => send(api.payees[':id'].usage.$get({ param: { id } }))}
-        remove={(id) => send(api.payees[':id'].$delete({ param: { id } }))}
+        remove={deletePayee}
         removeMany={deletePayees}
         merge={mergePayees}
         picker={(target, offers) => <PayeePicker label="Payee" {...target} offers={offers} />}
         form={(payee, dialog) => <PayeeForm payee={payee} {...dialog} />}
         mergeNote={mergeNote('It')}
-        consequence={({ transactions, rules }) => (
+        consequence={({ transactions, inBin = 0, rules }) => (
           <>
             {transactions > 0 && (
               <p>
@@ -81,6 +82,7 @@ export function PayeesPage() {
                   : 'Those transactions stay. Without a payee they show the bank’s own text, and a rule can give them another.'}
               </p>
             )}
+            {inBin > 0 && <p>{comesBack(inBin, 'payee')}</p>}
             {rules > 0 && <p>Rules that give this payee stop doing so. What else they do stays.</p>}
           </>
         )}

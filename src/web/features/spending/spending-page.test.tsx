@@ -479,6 +479,23 @@ it('has shares of the income for tags that are more than the total', async () =>
   expect(await shares()).toEqual(['$100.00 –', '$70.00 –', '$70.00']);
 });
 
+it('has shares of the income for tags when more came back than was spent', async () => {
+  const [trip, gift] = [testId(30), testId(31)];
+  serve([
+    spent('2026-05-02', 6000, [food], { tagIds: [trip, gift] }),
+    spent('2026-05-03', -5000, [food], { tagIds: [trip] }),
+    spent('2026-05-04', -5000, [food], { tagIds: [gift] }),
+    earned('2026-05-01', 40000, [pay]),
+  ]);
+  open('?view=flow&by=tag&compare=none');
+  const shares = async () =>
+    texts(await table('Spending by tag, CAD')).map((text) => text.split(' | ').slice(1).join(' '));
+  expect(await shares()).toEqual(['$10.00 2.5%', '$10.00 2.5%', '-$40.00']);
+  choose('Shares');
+  await screen.findByRole('columnheader', { name: 'Share of total' });
+  expect(await shares()).toEqual(['$10.00 –', '$10.00 –', '-$40.00']);
+});
+
 it('opens the page of a group from the table, with something in the period or not', async () => {
   serve(base);
   const { path, back } = open('?view=shares');

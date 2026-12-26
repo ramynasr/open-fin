@@ -1,7 +1,7 @@
 import type { Db } from '../../../db/client.ts';
 import { transactions } from '../../../db/schema/index.ts';
 import { inIds } from '../../lib/in-ids.ts';
-import { type Coming, postedBalance } from '../../lib/ledger.ts';
+import { type Coming, postedBalance, postedDay } from '../../lib/ledger.ts';
 import type { TransactionChanges } from '../../lib/transactions.ts';
 import type { Stored } from './dedupe.ts';
 import { type DraftRow, isRestored, type ReviewedRow } from './pipeline.ts';
@@ -86,6 +86,20 @@ function movementsOf(db: Db, rows: ReviewedRow[]): Map<string, Coming[]> {
   );
 }
 
+/** What the bank held at the end of an earlier day: a balance of the file without its rows from after that. */
+function balanceBefore(
+  { accountId, date, balance }: { accountId: string; date: string; balance: number },
+  rows: ReviewedRow[],
+) {
+  const own = rows.flatMap(({ row }) => {
+    if (row.accountId !== accountId || row.pending || !row.date) return [];
+    const posted = postedDay({ date: row.date, clearedAt: row.clearedAt });
+    return posted <= date ? [{ posted, amount: row.amount ?? 0 }] : [];
+  });
+  return (day: string) =>
+    own.reduce((sum, { posted, amount }) => (posted > day ? sum - amount : sum), balance);
+}
+
 /** These balances of a file, each with what the records come to on its day once the rows are saved. */
 export function withLedger<T extends { accountId: string; date: string; balance: number }>(
   db: Db,
@@ -95,7 +109,11 @@ export function withLedger<T extends { accountId: string; date: string; balance:
   if (balances.length === 0) return [];
   const coming = movementsOf(db, rows);
   return balances.map((known) => {
-    const { accountId, date, balance } = known;
-    return { ...known, ledger: postedBalance(db, accountId, date, coming.get(accountId), balance) };
+    const { accountId, date } = known;
+    const reported = balanceBefore(known, rows);
+    return {
+      ...known,
+      ledger: postedBalance(db, accountId, date, coming.get(accountId), reported),
+    };
   });
 }

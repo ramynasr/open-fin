@@ -99,7 +99,10 @@ export function settle(db: Db): string[] {
   });
 }
 
-/** Payments on an account in another currency than that of the series, also once `next` has its new one. */
+/**
+ * Payments on an account in another currency than that of the series. With `next`, those to or from that
+ * account once it has its new currency: others can be there until the next `settle`.
+ */
 function paidInOtherCurrency(db: Db, next?: Pick<typeof accounts.$inferSelect, 'id' | 'currency'>) {
   const stored = next
     ? sql`iif(${accounts.id} = ${next.id}, ${next.currency}, ${accounts.currency})`
@@ -115,13 +118,14 @@ function paidInOtherCurrency(db: Db, next?: Pick<typeof accounts.$inferSelect, '
       and(
         eq(occurrences.status, 'paid'),
         ne(transactions.accountId, series.accountId),
+        next && or(eq(transactions.accountId, next.id), eq(series.accountId, next.id)),
         sql`${currencyOf(transactions.accountId)} <> ${currencyOf(series.accountId)}`,
       ),
     )
     .all();
 }
 
-/** How many occurrences are open again once an account has another currency. */
+/** How many payments let go of their occurrence, which is open again, once an account has another currency. */
 export const countReopened = (db: Db, accountId: string, currency: Currency): number =>
   paidInOtherCurrency(db, { id: accountId, currency }).filter(
     ({ dueDate, endDate }) => endDate === null || dueDate <= endDate,

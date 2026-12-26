@@ -13,7 +13,7 @@ afterEach(() => {
 
 const [fuel, bakery, northside, kiosk] = [14, 40, 41, 42].map(testId);
 const payee = (id: number, name: string, rest: Partial<PayeeItem> = {}): PayeeItem => ({
-  ...{ id: testId(id), name, usageCount: 0, defaultCategoryId: null, lastUsed: null },
+  ...{ id: testId(id), name, usageCount: 0, inBin: 0, defaultCategoryId: null, lastUsed: null },
   isUsed: Boolean(rest.usageCount),
   ...rest,
 });
@@ -313,6 +313,27 @@ it('says it of one transaction as one', async () => {
   expect(screen.getByText(/^That transaction stays\. Without a payee it shows/)).toBeTruthy();
 });
 
+it('names the transactions in the bin, which come back without the payee', async () => {
+  let inBin = 1;
+  const told: (string | null)[] = [];
+  openPage('/settings/payees', ({ method, path, query }) => {
+    if (method === 'GET') return path.endsWith('/usage') ? { ...unused, inBin } : list;
+    told.push(query.get('inBin'));
+    if (told.length > 1) return null;
+    // Another one went there while the question was open.
+    inBin = 2;
+    return refusal(409, 'in_use', 'Two are in the bin');
+  });
+  await act('Quiet Kiosk', 'Delete…');
+  expect(await screen.findByText('Used by 1 transaction in the bin.')).toBeTruthy();
+  expect(screen.getByText(/^1 transaction in the bin comes back without a payee/)).toBeTruthy();
+  press('Delete payee');
+  expect(await screen.findByText('Used by 2 transactions in the bin.')).toBeTruthy();
+  expect(screen.getByText(/^2 transactions in the bin come back without a payee/)).toBeTruthy();
+  press('Delete payee');
+  await waitFor(() => expect(told).toEqual(['1', '2']));
+});
+
 describe('deleting several', () => {
   const select = (name: string) =>
     fireEvent.click(screen.getByRole('checkbox', { name: `Select ${name}` }));
@@ -344,6 +365,22 @@ describe('deleting several', () => {
       ]),
     );
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('names their transactions in the bin, and says so when it deletes', async () => {
+    const changes = open({}, () => [...list, payee(43, 'Tyre Barn', { isUsed: true, inBin: 2 })]);
+    await screen.findByText('Quiet Kiosk');
+    select('Quiet Kiosk');
+    select('Tyre Barn');
+    press('Delete…');
+    const question = within(await screen.findByRole('dialog', { name: 'Delete 2 payees?' }));
+    expect(
+      question.getByText(
+        '2 transactions in the bin come back without a payee if you restore them.',
+      ),
+    ).toBeTruthy();
+    fireEvent.click(question.getByRole('button', { name: 'Delete 2 payees' }));
+    await waitFor(() => expect(changes).toMatchObject([{ body: { inBin: 2 } }]));
   });
 
   it('takes all that nothing uses at once, whatever is searched for', async () => {

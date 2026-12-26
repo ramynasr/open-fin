@@ -526,19 +526,21 @@ describe('another currency', () => {
     expect((await toDollars(id)).body.error.details).toEqual(counted);
   });
 
-  it('counts what repeats and is then paid in another currency', async () => {
-    const [id, joint] = [await create(), await create({ name: 'Joint' })];
-    /** Something due on one account that a transaction on another one paid. */
-    function paid(dueOn: string, paidFrom: string, endDate: string | null = null) {
-      const seriesId = db
-        .insert(recurringSeries)
-        .values({
-          ...{ name: 'Rent', kind: 'bill', amount: -5_000, accountId: dueOn, endDate },
-          ...{ schedule: { every: 'month', interval: 1, days: [1] }, startDate: '2026-03-01' },
-        } as typeof recurringSeries.$inferInsert)
-        .returning()
-        .get().id;
-      const day = '2026-03-01';
+  /** Something due on one account that a transaction on another one paid, `days` one after the other. */
+  function paid(
+    dueOn: string,
+    paidFrom: string,
+    { endDate = null as string | null, days = ['2026-03-01'] } = {},
+  ) {
+    const seriesId = db
+      .insert(recurringSeries)
+      .values({
+        ...{ name: 'Rent', kind: 'bill', amount: -5_000, accountId: dueOn, endDate },
+        ...{ schedule: { every: 'month', interval: 1, days: [1] }, startDate: '2026-01-01' },
+      } as typeof recurringSeries.$inferInsert)
+      .returning()
+      .get().id;
+    return days.map((day) => {
       const occurrence = db
         .insert(recurringOccurrences)
         .values({ seriesId, scheduledDate: day, dueDate: day, status: 'paid' })
@@ -550,10 +552,14 @@ describe('another currency', () => {
         .where(eq(transactions.id, paymentId))
         .run();
       return occurrence.id;
-    }
-    const lost = [paid(joint, id), paid(id, joint)];
+    });
+  }
+
+  it('counts what repeats and is then paid in another currency', async () => {
+    const [id, joint] = [await create(), await create({ name: 'Joint' })];
+    const lost = [...paid(joint, id), ...paid(id, joint)];
     // One that stays in one account, and one that is over, which is not open again.
-    const [kept, over] = [paid(id, id), paid(joint, id, '2026-02-15')];
+    const [kept, over] = [paid(id, id), paid(joint, id, { endDate: '2026-02-15' })].flat();
     const counted = { transactions: 3, transfers: 0, reopened: 2 };
     expect((await toDollars(id)).body.error.details).toEqual(counted);
 
@@ -563,6 +569,32 @@ describe('another currency', () => {
       db.select().from(recurringOccurrences).where(eq(recurringOccurrences.id, one)).get()?.status;
     expect(lost.map(statusOf)).toEqual(['open', 'open']);
     expect([kept, over].map((one) => statusOf(one as string))).toEqual(['paid', 'dismissed']);
+  });
+
+  it('counts each payment of one thing that repeats', async () => {
+    const [id, joint] = [await create(), await create({ name: 'Joint' })];
+    paid(joint, id, { days: ['2026-01-01', '2026-02-01', '2026-03-01'] });
+    const counted = { transactions: 3, transfers: 0, reopened: 3 };
+    expect((await toDollars(id)).body.error.details).toEqual(counted);
+  });
+
+  it('counts nothing of an account that changed before', async () => {
+    const [id, joint] = [await create(), await create({ name: 'Joint' })];
+    const other = await create({ name: 'Other' });
+    paid(joint, id);
+    addTransaction(db, { accountId: other, amount: -300 });
+    // What that opens again waits for the next settling.
+    expect((await toDollars(id, { currencyConfirmed: true })).status).toBe(200);
+    expect((await toDollars(other)).body.error.details).toEqual({ transactions: 1, transfers: 0 });
+  });
+
+  it('asks nothing for an account whose bill another one paid, and opens that again', async () => {
+    const [id, joint] = [await create(), await create({ name: 'Joint' })];
+    const [bill] = paid(id, joint);
+    expect((await toDollars(id)).status).toBe(200);
+    settle(db);
+    const isIt = eq(recurringOccurrences.id, bill ?? '');
+    expect(db.select().from(recurringOccurrences).where(isIt).get()?.status).toBe('open');
   });
 
   it('is refused for its goals before anything is asked about its transactions', async () => {

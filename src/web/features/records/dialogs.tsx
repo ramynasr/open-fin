@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { type ComponentProps, type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { none } from '@/shared/filters';
-import { foldName } from '@/shared/names';
+import { isSameName } from '@/shared/names';
 import { isUsed, type Usage } from '@/shared/records';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { Field } from '@/web/components/field';
@@ -10,6 +10,7 @@ import { FormDialog } from '@/web/components/form-dialog';
 import { ErrorState, LoadingState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
+import { ApiError } from '@/web/lib/api';
 import { featureQuery } from '@/web/lib/invalidation';
 import { plural } from '@/web/lib/plural';
 import { clashIn, type DialogProps, holders, type RecordFeature, useRecordChange } from './changes';
@@ -102,8 +103,8 @@ interface DeleteDialogProps extends DialogProps {
   consequence?: (usage: Usage, replacementId: string | null) => ReactNode;
   /** Asks for a replacement when the record is in use. Its value may be `none`. */
   replacement?: (props: TargetPickerProps, usage: Usage) => ReactNode;
-  /** Null leaves what used the record without one. Undefined: nothing was asked. */
-  remove: (replacementId?: string | null) => Promise<unknown>;
+  /** Null leaves what used the record without one. Undefined: nothing was asked. `told` is what was shown. */
+  remove: (replacementId: string | null | undefined, told: Usage) => Promise<unknown>;
   onDeleted?: (replacementId?: string | null) => void;
 }
 
@@ -143,7 +144,12 @@ export function DeleteDialog(props: DeleteDialogProps) {
     if (needsReplacement && !chosen) {
       setIsMissing(true);
       button.current?.focus();
-    } else change.mutate(() => remove(replacementId));
+    } else if (known) {
+      // It can be refused because something uses it by now, which the dialog then says.
+      change.mutate(() => remove(replacementId, known), {
+        onError: (error) => error instanceof ApiError && error.code === 'in_use' && refetch(),
+      });
+    }
   }
 
   return (
@@ -188,13 +194,31 @@ export function DeleteDialog(props: DeleteDialogProps) {
   );
 }
 
+/** What a deletion means for the transactions in the bin that have the record. */
+export const comesBack = (count: number, noun: string) =>
+  `${plural(count, 'transaction')} in the bin ${count === 1 ? 'comes' : 'come'} back without a ${noun} if you restore ${count === 1 ? 'it' : 'them'}.`;
+
+/** What the owner was told of the records in a selection. */
+export interface ToldOfMany {
+  /** Those that something else than a transaction uses, or one in the bin. */
+  usedIds: string[];
+  /** How many transactions in the bin have one of them. */
+  inBin: number;
+}
+
 interface DeleteManyDialogProps extends DialogProps {
   feature: Exclude<RecordFeature, 'categories'>;
   /** None of them has a transaction. */
-  records: { id: string; name: string; isUsed?: boolean; defaultCategoryId?: string | null }[];
+  records: {
+    id: string;
+    name: string;
+    isUsed?: boolean;
+    inBin?: number;
+    defaultCategoryId?: string | null;
+  }[];
   /** They are all that nothing uses, and nobody chose them one by one. */
   isUnused: boolean;
-  remove: (ids: string[], usedIds: string[]) => Promise<unknown>;
+  remove: (ids: string[], told: ToldOfMany) => Promise<unknown>;
   /** The records are not as the dialog has them any more. */
   onRefused: () => void;
   onDeleted: (ids: string[]) => void;
@@ -208,6 +232,7 @@ export function DeleteManyDialog(props: DeleteManyDialogProps) {
   const all = plural(records.length, noun);
   const usedIds = records.filter(({ isUsed }) => isUsed).map(({ id }) => id);
   const used = usedIds.length;
+  const inBin = records.reduce((sum, record) => sum + (record.inBin ?? 0), 0);
   const filing = records.filter(({ defaultCategoryId }) => defaultCategoryId).length;
   /** For example "2 of them have". */
   const some = (count: number, one: string, many: string) =>
@@ -229,15 +254,16 @@ export function DeleteManyDialog(props: DeleteManyDialogProps) {
       pending={change.isPending}
       errors={change.error ? [change.error.message] : []}
       submitDisabled={records.length === 0}
-      onSubmit={() => change.mutate(() => remove(ids, usedIds), { onError: onRefused })}
+      onSubmit={() => change.mutate(() => remove(ids, { usedIds, inBin }), { onError: onRefused })}
     >
       <p className="line-clamp-4 wrap-anywhere">{records.map(({ name }) => name).join(', ')}</p>
       {used > 0 && (
         <p>
           {some(used, 'is', 'are')} still used elsewhere, for example by a rule, something recurring
-          or a deleted transaction, which goes on without a {noun}.
+          or a transaction in the bin, which goes on without a {noun}.
         </p>
       )}
+      {inBin > 0 && <p>{comesBack(inBin, noun)}</p>}
       {filing > 0 && <p>{some(filing, 'has', 'have')} a default category, which goes too.</p>}
       <p>
         {used === 0 && `Nothing uses ${records.length === 1 ? 'it' : 'them'}. `}This cannot be
@@ -275,7 +301,7 @@ export function NameField(props: NameFieldProps) {
   const other = clashIn(saveError);
   const change = useRecordChange(feature, () => other && onMerged(other.id));
   // It is about that name, and says nothing of another one that was typed since.
-  const isSent = other && foldName(String(field.value)) === foldName(other.name);
+  const isSent = other && isSameName(String(field.value), other.name);
   const clash = isSent && (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
       {(refusal?.clash === saveError ? refusal : saveError)?.message}

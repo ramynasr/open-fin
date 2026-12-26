@@ -254,6 +254,8 @@ it('adds a tracker for two categories with a target', async () => {
   fireEvent.blur(field('Monthly target'));
   submit();
   expect(await screen.findByText('Another tracker has this name')).toBeTruthy();
+  fill('Name', 'TAKEN');
+  expect(screen.getByText('Another tracker has this name')).toBeTruthy();
   fill('Name', 'Food and car');
   expect(screen.queryByText('Another tracker has this name')).toBeNull();
   submit();
