@@ -21,6 +21,7 @@ import {
   recurringSeries as series,
   transactions,
 } from '../../../db/schema/index.ts';
+import type { Currency } from '../../../shared/money.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { linkOccurrences } from '../../lib/transactions.ts';
 import { isRefundCredit } from '../refunds/read.ts';
@@ -98,12 +99,15 @@ export function settle(db: Db): string[] {
   });
 }
 
-/** Lets go of payments that were moved to an account in another currency than that of the series. */
-function releaseOtherCurrencies(db: Db): string[] {
+/** Payments on an account in another currency than that of the series, also once `next` has its new one. */
+function paidInOtherCurrency(db: Db, next?: Pick<typeof accounts.$inferSelect, 'id' | 'currency'>) {
+  const stored = next
+    ? sql`iif(${accounts.id} = ${next.id}, ${next.currency}, ${accounts.currency})`
+    : accounts.currency;
   const currencyOf = (accountId: typeof series.accountId | typeof transactions.accountId) =>
-    sql`(select ${accounts.currency} from ${accounts} where ${accounts.id} = ${accountId})`;
-  const released = db
-    .select({ id: transactions.id })
+    sql`(select ${stored} from ${accounts} where ${accounts.id} = ${accountId})`;
+  return db
+    .select({ id: transactions.id, dueDate: occurrences.dueDate, endDate: series.endDate })
     .from(occurrences)
     .innerJoin(series, eq(series.id, occurrences.seriesId))
     .innerJoin(transactions, and(pays, isLive))
@@ -114,8 +118,18 @@ function releaseOtherCurrencies(db: Db): string[] {
         sql`${currencyOf(transactions.accountId)} <> ${currencyOf(series.accountId)}`,
       ),
     )
-    .all()
-    .map(({ id }) => id);
+    .all();
+}
+
+/** How many occurrences are open again once an account has another currency. */
+export const countReopened = (db: Db, accountId: string, currency: Currency): number =>
+  paidInOtherCurrency(db, { id: accountId, currency }).filter(
+    ({ dueDate, endDate }) => endDate === null || dueDate <= endDate,
+  ).length;
+
+/** Lets go of payments that were moved to an account in another currency than that of the series. */
+function releaseOtherCurrencies(db: Db): string[] {
+  const released = paidInOtherCurrency(db).map(({ id }) => id);
   linkOccurrences(
     db,
     released.map((transactionId) => ({ transactionId, occurrenceId: null })),

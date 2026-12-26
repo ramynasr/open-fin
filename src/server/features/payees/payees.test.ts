@@ -112,7 +112,8 @@ it('deletes none when one that was not shown as used is in use by now', async ()
   db.insert(rules).values({ name: 'R', conditions: {}, actions }).run();
   const { id } = spend(binned as string);
   db.update(transactions).set({ deletedAt: 'x' }).where(eq(transactions.id, id)).run();
-  const payeeOf = () => db.select().from(transactions).where(eq(transactions.id, id)).get()?.payeeId;
+  const payeeOf = () =>
+    db.select().from(transactions).where(eq(transactions.id, id)).get()?.payeeId;
   const ids = [ruled, free, binned];
   expect(await call('POST', '/delete', { ids, usedIds: [ruled] })).toMatchObject({
     status: 409,

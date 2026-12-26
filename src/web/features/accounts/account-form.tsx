@@ -80,15 +80,41 @@ const currencyUseIn = (error: Error | null): CurrencyUse | undefined =>
     ? currencyUse.safeParse(error.details).data
     : undefined;
 
-function describeCurrencyChange({ transactions, transfers }: CurrencyUse, currency: string) {
-  const isOne = transfers === 1;
+function describeCurrencyChange(use: CurrencyUse, currency: string) {
+  const { transactions, transfers, inBin = 0, unequalTransfers = 0, reopened = 0 } = use;
+  /** For example "2 linked transfers are" and the rest, or nothing for none. */
+  const some = (count: number, one: string, many: string, rest: string) =>
+    count > 0 && `${count.toLocaleString()} ${count === 1 ? one : many} ${rest}`;
+  const which =
+    inBin < transactions
+      ? `${inBin.toLocaleString()} of them`
+      : transactions === 1
+        ? 'which is'
+        : 'which are all';
+  const binned = inBin > 0 ? `, ${which} in the bin,` : '';
   return [
     transactions === 1
-      ? `Its only transaction keeps its figure and is then in ${currency}.`
-      : `All ${transactions.toLocaleString()} of its transactions keep their figures and are then in ${currency}.`,
+      ? `Its only transaction${binned} keeps its figure and is then in ${currency}.`
+      : `All ${transactions.toLocaleString()} of its transactions${binned} keep their figures and are then in ${currency}.`,
     'Nothing is converted.',
-    transfers > 0 &&
-      `${transfers.toLocaleString()} linked ${isOne ? 'transfer is' : 'transfers are'} then between two currencies: a new amount on one side no longer changes the other.`,
+    some(
+      transfers,
+      'linked transfer is',
+      'linked transfers are',
+      'then between two currencies: a new amount on one side no longer changes the other.',
+    ),
+    some(
+      unequalTransfers,
+      'linked transfer is',
+      'linked transfers are',
+      'then in one currency, with two amounts that differ.',
+    ),
+    some(
+      reopened,
+      'recurring item is',
+      'recurring items are',
+      'open again, as the payment is then in another currency.',
+    ),
   ]
     .filter(Boolean)
     .join(' ');

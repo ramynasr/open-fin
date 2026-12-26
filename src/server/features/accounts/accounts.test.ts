@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   accountBalanceAnchors as anchors,
@@ -28,6 +28,7 @@ import { saveAnchor } from '../../lib/anchors.ts';
 import { registerListener } from '../../lib/hooks.ts';
 import { accountBalance } from '../../lib/ledger.ts';
 import { addAccount, addCategory, addTag, addTransaction, testApp } from '../../lib/testing.ts';
+import { settle } from '../recurring/settle.ts';
 
 let { app, db } = testApp();
 beforeEach(() => {
@@ -435,11 +436,30 @@ describe('another currency', () => {
     return { out, into };
   }
 
-  it('is free for an account without transactions, and with only deleted ones', async () => {
+  it('is free for an account without transactions', async () => {
     const id = await create({ openingBalance: 1_000, openingDate: '2026-03-01' });
-    addTransaction(db, { accountId: id, amount: -100, deletedAt: '2026-03-02T12:00:00.000Z' });
     expect((await toDollars(id)).status).toBe(200);
     expect(await currencyOf(id)).toBe('USD');
+  });
+
+  it('is asked about for transactions in the bin too, which can come back', async () => {
+    const id = await create();
+    const deletedAt = '2026-03-02T12:00:00.000Z';
+    const binned = addTransaction(db, { accountId: id, amount: -5_000, deletedAt }).id;
+    const asked = async () => {
+      const { status, body } = await toDollars(id);
+      expect([status, body.error.code]).toEqual([409, 'currency_in_use']);
+      return body.error.details;
+    };
+    expect(await asked()).toEqual({ transactions: 1, inBin: 1, transfers: 0 });
+    expect(await currencyOf(id)).toBe('CAD');
+    addTransaction(db, { accountId: id, amount: -300 });
+    expect(await asked()).toEqual({ transactions: 2, inBin: 1, transfers: 0 });
+
+    expect((await toDollars(id, { currencyConfirmed: true })).status).toBe(200);
+    const { ok } = await app.request(`/api/transactions/${binned}/restore`, { method: 'POST' });
+    expect(ok).toBe(true);
+    expect((await detail(id)).account).toMatchObject({ currency: 'USD', balance: -5_300 });
   });
 
   it('is refused for one with transactions, until the owner confirms it', async () => {
@@ -476,6 +496,88 @@ describe('another currency', () => {
     const deletedAt = '2026-03-02T12:00:00.000Z';
     db.update(transactions).set({ deletedAt }).where(eq(transactions.id, into.id)).run();
     expect((await toDollars(id)).body.error.details).toEqual({ transactions: 4, transfers: 2 });
+  });
+
+  it('counts a transfer that is linked to a part of a split', async () => {
+    const [id, savings] = [await create(), await create({ name: 'Savings' })];
+    const parts = [{ amount: -5_000 }, { amount: -200 }];
+    const split = addTransaction(db, { accountId: id, amount: -5_200, parts });
+    const isPart = and(eq(transactions.parentId, split.id), eq(transactions.amount, -5_000));
+    const part = db.select().from(transactions).where(isPart).get();
+    const into = addTransaction(db, { accountId: savings, amount: 5_000 });
+    db.insert(transfers)
+      .values({ outTransactionId: part?.id ?? '', inTransactionId: into.id })
+      .run();
+    expect((await toDollars(id)).body.error.details).toEqual({ transactions: 1, transfers: 1 });
+    expect((await toDollars(savings)).body.error.details).toEqual({
+      transactions: 1,
+      transfers: 1,
+    });
+  });
+
+  it('counts the transfers that then have two amounts in one currency', async () => {
+    const id = await create();
+    const dollars = await create({ name: 'Dollars', currency: 'USD' });
+    // Two that have the same figure by chance still match.
+    transfer(id, dollars);
+    const { into } = transfer(id, dollars);
+    db.update(transactions).set({ amount: 3_600 }).where(eq(transactions.id, into.id)).run();
+    const counted = { transactions: 2, transfers: 0, unequalTransfers: 1 };
+    expect((await toDollars(id)).body.error.details).toEqual(counted);
+  });
+
+  it('counts what repeats and is then paid in another currency', async () => {
+    const [id, joint] = [await create(), await create({ name: 'Joint' })];
+    /** Something due on one account that a transaction on another one paid. */
+    function paid(dueOn: string, paidFrom: string, endDate: string | null = null) {
+      const seriesId = db
+        .insert(recurringSeries)
+        .values({
+          ...{ name: 'Rent', kind: 'bill', amount: -5_000, accountId: dueOn, endDate },
+          ...{ schedule: { every: 'month', interval: 1, days: [1] }, startDate: '2026-03-01' },
+        } as typeof recurringSeries.$inferInsert)
+        .returning()
+        .get().id;
+      const day = '2026-03-01';
+      const occurrence = db
+        .insert(recurringOccurrences)
+        .values({ seriesId, scheduledDate: day, dueDate: day, status: 'paid' })
+        .returning()
+        .get();
+      const { id: paymentId } = addTransaction(db, { accountId: paidFrom, amount: -5_000 });
+      db.update(transactions)
+        .set({ recurringOccurrenceId: occurrence.id })
+        .where(eq(transactions.id, paymentId))
+        .run();
+      return occurrence.id;
+    }
+    const lost = [paid(joint, id), paid(id, joint)];
+    // One that stays in one account, and one that is over, which is not open again.
+    const [kept, over] = [paid(id, id), paid(joint, id, '2026-02-15')];
+    const counted = { transactions: 3, transfers: 0, reopened: 2 };
+    expect((await toDollars(id)).body.error.details).toEqual(counted);
+
+    await toDollars(id, { currencyConfirmed: true });
+    settle(db);
+    const statusOf = (one: string) =>
+      db.select().from(recurringOccurrences).where(eq(recurringOccurrences.id, one)).get()?.status;
+    expect(lost.map(statusOf)).toEqual(['open', 'open']);
+    expect([kept, over].map((one) => statusOf(one as string))).toEqual(['paid', 'dismissed']);
+  });
+
+  it('is refused for its goals before anything is asked about its transactions', async () => {
+    const id = await create();
+    addTransaction(db, { accountId: id, amount: 5_000 });
+    const values = { name: 'Bike', targetAmount: 10_000, startDate: '2026-03-01' };
+    const goalId = db.insert(goals).values(values).returning().get().id;
+    db.insert(goalEntries)
+      .values({ goalId, accountId: id, date: '2026-03-01', amount: 2_000, kind: 'contribute' })
+      .run();
+    for (const rest of [{}, { currencyConfirmed: true }]) {
+      const { status, body } = await toDollars(id, rest);
+      expect([status, body.error.code]).toEqual([422, 'used_by_goals']);
+    }
+    expect(await currencyOf(id)).toBe('CAD');
   });
 });
 
