@@ -6,6 +6,7 @@ import { ApiError, api, send } from '@/web/lib/api';
 import { mayBeOld } from '@/web/lib/data-version';
 import { featureQuery } from '@/web/lib/invalidation';
 import { signedOut } from '@/web/lib/sign-in';
+import { useOnePress } from '@/web/lib/use-one-press';
 
 export const accessQuery = featureQuery({
   queryKey: ['access'],
@@ -30,8 +31,10 @@ export const changePassword = (json: z.infer<typeof passwordChange>) =>
 export const removePassword = (current: string) =>
   send(api.access.password.remove.$post({ json: { current } }));
 
-export const useSignOut = () =>
-  useMutation({
+/** A double press signs out once. */
+export function useSignOut() {
+  const { press } = useOnePress();
+  const { mutate, isPending } = useMutation({
     mutationFn: () => send(api.access.logout.$post()),
     onSuccess: () => signedOut(),
     onError(error) {
@@ -40,6 +43,8 @@ export const useSignOut = () =>
       toast.error(`You are still signed in. ${error.message}`);
     },
   });
+  return { signOut: () => press(() => mutate()), isPending };
+}
 
 /** Whether there is a password, and so something to sign out of. For every page, so it asks seldom. */
 export const useHasPassword = () =>

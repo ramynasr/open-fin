@@ -158,7 +158,7 @@ function PasswordForm({ hasPassword }: { hasPassword: boolean }) {
 function SignedIn() {
   const [asked, setAsked] = useState(0);
   const [isRemoving, setRemoving] = useState(false);
-  const { mutate, isPending } = useSignOut();
+  const { signOut, isPending } = useSignOut();
   return (
     <section className="space-y-4 rounded-xl border bg-card p-4 sm:p-5">
       <h2 className="text-base">This browser is signed in</h2>
@@ -167,7 +167,7 @@ function SignedIn() {
         out a browser you no longer have, change the password.
       </p>
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" disabled={isPending} onClick={() => mutate()}>
+        <Button variant="outline" disabled={isPending} onClick={signOut}>
           Sign out
         </Button>
         <Button
