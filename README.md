@@ -12,7 +12,7 @@ Status: early development. Nothing has been released, and the format of the data
 On `main` today:
 
 - **Transactions**: one register across all accounts with filters, search by field, bulk edits, splits,
-  transfers, saved filters, CSV export, and attached receipts (PDF and images).
+  transfers, saved filters, CSV export, and attached receipts (PDF and images). What you delete waits in a bin.
 - **Categories, tags and payees**: your own tree, with merge, hide and clean-up tools.
 - **Automatic rules**: rename payees and assign categories and tags as transactions arrive. There are ready-made
   ones for texts that many Canadian banks write.

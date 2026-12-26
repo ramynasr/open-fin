@@ -1,11 +1,17 @@
 import { and, eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
-import { syncRuns, transactionExternalIds, transactions } from '../../../db/schema/index.ts';
+import {
+  importTombstones,
+  syncRuns,
+  transactionExternalIds,
+  transactions,
+} from '../../../db/schema/index.ts';
 import { addDays } from '../../../shared/dates.ts';
 import type { SyncRow } from '../../../shared/sync.ts';
 import { fail } from '../../lib/errors.ts';
+import { inIds } from '../../lib/in-ids.ts';
 import { contentKey, keyOf } from '../imports/dedupe.ts';
-import { contentSource } from '../imports/known.ts';
+import { contentSource, removedRow } from '../imports/known.ts';
 import { idSourceOf, isChecked, type MappedLink, mappedLinks, readingOf } from './service.ts';
 import { asHere, invertsAmounts, signed } from './signs.ts';
 import {
@@ -67,7 +73,10 @@ export interface Handover {
   };
 }
 
-/** The transaction that has this id, also a deleted one, with all the contents it is known by. */
+/**
+ * The transaction that has this id, also a deleted one and one that is gone for good, with all the
+ * contents it is known by.
+ */
 function findImported(db: Db, id: { accountId: string; source: string; externalId: string }) {
   const { accountId, source, externalId, transactionId } = transactionExternalIds;
   const isIt = [eq(accountId, id.accountId), eq(source, id.source), eq(externalId, id.externalId)];
@@ -77,14 +86,38 @@ function findImported(db: Db, id: { accountId: string; source: string; externalI
     .innerJoin(transactions, eq(transactions.id, transactionId))
     .where(and(...isIt))
     .get()?.row;
-  if (!found) return;
+  if (!found) return findGone(db, id);
   const later = db
     .select({ print: externalId })
     .from(transactionExternalIds)
     .where(and(eq(transactionId, found.id), eq(source, contentSource)))
     .all();
   const prints = [found.fingerprint ?? '', ...later.map(({ print }) => print)];
-  return { ...found, contents: prints.map(keyOf) };
+  return {
+    ...{ isLive: found.deletedAt === null, isPending: found.status === 'pending' },
+    contents: prints.map(keyOf),
+  };
+}
+
+/** Several can have had the id, and the import tells which one a row is. */
+function findGone(db: Db, id: { accountId: string; source: string; externalId: string }) {
+  const { accountId, source, externalId, fingerprint } = importTombstones;
+  const isIt = [eq(accountId, id.accountId), eq(source, id.source), eq(externalId, id.externalId)];
+  const rows = db
+    .select({ id: removedRow })
+    .from(importTombstones)
+    .where(and(...isIt))
+    .all();
+  if (rows.length === 0) return;
+  const isTheirs = inIds(
+    removedRow,
+    rows.map((row) => row.id),
+  );
+  const prints = db.select({ fingerprint }).from(importTombstones).where(isTheirs).all();
+  return {
+    ...{ isLive: false, isPending: false },
+    contents: prints.flatMap(({ fingerprint }) => (fingerprint ? [keyOf(fingerprint)] : [])),
+  };
 }
 
 /**
@@ -98,11 +131,11 @@ function knownBeside(db: Db, account: WaitingAccount, accountId: string, source:
   return (account.stillThere ?? []).flatMap((row) => {
     const found = findImported(db, { accountId, source, externalId: row.externalId });
     if (!found) return [];
-    const isLive = found.deletedAt === null;
+    const { isLive } = found;
     const isPending = row.pending && isLive;
     // The import would change one that the owner made pending again.
     const isAlike =
-      (row.pending || found.status !== 'pending' || !isLive) &&
+      (row.pending || !found.isPending || !isLive) &&
       found.contents.some((content) => contents.has(content));
     return isPending || isAlike ? [{ row, isLive }] : [];
   });

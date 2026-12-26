@@ -25,14 +25,15 @@ import { emit } from '../../lib/hooks.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { type OwnChanges, updateEach } from '../../lib/transactions.ts';
 import { readUsage } from '../../lib/usage.ts';
-import { contentsOfBatch, deleteUnused } from '../attachments/storage.ts';
+import { contentsAttachedTo, deleteUnused } from '../attachments/storage.ts';
 import { linksToLose } from '../recurring/settle.ts';
 import { refundsNaming } from '../refunds/read.ts';
 import { readLinked, rememberLinks } from '../transactions/links.ts';
-import { type BatchChanges, giveKey, inGroups, usual } from './commit.ts';
+import { type BatchChanges, giveKey, usual } from './commit.ts';
 import { contentKey, keyOf } from './dedupe.ts';
-import { contentSource } from './known.ts';
+import { removedRow } from './known.ts';
 import { findBatch, readLessons, relearnProfile } from './service.ts';
+import { readAccountIds, readKnownIds, saveTombstones, tombstonesOf } from './tombstones.ts';
 import { readWork } from './work.ts';
 
 type Batch = typeof importBatches.$inferSelect;
@@ -185,7 +186,7 @@ export const planUndo = (db: Db, batch: Batch): UndoPlan => examine(db, batch).p
  * deleted are remembered, so that the next import leaves them out.
  */
 export async function undoBatch(db: Db, batchId: string, choice: ImportUndo = {}): Promise<void> {
-  const files = contentsOfBatch(db, batchId);
+  const files = contentsAttachedTo(db, eq(transactions.importBatchId, batchId));
   const { transactionIds, source } = db.transaction((tx) => {
     const batch = findBatch(tx, batchId);
     const { plan, added, back } = examine(tx, batch);
@@ -334,55 +335,84 @@ function bury(
   const alsoDeleted = db.select().from(transactions).where(isGone).all();
   const after = new Map(matched.map((row) => [row.id, row.after]));
 
-  const known = transactionExternalIds;
-  const ids = deleted.map((row) => row.id);
-  const isKnown = inIds(known.transactionId, ids);
-  const stored = db.select().from(known).where(isKnown).orderBy(known.createdAt).all();
-  const byRow = Map.groupBy([...stored, ...externalIds], ({ transactionId }) => transactionId);
-  const accountIds = new Set(
-    db
-      .select({ id: accounts.id })
-      .from(accounts)
-      .all()
-      .map((account) => account.id),
+  const accountIds = readAccountIds(db);
+  const gone = new Set(deleted.map((row) => row.id));
+  const heirs = findHeirs(
+    db,
+    unburied.map(({ transactionId }) => transactionId),
   );
-  const gone = new Set(ids);
   const earlier = unburied
     .filter(({ transactionId }) => !staying.has(transactionId))
-    .flatMap(({ transactionId, tombstones }) =>
-      tombstones.map((tombstone) =>
-        gone.has(transactionId) ? { ...tombstone, rowId: transactionId } : tombstone,
-      ),
-    )
+    .flatMap(({ transactionId, tombstones }) => {
+      const heir = heirs.get(transactionId);
+      if (heir?.isHere) return [];
+      const rowId = heir?.id ?? (gone.has(transactionId) ? transactionId : null);
+      return tombstones.map((tombstone) => (rowId ? { ...tombstone, rowId } : tombstone));
+    })
     .filter(({ accountId }) => accountIds.has(accountId));
 
-  const tombstones = [
-    ...deleted.map((row) => ({ row, fingerprint: row.fingerprint })),
-    ...alsoDeleted.map((row) => {
-      const isGiven = after.get(row.id)?.fingerprint === row.fingerprint;
-      return { row, fingerprint: isGiven ? row.fingerprint : null };
-    }),
-  ].flatMap(({ row, fingerprint }) => {
-    const own = byRow.get(row.id) ?? [];
-    const [content, bankIds] = [
-      own.filter(({ source }) => source === contentSource),
-      own.filter(({ source }) => source !== contentSource),
-    ];
-    const prints = [
-      ...(fingerprint ? [fingerprint] : []),
-      ...content.map(({ externalId }) => externalId),
-    ];
-    // One for each time the bank reported it, all of one row, which hides one purchase and no more.
-    return Array.from({ length: Math.max(prints.length, bankIds.length) }, (_, index) => {
-      const { accountId = '', source, externalId } = bankIds[index] ?? {};
-      return {
-        // It can have come from an account that is gone.
-        accountId: accountIds.has(accountId) ? accountId : row.accountId,
-        ...{ rowId: row.id, source, externalId, fingerprint: prints[index] },
-      };
+  const tombstones = tombstonesOf(
+    db,
+    [
+      ...deleted.map((row) => ({ row, fingerprint: row.fingerprint })),
+      ...alsoDeleted.map((row) => {
+        const isGiven = after.get(row.id)?.fingerprint === row.fingerprint;
+        return { row, fingerprint: isGiven ? row.fingerprint : null };
+      }),
+    ],
+    // A matched one stays in the bin with its own ids, and loses only what this import gave it.
+    [...readKnownIds(db, [...gone]), ...externalIds],
+  );
+  saveTombstones(db, [...earlier, ...tombstones]);
+}
+
+/**
+ * For those of these that the owner deleted for good since: the transaction that stands for the same
+ * purchase by now. That is one that a later import added again, or the last one that went. What was
+ * known before has to go with it, because two would hide two purchases.
+ */
+function findHeirs(db: Db, ids: string[]): Map<string, { id: string; isHere: boolean }> {
+  const here = idsOf(db, inIds(id, ids));
+  const purged = ids.filter((one) => !here.has(one));
+  if (purged.length === 0) return new Map();
+  const unburied = sql`json_extract(${importBatches.changes}, '$.unburied')`.mapWith(
+    (text: string): BatchChanges['unburied'] => JSON.parse(text),
+  );
+  const links = db
+    .select({ unburied })
+    .from(importBatches)
+    .where(sql`json_array_length(${importBatches.changes}, '$.unburied') > 0`)
+    .all()
+    .flatMap((batch) => batch.unburied)
+    .flatMap(({ transactionId, tombstones }) => {
+      const before = new Set(tombstones.map(({ id, rowId }) => rowId ?? id));
+      return [...before].map((from) => ({ from, to: transactionId }));
     });
-  });
-  inGroups([...earlier, ...tombstones], (some) => db.insert(importTombstones).values(some).run());
+  const next = Map.groupBy(links, ({ from }) => from);
+  const isHere = idsOf(
+    db,
+    inIds(
+      id,
+      links.map(({ to }) => to),
+    ),
+  );
+  const isRemembered = new Set(
+    db
+      .select({ rowId: removedRow })
+      .from(importTombstones)
+      .all()
+      .map(({ rowId }) => rowId),
+  );
+  // An import that was undone can have taken the one it added along, which then is none.
+  const heirOf = (one: string): { id: string; isHere: boolean } | undefined => {
+    if (isHere.has(one)) return { id: one, isHere: true };
+    for (const { to } of next.get(one) ?? []) {
+      const heir = heirOf(to);
+      if (heir) return heir;
+    }
+    return isRemembered.has(one) ? { id: one, isHere: false } : undefined;
+  };
+  return new Map(purged.map((one) => [one, heirOf(one) ?? { id: one, isHere: false }]));
 }
 
 /** Fields that come back through the write helper, which sees to all that follows from them. */

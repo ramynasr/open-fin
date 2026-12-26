@@ -332,7 +332,9 @@ export function compareOwn(rows: Incoming[], known: Known): Verdict[] {
       );
     } else if (tombstone) {
       settled.add(tombstone);
-      const notes: RowNote[] = hasPrint(row, tombstone) ? [] : ['id_reused'];
+      // Of one that no bank had, only the id is left, and it says nothing about the rest.
+      const isOther = tombstone.fingerprints.length > 0 && !hasPrint(row, tombstone);
+      const notes: RowNote[] = isOther ? ['id_reused'] : [];
       verdicts.set(row, { proposal: 'deleted', existing: null, notes, tombstone });
     }
   }

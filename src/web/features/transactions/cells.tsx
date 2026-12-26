@@ -13,7 +13,10 @@ export interface CellProps {
   lookup: Lookup;
 }
 
-export const payeeText = ({ payeeName, originalDescription }: TransactionRow): string =>
+export const payeeText = ({
+  payeeName,
+  originalDescription,
+}: Pick<TransactionRow, 'payeeName' | 'originalDescription'>): string =>
   payeeName ?? originalDescription ?? 'No payee';
 
 const iconText = 'inline-flex max-w-full items-center gap-1.5 align-middle';

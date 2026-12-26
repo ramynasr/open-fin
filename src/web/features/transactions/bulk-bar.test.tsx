@@ -413,7 +413,10 @@ describe('the bulk bar', () => {
     expect(sent.find(({ path }) => path === checkPath)?.body).toEqual({ target: everything });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
     await screen.findByText('3 transactions deleted');
-    expect(screen.getByText(line)).toBeTruthy();
+    // The message goes on with where they are now.
+    expect(
+      screen.getByText(`${line} You can also restore them later, under Deleted.`),
+    ).toBeTruthy();
   });
 
   it('asks first when a row picked by hand is a side, but not for both sides', async () => {

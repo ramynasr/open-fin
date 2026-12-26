@@ -102,7 +102,8 @@ Requests for any other host name are refused, and so are changes sent by another
   text. A month key is `YYYY-MM`.
 - **Ids**: UUIDv7 text primary keys.
 - **Soft delete**: `deleted_at` on transactions; queries go through helpers that filter it. The
-  row keeps its bank ids, so an import still recognises it.
+  row keeps its bank ids, so an import still recognises it. See "The bin" under "Working with the
+  data".
 - **Line**: the reporting unit. An unsplit transaction is one line; a split transaction
   contributes one line per split row and its parent is never a line. All aggregates (plan,
   reports, trackers, dashboard) read from `ledgerLines`, never from raw tables. A split row has
@@ -223,8 +224,8 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   These are plain sums and not the `countsAs` totals. Transfers and excluded lines are in them, so
   the net at the foot is the net of a report with the same filter only when no excluded line matches.
 
-**Writing transactions.** Never insert or update `transactions` directly; undoing an import is the one
-exception, explained under "Importing". Use `createTransaction` (`createTransactions` for many),
+**Writing transactions.** Never insert, update or delete `transactions` directly. The exceptions are
+undoing an import, explained under "Importing", and deleting for good from the bin. Use `createTransaction` (`createTransactions` for many),
 `updateTransactions` and `setParts` from `src/server/lib/transactions.ts`, and say who makes the
 change: `manual`, `rule` or `import`. For many rows that each change differently, `updateEach` does in
 one go what `updateTransactions` does for one change. They keep these rules:
@@ -249,6 +250,23 @@ one go what `updateTransactions` does for one change. They keep these rules:
   `removeTagIds`, because they may have changed as well.
 - The parts of a split add up to it, and share its account and date. A trigger copies those two, so
   a migration that rebuilds `transactions` must create the triggers again.
+
+**The bin** (`src/server/features/transactions/bin.ts`, `/transactions/deleted`) lists the transactions with a
+`deleted_at`, however they were deleted. Nothing leaves it by itself. `restoreTransactions` brings them back,
+also from the message with Undo, and `purgeDeleted` deletes them for good:
+
+- It takes only what is in the bin, and by id. So "Empty the bin" sends the ids that the page shows, and what
+  was deleted since the question stays.
+- Parts, tags, links and attachments go with the row in the database, and the files after that (`deleteUnused`).
+  An entry of a goal and an expected refund only lose their link.
+- It leaves tombstones (`tombstonesOf` in `src/server/features/imports/tombstones.ts`, which undoing an import uses
+  too), so no import brings the row back. One that no bank ever had gets one with its own id only, for the app's
+  own export.
+- One that the owner is still asked about (`readAsked` in `sync/posted.ts`) stays, and `kept` counts it. Without
+  the row, the answer "Leave deleted" would have nothing to remember the new id with, and the tombstone could
+  leave out what "Add" lets in.
+- A pending one that is gone for good and then posts under another id, on another day or with another amount,
+  comes in as a new transaction. Nothing is left to compare it with, and nobody is asked.
 
 **Transfers.** Link with `linkLines(db, [oneId, otherId], by)` from
 `src/server/features/transfers/link.ts`, which checks the two sides, drops what is left of older
@@ -789,7 +807,8 @@ app never asks for a bank password and never signs in to a bank by itself.
 - **Rows that the bank still has** go along at the end of the hand-over (`knownBeside`), although nothing about
   them changed: what is pending, and what a new row looks the same as. The import gives one transaction to
   one row, so another purchase at the same shop, or a second equal one of the same day, is not taken for one of
-  them.
+  them. That goes for those that were deleted for good too, by their tombstones, and `noteIds` gives those the
+  id of another host as well.
 - **One that posts with another amount while it is split or linked** keeps its amount and gets the id, but is
   no longer pending (`postBlocked`). Otherwise the next purchase at that shop would be taken for it.
 - **Two ids of one transaction in one answer** are two purchases (`tellApart`). That comes about when an answer
@@ -1090,7 +1109,9 @@ the preview until someone chooses another one.
   whether it is saved, so no draft has `manualFields`.
 - A row that the owner deleted stays deleted. One that is gone for good leaves tombstones with the
   bank's ids and its content, one for each time the bank reported it. `import_tombstones.row_id` says
-  which are of one transaction, because together they hide one row of a file and no more.
+  which are of one transaction, because together they hide one row of a file and no more. So undoing an
+  import does not remember again what a row that it added had been known by, when that row was deleted for
+  good since and a later import added it once more (`findHeirs` in `undo.ts`).
 - `accounts.imported_through` is the last day that any import still in place covers: the end of the
   period in the file, or its last row. `readProgress` (`progress.ts`) turns it into the last day on
   which a new download still joins up, by how far back the bank lets the owner go. The account pages
@@ -1147,9 +1168,8 @@ Everything else that an import leaves follows from the imports that are still in
 (a wrong mapping is a good reason to undo), how far an account is imported, and its numbers. When all
 are undone, the ledger is as it was. `ledger.test.ts` checks that for every table an import touches.
 
-**Undo writes to `transactions` directly in three places**, in `restoreRows`. They are the only exception
-to the rule about writing transactions, and there because the helper keeps from happening what undo
-needs:
+**Undo writes to `transactions` directly in three places**, in `restoreRows`. They are an exception to the
+rule about writing transactions, and there because the helper keeps from happening what undo needs:
 
 | Columns | The helper | Undo needs |
 |---|---|---|
@@ -1963,7 +1983,7 @@ transactions that are not saved yet have none. They are added and deleted at onc
   sandbox, because a file that opens under the app's own address could act for the owner. Do not
   show one in a page.
 - **Deleting.** Whatever deletes transactions for good takes the contents of their files first and calls
-  `deleteUnused` after its database transaction, as undoing an import does. A deleted transaction keeps
+  `deleteUnused` after its database transaction, as undoing an import and the bin do. A deleted transaction keeps
   its files, which count towards the 2 GB for all. Settings → Data says how much that is, and deletes them on request. `deleteUnused` and `cleanUp` leave a file alone when these records or any that a restore
   replaced refer to it, and do nothing when one of those cannot be read.
 - **`cleanUp`** runs at the start and once a day. It takes access to the files away from other accounts. It renames a file that nothing refers to, to

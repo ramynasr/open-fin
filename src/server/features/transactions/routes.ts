@@ -12,6 +12,8 @@ import {
   bulkUpdate,
   exportName,
   exportSelected,
+  type PurgeResult,
+  purgeInput,
   type RestoredTransaction,
   transactionCreate,
   transactionListQuery,
@@ -20,6 +22,7 @@ import {
 } from '../../../shared/transactions.ts';
 import { emit, emitChanged } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
+import { listDeleted, purgeDeleted } from './bin.ts';
 import { changeInBulk, checkRemoval, removeInBulk } from './bulk.ts';
 import { exportTarget, exportTransactions } from './export.ts';
 import { readSides } from './links.ts';
@@ -112,6 +115,12 @@ export const transactionsRoutes = new Hono()
     const { changedIds, unlinkedIds } = restoreTransactions(c.var.db, c.req.valid('json').ids);
     await emitChanged(c.var.db, changedIds);
     return c.json<BulkRestoration>({ changed: changedIds.length, unlinked: unlinkedIds.length });
+  })
+  .get('/deleted', (c) => c.json(listDeleted(c.var.db)))
+  .post('/deleted/purge', validate('json', purgeInput), async (c) => {
+    const { purgedIds, kept } = purgeDeleted(c.var.db, c.req.valid('json').ids);
+    await emitChanged(c.var.db, purgedIds);
+    return c.json<PurgeResult>({ purged: purgedIds.length, kept });
   })
   .get('/:id', param, (c) => c.json(readTransaction(c.var.db, c.req.valid('param').id)))
   .patch('/:id', param, validate('json', transactionUpdate), async (c) => {

@@ -129,6 +129,17 @@ describe('a pending transaction that the owner deleted', () => {
     },
   );
 
+  it('stays in the bin until the owner has said what it is', async () => {
+    const { connection, id } = await deleted();
+    await next(connection, paid('N1'));
+    const purge = () => ok('POST', '/transactions/deleted/purge', { ids: [id] });
+    expect(await purge()).toEqual({ purged: 0, kept: 1 });
+    expect((await settle(connection, id, 'leave')).status).toBe(200);
+    expect(await purge()).toEqual({ purged: 1, kept: 0 });
+    expect(linkOf(await next(connection, paid('N1'))).posted).toEqual([]);
+    expect(amounts()).toEqual([-100]);
+  });
+
   it('stays deleted when the owner says so, also at another host', async () => {
     const { connection, id } = await deleted();
     await next(connection, paid('N1'));

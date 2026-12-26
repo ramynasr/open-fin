@@ -8,6 +8,7 @@ import { Button } from '@/web/components/ui/button';
 import { useUrlFilter } from '@/web/lib/url-filter';
 import { focusPage } from '../accounts/use-kept-focus';
 import { SuggestedTransfersLink } from '../transfers/transfers-page';
+import { BinLink } from './bin-page';
 import { LinkedTransaction } from './linked-transaction';
 import { type RegisterSort, totalsQuery } from './queries';
 import { Register } from './register';
@@ -47,6 +48,7 @@ export function TransactionsPage() {
             }
           />
           <SuggestedTransfersLink />
+          <BinLink />
           <Button onClick={add}>
             <Plus aria-hidden /> Add transaction
           </Button>

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Attachment } from './attachments.ts';
 import { type Filter, filterSchema, noRecords, withPicked } from './filters.ts';
 import { idSchema } from './ids.ts';
 import { type ExclusionField, transactionFlags, transactionStatuses } from './lists.ts';
@@ -176,7 +177,7 @@ export interface BulkDeletionCheck {
 export const exportSelected = z.strictObject({ target: bulkTarget });
 /** What the file of an export is called. */
 export const exportName = (today: string) => `transactions-${today}.csv`;
-/** `POST /api/transactions/bulk/restore`, with the ids that the deletion gave. */
+/** `POST /api/transactions/bulk/restore`, with the ids that the deletion gave, or those chosen in the bin. */
 export const bulkRestore = z.strictObject({ ids: z.array(idSchema).min(1) });
 
 /** Counts of transactions. */
@@ -205,6 +206,26 @@ export interface BulkRestoration {
   changed: number;
   /** Those that came back without their transfer; see `RestoredTransaction`. */
   unlinked: number;
+}
+
+/** A transaction in the bin, with what tells it from the others. A split is there once, with its whole amount. */
+export interface DeletedTransaction
+  extends Pick<
+    Transaction,
+    'id' | 'accountId' | 'currency' | 'date' | 'amount' | 'payeeName' | 'originalDescription'
+  > {
+  /** When it was deleted, as a moment. */
+  deletedAt: string;
+  files: Pick<Attachment, 'id' | 'fileName'>[];
+}
+
+/** `POST /api/transactions/deleted/purge` deletes for good those of them that are in the bin. */
+export const purgeInput = z.strictObject({ ids: z.array(idSchema).min(1) });
+/** Counts of transactions. */
+export interface PurgeResult {
+  purged: number;
+  /** Those that stay, because the owner is still asked whether their bank has posted them. */
+  kept: number;
 }
 
 /** What a part of a split has of its own. */
