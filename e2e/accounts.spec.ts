@@ -486,3 +486,47 @@ test('the server says what day it is, also to a browser that is a day ahead', as
   await act(page, 'Everyday Chequing', 'Correct the balance…');
   await expect(page.getByRole('textbox', { name: 'At the end of' })).toHaveValue(on);
 });
+
+test('a dialog that fades out leaves the focus to what was opened meanwhile', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(`${freshApp.url}/accounts`);
+  // Long enough for the next thing to be open before the dialog is gone.
+  const content =
+    '[data-slot=dialog-content][data-closed] { animation-duration: 1s !important; transition-duration: 1s !important }';
+  await page.addStyleTag({ content });
+  const [dialog, menu] = [page.locator('[role$=dialog]'), page.getByRole('menu')];
+  const actions = page.getByRole('button', { name: 'Actions for Everyday Chequing' });
+  const openers = {
+    'Add account': () => page.getByRole('button', { name: 'Add account' }).click(),
+    'Edit…': () => act(page, 'Travel Card', 'Edit…'),
+    'Delete…': () => act(page, 'Travel Card', 'Delete…'),
+  };
+  for (const [name, open] of Object.entries(openers)) {
+    await open();
+    await expect(menu).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await actions.press('Enter');
+    await expect(menu.locator(':focus')).toBeVisible();
+    await expect(dialog, `${name} is still there`).toHaveCount(1);
+    await expect(dialog).toHaveCount(0);
+    await expect(menu.locator(':focus'), name).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+  }
+
+  // The next one can be a dialog as well.
+  await openers['Add account']();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await actions.press('Enter');
+  await page.getByRole('menuitem', { name: 'Edit…' }).press('Enter');
+  const next = page.getByRole('dialog', { name: 'Edit account' });
+  await expect(next.locator(':focus')).toHaveCount(1);
+  await expect(dialog).toHaveCount(2);
+  await expect(dialog).toHaveCount(1);
+  await expect(next.locator(':focus')).toHaveCount(1);
+  await next.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(actions).toBeFocused();
+});

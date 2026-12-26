@@ -21,7 +21,7 @@ import { plural } from '@/web/lib/plural';
 import { useKeptFocus } from '../accounts/use-kept-focus';
 import { useDialogs } from '../records/changes';
 import { ListSearch, NoMatches, SearchNote } from '../records/list-search';
-import { isFocusFree, RowAction, RowMenu } from '../records/parts';
+import { RowAction, RowMenu } from '../records/parts';
 import { type Lookup, useLookup } from '../transactions/lookup';
 import { transactionQuery } from '../transactions/queries';
 import { rulesQuery, useDeleteRule, useRuleOrder, useSwitchRule } from './queries';
@@ -45,9 +45,6 @@ const noRules: RuleItem[] = [];
 
 /** Pixels kept free below a new rule, for the message that says so: it would cover the last one. */
 const messageRoom = 112;
-
-/** A dialog fades out, and by then something else can have the focus: a menu would close without it. */
-const unlessTaken = (find: () => HTMLElement | null) => () => (isFocusFree() ? find() : false);
 
 export function RulesPage() {
   const { data, error, isPending, isFetching, refetch } = useQuery(rulesQuery);
@@ -343,14 +340,14 @@ export function RulesPage() {
           onAdded={handleAdded}
           {...props}
           // Another button by then, when this was the first rule.
-          finalFocus={unlessTaken(shown.rule || addedId ? restingPlace : () => addButton.current)}
+          finalFocus={shown.rule || addedId ? restingPlace : () => addButton.current}
         />
       )}
       {shown?.kind === 'run' && (
         <RunDialog
           key={key}
           rule={shown.rule}
-          finalFocus={unlessTaken(shown.rule ? restingPlace : () => runButton.current)}
+          finalFocus={shown.rule ? restingPlace : () => runButton.current}
           {...props}
         />
       )}
@@ -360,7 +357,7 @@ export function RulesPage() {
           rules={rules}
           onAdded={handleAdded}
           {...props}
-          finalFocus={unlessTaken(addedId ? restingPlace : () => templatesButton.current)}
+          finalFocus={addedId ? restingPlace : () => templatesButton.current}
         />
       )}
       {shown?.kind === 'delete' && (
@@ -372,8 +369,8 @@ export function RulesPage() {
           confirmLabel="Delete rule"
           destructive
           pending={remove.isPending}
-          // Without `unlessTaken`: when the last match is gone, the table puts the focus on “Clear the
-          // search”, and this moves it on to the search itself.
+          // When the last match is gone, the table puts the focus on “Clear the search”, and this moves
+          // it on to the search itself.
           finalFocus={restingPlace}
           onConfirm={() =>
             remove.mutate({ id: shown.rule.id, title: `“${ruleTitle(shown.rule, lookup)}”` })

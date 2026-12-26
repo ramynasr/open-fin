@@ -17,7 +17,6 @@ import { api, send } from '@/web/lib/api';
 import { kindLabels } from '@/web/lib/kind-labels';
 import { clashIn, type DialogProps, useRecordChange } from '../records/changes';
 import { formErrors, NameField } from '../records/dialogs';
-import { isFocusFree } from '../records/parts';
 import { useMerge } from './api';
 
 export type CategoryTree = ReturnType<typeof treeOf<CategoryItem>>;
@@ -99,9 +98,8 @@ export function CategoryForm(props: CategoryFormProps) {
       pending={change.isPending}
       dirty={formState.isDirty}
       errors={formErrors(change.error)}
-      // The row of a new one takes it once the list has it. After a merge, the row that was kept can
-      // have it before this has faded out, and the one that opened this is gone.
-      finalFocus={() => (isAdded.current || !isFocusFree() ? false : null)}
+      // The row of a new one takes it once the list has it.
+      finalFocus={() => (isAdded.current ? false : null)}
     >
       <Controller
         control={control}

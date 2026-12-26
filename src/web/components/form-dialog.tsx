@@ -54,7 +54,8 @@ export interface FormDialogProps {
   initialFocus?: () => HTMLElement | null;
   /**
    * Where the focus goes on closing, for when the opener may be gone. Null: back to the opener. False:
-   * nowhere, as something that is not there yet is about to take it.
+   * nowhere, as something that is not there yet is about to take it. Not asked when the owner has gone
+   * on to something else while the dialog fades out.
    */
   finalFocus?: () => HTMLElement | null | false;
   children: ReactNode;
