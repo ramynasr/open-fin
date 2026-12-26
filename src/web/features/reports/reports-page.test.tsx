@@ -566,6 +566,14 @@ it('links to what is normally left out as well, once the report counts it', asyn
   ]);
 });
 
+it('says beside the payee that a line behind a figure is normally left out', async () => {
+  serve([...base, line(140, -4000, [car], { inReports: false, countsAs: null })]);
+  open(`?excluded=show&date=2026-01-01..2026-12-31&currency=CAD&group=${car}`);
+  const panel = await screen.findByRole('dialog');
+  const mark = await within(panel).findByText('Normally left out');
+  expect(mark.closest('td')?.textContent).toBe('Line 140, Normally left out');
+});
+
 it('counts a refund that is normally left out where refunds are shown apart', async () => {
   serve([line(142, 533, [food], { inReports: false, countsAs: null })]);
   open('?excluded=show&refunds=separate&view=matrix&date=recent-3-month');
