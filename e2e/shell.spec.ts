@@ -172,9 +172,7 @@ test('on paper, any page is light and has no navigation around it', async ({ pag
 
 test('on paper, no row of the categories is split over two pages', async ({ page }) => {
   await page.goto('/settings/categories');
-  const rows = page
-    .getByRole('button', { name: /^Actions for / })
-    .locator('xpath=ancestor::li[1]/div');
+  const rows = page.getByRole('button', { name: /^Actions for / }).locator('xpath=ancestor::tr');
   await expect(rows.first()).toBeVisible();
   await page.emulateMedia({ media: 'print' });
   const breaks = await rows.evaluateAll((all) =>

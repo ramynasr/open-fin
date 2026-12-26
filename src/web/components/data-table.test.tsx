@@ -653,3 +653,50 @@ it('goes back to the first row when the query changes, and stays put when rows a
   rerender(<DataTable {...defaults} rows={many} queryKey="by amount" />);
   expect(frame.scrollTop).toBe(0);
 });
+
+describe('records under each other', () => {
+  const under: Row[] = [
+    { id: 'food', payee: 'Food', amount: 1, parts: [{ id: 'tea', payee: 'Tea', amount: 2 }] },
+    { id: 'car', payee: 'Car', amount: 3 },
+  ];
+  const showTree = (open: string[], onToggle?: (id: string) => void) =>
+    show({
+      rows: under,
+      getSubRows: ({ parts }) => parts,
+      tree: { open: new Set(open), onToggle },
+    });
+  const treegrid = () => screen.getByRole('treegrid');
+
+  it('are open or not as the caller says, who hears of the button and of the arrow keys', () => {
+    const onToggle = vi.fn();
+    const view = showTree(['food'], onToggle);
+    expect(payees()).toEqual(['food', 'tea', 'car']);
+    const button = screen.getByRole('button', { name: 'What is under Food' });
+    expect([button.tabIndex, button.getAttribute('aria-expanded')]).toEqual([-1, 'true']);
+    fireEvent.click(button);
+    expect(document.activeElement, 'whose keys go on from there').toBe(treegrid());
+    fireEvent.keyDown(treegrid(), { key: 'Home' });
+    fireEvent.keyDown(treegrid(), { key: 'ArrowRight' });
+    fireEvent.keyDown(treegrid(), { key: 'ArrowLeft' });
+    expect(onToggle.mock.calls).toEqual([['food'], ['food']]);
+    view.unmount();
+    showTree([], onToggle);
+    expect(payees()).toEqual(['food', 'car']);
+    fireEvent.focus(treegrid());
+    fireEvent.keyDown(treegrid(), { key: 'ArrowRight' });
+    expect(onToggle).toHaveBeenCalledTimes(3);
+  });
+
+  it('stay as they are when the caller does not listen, and lead back up all the same', () => {
+    showTree(['food']);
+    expect(screen.queryByRole('button', { name: 'What is under Food' })).toBeNull();
+    const active = () => treegrid().querySelector<HTMLElement>('[data-active]')?.dataset.row;
+    fireEvent.focus(treegrid());
+    fireEvent.keyDown(treegrid(), { key: 'ArrowDown' });
+    expect(active()).toBe('tea');
+    fireEvent.keyDown(treegrid(), { key: 'ArrowLeft' });
+    expect(active()).toBe('food');
+    fireEvent.keyDown(treegrid(), { key: 'ArrowLeft' });
+    expect(payees()).toEqual(['food', 'tea', 'car']);
+  });
+});
