@@ -125,9 +125,12 @@ function TopBar() {
           side="left"
           className="gap-0 bg-sidebar px-3 py-4"
           // Back to the button, unless it was left for a page, which may have the focus by now.
-          finalFocus={() =>
-            !isPageChosen.current || (isFocusFree() && document.getElementById('content'))
-          }
+          finalFocus={() => {
+            if (!isPageChosen.current) return true;
+            // Not as the answer: that would be the first control in it.
+            if (isFocusFree()) document.getElementById('content')?.focus();
+            return false;
+          }}
         >
           <SheetTitle className="sr-only">Menu</SheetTitle>
           <SheetDescription className="sr-only">Sections of Open Fin</SheetDescription>

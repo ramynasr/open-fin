@@ -217,15 +217,27 @@ test.describe('another page', () => {
     await expect(announced(page)).toHaveText('Recurring');
   });
 
+  test('chosen from the menu although it is open already has the focus too', async ({ page }) => {
+    await page.goto('/spending');
+    await expect(heading(page, 'Spending')).toBeVisible();
+    const menuButton = page.getByRole('button', { name: 'Open menu' });
+    test.skip(!(await menuButton.isVisible()), 'Only a phone has a menu that closes.');
+    await menuButton.press('Enter');
+    const menu = page.getByRole('navigation', { name: 'Main' });
+    await menu.getByRole('link', { name: 'Spending' }).press('Enter');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(main(page)).toBeFocused();
+  });
+
   test('of a record is announced by the name of the record', async ({ page }) => {
     await page.goto('/goals');
     const link = main(page).getByRole('link').first();
     await link.press('Enter');
     await expect(page).toHaveURL(/\/goals\/.+/);
     await expect(main(page)).toBeFocused();
-    const name = await page.getByRole('heading', { level: 1 }).textContent();
-    expect(name).not.toBe('Goal');
-    await expect(announced(page)).toHaveText(name ?? '');
+    const title = page.getByRole('heading', { level: 1 });
+    await expect(title, 'the name, once it is loaded').not.toHaveText('Goal');
+    await expect(announced(page)).toHaveText((await title.textContent()) ?? '');
   });
 
   test('of the settings leaves the keyboard after their menu', async ({ page }) => {
