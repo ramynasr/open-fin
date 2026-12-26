@@ -2168,6 +2168,27 @@ sees the login page and nothing before it. When no answer comes, `Opening` offer
 while signed out, as it could name a record: a change can end after signing out. A mutation that takes a password goes through `usePasswordMutation`, which does not
 keep it.
 
+## Installing the app
+
+`src/web/public/manifest.webmanifest`, the icons beside it and the tags in `index.html` make the web app installable.
+They are files of the web app, so they need no sign-in, which matters: a browser asks for the manifest without a
+cookie. `useInstallState()` in `src/web/features/install/install.ts` says which of the texts on Settings → Install is
+shown. It listens for `beforeinstallprompt` from the moment `main.tsx` loads and keeps the event for the button, as the
+browser sends it once and at a time of its own choice. Nothing about installing appears by itself.
+
+- **There is no service worker, and none is needed to install.** One that kept pages or answers would leave records
+  behind in the browser, which `secured()` rules out.
+- **The page reaches under the notch and the bar at the bottom of a phone** (`viewport-fit=cover`). What is fixed to an
+  edge adds `--safe-top`, `--safe-right`, `--safe-bottom` or `--safe-left` of `app.css` to its padding, as the top bar,
+  the sheets and the bar of selected rows do. A dialog is no higher than `100dvh - 2 * var(--window-edge)`.
+- **The colour around the page** is `--sidebar`. `<meta name="theme-color">` holds it for both themes, for the script in
+  `index.html` and for `lib/theme.ts`; an e2e test compares it with `app.css`. The manifest can hold only one colour,
+  which shows while the app opens: the ground of the icon, which suits both themes.
+- **The installed app has no Back button.** Every page is in `AppShell`, whose menu leads out of it. A new page outside
+  that frame needs its own way back.
+- The PNG icons were made from `icon.svg`. The `apple-touch-icon` has no round corners, as iOS cuts them itself, and
+  in the maskable one the mark is at 85 %, within the circle that no phone cuts into.
+
 ## Overview
 
 `/` is a list of cards from `src/web/features/overview/registry.ts`. A feature adds a card in its own PR:
