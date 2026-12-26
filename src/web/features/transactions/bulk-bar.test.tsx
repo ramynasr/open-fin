@@ -92,7 +92,8 @@ const undo: BulkUndo = {
       ids: [testId(100)],
       before: { flag: null },
       after: { flag: 'red' },
-      ...{ addedTagIds: [], removedTagIds: [], marked: [] },
+      ...{ parentId: null, transferId: null, paidOccurrenceId: null },
+      ...{ addedTagIds: [], removedTagIds: [], tagIds: [], marked: [] },
     },
   ],
 };
@@ -305,6 +306,19 @@ describe('the bulk bar', () => {
     await waitFor(() =>
       expect(sent.slice(before).map(({ path }) => path)).toContain('transactions'),
     );
+  });
+
+  it('undoes once when Undo is pressed twice', async () => {
+    const { changes } = await show(({ path }) =>
+      path === 'transactions/bulk/undo' ? { changed: 1, stayed: 0 } : done,
+    );
+    select('Ferry');
+    await choose('Red flag');
+    const button = await screen.findByRole('button', { name: 'Undo' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull());
+    expect(changes().filter(({ path }) => path === 'transactions/bulk/undo')).toHaveLength(1);
   });
 
   it('has nothing to undo when nothing changed', async () => {
@@ -715,6 +729,11 @@ describe('the flag of a row', () => {
       ['PATCH', `transactions/${testId(100)}`, { flag: 'blue' }],
       ['PATCH', `transactions/${testId(100)}`, { flag: null }],
     ]);
+  });
+
+  it('is no Tab stop of its own, like the other cells of a row', async () => {
+    await show();
+    expect(flagOf('Ferry').tabIndex).toBe(-1);
   });
 
   it('goes back to what it was when the server refuses', async () => {

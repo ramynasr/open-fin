@@ -450,6 +450,48 @@ describe('matching', () => {
   });
 });
 
+describe('undoing a change of payee in bulk', () => {
+  const other = (date: string) =>
+    addTransaction(db, { accountId, payeeId: addPayee(db, 'Tern Cafe').id, date, amount: -100_000 })
+      .id;
+  const rename = async (id: string, payeeName: string) =>
+    (
+      await register('POST', '/bulk', {
+        target: { kind: 'rows', ids: [id] },
+        changes: { payeeName },
+      })
+    ).body.undo;
+  const undo = async (lines: object) => (await register('POST', '/bulk/undo', lines)).body;
+
+  it('opens the bill again that the change made it pay', async () => {
+    await create();
+    const id = other('2026-03-14');
+    const change = await rename(id, 'Brick Parsnip Rentals');
+    expect(linkOf(id)).toBe((await at('2026-03-15')).id);
+    expect(await undo(change)).toEqual({ changed: 1, stayed: 0 });
+    expect(linkOf(id)).toBeNull();
+    expect((await at('2026-03-15')).status).toBe('open');
+    // It was not turned down, so the same change matches it again.
+    await rename(id, 'Brick Parsnip Rentals');
+    expect((await at('2026-03-15')).status).toBe('paid');
+  });
+
+  it('keeps a link from before the change, and one that the owner made since', async () => {
+    await create();
+    const [paid, byHand] = [pay('2026-03-14'), other('2026-04-20')];
+    await register('PATCH', `/${paid}`, { notes: 'March' });
+    const [march, april] = [await at('2026-03-15'), await at('2026-04-15')];
+    expect(linkOf(paid)).toBe(march.id);
+    const ofPaid = await rename(paid, 'Corner Shop');
+    const ofOther = await rename(byHand, 'Corner Shop');
+    await call('POST', `/occurrences/${april.id}/link`, { transactionId: byHand });
+    expect(await undo(ofPaid)).toEqual({ changed: 1, stayed: 0 });
+    expect(await undo(ofOther)).toEqual({ changed: 1, stayed: 0 });
+    expect([linkOf(paid), linkOf(byHand)]).toEqual([march.id, april.id]);
+    expect((await at('2026-04-15')).status).toBe('paid');
+  });
+});
+
 describe('one occurrence', () => {
   it('is marked as paid with a transaction like one entered by hand', async () => {
     const rentCategory = addCategory(db, 'Rent').id;

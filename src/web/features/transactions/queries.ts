@@ -356,12 +356,16 @@ function report(client: QueryClient, result: BulkResult) {
     unchanged > 0 && `${count(unchanged, 'was', 'were')} like that already.`,
     missing > 0 && `${count(missing, 'is', 'are')} no longer there.`,
   ];
+  // The button can still be pressed while the message goes away.
+  let isDone = false;
+  const onClick = () => {
+    if (isDone) return;
+    isDone = true;
+    void undo(client, () => putBack(change));
+  };
   toast(changed === 0 ? 'Nothing changed' : `${countRows(changed)} changed`, {
     description: notes.filter(Boolean).join(' '),
-    ...(changed > 0 && {
-      duration: undoTime,
-      action: { label: 'Undo', onClick: () => void undo(client, () => putBack(change)) },
-    }),
+    ...(changed > 0 && { duration: undoTime, action: { label: 'Undo', onClick } }),
   });
 }
 

@@ -202,17 +202,38 @@ const formerValues = z
   })
   .partial();
 
+/** The parts of a split have these from it. */
+const ofWhole = ['payeeId', 'reviewed', 'flag'] as const;
+
 /** What a bulk change did to these transactions and parts, all of them the same. */
-const changedLines = z.strictObject({
-  ids: z.array(idSchema).min(1),
-  before: formerValues,
-  /** The same fields, as the change left them. */
-  after: formerValues,
-  addedTagIds: z.array(idSchema),
-  removedTagIds: z.array(idSchema),
-  /** What counts as set by hand since the change, and did not before. */
-  marked: z.array(z.enum(manualFields)),
-});
+const changedLines = z
+  .strictObject({
+    ids: z.array(idSchema).min(1),
+    /** The split that these are parts of. */
+    parentId: idSchema.nullable(),
+    before: formerValues,
+    /** The same fields, as the change left them. */
+    after: formerValues,
+    addedTagIds: z.array(idSchema),
+    removedTagIds: z.array(idSchema),
+    /** All tags as the change left them, where it changed any. */
+    tagIds: z.array(idSchema),
+    /** What counts as set by hand since the change, and did not before. */
+    marked: z.array(z.enum(manualFields)),
+    /** The transfer they were linked in before the change. */
+    transferId: idSchema.nullable(),
+    /** The recurring occurrence that they pay because of the change. */
+    paidOccurrenceId: idSchema.nullable(),
+  })
+  .refine(
+    ({ before, after }) =>
+      Object.keys(before).toSorted().join() === Object.keys(after).toSorted().join(),
+    'Send the same fields in before and after',
+  )
+  .refine(
+    ({ parentId, before }) => !parentId || !ofWhole.some((field) => field in before),
+    'The payee, the flag and reviewed are those of the whole split',
+  );
 export type ChangedLines = z.infer<typeof changedLines>;
 
 /** `POST /api/transactions/bulk/undo`, with the `undo` that the change answered. */

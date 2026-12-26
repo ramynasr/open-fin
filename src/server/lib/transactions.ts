@@ -290,7 +290,8 @@ function newRow(
 }
 
 /**
- * Changes transactions or parts of a split. All updates go through here, because it also:
+ * Changes transactions or parts of a split. All updates go through here, except for `putBack`, because
+ * it also:
  *
  * - leaves fields the owner set by hand alone, unless the owner makes the change or
  *   `overwriteManual` is set, and records who chose the category. Tags add up, so a rule may still
@@ -408,7 +409,8 @@ export interface PutBack {
 }
 
 /**
- * Gives transactions and parts back what they had before a change, for whoever undoes one. The caller
+ * Gives transactions and parts back what they had before a change, for whoever undoes one. It goes
+ * around the rules of `updateTransactions`, which would take the old values for a new choice. The caller
  * makes sure that the values belong together, and that what they name still exists.
  */
 export const putBack = (db: Db, list: PutBack[]) =>

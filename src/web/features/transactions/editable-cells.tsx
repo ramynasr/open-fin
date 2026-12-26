@@ -161,6 +161,8 @@ export function EditableFlag({ row, onEdit }: Omit<EditableProps, 'lookup'>) {
           <CellButton
             ref={button}
             className="mx-0"
+            // The trigger would make it a Tab stop in every row.
+            tabIndex={-1}
             title="Change the flag"
             text={name}
             shortcut="F"

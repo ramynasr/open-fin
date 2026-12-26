@@ -6,7 +6,6 @@ import { idSchema } from '../../../shared/ids.ts';
 import { savedFilterCreate, savedFilterUpdate } from '../../../shared/saved-filters.ts';
 import {
   type BulkRestoration,
-  type BulkResult,
   type BulkUndone,
   bulkDelete,
   bulkRestore,
@@ -102,9 +101,7 @@ export const transactionsRoutes = new Hono()
   })
   .post('/bulk', validate('json', bulkUpdate), async (c) => {
     const { target, changes } = c.req.valid('json');
-    const { changedIds, ...counts } = changeForUndo(c.var.db, target, changes);
-    await emitChanged(c.var.db, changedIds);
-    return c.json<BulkResult>({ changed: changedIds.length, ...counts });
+    return c.json(await changeForUndo(c.var.db, target, changes));
   })
   .post('/bulk/undo', validate('json', bulkUndo), async (c) => {
     const { changedIds, stayed } = undoChange(c.var.db, c.req.valid('json'));
