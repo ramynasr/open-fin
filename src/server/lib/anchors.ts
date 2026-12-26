@@ -1,7 +1,7 @@
 import { and, eq, ne } from 'drizzle-orm';
 import type { Db } from '../../db/client.ts';
 import { accountBalanceAnchors as anchors } from '../../db/schema/index.ts';
-import { addDays } from '../../shared/dates.ts';
+import { addDays, formatDate } from '../../shared/dates.ts';
 import { fail } from './errors.ts';
 
 type Anchor = Pick<typeof anchors.$inferSelect, 'accountId' | 'date' | 'balance' | 'source'>;
@@ -43,7 +43,9 @@ export function setOpeningBalance(
       .where(and(isSameDay, ne(anchors.source, 'opening')))
       .get();
     if (known && !replace) {
-      fail(422, `The balance at the end of ${day} is already known`, { code: 'balance_known' });
+      fail(422, `The balance at the end of ${formatDate(day)} is already known`, {
+        code: 'balance_known',
+      });
     }
     tx.delete(anchors)
       .where(and(eq(anchors.accountId, accountId), eq(anchors.source, 'opening')))

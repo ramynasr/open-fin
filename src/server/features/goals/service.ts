@@ -2,7 +2,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { accounts, goalEntries, goals, payees, transactions } from '../../../db/schema/index.ts';
 import { kindOf } from '../../../shared/accounts.ts';
-import { periodOf, today } from '../../../shared/dates.ts';
+import { formatDate, periodOf, today } from '../../../shared/dates.ts';
 import {
   type EntryCreate,
   type EntryUpdate,
@@ -177,14 +177,18 @@ function changeEntries(db: Db, goalId: string, change: () => void) {
   }
   const early = entries.find(({ date }) => date < goal.startDate);
   if (early) {
-    fail(422, `This goal starts on ${goal.startDate}. Choose that day or a later one.`, {
-      code: 'before_start',
-    });
+    fail(
+      422,
+      `This goal starts on ${formatDate(goal.startDate)}. Choose that day or a later one.`,
+      {
+        code: 'before_start',
+      },
+    );
   }
   const wrong = overdrawn(entries);
   if (wrong) {
     const { name } = findFunding(db, wrong.accountId, goal.currency);
-    fail(422, `On ${wrong.date} this goal has less than that set aside in ${name}`, {
+    fail(422, `On ${formatDate(wrong.date)} this goal has less than that set aside in ${name}`, {
       code: 'not_set_aside',
     });
   }
@@ -232,7 +236,7 @@ export function updateGoal(db: Db, id: string, changes: GoalUpdate): Goal {
     const { startDate = goal.startDate } = changes;
     const first = entries.find(({ kind }) => kind !== 'opening');
     if (first && first.date < startDate) {
-      const message = `This goal has an entry on ${first.date}. Choose that day or an earlier one.`;
+      const message = `This goal has an entry on ${formatDate(first.date)}. Choose that day or an earlier one.`;
       fail(422, message, { code: 'before_start' });
     }
     const { setAside } = goalTotals(entries);

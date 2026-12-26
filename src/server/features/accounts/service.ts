@@ -23,7 +23,7 @@ import {
   kindOf,
   type ListedAccount,
 } from '../../../shared/accounts.ts';
-import { addDays, type DateRange, daysInRange, today } from '../../../shared/dates.ts';
+import { addDays, type DateRange, daysInRange, formatDate, today } from '../../../shared/dates.ts';
 import { accountKinds } from '../../../shared/lists.ts';
 import { nameKey, tidyName } from '../../../shared/names.ts';
 import { saveAnchor, setOpeningBalance } from '../../lib/anchors.ts';
@@ -323,7 +323,7 @@ function changeOpening(
     checkNotFuture(date);
     const known = firstKnown(db, accountId, day);
     if (known) {
-      const message = `The balance on ${known.date} is already known. Choose that day or an earlier one.`;
+      const message = `The balance on ${formatDate(known.date)} is already known. Choose that day or an earlier one.`;
       fail(422, message, { code: 'balance_known' });
     }
   }
@@ -356,7 +356,7 @@ export function addCorrection(
     const opening = readOpening(tx, accountId);
     const isBefore = opening && date < opening.date && !firstKnown(tx, accountId, date);
     if (opening && (isBefore || date === opening.date)) {
-      const message = `This account opens on ${addDays(opening.date, 1)}. For an earlier day, change its opening balance.`;
+      const message = `This account opens on ${formatDate(addDays(opening.date, 1))}. For an earlier day, change its opening balance.`;
       fail(422, message, { code: 'before_opening' });
     }
     const isThatDay = and(eq(anchors.accountId, accountId), eq(anchors.date, date));

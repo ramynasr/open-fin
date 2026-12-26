@@ -749,7 +749,7 @@ describe('balances', () => {
 
   it('keep a balance already known for the day before an opening balance', () => {
     anchor('2026-03-09', 100);
-    expect(() => setOpeningBalance(db, chequing, '2026-03-10', 5)).toThrow(/2026-03-09/);
+    expect(() => setOpeningBalance(db, chequing, '2026-03-10', 5)).toThrow(/Mar 9, 2026/);
     expect(accountBalance(db, chequing, '2026-03-09')).toBe(100);
     setOpeningBalance(db, chequing, '2026-03-10', 5, { replace: true });
     expect(accountBalance(db, chequing, '2026-03-09')).toBe(5);
