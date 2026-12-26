@@ -70,5 +70,7 @@ export function Messages() {
 
   // The bars keep clear of the lower edge of the phone themselves. Without one, the message has to.
   const clear = { bottom: `max(${bottom}px, calc(var(--safe-bottom) + ${EDGE}px))` };
-  return <Toaster offset={clear} mobileOffset={clear} />;
+  // A wide window has them at its right, 24 px from the edge.
+  const wide = { ...clear, right: `max(24px, calc(var(--safe-right) + ${EDGE}px))` };
+  return <Toaster offset={wide} mobileOffset={clear} />;
 }

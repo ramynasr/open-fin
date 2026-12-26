@@ -1,4 +1,4 @@
-import { chromium, devices, type Page } from '@playwright/test';
+import { chromium, devices, type Locator, type Page } from '@playwright/test';
 import { addressOf, appPages, settle } from './pages';
 import { register } from './register';
 import { expect, test } from './test';
@@ -112,13 +112,15 @@ test.describe('on an iPhone', () => {
   });
 });
 
-test('a browser that cannot install the app says so', async ({ page }) => {
+test('a browser that does not let a page ask has other ways', async ({ page }) => {
   await page.addInitScript(() => {
     for (const from of [window, Window.prototype])
       Reflect.deleteProperty(from, 'onbeforeinstallprompt');
   });
   await page.goto('/settings/install');
-  await expect(answer(page)).toContainText('This browser cannot install Open Fin.');
+  await expect(answer(page)).toContainText(
+    'This browser does not let a page install Open Fin. Look for',
+  );
   await expect(installButton(page)).toHaveCount(0);
 });
 
@@ -153,43 +155,92 @@ test('the installed app offers nothing, and every page has a way out', async ({ 
   }
 });
 
-test('nothing to press is under the notch or the bar at the bottom of a phone', async ({
-  page,
-}) => {
-  test.skip(!isPhone(), 'Only a phone has them.');
-  const browser = await page.context().newCDPSession(page);
-  const insets = { top: 59, bottom: 34, left: 0, right: 0 };
-  await browser.send('Emulation.setSafeAreaInsetsOverride', { insets });
-  /** The least room above and below what can be pressed in here. */
-  const expectClear = async (area: string) => {
-    const buttons = page.locator(area).locator('a[href], button').filter({ visible: true });
-    await expect(buttons.first()).toBeVisible();
-    await expect(async () => {
-      const edges = await buttons.evaluateAll((all) =>
-        all
-          .map((one) => one.getBoundingClientRect())
-          .map(({ top, bottom }) => ({ top, below: window.innerHeight - bottom })),
-      );
-      expect(Math.min(...edges.map(({ top }) => top)), area).toBeGreaterThanOrEqual(insets.top);
-      expect(Math.min(...edges.map(({ below }) => below)), area).toBeGreaterThanOrEqual(
-        insets.bottom,
-      );
-    }).toPass();
-  };
-  await page.goto('/transactions');
-  await settle(page);
-  await expectClear('header:has([aria-label="Open menu"])');
-  await page.getByRole('button', { name: 'Open menu' }).click();
-  await expectClear('[role=dialog]');
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+const screens = [
+  { name: 'a phone', width: 390, height: 844, insets: { top: 59, right: 0, bottom: 34, left: 0 } },
+  {
+    ...{ name: 'a phone on its side', width: 844, height: 390 },
+    insets: { top: 0, right: 59, bottom: 21, left: 59 },
+  },
+  {
+    name: 'a tablet',
+    width: 820,
+    height: 1180,
+    insets: { top: 24, right: 0, bottom: 20, left: 0 },
+  },
+];
+for (const { name, width, height, insets } of screens) {
+  test(`what the screen of ${name} keeps for itself covers nothing`, async ({ page, freshApp }) => {
+    test.skip(!isPhone(), 'Only a phone or a tablet has a notch.');
+    await page.setViewportSize({ width, height });
+    const browser = await page.context().newCDPSession(page);
+    await browser.send('Emulation.setSafeAreaInsetsOverride', { insets });
+    const expectClear = async (what: Locator) => {
+      await expect(what.first()).toBeVisible();
+      await expect(async () => {
+        const room = await what.filter({ visible: true }).evaluateAll((all) => {
+          const boxes = all.map((one) => one.getBoundingClientRect());
+          return {
+            top: Math.min(...boxes.map((box) => box.top)),
+            right: window.innerWidth - Math.max(...boxes.map((box) => box.right)),
+            bottom: window.innerHeight - Math.max(...boxes.map((box) => box.bottom)),
+            left: Math.min(...boxes.map((box) => box.left)),
+          };
+        });
+        for (const side of ['top', 'right', 'bottom', 'left'] as const)
+          expect(room[side], `${side} of ${what}`).toBeGreaterThanOrEqual(insets[side]);
+      }).toPass({ timeout: 10_000 });
+    };
+    const button = (called: string) => page.getByRole('button', { name: called, exact: true });
+    const dialog = page.getByRole('dialog');
+    const close = async () => {
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+    };
 
-  await register(page).getByRole('checkbox').nth(1).click();
-  await expectClear('[data-bottom-bar]');
-  await page.getByRole('button', { name: 'Clear selection' }).click();
-  await page.getByRole('button', { name: 'Add transaction' }).click();
-  await expectClear('[role=dialog] [data-bottom-bar]');
-});
+    await page.goto(`${freshApp.url}/reports/print`);
+    await settle(page);
+    await expectClear(page.getByRole('link', { name: 'Back to the report' }));
+    await page.goto(`${freshApp.url}/settings/categories`);
+    await settle(page);
+    await expectClear(page.getByRole('navigation', { name: 'Settings' }).getByRole('link').first());
+    await page.keyboard.press('Tab');
+    await expectClear(page.getByRole('link', { name: 'Skip to content' }));
+    // It lies over the menu button until it is used.
+    await page.keyboard.press('Enter');
+    if (width < 768) {
+      await expectClear(page.locator('header:has([aria-label="Open menu"])').locator('a, button'));
+      await button('Open menu').click();
+      await expectClear(dialog.locator('a, button'));
+      await close();
+    } else {
+      await expectClear(page.getByRole('navigation', { name: 'Main' }).getByRole('link').first());
+      await expectClear(button('Expand sidebar'));
+    }
+
+    await page.goto(`${freshApp.url}/accounts`);
+    await settle(page);
+    await button('Add account').click();
+    await expectClear(dialog);
+    await close();
+
+    await page.goto(`${freshApp.url}/transactions`);
+    await settle(page);
+    // The foot and the cross of a sheet.
+    await button('Add transaction').click();
+    await expectClear(dialog.getByRole('button', { name: 'Close' }));
+    await expectClear(dialog.locator('[data-bottom-bar] button'));
+    await close();
+    // A row that is scrolled to stops under the top bar, where there is one.
+    const row = page.locator('[data-row]').first();
+    await expect(row).toHaveCSS('scroll-margin-top', width < 768 ? `${56 + insets.top}px` : '0px');
+    await register(page).getByRole('checkbox').nth(1).click();
+    await page.locator('[data-bottom-bar]').scrollIntoViewIfNeeded();
+    await expectClear(page.locator('[data-bottom-bar] button'));
+    await button('Mark reviewed').click();
+    await button('Clear selection').click();
+    await expectClear(page.locator('[data-sonner-toast]'));
+  });
+}
 
 test('the colour around the page is that of its top bar in both themes', async ({
   page,

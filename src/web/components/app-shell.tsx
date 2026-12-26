@@ -42,7 +42,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           event.preventDefault();
           document.getElementById('content')?.focus();
         }}
-        className="sr-only z-50 rounded-md bg-primary px-3 py-2 text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
+        className="sr-only z-50 rounded-md bg-primary px-3 py-2 text-primary-foreground focus:not-sr-only focus:fixed focus:top-[calc(0.75rem+var(--safe-top))] focus:left-[calc(0.75rem+var(--safe-left))]"
       >
         Skip to content
       </a>
@@ -51,7 +51,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main
         id="content"
         tabIndex={-1}
-        className="min-w-0 flex-1 pr-(--safe-right) pb-(--safe-bottom) outline-none max-md:pl-(--safe-left)"
+        className="min-w-0 flex-1 pr-(--safe-right) pb-(--safe-bottom) outline-none max-md:pl-(--safe-left) md:not-print:pt-(--safe-top)"
       >
         {children}
       </main>
