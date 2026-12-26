@@ -95,7 +95,9 @@ Requests for any other host name are refused, and so are changes sent by another
 - **Money**: integer minor units (cents) in `INTEGER` columns, bank-native sign: negative is
   money out, positive is money in. Liability balances are negative. Never use floats for money.
 - **Currency**: each account has a currency (CAD by default, USD supported). v1 does no FX
-  conversion; aggregates are computed per currency.
+  conversion; aggregates are computed per currency. Another currency for an account with transactions
+  leaves every figure as it is, so the server answers 409 `currency_in_use`, with what it would change in the
+  details, until the request has `currencyConfirmed: true`.
 - **Dates**: posted dates are `YYYY-MM-DD` text, compared lexically. Timestamps are ISO-8601 UTC
   text. A month key is `YYYY-MM`.
 - **Ids**: UUIDv7 text primary keys.

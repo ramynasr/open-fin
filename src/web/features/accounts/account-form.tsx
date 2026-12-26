@@ -9,11 +9,14 @@ import {
   type AccountType,
   type AccountUpdate,
   accountCreate,
+  type CurrencyUse,
+  currencyUse,
   kindOf,
   typesByKind,
 } from '@/shared/accounts';
 import { accountKinds } from '@/shared/lists';
 import { currencies, defaultCurrency } from '@/shared/money';
+import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { DatePicker } from '@/web/components/date-picker';
 import { FormDialog } from '@/web/components/form-dialog';
 import { MoneyInput } from '@/web/components/money-input';
@@ -28,7 +31,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/web/components/ui/select';
-import { api, send } from '@/web/lib/api';
+import { ApiError, api, send } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
 import { currencyLabels } from '@/web/lib/kind-labels';
 import { useDefaultCurrency } from '@/web/lib/preferences';
@@ -69,6 +72,32 @@ function changesOf(values: Values, dirty: Partial<Record<keyof Values, boolean>>
 
 const hasLimit = (type: AccountType) => kindOf(type) === 'credit';
 const hasInterest = (type: AccountType) => isDebt(type) || type === 'savings';
+
+/** What another currency would change, when the server wants that confirmed first. */
+const currencyUseIn = (error: Error | null): CurrencyUse | undefined =>
+  error instanceof ApiError && error.code === 'currency_in_use'
+    ? currencyUse.safeParse(error.details).data
+    : undefined;
+
+function describeCurrencyChange({ transactions, transfers }: CurrencyUse, currency: string) {
+  const isOne = transfers === 1;
+  return [
+    transactions === 1
+      ? `Its only transaction keeps its figure and is then in ${currency}.`
+      : `All ${transactions.toLocaleString()} of its transactions keep their figures and are then in ${currency}.`,
+    'Nothing is converted.',
+    transfers > 0 &&
+      `${transfers.toLocaleString()} linked ${isOne ? 'transfer is' : 'transfers are'} then between two currencies: a new amount on one side no longer changes the other.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+interface Saving {
+  values: Values;
+  another: boolean;
+  currencyConfirmed?: true;
+}
 
 interface AccountFormDialogProps {
   open: boolean;
@@ -112,10 +141,13 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
     if (!isOwnChoice) resetField('currency', { defaultValue: usual });
   }, [usual, isOwnChoice, resetField]);
 
+  /** What to confirm before the currency changes. It stays while the question fades out. */
+  const [question, setQuestion] = useState<{ use: CurrencyUse; saving: Saving }>();
+  const [isAsking, setIsAsking] = useState(false);
   const save = useMutation({
-    mutationFn: ({ values }: { values: Values; another: boolean }) => {
+    mutationFn: ({ values, currencyConfirmed }: Saving) => {
       if (!account) return send(api.accounts.$post({ json: values }));
-      const json = changesOf(values, dirtyFields);
+      const json = { ...changesOf(values, dirtyFields), currencyConfirmed };
       return send(api.accounts[':accountId'].$patch({ param: { accountId: account.id }, json }));
     },
     onSuccess: (saved, { another }) => {
@@ -126,6 +158,11 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
       toast.success(`${saved.name} is added`);
       reset(valuesOf(undefined, usual));
       setFormKey((key) => key + 1);
+    },
+    onError: (error, saving) => {
+      const use = currencyUseIn(error);
+      if (use) setQuestion({ use, saving });
+      setIsAsking(use !== undefined);
     },
   });
 
@@ -171,7 +208,7 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
       submitLabel={account ? 'Save' : 'Add account'}
       pending={save.isPending}
       dirty={isDirty}
-      errors={save.error ? [save.error.message] : []}
+      errors={save.error && !currencyUseIn(save.error) ? [save.error.message] : []}
       extraActions={
         !account && (
           <Button variant="ghost" disabled={save.isPending} onClick={saveAndAddAnother}>
@@ -180,7 +217,7 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
         )
       }
     >
-      <FormFields key={formKey} locked={save.isPending}>
+      <FormFields key={formKey} locked={save.isPending && !isAsking}>
         <Controller
           control={control}
           name="name"
@@ -320,6 +357,17 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
           )}
         </div>
       </FormFields>
+      <ConfirmDialog
+        open={dialog.open && isAsking}
+        onOpenChange={setIsAsking}
+        title={`Change the currency of ${account?.name}?`}
+        description={
+          question && describeCurrencyChange(question.use, question.saving.values.currency)
+        }
+        confirmLabel="Change currency"
+        pending={save.isPending}
+        onConfirm={() => question && save.mutate({ ...question.saving, currencyConfirmed: true })}
+      />
     </FormDialog>
   );
 }

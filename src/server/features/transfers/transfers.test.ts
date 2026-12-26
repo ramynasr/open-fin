@@ -77,7 +77,8 @@ const notLinked = async (a: string, b: string) => {
   const answer = call<{ error: { code: string } }>;
   return (await answer('POST', 'transfers', { lineIds: [a, b] }, 422)).error.code;
 };
-const setCurrency = (id: string, currency: string) => call('PATCH', `accounts/${id}`, { currency });
+const setCurrency = (id: string, currency: string) =>
+  call('PATCH', `accounts/${id}`, { currency, currencyConfirmed: true });
 const pairs = () =>
   db
     .select({ out: transfers.outTransactionId, in: transfers.inTransactionId })
@@ -1004,7 +1005,8 @@ it('never leaves half a pair, whatever is changed, linked, unlinked and deleted'
     const changeCurrency = async () => {
       const links = db.select().from(transfers).all();
       const currency = pick(['CAD', 'CAD', 'USD']);
-      const answer = await send('PATCH', `accounts/${pick(accountIds)}`, { currency });
+      const json = { currency, currencyConfirmed: true };
+      const answer = await send('PATCH', `accounts/${pick(accountIds)}`, json);
       expect(answer.status).toBe(200);
       expect(db.select().from(transfers).all()).toEqual(links);
       return answer;
