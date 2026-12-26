@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Toaster, toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BulkResult, TransactionRow } from '@/shared/transactions';
+import type { BulkResult, BulkUndo, TransactionRow } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
 import { browserAhead, renderWithReference, testId } from '@/web/lib/testing';
 import { AccountTransactions } from './account-transactions';
@@ -85,7 +85,18 @@ const settle = (work: () => void) =>
   act(async () => {
     work();
   });
-const done = { changed: 1, partly: 0, skipped };
+/** What takes back a change to the first row. Only the server reads it. */
+const undo: BulkUndo = {
+  lines: [
+    {
+      ids: [testId(100)],
+      before: { flag: null },
+      after: { flag: 'red' },
+      ...{ addedTagIds: [], removedTagIds: [], marked: [] },
+    },
+  ],
+};
+const done: BulkResult = { changed: 1, partly: 0, skipped, undo };
 const bar = () => screen.queryByRole('button', { name: 'Clear selection' });
 
 describe('the bulk bar', () => {
@@ -115,7 +126,7 @@ describe('the bulk bar', () => {
 
   it('sends the ids of the rows picked, and says what was skipped and why', async () => {
     const skipped = { split: 1, unchanged: 1, missing: 0 };
-    const result: BulkResult = { changed: 1, partly: 0, skipped };
+    const result: BulkResult = { changed: 1, partly: 0, skipped, undo };
     const { changes } = await show(() => result);
     expect(bar()).toBeNull();
     for (const name of names) select(name);
@@ -277,6 +288,31 @@ describe('the bulk bar', () => {
       { excludeFromReports: true },
       { excludeFromReports: false },
     ]);
+  });
+
+  it('offers to put back what a change replaced, and says what stayed as it is', async () => {
+    const { sent, changes } = await show(({ path }) =>
+      path === 'transactions/bulk/undo' ? { changed: 1, stayed: 2 } : done,
+    );
+    select('Ferry');
+    await choose('Red flag');
+    await screen.findByText('1 transaction changed');
+    const before = sent.length;
+    press('Undo');
+    await screen.findByText('2 transactions have changed again since, and stay as they are.');
+    expect(changes().at(-1)).toMatchObject({ path: 'transactions/bulk/undo', body: undo });
+    // The list shows it.
+    await waitFor(() =>
+      expect(sent.slice(before).map(({ path }) => path)).toContain('transactions'),
+    );
+  });
+
+  it('has nothing to undo when nothing changed', async () => {
+    await show(() => ({ ...done, changed: 0, undo: { lines: [] } }));
+    select('Ferry');
+    await choose('Red flag');
+    await screen.findByText('Nothing changed');
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
   });
 
   it('keeps what was selected while an action on all that matches was on its way', async () => {

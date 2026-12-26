@@ -399,6 +399,27 @@ export function updateEach(
   });
 }
 
+export interface PutBack {
+  id: string;
+  /** Written as they are: nothing follows from them, and nobody is said to have set them. */
+  values: Partial<Row>;
+  addTagIds: string[];
+  removeTagIds: string[];
+}
+
+/**
+ * Gives transactions and parts back what they had before a change, for whoever undoes one. The caller
+ * makes sure that the values belong together, and that what they name still exists.
+ */
+export const putBack = (db: Db, list: PutBack[]) =>
+  writeChanges(
+    db,
+    list.map(({ id, values, addTagIds, removeTagIds }) => ({
+      ...{ id, touched: ['undo'], next: values },
+      ...{ addedTags: addTagIds, removedTags: removeTagIds },
+    })),
+  );
+
 export interface OccurrenceLink {
   transactionId: string;
   /** Null takes the link away. */
@@ -575,7 +596,7 @@ const markedBy = (columns: string[], already: ManualField[] = []): ManualField[]
   );
 
 /** The tags of these transactions, for those that have any. */
-function readTags(db: Db, transactionIds: string[]): Map<string, string[]> {
+export function readTags(db: Db, transactionIds: string[]): Map<string, string[]> {
   const isWanted = inIds(transactionTags.transactionId, transactionIds);
   const tags = new Map<string, string[]>();
   for (const { transactionId, tagId } of db.select().from(transactionTags).where(isWanted).all()) {

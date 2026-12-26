@@ -2,7 +2,13 @@ import { z } from 'zod';
 import type { Attachment } from './attachments.ts';
 import { type Filter, filterSchema, noRecords, withPicked } from './filters.ts';
 import { idSchema } from './ids.ts';
-import { type ExclusionField, transactionFlags, transactionStatuses } from './lists.ts';
+import {
+  type ExclusionField,
+  exclusionFields,
+  manualFields,
+  transactionFlags,
+  transactionStatuses,
+} from './lists.ts';
 import type { Currency } from './money.ts';
 import { longestPayeeName } from './payees.ts';
 import type { Reference } from './reference.ts';
@@ -180,6 +186,45 @@ export const exportName = (today: string) => `transactions-${today}.csv`;
 /** `POST /api/transactions/bulk/restore`, with the ids that the deletion gave, or those chosen in the bin. */
 export const bulkRestore = z.strictObject({ ids: z.array(idSchema).min(1) });
 
+/** What a bulk change can change of a transaction or a part, besides its tags. */
+const formerValues = z
+  .strictObject({
+    payeeId: idSchema.nullable(),
+    categoryId,
+    categorySource: z.enum(['manual', 'rule', 'import']).nullable(),
+    // As they were, which may be longer than what the owner can enter.
+    notes: z.string().nullable(),
+    reviewed: fields.reviewed,
+    flag: fields.flag,
+    excludeFromPlan,
+    excludeFromReports,
+    derivedExclusions: z.array(z.enum(exclusionFields)),
+  })
+  .partial();
+
+/** What a bulk change did to these transactions and parts, all of them the same. */
+const changedLines = z.strictObject({
+  ids: z.array(idSchema).min(1),
+  before: formerValues,
+  /** The same fields, as the change left them. */
+  after: formerValues,
+  addedTagIds: z.array(idSchema),
+  removedTagIds: z.array(idSchema),
+  /** What counts as set by hand since the change, and did not before. */
+  marked: z.array(z.enum(manualFields)),
+});
+export type ChangedLines = z.infer<typeof changedLines>;
+
+/** `POST /api/transactions/bulk/undo`, with the `undo` that the change answered. */
+export const bulkUndo = z.strictObject({ lines: z.array(changedLines) });
+export type BulkUndo = z.infer<typeof bulkUndo>;
+/** Counts of transactions. */
+export interface BulkUndone {
+  changed: number;
+  /** Those that have changed again since, or are gone. They stay as they are. */
+  stayed: number;
+}
+
 /** Counts of transactions. */
 export interface BulkResult {
   changed: number;
@@ -193,6 +238,8 @@ export interface BulkResult {
     /** Ids of what was deleted since it was selected. */
     missing: number;
   };
+  /** What undoes it. */
+  undo: BulkUndo;
 }
 
 export interface BulkDeletion extends BulkDeletionCheck {

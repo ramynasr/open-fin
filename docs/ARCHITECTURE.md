@@ -216,6 +216,12 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   counts the splits that changed only partly (`partly`).
 - The categories of a whole split picked by hand stay as they are, because its parts were given
   different ones on purpose; "all matching" and parts that are named do change them.
+- `POST /api/transactions/bulk` answers with `undo`: what each line had before and what it has since,
+  with lines that changed alike together. The browser keeps it for as long as the message with Undo is
+  there and sends it to `/bulk/undo`; nothing of it is stored. A transaction in which any of that has
+  changed again since stays as it is, with all of its parts. What counts as set by hand, and who chose
+  the category, go back too, so a rule may change the row again as before. The code is in
+  `src/server/features/transactions/bulk-undo.ts`.
 - `changeInBulk` is for one change to many rows, picked or found by a filter. Rules do not go through
   it, because they give each row a change of its own; see Rules.
 - `toReview` finds the lines that are not reviewed or have no category. It is only in `LedgerFilter`;
