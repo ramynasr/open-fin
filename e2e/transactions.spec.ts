@@ -740,6 +740,35 @@ test('at 1280 by 800 only the list scrolls, and it shows that there are more col
   expect(await strip('right')).toBeCloseTo(plain, 0);
 });
 
+test('with several filters the list is as high as the rows of chips leave it room', async ({
+  page,
+}) => {
+  test.skip(isPhone(), 'Its list scrolls with the page.');
+  const frame = page.getByRole('treegrid', { name: 'Transactions' }).locator('..');
+  const height = async () => (await frame.boundingBox())?.height ?? 0;
+  const hidden = () =>
+    page.evaluate(
+      () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
+    );
+  await page.goto('/transactions');
+  await expect(rows(page).first()).toBeVisible();
+  const usual = await height();
+
+  const filters =
+    'date=2020-01-01..2030-12-31&amount=1..99999999&direction=out&flagged=no&files=no&kind=expense&counts=expense&reports=yes';
+  await page.goto(`/transactions?${filters}`);
+  await expect(rows(page).first()).toBeVisible();
+  await expect(totals(page)).toBeInViewport({ ratio: 1 });
+  expect(await hidden()).toBe(0);
+  expect(await height()).toBeLessThan(usual);
+  await rows(page).first().getByRole('checkbox').click();
+  await expect(page.getByText('1 row selected')).toBeVisible();
+  expect(await hidden(), 'with the bar of the selected rows').toBe(0);
+
+  await page.getByRole('button', { name: 'Clear all' }).click();
+  await expect.poll(height).toBe(usual);
+});
+
 test('a flag is set in the form, and taken off in the table with the keyboard', async ({
   page,
   app,
