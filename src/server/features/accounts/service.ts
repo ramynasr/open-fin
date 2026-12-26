@@ -25,6 +25,7 @@ import {
 } from '../../../shared/accounts.ts';
 import { addDays, type DateRange, daysInRange, today } from '../../../shared/dates.ts';
 import { accountKinds } from '../../../shared/lists.ts';
+import { nameKey, tidyName } from '../../../shared/names.ts';
 import { saveAnchor, setOpeningBalance } from '../../lib/anchors.ts';
 import { fail } from '../../lib/errors.ts';
 import {
@@ -170,6 +171,24 @@ function firstRecord(db: Db, id: string, latest: string): string {
   return since && since < latest ? since : latest;
 }
 
+/**
+ * A picker shows little more than the name, so two accounts cannot share one. Those that did before
+ * this was asked keep it until it is changed. It gives the name as it is saved.
+ */
+function freeName(db: Db, name: string, selfId?: string): string {
+  const other = db
+    .select()
+    .from(accounts)
+    .all()
+    .find((row) => row.id !== selfId && nameKey(row.name) === nameKey(name));
+  if (!other) return tidyName(name);
+  const which = other.closedAt ? 'a closed' : other.hidden ? 'a hidden' : 'another';
+  fail(409, `“${other.name}” is already the name of ${which} account`, {
+    code: 'name_taken',
+    details: { id: other.id, name: other.name },
+  });
+}
+
 export function createAccount(db: Db, values: AccountCreate): Account {
   const { openingBalance, openingDate, ...details } = values;
   return db.transaction((tx) => {
@@ -179,6 +198,7 @@ export function createAccount(db: Db, values: AccountCreate): Account {
       .insert(accounts)
       .values({
         ...details,
+        name: freeName(tx, details.name),
         sortOrder: nextPosition(tx, kind),
       })
       .returning()
@@ -197,6 +217,10 @@ export function updateAccount(db: Db, id: string, changes: AccountUpdate): Accou
       ...details,
       updatedAt: new Date().toISOString(),
     };
+    // A form can send the name as it is.
+    if (details.name !== undefined && details.name !== row.name) {
+      next.name = freeName(tx, details.name, id);
+    }
     if (closed !== undefined) {
       next.closedAt = closed ? (row.closedAt ?? new Date().toISOString()) : null;
     }

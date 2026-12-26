@@ -60,6 +60,47 @@ const names = ({ groups }: AccountList) =>
   groups.flatMap(({ accounts }) => accounts.map(({ name }) => name));
 const yesterday = addDays(today(), -1);
 
+describe('a name that another account has', () => {
+  const taken = (id: string, message: string) => ({
+    status: 409,
+    body: { error: { code: 'name_taken', message, details: { id, name: 'QA Chequing' } } },
+  });
+
+  it('is refused for a new account, whatever its case and space', async () => {
+    const id = await create({ name: 'QA  Chequing' });
+    for (const name of ['QA Chequing', 'qa chequing', ' QA   Chequing ']) {
+      expect(await call('POST', '', { name, type: 'savings' })).toMatchObject(
+        taken(id, '“QA Chequing” is already the name of another account'),
+      );
+    }
+    await create({ name: 'QA Chéquing' });
+    expect(names(await list())).toEqual(['QA Chequing', 'QA Chéquing']);
+  });
+
+  it('is refused in a change, and says when the other one is out of sight', async () => {
+    const [id, other] = [await create({ name: 'QA Chequing' }), await create({ name: 'Other' })];
+    const rename = (name: string) => call('PATCH', `/${other}`, { name });
+    await call('PATCH', `/${id}`, { closed: true });
+    expect(await rename('qa chequing')).toMatchObject(
+      taken(id, '“QA Chequing” is already the name of a closed account'),
+    );
+    await call('PATCH', `/${id}`, { closed: false, hidden: true });
+    expect(await rename('qa chequing')).toMatchObject(
+      taken(id, '“QA Chequing” is already the name of a hidden account'),
+    );
+    expect((await rename('OTHER  one')).body.name).toBe('OTHER one');
+    expect((await rename('Other one')).status, 'its own name in another case').toBe(200);
+  });
+
+  it('stays with accounts that had it before, until it is changed', async () => {
+    addAccount(db, { name: 'QA Chequing' });
+    const { id } = addAccount(db, { name: 'QA Chequing' });
+    const same = { name: 'QA Chequing', institution: 'Bank' };
+    expect((await call('PATCH', `/${id}`, same)).status).toBe(200);
+    expect((await call('PATCH', `/${id}`, { name: 'QA chequing' })).status).toBe(409);
+  });
+});
+
 describe('creating', () => {
   it('keeps every detail and starts from the opening balance', async () => {
     const values = {
@@ -453,7 +494,7 @@ describe('reordering', () => {
 
   it('refuses accounts of another group, unknown ones and repeats', async () => {
     const cash = await create();
-    const card = await create({ type: 'credit_card' });
+    const card = await create({ name: 'Card', type: 'credit_card' });
     const order = (accountIds: string[]) => call('PUT', '/order', { kind: 'cash', accountIds });
     expect((await order([cash, card])).status).toBe(422);
     expect((await order([cash, newId()])).status).toBe(422);
