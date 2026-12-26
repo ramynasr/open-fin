@@ -318,8 +318,12 @@ describe('another currency for an account with transactions', () => {
       '1 linked transfer is then in one currency, with two amounts that differ.',
     ],
     [
-      { transactions: 4, reopened: 2 },
-      '2 recurring items are open again, as the payment is then in another currency.',
+      { transactions: 4, reopened: 1 },
+      '1 payment of a recurring item no longer counts, as the currencies then differ, so its date is open again.',
+    ],
+    [
+      { transactions: 4, reopened: 3 },
+      '3 payments of recurring items no longer count, as the currencies then differ, so their dates are open again.',
     ],
   ])('says what else it means: %o', async (use, text) => {
     strict({ transfers: 0, ...use });

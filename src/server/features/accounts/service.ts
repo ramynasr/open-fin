@@ -258,6 +258,8 @@ function refuseForGoals(db: Db, { id, name }: Row) {
 function refuseForTransactions(db: Db, { id, name, currency }: Row, next: Currency) {
   const { id: rowId, deletedAt } = transactions;
   const rows = db.select({ id: rowId, deletedAt }).from(transactions).where(isWhole(id)).all();
+  // Nothing is asked of an account without any, also when another account paid a bill of it. `settle` lets
+  // go of that payment, but no figure changes its currency, which is what the question is about.
   if (rows.length === 0) return;
   const live = rows.flatMap((row) => (row.deletedAt === null ? row.id : []));
   // The id of each linked transaction or part, with that of the other side.
