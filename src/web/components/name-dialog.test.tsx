@@ -38,6 +38,12 @@ it('stays open until it is saved, and says at the field that a name is taken', a
   press();
   expect(await dialog.findByText('“Tea” already exists')).toBeTruthy();
   expect(field.getAttribute('aria-invalid')).toBe('true');
+  // It is about that name only.
+  fireEvent.change(field, { target: { value: 'Teas' } });
+  expect(dialog.queryByText('“Tea” already exists')).toBeNull();
+  expect(field.getAttribute('aria-invalid')).not.toBe('true');
+  fireEvent.change(field, { target: { value: ' Tea ' } });
+  expect(dialog.getByText('“Tea” already exists')).toBeTruthy();
   fireEvent.click(dialog.getByText('Pin it to the top'));
   press();
   expect(await dialog.findByText('The server is away')).toBeTruthy();

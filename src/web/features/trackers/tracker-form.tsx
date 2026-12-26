@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useState } from 'react';
 import { Controller, type Resolver, useForm } from 'react-hook-form';
 import { type Currency, currencies } from '@/shared/money';
+import { tidyName } from '@/shared/names';
 import type { Reference } from '@/shared/reference';
 import {
   averageMonths,
@@ -79,9 +80,10 @@ export function TrackerForm({ tracker, reference, ...dialog }: TrackerFormProps)
   const [lostAccounts, setLostAccounts] = useState(before.accountIds?.length === 0);
   const { dirtyFields, errors, isDirty } = formState;
   const askForAccounts = tracker?.settings ? lostAccountsText : unreadableText;
-  const [kind, currency] = watch(['kind', 'currency']);
+  const [name, kind, currency] = watch(['name', 'kind', 'currency']);
   const save = useSaveTracker(tracker?.id, () => dialog.onOpenChange(false));
   const isTaken = save.error instanceof ApiError && save.error.code === 'name_taken';
+  const isSent = tidyName(name) === tidyName(save.variables?.name ?? '');
 
   /** Only what the owner changed, or what was deleted since, which the form left out. */
   function changesOf(values: TrackerSettings): TrackerUpdate {
@@ -114,7 +116,10 @@ export function TrackerForm({ tracker, reference, ...dialog }: TrackerFormProps)
       dirty={isDirty}
       errors={save.error && !isTaken ? [save.error.message] : []}
     >
-      <Field label="Name" error={errors.name?.message ?? (isTaken && save.error?.message)}>
+      <Field
+        label="Name"
+        error={errors.name?.message ?? (isTaken && isSent && save.error?.message)}
+      >
         {(tied) => <Input autoComplete="off" {...register('name')} {...tied} />}
       </Field>
       <Field label="Track by">

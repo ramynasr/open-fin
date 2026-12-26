@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { tidyName } from '@/shared/names';
 import { recordName } from '@/shared/records';
 import { ApiError } from '@/web/lib/api';
 import { Field } from './field';
@@ -41,8 +42,9 @@ export function NameDialog({
     defaultValues: { name, pinned },
     resolver: zodResolver(formSchema),
   });
-  const { mutate, error, isPending } = useMutation({ mutationFn: save });
+  const { mutate, error, isPending, variables } = useMutation({ mutationFn: save });
   const isTaken = error instanceof ApiError && error.code === 'name_taken';
+  const isSent = tidyName(watch('name')) === tidyName(variables?.name ?? '');
   return (
     <FormDialog
       {...dialog}
@@ -55,7 +57,10 @@ export function NameDialog({
       dirty={formState.isDirty}
       errors={error && !isTaken ? [error.message] : []}
     >
-      <Field label="Name" error={formState.errors.name?.message ?? (isTaken && error.message)}>
+      <Field
+        label="Name"
+        error={formState.errors.name?.message ?? (isTaken && isSent && error.message)}
+      >
         {(tied) => <Input autoComplete="off" {...register('name')} {...tied} />}
       </Field>
       {children}

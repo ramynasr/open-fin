@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { type ComponentProps, type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { none } from '@/shared/filters';
+import { foldName } from '@/shared/names';
 import { isUsed, type Usage } from '@/shared/records';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { Field } from '@/web/components/field';
@@ -273,7 +274,9 @@ export function NameField(props: NameFieldProps) {
   const [refusal, setRefusal] = useState<{ message: string; clash: Error | null } | null>(null);
   const other = clashIn(saveError);
   const change = useRecordChange(feature, () => other && onMerged(other.id));
-  const clash = other && (
+  // It is about that name, and says nothing of another one that was typed since.
+  const isSent = other && foldName(String(field.value)) === foldName(other.name);
+  const clash = isSent && (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
       {(refusal?.clash === saveError ? refusal : saveError)?.message}
       {self && (
