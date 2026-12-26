@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { ArrowLeft, FileInput, SearchX, Trash2 } from 'lucide-react';
-import { type ReactNode, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useMemo, useRef } from 'react';
 import { type Account, type AccountDetail, availableCredit } from '@/shared/accounts';
 import { type DateRangeSpec, dateRangePresets, resolveRange } from '@/shared/dates';
+import { readDates, writeDates } from '@/shared/filters';
 import { formatMoney } from '@/shared/money';
 import { LineSeries } from '@/web/components/charts/charts';
 import { DateRangePicker } from '@/web/components/date-range-picker';
@@ -23,9 +24,12 @@ import { describeAccount } from './labels';
 import { accountQuery, useRemoveCorrection } from './queries';
 import { findPage, focusPage, useKeptFocus } from './use-kept-focus';
 
+const defaultPeriod = dateRangePresets['recent-3-months'];
+
 /** Give it the account as its `key`. */
 export function AccountPage({ accountId }: { accountId: string }) {
-  const [spec, setSpec] = useState<DateRangeSpec>(dateRangePresets['recent-3-months']);
+  const { range: asked } = useSearch({ from: '/accounts/$accountId' });
+  const spec = (asked && readDates(asked)) || defaultPeriod;
   const { from, to } = resolveRange(spec, useToday());
   const range = { to, ...(from && { from }) };
   const { data, error, refetch } = useQuery(accountQuery(accountId, range));
@@ -35,6 +39,16 @@ export function AccountPage({ accountId }: { accountId: string }) {
   const last = useQuery({ ...accountQuery(accountId, lastRange.current), enabled: false });
   const detail = data ?? last.data;
   const navigate = useNavigate();
+  const setPeriod = (next: DateRangeSpec) => {
+    const text = writeDates(next);
+    void navigate({
+      to: '/accounts/$accountId',
+      params: { accountId },
+      // The default does not name itself.
+      search: { range: text === writeDates(defaultPeriod) ? undefined : text },
+      resetScroll: false,
+    });
+  };
 
   const { ask, dialogs } = useAccountDialogs({ onDeleted: leave, restingPlace: findPage });
   async function leave() {
@@ -114,7 +128,7 @@ export function AccountPage({ accountId }: { accountId: string }) {
                 <DateRangePicker
                   label="Period"
                   value={spec}
-                  onChange={(next) => next && setSpec(next)}
+                  onChange={(next) => next && setPeriod(next)}
                   allowAny={false}
                 />
               </div>

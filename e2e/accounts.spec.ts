@@ -178,6 +178,39 @@ test('a name that another account has is refused', async ({ page, freshApp, cons
   await expect(row(page, 'Cottage Roof')).toBeVisible();
 });
 
+for (const [path, opener, title] of [
+  ['/accounts', 'Add account', 'Add an account'],
+  ['/settings/categories', 'Add category', 'Add a category'],
+  ['/settings/rules', 'Add rule', 'Add a rule'],
+] as const) {
+  test(`Back asks before it drops what was entered in “${title}”`, async ({ page }, {
+    project,
+  }) => {
+    await page.goto('/settings/tags');
+    if (path === '/accounts' && project.name === 'phone') {
+      await page.getByRole('button', { name: 'Open menu' }).click();
+    }
+    // A link of the app, as Back to another document is not the app's to hold.
+    await page.locator(`a[href="${path}"]`).filter({ visible: true }).first().click();
+    await page.getByRole('button', { name: opener, exact: true }).first().click();
+    const form = page.getByRole('dialog', { name: title });
+    const name = form.getByRole('textbox', { name: /^Name/ });
+    await name.fill('Half done');
+
+    await page.goBack();
+    const question = page.getByRole('alertdialog', { name: 'Discard your changes?' });
+    await question.getByRole('button', { name: 'Keep editing' }).click();
+    await expect(question).toHaveCount(0);
+    await expect(name).toHaveValue('Half done');
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+
+    await page.goBack();
+    await question.getByRole('button', { name: 'Discard changes' }).click();
+    await expect(form).toHaveCount(0);
+    await expect(page).toHaveURL(/\/settings\/tags$/);
+  });
+}
+
 test('another currency for an account with transactions is confirmed first', async ({
   page,
   freshApp,
@@ -388,6 +421,14 @@ test('the page of an account shows its balance over time, corrections and transa
   await page.getByRole('button', { name: 'All time' }).click();
   await expect(page.getByRole('button', { name: 'Period: All time' })).toBeVisible();
   await expect(chart.getByRole('row').nth(100)).toBeAttached();
+  // The period belongs to the address, so it outlives a reload and another page.
+  await expect(page).toHaveURL(/\?range=all$/);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Period: All time' })).toBeVisible();
+  await page.getByRole('link', { name: 'All accounts' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Accounts' })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('button', { name: 'Period: All time' })).toBeVisible();
 
   const balance = page.getByRole('region', { name: 'Balance', exact: true });
   await act(page, 'Bills Chequing', 'Correct the balance…');

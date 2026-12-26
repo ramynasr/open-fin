@@ -54,9 +54,11 @@ function open(answer: Parameters<typeof stubServer>[0], path = '/accounts') {
     if (request.path.startsWith('/api/transactions')) return { items: [], nextCursor: null };
     return answer(request);
   });
-  render(<App router={createAppRouter(createMemoryHistory({ initialEntries: [path] }))} />);
+  router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
+  render(<App router={router} />);
   return sent;
 }
+let router: ReturnType<typeof createAppRouter>;
 const noTotals = { count: 0, partly: 0, currencies: [] };
 const names = () =>
   screen
@@ -446,6 +448,38 @@ it('corrects a balance on the day of the server, and on no later one', async () 
   expect(day.validationMessage).toBe('Enter a date on or before Apr 30, 2026');
 });
 
+it('says which days a correction can have, and forgets a refusal once the day is another', async () => {
+  browserAhead();
+  const refused = refusal(422, 'before_opening', 'This account opens on Mar 2, 2026.');
+  const answer = Promise.withResolvers<Response>();
+  const list = serverWith(testAccount(1, 'Everyday'));
+  open((request) => (request.method === 'POST' ? answer.promise : list(request)));
+  await choose('Everyday', 'Correct the balance…');
+  const day = await screen.findByLabelText<HTMLInputElement>('At the end of');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Right balance' }), {
+    target: { value: '55' },
+  });
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save correction' }));
+  const enter = (value: string) => {
+    fireEvent.change(day, { target: { value } });
+    fireEvent.blur(day);
+  };
+  enter('2026-05-01');
+  expect(screen.getByRole('alert').textContent).toBe('Enter a date on or before Apr 30, 2026');
+  enter('1850-01-01');
+  save();
+  await waitFor(() =>
+    expect(screen.getByRole('alert').textContent).toBe('Choose a day after 1899'),
+  );
+  enter('2026-02-15');
+  save();
+  await screen.findByRole('button', { name: 'Saving…' });
+  answer.resolve(refused);
+  expect((await screen.findByRole('alert')).textContent).toBe('This account opens on Mar 2, 2026.');
+  enter('2026-03-15');
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 it('invites to add the first account', async () => {
   open(() => ({ groups: [], hiddenCount: 0 }));
   expect(await screen.findByRole('heading', { name: 'No accounts yet' })).toBeTruthy();
@@ -535,6 +569,23 @@ describe('the page of an account', () => {
     await waitFor(() => expect(asked().at(-1)).toBe(`/api${path}?to=2026-04-30&from=2026-02-01`));
     const period = screen.getByRole('button', { name: 'Period: Recent 3 months' });
     expect(period.title).toBe('Feb 1, 2026 to Apr 30, 2026');
+  });
+
+  it('keeps the period in the address, and drops one that cannot be read', async () => {
+    const sent = open(() => detail, path);
+    await choosePeriod('All time');
+    await waitFor(() => expect(router.state.location.search).toEqual({ range: 'all' }));
+    expect(await screen.findByRole('button', { name: 'Period: All time' })).toBeTruthy();
+    act(() => router.history.back());
+    expect(await screen.findByRole('button', { name: 'Period: Recent 3 months' })).toBeTruthy();
+    cleanup();
+
+    open(() => detail, `${path}?range=last-1-year`);
+    expect(await screen.findByRole('button', { name: 'Period: Last year' })).toBeTruthy();
+    cleanup();
+    open(() => detail, `${path}?range=soon`);
+    expect(await screen.findByRole('button', { name: 'Period: Recent 3 months' })).toBeTruthy();
+    expect(sent.length).toBeGreaterThan(0);
   });
 
   it('says so when it does not exist', async () => {
