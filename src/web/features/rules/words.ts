@@ -109,6 +109,21 @@ export function ruleTitle(rule: Pick<RuleItem, 'name' | 'actions'>, lookup: Look
   return first ?? (rule.actions ? 'Stop here' : 'Unreadable rule');
 }
 
+/** What a search among the rules looks in: the name, the texts, and the records that the rule sets. */
+export function searchTexts(
+  { name, conditions, actions }: Pick<RuleItem, 'name' | 'conditions' | 'actions'>,
+  { categories, tags }: Lookup,
+): string[] {
+  const { payeeName, categoryId, addTagIds = [] } = actions ?? {};
+  return [
+    name,
+    ...(conditions?.payee?.groups ?? []).map((group) => group.join(' ')),
+    payeeName,
+    categoryId && categories.get(categoryId)?.name,
+    ...addTagIds.map((id) => tags.get(id)?.name),
+  ].filter((text) => typeof text === 'string');
+}
+
 export const problemTexts: Record<RuleProblem, string> = {
   unreadable: 'Open Fin cannot read this rule, so it does not run. Fill it in again or delete it.',
   account_gone: 'It names an account that was deleted, and finds nothing there.',

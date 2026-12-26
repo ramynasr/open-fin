@@ -52,6 +52,20 @@ it('moves with the arrow keys, saves each step, and keeps the focus', () => {
   expect(onSave, 'nothing to move at the end').toHaveBeenCalledTimes(2);
 });
 
+it('goes to either end with Home and End, and saves that once', () => {
+  const onSave = open();
+  handle('two').focus();
+  fireEvent.keyDown(handle('two'), { key: 'End' });
+  expect(order()).toEqual(['one', 'three', 'two']);
+  expect(onSave).toHaveBeenCalledOnce();
+  fireEvent.keyDown(handle('two'), { key: 'Home' });
+  expect(order()).toEqual(['two', 'one', 'three']);
+  expect(document.activeElement).toBe(handle('two'));
+  expect(onSave).toHaveBeenCalledTimes(2);
+  fireEvent.keyDown(handle('two'), { key: 'Home' });
+  expect(onSave, 'it is there already').toHaveBeenCalledTimes(2);
+});
+
 it('takes the place of the row under the pointer, and saves once it is dropped', () => {
   const onSave = open();
   pointAt('three');

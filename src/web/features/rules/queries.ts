@@ -98,10 +98,12 @@ export function useApplyRules() {
 const updateList = (client: QueryClient, update: (rules: RuleItem[]) => RuleItem[]) =>
   client.setQueryData(rulesQuery.queryKey, (rules) => rules && update(rules));
 
-/** Shows a rule as it was just saved, with its new version, before the refresh is there. */
+/** Shows a rule as it was just saved, with its new version, before the refresh is there. A new one is last. */
 export const showSaved = (client: QueryClient, saved: RuleItem) =>
   updateList(client, (rules) =>
-    rules.map((rule) => (rule.id === saved.id ? { ...saved, enabled: rule.enabled } : rule)),
+    rules.some(({ id }) => id === saved.id)
+      ? rules.map((rule) => (rule.id === saved.id ? { ...saved, enabled: rule.enabled } : rule))
+      : [...rules, saved],
   );
 
 /** Turns a rule on or off. It shows at once, also while others are being saved. */

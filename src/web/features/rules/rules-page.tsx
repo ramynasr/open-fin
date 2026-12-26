@@ -2,20 +2,25 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { LayoutList, ListChecks, Play, Plus, TriangleAlert } from 'lucide-react';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import { toIsoDate } from '@/shared/dates';
+import { foldText } from '@/shared/names';
 import type { RuleItem } from '@/shared/rules';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
-import { type DataColumn, DataTable } from '@/web/components/data-table';
+import { type DataColumn, DataTable, type DataTableHandle } from '@/web/components/data-table';
 import { useAmountsHidden } from '@/web/components/money';
 import { MoveHandle } from '@/web/components/move-handle';
 import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
+import { DropdownMenuSeparator } from '@/web/components/ui/dropdown-menu';
 import { Switch } from '@/web/components/ui/switch';
 import { formatDate } from '@/web/lib/date-text';
+import { plural } from '@/web/lib/plural';
 import { useKeptFocus } from '../accounts/use-kept-focus';
 import { useDialogs } from '../records/changes';
+import { ListSearch, NoMatches, SearchNote } from '../records/list-search';
 import { RowAction, RowMenu } from '../records/parts';
 import { type Lookup, useLookup } from '../transactions/lookup';
 import { transactionQuery } from '../transactions/queries';
@@ -24,7 +29,7 @@ import { RuleDialog } from './rule-dialog';
 import { RunDialog } from './run-dialog';
 import { TemplatesDialog } from './templates-dialog';
 import { type RuleValues, valuesLike } from './values';
-import { describeActions, problemTexts, ruleTitle, sayConditions } from './words';
+import { describeActions, problemTexts, ruleTitle, sayConditions, searchTexts } from './words';
 
 type Dialog =
   | { kind: 'form'; rule?: RuleItem; start?: Partial<RuleValues> }
@@ -32,8 +37,9 @@ type Dialog =
   | { kind: 'templates' }
   | { kind: 'delete'; rule: RuleItem };
 
-const keyHelp =
-  'O turns a rule on or off, and M opens a menu of actions. V takes hold of the rule: the arrow keys then move it, and Escape lets go.';
+const keyHelp = 'O turns a rule on or off, and M opens a menu of actions.';
+const moveHelp =
+  'V takes hold of the rule: the arrow keys, Home and End then move it, and Escape lets go.';
 
 const noRules: RuleItem[] = [];
 
@@ -42,9 +48,40 @@ export function RulesPage() {
   const { rules, place, save, hold } = useRuleOrder(data ?? noRules);
   const lookup = useLookup();
   const { mutate: turn } = useSwitchRule();
-  const { shown, key, open, props } = useDialogs<Dialog>();
+  const { shown, key, open: openDialog, props } = useDialogs<Dialog>();
   const remove = useDeleteRule(() => props.onOpenChange(false));
   const [announcement, setAnnouncement] = useState('');
+  const [search, setSearch] = useState('');
+  /** The rule that was added last, until the owner goes on to something else. */
+  const [addedId, setAddedId] = useState<string | null>(null);
+
+  function open(dialog: Dialog) {
+    setAddedId(null);
+    openDialog(dialog);
+  }
+
+  function handleSearch(text: string) {
+    setAddedId(null);
+    setSearch(text);
+  }
+
+  function handleAdded(id: string) {
+    // It would be out of sight, or without the rules around it.
+    setSearch('');
+    setAddedId(id);
+  }
+
+  const wanted = foldText(search.trim());
+  const isSearching = wanted !== '';
+  const found = useMemo(
+    () =>
+      wanted === ''
+        ? rules
+        : rules.filter((rule) =>
+            searchTexts(rule, lookup).some((text) => foldText(text).includes(wanted)),
+          ),
+    [rules, lookup, wanted],
+  );
 
   // A link to a rule, or to a new one like a transaction, opens the form once and leaves the address
   // of the page itself.
@@ -71,12 +108,23 @@ export function RulesPage() {
   }, [linkedId, like, isReady]);
 
   const box = useRef<HTMLElement>(null);
-  // The table goes with the last rule.
-  const restingPlace = () => box.current?.querySelector<HTMLElement>('[role=grid]') ?? box.current;
-  const keepsFocus = useKeptFocus(rules, restingPlace);
+  const table = useRef<DataTableHandle>(null);
+  const searchField = useRef<HTMLInputElement>(null);
+  // The table goes with the last rule that is shown, and the search with the last one there is.
+  const restingPlace = () =>
+    box.current?.querySelector<HTMLElement>('[role=grid]') ?? searchField.current ?? box.current;
+  const keepsFocus = useKeptFocus(found, restingPlace);
   const addButton = useRef<HTMLButtonElement>(null);
   const runButton = useRef<HTMLButtonElement>(null);
   const templatesButton = useRef<HTMLButtonElement>(null);
+
+  const isAddedShown = !props.open && found.some(({ id }) => id === addedId);
+  const showAdded = useEffectEvent(() => {
+    if (addedId) table.current?.showRow(addedId);
+  });
+  useEffect(() => {
+    if (isAddedShown) showAdded();
+  }, [isAddedShown]);
 
   function renderActions(rule: RuleItem) {
     const name = ruleTitle(rule, lookup);
@@ -86,9 +134,15 @@ export function RulesPage() {
       place(rule.id, to);
       setAnnouncement(`${name} is now ${to + 1} of ${rules.length}`);
     };
+    const sendTo = (to: number) => {
+      // Drawn at once, as the order on screen is what is saved, and the row is shown where it is by then.
+      flushSync(() => placeAt(to));
+      save(rule);
+      table.current?.showRow(rule.id);
+    };
     return (
       <span className="flex justify-end">
-        {rules.length > 1 && (
+        {rules.length > 1 && !isSearching && (
           <MoveHandle
             name={name}
             shortcut="V"
@@ -111,6 +165,17 @@ export function RulesPage() {
           <RowAction disabled={!rule.conditions} onClick={() => open({ kind: 'run', rule })}>
             Run on transactions so far…
           </RowAction>
+          <DropdownMenuSeparator />
+          <RowAction disabled={isSearching || position === 0} onClick={() => sendTo(0)}>
+            Move to top
+          </RowAction>
+          <RowAction
+            disabled={isSearching || position === rules.length - 1}
+            onClick={() => sendTo(rules.length - 1)}
+          >
+            Move to bottom
+          </RowAction>
+          <DropdownMenuSeparator />
           <RowAction variant="destructive" onClick={() => open({ kind: 'delete', rule })}>
             Delete…
           </RowAction>
@@ -145,8 +210,9 @@ export function RulesPage() {
       { id: 'enabled', header: 'On', width: 60, cell: renderSwitch },
       { id: 'actions', header: 'Actions', width: 84, align: 'end', cell: renderActions },
     ],
-    [rules, lookup],
+    [rules, lookup, isSearching],
   );
+  const help = isSearching ? keyHelp : `${keyHelp} ${moveHelp}`;
 
   const add = (
     <>
@@ -190,16 +256,28 @@ export function RulesPage() {
         {...keepsFocus}
       >
         <DataTable
+          ref={table}
           label="Rules"
-          rows={rules}
+          rows={found}
           columns={columns}
           getRowId={({ id }) => id}
           getRowLabel={(rule) => ruleTitle(rule, lookup)}
           density="comfortable"
-          keyHelp={keyHelp}
-          cardKeyHelp={keyHelp}
+          keyHelp={help}
+          cardKeyHelp={help}
           // Every rule shows at once, so the page scrolls and not the table.
           className="max-h-none overscroll-auto"
+          toolbar={
+            rules.length > 0 && (
+              <>
+                <ListSearch ref={searchField} what="rules" value={search} onChange={handleSearch} />
+                <SearchNote
+                  found={isSearching ? found.length : null}
+                  of={plural(rules.length, 'rule')}
+                />
+              </>
+            )
+          }
           loading={isPending}
           error={
             error &&
@@ -212,12 +290,24 @@ export function RulesPage() {
             )
           }
           empty={
-            <EmptyState
-              icon={ListChecks}
-              title="No rules yet"
-              description="A rule gives transactions their category, payee or tags as you import them. Start here, with templates for what banks often write, or with “Create rule” in the menu of a transaction."
-              action={<div className="flex flex-wrap gap-2">{add}</div>}
-            />
+            rules.length > 0 ? (
+              <NoMatches
+                noun="rule"
+                search={search}
+                onClear={() => {
+                  handleSearch('');
+                  // The button goes away, and the focus would go with it.
+                  searchField.current?.focus();
+                }}
+              />
+            ) : (
+              <EmptyState
+                icon={ListChecks}
+                title="No rules yet"
+                description="A rule gives transactions their category, payee or tags as you import them. Start here, with templates for what banks often write, or with “Create rule” in the menu of a transaction."
+                action={<div className="flex flex-wrap gap-2">{add}</div>}
+              />
+            )
           }
           onRowActivate={(rule) => open({ kind: 'form', rule })}
           renderCard={(rule) => (
@@ -245,9 +335,10 @@ export function RulesPage() {
           key={key}
           rule={shown.rule}
           start={shown.start}
+          onAdded={handleAdded}
           {...props}
           // Another button by then, when this was the first rule.
-          finalFocus={shown.rule ? restingPlace : () => addButton.current}
+          finalFocus={shown.rule || addedId ? restingPlace : () => addButton.current}
         />
       )}
       {shown?.kind === 'run' && (
