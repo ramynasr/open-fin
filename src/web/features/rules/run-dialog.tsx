@@ -13,7 +13,7 @@ export function RunDialog({
   open,
   onOpenChange,
   finalFocus,
-}: DialogProps & { rule?: RuleItem; finalFocus: () => HTMLElement | null | false }) {
+}: DialogProps & { rule?: RuleItem; finalFocus: () => HTMLElement | null }) {
   const lookup = useLookup();
   const [overwriteManual, setOverwriteManual] = useState(false);
   const run = { ruleId: rule?.id, overwriteManual };

@@ -898,22 +898,29 @@ test('the list follows what is above it, in a window that gets narrower and unde
   page,
 }) => {
   test.skip(isPhone(), 'Its list scrolls with the page.');
-  await page.setViewportSize({ width: 1280, height: 900 });
+  const [wide, narrow] = [
+    { width: 1280, height: 900 },
+    { width: 800, height: 900 },
+  ];
+  await page.setViewportSize(narrow);
   await page.goto(manyFilters);
   await expect(rows(page).first()).toBeVisible();
-  await page.setViewportSize({ width: 800, height: 900 });
-  await expect.poll(() => listHeight(page)).toBeLessThan(400);
   await expect.poll(() => hiddenOf(page)).toBe(0);
-  const narrow = await listHeight(page);
+  const height = await listHeight(page);
+  await page.setViewportSize(wide);
   await page.reload();
   await expect(rows(page).first()).toBeVisible();
-  await expect.poll(() => listHeight(page)).toBe(narrow);
+  await expect.poll(() => listHeight(page)).toBeGreaterThan(height);
+  // The sidebar folds in a moment, and the heading wraps for as long as that takes.
+  await page.setViewportSize(narrow);
+  await expect.poll(() => listHeight(page)).toBe(height);
+  await expect.poll(() => hiddenOf(page)).toBe(0);
 
   // Nothing of the list is drawn again for this, as when a count in a button above it arrives late.
   await page.locator('main header p').evaluate((text) => {
     text.style.paddingBottom = '40px';
   });
-  await expect.poll(() => listHeight(page)).toBe(narrow - 40);
+  await expect.poll(() => listHeight(page)).toBe(height - 40);
 });
 
 test('a flag is set in the form, and taken off in the table with the keyboard', async ({
