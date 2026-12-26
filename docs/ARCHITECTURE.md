@@ -1581,8 +1581,12 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
 - The key of a group is the id of its record, or `none`. `own_<id>` is the lines directly in a category
   that has others under it.
 - A line with several tags is in several groups, and once in the totals. So tags are no shares of a
-  whole: do not stack them or draw them as a donut. A group below zero, with more money back than
-  spent, has no share either. `canBeDonut(report)` checks both, and `ReportChart` then draws bars.
+  whole: do not stack them or draw them as a donut. `canBeDonut(report)` checks this, and that no group
+  is below zero, with more money back than spent. `ReportChart` then draws bars.
+- `share` is null for every group, and for all inside them, when one of them is below zero or more than the
+  total, as a tag can be. The others would add up to more than the whole. The same goes for the
+  sub-categories of one category. On `/spending`, a share of the income is missing only beside or
+  inside a group below zero, and without income.
 - A sub-category has a colour in a report only when it has one of its own. In the colour it takes from
   the category above, it could not be told apart from its neighbours.
 - A `Drill` names one figure. `reportLines` gives exactly its lines and `sumLines` their amount.
@@ -1689,7 +1693,8 @@ In place of an id there can be any other key of a group: `none`, or `own_<id>`. 
 
 `/reports/summary` shows how one month or one year went. Without `period` in its URL it is the last month
 that is over, or with `per=year` the year so far, and a link moves with today. A period that was chosen is
-always in the URL and stays, also when it is the usual one. `/spending` does the same.
+always in the URL and stays, also when it is the usual one. Only one that is still to come is replaced in
+the URL by the current one, and the page says so (`PeriodToCome`). `/spending` does the same.
 
 - `GET /api/reports/summary` takes a `period` (`2026-05` or `2026`) and no filter. Without one the server
   chooses (`summaryPeriod`): the page sends none, and shows the `period` and `today` of the answer, not
