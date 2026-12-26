@@ -41,7 +41,12 @@ const keyHelp =
 interface Landing {
   focusId: string | null;
   isShown: (tree: CategoryTree) => boolean;
+  /** The active row of the table when the change was made. */
+  activeBefore: string | undefined;
 }
+
+const activeRow = () =>
+  document.querySelector<HTMLElement>('[role=treegrid] [data-active]')?.dataset.row;
 
 export function CategoriesPage() {
   const { data, isPending, isFetching, refetch } = useQuery(categoriesQuery);
@@ -49,6 +54,8 @@ export function CategoriesPage() {
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const { shown, key, open, props } = useDialogs<Shown>();
   const [landing, setLanding] = useState<Landing | null>(null);
+  const land = (next: Omit<Landing, 'activeBefore'>) =>
+    setLanding({ ...next, activeBefore: activeRow() });
   const change = useRecordChange('categories');
   const [search, setSearch] = useState('');
   const searchField = useRef<HTMLInputElement>(null);
@@ -99,7 +106,7 @@ export function CategoriesPage() {
   function handlePlace({ id, parentId }: CategoryItem, beforeId: string | null) {
     const positionIn = ({ children }: CategoryTree) =>
       children(parentId).findIndex((sibling) => sibling.id === id);
-    setLanding({ focusId: id, isShown: (next) => positionIn(next) !== positionIn(tree) });
+    land({ focusId: id, isShown: (next) => positionIn(next) !== positionIn(tree) });
     handleChange(() =>
       send(api.categories[':id'].place.$put({ param: { id }, json: { parentId, beforeId } })),
     );
@@ -115,7 +122,7 @@ export function CategoriesPage() {
   }
 
   const landOn = (focusId: string | null, { id }: CategoryItem) =>
-    setLanding({ focusId, isShown: ({ byId }) => !byId.has(id) });
+    land({ focusId, isShown: ({ byId }) => !byId.has(id) });
 
   function handleReplaced(category: CategoryItem, toId: string) {
     reveal(toId);
@@ -124,20 +131,20 @@ export function CategoriesPage() {
 
   function handleMoved({ id }: CategoryItem, parentId: string | null) {
     reveal(parentId);
-    setLanding({ focusId: id, isShown: ({ byId }) => byId.get(id)?.parentId === parentId });
+    land({ focusId: id, isShown: ({ byId }) => byId.get(id)?.parentId === parentId });
   }
 
   function handleAdded({ id, name, parentId }: AddedCategory) {
     // It would be out of sight.
     setSearch('');
     reveal(parentId);
-    setLanding({ focusId: id, isShown: ({ byId }) => byId.has(id) });
+    land({ focusId: id, isShown: ({ byId }) => byId.has(id) });
     toast.success(`“${name}” is added`);
   }
 
   /** A new name can take it out of what the search finds. */
   const handleEdited = ({ id, name }: CategoryItem) =>
-    setLanding({ focusId: id, isShown: ({ byId }) => byId.get(id)?.name !== name });
+    land({ focusId: id, isShown: ({ byId }) => byId.get(id)?.name !== name });
 
   function handleDeleted(category: CategoryItem, replacementId?: string | null) {
     if (replacementId) return handleReplaced(category, replacementId);
@@ -153,10 +160,13 @@ export function CategoriesPage() {
   useEffect(() => {
     if (isOutOfSight) focusSearch();
   }, [isOutOfSight]);
-  // The menu of that row gives the focus to the table, whose keys then go on from that row.
+  // The menu of that row gives the focus to the table, whose keys then go on from that row. Whoever
+  // went to another row while the list was on its way stays there.
   const showLanding = useEffectEvent(() => {
+    const active = activeRow();
     const isHere = document.activeElement?.closest('[role=treegrid]');
-    if (focusId && (isHere || isFocusFree())) table.current?.showRow(focusId);
+    if (!focusId || (active && active !== landing?.activeBefore)) return;
+    if (isHere || isFocusFree()) table.current?.showRow(focusId);
   });
   useEffect(() => {
     if (focusId && !isOutOfSight) showLanding();

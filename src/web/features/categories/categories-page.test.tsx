@@ -508,6 +508,33 @@ describe('the focus', () => {
     expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('');
   });
 
+  it.each([
+    ['goes to the moved one while its row is the active one', [], 'Crêperies'],
+    ['stays on a row that the keys went to before the list came', ['Home'], 'Pay'],
+  ])('%s', async (_, keys, expected) => {
+    let release = () => {};
+    let rows: CategoryItem[] | Promise<CategoryItem[]> = list;
+    openPage('/settings/categories', ({ method }) => {
+      if (method === 'GET') return rows;
+      const crepes = list.find((row) => row.name === 'Crêperies') as CategoryItem;
+      const others = list.filter((row) => row !== crepes);
+      rows = new Promise((resolve) => {
+        release = () => resolve(others.toSpliced(list.indexOf(crepes) - 2, 0, crepes));
+      });
+      return null;
+    });
+    await act('Crêperies', 'Move up');
+    await waitFor(() => expect(rows).toBeInstanceOf(Promise));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    const tree = screen.getByRole('treegrid', { name: 'Categories' });
+    tree.focus();
+    for (const key of keys) fireEvent.keyDown(tree, { key });
+    const before = levels();
+    release();
+    await waitFor(() => expect(levels()).not.toEqual(before));
+    await expectFocusOn(expected);
+  });
+
   it('goes to a new category also when the list takes its time', async () => {
     const tea = { ...(list.at(0) as CategoryItem), id: testId(19), name: 'Tea' };
     let release = () => {};
@@ -588,9 +615,10 @@ describe('the focus', () => {
     await choose(/^Under/, /^Groceries/);
     press('Move');
     await expectFocusOn('Winter');
-    expect(levels()).toEqual(
-      expect.arrayContaining(['1 Food', '2 Groceries', '3 Bakeries', '3 Winter', '2 Crêperies']),
-    );
+    const food = levels().indexOf('1 Food');
+    expect(levels().slice(food, food + 5)).toEqual([
+      ...['1 Food', '2 Groceries', '3 Bakeries', '3 Winter', '2 Crêperies'],
+    ]);
   });
 
   it('is not taken again when the row is unfolded later', async () => {
@@ -599,13 +627,13 @@ describe('the focus', () => {
     await screen.findByText('Nothing uses it.');
     press('Delete category');
     await expectFocusOn('Winter');
-    press('What is under Car');
+    // Some browsers do not focus a button that is clicked, and neither does this stand-in.
+    (document.activeElement as HTMLElement).blur();
+    press('Fold all');
     expect(screen.queryByText('Winter')).toBeNull();
-    press('What is under Car');
+    press('Unfold all');
     await rowOf('Winter');
-    expect(document.activeElement, 'whose keys go on from Car').toBe(
-      screen.getByRole('treegrid', { name: 'Categories' }),
-    );
+    expect(document.activeElement).toBe(document.body);
   });
 });
 
