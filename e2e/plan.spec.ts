@@ -164,6 +164,14 @@ test('a figure opens its lines, and exactly those in the register', async ({ pag
   await expect(page).toHaveURL(/\/transactions\?/);
 });
 
+test('a link to lines that are not there says so', async ({ page, consoleErrors }) => {
+  await page.goto('/plan?open=other&key=bogus');
+  const panel = page.getByRole('dialog');
+  await expect(panel.getByRole('heading', { name: 'Nothing is under this link' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 400')]);
+});
+
 test('a one-off counts once the owner says so, and an amount of their own wins', async ({
   page,
   freshApp,

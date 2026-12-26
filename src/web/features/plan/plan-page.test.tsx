@@ -130,16 +130,17 @@ type Answer = Parameters<typeof openPage>[1];
 /** `respond` is for the changes. */
 const open = (
   answer: PlanAnswer | (() => PlanAnswer | Response) = answerFor(),
-  { path = '/plan', respond = () => null, lines = [] as PlanLine[] } = {} as {
+  { path = '/plan', respond = () => null, lines = [] as PlanLine[] | Response } = {} as {
     path?: string;
     respond?: Answer;
-    lines?: PlanLine[];
+    lines?: PlanLine[] | Response;
   },
 ) =>
   openPage(path, (request) => {
     if (request.method !== 'GET') return respond(request);
     if (request.path === '/api/plan') return typeof answer === 'function' ? answer() : answer;
     if (request.path === '/api/plan/lines') {
+      if (lines instanceof Response) return lines;
       const amount = lines.reduce((sum, { counted }) => sum + counted, 0);
       return {
         ...{ items: lines, nextCursor: null },
@@ -579,6 +580,15 @@ it('opens the lines of a figure, and counts one of them as a bill', async () => 
     ...{ method: 'PUT', path: `/api/plan/transactions/${testId(102)}` },
     body: { section: 'bill', before: null },
   });
+});
+
+it('says that a link leads to nothing, without blaming the server', async () => {
+  const lines = refusal(400, 'validation', 'Some of the values sent are not valid');
+  open(answerFor(), { path: '/plan?open=other&key=bogus', lines });
+  const panel = await screen.findByRole('dialog', { name: 'Other spending' });
+  expect(await within(panel).findByText('Nothing is under this link')).toBeTruthy();
+  expect(within(panel).queryByRole('alert')).toBeNull();
+  expect(within(panel).queryByRole('button', { name: 'Try again' })).toBeNull();
 });
 
 it('says when the register would show something else', async () => {

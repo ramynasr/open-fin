@@ -1,7 +1,7 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { cn } from 'cn';
-import { ArrowUpRight, ReceiptText } from 'lucide-react';
+import { ArrowUpRight, ReceiptText, SearchX } from 'lucide-react';
 import { useMemo, useRef } from 'react';
 import { filterToParams } from '@/shared/filters';
 import type { PlanDrill, PlanRegister } from '@/shared/plan';
@@ -12,6 +12,7 @@ import { EmptyState, ErrorState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/web/components/ui/sheet';
 import { payeeOf } from '@/web/features/reports/lines-panel';
+import { ApiError } from '@/web/lib/api';
 import { formatDate, formatMonth } from '@/web/lib/date-text';
 import { plural } from '@/web/lib/plural';
 import { useReference } from '@/web/lib/reference';
@@ -60,6 +61,8 @@ function Lines({ month, drill, title, register }: Opened) {
   const { data: reference } = useReference();
   const mark = usePlanChange();
   const { press } = useOnePress();
+  // The key in a link is of nothing. Asking again would give the same.
+  const isMissing = lines.error instanceof ApiError && [400, 404].includes(lines.error.status);
   const isMarkable = section === 'planned' || section === 'other';
 
   const columns = useMemo(() => {
@@ -162,9 +165,16 @@ function Lines({ month, drill, title, register }: Opened) {
           loading={lines.isPending}
           error={
             lines.isError &&
-            rows.length === 0 && (
+            rows.length === 0 &&
+            (isMissing ? (
+              <EmptyState
+                icon={SearchX}
+                title="Nothing is under this link"
+                description="What it was for may have been deleted, or the link is not complete."
+              />
+            ) : (
               <ErrorState title="The lines could not load" onRetry={() => void lines.refetch()} />
-            )
+            ))
           }
           empty={
             <EmptyState
