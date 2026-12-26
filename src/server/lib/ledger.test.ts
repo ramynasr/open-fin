@@ -11,6 +11,7 @@ import {
   type LedgerFilter,
   ledgerLines,
   matchedTransactions,
+  postedBalance,
   readBalances,
   recordsBegin,
   sumByAccount,
@@ -785,6 +786,28 @@ describe('balances', () => {
       null,
     ]);
     expect(readBalances(db, []).size).toBe(0);
+  });
+
+  it('can be told as a bank counts them, with movements that are still to come', () => {
+    const bank = addAccount(db, { name: 'Bank' }).id;
+    expect(postedBalance(db, bank, '2026-03-10')).toBeNull();
+    spend(-7, { accountId: bank, date: '2026-03-01', status: 'pending' });
+    expect(postedBalance(db, bank, '2026-03-10')).toBe(0);
+    saveAnchor(db, { accountId: bank, date: '2026-03-05', balance: 500, source: 'import' });
+    spend(-20, { accountId: bank, date: '2026-03-08' });
+    expect(postedBalance(db, bank, '2026-03-10')).toBe(480);
+    expect(accountBalance(db, bank, '2026-03-10')).toBe(473);
+    const coming = (date: string, amount: number, rest = {}) => ({
+      ...{ date, amount, status: 'cleared' as const, clearedAt: null, ...rest },
+    });
+    const later = [coming('2026-03-09', -100), coming('2026-03-11', -1000)];
+    // What the balance of the bank already has does not count again.
+    expect(postedBalance(db, bank, '2026-03-10', [...later, coming('2026-03-04', -3)])).toBe(380);
+    // Made before that balance, and posted after it.
+    const posted = coming('2026-03-04', -3, { clearedAt: '2026-03-06' });
+    expect(postedBalance(db, bank, '2026-03-10', [posted])).toBe(477);
+    const pending = coming('2026-03-09', -3, { status: 'pending' });
+    expect(postedBalance(db, bank, '2026-03-10', [pending])).toBe(480);
   });
 
   it('can be asked for in any order', () => {

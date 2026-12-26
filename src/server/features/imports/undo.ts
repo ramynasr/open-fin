@@ -32,7 +32,7 @@ import { readLinked, rememberLinks } from '../transactions/links.ts';
 import { type BatchChanges, giveKey, usual } from './commit.ts';
 import { contentKey, keyOf } from './dedupe.ts';
 import { removedRow } from './known.ts';
-import { findBatch, readLessons, relearnProfile } from './service.ts';
+import { findBatch, planRelearning, readLessons, relearnProfile } from './service.ts';
 import { readAccountIds, readKnownIds, saveTombstones, tombstonesOf } from './tombstones.ts';
 import { readWork } from './work.ts';
 
@@ -145,7 +145,7 @@ function examine(db: Db, batch: Batch): { plan: UndoPlan; added: Added; back: Re
       code: 'not_committed',
     });
   }
-  const { matched, restored, balances } = batch.changes as BatchChanges;
+  const { matched, restored, balances, profile } = batch.changes as BatchChanges;
   const added = readAdded(db, batch);
   const back = readRestored(db, batch.changes as BatchChanges);
   const edited = [...added.edited, ...back.edited].map((row) => row.id);
@@ -172,6 +172,7 @@ function examine(db: Db, batch: Batch): { plan: UndoPlan; added: Added; back: Re
     restored: matched.length,
     deletedAgain: back.untouched.length,
     balances: balances.length,
+    way: profile && planRelearning(db, profile.id, batch.id),
     blockedBy: findLater(db, batch, own),
   };
   return { plan, added, back };

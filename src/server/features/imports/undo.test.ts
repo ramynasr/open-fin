@@ -106,6 +106,7 @@ describe('undoing', () => {
         restored: 0,
         deletedAgain: 0,
         balances: 1,
+        way: { name: null, isForgotten: true, nameBefore: null },
         blockedBy: [],
       },
     });
@@ -809,13 +810,25 @@ it('forgets the mapping an import had saved, or brings back the one before', asy
     await commit(id, { profileName });
     return id;
   };
+  const wayOf = async (id: string) => (await call<UndoPlan>('GET', `/${id}/undo`)).way;
   const one = await save('signed.csv', false, 'Right');
   const two = await save('signed-later.csv', true, 'Wrong');
   expect(await names()).toEqual([['Wrong', true]]);
+  expect(await wayOf(two)).toEqual({ name: 'Wrong', isForgotten: false, nameBefore: 'Right' });
+  expect(await wayOf(one)).toEqual({ name: 'Wrong', isForgotten: false, nameBefore: null });
   await undo(two);
   expect(await names()).toEqual([['Right', false]]);
+  expect(await wayOf(one)).toEqual({ name: 'Right', isForgotten: true, nameBefore: null });
   await undo(one);
   expect(await names()).toEqual([]);
+});
+
+it('says nothing of a saved way that the owner forgot, or that has no name but its account', async () => {
+  const { id } = await importFile('signed.csv');
+  const wayOf = async () => (await call<UndoPlan>('GET', `/${id}/undo`)).way;
+  expect(await wayOf()).toEqual({ name: null, isForgotten: true, nameBefore: null });
+  db.delete(importProfiles).run();
+  expect(await wayOf()).toBeNull();
 });
 
 it('puts back the balance from before two statements for one account and day', async () => {

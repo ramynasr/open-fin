@@ -10,6 +10,7 @@ import {
   transactionExternalIds,
   transactions,
 } from '../../../db/schema/index.ts';
+import { addDays, addMonths, today } from '../../../shared/dates.ts';
 import type {
   ImportBatch,
   ImportPreview,
@@ -601,4 +602,130 @@ describe('the list and the pages', () => {
     const named = await send(fixture('signed.csv'), '../../etc/\u0007pass.csv', accountId);
     expect(await named.json()).toMatchObject({ fileName: 'pass.csv' });
   });
+});
+
+describe('what the page says before the import', () => {
+  const balanceOf = async (id: string) =>
+    (await call<ImportPreview>('GET', `/${id}`)).balances.map(({ balance, ledger }) => [
+      balance,
+      ledger,
+    ]);
+
+  it('has what the records come to with the new rows, next to the balance of the file', async () => {
+    const first = await upload('signed.csv');
+    // Nothing is known of the account yet, so there is nothing to compare with.
+    expect(await balanceOf(first.id)).toEqual([[507_873, null]]);
+    await commit(first.id);
+    const next = await upload('signed-later.csv');
+    expect(await balanceOf(next.id)).toEqual([[498_593, 498_593]]);
+    // A row that is left out is missing in the records then.
+    await decide(next.id, { action: 'skip', rows: { lines: [6] } });
+    expect(await balanceOf(next.id)).toEqual([[498_593, 501_293]]);
+
+    const other = await upload('debit-credit-day-first.csv');
+    expect(await balanceOf(other.id)).toEqual([[151_185, 507_873 + 101_185]]);
+  });
+
+  it('compares with what was posted, also of a match that the bank changes', async () => {
+    setOpeningBalance(db, accountId, '2026-03-01', 10_000);
+    add({ date: '2026-03-02', amount: -1000, status: 'pending' });
+    const file = `Date,Description,Amount,Balance\n2026-03-01,ALPHA MART,-5.00,95.00\n2026-03-05,BETA CAFE,-10.00,85.00\n`;
+    const { id, proposed } = await upload(file);
+    expect(proposed).toMatchObject({ new: 1, match: 1 });
+    expect(await balanceOf(id)).toEqual([[8500, 8500]]);
+    // As another purchase, the pending one is still not posted.
+    await decide(id, { action: 'add', rows: { lines: [3] } });
+    expect(await balanceOf(id)).toEqual([[8500, 8500]]);
+    await commit(id);
+    expect(accountBalance(db, accountId, '2026-03-05')).toBe(7500);
+  });
+
+  it('says how many lines the file has, and refuses to skip them all', async () => {
+    const { id, fileLines, mapping } = await upload('signed.csv');
+    expect(fileLines).toBe(8);
+    expect(await refused('PUT', `/${id}/setup`, { mapping: { ...mapping, skipRows: 8 } })).toEqual({
+      code: 'too_many_skipped',
+      message: 'The file has only 8 lines, so not all of these can be skipped',
+    });
+    await setUp(id, { mapping: { ...mapping, skipRows: 7 } });
+    const { fileLines: none } = await upload('bank-sgml.ofx');
+    expect(none).toBeNull();
+  });
+
+  it('speaks of a line once: as left out, or in a question', async () => {
+    const { id, mapping } = await upload('signed.csv');
+    const skipped = await setUp(id, { mapping: { ...mapping, skipRows: 2 } });
+    const about = { about: 'rows', reason: 'unread' } as const;
+    expect(skipped.blockers).toContainEqual({ ...about, lines: [2, 3], rows: 2, waitsFor: [] });
+    expect(skipped.linesLeftOut).toBe(0);
+    const settled = await setUp(id, { answers: [about] });
+    expect(openIn(settled)).not.toContain('rows unread');
+    expect(settled.linesLeftOut).toBe(2);
+
+    const undated = await setUp(id, { mapping: { ...mapping, date: null } });
+    expect(openIn(undated)).toContain('date missing');
+    expect(undated.linesLeftOut).toBe(0);
+  });
+
+  it('names the account it was started from, while that is there', async () => {
+    // One account alone would take the import along.
+    const { id, startAccountId } = await upload('two-accounts.csv');
+    expect(startAccountId).toBe(accountId);
+    db.delete(accounts).run();
+    expect(await call<ImportPreview>('GET', `/${id}`)).toMatchObject({ startAccountId: null });
+  });
+});
+
+describe('a day far ahead', () => {
+  const near = addDays(today(), -3);
+  const far = addDays(addMonths(today(), 12), 1);
+  const file = `${header}${near},ALPHA MART,-5.00\n${addMonths(today(), 12)},BETA CAFE,-6.00\n${far},GAMMA GYM,-7.00\n`;
+
+  it('gets a remark, as it is probably a mistake', async () => {
+    const { id, rowsFarAhead, notedRows } = await upload(file);
+    expect([rowsFarAhead, notedRows]).toEqual([1, 1]);
+    expect((await rowsOf(id)).map(({ rowNotes }) => rowNotes)).toEqual([[], [], ['far_ahead']]);
+    const { rowsFarAhead: left } = await decide(id, { action: 'skip', rows: { lines: [4] } });
+    expect(left).toBe(0);
+    await decide(id, { action: 'add', rows: { lines: [4] } });
+    await commit(id);
+    // It is here now, and the owner has seen it.
+    expect(await upload(file)).toMatchObject({ rowsFarAhead: 0, notedRows: 0 });
+  });
+
+  it('does not count in the days of an import that leaves it out', async () => {
+    const { id } = await upload(`${header}${near},ALPHA MART,-5.00\n${far},GAMMA GYM,-7.00\n`);
+    await decide(id, { action: 'skip', rows: { lines: [3] } });
+    expect(await commit(id)).toMatchObject({ firstDate: near, lastDate: near });
+    expect(db.select().from(accounts).get()?.importedThrough).toBe(near);
+  });
+
+  it('is not needed for an import that adds nothing to have its days', async () => {
+    await importFile('signed.csv');
+    const again = await importFile('signed.csv');
+    expect(again).toMatchObject({ firstDate: '2026-03-02', lastDate: '2026-03-16' });
+    expect(await importFile('signed-later.csv')).toMatchObject({ firstDate: '2026-03-19' });
+  });
+});
+
+it('says what tells a saved way apart that the owner gave no name', async () => {
+  const ways = async () =>
+    (await call<{ items: ImportProfile[] }>('GET', '/profiles')).items.map(({ name, unnamed }) => [
+      name,
+      unnamed?.fileName,
+    ]);
+  await importFile('signed.csv');
+  await importFile('pending.csv');
+  expect((await ways()).sort()).toEqual([
+    ['Everyday', 'pending.csv'],
+    ['Everyday', 'signed.csv'],
+  ]);
+  const { items } = await call<{ items: ImportProfile[] }>('GET', '/profiles');
+  expect(Date.parse(items[0]?.unnamed?.savedAt ?? '')).not.toBeNaN();
+  const { id } = await upload('signed-later.csv');
+  await commit(id, { profileName: 'Everyday download' });
+  expect((await ways()).sort()).toEqual([
+    ['Everyday download', undefined],
+    ['Everyday', 'pending.csv'],
+  ]);
 });

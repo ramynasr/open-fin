@@ -9,7 +9,7 @@ import {
   transactions,
 } from '../../../db/schema/index.ts';
 import { kindOf } from '../../../shared/accounts.ts';
-import { addDays, type DateRange, today } from '../../../shared/dates.ts';
+import { addDays, addMonths, type DateRange, today } from '../../../shared/dates.ts';
 import type {
   BalanceLeftOut,
   FileAccount,
@@ -24,6 +24,7 @@ import type {
   ImportRow,
   ImportSums,
   Proposal,
+  RowNote,
   RowProblem,
 } from '../../../shared/imports.ts';
 import { currencies } from '../../../shared/money.ts';
@@ -136,11 +137,16 @@ export interface PreviewState {
   decisions: Decision[];
   rows: DraftRow[];
   categories: ImportCategory[];
-  balances: (Omit<ImportBalance, 'kept'> & { currency: string | null; isAvailable?: true })[];
+  balances: (Omit<ImportBalance, 'kept' | 'ledger'> & {
+    currency: string | null;
+    isAvailable?: true;
+  })[];
   /** Missing in a preview from before this was looked at. */
   balancesLeftOut?: BalanceLeftOut[];
   periods: (DateRange & { accountId: string })[];
   linesLeftOut: number;
+  /** Missing in a preview from before they were counted, and for what is no CSV file. */
+  fileLines?: number | null;
   hasInvestments: boolean;
   balanceDisagrees: boolean;
   /** Rules that were left out because they took too long. */
@@ -214,11 +220,10 @@ export async function prepare(
     if (known) return known;
     const choice = choices.find((choice) => choice.path === path);
     const canCreate = splitPath(path).length <= maxDepth;
-    const category: ImportCategory = {
-      ...{ path, rows: 0, canCreate, create: (choice?.create ?? isOwn) && canCreate },
-      categoryId: choice ? choice.categoryId : findCategory(path),
-    };
-    if (category.categoryId && !exists.has(category.categoryId)) category.categoryId = null;
+    const found = choice ? choice.categoryId : findCategory(path);
+    const categoryId = found && exists.has(found) ? found : null;
+    const create = (choice?.create ?? isOwn) && canCreate && !categoryId;
+    const category: ImportCategory = { path, rows: 0, categoryId, create, canCreate };
     paths.set(path, category);
     return category;
   };
@@ -408,7 +413,12 @@ export interface ReviewedRow {
   action: ImportAction;
   /** The owner decided about it. */
   isDecided: boolean;
+  /** What the page says about it. */
+  notes: RowNote[];
 }
+
+/** Whether a day is more than a year from now, which is more likely a mistake than a plan. */
+export const isFarAhead = (date: string) => date > addMonths(today(), 12);
 
 const actionsFor: Record<Exclude<Proposal, 'match'>, ImportAction[]> = {
   new: ['add', 'skip'],
@@ -459,7 +469,13 @@ export function review(db: Db, state: PreviewState): ReviewedRow[] {
       decision.existingId === (verdict?.existing?.id ?? null) &&
       actions.includes(decision.action);
     const action = isDecided ? decision.action : (actions[0] ?? 'skip');
-    return { row, verdict, proposal, actions, action, isDecided };
+    // What is here already, or was, is no surprise.
+    const isSeen = proposal === 'duplicate' || proposal === 'deleted';
+    const notes: RowNote[] = [
+      ...(verdict?.notes ?? []),
+      ...(row.date && !isSeen && isFarAhead(row.date) ? (['far_ahead'] as const) : []),
+    ];
+    return { row, verdict, proposal, actions, action, isDecided, notes };
   });
 }
 
@@ -536,11 +552,14 @@ export function summarise(db: Db, state: PreviewState, rows: ReviewedRow[]) {
     splitParts: rows.filter(
       ({ action, verdict }) => action === 'add' && verdict?.notes.includes('split_part'),
     ).length,
-    notedRows: rows.filter(({ verdict }) => verdict?.notes.length).length,
+    rowsFarAhead: rows.filter(
+      ({ action, notes }) => action !== 'skip' && notes.includes('far_ahead'),
+    ).length,
+    notedRows: rows.filter(({ notes }) => notes.length > 0).length,
   };
 }
 
-const readBalances = (db: Db, { balances }: PreviewState): ImportBalance[] =>
+const readBalances = (db: Db, { balances }: PreviewState): Omit<ImportBalance, 'ledger'>[] =>
   balances.map(({ accountId, date, balance }) => ({
     ...{ accountId, date, balance, kept: ownerBalance(db, accountId, date) },
   }));
@@ -585,14 +604,14 @@ export const ownerBalance = (db: Db, accountId: string, date: string): boolean =
     .some(({ source }) => source === 'opening' || source === 'manual');
 
 export function viewRow(
-  { row, verdict, proposal, actions, action }: ReviewedRow,
+  { row, verdict, proposal, actions, action, notes }: ReviewedRow,
   tagNames: Map<string, string>,
 ): ImportRow {
   const { line, accountId, date, amount, description, pending, problem, newCategory, draft } = row;
   const existing = verdict?.existing;
   return {
     ...{ line, accountId, date, amount, description, pending, problem, newCategory },
-    ...{ proposal, actions, action, rowNotes: verdict?.notes ?? [] },
+    ...{ proposal, actions, action, rowNotes: notes },
     payeeName: draft?.payeeName ?? null,
     categoryId: draft?.categoryId ?? null,
     tags: [...row.tags, ...(draft?.tagIds ?? []).flatMap((id) => tagNames.get(id) ?? [])],

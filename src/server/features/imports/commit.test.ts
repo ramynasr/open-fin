@@ -473,7 +473,7 @@ describe('questions about a file', () => {
     expect(later.columns[1]).toMatchObject({ name: 'A', samples: ['B'] });
     expect(later.counts).toMatchObject({ added: 1 });
     const none = await refused('PUT', `/${id}/setup`, { mapping: { ...mapping, skipRows: 9 } });
-    expect(none.code).toBe('no_such_column');
+    expect(none.code).toBe('too_many_skipped');
     const one = await refused('PUT', `/${id}/setup`, { mapping: { ...mapping, delimiter: ';' } });
     expect(one.code).toBe('no_such_column');
     const nothingLeft = await setUp(id, { mapping: { ...mapping, skipRows: 2 } });

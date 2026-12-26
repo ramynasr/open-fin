@@ -327,23 +327,69 @@ export function readBalances(db: Db, accountIds: string[]): Map<string, AccountB
     ({ accountId }) => accountId,
   );
 
-  const totalOn = (totals: DayAmount[], day: string) => latest(totals, day)?.amount ?? 0;
   return new Map(
-    accountIds.map((id): [string, AccountBalances] => {
-      const known = anchorsOf.get(id) ?? [];
+    accountIds.map((id) => {
       const moved = runningTotal(movedOf.get(id) ?? []);
       const pending = runningTotal(pendingOf.get(id) ?? []);
-      const [since = null] = [known[0]?.date, moved[0]?.date].filter((day) => day != null).sort();
-      const on = (day: string) => {
-        if (since && day < since) return null;
-        const anchor = latest(known, day) ?? known[0];
-        if (!anchor) return totalOn(moved, day);
-        const start = anchor.includesPending ? 0 : totalOn(pending, anchor.date);
-        return anchor.balance + start + totalOn(moved, day) - totalOn(moved, anchor.date);
-      };
-      return [id, { since, on }];
+      return [id, follow(anchorsOf.get(id) ?? [], moved, pending)];
     }),
   );
+}
+
+const totalOn = (totals: DayAmount[], day: string) => latest(totals, day)?.amount ?? 0;
+
+/** The balances of one account, from its anchors by date and its running totals. */
+function follow(
+  known: (typeof anchors.$inferSelect)[],
+  moved: DayAmount[],
+  pending: DayAmount[],
+): AccountBalances {
+  const [since = null] = [known[0]?.date, moved[0]?.date].filter((day) => day != null).sort();
+  const on = (day: string) => {
+    if (since && day < since) return null;
+    const anchor = latest(known, day) ?? known[0];
+    if (!anchor) return totalOn(moved, day);
+    const start = anchor.includesPending ? 0 : totalOn(pending, anchor.date);
+    return anchor.balance + start + totalOn(moved, day) - totalOn(moved, anchor.date);
+  };
+  return { since, on };
+}
+
+/** What balances need of a transaction. */
+export type Movement = Pick<
+  typeof transactions.$inferSelect,
+  'date' | 'amount' | 'status' | 'clearedAt'
+>;
+
+/**
+ * What an account held at the end of a day without what was pending then, which is how a bank counts.
+ * `coming` are movements that are not saved yet. Null for an account without any records, and for a day
+ * before the first.
+ */
+export function postedBalance(
+  db: Db,
+  account: string,
+  day: string,
+  coming: Movement[] = [],
+): number | null {
+  const isOwn = and(
+    eq(transactions.accountId, account),
+    isNull(transactions.parentId),
+    isNull(transactions.deletedAt),
+  );
+  const { date, amount, status, clearedAt } = transactions;
+  const saved = db
+    .select({ date, amount, status, clearedAt })
+    .from(transactions)
+    .where(isOwn)
+    .all();
+  const isIt = eq(anchors.accountId, account);
+  const known = db.select().from(anchors).where(isIt).orderBy(asc(anchors.date)).all();
+  if (known.length === 0 && saved.length === 0) return null;
+  const all = [...saved, ...coming];
+  const pending = runningTotal(all.flatMap(whilePending));
+  const held = follow(known, runningTotal(all), pending).on(day);
+  return held === null ? null : held - totalOn(pending, day);
 }
 
 /** The balance of one account at the end of each day given; see `readBalances`. */
@@ -376,13 +422,19 @@ function pendingChanges(db: Db, condition: SQL | undefined): (DayAmount & { acco
     .from(transactions)
     .where(and(condition, or(eq(status, 'pending'), isNotNull(clearedAt))))
     .all();
-  return rows.flatMap((row) => {
-    const start = { accountId: row.accountId, date: row.date, amount: row.amount };
-    if (row.status === 'pending' || !row.clearedAt) return [start];
-    return row.clearedAt > row.date
-      ? [start, { ...start, date: row.clearedAt, amount: -row.amount }]
-      : [];
-  });
+  return rows.flatMap((row) =>
+    whilePending(row).map((change) => ({ ...change, accountId: row.accountId })),
+  );
+}
+
+function whilePending({ date, amount, status, clearedAt }: Movement): DayAmount[] {
+  if (status === 'pending') return [{ date, amount }];
+  return clearedAt && clearedAt > date
+    ? [
+        { date, amount },
+        { date: clearedAt, amount: -amount },
+      ]
+    : [];
 }
 
 /** Sorted by date, with each amount including all the ones before it. */

@@ -181,10 +181,18 @@ export type RowProblem = 'date' | 'amount' | 'currency';
  * `id_repeated`: the bank's id also belongs to another transaction, so it was not used. `id_reused`:
  * it was used and the row is skipped, but its day, text or amount could be of another transaction.
  * Only in the app's own export: `differs`, the transaction with its id has another day, amount or
- * account now, and `split_part`, the file has only some parts of the split.
+ * account now, and `split_part`, the file has only some parts of the split. `far_ahead`: its day is
+ * more than a year from now, which is probably a mistake.
  */
 export type RowNote =
-  'amount_changed' | 'split' | 'transfer' | 'id_repeated' | 'id_reused' | 'differs' | 'split_part';
+  | 'amount_changed'
+  | 'split'
+  | 'transfer'
+  | 'id_repeated'
+  | 'id_reused'
+  | 'differs'
+  | 'split_part'
+  | 'far_ahead';
 
 export interface ImportRow {
   /** Its line in the file, or its place in an OFX file, counted from 1. Names the row. */
@@ -243,6 +251,8 @@ export interface ImportCategory {
   create: boolean;
   /** The path could be added: it has at most three levels. */
   canCreate: boolean;
+  /** It would be added, but all its rows stay out, so it is not. */
+  isUnused?: true;
 }
 
 export interface ImportColumn {
@@ -259,6 +269,11 @@ export interface ImportBalance {
   balance: number;
   /** The owner's own balance for that day stays. */
   kept: boolean;
+  /**
+   * What the account would hold then without this balance, with the rows that come in and without what
+   * is pending, as the bank counts it. Null when nothing is known of the account yet.
+   */
+  ledger: number | null;
 }
 
 /**
@@ -326,12 +341,18 @@ export interface ImportPreview extends ImportBatch {
   reusedIds: number;
   /** Splits that come in with only some of their parts, because the file has no more of them. */
   splitParts: number;
+  /** Rows that come in with a day more than a year from now. */
+  rowsFarAhead: number;
   /** Rows that the page says something about, such as that the bank gave their id to others too. */
   notedRows: number;
   sums: ImportSums[];
   proposed: Record<Proposal, number>;
-  /** Lines without a date, such as totals. */
+  /** Lines that are no rows, such as totals. Those that a blocker is about are not among them. */
   linesLeftOut: number;
+  /** How many lines a CSV file has, up to the last that is not empty. Null for any other file. */
+  fileLines: number | null;
+  /** The account the owner started from, or chose for all of the file since. */
+  startAccountId: string | null;
   /** The file also has investments, which are not imported. */
   hasInvestments: boolean;
   /** The balance column does not agree with the amounts, so it is not used. */
@@ -473,6 +494,12 @@ export interface UndoPlan {
   /** Deleted ones that are deleted again. */
   deletedAgain: number;
   balances: number;
+  /**
+   * What becomes of the saved way to read a file that this import taught something. Null when it stays
+   * as it is. `name` is null when the owner gave it none, and `nameBefore` is the one it gets back,
+   * when that is another.
+   */
+  way: { name: string | null; isForgotten: boolean; nameBefore: string | null } | null;
   /** Later imports that build on this one, and have to be undone first. */
   blockedBy: { id: string; fileName: string | null; committedAt: string | null }[];
 }
@@ -494,6 +521,8 @@ export interface ImportProfile {
   accountId: string | null;
   mapping: ImportMapping;
   updatedAt: string;
+  /** What tells it apart when the owner gave it no name: the first file it was saved with, and when. */
+  unnamed: { fileName: string | null; savedAt: string } | null;
 }
 
 /** A folder on the machine that Open Fin runs on, from which it reads new files by itself. */

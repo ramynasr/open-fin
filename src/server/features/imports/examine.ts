@@ -73,7 +73,16 @@ export interface Examined {
   /** Which of these the file leaves no other way to read. */
   proven: ('dateOrder' | 'decimal')[];
   signs: Sign[];
+  /**
+   * How many of the lines that are no rows the question about them names: `rows unread`, or
+   * `date missing` when no line is one.
+   */
+  askedLeftOut: number;
 }
+
+/** Whether a question says itself what comes of the lines that are no rows. */
+export const isAboutLeftOut = ({ about, reason }: Pick<ImportQuestion, 'about' | 'reason'>) =>
+  (about === 'rows' && reason === 'unread') || (about === 'date' && reason === 'missing');
 
 /**
  * What a file does not prove about a mapping, whether it was detected, saved or chosen. `isSettled`
@@ -89,8 +98,11 @@ export function examine(
 ): Examined {
   const { header, body, columns } = layOut(table, mapping, today);
   const { doubts, ...rest } = lookInto(table, mapping, today, kinds, reading, isSettled);
+  const leftOut = new Set(reading.leftOut);
+  const asked = doubts.filter(isAboutLeftOut).flatMap(({ lines }) => lines);
   return {
     ...rest,
+    askedLeftOut: asked.filter((line) => leftOut.has(line)).length,
     questions: doubts.map(
       ({ shown, ...doubt }): ImportQuestion => ({
         ...doubt,
