@@ -1,15 +1,16 @@
 import { useQuery } from '@tanstack/react-query';
 import { cn } from 'cn';
-import { ChevronRight, ListTree, Lock, Plus } from 'lucide-react';
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
+import { ListTree, Lock, Plus } from 'lucide-react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { type CategoryItem, maxDepth, treeOf } from '@/shared/categories';
 import { categoryKinds } from '@/shared/lists';
 import { matchText } from '@/shared/names';
 import { CategoryPicker } from '@/web/components/category-picker';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
+import { type DataColumn, DataTable, type DataTableHandle } from '@/web/components/data-table';
 import { PageShell } from '@/web/components/page-shell';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { EmptyState, ErrorState } from '@/web/components/states';
 import { Badge } from '@/web/components/ui/badge';
 import { Button } from '@/web/components/ui/button';
 import {
@@ -33,29 +34,19 @@ type Shown =
   | { name: 'add'; parentId: string | null }
   | { name: 'edit' | 'move' | 'hide' | 'merge' | 'delete'; category: CategoryItem };
 
-/** What every row of the tree needs. */
-interface TreeProps {
-  tree: CategoryTree;
-  /** What a search leaves of the tree: the ones it found and all above them. Null without a search. */
-  inSearch: ReadonlySet<string> | null;
-  closed: ReadonlySet<string>;
-  onToggle: (id: string) => void;
-  open: (dialog: Shown) => void;
-  onChange: (request: () => Promise<unknown>) => void;
-  /** Puts a category elsewhere among those beside it: in front of `beforeId`, or last. */
-  onPlace: (category: CategoryItem, beforeId: string | null) => void;
-  /** From a change until the rows show it. They cannot be changed again before that. */
-  isBusy: boolean;
-  /** Whose row takes the focus from one that is gone. */
-  focusId: string | null;
-  onFocused: () => void;
-}
+const keyHelp =
+  'The right arrow shows what is under a category, and the left arrow hides it. T opens its transactions, and M a menu of actions.';
 
 /** Where the focus goes after a change, once the tree shows that change. */
 interface Landing {
   focusId: string | null;
   isShown: (tree: CategoryTree) => boolean;
+  /** The active row of the table when the change was made. */
+  activeBefore: string | undefined;
 }
+
+const activeRow = () =>
+  document.querySelector<HTMLElement>('[role=treegrid] [data-active]')?.dataset.row;
 
 export function CategoriesPage() {
   const { data, isPending, isFetching, refetch } = useQuery(categoriesQuery);
@@ -63,15 +54,19 @@ export function CategoriesPage() {
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const { shown, key, open, props } = useDialogs<Shown>();
   const [landing, setLanding] = useState<Landing | null>(null);
+  const land = (next: Omit<Landing, 'activeBefore'>) =>
+    setLanding({ ...next, activeBefore: activeRow() });
   const change = useRecordChange('categories');
   const [search, setSearch] = useState('');
   const searchField = useRef<HTMLInputElement>(null);
+  const table = useRef<DataTableHandle>(null);
   const wanted = matchText(search);
   const found = useMemo(
     () => (data ?? []).filter(({ name }) => matchText(name).includes(wanted)),
     [data, wanted],
   );
-  const inSearch = useMemo(() => {
+  /** What a search leaves of the tree: the ones it found and all above them. Null without a search. */
+  const inSearch = useMemo<ReadonlySet<string> | null>(() => {
     if (wanted === '') return null;
     const above = (id: string | null): string[] =>
       id === null ? [] : [id, ...above(tree.byId.get(id)?.parentId ?? null)];
@@ -111,7 +106,7 @@ export function CategoriesPage() {
   function handlePlace({ id, parentId }: CategoryItem, beforeId: string | null) {
     const positionIn = ({ children }: CategoryTree) =>
       children(parentId).findIndex((sibling) => sibling.id === id);
-    setLanding({ focusId: id, isShown: (next) => positionIn(next) !== positionIn(tree) });
+    land({ focusId: id, isShown: (next) => positionIn(next) !== positionIn(tree) });
     handleChange(() =>
       send(api.categories[':id'].place.$put({ param: { id }, json: { parentId, beforeId } })),
     );
@@ -127,7 +122,7 @@ export function CategoriesPage() {
   }
 
   const landOn = (focusId: string | null, { id }: CategoryItem) =>
-    setLanding({ focusId, isShown: ({ byId }) => !byId.has(id) });
+    land({ focusId, isShown: ({ byId }) => !byId.has(id) });
 
   function handleReplaced(category: CategoryItem, toId: string) {
     reveal(toId);
@@ -136,20 +131,20 @@ export function CategoriesPage() {
 
   function handleMoved({ id }: CategoryItem, parentId: string | null) {
     reveal(parentId);
-    setLanding({ focusId: id, isShown: ({ byId }) => byId.get(id)?.parentId === parentId });
+    land({ focusId: id, isShown: ({ byId }) => byId.get(id)?.parentId === parentId });
   }
 
   function handleAdded({ id, name, parentId }: AddedCategory) {
     // It would be out of sight.
     setSearch('');
     reveal(parentId);
-    setLanding({ focusId: id, isShown: ({ byId }) => byId.has(id) });
+    land({ focusId: id, isShown: ({ byId }) => byId.has(id) });
     toast.success(`“${name}” is added`);
   }
 
   /** A new name can take it out of what the search finds. */
   const handleEdited = ({ id, name }: CategoryItem) =>
-    setLanding({ focusId: id, isShown: ({ byId }) => byId.get(id)?.name !== name });
+    land({ focusId: id, isShown: ({ byId }) => byId.get(id)?.name !== name });
 
   function handleDeleted(category: CategoryItem, replacementId?: string | null) {
     if (replacementId) return handleReplaced(category, replacementId);
@@ -165,6 +160,129 @@ export function CategoriesPage() {
   useEffect(() => {
     if (isOutOfSight) focusSearch();
   }, [isOutOfSight]);
+  // The menu of that row gives the focus to the table, whose keys then go on from that row. Whoever
+  // went to another row while the list was on its way stays there.
+  const showLanding = useEffectEvent(() => {
+    const active = activeRow();
+    const isHere = document.activeElement?.closest('[role=treegrid]');
+    if (!focusId || (active && active !== landing?.activeBefore)) return;
+    if (isHere || isFocusFree()) table.current?.showRow(focusId);
+  });
+  useEffect(() => {
+    if (focusId && !isOutOfSight) showLanding();
+  }, [focusId, isOutOfSight]);
+
+  const isBusy = isSending || change.isPending || isFetching;
+  const childrenOf = (id: string | null) =>
+    tree.children(id).filter((category) => !inSearch || inSearch.has(category.id));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it goes by the tree and the search
+  const rows = useMemo(
+    () => categoryKinds.flatMap((kind) => childrenOf(null).filter((root) => root.kind === kind)),
+    [tree, inSearch],
+  );
+  // All that a search finds is in sight.
+  const opened = useMemo(
+    () => new Set((data ?? []).map(({ id }) => id).filter((id) => inSearch || !closed.has(id))),
+    [data, inSearch, closed],
+  );
+
+  const usageOf = ({ id, name, transactionCount }: CategoryItem) => (
+    <UsageLink name={name} count={transactionCount} filter={{ categoryIds: [id] }} shortcut="T" />
+  );
+  const menuOf = (category: CategoryItem) => {
+    const { id, name, ownHidden, systemKey } = category;
+    // The top level is a list for each kind.
+    const siblings = tree
+      .children(category.parentId)
+      .filter((sibling) => sibling.kind === category.kind);
+    const index = siblings.indexOf(category);
+    // Among the few that a search leaves, the next place is not the one it seems to be.
+    const isFirst = index === 0 || inSearch !== null;
+    const isLast = index === siblings.length - 1 || inSearch !== null;
+    const placeAt = (position: number) => handlePlace(category, siblings[position]?.id ?? null);
+    const isFiledIn = Object.values(category.filedBy).some((count) => count > 0);
+    return (
+      <RowMenu
+        name={name}
+        shortcut="M"
+        autoFocus={id === focusId}
+        onAutoFocus={() => setLanding(null)}
+        isBusy={isBusy}
+      >
+        <RowAction onClick={() => openDialog({ name: 'edit', category })}>Edit…</RowAction>
+        {tree.depth(id) < maxDepth && (
+          <RowAction
+            onClick={() => {
+              // The new one should be in sight.
+              if (!opened.has(id)) toggle(id);
+              openDialog({ name: 'add', parentId: id });
+            }}
+          >
+            Add one under it…
+          </RowAction>
+        )}
+        <RowAction
+          onClick={() =>
+            !ownHidden && isFiledIn
+              ? openDialog({ name: 'hide', category })
+              : handleChange(() => setHidden(id, !ownHidden))
+          }
+        >
+          {ownHidden ? 'Stop hiding' : 'Hide'}
+        </RowAction>
+        <DropdownMenuSeparator />
+        {systemKey !== null ? (
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>
+              Open Fin relies on this category, so it cannot be renamed, moved, merged or deleted.
+            </DropdownMenuLabel>
+          </DropdownMenuGroup>
+        ) : (
+          <>
+            <RowAction disabled={isFirst} onClick={() => placeAt(0)}>
+              Move to top
+            </RowAction>
+            <RowAction disabled={isFirst} onClick={() => placeAt(index - 1)}>
+              Move up
+            </RowAction>
+            <RowAction disabled={isLast} onClick={() => placeAt(index + 2)}>
+              Move down
+            </RowAction>
+            <RowAction disabled={isLast} onClick={() => placeAt(siblings.length)}>
+              Move to bottom
+            </RowAction>
+            <RowAction onClick={() => openDialog({ name: 'move', category })}>
+              Move elsewhere…
+            </RowAction>
+            <DropdownMenuSeparator />
+            <RowAction onClick={() => openDialog({ name: 'merge', category })}>
+              Merge into another…
+            </RowAction>
+            <RowAction
+              variant="destructive"
+              onClick={() => openDialog({ name: 'delete', category })}
+            >
+              Delete…
+            </RowAction>
+          </>
+        )}
+      </RowMenu>
+    );
+  };
+  // The actions know the place of each category, so the columns change with the tree.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  const columns = useMemo(
+    (): DataColumn<CategoryItem>[] => [
+      {
+        id: 'name',
+        header: 'Category',
+        cell: (category) => <CategoryName category={category} />,
+      },
+      { id: 'usage', header: 'Transactions', width: 110, numeric: true, cell: usageOf },
+      { id: 'actions', header: 'Actions', width: 76, align: 'end', cell: menuOf },
+    ],
+    [tree, inSearch, opened, isBusy, focusId],
+  );
 
   return (
     <PageShell
@@ -184,55 +302,71 @@ export function CategoriesPage() {
         </>
       }
     >
-      {isPending ? (
-        <LoadingState label="Loading categories" />
-      ) : !data ? (
-        <ErrorState title="Your categories could not load" onRetry={() => refetch()} />
-      ) : data.length === 0 ? (
-        <EmptyState
-          icon={ListTree}
-          title="No categories yet"
-          description="Add one to start sorting your transactions."
-        />
-      ) : (
-        <div className="max-w-3xl space-y-6">
-          <div className="flex flex-wrap gap-2">
-            <ListSearch
-              ref={searchField}
-              what="categories"
-              value={search}
-              onChange={handleSearch}
-            />
-            <SearchNote
-              found={inSearch && found.length}
-              of={plural(data.length, 'category', 'categories')}
-            />
-          </div>
-          {inSearch?.size === 0 && (
-            <NoMatches
-              noun="category"
-              search={search}
-              onClear={() => handleSearch('')}
-              field={searchField}
-            />
+      <div className="max-w-3xl">
+        <DataTable
+          ref={table}
+          label="Categories"
+          rows={rows}
+          columns={columns}
+          getRowId={({ id }) => id}
+          getRowLabel={({ name }) => name}
+          manualSort
+          getSection={({ kind }) => ({ key: kind, label: <h2>{kindLabels[kind]}</h2> })}
+          getSubRows={({ id }) => childrenOf(id)}
+          tree={{ open: opened, onToggle: inSearch ? undefined : toggle }}
+          keyHelp={keyHelp}
+          cardKeyHelp={keyHelp}
+          // Every category shows at once, so the page scrolls and not the table.
+          className="max-h-none overscroll-auto"
+          loading={isPending}
+          error={
+            !isPending &&
+            !data && <ErrorState title="Your categories could not load" onRetry={() => refetch()} />
+          }
+          toolbar={
+            data &&
+            data.length > 0 && (
+              <>
+                <ListSearch
+                  ref={searchField}
+                  what="categories"
+                  value={search}
+                  onChange={handleSearch}
+                />
+                <SearchNote
+                  found={inSearch && found.length}
+                  of={plural(data.length, 'category', 'categories')}
+                />
+              </>
+            )
+          }
+          empty={
+            inSearch ? (
+              <NoMatches
+                noun="category"
+                search={search}
+                onClear={() => handleSearch('')}
+                field={searchField}
+              />
+            ) : (
+              <EmptyState
+                icon={ListTree}
+                title="No categories yet"
+                description="Add one to start sorting your transactions."
+              />
+            )
+          }
+          renderCard={(category) => (
+            <div className="-my-1.5 flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <CategoryName category={category} />
+              </div>
+              {usageOf(category)}
+              {menuOf(category)}
+            </div>
           )}
-          {categoryKinds.map((kind) => (
-            <KindSection
-              key={kind}
-              label={kindLabels[kind]}
-              roots={tree
-                .children(null)
-                .filter((category) => category.kind === kind && isInSearch(category, inSearch))}
-              {...{ tree, inSearch, closed, onToggle: toggle, open: openDialog }}
-              onChange={handleChange}
-              onPlace={handlePlace}
-              isBusy={isSending || change.isPending || isFetching}
-              focusId={focusId}
-              onFocused={() => setLanding(null)}
-            />
-          ))}
-        </div>
-      )}
+        />
+      </div>
       {shown?.name === 'add' && (
         <CategoryForm
           key={key}
@@ -308,9 +442,6 @@ function describeFiling({ rules, payees }: CategoryItem['filedBy']) {
   return `${names.format(parts.filter((part) => part !== false))} still ${verb}`;
 }
 
-const isInSearch = ({ id }: CategoryItem, inSearch: TreeProps['inSearch']) =>
-  !inSearch || inSearch.has(id);
-
 /** The one that comes to the place of a deleted category, or else the nearest. */
 function neighbourOf(tree: CategoryTree, { id, parentId, kind }: CategoryItem): string | null {
   const siblings = tree.children(parentId);
@@ -321,180 +452,34 @@ function neighbourOf(tree: CategoryTree, { id, parentId, kind }: CategoryItem): 
   return next?.id ?? parentId ?? siblings.find((sibling) => sibling.id !== id)?.id ?? null;
 }
 
-function KindSection({
-  label,
-  roots,
-  ...rest
-}: TreeProps & { label: string; roots: CategoryItem[] }) {
-  const id = useId();
-  if (roots.length === 0) return null;
-  return (
-    <section aria-labelledby={id} className="space-y-2">
-      <div className="flex items-baseline justify-between gap-3 pr-12">
-        <h2 id={id} className="text-base">
-          {label}
-        </h2>
-        <span aria-hidden className="text-xs text-muted-foreground">
-          Transactions
-        </span>
-      </div>
-      <CategoryList {...rest} categories={roots} className="rounded-xl border bg-card py-1" />
-    </section>
-  );
-}
-
-function CategoryList({
-  categories,
-  className,
-  ...rest
-}: TreeProps & { categories: CategoryItem[]; className?: string }) {
-  return (
-    <ul className={className}>
-      {categories.map((category, index) => (
-        <CategoryRow
-          key={category.id}
-          category={category}
-          first={categories[0]}
-          before={categories[index - 1]}
-          after={categories.slice(index + 1, index + 3)}
-          {...rest}
-        />
-      ))}
-    </ul>
-  );
-}
-
-interface CategoryRowProps extends TreeProps {
-  category: CategoryItem;
-  /** The first one of the list, the one above it, if any, and the next two below it. */
-  first: CategoryItem | undefined;
-  before: CategoryItem | undefined;
-  after: CategoryItem[];
-}
-
-const indents = ['pl-2', 'pl-8', 'pl-14'];
-
-function CategoryRow({ category, first, before, after, ...rest }: CategoryRowProps) {
-  const { tree, inSearch, closed, onToggle, open, onChange, onPlace } = rest;
-  const { isBusy, focusId, onFocused } = rest;
-  const { id, name, colour, hidden, ownHidden, systemKey } = category;
-  const children = tree.children(id).filter((child) => isInSearch(child, inSearch));
-  const depth = tree.depth(id);
-  // All that a search finds is in sight.
-  const isOpen = inSearch !== null || !closed.has(id);
+function CategoryName({ category }: { category: CategoryItem }) {
+  const { name, parentId, colour, hidden, ownHidden, systemKey } = category;
   const Icon = categoryIcon(category.icon);
-  const isSystem = systemKey !== null;
-
-  // Among the few that a search leaves, the next place is not the one it seems to be.
-  const isFirst = !before || inSearch !== null;
-  const isLast = after.length === 0 || inSearch !== null;
-  const isFiledIn = Object.values(category.filedBy).some((count) => count > 0);
-
   return (
-    <li>
-      <div
+    <span className="flex min-w-0 items-center gap-2">
+      <Icon
+        aria-hidden
+        className={cn('size-4 shrink-0', hidden && 'opacity-50')}
+        style={{ color: colour ? seriesColor(colour) : undefined }}
+      />
+      <span
         className={cn(
-          'flex min-h-10 items-center gap-2 pr-2 hover:bg-muted/50 max-md:min-h-11',
-          indents[depth - 1],
+          'truncate',
+          parentId === null && 'font-medium',
+          hidden && 'text-muted-foreground',
         )}
       >
-        {children.length > 0 && !inSearch ? (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-expanded={isOpen}
-            aria-label={`What is under ${name}`}
-            onClick={() => onToggle(id)}
-          >
-            <ChevronRight className={cn('transition-transform', isOpen && 'rotate-90')} />
-          </Button>
-        ) : (
-          <span className="size-7 shrink-0" />
-        )}
-        <Icon
-          aria-hidden
-          className={cn('size-4 shrink-0', hidden && 'opacity-50')}
-          style={{ color: colour ? seriesColor(colour) : undefined }}
+        {name}
+      </span>
+      {ownHidden && <Badge variant="outline">Hidden</Badge>}
+      {systemKey !== null && (
+        <Lock
+          role="img"
+          aria-label="Used by Open Fin"
+          className="size-3.5 shrink-0 text-muted-foreground"
         />
-        <span
-          className={cn(
-            'min-w-0 truncate',
-            depth === 1 && 'font-medium',
-            hidden && 'text-muted-foreground',
-          )}
-        >
-          {name}
-        </span>
-        {ownHidden && <Badge variant="outline">Hidden</Badge>}
-        {isSystem && (
-          <Lock
-            role="img"
-            aria-label="Used by Open Fin"
-            className="size-3.5 text-muted-foreground"
-          />
-        )}
-        <span className="ml-auto shrink-0">
-          <UsageLink name={name} count={category.transactionCount} filter={{ categoryIds: [id] }} />
-        </span>
-        <RowMenu name={name} autoFocus={id === focusId} onAutoFocus={onFocused} isBusy={isBusy}>
-          <RowAction onClick={() => open({ name: 'edit', category })}>Edit…</RowAction>
-          {depth < maxDepth && (
-            <RowAction
-              onClick={() => {
-                // The new one should be in sight.
-                if (!isOpen) onToggle(id);
-                open({ name: 'add', parentId: id });
-              }}
-            >
-              Add one under it…
-            </RowAction>
-          )}
-          <RowAction
-            onClick={() =>
-              !ownHidden && isFiledIn
-                ? open({ name: 'hide', category })
-                : onChange(() => setHidden(id, !ownHidden))
-            }
-          >
-            {ownHidden ? 'Stop hiding' : 'Hide'}
-          </RowAction>
-          <DropdownMenuSeparator />
-          {isSystem ? (
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>
-                Open Fin relies on this category, so it cannot be renamed, moved, merged or deleted.
-              </DropdownMenuLabel>
-            </DropdownMenuGroup>
-          ) : (
-            <>
-              <RowAction disabled={isFirst} onClick={() => first && onPlace(category, first.id)}>
-                Move to top
-              </RowAction>
-              <RowAction disabled={isFirst} onClick={() => before && onPlace(category, before.id)}>
-                Move up
-              </RowAction>
-              <RowAction disabled={isLast} onClick={() => onPlace(category, after[1]?.id ?? null)}>
-                Move down
-              </RowAction>
-              <RowAction disabled={isLast} onClick={() => onPlace(category, null)}>
-                Move to bottom
-              </RowAction>
-              <RowAction onClick={() => open({ name: 'move', category })}>
-                Move elsewhere…
-              </RowAction>
-              <DropdownMenuSeparator />
-              <RowAction onClick={() => open({ name: 'merge', category })}>
-                Merge into another…
-              </RowAction>
-              <RowAction variant="destructive" onClick={() => open({ name: 'delete', category })}>
-                Delete…
-              </RowAction>
-            </>
-          )}
-        </RowMenu>
-      </div>
-      {isOpen && children.length > 0 && <CategoryList {...rest} categories={children} />}
-    </li>
+      )}
+    </span>
   );
 }
 

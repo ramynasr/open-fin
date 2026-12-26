@@ -31,7 +31,9 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
           </Link>
         ))}
       </nav>
-      <div className="min-w-0 flex-1">{children}</div>
+      <div id="settings-content" tabIndex={-1} className="min-w-0 flex-1 outline-none">
+        {children}
+      </div>
     </div>
   );
 }

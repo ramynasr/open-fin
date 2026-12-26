@@ -26,10 +26,13 @@ export function UsageLink({
   name,
   count,
   filter,
+  shortcut,
 }: {
   name: string;
   count: number;
   filter: Filter;
+  /** Follows the link of the active row, for a table whose `keyHelp` says so. It is then no Tab stop. */
+  shortcut?: string;
 }) {
   if (count === 0) return <span className="text-muted-foreground">0</span>;
   return (
@@ -38,6 +41,11 @@ export function UsageLink({
       // The register knows these params; see src/shared/filters.ts.
       search={filterToParams(filter) as never}
       aria-label={`${plural(count, 'transaction')} with ${name}`}
+      {...(shortcut && {
+        tabIndex: -1,
+        'aria-keyshortcuts': shortcut,
+        title: `See the transactions (${shortcut})`,
+      })}
       // Beside the button of the row, so the area for a finger grows the other way.
       className="rounded-sm underline decoration-input pointer-coarse:-my-3 pointer-coarse:-mr-1.5 pointer-coarse:-ml-5 pointer-coarse:py-3 pointer-coarse:pr-1.5 pointer-coarse:pl-5 underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring"
     >
@@ -115,7 +123,9 @@ export function RowMenu({
     // Its own menu may have moved the row, and gives the focus back here once it has faded out.
     const isOwn = activeElement === button.current || menu.current?.contains(activeElement);
     if (isOwn || isFocusFree()) {
-      button.current?.focus();
+      // In a table with keys for its controls, they and the arrow keys go on from the row.
+      const table = shortcut && button.current?.closest('table');
+      (table || button.current)?.focus();
       // The one that has the focus already does not come into view with it.
       button.current?.scrollIntoView({ block: 'nearest' });
     }

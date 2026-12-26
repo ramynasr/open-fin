@@ -58,7 +58,7 @@ export function useUndo() {
             to: '/settings/import/$importId',
             params: { importId: later.id },
           } as const;
-          void navigate(page).then(focusPage);
+          void navigate(page);
         } else {
           const { edited: count, editedPlan: expect } = asked.plan;
           undo({ id: asked.batch.id, json: count > 0 ? { edited, expect } : {} });

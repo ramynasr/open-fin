@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatMoney } from '@/shared/money';
 import { seriesColors } from '@/web/lib/chart-colors';
@@ -465,6 +465,47 @@ describe('a line chart that opens what is behind it', () => {
       '$40',
     ]);
     expect(rowTexts()).toContain('Feb|$0|$40');
+  });
+
+  it('is one Tab stop, which the arrow keys move and which is remembered', () => {
+    const onSelect = vi.fn();
+    render(
+      <LineSeries
+        label="Money"
+        {...{ formatValue, periods, lines, onSelect }}
+        canSelect={({ key }, line) => !(key === '2025-02' && line.key === 'in')}
+      />,
+    );
+    const grid = screen.getByRole('grid');
+    const figure = screen.getByRole('figure', { name: 'Money' });
+    const stops = () => [...figure.querySelectorAll<HTMLElement>('[tabindex="0"]')];
+    const [first] = stops();
+    expect(stops().map((stop) => stop.textContent)).toEqual(['$30']);
+    act(() => first?.focus());
+    const key = (name: string) =>
+      fireEvent.keyDown(document.activeElement as Element, { key: name });
+    const focused = () => document.activeElement?.textContent;
+    key('ArrowRight');
+    expect(focused()).toBe('$20');
+    key('ArrowDown');
+    expect(focused()).toBe('$40');
+    // A figure that opens nothing is read out all the same.
+    key('ArrowLeft');
+    expect(focused()).toBe('$0');
+    key('ArrowDown');
+    expect(focused()).toBe('$0');
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(stops().map((stop) => stop.textContent)).toEqual(['$0']);
+    const help = document.getElementById(grid.getAttribute('aria-describedby') ?? '');
+    expect(help?.textContent).toBe('Arrow keys move between the figures. Enter opens one.');
+  });
+
+  it('stays a plain table where nothing can be opened', () => {
+    render(<LineSeries label="Money" {...{ formatValue, periods, lines }} />);
+    expect(screen.queryByRole('grid')).toBeNull();
+    const region = screen.getByRole('region', { name: 'Money, as a table' });
+    expect(region.tabIndex).toBe(0);
+    expect(region.querySelectorAll('[tabindex]')).toHaveLength(0);
   });
 
   it('gives only the period for a click on the drawing', async () => {

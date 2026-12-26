@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { type UseFormRegisterReturn, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -14,6 +14,7 @@ import { ApiError } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
 import { signedIn } from '@/web/lib/sign-in';
 import { useOnePress } from '@/web/lib/use-one-press';
+import { useKeptFocus } from '../accounts/use-kept-focus';
 import {
   accessQuery,
   changePassword,
@@ -25,13 +26,19 @@ import { NameForPasswordManager, PasswordInput } from './password-input';
 
 export function PasswordPage() {
   const { data, isError, error, refetch } = useQuery(accessQuery);
+  const forms = useRef<HTMLDivElement>(null);
+  // The button that was pressed goes with its form.
+  const keepsFocus = useKeptFocus(
+    [data?.hasPassword],
+    () => forms.current?.querySelector('h2') ?? null,
+  );
   return (
     <PageShell
       title="Password"
       description="One password for all of Open Fin. Set it if other people can reach this app over your network."
     >
       {data ? (
-        <div className="max-w-xl space-y-6">
+        <div ref={forms} {...keepsFocus} className="max-w-xl space-y-6">
           {/* Another key, so that nothing typed in one form shows up in the next. */}
           <PasswordForm key={String(data.hasPassword)} hasPassword={data.hasPassword} />
           {data.hasPassword && <SignedIn />}
@@ -111,7 +118,9 @@ function PasswordForm({ hasPassword }: { hasPassword: boolean }) {
         if (!isPending) press(() => submit(event));
       }}
     >
-      <h2 className="text-base">{hasPassword ? 'Change the password' : 'Set a password'}</h2>
+      <h2 tabIndex={-1} className="text-base outline-none focus-visible:underline">
+        {hasPassword ? 'Change the password' : 'Set a password'}
+      </h2>
       {window.isSecureContext === false && (
         <p className="rounded-lg border px-3 py-2">
           This page came over plain HTTP, so others on your network could read the password on its

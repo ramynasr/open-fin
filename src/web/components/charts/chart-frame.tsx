@@ -1,9 +1,17 @@
 import { cn } from 'cn';
-import type { ReactElement, ReactNode } from 'react';
+import {
+  type KeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import type { TooltipContentProps } from 'recharts';
 import { ErrorState } from '@/web/components/states';
 import { ChartContainer } from '@/web/components/ui/chart';
 import { Skeleton } from '@/web/components/ui/skeleton';
+import { gridMove } from '@/web/lib/grid-keys';
 
 export interface ChartProps {
   /** Says what the chart shows, for example "Spending by month". */
@@ -78,7 +86,8 @@ export function chartPlaceholder({
 /**
  * What all charts share: size, states, legend, and the same figures as a table. The drawing is
  * hidden from screen readers, which get the table. Moving to the chart with Tab shows that table on
- * screen, so everything a click on the drawing opens can also be opened from the keyboard.
+ * screen, so everything a click on the drawing opens can also be opened from the keyboard. The table is
+ * one Tab stop, with the arrow keys between its figures.
  */
 export function ChartFrame({
   label,
@@ -114,38 +123,97 @@ export function ChartFrame({
           ))}
         </ul>
       )}
-      <section
-        aria-label={`${label}, as a table`}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: this is how the keyboard reaches the figures
-        tabIndex={0}
-        className="sr-only rounded-lg bg-popover outline-none focus-within:not-sr-only focus-within:absolute! focus-within:inset-0 focus-within:z-10 focus-within:overflow-auto! focus-within:ring-2 focus-within:ring-ring"
+      <FigureTable {...{ label, headings, rows }} />
+    </figure>
+  );
+}
+
+function FigureTable({
+  label,
+  headings,
+  rows,
+}: Pick<ChartFrameProps, 'label' | 'headings' | 'rows'>) {
+  const helpId = useId();
+  const body = useRef<HTMLTableSectionElement>(null);
+  /** The figure that Tab stops at. It stays the same one when others come in front of it. */
+  const [active, setActive] = useState({ row: '', column: 0 });
+  // Without anything to open there is nothing to move between, and the table itself is the stop.
+  const isGrid = rows.some(({ cells }) => cells.some(({ onSelect }) => onSelect));
+  const size = { rows: rows.length, columns: rows[0]?.cells.length ?? 0 };
+  const place = {
+    row: Math.max(
+      rows.findIndex(({ key }) => key === active.row),
+      0,
+    ),
+    column: Math.min(active.column, size.columns - 1),
+  };
+
+  function handleKeyDown(event: KeyboardEvent) {
+    const next = gridMove(event, place, size);
+    if (!next) return;
+    event.preventDefault();
+    const cell = body.current?.querySelectorAll('tr')[next.row]?.querySelectorAll('td')[
+      next.column
+    ];
+    (cell?.querySelector('button') ?? cell)?.focus();
+  }
+
+  return (
+    <section
+      aria-label={`${label}, as a table`}
+      // This is how the keyboard reaches the figures.
+      tabIndex={isGrid ? undefined : 0}
+      className="sr-only rounded-lg bg-popover outline-none focus-within:not-sr-only focus-within:absolute! focus-within:inset-0 focus-within:z-10 focus-within:overflow-auto! focus-within:ring-2 focus-within:ring-ring"
+    >
+      {isGrid && (
+        <p id={helpId} className="sr-only">
+          Arrow keys move between the figures. Enter opens one.
+        </p>
+      )}
+      <table
+        {...(isGrid && {
+          // The section around it has the name.
+          role: 'grid',
+          'aria-describedby': helpId,
+          onKeyDown: handleKeyDown,
+        })}
+        className="w-full text-xs"
       >
-        <table className="w-full text-xs">
-          <thead>
-            <tr>
-              {headings.map((heading, index) => (
-                <th
-                  // biome-ignore lint/suspicious/noArrayIndexKey: names can repeat; columns do not move
-                  key={index}
-                  scope="col"
-                  className="border-b px-2 py-1.5 text-right first:text-left"
-                >
-                  {heading}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.key}>
-                <th scope="row" className="px-2 py-1 text-left font-normal">
-                  {row.label}
-                </th>
-                {row.cells.map(({ key, text, onSelect }) => (
-                  <td key={key} className="px-2 py-1 text-right">
+        <thead>
+          <tr>
+            {headings.map((heading, index) => (
+              <th
+                // biome-ignore lint/suspicious/noArrayIndexKey: names can repeat; columns do not move
+                key={index}
+                scope="col"
+                className="border-b px-2 py-1.5 text-right first:text-left"
+              >
+                {heading}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody ref={body}>
+          {rows.map((row, rowIndex) => (
+            <tr key={row.key}>
+              <th scope="row" className="px-2 py-1 text-left font-normal">
+                {row.label}
+              </th>
+              {row.cells.map(({ key, text, onSelect }, column) => {
+                const stop = {
+                  tabIndex: rowIndex === place.row && column === place.column ? 0 : -1,
+                  onFocus: () => setActive({ row: row.key, column }),
+                };
+                return (
+                  <td
+                    key={key}
+                    {...(isGrid && !onSelect && stop)}
+                    className="px-2 py-1 text-right outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                  >
                     {onSelect ? (
                       <button
                         type="button"
+                        {...stop}
                         className="tap-text rounded-sm underline underline-offset-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         onClick={onSelect}
                       >
@@ -155,13 +223,13 @@ export function ChartFrame({
                       text
                     )}
                   </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
-    </figure>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   );
 }
 

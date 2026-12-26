@@ -1300,6 +1300,26 @@ describe('the list of imports', () => {
     expect(screen.getAllByRole('button', { name: /^Undo / })).toHaveLength(1);
   });
 
+  it('is one Tab stop, with a key for what can be done to each', async () => {
+    openList({
+      items: [{ ...preview, id: testId(92), fileName: 'april.csv' }, batch],
+      nextCursor: null,
+    });
+    await screen.findByRole('link', { name: 'april.csv' });
+    const table = screen.getByRole('grid', { name: 'Earlier imports' });
+    const controls = [...table.querySelectorAll<HTMLElement>('a, button')];
+    expect(controls).toHaveLength(4);
+    expect(controls.filter(({ tabIndex }) => tabIndex >= 0)).toEqual([]);
+    const help = document.getElementById(table.getAttribute('aria-describedby') ?? '');
+    expect(help?.textContent).toBe(
+      'Arrow keys move between the rows. Enter opens it. U undoes an import, and T throws away one that waits for you.',
+    );
+    table.focus();
+    fireEvent.keyDown(table, { key: 'Home' });
+    fireEvent.keyDown(table, { key: 't' });
+    expect(await screen.findByRole('alertdialog', { name: 'Throw away april.csv?' })).toBeTruthy();
+  });
+
   it('says so when there is none, or when it cannot load', async () => {
     openList({ items: [], nextCursor: null });
     expect(await screen.findByRole('heading', { name: 'Nothing imported yet' })).toBeTruthy();
@@ -1370,7 +1390,7 @@ describe('the list of imports', () => {
     const input = await screen.findByLabelText('Statement file');
     fireEvent.change(input, { target: { files: [new File(['x'], 'march.csv')] } });
     expect(await screen.findByRole('heading', { name: 'march.csv', level: 1 })).toBeTruthy();
-    await waitFor(() => expect(document.activeElement?.tagName).toBe('MAIN'));
+    await waitFor(() => expect(document.activeElement?.id).toBe('settings-content'));
   });
 
   it('tells two saved ways for the files of one bank apart', async () => {

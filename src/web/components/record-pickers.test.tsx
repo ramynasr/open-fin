@@ -343,6 +343,39 @@ describe('payees', () => {
     expect(onChange).toHaveBeenLastCalledWith('northside fuel', null);
   });
 
+  it('has no list open when there is nothing to suggest, so Escape is for the form around it', async () => {
+    const onKeyDown = vi.fn();
+    renderWithReference(
+      // biome-ignore lint/a11y/noStaticElementInteractions: stands in for a dialog
+      <div onKeyDown={onKeyDown}>
+        <Held initial="" onChange={vi.fn()}>
+          {(value, change) => <PayeeInput aria-label="Payee" value={value} onChange={change} />}
+        </Held>
+        <button type="button">Save</button>
+      </div>,
+    );
+    const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'Payee' });
+    const isListed = () => field.getAttribute('aria-expanded') === 'true';
+    act(() => field.focus());
+    typeInto(field, 'bak');
+    await screen.findByRole('option', { name: /Harbour Bakery/ });
+    expect(isListed()).toBe(true);
+    typeInto(field, 'bakx');
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    expect(isListed()).toBe(false);
+    // By role, which leaves out what is hidden from a screen reader.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy());
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+    expect(field.value).toBe('bakx');
+
+    // Emptied in one step, for example after "Select all".
+    typeInto(field, '');
+    expect(isListed()).toBe(false);
+    typeInto(field, 'bak');
+    expect(await screen.findByRole('option', { name: /Harbour Bakery/ })).toBeTruthy();
+  });
+
   it('can be chosen several at a time, for a filter', async () => {
     const onChange = await open<string[]>([], (value, change) => (
       <PayeePicker label="Payees" multiple value={value} onChange={change} />

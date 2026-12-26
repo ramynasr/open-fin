@@ -29,7 +29,18 @@ const open = (usage: Partial<Usage> = {}, change: () => unknown = () => null) =>
     return path.endsWith('/usage') ? { ...unused, ...usage } : list;
   });
 const rowOf = async (name: string) =>
-  (await screen.findByRole('button', { name: `Actions for ${name}` })).closest('li') as HTMLElement;
+  (await screen.findByRole('button', { name: `Actions for ${name}` })).closest('tr') as HTMLElement;
+/** The rows as a screen reader has them, each with how deep it is. */
+const levels = () =>
+  screen
+    .getAllByRole('row')
+    .slice(1)
+    .map((row) => {
+      const menu = within(row).queryByRole('button', { name: /^Actions for / });
+      return menu
+        ? `${row.getAttribute('aria-level')} ${menu.getAttribute('aria-label')?.replace('Actions for ', '')}`
+        : row.textContent;
+    });
 const clashWith = (name: string) =>
   refusal(409, 'name_taken', `“${name}” already exists`, { id: car, name });
 const dialog = (name: string) => screen.findByRole('dialog', { name });
@@ -38,10 +49,13 @@ describe('the tree', () => {
   it('groups categories by kind, each under the one it belongs to', async () => {
     open();
     await rowOf('Food');
-    const spending = within(screen.getByRole('region', { name: 'Spending' }));
-    expect(spending.queryByText('Pay')).toBeNull();
-    expect(within(await rowOf('Groceries')).getByText('Bakeries')).toBeTruthy();
-    expect(within(await rowOf('Car')).queryByText('Bakeries')).toBeNull();
+    expect(levels()).toEqual([
+      ...['Income', '1 Pay'],
+      ...['Spending', '1 Food', '2 Groceries', '3 Bakeries', '2 Crêperies'],
+      ...['1 Car', '2 Fuel', '2 Winter'],
+      ...['Transfer', '1 Transfers'],
+    ]);
+    expect(screen.getByRole('heading', { level: 2, name: 'Spending' })).toBeTruthy();
     expect(within(await rowOf('Winter')).getByText('Hidden')).toBeTruthy();
     const link = screen.getByRole('link', { name: '1,200 transactions with Food' });
     expect(link.getAttribute('href')).toBe(`/transactions?category=${food}`);
@@ -60,6 +74,33 @@ describe('the tree', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     press('Fold all');
     expect(screen.queryByText('Fuel')).toBeNull();
+  });
+
+  it('is one Tab stop, with a key for each control of a category', async () => {
+    const changes = open();
+    await rowOf('Food');
+    const table = screen.getByRole('treegrid', { name: 'Categories' });
+    const controls = [...table.querySelectorAll<HTMLElement>('a, button')];
+    // Eight menus, three with something under them, and one with transactions.
+    expect(controls).toHaveLength(13);
+    expect(controls.filter(({ tabIndex }) => tabIndex >= 0)).toEqual([]);
+    const active = () => table.querySelector<HTMLElement>('[data-active]')?.dataset.row;
+    const key = (name: string) => fireEvent.keyDown(table, { key: name });
+    table.focus();
+    key('Home');
+    key('ArrowDown');
+    expect(active()).toBe(food);
+    key('ArrowLeft');
+    expect(screen.queryByText('Groceries')).toBeNull();
+    key('ArrowRight');
+    key('ArrowDown');
+    expect(active()).toBe(groceries);
+    key('End');
+    expect(active()).toBe(testId(17));
+    // The keys of the table never move a category: that is in its menu.
+    expect(changes).toEqual([]);
+    key('m');
+    expect(await screen.findByRole('menuitem', { name: 'Edit…' })).toBeTruthy();
   });
 
   it('moves a category among its siblings, and hides it', async () => {
@@ -210,7 +251,7 @@ describe('the search', () => {
     press('Fold all');
     find('BAKER');
     expect(shown()).toEqual(['Food', 'Groceries', 'Bakeries']);
-    expect(screen.queryByRole('region', { name: 'Income' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Income' })).toBeNull();
     find('creperie');
     expect(shown()).toEqual(['Food', 'Crêperies']);
     find('');
@@ -433,7 +474,12 @@ describe('the focus', () => {
   const expectFocusOn = (name: string) =>
     waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
-      expect(document.activeElement?.getAttribute('aria-label')).toBe(`Actions for ${name}`);
+      expect(document.activeElement?.getAttribute('role')).toBe('treegrid');
+      const id = document.activeElement?.getAttribute('aria-activedescendant') ?? '';
+      const row = document.getElementById(id);
+      expect(row?.querySelector('[aria-haspopup]')?.getAttribute('aria-label')).toBe(
+        `Actions for ${name}`,
+      );
     });
 
   it('goes to a new category, whatever was searched for or folded, and a message says so', async () => {
@@ -460,6 +506,33 @@ describe('the focus', () => {
     await expectFocusOn('Tea');
     expect(await screen.findByText('“Tea” is added')).toBeTruthy();
     expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('');
+  });
+
+  it.each([
+    ['goes to the moved one while its row is the active one', [], 'Crêperies'],
+    ['stays on a row that the keys went to before the list came', ['Home'], 'Pay'],
+  ])('%s', async (_, keys, expected) => {
+    let release = () => {};
+    let rows: CategoryItem[] | Promise<CategoryItem[]> = list;
+    openPage('/settings/categories', ({ method }) => {
+      if (method === 'GET') return rows;
+      const crepes = list.find((row) => row.name === 'Crêperies') as CategoryItem;
+      const others = list.filter((row) => row !== crepes);
+      rows = new Promise((resolve) => {
+        release = () => resolve(others.toSpliced(list.indexOf(crepes) - 2, 0, crepes));
+      });
+      return null;
+    });
+    await act('Crêperies', 'Move up');
+    await waitFor(() => expect(rows).toBeInstanceOf(Promise));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    const tree = screen.getByRole('treegrid', { name: 'Categories' });
+    tree.focus();
+    for (const key of keys) fireEvent.keyDown(tree, { key });
+    const before = levels();
+    release();
+    await waitFor(() => expect(levels()).not.toEqual(before));
+    await expectFocusOn(expected);
   });
 
   it('goes to a new category also when the list takes its time', async () => {
@@ -542,7 +615,10 @@ describe('the focus', () => {
     await choose(/^Under/, /^Groceries/);
     press('Move');
     await expectFocusOn('Winter');
-    expect(within(await rowOf('Groceries')).getByText('Winter')).toBeTruthy();
+    const food = levels().indexOf('1 Food');
+    expect(levels().slice(food, food + 5)).toEqual([
+      ...['1 Food', '2 Groceries', '3 Bakeries', '3 Winter', '2 Crêperies'],
+    ]);
   });
 
   it('is not taken again when the row is unfolded later', async () => {
@@ -553,9 +629,9 @@ describe('the focus', () => {
     await expectFocusOn('Winter');
     // Some browsers do not focus a button that is clicked, and neither does this stand-in.
     (document.activeElement as HTMLElement).blur();
-    press('What is under Car');
+    press('Fold all');
     expect(screen.queryByText('Winter')).toBeNull();
-    press('What is under Car');
+    press('Unfold all');
     await rowOf('Winter');
     expect(document.activeElement).toBe(document.body);
   });

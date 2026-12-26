@@ -73,7 +73,7 @@ test.describe('in the gallery', () => {
     await expect(page.getByRole('grid', { name: 'March 2026' })).toBeVisible();
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('grid')).toHaveCount(0);
+    await expect(page.getByRole('grid', { name: 'March 2026' })).toHaveCount(0);
     await expect(stored(page, 'Date')).toHaveText('2026-03-08');
   });
 
@@ -186,7 +186,7 @@ test.describe('in the gallery', () => {
     await picker.getByRole('button', { name: 'Open the calendar' }).last().press('Enter');
     await expect(page.getByRole('grid', { name: 'January 2026' })).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('grid')).toHaveCount(0);
+    await expect(page.getByRole('grid', { name: 'January 2026' })).toHaveCount(0);
     await picker.getByRole('textbox', { name: 'To' }).fill('2026-02-20');
     await use('2026-02-10 to 2026-02-20');
 

@@ -10,8 +10,9 @@ const lastMonth = addPeriods(thisMonth, -1);
 const names = { CAD: 'Canadian dollars', USD: 'US dollars' };
 const section = (page: Page, currency: Currency) =>
   page.getByRole('region', { name: names[currency], exact: true });
+/** The one below the chart, whose own table has its name from the section around it. */
 const table = (page: Page, currency: Currency) =>
-  section(page, currency).locator('[role=grid], [role=treegrid]');
+  section(page, currency).locator('[role=grid][aria-label], [role=treegrid]');
 const row = (page: Page, key: string, currency: Currency = 'CAD') =>
   table(page, currency).locator(`tr[data-row="${key}"]`);
 const total = (page: Page, currency: Currency) =>
@@ -147,7 +148,7 @@ test('net income has income, spending and net for the last 12 months', async ({ 
     const cells = chart
       .getByRole('row')
       .nth(back + 1)
-      .getByRole('cell');
+      .getByRole('gridcell');
     await expect(cells).toHaveText(figures.map((amount) => formatMoney(amount, 'CAD')));
   }
 
@@ -158,7 +159,7 @@ test('net income has income, spending and net for the last 12 months', async ({ 
     [1, 'Spending', spent(own), own.filter(({ countsAs }) => countsAs === 'expense').length],
     [2, 'Net income', earned(own) - spent(own), own.length],
   ] as const) {
-    const figure = chart.getByRole('row').nth(11).getByRole('cell').nth(index);
+    const figure = chart.getByRole('row').nth(11).getByRole('gridcell').nth(index);
     await figure.getByRole('button').press('Enter');
     await expect(page.getByRole('dialog', { name: title, exact: true })).toContainText(
       `${formatMoney(amount, 'CAD')}${count} lines`,

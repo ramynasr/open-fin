@@ -19,8 +19,9 @@ function SettingsLink() {
   useEffect(() => {
     if (leftFrom === undefined || leftFrom !== router.latestLocation.state.__TSR_key) return;
     leftFrom = undefined;
+    const isFree = [document.body, findPage()].includes(document.activeElement as HTMLElement);
     // The router brings back the place on the page.
-    if (document.activeElement === document.body) link.current?.focus({ preventScroll: true });
+    if (isFree) link.current?.focus({ preventScroll: true });
   }, [router]);
   return (
     <Link

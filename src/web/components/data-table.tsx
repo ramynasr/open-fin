@@ -116,6 +116,11 @@ export interface DataTableProps<T extends object> {
   /** Return null when headings make no sense, for example month headings when sorted by amount. */
   getSection?: (row: T, sort: SortState | null) => TableSection | null;
   getSubRows?: (row: T) => readonly T[] | undefined;
+  /**
+   * For sub-rows that are records like the others, which are only under them, and not parts of one.
+   * The caller holds the ids of those that are open. Without `onToggle` they stay as they are.
+   */
+  tree?: { open: ReadonlySet<string>; onToggle?: (id: string) => void };
   /** Runs on a click on the row, or Enter. */
   onRowActivate?: (row: T) => void;
   /**
@@ -243,6 +248,7 @@ export function DataTable<T extends object>({
   selection,
   getSection,
   getSubRows,
+  tree,
   onRowActivate,
   keyHelp,
   cardKeyHelp,
@@ -288,13 +294,19 @@ export function DataTable<T extends object>({
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   const data = useMemo(() => [...rows], [rows, columns]);
   const sorting = useMemo(() => (sort ? [sort] : []), [sort]);
+  const openInTree = tree?.open;
+  const expandedInTree = useMemo(
+    () => openInTree && Object.fromEntries([...openInTree].map((id) => [id, true])),
+    [openInTree],
+  );
   const table = useTable({
     features,
     data,
     columns: columnDefs,
     getRowId,
     getSubRows,
-    state: { sorting, expanded },
+    state: { sorting, expanded: expandedInTree ?? expanded },
+    enableExpanding: !tree || tree.onToggle !== undefined,
     onExpandedChange: setExpanded,
     // Rows stay open when another batch arrives or the list refreshes.
     autoResetExpanded: false,
@@ -379,10 +391,18 @@ export function DataTable<T extends object>({
     rangeStart.current = id;
   }
 
+  function toggleOpen(row: TableRow<T>) {
+    if (tree) tree.onToggle?.(row.id);
+    else row.toggleExpanded();
+  }
+
+  const isActivating = useRef(false);
   /** Marks a row that was clicked, and puts the keyboard where the pointer is. */
   function activate(id: string) {
     setActiveId(id);
+    isActivating.current = true;
     gridRef.current?.focus({ preventScroll: true });
+    isActivating.current = false;
   }
 
   /** From the element itself, because the virtualizer hears of a scroll a moment later. */
@@ -497,9 +517,11 @@ export function DataTable<T extends object>({
     else if (event.key === ' ') {
       if (row.depth === 0) toggleSelected(row.id, event.shiftKey);
     } else if (event.key === 'Enter') onRowActivate?.(row.original);
-    else if (event.key === 'ArrowRight' && row.getCanExpand()) row.toggleExpanded(true);
-    else if (event.key === 'ArrowLeft' && row.getIsExpanded()) row.toggleExpanded(false);
-    else if (event.key === 'ArrowLeft' && row.parentId) {
+    else if (event.key === 'ArrowRight' && row.getCanExpand()) {
+      if (!row.getIsExpanded()) toggleOpen(row);
+    } else if (event.key === 'ArrowLeft' && row.getCanExpand() && row.getIsExpanded()) {
+      toggleOpen(row);
+    } else if (event.key === 'ArrowLeft' && row.parentId) {
       moveTo(rowItems.findIndex(({ key }) => key === row.parentId));
     } else return;
     event.preventDefault();
@@ -573,7 +595,16 @@ export function DataTable<T extends object>({
             style={{ minWidth: asCards ? undefined : minWidth }}
             onKeyDown={handleKeyDown}
             onFocus={(event) => {
-              if (event.target === event.currentTarget) return ensureActive();
+              if (event.target === event.currentTarget) {
+                ensureActive();
+                // The row that was clicked is not the active one here yet.
+                if (isActivating.current) return;
+                // Whoever comes back with Tab goes on from the same row, so it should be in sight.
+                const isByTab = event.relatedTarget && event.target.matches(':focus-visible');
+                const position = rowItems.findIndex(({ key }) => key === activeId);
+                if (isByTab && activeId && position !== -1 && !inView(activeId)) moveTo(position);
+                return;
+              }
               // A popup that a cell opened can have a table, with rows of its own.
               if (!event.currentTarget.contains(event.target)) return;
               // From a control in a row, the arrow keys go on from that row.
@@ -602,7 +633,7 @@ export function DataTable<T extends object>({
                     />
                   </HeaderCell>
                 )}
-                {getSubRows && <HeaderCell label="Parts" />}
+                {getSubRows && <HeaderCell label={tree ? 'Under it' : 'Parts'} />}
                 {asCards ? (
                   <HeaderCell className="px-2 text-left font-medium">{label}</HeaderCell>
                 ) : (
@@ -663,7 +694,7 @@ export function DataTable<T extends object>({
                     className={cn(
                       // Clear of the top bar, which stays in place on narrow screens.
                       'group/row max-md:scroll-mt-14 hover:bg-muted/50 aria-selected:bg-accent/60',
-                      row.depth > 0 && 'bg-muted/30 text-muted-foreground',
+                      row.depth > 0 && !tree && 'bg-muted/30 text-muted-foreground',
                       onRowActivate && 'cursor-pointer',
                     )}
                     onMouseDown={(event) => {
@@ -697,11 +728,18 @@ export function DataTable<T extends object>({
                         {row.getCanExpand() && (
                           <Button
                             variant="ghost"
-                            size="icon-xs"
+                            size={tree ? 'icon-sm' : 'icon-xs'}
                             tabIndex={-1}
-                            aria-label={`${row.getIsExpanded() ? 'Hide' : 'Show'} parts of ${name}`}
+                            {...(tree
+                              ? {
+                                  'aria-label': `What is under ${name}`,
+                                  'aria-expanded': row.getIsExpanded(),
+                                }
+                              : {
+                                  'aria-label': `${row.getIsExpanded() ? 'Hide' : 'Show'} parts of ${name}`,
+                                })}
                             onClick={() => {
-                              row.toggleExpanded();
+                              toggleOpen(row);
                               activate(row.id);
                             }}
                           >

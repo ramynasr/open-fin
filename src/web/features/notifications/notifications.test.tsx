@@ -341,7 +341,8 @@ describe('the list of notifications', () => {
     await waitFor(() => expect(screen.queryByRole('list', { name: 'Notifications' })).toBeNull());
     history.forward();
     await list();
-    expect(document.activeElement).toBe(document.body);
+    // As on every page that takes the place of another one.
+    expect(document.activeElement).toBe(screen.getByRole('main'));
   });
 
   it('marks one without a page of its own by pressing it', async () => {

@@ -145,7 +145,7 @@ for (const [by, { label, keysOf }] of Object.entries(groupings)) {
     expect(await overflow(page)).toBe(0);
 
     await choose(page, 'List');
-    const list = section(page).getByRole('grid');
+    const list = section(page).getByRole('grid', { name: /^Spending in / });
     await expect(list).toHaveAttribute('aria-rowcount', /\d/);
     await expect(row(page, lines.at(-1)?.id ?? '')).toBeVisible();
     expect(await overflow(page)).toBe(0);
@@ -322,6 +322,52 @@ test('the line of the month ends at its total, and a day opens what was spent by
   await days.nth(10).getByRole('button').press('Enter');
   await expect(panel(page)).toContainText(`${cad(spent(early))}${early.length} line`);
   await expect(page).toHaveURL(new RegExp(`until=${tenth}`));
+});
+
+test('the day-by-day chart is one Tab stop, with the arrow keys between its days', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(`${freshApp.url}/spending?period=${lastMonth}`);
+  const chart = section(page).getByRole('figure', { name: /day by day/ });
+  const days = chart.getByRole('row');
+  await expect(chart).toBeVisible();
+  const inChart = () => chart.evaluate((figure) => figure.contains(document.activeElement));
+  const focused = page.locator(':focus');
+  const day = focused.locator('xpath=ancestor::tr');
+  // From the last thing before the chart, one press gets in and the next one out again.
+  for (let presses = 0; !(await inChart()); presses += 1) {
+    expect(presses).toBeLessThan(40);
+    await page.keyboard.press('Tab');
+  }
+  await expect(chart.getByRole('grid')).toBeInViewport();
+  await expect(chart.getByRole('grid')).toHaveAccessibleDescription(/^Arrow keys move/);
+  await expect(day).toHaveText((await days.nth(1).textContent()) ?? '');
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('Home');
+  await expect(day).toHaveText((await days.last().textContent()) ?? '');
+  await page.keyboard.press('ArrowUp');
+  const chosen = (await days.nth(-2).textContent()) ?? '';
+  await expect(day).toHaveText(chosen);
+  expect(await focused.evaluate((element) => getComputedStyle(element).boxShadow)).not.toBe('none');
+  await page.keyboard.press('Tab');
+  expect(await inChart()).toBe(false);
+  await page.keyboard.press('Shift+Tab');
+  await expect(day, 'remembered').toHaveText(chosen);
+  await page.keyboard.press('Shift+Tab');
+  expect(await inChart()).toBe(false);
+
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(panel(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel(page)).toHaveCount(0);
+  await expect(day).toHaveText(chosen);
+
+  // What a screen reader gets of the day says no more than what is on screen.
+  await page.getByRole('button', { name: 'Hide amounts' }).click();
+  await expect(chart.getByRole('grid')).toContainText('••••');
+  expect(await chart.ariaSnapshot()).not.toMatch(/\$\d/);
 });
 
 test('a view is the same again from its URL, after a reload and with Back', async ({

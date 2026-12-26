@@ -1,5 +1,5 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/web/app';
 import { mainNav } from '@/web/lib/nav';
@@ -42,6 +42,23 @@ describe('app shell', () => {
     expect(document.activeElement).toBe(screen.getByRole('main'));
     expect(window.history.length).toBe(before);
     expect(window.location.hash).toBe('');
+  });
+
+  it('puts the focus on another page and announces it, but not the first one', async () => {
+    open('/reports');
+    const main = await screen.findByRole('main');
+    await screen.findByRole('heading', { level: 1, name: 'Reports' });
+    const announced = main.nextElementSibling;
+    expect(announced?.getAttribute('aria-live')).toBe('polite');
+    expect(announced?.textContent).toBe('');
+    expect(document.activeElement).toBe(document.body);
+
+    const link = screen.getByRole('link', { name: 'Goals' });
+    link.focus();
+    fireEvent.click(link);
+    await screen.findByRole('heading', { level: 1, name: 'Goals' });
+    await waitFor(() => expect(document.activeElement === main).toBe(true));
+    expect(announced?.textContent).toBe('Goals');
   });
 
   it('opens the first settings page from /settings', async () => {

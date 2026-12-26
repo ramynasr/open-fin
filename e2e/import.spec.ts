@@ -3,6 +3,7 @@ import { basename, join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { addDays, today } from '../src/shared/dates';
 import { formatDate } from '../src/web/lib/date-text';
+import { tabTo } from './register';
 import { expect, test } from './test';
 
 const overflowOf = (page: Page) =>
@@ -657,7 +658,7 @@ test('an import can be made and undone with the keyboard alone', async ({
   await press('button', 'Choose a file');
   await (await chooser).setFiles('fixtures/imports/decimal-comma.csv');
   await expect(page.getByRole('heading', { name: 'decimal-comma.csv', level: 1 })).toBeVisible();
-  await expect(page.getByRole('main').last()).toBeFocused();
+  await expect(page.locator('#settings-content')).toBeFocused();
 
   await expect(page.getByRole('button', { name: 'This is right' })).toBeEnabled();
   await press('button', 'This is right');
@@ -680,6 +681,58 @@ test('an import can be made and undone with the keyboard alone', async ({
   await expect(page.getByRole('main').last()).toBeFocused();
 });
 
+test('the list of earlier imports is one Tab stop, and its keys reach every action', async ({
+  page,
+  freshApp: { url },
+}) => {
+  const name = 'Curlew Chequing';
+  await addAccount(page, url, name);
+  await importInto(page, url, name, 'pending.csv');
+  await agreeToAll(page);
+  await page.getByRole('button', { name: /^Import 3/ }).click();
+  await expect(page.getByText('3 added.')).toBeVisible();
+  await importInto(page, url, name, 'signed.csv');
+
+  await page.goto(`${url}/settings/import`);
+  const table = page.getByRole('grid', { name: 'Earlier imports' });
+  const row = (file: string) => table.locator('tr[data-row]').filter({ hasText: file });
+  await expect(row('pending.csv')).toBeVisible();
+  await page.getByRole('button', { name: 'Choose a file' }).focus();
+  await tabTo(page, table);
+  await expect(row('signed.csv')).toHaveAttribute('data-active');
+  await page.keyboard.press('ArrowDown');
+  await expect(row('pending.csv')).toHaveAttribute('data-active');
+  await page.keyboard.press('Tab');
+  expect(await table.evaluate((element) => element.contains(document.activeElement))).toBe(false);
+  await page.keyboard.press('Shift+Tab');
+  await expect(table).toBeFocused();
+  await expect(row('pending.csv'), 'remembered').toHaveAttribute('data-active');
+
+  await page.keyboard.press('u');
+  await expect(page.getByRole('alertdialog', { name: 'Undo pending.csv?' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(table).toBeFocused();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('t');
+  await expect(page.getByRole('alertdialog', { name: 'Throw away signed.csv?' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(table).toBeFocused();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'pending.csv', level: 1 })).toBeVisible();
+
+  await page.goBack();
+  await tabTo(page, table);
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'signed.csv', level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: /^Throw away/ }).press('Enter');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Throw away' }).press('Enter');
+  await expect(row('pending.csv')).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(page.locator('#settings-content')).toBeFocused();
+});
+
 test('an earlier import leads to the later one that has to be undone first', async ({
   page,
   freshApp: { url },
@@ -699,7 +752,7 @@ test('an earlier import leads to the later one that has to be undone first', asy
   await page.getByRole('button', { name: 'Undo…' }).click();
   await page.getByRole('button', { name: 'Open that import' }).click();
   await expect(page.getByRole('heading', { name: 'pending-posted.csv', level: 1 })).toBeVisible();
-  await expect(page.getByRole('main').last()).toBeFocused();
+  await expect(page.locator('#settings-content')).toBeFocused();
 });
 
 test('a file that cannot be read says so and leaves nothing behind', async ({

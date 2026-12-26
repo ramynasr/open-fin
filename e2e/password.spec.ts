@@ -173,3 +173,28 @@ test('a password keeps everyone out who does not know it', async ({
   // Only that a request was refused may be logged, by the browser itself.
   for (const error of consoleErrors.splice(0)) expect(error).toContain('a status of 401');
 });
+
+test('the keyboard goes on in the form that takes the place of the other one', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(`${freshApp.url}/settings/password`);
+  const field = (label: string) => page.getByLabel(label, { exact: true });
+  const heading = (name: string) => page.getByRole('heading', { name });
+  await field('New password').fill(password);
+  await field('New password again').fill(password);
+  await page.keyboard.press('Enter');
+  await expect(heading('Change the password')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(field('Current password')).toBeFocused();
+
+  await page.getByRole('button', { name: 'Turn off the password' }).press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Turn off the password?' });
+  await expect(dialog.getByLabel('Current password')).toBeFocused();
+  await page.keyboard.type(password);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(heading('Set a password')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(field('New password')).toBeFocused();
+});

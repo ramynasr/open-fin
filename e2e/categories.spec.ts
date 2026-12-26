@@ -115,7 +115,7 @@ test('a hidden category leaves the pickers and stays on its transactions', async
   const question = page.getByRole('alertdialog', { name: 'Hide Hobbies?' });
   await expect(question).toContainText(/^Hide Hobbies\?\d+ payees still point at it/);
   await question.getByRole('button', { name: 'Hide' }).press('Enter');
-  await expect(page.getByRole('listitem').filter({ hasText: /^Hobbies/ })).toContainText('Hidden');
+  await expect(page.getByRole('row').filter({ hasText: /^Hobbies/ })).toContainText('Hidden');
   await expectOffered(false);
   expect(linesIn(freshApp.databasePath, id)).toEqual(before);
   await expect(usage(page, 'Hobbies')).toBeVisible();
@@ -150,7 +150,7 @@ test('a category in use is only deleted once another takes its place', async ({
 
   await expect(question).toHaveCount(0);
   await expect(actions(page, 'Delivery')).toHaveCount(0);
-  await expect(actions(page, 'Dining')).toBeFocused();
+  await expectKeyboardOn(page, 'Dining');
   await expect(usage(page, 'Dining')).toHaveText(total.toLocaleString('en-CA'));
   await expect(usage(page, 'Food and drink')).toHaveText(group.toLocaleString('en-CA'));
   expect(linesIn(freshApp.databasePath, to).toSorted()).toEqual(lines.toSorted());
@@ -204,9 +204,16 @@ test('names that differ only by case or accents are one, and can be merged', asy
   // A dialog can still move the focus as the last thing it does before it is gone.
   await expect(page.locator('[role$=dialog]')).toHaveCount(0);
   await expect(actions(page, 'Delivery')).toHaveCount(0);
-  await expect(actions(page, 'Dining')).toBeFocused();
+  await expectKeyboardOn(page, 'Dining');
   await expect(usage(page, 'Dining')).toHaveText(total.toLocaleString('en-CA'));
 });
+
+/** The keys of the tree go on from this category. */
+async function expectKeyboardOn(page: Page, name: string) {
+  const tree = page.getByRole('treegrid', { name: 'Categories' });
+  await expect(tree).toBeFocused();
+  await expect(tree.locator('tr[data-active]').filter({ has: actions(page, name) })).toBeVisible();
+}
 
 const order = (page: Page) =>
   page
@@ -225,7 +232,7 @@ test('the keyboard goes on from the nearest category when one is gone', async ({
   await act(page, 'Water', 'Move up');
   await act(page, 'Water', 'Move up');
   await expect.poll(shown).toEqual(['Allotment', 'Water', 'Seeds', 'Tools', 'Shed']);
-  await expect(actions(page, 'Water')).toBeFocused();
+  await expectKeyboardOn(page, 'Water');
 
   const drop = async (name: string) => {
     await act(page, name, 'Delete…');
@@ -236,7 +243,7 @@ test('the keyboard goes on from the nearest category when one is gone', async ({
     await expect(actions(page, name)).toHaveCount(0);
   };
   await drop('Water');
-  await expect(actions(page, 'Seeds')).toBeFocused();
+  await expectKeyboardOn(page, 'Seeds');
 
   await act(page, 'Tools', 'Merge into another…');
   await expect(page.getByRole('combobox', { name: /^Category: / })).toBeFocused();
@@ -244,21 +251,98 @@ test('the keyboard goes on from the nearest category when one is gone', async ({
   await page.getByRole('button', { name: 'Merge', exact: true }).press('Enter');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(actions(page, 'Tools')).toHaveCount(0);
-  await expect(actions(page, 'Seeds')).toBeFocused();
+  await expectKeyboardOn(page, 'Seeds');
 
   await page.getByRole('button', { name: 'What is under Allotment' }).click();
   await expect(actions(page, 'Seeds')).toHaveCount(0);
   await act(page, 'Shed', 'Move elsewhere…');
   await pick(page, /^Under: /, 'allotment', /^Allotment/);
   await page.getByRole('button', { name: 'Move', exact: true }).press('Enter');
-  await expect(actions(page, 'Shed'), 'which unfolds its new place').toBeFocused();
+  await expectKeyboardOn(page, 'Shed');
   await expect.poll(shown).toEqual(['Allotment', 'Seeds', 'Shed']);
 
   await drop('Shed');
-  await expect(actions(page, 'Seeds')).toBeFocused();
+  await expectKeyboardOn(page, 'Seeds');
   await drop('Allotment');
-  await expect(actions(page, 'Seeds'), 'which moved up into its place').toBeFocused();
+  await expectKeyboardOn(page, 'Seeds');
   await drop('Seeds');
+});
+
+test('the tree is one Tab stop, and its keys reach every row and action', async ({
+  page,
+  freshApp,
+}) => {
+  await open(page, freshApp.url);
+  const tree = page.getByRole('treegrid', { name: 'Categories' });
+  const active = tree.locator('tr[data-active]');
+  const row = (name: string) => tree.getByRole('row').filter({ has: actions(page, name) });
+  const press = (key: string) => page.keyboard.press(key);
+
+  await page.getByRole('searchbox', { name: 'Search categories' }).focus();
+  await press('Tab');
+  await expect(tree, 'the next stop').toBeFocused();
+  await expect(active).toHaveCount(1);
+  await press('Tab');
+  expect(await tree.evaluate((element) => element.contains(document.activeElement))).toBe(false);
+  await press('Shift+Tab');
+  await expect(tree).toBeFocused();
+  await press('Shift+Tab');
+  await expect(page.getByRole('searchbox', { name: 'Search categories' })).toBeFocused();
+  await press('Tab');
+
+  const names = await order(page);
+  await press('Home');
+  await expect(active).toContainText(names[0] ?? '');
+  await press('End');
+  await expect(active).toContainText(names.at(-1) ?? '');
+  await expect(active).toBeInViewport({ ratio: 1 });
+  await press('Home');
+  const food = names.indexOf('Food and drink');
+  for (let step = 0; step < food; step += 1) await press('ArrowDown');
+  await expect(active).toContainText('Food and drink');
+  await expect(active).toBeInViewport({ ratio: 1 });
+  await expect(active).toHaveAttribute('aria-expanded', 'true');
+  await expect(active).toHaveAttribute('aria-level', '1');
+  const mark = await active
+    .locator('td')
+    .first()
+    .evaluate((cell) => getComputedStyle(cell).boxShadow);
+  expect(mark, 'which shows where it is').not.toBe('none');
+  await press('ArrowLeft');
+  await expect(active).toHaveAttribute('aria-expanded', 'false');
+  await expect(actions(page, 'Groceries')).toHaveCount(0);
+  await press('ArrowRight');
+  await expect(row('Groceries')).toHaveAttribute('aria-level', '2');
+  await press('ArrowDown');
+  const child = (await active.getAttribute('data-row')) ?? '';
+  await press('ArrowLeft');
+  await expect(active, 'the one it is under').toContainText('Food and drink');
+  await press('ArrowDown');
+
+  // Leaving and coming back keeps the place.
+  await press('Shift+Tab');
+  await press('Tab');
+  await expect(active).toHaveAttribute('data-row', child);
+  await expect(active).toBeInViewport({ ratio: 1 });
+
+  // The menu by its key, a move with it, and the table has the focus again, on the same category.
+  const moved = names[food + 1] ?? '';
+  await press('m');
+  const down = page.getByRole('menuitem', { name: 'Move down' });
+  await expect(down).toBeEnabled();
+  await down.press('Enter');
+  await expect.poll(async () => (await order(page)).indexOf(moved)).toBeGreaterThan(food + 1);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(tree).toBeFocused();
+  await expect(active).toHaveAttribute('data-row', child);
+  await press('m');
+  await page.getByRole('menuitem', { name: 'Edit…' }).press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Edit category' })).toBeVisible();
+  await press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(tree).toBeFocused();
+  await press('t');
+  await expect(page).toHaveURL(`${freshApp.url}/transactions?category=${child}`);
 });
 
 test('a category moves up and elsewhere, and the keyboard stays with it', async ({
@@ -269,13 +353,13 @@ test('a category moves up and elsewhere, and the keyboard stays with it', async 
   const place = async (name: string) => (await order(page)).indexOf(name);
   await act(page, 'Dining', 'Move up');
   await expect.poll(async () => (await place('Groceries')) - (await place('Dining'))).toBe(1);
-  await expect(actions(page, 'Dining')).toBeFocused();
+  await expectKeyboardOn(page, 'Dining');
 
   await act(page, 'Dining', 'Move elsewhere…');
   await pick(page, /^Under: /, 'fun', /^Fun/);
   await page.getByRole('button', { name: 'Move', exact: true }).press('Enter');
   await expect.poll(async () => (await place('Dining')) - (await place('Fun'))).toBeGreaterThan(0);
-  await expect(actions(page, 'Dining')).toBeFocused();
+  await expectKeyboardOn(page, 'Dining');
 });
 
 test('a long list has a search, and shows a new category where it is', async ({
@@ -294,7 +378,7 @@ test('a long list has a search, and shows a new category where it is', async ({
   await form.getByRole('button', { name: 'Add category' }).click();
   await expect(form).toHaveCount(0);
   await expect(page.getByText('“Zebra crossing” is added')).toBeVisible();
-  await expect(actions(page, 'Zebra crossing')).toBeFocused();
+  await expectKeyboardOn(page, 'Zebra crossing');
   await expect(actions(page, 'Zebra crossing')).toBeInViewport({ ratio: 1 });
 
   // One step, however many there are above it.
@@ -302,11 +386,11 @@ test('a long list has a search, and shows a new category where it is', async ({
   await act(page, 'Zebra crossing', 'Move to top');
   await placed;
   await expect.poll(async () => (await order(page)).indexOf('Zebra crossing')).toBeLessThan(10);
-  await expect(actions(page, 'Zebra crossing')).toBeFocused();
+  await expectKeyboardOn(page, 'Zebra crossing');
   await expect(actions(page, 'Zebra crossing')).toBeInViewport({ ratio: 1 });
   await act(page, 'Zebra crossing', 'Move to bottom');
   await expect.poll(async () => (await order(page)).indexOf('Zebra crossing')).toBeGreaterThan(40);
-  await expect(actions(page, 'Zebra crossing')).toBeFocused();
+  await expectKeyboardOn(page, 'Zebra crossing');
   await expect(actions(page, 'Zebra crossing')).toBeInViewport({ ratio: 1 });
 
   const field = page.getByRole('searchbox', { name: 'Search categories' });
@@ -345,7 +429,7 @@ test('hiding a category says what still puts transactions there', async ({ page,
   await expect(question).toContainText('1 rule and 1 payee still point at it');
   await question.getByRole('button', { name: 'Hide' }).press('Enter');
   await expect(question).toHaveCount(0);
-  await expect(page.getByRole('listitem').filter({ hasText: /^QA Top/ })).toContainText('Hidden');
+  await expect(page.getByRole('row').filter({ hasText: /^QA Top/ })).toContainText('Hidden');
   await expect(actions(page, 'QA Top')).toBeFocused();
 
   await page.goto(`${freshApp.url}/settings/rules`);
