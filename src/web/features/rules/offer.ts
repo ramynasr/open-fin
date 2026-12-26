@@ -98,7 +98,8 @@ function confirm(offer: Tried, { payee, category, lookup }: Names) {
 function focusTable() {
   if (document.querySelector('[role=dialog]')) return;
   document
-    .querySelector<HTMLElement>('[role=grid], [role=treegrid]')
+    // The grid of a chart takes no focus itself, only its figures do.
+    .querySelector<HTMLElement>('[role=grid][tabindex], [role=treegrid][tabindex]')
     ?.focus({ preventScroll: true });
 }
 
