@@ -74,13 +74,36 @@ it('deletes several without transactions at once, and none when one has some', a
   expect(await call('POST', '/delete', { ids: [one, used] })).toMatchObject({
     status: 409,
     body: {
-      error: { code: 'in_use', message: '“Used” has transactions, so it is not deleted here' },
+      error: { code: 'in_use', message: '“Used” has transactions by now, so none is deleted' },
     },
   });
   expect(await list()).toHaveLength(3);
   expect((await call('POST', '/delete', { ids: [] })).status).toBe(400);
   expect((await call('POST', '/delete', { ids: [one, two] })).status).toBe(204);
   expect((await list()).map(({ name }) => name)).toEqual(['Used']);
+});
+
+it('deletes payees as unused only while nothing uses them', async () => {
+  const [free, ruled, binned] = ['Free', 'Ruled', 'Binned'].map((name) => addPayee(db, name).id);
+  const actions = { payeeName: 'Ruled' };
+  db.insert(rules).values({ name: 'R', conditions: {}, actions }).run();
+  const { id } = spend(binned as string);
+  db.update(transactions).set({ deletedAt: 'x' }).where(eq(transactions.id, id)).run();
+  for (const [used, name] of [
+    [ruled, 'Ruled'],
+    [binned, 'Binned'],
+  ]) {
+    expect(await call('POST', '/delete', { ids: [free, used], onlyUnused: true })).toMatchObject({
+      status: 409,
+      body: {
+        error: { code: 'in_use', message: `“${name}” is in use by now, so none is deleted` },
+      },
+    });
+  }
+  expect(await list()).toHaveLength(3);
+  expect(db.select().from(rules).get()?.actions).toEqual(actions);
+  expect((await call('POST', '/delete', { ids: [free], onlyUnused: true })).status).toBe(204);
+  expect((await call('POST', '/delete', { ids: [ruled] })).status, 'when that was said').toBe(204);
 });
 
 it('renames a payee, also in the rules that give it', async () => {

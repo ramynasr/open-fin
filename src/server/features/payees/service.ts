@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { categories, payees } from '../../../db/schema/index.ts';
 import { named, nameKey } from '../../../shared/names.ts';
-import type { PayeeItem, PayeeUpdate } from '../../../shared/payees.ts';
+import type { PayeeItem, PayeesDelete, PayeeUpdate } from '../../../shared/payees.ts';
 import type { AdjustedFilter, MergeRequest, Usage } from '../../../shared/records.ts';
 import { fail } from '../../lib/errors.ts';
 import { refuseTakenName } from '../../lib/names.ts';
@@ -94,12 +94,13 @@ export function replacePayees(
 }
 
 /** Deletes payees that no transaction has, except in the bin. Returns the ids as `replacePayees`. */
-export function deletePayees(db: Db, ids: string[]): string[] {
+export function deletePayees(db: Db, { ids, onlyUnused }: PayeesDelete): string[] {
   return db.transaction((tx) => {
-    const uses = countByPayee(tx);
+    const uses = onlyUnused ? usedPayees(tx) : countByPayee(tx);
     const used = ids.find((id) => uses.has(id));
     if (used) {
-      const message = `“${find(tx, used).name}” has transactions, so it is not deleted here`;
+      const why = onlyUnused ? 'is in use' : 'has transactions';
+      const message = `“${find(tx, used).name}” ${why} by now, so none is deleted`;
       fail(409, message, { code: 'in_use' });
     }
     return replacePayees(tx, [...new Set(ids)]);

@@ -336,7 +336,11 @@ describe('deleting several', () => {
     fireEvent.click(question.getByRole('button', { name: 'Delete 2 payees' }));
     await waitFor(() =>
       expect(changes).toEqual([
-        { method: 'POST', path: '/api/payees/delete', body: { ids: [kiosk, testId(43)] } },
+        {
+          method: 'POST',
+          path: '/api/payees/delete',
+          body: { ids: [kiosk, testId(43)], onlyUnused: false },
+        },
       ]),
     );
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -355,10 +359,59 @@ describe('deleting several', () => {
     const question = within(await screen.findByRole('dialog', { name: 'Delete 2 unused payees?' }));
     expect(question.getByText('Quiet Kiosk, Umbrella Stand')).toBeTruthy();
     fireEvent.click(question.getByRole('button', { name: 'Delete 2 payees' }));
-    await waitFor(() => expect(changes).toMatchObject([{ body: { ids: [kiosk, testId(44)] } }]));
+    const body = { ids: [kiosk, testId(44)], onlyUnused: true };
+    await waitFor(() => expect(changes).toMatchObject([{ body }]));
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'Delete unused payees…' })).toBeNull(),
     );
+  });
+
+  it('shows what is left when one came into use meanwhile', async () => {
+    let rows = [...list, payee(44, 'Umbrella Stand')];
+    const message = '“Quiet Kiosk” is in use by now, so none is deleted';
+    const changes = openPage('/settings/payees', ({ method }) => {
+      if (method === 'GET') return rows;
+      if (changes.length > 1) return null;
+      rows = rows.map((row) => (row.id === kiosk ? { ...row, isUsed: true } : row));
+      return refusal(409, 'in_use', message);
+    });
+    await screen.findByText('Quiet Kiosk');
+    press('Delete unused payees…');
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete 2 payees' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(message);
+    const question = within(await screen.findByRole('dialog', { name: 'Delete 1 unused payee?' }));
+    expect(question.queryByText(/^Quiet Kiosk/)).toBeNull();
+    fireEvent.click(question.getByRole('button', { name: 'Delete 1 payee' }));
+    await waitFor(() => expect(changes[1]?.body).toEqual({ ids: [testId(44)], onlyUnused: true }));
+  });
+
+  it('says of a chosen one that it came into use, and asks again', async () => {
+    let rows = list;
+    openPage('/settings/payees', ({ method }) => {
+      if (method === 'GET') return rows;
+      rows = list.map((row) => (row.id === kiosk ? { ...row, isUsed: true } : row));
+      return refusal(409, 'in_use', 'It is in use by now');
+    });
+    await screen.findByText('Quiet Kiosk');
+    select('Quiet Kiosk');
+    press('Delete…');
+    expect(await screen.findByText(/^Nothing uses it\./)).toBeTruthy();
+    press('Delete 1 payee');
+    expect(await screen.findByText(/^It is still used elsewhere/)).toBeTruthy();
+    expect(screen.queryByText(/^Nothing uses it\./)).toBeNull();
+  });
+
+  it('says how many have a default category, which goes too', async () => {
+    const defaultCategoryId = testId(11);
+    open({}, () => [
+      ...list,
+      payee(43, 'Tyre Barn', { defaultCategoryId }),
+      payee(44, 'Umbrella Stand', { defaultCategoryId }),
+    ]);
+    await screen.findByText('Quiet Kiosk');
+    press('Delete unused payees…');
+    const question = within(await screen.findByRole('dialog', { name: 'Delete 3 unused payees?' }));
+    expect(question.getByText('2 of them have a default category, which goes too.')).toBeTruthy();
   });
 });
 

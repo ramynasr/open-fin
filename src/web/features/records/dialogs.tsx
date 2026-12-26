@@ -190,20 +190,28 @@ export function DeleteDialog(props: DeleteDialogProps) {
 interface DeleteManyDialogProps extends DialogProps {
   feature: Exclude<RecordFeature, 'categories'>;
   /** None of them has a transaction. */
-  records: { id: string; name: string; isUsed?: boolean }[];
+  records: { id: string; name: string; isUsed?: boolean; defaultCategoryId?: string | null }[];
   /** They are all that nothing uses, and nobody chose them one by one. */
   isUnused: boolean;
-  remove: (ids: string[]) => Promise<unknown>;
+  remove: (ids: string[], onlyUnused: boolean) => Promise<unknown>;
+  /** The records are not as the dialog has them any more. */
+  onRefused: () => void;
   onDeleted: (ids: string[]) => void;
 }
 
 /** Asks before several records without transactions are deleted. */
 export function DeleteManyDialog(props: DeleteManyDialogProps) {
-  const { feature, records, isUnused, remove, onDeleted, open, onOpenChange } = props;
+  const { feature, records, isUnused, remove, onRefused, onDeleted, open, onOpenChange } = props;
   const ids = records.map(({ id }) => id);
   const noun = nouns[feature];
   const all = plural(records.length, noun);
   const used = records.filter(({ isUsed }) => isUsed).length;
+  const filing = records.filter(({ defaultCategoryId }) => defaultCategoryId).length;
+  /** For example "2 of them have". */
+  const some = (count: number, one: string, many: string) =>
+    records.length === 1
+      ? `It ${one}`
+      : `${count.toLocaleString('en-CA')} of them ${count === 1 ? one : many}`;
   const change = useRecordChange(feature, () => {
     toast.success(`${all} ${records.length === 1 ? 'is' : 'are'} deleted`);
     onOpenChange(false);
@@ -218,18 +226,17 @@ export function DeleteManyDialog(props: DeleteManyDialogProps) {
       destructive
       pending={change.isPending}
       errors={change.error ? [change.error.message] : []}
-      onSubmit={() => change.mutate(() => remove(ids))}
+      submitDisabled={records.length === 0}
+      onSubmit={() => change.mutate(() => remove(ids, used === 0), { onError: onRefused })}
     >
       <p className="line-clamp-4 wrap-anywhere">{records.map(({ name }) => name).join(', ')}</p>
       {used > 0 && (
         <p>
-          {records.length === 1
-            ? 'It is'
-            : `${used.toLocaleString('en-CA')} of them ${used === 1 ? 'is' : 'are'}`}{' '}
-          still used elsewhere, for example by a rule, something recurring or a deleted transaction,
-          which goes on without a {noun}.
+          {some(used, 'is', 'are')} still used elsewhere, for example by a rule, something recurring
+          or a deleted transaction, which goes on without a {noun}.
         </p>
       )}
+      {filing > 0 && <p>{some(filing, 'has', 'have')} a default category, which goes too.</p>}
       <p>
         {used === 0 && `Nothing uses ${records.length === 1 ? 'it' : 'them'}. `}This cannot be
         undone.

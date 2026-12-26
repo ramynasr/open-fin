@@ -33,6 +33,7 @@ interface ListedRecord {
   usageCount: number;
   /** Whether anything has it, also without a transaction. Goes with `removeMany`. */
   isUsed?: boolean;
+  defaultCategoryId?: string | null;
 }
 
 interface RecordListProps<T extends ListedRecord> {
@@ -48,8 +49,11 @@ interface RecordListProps<T extends ListedRecord> {
   filterFor: (id: string) => Filter;
   usage: (id: string) => Promise<Usage>;
   remove: (id: string) => Promise<unknown>;
-  /** Deletes records without transactions together, for lists that fill up by themselves. */
-  removeMany?: (ids: string[]) => Promise<unknown>;
+  /**
+   * Deletes records without transactions together, for lists that fill up by themselves. With
+   * `onlyUnused` it has to refuse when anything uses one of them by now.
+   */
+  removeMany?: (ids: string[], onlyUnused: boolean) => Promise<unknown>;
   merge: (fromIds: string[], toId: string) => Promise<unknown>;
   /** Offers the records it is given true for. */
   picker: (props: TargetPickerProps, offers: (record: { id: string }) => boolean) => ReactNode;
@@ -194,6 +198,13 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
   const chosen = rows.filter(({ id }) => existing.kind === 'rows' && existing.ids.has(id));
   // Of the whole list, whatever is searched for.
   const unused = removeMany ? (data?.filter(({ isUsed }) => !isUsed) ?? []) : [];
+  /** As the list is now, and as it was once the dialog fades out. */
+  function toDelete({ records, isUnused }: { records: T[]; isUnused: boolean }) {
+    if (!dialogProps.open) return records;
+    if (isUnused) return unused;
+    const ids = new Set(records.map(({ id }) => id));
+    return data?.filter(({ id, usageCount }) => ids.has(id) && usageCount === 0) ?? [];
+  }
   const merging = shown?.name === 'merge' ? shown.records : [];
   const mergingIds = merging.map(({ id }) => id);
   const isOne = merging.length === 1;
@@ -317,9 +328,10 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
           key={key}
           {...dialogProps}
           feature={feature}
-          records={shown.records}
+          records={toDelete(shown)}
           isUnused={shown.isUnused}
           remove={removeMany}
+          onRefused={refetch}
           onDeleted={handleGone}
         />
       )}

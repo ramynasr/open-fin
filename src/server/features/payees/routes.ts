@@ -20,7 +20,7 @@ export const payeesRoutes = new Hono()
   })
   .post('/delete', validate('json', payeesDelete), async (c) => {
     const { db } = c.var;
-    await emitChanged(db, deletePayees(db, c.req.valid('json').ids));
+    await emitChanged(db, deletePayees(db, c.req.valid('json')));
     return c.body(null, 204);
   })
   .patch('/:id', param, validate('json', payeeUpdate), (c) => {

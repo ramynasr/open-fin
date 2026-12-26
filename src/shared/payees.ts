@@ -19,7 +19,12 @@ export const payeeUpdate = z
 export type PayeeUpdate = z.infer<typeof payeeUpdate>;
 
 /** Payees without transactions, to delete together. */
-export const payeesDelete = z.strictObject({ ids: z.array(idSchema).min(1) });
+export const payeesDelete = z.strictObject({
+  ids: z.array(idSchema).min(1),
+  /** The owner was told that nothing uses them, so none goes when that is no longer so. */
+  onlyUnused: z.boolean().default(false),
+});
+export type PayeesDelete = z.infer<typeof payeesDelete>;
 
 export interface PayeeItem extends PayeeRef {
   /** Whether anything has it: a transaction, also a deleted one, a rule, something recurring, … */

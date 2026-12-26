@@ -9,7 +9,8 @@ export const payeesQuery = featureQuery({
 });
 
 /** Of those without transactions. */
-export const deletePayees = (ids: string[]) => send(api.payees.delete.$post({ json: { ids } }));
+export const deletePayees = (ids: string[], onlyUnused: boolean) =>
+  send(api.payees.delete.$post({ json: { ids, onlyUnused } }));
 
 export const mergePayees = (fromIds: string[], toId: string) =>
   send(api.payees.merge.$post({ json: { fromIds, toId } }));
