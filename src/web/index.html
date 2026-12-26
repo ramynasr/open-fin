@@ -2,11 +2,18 @@
 <html lang="en-CA">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <!-- Until a page has its own, which React puts before this one. -->
     <title>Open Fin</title>
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- iOS prefers this one to the icons of the manifest, and rounds its corners itself. -->
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- For when iOS cannot have the manifest: the title above changes with the page. -->
+    <meta name="apple-mobile-web-app-title" content="Open Fin" />
+    <!-- What is around the page has the colour of the bar at its top, --sidebar in app.css. -->
+    <meta name="theme-color" content="#dde7e8" data-light="#dde7e8" data-dark="#0b1a21" />
     <script>
       // Set the theme before the first paint. Later changes go through lib/theme.ts.
       var root = document.documentElement;
@@ -15,7 +22,10 @@
         saved = localStorage.getItem('openfin.theme');
       } catch {} // Storage may be blocked.
       var systemIsDark = matchMedia('(prefers-color-scheme: dark)').matches;
-      root.classList.toggle('dark', saved === 'dark' || (saved !== 'light' && systemIsDark));
+      var isDark = saved === 'dark' || (saved !== 'light' && systemIsDark);
+      root.classList.toggle('dark', isDark);
+      var around = document.querySelector('meta[name="theme-color"]');
+      around.content = isDark ? around.dataset.dark : around.dataset.light;
       if (!saved) {
         // Another browser may have chosen one: show nothing until the server says so, or takes too long.
         root.classList.add('theme-unknown');

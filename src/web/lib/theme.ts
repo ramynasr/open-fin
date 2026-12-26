@@ -16,7 +16,11 @@ let choice = (readStored(STORAGE_KEY) ?? 'system') as ThemeChoice;
 systemIsDark.addEventListener('change', () => applyChoice());
 
 function applyChoice() {
-  root.classList.toggle('dark', choice === 'system' ? systemIsDark.matches : choice === 'dark');
+  const isDark = choice === 'system' ? systemIsDark.matches : choice === 'dark';
+  root.classList.toggle('dark', isDark);
+  // What the phone or the window shows around the page. index.html has both colours.
+  const around = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (around) around.content = (isDark ? around.dataset.dark : around.dataset.light) ?? '';
   for (const listener of listeners) listener();
 }
 
