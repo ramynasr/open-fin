@@ -22,6 +22,48 @@
 }
 
 /*
+ * What a finger can press. On a touch screen buttons and fields are 40 px high (`--tap`, which a
+ * table lowers to the height of its rows); a mouse keeps the smaller look. Where a control has to stay
+ * small, the area around it answers as well: `tap-area` for a mark or an icon, `tap-text` for a link in
+ * text, which takes no more room than its words.
+ */
+@utility tap-high {
+  @media (pointer: coarse) {
+    min-height: var(--tap, 2.5rem);
+  }
+}
+
+@utility tap-square {
+  @media (pointer: coarse) {
+    min-width: var(--tap, 2.5rem);
+    min-height: var(--tap, 2.5rem);
+  }
+}
+
+/* For an element with a position. The area is centred on it, `--tap` high and `--tap-width` wide. */
+@utility tap-area {
+  @media (pointer: coarse) {
+    &::after {
+      position: absolute;
+      inset: auto;
+      top: 50%;
+      left: 50%;
+      width: max(100%, var(--tap-width, var(--tap, 2.5rem)));
+      height: max(100%, var(--tap, 2.5rem));
+      translate: -50% -50%;
+      content: "";
+    }
+  }
+}
+
+@utility tap-text {
+  @media (pointer: coarse) {
+    margin: -0.375rem;
+    padding: 0.375rem;
+  }
+}
+
+/*
  * Palette: harbour water and overcast sky, with one buoy-yellow signal kept for the fin.
  * Money in is green; money out stays in ink because most rows are money out.
  */

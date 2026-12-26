@@ -111,7 +111,7 @@ function TrackerCard({
             <Link
               to="/trackers/$trackerId"
               params={{ trackerId: id }}
-              className="rounded-sm underline decoration-input underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="tap-text rounded-sm underline decoration-input underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               {name}
             </Link>

@@ -102,7 +102,7 @@ function ItemPage({ item, reference }: { item: DetailItem; reference: Reference 
           Part of{' '}
           <Link
             {...detailLink({ ...target, key: parent.id })}
-            className="rounded-sm font-medium text-foreground underline decoration-input underline-offset-3 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring"
+            className="tap-text rounded-sm font-medium text-foreground underline decoration-input underline-offset-3 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring"
           >
             {parent.name}
           </Link>
@@ -206,7 +206,7 @@ function DetailControls({ state, type, isTypeFixed, onChange }: DetailControlsPr
           </Setting>
         )}
         {/* biome-ignore lint/a11y/noLabelWithoutControl: the switch is the control */}
-        <label className="flex h-8 cursor-pointer items-center gap-2">
+        <label className="flex h-8 tap-high cursor-pointer items-center gap-2">
           <Switch
             checked={state.excluded === 'show'}
             onCheckedChange={(isOn) => set({ excluded: isOn ? 'show' : undefined })}

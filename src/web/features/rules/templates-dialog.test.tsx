@@ -131,7 +131,7 @@ it('adds those that are picked with one request, also after a double press', asy
   expect(screen.getByText('2 rules added')).toBeTruthy();
   // The button is another one by then, as these were the first rules.
   await screen.findByRole('grid', { name: 'Rules' });
-  expect(await screen.findByRole('switch', { name: 'Pay is on' })).toBeTruthy();
+  expect(await screen.findByRole('switch', { name: 'Use Pay' })).toBeTruthy();
   await waitFor(() =>
     expect(document.activeElement).toBe(
       screen.getByRole('button', { name: 'Add from templates…' }),

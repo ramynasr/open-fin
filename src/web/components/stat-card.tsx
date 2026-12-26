@@ -29,7 +29,7 @@ export function StatCard({ label, value, delta, trend, link }: StatCardProps) {
           label
         )}
       </div>
-      <div className="-m-1 truncate p-1 text-2xl font-semibold proportional-nums font-stretch-[108%]">
+      <div className="-m-2 truncate p-2 text-2xl font-semibold proportional-nums font-stretch-[108%]">
         {value}
       </div>
       {delta && <DeltaBadge {...delta} />}

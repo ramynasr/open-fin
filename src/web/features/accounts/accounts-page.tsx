@@ -226,7 +226,7 @@ function NameLink({ account: { id, name, closed, hidden } }: { account: Account 
       <Link
         to="/accounts/$accountId"
         params={{ accountId: id }}
-        className="truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className="tap-text truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         {name}
       </Link>

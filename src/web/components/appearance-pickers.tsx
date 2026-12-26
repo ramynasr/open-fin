@@ -21,7 +21,7 @@ export function ColorSwatchPicker(props: PickerProps<SwatchKey>) {
       {...props}
       options={swatches}
       className="flex flex-wrap gap-1"
-      tileClassName="size-9 rounded-full border-2 border-transparent hover:border-border has-checked:border-foreground"
+      tileClassName="size-9 tap-square rounded-full border-2 border-transparent hover:border-border has-checked:border-foreground"
     />
   );
 }
@@ -39,7 +39,7 @@ export function IconPicker(props: PickerProps<string>) {
       {...props}
       options={icons}
       className="grid max-h-56 grid-cols-[repeat(auto-fill,minmax(2.25rem,1fr))] gap-1 overflow-y-auto p-0.5"
-      tileClassName="h-9 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground has-checked:bg-primary has-checked:text-primary-foreground"
+      tileClassName="h-9 tap-high rounded-md text-muted-foreground hover:bg-muted hover:text-foreground has-checked:bg-primary has-checked:text-primary-foreground"
     />
   );
 }

@@ -146,7 +146,7 @@ export function ChartFrame({
                     {onSelect ? (
                       <button
                         type="button"
-                        className="rounded-sm underline underline-offset-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="tap-text rounded-sm underline underline-offset-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         onClick={onSelect}
                       >
                         {text}

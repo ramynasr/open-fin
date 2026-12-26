@@ -56,7 +56,7 @@ export function ConnectionsPage() {
             <p className="max-w-prose text-muted-foreground">
               The first rows of each account wait here until you have checked them. After that, what
               a sync brings is added to your accounts by itself. You can undo each time under{' '}
-              <Link to="/settings/import" className="underline underline-offset-4">
+              <Link to="/settings/import" className="tap-text underline underline-offset-4">
                 Import
               </Link>
               .

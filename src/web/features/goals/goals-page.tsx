@@ -123,11 +123,11 @@ function GoalTile({ goal, onAsk }: { goal: Goal; onAsk: AskGoal }) {
     <li aria-label={name} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4">
       <div className="flex items-start gap-2">
         <div className="mr-auto min-w-0 space-y-1.5">
-          <h3 className="truncate text-base">
+          <h3 className="flex text-base">
             <Link
               to="/goals/$goalId"
               params={{ goalId: id }}
-              className="rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+              className="tap-text min-w-0 truncate rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
             >
               {name}
             </Link>

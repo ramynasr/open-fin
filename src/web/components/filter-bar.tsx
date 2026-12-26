@@ -471,7 +471,7 @@ function CheckField(props: {
 }) {
   return (
     // biome-ignore lint/a11y/noLabelWithoutControl: the checkbox brings its own input
-    <label className="flex min-h-8 items-center gap-2">
+    <label className="flex min-h-8 tap-high items-center gap-2">
       <Checkbox
         aria-label={props.name ?? props.label}
         checked={props.checked}

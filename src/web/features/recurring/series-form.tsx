@@ -482,7 +482,7 @@ export function SeriesForm({ series, found, ...dialog }: SeriesFormProps) {
         <div className="space-y-1">
           {exclusionFields.map((name) => (
             // biome-ignore lint/a11y/noLabelWithoutControl: the switch brings its own input
-            <label key={name} className="flex min-h-9 items-center gap-3">
+            <label key={name} className="flex min-h-9 tap-high items-center gap-3">
               <Switch
                 aria-label={exclusionLabels[name]}
                 checked={watch(name)}

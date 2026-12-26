@@ -186,7 +186,7 @@ export function RulesPage() {
 
   const renderSwitch = (rule: RuleItem) => (
     <Switch
-      aria-label={`${ruleTitle(rule, lookup)} is on`}
+      aria-label={`Use ${ruleTitle(rule, lookup)}`}
       // Like everything in the table it has a key, and is no Tab stop.
       tabIndex={-1}
       aria-keyshortcuts="O"

@@ -119,7 +119,7 @@ export function SavedReportsPage() {
         renderCard={(report) => (
           <div className="flex items-center gap-2">
             <div className="min-w-0 flex-1">
-              <div className="truncate font-medium">{nameCell(report)}</div>
+              <div className="flex font-medium">{nameCell(report)}</div>
               <div className="text-xs text-muted-foreground">
                 {report.config
                   ? `${describeReport(report.config)}. ${datesOf(report)}`
@@ -139,12 +139,12 @@ const nameCell = ({ id, name, config }: SavedReport) =>
     <Link
       to="/reports"
       search={searchFor(config, id)}
-      className="rounded-sm underline decoration-input underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      className="tap-text min-w-0 truncate rounded-sm underline decoration-input underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring"
     >
       {name}
     </Link>
   ) : (
-    name
+    <span className="min-w-0 truncate">{name}</span>
   );
 
 function Actions({ report }: { report: SavedReport }) {

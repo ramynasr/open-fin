@@ -89,7 +89,7 @@ function Imports({ imports }: { imports: SyncLink['importedOtherwise'] }) {
             <Link
               to="/settings/import/$importId"
               params={{ importId: id }}
-              className="underline underline-offset-4"
+              className="tap-text underline underline-offset-4"
             >
               Import of {committedAt ? formatMoment(committedAt) : 'an unknown day'}
             </Link>

@@ -222,7 +222,7 @@ interface ChoiceProps {
 function Choice({ ref, error, legend, candidates, currency, lineId, onChange }: ChoiceProps) {
   const name = useId();
   const option = (id: string | null, content: ReactNode) => (
-    <label key={id ?? none} className="flex min-h-9 items-center gap-2.5">
+    <label key={id ?? none} className="flex min-h-9 tap-high items-center gap-2.5">
       <input
         type="radio"
         name={name}

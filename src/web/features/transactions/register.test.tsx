@@ -203,7 +203,7 @@ it('says when only a part of a split is counted', async () => {
   const line = await rowOf('Harbour Bakery');
   expect(within(line).getByText('Split: Groceries, Fuel')).toBeTruthy();
   expect(within(line).getByText('-$6.00')).toBeTruthy();
-  expect(within(line).getByTitle(/The whole split is -\$9\.00/)).toBeTruthy();
+  expect(within(line).getByTitle(/The whole split is -\$9\.00/).textContent).toBe('part -$6.00');
   const whole = await rowOf('Whole');
   expect(within(whole).getByText('-$9.00')).toBeTruthy();
   expect(within(whole).queryByTitle(/whole split/)).toBeNull();
@@ -228,10 +228,13 @@ it('opens a split into its parts, and says which of them do not count', async ()
   expect(within(first).getByText('Groceries')).toBeTruthy();
   expect(within(first).getByText('-$6.00')).toBeTruthy();
   expect(within(first).queryByText('Everyday')).toBeNull();
-  const second = await rowOf('For the drive');
-  for (const text of ['Fuel', '-$3.00', 'Cottage', 'does not count here']) {
+  const second = await rowOf('For the drive,');
+  for (const text of ['Fuel', '-$3.00', 'Cottage']) {
     expect(within(second).getByText(text)).toBeTruthy();
   }
+  // As a screen reader says it, with a pause between the two.
+  const payee = { name: 'For the drive, does not count here' };
+  expect(within(second).getByRole('cell', payee)).toBeTruthy();
   // The parts are edited in the transaction they belong to.
   expect(within(second).queryAllByRole('button')).toEqual([]);
   expect(within(second).queryByRole('checkbox')).toBeNull();
@@ -240,7 +243,7 @@ it('opens a split into its parts, and says which of them do not count', async ()
   expect(sent.filter(({ method }) => method !== 'GET')).toEqual([]);
 
   fireEvent.click(within(line).getByRole('button', { name: /^Hide parts of/ }));
-  expect(screen.queryByText('For the drive')).toBeNull();
+  expect(screen.queryByText('For the drive,')).toBeNull();
 });
 
 it('shows the parts of a split as cards on a phone', async () => {
@@ -251,7 +254,7 @@ it('shows the parts of a split as cards on a phone', async () => {
   fireEvent.click(within(line).getByRole('button', { name: /^Show parts of/ }));
   const second = await rowOf('Fuel');
   expect(within(second).getByText('-$3.00')).toBeTruthy();
-  expect(within(second).getByText('does not count here')).toBeTruthy();
+  expect(second.textContent).toContain('Part 2 of 2, does not count here');
   expect(within(second).queryByText('Harbour Bakery')).toBeNull();
 });
 

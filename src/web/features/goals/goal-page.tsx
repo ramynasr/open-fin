@@ -148,7 +148,7 @@ function Accounts({ goal: { accounts, currency } }: { goal: Goal }) {
               <Link
                 to="/accounts/$accountId"
                 params={{ accountId }}
-                className="rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                className="tap-text rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {names?.find(({ id }) => id === accountId)?.name ?? 'Unknown account'}
               </Link>

@@ -10,7 +10,7 @@ type Due = Extract<ExpectedEvent, { source: 'occurrence' }>;
 export type NameOf = (accountId: string) => string;
 
 const linkLook =
-  'rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring';
+  'tap-text rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring';
 
 /** Where a refund leads to. */
 export const refundLink = { to: '/calendar/refunds', className: linkLook } as const;

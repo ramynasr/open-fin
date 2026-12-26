@@ -61,7 +61,7 @@ export function AttachmentsField({ transactionId }: { transactionId: string }) {
                   <a
                     href={`/api/attachments/${file.id}/file`}
                     download
-                    className="wrap-anywhere underline underline-offset-4"
+                    className="tap-text wrap-anywhere underline underline-offset-4"
                   >
                     {file.fileName}
                   </a>

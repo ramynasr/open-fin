@@ -274,7 +274,7 @@ const BatchLink = ({ batch }: { batch: ImportBatch }) => (
   <Link
     to="/settings/import/$importId"
     params={{ importId: batch.id }}
-    className="block truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+    className="tap-text block truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
   >
     {nameOf(batch)}
   </Link>

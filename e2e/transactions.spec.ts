@@ -100,7 +100,7 @@ test('two categories and a date range add up in the footer', async ({ page, app 
   expect(count).toBeGreaterThan(20);
   await expect(totals(page)).toContainText(`${count} transactions`);
   for (const { currency, net } of expected) {
-    await expect(totals(page)).toContainText(`Net${formatMoney(net, currency)}`);
+    await expect(totals(page)).toContainText(`Net ${formatMoney(net, currency)}`);
   }
 });
 

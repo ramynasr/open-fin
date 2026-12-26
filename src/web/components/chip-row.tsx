@@ -29,7 +29,7 @@ export function ChipRow({ label, chips, onRemove, disabled, children }: ChipRowP
       {chips.map((chip, index) => (
         <span
           key={chip.key}
-          className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-secondary pr-0.5 pl-2.5 text-secondary-foreground"
+          className="inline-flex h-7 max-w-full pointer-coarse:h-9 items-center gap-1.5 rounded-full bg-secondary pr-0.5 pl-2.5 text-secondary-foreground"
         >
           {chip.icon}
           <span className="truncate" title={chip.label}>
@@ -38,7 +38,7 @@ export function ChipRow({ label, chips, onRemove, disabled, children }: ChipRowP
           <button
             type="button"
             aria-label={`Remove ${chip.label}`}
-            className="grid size-6 shrink-0 place-content-center rounded-full outline-none hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+            className="grid size-6 shrink-0 pointer-coarse:size-8 place-content-center rounded-full outline-none hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
             onClick={() => remove(chip.key, index)}
           >
             <X aria-hidden className="size-3.5" />

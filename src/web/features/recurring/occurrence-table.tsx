@@ -92,7 +92,7 @@ export function OccurrenceTable({
               to="/recurring/$seriesId"
               params={{ seriesId: row.seriesId }}
               tabIndex={-1}
-              className="truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              className="tap-text truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
             >
               {row.name}
             </Link>

@@ -38,7 +38,8 @@ export function UsageLink({
       // The register knows these params; see src/shared/filters.ts.
       search={filterToParams(filter) as never}
       aria-label={`${plural(count, 'transaction')} with ${name}`}
-      className="rounded-sm underline decoration-input underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      // Beside the button of the row, so the area for a finger grows the other way.
+      className="rounded-sm underline decoration-input pointer-coarse:-my-3 pointer-coarse:-mr-1.5 pointer-coarse:-ml-5 pointer-coarse:py-3 pointer-coarse:pr-1.5 pointer-coarse:pl-5 underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring"
     >
       {count.toLocaleString('en-CA')}
     </Link>

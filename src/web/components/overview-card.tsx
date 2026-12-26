@@ -9,7 +9,7 @@ import { ErrorState, LoadingState } from './states';
 
 /** A link in the text of a card. */
 export const cardLink =
-  'rounded-sm underline decoration-input underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring';
+  'tap-text rounded-sm underline decoration-input underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring';
 
 /** What every card on the overview is given. */
 export interface CardProps {

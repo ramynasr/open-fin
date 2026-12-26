@@ -23,7 +23,7 @@ export function DrillCell({ onClick, children }: { onClick: () => void; children
     <button
       type="button"
       onClick={onClick}
-      className="rounded-sm underline decoration-input underline-offset-3 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring"
+      className="tap-text rounded-sm underline decoration-input underline-offset-3 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring"
     >
       {children}
     </button>

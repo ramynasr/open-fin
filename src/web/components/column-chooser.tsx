@@ -49,7 +49,7 @@ export function useColumnChooser<C extends ChoosableColumn>(
       <PopoverTrigger render={<Button variant="outline" />}>
         <Columns3 aria-hidden /> Columns
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-52">
+      <PopoverContent align="end" className="max-h-(--available-height) w-52 overflow-y-auto">
         <fieldset className="space-y-0.5">
           <legend className="sr-only">Columns shown</legend>
           {columns
@@ -60,7 +60,7 @@ export function useColumnChooser<C extends ChoosableColumn>(
                 // biome-ignore lint/a11y/noLabelWithoutControl: the checkbox brings its own input
                 <label
                   key={column.id}
-                  className="flex min-h-8 items-center gap-2.5 rounded-md px-1.5 hover:bg-muted"
+                  className="flex min-h-8 tap-high items-center gap-2.5 rounded-md px-1.5 hover:bg-muted"
                 >
                   <Checkbox
                     aria-label={column.header}
