@@ -34,6 +34,7 @@ import { useChange } from '@/web/features/reports/use-change';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { type OwnParams, useUrlFilter } from '@/web/lib/url-filter';
+import { PeriodToCome } from './period-to-come';
 import { useSpending } from './queries';
 import { RunningChart } from './running-chart';
 import { SpendingControls } from './spending-controls';
@@ -74,6 +75,10 @@ export function SpendingPage() {
         on={on}
         since={data?.since ?? null}
         onChange={(filter, own) => change(filter, { ...own, ...nothingOpen })}
+      />
+      <PeriodToCome
+        asked={search.period}
+        shown={spending.isPlaceholderData ? undefined : data?.period}
       />
       {shown ? (
         <div

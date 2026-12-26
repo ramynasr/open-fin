@@ -35,8 +35,11 @@ export function SpendingTable({
   const { currency, groups, total, compared } = section;
   const change = useChange(currency, isPartly, { marksNew: true });
   const money = (amount: number) => <Money amount={amount} currency={currency} />;
-  const shareIn = ({ amount, share }: SpendingGroup) =>
-    income === undefined ? share : income > 0 ? shareOf(amount, income) : null;
+  const shareIn = ({ amount, share }: SpendingGroup) => {
+    // Groups that are no shares of what was spent are none of the income either.
+    if (income === undefined || share === null) return share;
+    return income > 0 ? shareOf(amount, income) : null;
+  };
   const columns: DataColumn<SpendingGroup>[] = [
     { id: 'name', header: heading, value: ({ name }) => name, width: 220, footer: 'Total' },
     {

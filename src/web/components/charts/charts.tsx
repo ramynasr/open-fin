@@ -8,6 +8,7 @@ import {
   PieChart,
   ReferenceLine,
   usePlotArea,
+  useYAxisTicks,
   XAxis,
   YAxis,
 } from 'recharts';
@@ -36,6 +37,8 @@ export interface ChartSelection {
 
 const isBlank = (groups: readonly ChartGroup[]) =>
   groups.every(({ values }) => values.every((value) => value === null));
+const isZero = (groups: readonly ChartGroup[]) =>
+  groups.every(({ values }) => values.every((value) => !value));
 
 /** Series are drawn under their position, because keys and names may hold any text. */
 const toChartData = (periods: readonly ChartPeriod[], groups: readonly ChartGroup[]) =>
@@ -139,11 +142,41 @@ function NameAxis({ names }: { names: readonly string[] }) {
   );
 }
 
+type AxisFormat = Required<Pick<ChartProps, 'formatValue' | 'formatTick'>>;
+
+/**
+ * How to write amounts on the value axis: the short way, unless a step of it has cents. Without them its
+ * labels would be wrong, and two could be the same.
+ */
+function useAxisFormat({ formatValue, formatTick }: AxisFormat) {
+  const hasCents = useYAxisTicks()?.some(({ value }) => value % 100 !== 0);
+  return hasCents ? formatValue : formatTick;
+}
+
+function ValueAxis({ isFlat, ...format }: AxisFormat & { isFlat: boolean }) {
+  return (
+    <YAxis
+      width="auto"
+      tick={tick}
+      tickLine={false}
+      axisLine={false}
+      tickFormatter={useAxisFormat(format)}
+      // There is nothing between two cents.
+      allowDecimals={false}
+      // Nothing but zeros has no other amount to name.
+      ticks={isFlat ? [0] : undefined}
+    />
+  );
+}
+
 /**
  * Axes and grid as a list, because Recharts wants them as direct children of the chart. With `names`,
- * every bar has its own under it.
+ * every bar has its own under it. With `isFlat`, all there is to draw is zero.
  */
-const axes = (formatTick: (value: number) => string, names?: readonly string[]) => [
+const axes = (
+  format: AxisFormat,
+  { names, isFlat = false }: { names?: readonly string[]; isFlat?: boolean } = {},
+) => [
   <CartesianGrid key="grid" vertical={false} stroke="var(--border)" />,
   names ? (
     <NameAxis key="x" names={names} />
@@ -159,14 +192,7 @@ const axes = (formatTick: (value: number) => string, names?: readonly string[]) 
       minTickGap={8}
     />
   ),
-  <YAxis
-    key="y"
-    width="auto"
-    tick={tick}
-    tickLine={false}
-    axisLine={false}
-    tickFormatter={formatTick}
-  />,
+  <ValueAxis key="y" isFlat={isFlat} {...format} />,
   <ReferenceLine key="zero" y={0} stroke="var(--input)" />,
 ];
 
@@ -175,6 +201,32 @@ const axes = (formatTick: (value: number) => string, names?: readonly string[]) 
  * would arrive before the chart knows which period is under it.
  */
 const clickAnywhere = { throttledEvents: ['mousemove', 'touchmove', 'click'] } as const;
+
+/** The line of a target. Its label is written like those of the axis. */
+function TargetLine({
+  target,
+  ...format
+}: AxisFormat & { target: { label: string; value: number } }) {
+  const write = useAxisFormat(format);
+  return (
+    <ReferenceLine
+      y={target.value}
+      ifOverflow="extendDomain"
+      stroke="var(--foreground)"
+      strokeWidth={1.5}
+      strokeDasharray="6 4"
+      label={{
+        value: `${target.label} ${write(target.value)}`,
+        position: 'insideBottomRight',
+        fill: 'var(--foreground)',
+        // An outline in the colour behind the chart, to stay readable across a bar.
+        stroke: 'var(--card)',
+        strokeWidth: 4,
+        paintOrder: 'stroke',
+      }}
+    />
+  );
+}
 
 const cursor = { fill: 'var(--muted)', stroke: 'none', opacity: 0.6 };
 
@@ -230,7 +282,8 @@ export function BarSeries({
   return (
     <ChartFrame
       {...props}
-      isEmpty={isBlank([group])}
+      // With a target, months of nothing still say how far it is.
+      isEmpty={isBlank([group]) || (isZero([group]) && !target?.value)}
       legend={legend}
       headings={[heading, 'Value']}
       rows={[
@@ -267,7 +320,10 @@ export function BarSeries({
             if (activeTooltipIndex != null) select?.(Number(activeTooltipIndex));
           }}
         >
-          {axes(formatTick, named && !legend ? data.map((bar) => bar.label) : undefined)}
+          {axes(
+            { formatValue, formatTick },
+            { names: named && !legend ? data.map((bar) => bar.label) : undefined },
+          )}
           <ChartTooltip cursor={cursor} content={tooltipContent(formatValue)} />
           <Bar
             dataKey="s0"
@@ -276,24 +332,7 @@ export function BarSeries({
             maxBarSize={32}
             isAnimationActive={false}
           />
-          {target && (
-            <ReferenceLine
-              y={target.value}
-              ifOverflow="extendDomain"
-              stroke="var(--foreground)"
-              strokeWidth={1.5}
-              strokeDasharray="6 4"
-              label={{
-                value: `${target.label} ${formatTick(target.value)}`,
-                position: 'insideBottomRight',
-                fill: 'var(--foreground)',
-                // An outline in the colour behind the chart, to stay readable across a bar.
-                stroke: 'var(--card)',
-                strokeWidth: 4,
-                paintOrder: 'stroke',
-              }}
-            />
-          )}
+          {target && <TargetLine target={target} {...{ formatValue, formatTick }} />}
         </BarChart>
       }
     />
@@ -343,13 +382,16 @@ export function StackedBars({
   return (
     <ChartFrame
       {...props}
-      isEmpty={isBlank(stacks)}
+      isEmpty={isZero(stacks)}
       legend={stacks.map(({ key, label }) => ({ key, label, color: colors.get(key) ?? '' }))}
       headings={[heading, ...stacks.map(({ label }) => label)]}
       rows={toTable(periods, stacks, formatValue, onSelect, canSelect)}
       chart={
         <BarChart data={toChartData(periods, stacks)} stackOffset="sign" accessibilityLayer={false}>
-          {axes(formatTick, named ? periods.map((period) => period.label) : undefined)}
+          {axes(
+            { formatValue, formatTick },
+            { names: named ? periods.map((period) => period.label) : undefined },
+          )}
           <ChartTooltip cursor={cursor} content={tooltipContent(formatValue)} />
           {stacks.map((group, index) => (
             <Bar
@@ -389,6 +431,8 @@ export interface LineSeriesProps extends ChartProps {
   lines: readonly ChartGroup[];
   /** Drawn dashed and in grey, so that it reads as background to the others. */
   comparison?: ChartGroup;
+  /** Nothing but zeros is nothing to chart, as for amounts spent. A balance of zero is still one. */
+  isZeroEmpty?: boolean;
   /** A figure in the table also says which line it is of. A click on the drawing is on none. */
   onSelect?: (period: ChartPeriod, line?: ChartGroup) => void;
   /** Leaves out the button of a figure in the table with nothing behind it. */
@@ -400,6 +444,7 @@ export function LineSeries({
   periods,
   lines,
   comparison,
+  isZeroEmpty = false,
   onSelect,
   canSelect,
   ...props
@@ -415,7 +460,7 @@ export function LineSeries({
   return (
     <ChartFrame
       {...props}
-      isEmpty={isBlank(all)}
+      isEmpty={isZeroEmpty ? isZero(all) : isBlank(all)}
       legend={all.length > 1 ? looks : []}
       headings={['Period', ...all.map(({ label }) => label)]}
       rows={toTable(
@@ -436,7 +481,7 @@ export function LineSeries({
             if (period) onSelect?.(period);
           }}
         >
-          {axes(formatTick)}
+          {axes({ formatValue, formatTick }, { isFlat: isZero(all) })}
           <ChartTooltip cursor={{ stroke: 'var(--input)' }} content={tooltipContent(formatValue)} />
           {looks.map(({ key, label, color, dashed, values }, index) => (
             <Line

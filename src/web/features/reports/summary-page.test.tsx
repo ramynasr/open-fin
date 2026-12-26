@@ -453,6 +453,18 @@ describe('a year', () => {
   });
 });
 
+it.each([
+  ['2026-07', '2026-05', 'Months to come are not shown. This is May 2026 in place of Jul 2026.'],
+  ['2027', '2026', 'Years to come are not shown. This is 2026 in place of 2027.'],
+])('puts the current period in the URL for %s, and says so', async (asked, shown, note) => {
+  serve(base);
+  const page = open(`?period=${asked}`);
+  expect(await screen.findByText(note)).toBeTruthy();
+  await waitFor(() => expect(page.search().period).toBe(shown));
+  await settled();
+  expect(screen.getByText(note)).toBeTruthy();
+});
+
 it('is a press away from the reports', async () => {
   serve(base);
   const history = createMemoryHistory({ initialEntries: ['/reports'] });

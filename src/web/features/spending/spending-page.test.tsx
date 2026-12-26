@@ -406,12 +406,23 @@ it('opens the lines of everything else, which has no page and no bar', async () 
 
 it('draws bars for a group below zero, and says why', async () => {
   serve([...base, spent('2026-05-04', -9000, [car])]);
-  open('?view=shares');
+  open('?view=shares&compare=none');
   const shares = await screen.findByRole('figure', { name: 'Spending by category' });
   expect(within(shares).queryByRole('columnheader', { name: 'Share' })).toBeNull();
   expect(
     screen.getByText('Drawn as bars: a group below zero has no share of the whole.'),
   ).toBeTruthy();
+  const grid = await table('Spending by category, CAD');
+  expect(within(grid).getByRole('columnheader', { name: 'Share of total' })).toBeTruthy();
+  expect(grid.textContent).not.toContain('%');
+});
+
+it('gives no share of the income either, once a group is below zero', async () => {
+  serve([...base, earned('2026-05-01', 40000, [pay]), spent('2026-05-04', -9000, [car])]);
+  open('?view=flow&compare=none');
+  const grid = await table('Spending by category, CAD');
+  expect(within(grid).getByRole('columnheader', { name: 'Share of income' })).toBeTruthy();
+  expect(grid.textContent).not.toContain('%');
 });
 
 it('opens the page of a group from the table, with something in the period or not', async () => {
@@ -937,7 +948,7 @@ it('draws the donut of one currency when another has a group below zero', async 
   expect(within(cad).getByRole('columnheader', { name: 'Share' })).toBeTruthy();
 });
 
-it('ignores search params it cannot read, and a period that has not begun', async () => {
+it('ignores search params it cannot read, and shows the current period for one to come', async () => {
   const asked = serve(base);
   open('?period=2026-13&by=account&view=pie&compare=best');
   await card(/^Total spent, May 1 – 17, 2026/);
@@ -948,9 +959,37 @@ it('ignores search params it cannot read, and a period that has not begun', asyn
     new Set([
       '/api/spending?by=category&compare=prior',
       '/api/spending?period=2027-01&by=category&compare=prior',
+      '/api/spending?period=2026-05&by=category&compare=prior',
     ]),
   );
   expect(screen.queryByText(/^Date:/)).toBeNull();
+});
+
+it.each([
+  ['2026-06', '2026-05', 'Months to come are not shown. This is May 2026 in place of Jun 2026.'],
+  ['2026-Q3', '2026-Q2', 'Quarters to come are not shown. This is Q2 2026 in place of Q3 2026.'],
+  ['2027', '2026', 'Years to come are not shown. This is 2026 in place of 2027.'],
+])('puts the current period in the URL for %s, and says so', async (asked, shown, note) => {
+  serve(base);
+  const { search } = open(`?period=${asked}&by=payee`);
+  expect(await screen.findByText(note)).toBeTruthy();
+  await waitFor(() => expect(search()).toMatchObject({ period: shown, by: 'payee' }));
+  await card(/^Total spent, /);
+  expect(screen.getByText(note)).toBeTruthy();
+  // Another period is a choice of its own, and so is this one after it.
+  fireEvent.click(screen.getByRole('button', { name: /^Previous / }));
+  await waitFor(() => expect(screen.queryByText(note)).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: /^Next / }));
+  await waitFor(() => expect(search().period).toBe(shown));
+  expect(screen.queryByText(/to come are not shown/)).toBeNull();
+});
+
+it('says nothing about a period to come when the server is already in it', async () => {
+  serve(base, undefined, '2026-06-01');
+  const { search } = open('?period=2026-06');
+  await card(/^Total spent, Jun 1, 2026/);
+  expect(search().period).toBe('2026-06');
+  expect(screen.queryByText(/to come are not shown/)).toBeNull();
 });
 
 it('says when there is nothing to show, and when it could not be read', async () => {

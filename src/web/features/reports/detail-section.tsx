@@ -226,7 +226,9 @@ function MonthChart({
       color={item.color}
       target={span && average ? { label: 'Average', value: average.amount } : undefined}
       formatValue={(amount) => (isHidden ? hiddenAmount : formatMoney(amount, currency))}
-      formatTick={(amount) => (isHidden ? '••' : formatMoney(amount, currency, { cents: false }))}
+      formatTick={(amount) =>
+        isHidden ? hiddenAmount : formatMoney(amount, currency, { cents: false })
+      }
       onSelect={({ key }) => onSelect(key)}
       canSelect={({ key }) => figures[months.indexOf(key)] != null}
       className="h-64"

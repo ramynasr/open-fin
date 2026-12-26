@@ -312,6 +312,13 @@ describe('a payee, a tag, or none', () => {
     ]);
   });
 
+  it('has no share when one beside it is below zero', () => {
+    const refund = line('2026-04-28', 700, ['food'], by('Harbour'));
+    for (const key of ['Corner', 'Harbour']) {
+      expect(cad(build([...lines, refund], { by: 'payee', key })).share).toBeNull();
+    }
+  });
+
   it('counts a line once for its tag, against every line of the dates', () => {
     const section = cad(build(lines, { by: 'tag', key: 'gift' }));
     expect(section).toMatchObject({ total: { amount: 5000, count: 1 }, share: 4550 });

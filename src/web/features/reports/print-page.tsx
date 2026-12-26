@@ -361,7 +361,11 @@ function PaperTable({ label, headings, rows }: PaperTableProps) {
           >
             <th
               scope="row"
-              className={cn('py-1 pr-1.5 text-left', isTotal ? 'font-semibold' : 'font-normal')}
+              // A long name goes on below itself. The figures beside it have to stay on the paper.
+              className={cn(
+                'py-1 pr-1.5 text-left wrap-anywhere',
+                isTotal ? 'font-semibold' : 'font-normal',
+              )}
               style={{ paddingLeft: 6 + depth * 14 }}
             >
               {name}

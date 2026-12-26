@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { formatMoney } from '@/shared/money';
 import { seriesColors } from '@/web/lib/chart-colors';
 import { type ChartGroup, OTHER_KEY } from '@/web/lib/chart-groups';
 import { BarSeries, Donut, LineSeries, StackedBars } from './charts';
@@ -119,6 +120,74 @@ it('shortens a long name on the axis only, and no date', async () => {
   await waitFor(() =>
     expect(container.querySelector('.recharts-tooltip-wrapper')?.textContent).toContain(long),
   );
+});
+
+describe('the value axis', () => {
+  const props = {
+    label: 'Spending',
+    formatValue: (cents: number) => formatMoney(cents, 'CAD'),
+    formatTick: (cents: number) => formatMoney(cents, 'CAD', { cents: false }),
+  };
+  const ticks = (container: HTMLElement) =>
+    [...container.querySelectorAll('.recharts-yAxis-tick-labels text')].map(
+      ({ textContent }) => textContent,
+    );
+  const bars = (...values: number[]) =>
+    values.map((value, index) => ({ key: `${index}`, label: `${index}`, value }));
+
+  it.each([
+    [999, ['$0.00', '$2.50', '$5.00', '$7.50', '$10.00']],
+    [500, ['$0.00', '$1.50', '$3.00', '$4.50', '$6.00']],
+    [2, ['$0.00', '$0.01', '$0.02', '$0.03', '$0.04']],
+    [39_000, ['$0', '$100', '$200', '$300', '$400']],
+  ])('is written with cents only where a step has some: up to %i', (value, expected) => {
+    giveSize();
+    const { container } = render(<BarSeries {...props} data={bars(value, 0)} />);
+    expect(ticks(container)).toEqual(expected);
+  });
+
+  it('has cents beside lines and stacked bars, and in the label of a target', () => {
+    giveSize();
+    const group = { key: 'food', label: 'Food', values: [999, 0] };
+    const lines = render(<LineSeries {...props} periods={periods} lines={[group]} />);
+    expect(ticks(lines.container)).toContain('$2.50');
+    const stacked = render(<StackedBars {...props} periods={periods} groups={[group]} />);
+    expect(ticks(stacked.container)).toContain('$2.50');
+    const target = render(
+      <BarSeries {...props} data={bars(999)} target={{ label: 'Target', value: 450 }} />,
+    );
+    expect(target.container.querySelector('svg')?.textContent).toContain('Target $4.50');
+  });
+
+  it('is not drawn when all is zero, unless there is a target to reach', () => {
+    giveSize();
+    const empty = 'Nothing to chart for this period.';
+    const view = render(<BarSeries {...props} data={bars(0, 0)} />);
+    expect(screen.getByText(empty)).toBeTruthy();
+    view.rerender(
+      <StackedBars
+        {...props}
+        periods={periods}
+        groups={[{ key: 'food', label: 'Food', values: [0, null] }]}
+      />,
+    );
+    expect(screen.getByText(empty)).toBeTruthy();
+    view.rerender(
+      <BarSeries {...props} data={bars(0, 0)} target={{ label: 'Target', value: 5000 }} />,
+    );
+    expect(screen.queryByText(empty)).toBeNull();
+    expect(ticks(view.container)).toContain('$0');
+  });
+
+  it('has a balance of zero as one line, and an amount spent of zero as nothing', () => {
+    giveSize();
+    const lines = [{ key: 'a', label: 'A', values: [0, 0] }];
+    const view = render(<LineSeries {...props} periods={periods} lines={lines} />);
+    expect(ticks(view.container)).toEqual(['$0']);
+    expect(view.container.querySelector('.recharts-line path')).toBeTruthy();
+    view.rerender(<LineSeries {...props} periods={periods} lines={lines} isZeroEmpty />);
+    expect(screen.getByText('Nothing to chart for this period.')).toBeTruthy();
+  });
 });
 
 describe('bars that stand for names', () => {
