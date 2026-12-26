@@ -1,11 +1,27 @@
 import { cn } from 'cn';
-import { Plus } from 'lucide-react';
+import { Flag, Plus } from 'lucide-react';
 import { type ComponentProps, useRef, useState } from 'react';
 import { none } from '@/shared/filters';
 import type { TransactionRow } from '@/shared/transactions';
 import { CategoryPicker } from '@/web/components/category-picker';
 import { TagPicker } from '@/web/components/tag-picker';
-import { CategoryCell, type CellProps, payeeText, ReviewedMark, TagsCell } from './cells';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from '@/web/components/ui/dropdown-menu';
+import {
+  CategoryCell,
+  type CellProps,
+  categoryText,
+  FlagMark,
+  flagName,
+  payeeText,
+  ReviewedMark,
+  TagsCell,
+  tagsText,
+} from './cells';
+import { FlagItems } from './flag-items';
 import { allTagIds } from './lookup';
 import type { RowChanges } from './queries';
 
@@ -14,6 +30,8 @@ type EditableProps = CellProps & { onEdit: EditRow };
 
 interface CellButtonProps extends ComponentProps<'button'> {
   title: string;
+  /** What the cell says, in full, as it may be cut short. */
+  text?: string;
   /** Presses the button in the active row of the table. */
   shortcut: string;
 }
@@ -22,11 +40,11 @@ interface CellButtonProps extends ComponentProps<'button'> {
  * Only as wide as what it shows, so that a click beside it still opens the row. Not a Tab stop, like
  * everything in the table, so it has a key of its own.
  */
-const CellButton = ({ className, title, shortcut, ...props }: CellButtonProps) => (
+const CellButton = ({ className, title, text, shortcut, ...props }: CellButtonProps) => (
   <button
     type="button"
     tabIndex={-1}
-    title={`${title} (${shortcut})`}
+    title={`${text ? `${text}\n` : ''}${title} (${shortcut})`}
     aria-keyshortcuts={shortcut}
     className={cn(
       '-mx-1.5 inline-flex min-h-7 max-w-[calc(100%+0.75rem)] cursor-pointer items-center rounded-md px-1.5 align-middle outline-none hover:bg-foreground/8 focus-visible:ring-2 focus-visible:ring-ring',
@@ -72,7 +90,12 @@ export function EditableCategory({ row, lookup, onEdit }: EditableProps) {
           }}
         />
       ) : (
-        <CellButton title="Change the category" shortcut="C" onClick={open}>
+        <CellButton
+          title="Change the category"
+          text={categoryText({ row, lookup })}
+          shortcut="C"
+          onClick={open}
+        >
           {cell}
         </CellButton>
       )}
@@ -83,7 +106,14 @@ export function EditableCategory({ row, lookup, onEdit }: EditableProps) {
 export function EditableTags({ row, lookup, onEdit }: EditableProps) {
   const { isOpen, place, open, close } = usePickerInCell();
   const tagIds = allTagIds(row);
-  if (row.parts.length > 0) return <TagsCell tagIds={tagIds} lookup={lookup} />;
+  const text = tagsText(tagIds, lookup);
+  if (row.parts.length > 0) {
+    return (
+      <span title={text}>
+        <TagsCell tagIds={tagIds} lookup={lookup} />
+      </span>
+    );
+  }
 
   /** Saves each tick at once: the row, and the list with it, may scroll away before it closes. */
   function save(next: string[]) {
@@ -107,7 +137,7 @@ export function EditableTags({ row, lookup, onEdit }: EditableProps) {
           onClose={close}
         />
       ) : (
-        <CellButton title="Change the tags" shortcut="T" onClick={open}>
+        <CellButton title="Change the tags" text={text} shortcut="T" onClick={open}>
           {tagIds.length > 0 ? (
             <TagsCell tagIds={tagIds} lookup={lookup} />
           ) : (
@@ -118,6 +148,48 @@ export function EditableTags({ row, lookup, onEdit }: EditableProps) {
         </CellButton>
       )}
     </div>
+  );
+}
+
+export function EditableFlag({ row, onEdit }: Omit<EditableProps, 'lookup'>) {
+  const button = useRef<HTMLButtonElement>(null);
+  const name = flagName(row.flag);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <CellButton
+            ref={button}
+            className="mx-0"
+            title="Change the flag"
+            text={name}
+            shortcut="F"
+            aria-label={`Change the flag: ${payeeText(row)}, ${name.toLowerCase()}`}
+          />
+        }
+      >
+        {row.flag ? (
+          <FlagMark flag={row.flag} />
+        ) : (
+          <Flag
+            aria-hidden
+            className="size-4 text-muted-foreground opacity-0 group-hover/row:opacity-100 group-data-active/row:opacity-100 pointer-coarse:opacity-100"
+          />
+        )}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="w-56"
+        // The table, whose keys go on from this row.
+        finalFocus={() => button.current?.closest('table')}
+      >
+        <FlagItems
+          onChoose={(flag) => {
+            if (flag !== row.flag) onEdit(row, { flag });
+          }}
+        />
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

@@ -5,7 +5,7 @@ import { type FormEvent, Fragment, type MouseEvent, useEffect, useRef, useState 
 import { Controller, type Resolver, type UseFormReturn, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { none } from '@/shared/filters';
-import { type ExclusionField, exclusionFields } from '@/shared/lists';
+import { type ExclusionField, exclusionFields, transactionFlags } from '@/shared/lists';
 import type { PayeeRef } from '@/shared/reference';
 import { restOf } from '@/shared/splits';
 import {
@@ -21,6 +21,7 @@ import { CategoryPicker } from '@/web/components/category-picker';
 import { DatePicker } from '@/web/components/date-picker';
 import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
+import { LabelledSelect } from '@/web/components/labelled-select';
 import { type Direction, MoneyInput } from '@/web/components/money-input';
 import { PayeeInput } from '@/web/components/payee-input';
 import { SegmentedControl } from '@/web/components/segmented-control';
@@ -47,6 +48,7 @@ import {
   shownLines,
   type TransferValues,
 } from '../transfers/transfer-values';
+import { flagColours } from './cells';
 import { nameOf, undoTime, useDeleteTransaction, useSaveTransaction } from './queries';
 import { SplitEditor, type SplitForm } from './split-editor';
 import {
@@ -64,7 +66,7 @@ import {
 interface Values
   extends Omit<
     Required<TransactionCreate>,
-    'date' | 'accountId' | 'amount' | 'reviewed' | 'flag' | 'parts' | 'transfer'
+    'date' | 'accountId' | 'amount' | 'reviewed' | 'parts' | 'transfer'
   > {
   date: string | null;
   accountId: string | null;
@@ -84,6 +86,7 @@ const valuesOf = (row?: Transaction): Values => ({
   tagIds: row?.tagIds ?? [],
   notes: row?.notes ?? '',
   status: row?.status ?? 'cleared',
+  flag: row?.flag ?? null,
   excludeFromPlan: row?.excludeFromPlan ?? false,
   excludeFromReports: row?.excludeFromReports ?? false,
   parts: row?.parts.map(partValuesOf) ?? [],
@@ -133,6 +136,11 @@ const exclusionLabels = {
   excludeFromPlan: 'Leave out of the plan',
   excludeFromReports: 'Leave out of reports',
 } as const;
+
+const flagOptions = [
+  { value: none, label: 'No flag' },
+  ...transactionFlags.map((value) => ({ value, label: flagColours[value][0] })),
+];
 
 const saveFirst = 'Save or cancel your changes first';
 
@@ -693,6 +701,20 @@ export function TransactionDialog({
                 ]}
                 value={value}
                 onChange={onChange}
+              />
+            </Field>
+          )}
+        />
+        <Controller
+          control={control}
+          name="flag"
+          render={({ field: { value, onChange } }) => (
+            <Field label="Flag">
+              <LabelledSelect
+                label="Flag"
+                options={flagOptions}
+                value={value ?? none}
+                onChange={(flag) => onChange(flag === none ? null : flag)}
               />
             </Field>
           )}

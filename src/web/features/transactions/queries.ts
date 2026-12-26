@@ -161,7 +161,7 @@ function merge(row: TransactionRow, saved: Transaction): TransactionRow {
 /** What can be changed in the table itself. */
 export type RowChanges = Pick<
   TransactionUpdate,
-  'categoryId' | 'reviewed' | 'addTagIds' | 'removeTagIds'
+  'categoryId' | 'reviewed' | 'flag' | 'addTagIds' | 'removeTagIds'
 >;
 
 /** The row as it will be. */
@@ -175,11 +175,12 @@ function withChanges(
 
 /** What takes a change back. */
 const reverse = (
-  { categoryId, reviewed }: TransactionRow,
+  { categoryId, reviewed, flag }: TransactionRow,
   { addTagIds, removeTagIds, ...values }: RowChanges,
 ): RowChanges => ({
   ...('categoryId' in values && { categoryId }),
   ...('reviewed' in values && { reviewed }),
+  ...('flag' in values && { flag }),
   addTagIds: removeTagIds,
   removeTagIds: addTagIds,
 });
@@ -357,11 +358,11 @@ function report(client: QueryClient, result: BulkResult) {
   ];
   toast(changed === 0 ? 'Nothing changed' : `${countRows(changed)} changed`, {
     description: notes.filter(Boolean).join(' '),
-  });
     ...(changed > 0 && {
       duration: undoTime,
       action: { label: 'Undo', onClick: () => void undo(client, () => putBack(change)) },
     }),
+  });
 }
 
 interface BulkCallbacks {

@@ -67,6 +67,7 @@ it('adds money out by default, in the currency of the account', async () => {
       tagIds: [],
       notes: 'Cake',
       status: 'cleared',
+      flag: null,
       excludeFromPlan: false,
       excludeFromReports: false,
     },
@@ -102,6 +103,21 @@ it('sends only what was changed, and nothing when nothing was', async () => {
   type('Notes', '');
   press('Save');
   expect((await changes())?.body).toEqual({ notes: null });
+});
+
+it.each([
+  [null, 'Blue', 'blue'],
+  ['red', 'No flag', null],
+] as const)('changes the flag from %s to %s', async (flag, name, sentFlag) => {
+  open(testRow(100, { flag }));
+  const select = screen.getByRole('combobox', { name: 'Flag' });
+  expect(select.textContent).toContain(flag ? 'Red' : 'No flag');
+  fireEvent.click(select);
+  const option = await screen.findByRole('option', { name });
+  act(() => option.focus());
+  fireEvent.click(option);
+  press('Save');
+  expect((await changes())?.body).toEqual({ flag: sentFlag });
 });
 
 it('sends the tags that were added and taken away, and not the whole set', async () => {

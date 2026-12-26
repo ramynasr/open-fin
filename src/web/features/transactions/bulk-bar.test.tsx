@@ -553,7 +553,7 @@ describe('changes in the table', () => {
   it('show at once, and stay when the server agrees', async () => {
     const { waiting, answer } = held();
     const { list, changes } = await show(answer);
-    fireEvent.click(within(rowOf('Kiosk')).getByTitle('Change the category (C)'));
+    fireEvent.click(within(rowOf('Kiosk')).getByTitle(/Change the category \(C\)$/));
     fireEvent.click(await screen.findByRole('option', { name: 'Fuel' }));
     await within(rowOf('Kiosk')).findByText('Fuel');
     await waitFor(() => expect(waiting).toHaveLength(1));
@@ -682,6 +682,47 @@ describe('changes in the table', () => {
     await tick('Fuel');
     await waitFor(() => expect(changes()).toHaveLength(2));
     expect(changes()[1]?.body).toEqual({ categoryId: testId(14) });
+  });
+});
+
+describe('the flag of a row', () => {
+  const flagOf = (name: string) =>
+    screen.getByRole('button', { name: new RegExp(`^Change the flag: ${name}`) });
+  beforeEach(() =>
+    localStorage.setItem('openfin.columns.transactions', JSON.stringify({ flag: true })),
+  );
+
+  it('is set and taken off in its cell, and shows at once', async () => {
+    const { list, changes } = await show(({ body }) => {
+      const [first, ...others] = list.rows as [TransactionRow, ...TransactionRow[]];
+      const row = { ...first, ...(body as Partial<TransactionRow>) };
+      list.rows = [row, ...others];
+      return row;
+    });
+    fireEvent.click(flagOf('Ferry'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Blue flag' }));
+    await waitFor(() => expect(flagOf('Ferry').getAttribute('aria-label')).toMatch(/, blue flag$/));
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    // With the key of the table, on its first row.
+    const table = screen.getByRole('treegrid');
+    fireEvent.focus(table);
+    fireEvent.keyDown(table, { key: 'f' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'No flag' }));
+    await waitFor(() => expect(changes()).toHaveLength(2));
+    expect(changes().map(({ method, path, body }) => [method, path, body])).toEqual([
+      ['PATCH', `transactions/${testId(100)}`, { flag: 'blue' }],
+      ['PATCH', `transactions/${testId(100)}`, { flag: null }],
+    ]);
+  });
+
+  it('goes back to what it was when the server refuses', async () => {
+    await show(() => refusal(500, 'internal', 'Something went wrong'));
+    fireEvent.click(flagOf('Kiosk'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Red flag' }));
+    await screen.findByText('Kiosk is not changed. Something went wrong');
+    expect(flagOf('Kiosk').getAttribute('aria-label')).toMatch(/, no flag$/);
   });
 });
 
