@@ -8,6 +8,8 @@ export const accessQuery = featureQuery({
   queryKey: ['access'],
   dependsOn: [],
   queryFn: () => send(api.access.$get()),
+  // The password is not one of the records, so nothing tells that it changed elsewhere.
+  refetchOnWindowFocus: true,
 });
 
 /** Signs in. Where no password is asked any more that is already so, and nothing went wrong. */

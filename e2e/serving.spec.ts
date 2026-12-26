@@ -49,6 +49,38 @@ test('the files of the app come compressed, and only once', async ({ page }) => 
   expect(total(await sizes(), 'transferSize')).toBeLessThan(total(first, 'transferSize') / 4);
 });
 
+test('a return to the tab loads nothing again, until something changed elsewhere', async ({
+  page,
+  request,
+  freshApp,
+}) => {
+  const asked: string[] = [];
+  page.on('request', (sent) => {
+    const { pathname } = new URL(sent.url());
+    if (pathname.startsWith('/api/')) asked.push(pathname);
+  });
+  // As the browser says it when its tab is shown again.
+  const comeBack = async () => {
+    const look = page.waitForResponse('**/api/access/session');
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+    );
+    await look;
+    await settle(page);
+  };
+  await page.goto(`${freshApp.url}/settings/tags`);
+  await settle(page);
+  await comeBack();
+  asked.length = 0;
+  await comeBack();
+  expect(asked).toEqual(['/api/access/session']);
+
+  // Another device. The page is not touched, and shows it at its next look.
+  const made = await request.post(`${freshApp.url}/api/tags`, { data: { name: 'From the phone' } });
+  expect(made.status()).toBe(201);
+  await expect(page.getByText('From the phone')).toBeVisible({ timeout: 20_000 });
+});
+
 test('a filter with far too many records gets an answer that says so', async ({ request }) => {
   for (const count of [400, 800]) {
     const tags = Array.from({ length: count }, newId).join('.');

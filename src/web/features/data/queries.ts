@@ -10,6 +10,8 @@ export const replacedQuery = featureQuery({
   queryKey: ['data', 'replaced'],
   dependsOn: [],
   queryFn: () => send(api.data.replaced.$get()),
+  // These are files and not records, so nothing tells that they changed elsewhere.
+  refetchOnWindowFocus: true,
 });
 
 export const attachmentUsageQuery = featureQuery({

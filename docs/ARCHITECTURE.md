@@ -168,6 +168,10 @@ Requests for any other host name are refused, and so are changes sent by another
   known by its hash as the server starts. So nothing may use `eval` or come from another address. Zod would, and
   `lib/zod-setup.ts` stops it before any schema is made. Every e2e test fails when the policy refuses something. A
   handler that sends a policy of its own, as for an attached file, keeps it.
+- **What changed.** Every answer names the state of the records in `Open-Fin-Changes`, from what SQLite counts itself,
+  so nothing has to report a change. The answer to a change names the state before and after.
+- Never add permissive CORS headers to the API. The browser's refusal to let other sites read
+  responses or send JSON is part of what protects the records.
 - Feature routers are written as chained Hono calls so the typed client (`hc<AppType>`) works.
 
 ## Working with the data
@@ -1206,6 +1210,11 @@ rule about writing transactions, and there because the helper keeps from happeni
   `invalidate` is done once the queries on the page have their new answers, and forms wait for that. Give
   `isBackground: true` to one that every page has, such as the count on the bell, so that no form waits
   for it.
+  - **When it is asked for again.** Opening a page or a dialog always asks. A return to the tab asks only for what may
+    have changed: `lib/data-version.ts` looks at `Open-Fin-Changes` on each return and every 15 seconds, and loads
+    what is on the page again after a change made elsewhere or when another day begins. After a change made here,
+    `invalidate` does that. A query about something that is not in the database, such as a file, sets
+    `refetchOnWindowFocus: true`; `false` keeps it out of all this.
   - `featureQuery` refuses `skipToken`. A query that has to wait uses `enabled`.
   - Define a query once and share its options. A second one with the same key but without `meta`
     takes the dependencies away from the first.

@@ -26,7 +26,7 @@ import { tagsRoutes } from './features/tags/routes.ts';
 import { trackersRoutes } from './features/trackers/routes.ts';
 import { transactionsRoutes } from './features/transactions/routes.ts';
 import { transfersRoutes } from './features/transfers/routes.ts';
-import { onlyCurrentData } from './lib/data-version.ts';
+import { onlyCurrentData, tellChanges } from './lib/data-version.ts';
 import { handleError } from './lib/errors.ts';
 import { LiveDatabase } from './lib/live-db.ts';
 import { onlyHosts, onlySameOrigin } from './lib/same-site.ts';
@@ -107,7 +107,7 @@ export function createApp({ db, webRoot, access, allowedHosts = [] }: AppOptions
         return next();
       }),
     )
-    .use('/api/*', onlyCurrentData)
+    .use('/api/*', tellChanges, onlyCurrentData)
     .use('/api/*', async (c, next) => {
       await next();
       c.header(todayHeader, today());
