@@ -81,6 +81,9 @@ export function chartPlaceholder({
  * hidden from screen readers, which get the table. Moving to the chart with Tab shows that table on
  * screen, so everything a click on the drawing opens can also be opened from the keyboard. The table is
  * one Tab stop, with the arrow keys between its figures.
+ *
+ * What a tap on the drawing opens can be narrower than a finger, such as one of 31 days or a thin part
+ * of a bar. Each has its button in the table, so a chart must never open what its table does not.
  */
 export function ChartFrame({
   label,

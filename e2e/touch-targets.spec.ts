@@ -141,18 +141,39 @@ async function tooSmall(page: Page, area?: string) {
     );
 }
 
+/** The charts whose drawing opens something, and whether a button does as well: a mark can be too small. */
+const chartsThatOpen = (page: Page) =>
+  page.locator('figure').evaluateAll((figures) =>
+    figures
+      .filter((figure) => figure.querySelector('[aria-hidden] .cursor-pointer'))
+      .map((figure) => ({
+        name: figure.ariaLabel,
+        hasButton: figure.querySelector('table button, ul button') !== null,
+      })),
+  );
+
 const isPhone = () => test.info().project.name === 'phone';
 
 test('every control of every page is large enough for a finger', async ({ page, freshApp }) => {
   test.skip(!isPhone(), 'A mouse needs no more than it can see.');
   test.slow();
   await uploadStatement(page, freshApp.url);
+  let count = 0;
   for (const appPage of appPages()) {
     const { path } = addressOf(appPage, freshApp.databasePath);
     await page.goto(freshApp.url + path);
     await settle(page);
     expect.soft(await tooSmall(page), path).toEqual([]);
+    const charts = await chartsThatOpen(page);
+    count += charts.length;
+    expect
+      .soft(
+        charts.filter(({ hasButton }) => !hasButton),
+        `charts of ${path}`,
+      )
+      .toEqual([]);
   }
+  expect(count, 'there are charts that open something').toBeGreaterThan(5);
 });
 
 /** Waits for what fades or slides in, which would be measured on its way. */

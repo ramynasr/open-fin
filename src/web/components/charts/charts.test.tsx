@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatMoney } from '@/shared/money';
 import { seriesColors } from '@/web/lib/chart-colors';
@@ -776,5 +777,50 @@ describe('Sparkline', () => {
   it('is an image with a name', () => {
     render(<Sparkline label="Rising since January" values={[1, 2]} />);
     expect(screen.getByRole('img', { name: 'Rising since January' })).toBeTruthy();
+  });
+});
+
+describe('what a tap on the drawing opens', () => {
+  // A mark can be too small for a finger, and only its button in the table makes up for that.
+  const props = { label: 'Money', formatValue };
+  const bars = periods.map((period, index) => ({ ...period, value: index + 1 }));
+  const slices = groups.map(({ key, label }, index) => ({ key, label, value: index + 1 }));
+  type Open = (...what: unknown[]) => void;
+  it.each<[string, number, string, (onSelect: Open) => ReactElement]>([
+    ['bars', 2, '', (onSelect) => <BarSeries {...props} data={bars} onSelect={onSelect} />],
+    [
+      'stacked bars',
+      5,
+      '.recharts-bar-rectangle',
+      (onSelect) => <StackedBars {...props} {...{ periods, groups, onSelect }} />,
+    ],
+    [
+      'lines',
+      5,
+      '',
+      (onSelect) => <LineSeries {...props} {...{ periods, onSelect }} lines={groups} />,
+    ],
+    [
+      'shares',
+      3,
+      '.recharts-pie-sector',
+      (onSelect) => (
+        <Donut {...props} {...{ slices, onSelect }} centerLabel="Total" centerValue="$6" />
+      ),
+    ],
+  ])('is in the table too: %s', (_, count, marks, draw) => {
+    giveSize();
+    const onSelect = vi.fn();
+    const { container } = render(draw(onSelect));
+    for (const button of screen.getAllByRole('button')) fireEvent.click(button);
+    expect(onSelect).toHaveBeenCalledTimes(count);
+    if (!marks) return;
+    const fromTable = [...onSelect.mock.calls];
+    onSelect.mockClear();
+    const drawn = [...container.querySelectorAll(marks)];
+    expect(drawn.length).toBeGreaterThan(0);
+    for (const mark of drawn) fireEvent.click(mark);
+    expect(onSelect).toHaveBeenCalledTimes(drawn.length);
+    for (const call of onSelect.mock.calls) expect(fromTable).toContainEqual(call);
   });
 });
