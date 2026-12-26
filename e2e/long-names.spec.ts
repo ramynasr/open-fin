@@ -145,6 +145,22 @@ test('on a tablet, the date, payee and amount of the register are in sight', asy
   await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
 });
 
+test('the print view keeps every column on the paper beside a long name', async ({
+  page,
+  freshApp,
+}) => {
+  test.skip(isPhone(), 'The paper is as wide on every screen.');
+  lengthenNames(freshApp.databasePath);
+  for (const search of ['compare=prior', 'view=matrix', 'refunds=separate&compare=prior']) {
+    await page.goto(`${freshApp.url}/reports/print?by=payee&date=recent-12-month&${search}`);
+    await settle(page);
+    const sheet = page.getByRole('article');
+    await expect(sheet.getByRole('table').first()).toBeVisible();
+    const overflow = await sheet.evaluate((paper) => paper.scrollWidth - paper.clientWidth);
+    expect(overflow, search).toBeLessThanOrEqual(0);
+  }
+});
+
 for (const by of ['payee', 'account']) {
   test(`every bar by ${by} has its name under it`, async ({ page }) => {
     await page.goto(`/reports?by=${by}&chart=bars&date=recent-12-month`);
