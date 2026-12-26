@@ -178,6 +178,12 @@ describe('the comparison', () => {
     expect(groups.every(({ share }) => share === null)).toBe(true);
   });
 
+  it('gives nothing a share of a period without spending', () => {
+    const { groups } = cad(build([spent('2026-04-02', 100, ['food', 'groceries'])]));
+    expect(groups).toMatchObject([{ name: 'Food', amount: 0, share: null }]);
+    expect(groups[0]?.children.map(({ share }) => share)).toEqual([null]);
+  });
+
   describe('of a category with lines of its own', () => {
     /** Each part with its amount and what it is compared with. */
     const partsOf = (lines: LedgerLine[], query: Partial<SpendingQuery> = {}) =>
