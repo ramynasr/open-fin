@@ -82,6 +82,29 @@ describe('connecting', () => {
     await screen.findByText(/kept as plain text in Open Fin’s database file/);
   });
 
+  it('says beside the field that nothing, or no token, was pasted, and sends neither', async () => {
+    const changes = open([]);
+    fireEvent.click(await button('Connect a bank'));
+    const field = (await screen.findByLabelText('Setup token')) as HTMLInputElement;
+    press('Connect');
+    expect((await screen.findByRole('alert')).textContent).toBe('Paste the token first');
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).toBe(field);
+    fireEvent.change(field, { target: { value: 'a'.repeat(100_000) } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    press('Connect');
+    expect((await screen.findByRole('alert')).textContent).toMatch(/^This is not a setup token\. /);
+    expect(changes).toEqual([]);
+  });
+
+  it('ends the reason of a refusal before it says what to do', async () => {
+    open([], () => refusal(500, 'internal', 'Something went wrong on the server'));
+    fireEvent.click(await button('Connect a bank'));
+    fireEvent.change(await screen.findByLabelText('Setup token'), { target: { value: TOKEN } });
+    press('Connect');
+    await screen.findByText('Something went wrong on the server. Paste the token again to retry.');
+  });
+
   it.each([
     ['works', () => Response.json(connection(), { status: 201 })],
     ['is refused', () => refusal(422, 'credential', 'This is not a setup token.')],

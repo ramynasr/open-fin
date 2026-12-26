@@ -109,6 +109,20 @@ test('two accounts sync, and a second sync adds only what is new', async ({ page
   await expect(page.getByText(/\D1\.00$/).filter({ visible: true })).toHaveCount(1);
 });
 
+test('what cannot be a token is refused beside the field', async ({ page }) => {
+  await page.getByRole('button', { name: 'Connect a bank' }).press('Enter');
+  const field = page.getByLabel('Setup token');
+  const alert = page.getByRole('dialog').getByRole('alert');
+  await field.press('Enter');
+  await expect(alert).toHaveText('Paste the token first');
+  await expect(field).toHaveAccessibleDescription(/^Paste the token first/);
+  await field.fill('a'.repeat(100_000));
+  await expect(alert).toHaveCount(0);
+  await field.press('Enter');
+  await expect(alert).toContainText('This is not a setup token.');
+  await expect(field).toBeFocused();
+});
+
 test('a sync that fails says why, and can be tried again', async ({ page }) => {
   await connect(page, 'demo-failing');
   await chooseAccount(page, 'Day to Day 4821', 'Everyday Chequing');
