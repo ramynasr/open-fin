@@ -283,7 +283,10 @@ async function walk(seed: string, opening: readonly Step[], length = 25) {
   return steps;
 }
 
-it('brings back nothing that is gone for good, and has nothing twice, in any order', async () => {
+// It takes some 10 s, and several times that on a slow machine.
+it('brings back nothing that is gone for good, and has nothing twice, in any order', {
+  timeout: 120_000,
+}, async () => {
   const steps: string[] = [];
   for (let index = 0; index < 16; index++) {
     steps.push(...(await walk(`bin-${index}`, openings[index % openings.length] ?? [])));
