@@ -369,6 +369,9 @@ describe('payees', () => {
     expect(onKeyDown).toHaveBeenCalledTimes(1);
     expect(field.value).toBe('bakx');
 
+    // Emptied in one step, for example after "Select all".
+    typeInto(field, '');
+    expect(isListed()).toBe(false);
     typeInto(field, 'bak');
     expect(await screen.findByRole('option', { name: /Harbour Bakery/ })).toBeTruthy();
   });

@@ -56,6 +56,8 @@ export function PayeeInput({ value, onChange, onBlur, ...props }: PayeeInputProp
         // Escape would empty the field, also when it was pressed to close the form around it.
         if (reason === 'escape-key') return;
         onEdit();
+        // The popup asks to close only a list that is there, and all names would show up now.
+        if (name === '') setIsOpen(false);
         onChange(name, payees.find((payee) => nameKey(payee.name) === nameKey(name)) ?? null);
       }}
     >
