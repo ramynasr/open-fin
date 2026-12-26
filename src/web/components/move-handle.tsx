@@ -40,7 +40,19 @@ export function MoveHandle(props: MoveHandleProps) {
     return latest.current.position !== before;
   }
 
+  /**
+   * After a drag, so that a key pressed next to scroll the page does not move the row again. A click on
+   * the handle takes hold of it once more.
+   */
+  function letGo() {
+    const table = props.shortcut && button.current?.closest('table');
+    if (table) table.focus({ preventScroll: true });
+    else button.current?.blur();
+  }
+
   function move(event: KeyboardEvent) {
+    // Ctrl and Home, for example, scroll the page.
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     if (event.key === 'Escape' && props.shortcut) button.current?.closest('table')?.focus();
     const { position, count } = props;
     const next = { ArrowUp: position - 1, ArrowDown: position + 1, Home: 0, End: count - 1 }[
@@ -75,6 +87,7 @@ export function MoveHandle(props: MoveHandleProps) {
     const end = (finish: () => void) => () => {
       listening.abort();
       if (hasMoved) finish();
+      letGo();
     };
     const drop = end(() => {
       ignoreNextClick();
@@ -118,7 +131,7 @@ export function MoveHandle(props: MoveHandleProps) {
           : 'Drag, or press the up and down arrow keys, Home or End'
       }
       tabIndex={props.shortcut ? -1 : undefined}
-      onClick={() => props.shortcut && button.current?.focus()}
+      onClick={() => button.current?.focus()}
       onKeyDown={move}
       onPointerDown={drag}
     >

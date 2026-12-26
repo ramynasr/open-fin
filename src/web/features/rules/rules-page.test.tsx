@@ -411,11 +411,44 @@ describe('the search', () => {
     expect(document.activeElement).toBe(screen.getByLabelText('Search rules'));
   });
 
+  it('takes the focus when the only rule it finds is deleted', async () => {
+    let stored = list;
+    openPage('/settings/rules', ({ method }) => {
+      if (method === 'GET') return stored;
+      stored = list.slice(0, 2);
+      return null;
+    });
+    await screen.findByText('Bread');
+    find('late');
+    await act('Late', 'Delete…');
+    press('Delete rule');
+    expect(await screen.findByText('No rule matches “late”')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Search rules')));
+  });
+
   it('is not there without rules', async () => {
     await open({}, []);
     await screen.findByText('No rules yet');
     expect(screen.queryByLabelText('Search rules')).toBeNull();
   });
+});
+
+it('gives the focus to the table after a drag, whose keys move no rule', async () => {
+  const { changes } = await open();
+  const handle = await screen.findByRole('button', { name: 'Move Bread' });
+  document.elementFromPoint = () => screen.getByText('Late').closest('tr');
+  handle.focus();
+  fireEvent.pointerDown(handle, { button: 0 });
+  fireEvent.pointerMove(window, { clientX: 1, clientY: 1 });
+  fireEvent.pointerUp(window);
+  const moved = ['Category: Fuel', 'Late', 'Bread'];
+  expect(names()).toEqual(moved);
+  const table = screen.getByRole('grid', { name: 'Rules' });
+  expect(document.activeElement).toBe(table);
+  fireEvent.keyDown(table, { key: 'Home' });
+  expect(names()).toEqual(moved);
+  await waitFor(() => expect(changes()).toHaveLength(1));
 });
 
 describe('the way to either end', () => {
@@ -507,6 +540,27 @@ describe('the form', () => {
     await waitFor(() => expect(document.activeElement).toBe(table));
     const active = table.querySelector('[data-active]');
     expect(active?.textContent).toContain('New one');
+  });
+
+  it('shows a new rule also when its run was refused and the form is cancelled', async () => {
+    let stored = list;
+    openPage('/settings/rules', ({ method, path }) => {
+      if (method === 'GET') return stored;
+      if (path === '/api/rules/preview') return preview();
+      if (path === '/api/rules/apply') return refusal(422, 'broken', 'It could not run');
+      stored = [...list, rule(63, { name: 'New one' })];
+      return stored.at(-1);
+    });
+    await screen.findByText('Bread');
+    await fill();
+    fireEvent.click(screen.getByRole('switch', { name: 'Also change the transactions so far' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Save and change/ }));
+    await screen.findByText('It could not run');
+    press('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const table = screen.getByRole('grid', { name: 'Rules' });
+    await waitFor(() => expect(document.activeElement).toBe(table));
+    expect(table.querySelector('[data-active]')?.textContent).toContain('New one');
   });
 
   it('gives the focus back to the button when no rule was added', async () => {

@@ -363,5 +363,22 @@ test('a long list has a search, and shows a rule where it goes', async ({ page, 
   await expect(handle).toBeFocused();
   await move(() => page.keyboard.press('Home'));
   await expect(rows(page).first()).toContainText('Zebra crossing');
-  expect(sent).toHaveLength(3);
+  await page.keyboard.press('Control+End');
+  await expect(rows(page).first()).toContainText('Zebra crossing');
+
+  // Once it is dropped, the keys are for the list again and not for the rule.
+  const [from, to] = [await handle.boundingBox(), await rows(page).nth(2).boundingBox()];
+  if (!from || !to) throw new Error('No handles');
+  await page.mouse.move(from.x + 8, from.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 8, to.y + to.height / 2, { steps: 8 });
+  const dropped = page.waitForResponse(/\/move$/);
+  await page.mouse.up();
+  await dropped;
+  await expect(grid).toBeFocused();
+  await expect(rows(page).nth(2)).toContainText('Zebra crossing');
+  await page.keyboard.press('End');
+  await expect(rows(page).last()).toBeInViewport({ ratio: 1 });
+  await expect(rows(page).nth(2)).toContainText('Zebra crossing');
+  expect(sent).toHaveLength(4);
 });
