@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import type { RuleActions, RuleConditions } from '@/shared/rules';
 import { testId, testReference } from '@/web/lib/testing';
 import type { Lookup } from '../transactions/lookup';
-import { describeActions, ruleTitle, sayConditions } from './words';
+import { describeActions, ruleTitle, sayConditions, searchTexts } from './words';
 
 const byId = <T extends { id: string }>(records: T[]) =>
   new Map(records.map((record) => [record.id, record]));
@@ -50,6 +50,17 @@ it('says what a rule does', () => {
   expect(describeActions({ categoryId: testId(99), addTagIds: [] }, lookup)).toEqual([
     'Category: a deleted category',
   ]);
+});
+
+it('looks for a rule by what it names, and not by how the app words it', () => {
+  const conditions: RuleConditions = {
+    payee: { field: 'original', match: 'contains', groups: [['juniper', 'lot'], ['curb']] },
+  };
+  const actions = { payeeName: 'Bakery', categoryId: testId(11), addTagIds: [testId(31)] };
+  expect(searchTexts({ name: 'Bread', conditions, actions }, lookup)).toEqual([
+    ...['Bread', 'juniper lot', 'curb', 'Bakery', 'Groceries', 'Work'],
+  ]);
+  expect(searchTexts({ name: 'Old', conditions: null, actions: null }, lookup)).toEqual(['Old']);
 });
 
 it('names a rule by what it does when it has no name', () => {

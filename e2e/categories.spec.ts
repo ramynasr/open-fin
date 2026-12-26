@@ -271,3 +271,44 @@ test('a category moves up and elsewhere, and the keyboard stays with it', async 
   await expect.poll(async () => (await place('Dining')) - (await place('Fun'))).toBeGreaterThan(0);
   await expect(actions(page, 'Dining')).toBeFocused();
 });
+
+test('a long list has a search, and shows a new category where it is', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(freshApp.url);
+  for (let number = 1; number <= 40; number++) {
+    const data = { name: `Project ${number}`, parentId: null, kind: 'expense' };
+    await page.request.post(`${freshApp.url}/api/categories`, { data });
+  }
+  await open(page, freshApp.url);
+  await page.getByRole('button', { name: 'Add category' }).click();
+  const form = page.getByRole('dialog', { name: 'Add a category' });
+  await form.getByRole('textbox', { name: 'Name' }).fill('Zebra crossing');
+  await form.getByRole('button', { name: 'Add category' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page.getByText('“Zebra crossing” is added')).toBeVisible();
+  await expect(actions(page, 'Zebra crossing')).toBeFocused();
+  await expect(actions(page, 'Zebra crossing')).toBeInViewport({ ratio: 1 });
+
+  // One step, however many there are above it.
+  const placed = page.waitForRequest(/\/place$/);
+  await act(page, 'Zebra crossing', 'Move to top');
+  await placed;
+  await expect.poll(async () => (await order(page)).indexOf('Zebra crossing')).toBeLessThan(10);
+  await expect(actions(page, 'Zebra crossing')).toBeFocused();
+  await expect(actions(page, 'Zebra crossing')).toBeInViewport({ ratio: 1 });
+  await act(page, 'Zebra crossing', 'Move to bottom');
+  await expect.poll(async () => (await order(page)).indexOf('Zebra crossing')).toBeGreaterThan(40);
+  await expect(actions(page, 'Zebra crossing')).toBeFocused();
+  await expect(actions(page, 'Zebra crossing')).toBeInViewport({ ratio: 1 });
+
+  const field = page.getByRole('searchbox', { name: 'Search categories' });
+  await field.fill('groc');
+  await expect.poll(() => order(page)).toEqual(['Food and drink', 'Groceries']);
+  await expect(page.getByText(/^1 of \d+ categories\. Clear the search to change/)).toBeVisible();
+  await field.fill('nothing like it');
+  await page.getByRole('button', { name: 'Clear the search' }).click();
+  await expect(field).toBeFocused();
+  await expect(actions(page, 'Project 40')).toHaveCount(1);
+});

@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { type CategoryItem, maxDepth, type treeOf } from '@/shared/categories';
@@ -31,19 +31,22 @@ type Values = z.infer<typeof schema>;
 
 const kinds = categoryKinds.map((value) => ({ value, label: kindLabels[value] }));
 
+export type AddedCategory = Pick<CategoryItem, 'id' | 'name' | 'parentId'>;
+
 interface CategoryFormProps extends DialogProps {
   tree: CategoryTree;
   /** The category to edit. Without one the form adds a category. */
   category?: CategoryItem;
   /** Where a new one goes first. */
   parentId?: string | null;
-  onAdded?: (parentId: string | null) => void;
+  onAdded?: (added: AddedCategory) => void;
+  onEdited?: () => void;
   onMerged?: (toId: string) => void;
 }
 
 /** Give it another `key` each time it opens. */
 export function CategoryForm(props: CategoryFormProps) {
-  const { tree, category, parentId = null, onAdded, onMerged, ...dialog } = props;
+  const { tree, category, parentId = null, onAdded, onEdited, onMerged, ...dialog } = props;
   const { control, formState, getValues, handleSubmit, watch } = useForm<Values>({
     defaultValues: {
       name: category?.name ?? '',
@@ -55,9 +58,13 @@ export function CategoryForm(props: CategoryFormProps) {
     resolver: zodResolver(schema),
   });
   const close = () => dialog.onOpenChange(false);
-  const change = useRecordChange('categories', () => {
+  const isAdded = useRef(false);
+  const change = useRecordChange<{ id: string } | null>('categories', (added) => {
     close();
-    if (!category) onAdded?.(getValues('parentId'));
+    if (!added) return onEdited?.();
+    isAdded.current = true;
+    const { name, parentId } = getValues();
+    onAdded?.({ id: added.id, name: name.trim(), parentId });
   });
   const save = handleSubmit(({ parentId, kind, ...look }) =>
     change.mutate(() =>
@@ -90,6 +97,8 @@ export function CategoryForm(props: CategoryFormProps) {
       pending={change.isPending}
       dirty={formState.isDirty}
       errors={formErrors(change.error)}
+      // The row of a new one takes it once the list has it.
+      finalFocus={() => (isAdded.current ? false : null)}
     >
       <Controller
         control={control}

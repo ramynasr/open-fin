@@ -309,3 +309,76 @@ test('templates become rules, and show as added from then on', async ({ page, fr
   await expect(rows(page).nth(3)).toContainText('To people');
   await expect(rows(page).nth(3)).toContainText('Payee: from the rest of the text');
 });
+
+test('a long list has a search, and shows a rule where it goes', async ({ page, freshApp }) => {
+  const { categories } = await (await page.request.get(`${freshApp.url}/api/reference`)).json();
+  const { id: categoryId } = categories.find(({ name }: { name: string }) => name === 'Trips');
+  for (let number = 1; number <= 60; number++) {
+    const payee = { field: 'original', match: 'contains', groups: [[`shop ${number}`]] };
+    await page.request.post(`${freshApp.url}/api/rules`, {
+      data: { name: `Shop ${number}`, conditions: { payee }, actions: { categoryId } },
+    });
+  }
+  await page.goto(`${freshApp.url}/settings/rules`);
+  const field = page.getByRole('searchbox', { name: 'Search rules' });
+  await field.fill('shop 5');
+  await expect(rows(page)).toHaveCount(11);
+  await expect(page.getByText(/^11 of 63 rules\. Clear the search to change/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Move / })).toHaveCount(0);
+  expect(await sideways(page)).toBe(0);
+
+  await page.getByRole('button', { name: 'Add rule' }).click();
+  const form = page.getByRole('dialog', { name: 'Add a rule' });
+  await form.getByLabel('Name', { exact: true }).fill('Zebra crossing');
+  await form.getByLabel('Text', { exact: true }).fill('zebra');
+  await choose(page, form, 'Category', 'trips');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form).toHaveCount(0);
+  const added = rows(page).filter({ hasText: 'Zebra crossing' });
+  const grid = page.getByRole('grid', { name: 'Rules' });
+  await expect(field, 'which would hide it').toHaveValue('');
+  await expect(grid).toBeFocused();
+  await expect(added).toHaveAttribute('data-active', 'true');
+  await expect(added).toBeInViewport({ ratio: 1 });
+
+  const sent: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().endsWith('/move')) sent.push(request.url());
+  });
+  const move = async (go: () => Promise<void>) => {
+    const saved = page.waitForResponse(/\/move$/);
+    await go();
+    expect((await saved).status()).toBe(204);
+    await expect(added).toBeInViewport({ ratio: 1 });
+  };
+  await move(async () => {
+    await added.getByRole('button', { name: 'Actions for Zebra crossing' }).press('Enter');
+    await page.getByRole('menuitem', { name: 'Move to top' }).press('Enter');
+  });
+  await expect(rows(page).first()).toContainText('Zebra crossing');
+  const handle = page.getByRole('button', { name: 'Move Zebra crossing' });
+  await handle.focus();
+  await move(() => page.keyboard.press('End'));
+  await expect(rows(page).last()).toContainText('Zebra crossing');
+  await expect(handle).toBeFocused();
+  await move(() => page.keyboard.press('Home'));
+  await expect(rows(page).first()).toContainText('Zebra crossing');
+  await page.keyboard.press('Control+End');
+  await expect(rows(page).first()).toContainText('Zebra crossing');
+
+  // Once it is dropped, the keys are for the list again and not for the rule.
+  const [from, to] = [await handle.boundingBox(), await rows(page).nth(2).boundingBox()];
+  if (!from || !to) throw new Error('No handles');
+  await page.mouse.move(from.x + 8, from.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 8, to.y + to.height / 2, { steps: 8 });
+  const dropped = page.waitForResponse(/\/move$/);
+  await page.mouse.up();
+  await dropped;
+  await expect(grid).toBeFocused();
+  await expect(rows(page).nth(2)).toContainText('Zebra crossing');
+  await page.keyboard.press('End');
+  await expect(rows(page).last()).toBeInViewport({ ratio: 1 });
+  await expect(rows(page).nth(2)).toContainText('Zebra crossing');
+  expect(sent).toHaveLength(4);
+});

@@ -1,5 +1,4 @@
 import { type UseQueryOptions, useQuery } from '@tanstack/react-query';
-import { Search } from 'lucide-react';
 import {
   Fragment,
   type ReactNode,
@@ -13,14 +12,14 @@ import type { Filter } from '@/shared/filters';
 import { foldText } from '@/shared/names';
 import type { Usage } from '@/shared/records';
 import { type DataColumn, DataTable, type DataTableHandle } from '@/web/components/data-table';
-import { EmptyState, ErrorState } from '@/web/components/states';
+import { ErrorState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/web/components/ui/dropdown-menu';
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@/web/components/ui/input-group';
 import { noRows, pruneSelection, type RowSelection } from '@/web/lib/row-selection';
 import { type RecordFeature, type RecordFormProps, useDialogs } from './changes';
 import { DeleteDialog, MergeDialog, nouns, type TargetPickerProps } from './dialogs';
-import { RowMenu, UsageLink } from './parts';
+import { ListSearch, NoMatches } from './list-search';
+import { isFocusFree, RowMenu, UsageLink } from './parts';
 
 interface ListedRecord {
   id: string;
@@ -75,6 +74,7 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
   const { shown, key, open: openDialog, props: dialogProps } = useDialogs<Shown<T>>();
   const list = useRef<HTMLDivElement>(null);
   const table = useRef<DataTableHandle>(null);
+  const searchField = useRef<HTMLInputElement>(null);
   const landing = useRef<Landing | null>(null);
   const noun = nouns[feature];
   const label = feature === 'tags' ? 'Tags' : 'Payees';
@@ -145,10 +145,9 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
     const grid = list.current?.querySelector<HTMLElement>('[role=grid]');
     const row = grid?.querySelector<HTMLElement>(`[data-row="${id}"]`);
     const { activeElement } = document;
-    const isLost = activeElement === document.body || activeElement?.closest('[role$=dialog]');
     const activeId = grid?.querySelector<HTMLElement>('[data-active]')?.dataset.row ?? id;
     const isHere = row?.contains(activeElement) || (activeElement === grid && activeId === id);
-    if (!isLost && !isHere) return;
+    if (!isFocusFree() && !isHere) return;
     if (!grid) return takeFocus(id);
     const target = [id, ...near].find((other) => rows.some((record) => record.id === other));
     if (target) table.current?.showRow(target);
@@ -216,37 +215,27 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
         }
         empty={
           data?.length ? (
-            <EmptyState
-              icon={Search}
-              title={`No ${noun} matches “${search.trim()}”`}
-              description="Try fewer letters."
-              action={
-                <Button variant="outline" onClick={() => setSearch('')}>
-                  Clear the search
-                </Button>
-              }
+            <NoMatches
+              noun={noun}
+              search={search}
+              onClear={() => setSearch('')}
+              field={searchField}
             />
           ) : (
             props.empty
           )
         }
         toolbar={
-          <InputGroup className="w-full sm:w-72">
-            <InputGroupAddon>
-              <Search aria-hidden />
-            </InputGroupAddon>
-            <InputGroupInput
-              type="search"
-              aria-label={`Search ${feature}`}
-              placeholder={`Search ${feature}`}
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                // Rows that are out of sight must not be merged along.
-                setSelection(noRows);
-              }}
-            />
-          </InputGroup>
+          <ListSearch
+            ref={searchField}
+            what={feature}
+            value={search}
+            onChange={(text) => {
+              setSearch(text);
+              // Rows that are out of sight must not be merged along.
+              setSelection(noRows);
+            }}
+          />
         }
         renderCard={(record) => (
           <div className="flex items-center gap-2">

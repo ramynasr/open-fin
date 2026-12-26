@@ -46,8 +46,11 @@ export interface FormDialogProps {
   extraActions?: ReactNode;
   /** Where the focus goes on opening. Without it, or for null, to the first thing that takes it. */
   initialFocus?: () => HTMLElement | null;
-  /** Where the focus goes on closing, for when the opener may be gone. Null: back to the opener. */
-  finalFocus?: () => HTMLElement | null;
+  /**
+   * Where the focus goes on closing, for when the opener may be gone. Null: back to the opener. False:
+   * nowhere, as something that is not there yet is about to take it.
+   */
+  finalFocus?: () => HTMLElement | null | false;
   children: ReactNode;
 }
 

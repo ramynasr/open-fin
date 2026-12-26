@@ -74,6 +74,57 @@ describe('the tree', () => {
     ]);
   });
 
+  it('moves a category to either end of its list at once', async () => {
+    const tea = { ...(list[2] as CategoryItem), id: testId(19), name: 'Tea', parentId: food };
+    // Groceries, Crêperies and Tea are under Food, so an end is more than one step away.
+    const changes = openPage('/settings/categories', ({ method }) =>
+      method === 'GET' ? [...list, tea as CategoryItem] : null,
+    );
+    await act('Tea', 'Move to top');
+    await act('Groceries', 'Move to bottom');
+    await waitFor(() => expect(changes).toHaveLength(2));
+    expect(changes.map(({ path, body }) => [path, body])).toEqual([
+      [`/api/categories/${tea.id}/place`, { parentId: food, beforeId: groceries }],
+      [`/api/categories/${groceries}/place`, { parentId: food, beforeId: null }],
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Groceries' }));
+    const top = await screen.findByRole('menuitem', { name: 'Move to top' });
+    expect(top.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('forgets a move that was refused, and takes no focus for it later', async () => {
+    let release = () => {};
+    let rows: CategoryItem[] | Promise<CategoryItem[]> = list;
+    openPage('/settings/categories', ({ method, path }) => {
+      if (method === 'GET') return rows;
+      if (path.endsWith('/place')) return refusal(422, 'broken', 'It cannot go there');
+      // By then the order is another one, as if from another tab.
+      const [first, second, third, fourth, ...rest] = list as [
+        ...[CategoryItem, CategoryItem, CategoryItem, CategoryItem],
+        ...CategoryItem[],
+      ];
+      rows = new Promise((resolve) => {
+        release = () => resolve([first, fourth, second, third, ...rest]);
+      });
+      return null;
+    });
+    const isCrepesFirst = () =>
+      Boolean(
+        screen.getByText('Crêperies').compareDocumentPosition(screen.getByText('Groceries')) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    await act('Crêperies', 'Move to top');
+    expect(await screen.findByText('It cannot go there')).toBeTruthy();
+    expect(isCrepesFirst()).toBe(false);
+    await act('Winter', 'Stop hiding');
+    await waitFor(() => expect(rows).toBeInstanceOf(Promise));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    (document.activeElement as HTMLElement).blur();
+    release();
+    await waitFor(() => expect(isCrepesFirst()).toBe(true));
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('names the saved filters that find nothing after a move', async () => {
     openPage('/settings/categories', ({ method }) =>
       method === 'GET' ? list : { emptied: [{ use: 'savedFilters', name: 'Weekends' }] },
@@ -124,6 +175,73 @@ describe('the tree', () => {
     isDown = false;
     press('Try again');
     expect(await rowOf('Food')).toBeTruthy();
+  });
+});
+
+describe('the search', () => {
+  const find = (text: string) =>
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search categories' }), {
+      target: { value: text },
+    });
+  const shown = () =>
+    screen
+      .getAllByRole('button', { name: /^Actions for / })
+      .map((button) => button.getAttribute('aria-label')?.slice('Actions for '.length));
+
+  it('finds categories by name, below the ones they are under, also when folded away', async () => {
+    open();
+    await rowOf('Food');
+    press('Fold all');
+    find('BAKER');
+    expect(shown()).toEqual(['Food', 'Groceries', 'Bakeries']);
+    expect(screen.queryByRole('region', { name: 'Income' })).toBeNull();
+    find('creperie');
+    expect(shown()).toEqual(['Food', 'Crêperies']);
+    find('');
+    expect(shown(), 'folded as before').toEqual(['Pay', 'Food', 'Car', 'Transfers']);
+  });
+
+  it('keeps the order as it is meanwhile, and says why', async () => {
+    const changes = open();
+    await rowOf('Food');
+    find('creperie');
+    const note = `1 of ${list.length} categories. Clear the search to change their order.`;
+    expect(screen.getByText(note)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Crêperies' }));
+    for (const name of ['Move to top', 'Move up', 'Move down', 'Move to bottom']) {
+      const item = await screen.findByRole('menuitem', { name });
+      expect(item.getAttribute('aria-disabled'), name).toBe('true');
+    }
+    expect(changes).toEqual([]);
+  });
+
+  it('says when nothing fits, and gives the focus back to the field once it is cleared', async () => {
+    open();
+    await rowOf('Food');
+    find('zebra');
+    expect(screen.getByText('No category matches “zebra”')).toBeTruthy();
+    press('Clear the search');
+    expect(shown()).toContain('Food');
+    expect(document.activeElement).toBe(screen.getByRole('searchbox'));
+  });
+
+  it('takes the focus when a new name takes a category out of what it finds', async () => {
+    let rows = list;
+    openPage('/settings/categories', ({ method }) => {
+      if (method === 'GET') return rows;
+      rows = rows.map((row) => (row.name === 'Fuel' ? { ...row, name: 'Petrol' } : row));
+      return null;
+    });
+    await rowOf('Food');
+    find('fuel');
+    await act('Fuel', 'Edit…');
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), {
+      target: { value: 'Petrol' },
+    });
+    press('Save');
+    expect(await screen.findByText('No category matches “fuel”')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('searchbox')));
   });
 });
 
@@ -301,6 +419,57 @@ describe('the focus', () => {
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(document.activeElement?.getAttribute('aria-label')).toBe(`Actions for ${name}`);
     });
+
+  it('goes to a new category, whatever was searched for or folded, and a message says so', async () => {
+    const tea = {
+      ...(list.at(0) as CategoryItem),
+      id: testId(19),
+      name: 'Tea',
+      parentId: food as string,
+    };
+    let rows = list;
+    openPage('/settings/categories', ({ method }) => {
+      if (method === 'GET') return rows;
+      rows = [...list, { ...tea, transactionCount: 0 }];
+      return { id: tea.id };
+    });
+    await rowOf('Food');
+    press('Fold all');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'food' } });
+    await act('Food', 'Add one under it…');
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), {
+      target: { value: 'Tea' },
+    });
+    press('Add category');
+    await expectFocusOn('Tea');
+    expect(await screen.findByText('“Tea” is added')).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('');
+  });
+
+  it('goes to a new category also when the list takes its time', async () => {
+    const tea = { ...(list.at(0) as CategoryItem), id: testId(19), name: 'Tea' };
+    let release = () => {};
+    let rows: CategoryItem[] | Promise<CategoryItem[]> = list;
+    openPage('/settings/categories', ({ method }) => {
+      if (method === 'GET') return rows;
+      rows = new Promise((resolve) => {
+        release = () => resolve([...list, { ...tea, transactionCount: 0 }]);
+      });
+      return { id: tea.id };
+    });
+    await rowOf('Food');
+    press('Add category');
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), {
+      target: { value: 'Tea' },
+    });
+    fireEvent.click(
+      within(await dialog('Add a category')).getByRole('button', { name: 'Add category' }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    release();
+    await expectFocusOn('Tea');
+  });
 
   it('goes to what took the place of a category', async () => {
     openThen(without('Winter'), { transactions: 1 });

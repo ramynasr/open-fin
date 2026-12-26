@@ -1264,7 +1264,7 @@ invented data in all its states.
 | `ConfirmDialog` | Asking before an action; `typeToConfirm` when it cannot be undone |
 | `StatCard`, `DeltaBadge` | One headline figure; how a figure compares, and whether that is good |
 | `OverviewCard`, `OtherCurrencies` | The frame of a card on the overview; its figures in further currencies. See "Overview" below |
-| `MoveHandle` | Moving a row of a list by dragging, by touch or with the arrow keys. In a `DataTable` it gets a `shortcut` |
+| `MoveHandle` | Moving a row of a list by dragging, by touch or with the arrow keys, and to either end with Home and End. Each key press is one move to save. The row carries `data-row`. In a `DataTable` it gets a `shortcut`. Leave it out while a search hides some of the list |
 | `ProgressBar` | A figure against a target: a `limit` such as a tracker, or a `goal` |
 | `SegmentedControl` | Switching between two to five views of the same thing |
 | `LabelledSelect` | One choice out of a list too long for that, without a search |

@@ -24,7 +24,10 @@ interface MoveHandleProps {
   onGrab: () => () => void;
 }
 
-/** Drags a row of a table or list to another place, or moves it with the arrow keys. Escape ends a drag. */
+/**
+ * Drags a row of a table or list to another place, or moves it with the arrow keys, and with Home and
+ * End to either end. Escape ends a drag.
+ */
 export function MoveHandle(props: MoveHandleProps) {
   const button = useRef<HTMLButtonElement>(null);
   const latest = useRef(props);
@@ -37,15 +40,31 @@ export function MoveHandle(props: MoveHandleProps) {
     return latest.current.position !== before;
   }
 
+  /**
+   * After a drag, so that a key pressed next to scroll the page does not move the row again. A click on
+   * the handle takes hold of it once more.
+   */
+  function letGo() {
+    const table = props.shortcut && button.current?.closest('table');
+    if (table) table.focus({ preventScroll: true });
+    else button.current?.blur();
+  }
+
   function move(event: KeyboardEvent) {
+    // Ctrl and Home, for example, scroll the page.
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     if (event.key === 'Escape' && props.shortcut) button.current?.closest('table')?.focus();
-    const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
-    if (!step) return;
+    const { position, count } = props;
+    const next = { ArrowUp: position - 1, ArrowDown: position + 1, Home: 0, End: count - 1 }[
+      event.key
+    ];
+    if (next === undefined) return;
     event.preventDefault();
-    const next = props.position + step;
-    if (next < 0 || next >= props.count || !show(() => props.onPlace(next))) return;
+    if (next < 0 || next >= count || !show(() => props.onPlace(next))) return;
     // The browser takes the focus off an element that moves in the page.
     button.current?.focus();
+    // It may have kept the focus, and then does not come into view with it.
+    button.current?.closest('[data-row]')?.scrollIntoView({ block: 'nearest' });
     latest.current.onSave();
   }
 
@@ -68,6 +87,7 @@ export function MoveHandle(props: MoveHandleProps) {
     const end = (finish: () => void) => () => {
       listening.abort();
       if (hasMoved) finish();
+      letGo();
     };
     const drop = end(() => {
       ignoreNextClick();
@@ -104,14 +124,14 @@ export function MoveHandle(props: MoveHandleProps) {
       size="icon"
       className="cursor-grab touch-none text-muted-foreground active:cursor-grabbing max-md:size-11"
       aria-label={`Move ${props.name}`}
-      aria-keyshortcuts={props.shortcut ?? 'ArrowUp ArrowDown'}
+      aria-keyshortcuts={props.shortcut ?? 'ArrowUp ArrowDown Home End'}
       title={
         props.shortcut
-          ? `Drag, or press ${props.shortcut} and then the up and down arrow keys`
-          : 'Drag, or press the up and down arrow keys'
+          ? `Drag, or press ${props.shortcut} and then the up and down arrow keys, Home or End`
+          : 'Drag, or press the up and down arrow keys, Home or End'
       }
       tabIndex={props.shortcut ? -1 : undefined}
-      onClick={() => props.shortcut && button.current?.focus()}
+      onClick={() => button.current?.focus()}
       onKeyDown={move}
       onPointerDown={drag}
     >

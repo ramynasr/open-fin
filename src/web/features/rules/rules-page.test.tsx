@@ -79,6 +79,10 @@ const names = () =>
   screen
     .getAllByRole('button', { name: /^Move / })
     .map((button) => button.getAttribute('aria-label')?.slice(5));
+const rowNames = () =>
+  screen
+    .getAllByRole('button', { name: /^Actions for / })
+    .map((button) => button.getAttribute('aria-label')?.slice('Actions for '.length));
 const type = (label: string, text: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value: text } });
 const theRule = (id: number) => `/api/rules/${testId(id)}` as const;
@@ -353,6 +357,129 @@ describe('the list', () => {
   });
 });
 
+describe('the search', () => {
+  const find = (text: string) => type('Search rules', text);
+  const texts = (...words: string[]) => ({
+    payee: { field: 'original' as const, match: 'contains' as const, groups: [words] },
+  });
+  const many = [
+    rule(60, {
+      name: 'Bread',
+      conditions: texts('northside', 'bakery'),
+      actions: { categoryId: testId(11) },
+    }),
+    rule(61, { conditions: texts('esso'), actions: { categoryId: testId(14) } }),
+    rule(62, { conditions: texts('sq'), actions: { payeeName: 'Café Olé' } }),
+  ];
+
+  it('finds a rule by its name, the text it looks for, and the category or payee it sets', async () => {
+    await open({}, many);
+    await screen.findByText('Bread');
+    for (const [text, found] of [
+      ['bread', 'Bread'],
+      ['Northside bak', 'Bread'],
+      ['FUEL', 'Category: Fuel'],
+      ['cafe ole', 'Payee: Café Olé'],
+    ] as const) {
+      find(text);
+      expect(rowNames(), text).toEqual([found]);
+    }
+    find('');
+    expect(rowNames()).toHaveLength(3);
+  });
+
+  it('keeps the order as it is meanwhile, and says why', async () => {
+    const { changes } = await open();
+    await screen.findByText('Bread');
+    find('late');
+    expect(screen.getByText('1 of 3 rules. Clear the search to change their order.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Move / })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Late' }));
+    const top = await screen.findByRole('menuitem', { name: 'Move to top' });
+    expect(top.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(top);
+    expect(changes()).toEqual([]);
+  });
+
+  it('says when nothing fits, and gives the focus back to the field once it is cleared', async () => {
+    await open();
+    await screen.findByText('Bread');
+    find('zebra');
+    expect(screen.getByText('No rule matches “zebra”')).toBeTruthy();
+    press('Clear the search');
+    expect(rowNames()).toHaveLength(3);
+    expect(document.activeElement).toBe(screen.getByLabelText('Search rules'));
+  });
+
+  it('takes the focus when the only rule it finds is deleted', async () => {
+    let stored = list;
+    openPage('/settings/rules', ({ method }) => {
+      if (method === 'GET') return stored;
+      stored = list.slice(0, 2);
+      return null;
+    });
+    await screen.findByText('Bread');
+    find('late');
+    await act('Late', 'Delete…');
+    press('Delete rule');
+    expect(await screen.findByText('No rule matches “late”')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Search rules')));
+  });
+
+  it('is not there without rules', async () => {
+    await open({}, []);
+    await screen.findByText('No rules yet');
+    expect(screen.queryByLabelText('Search rules')).toBeNull();
+  });
+});
+
+it('gives the focus to the table after a drag, whose keys move no rule', async () => {
+  const { changes } = await open();
+  const handle = await screen.findByRole('button', { name: 'Move Bread' });
+  document.elementFromPoint = () => screen.getByText('Late').closest('tr');
+  handle.focus();
+  fireEvent.pointerDown(handle, { button: 0 });
+  fireEvent.pointerMove(window, { clientX: 1, clientY: 1 });
+  fireEvent.pointerUp(window);
+  const moved = ['Category: Fuel', 'Late', 'Bread'];
+  expect(names()).toEqual(moved);
+  const table = screen.getByRole('grid', { name: 'Rules' });
+  expect(document.activeElement).toBe(table);
+  fireEvent.keyDown(table, { key: 'Home' });
+  expect(names()).toEqual(moved);
+  await waitFor(() => expect(changes()).toHaveLength(1));
+});
+
+describe('the way to either end', () => {
+  it('is in the menu of a rule, and sent as one move', async () => {
+    const { changes } = await open();
+    await act('Late', 'Move to top');
+    expect(names()).toEqual(['Late', 'Bread', 'Category: Fuel']);
+    expect(screen.getByText('Late is now 1 of 3')).toBeTruthy();
+    await waitFor(() =>
+      expect(changes()).toEqual([
+        { method: 'POST', path: `${theRule(62)}/move`, body: { after: null, version: 'v62' } },
+      ]),
+    );
+  });
+
+  it('goes to the bottom as well, and not from there', async () => {
+    const { changes } = await open();
+    await act('Bread', 'Move to bottom');
+    expect(names()).toEqual(['Category: Fuel', 'Late', 'Bread']);
+    await waitFor(() =>
+      expect(changes()).toMatchObject([
+        { path: `${theRule(60)}/move`, body: { after: testId(62) } },
+      ]),
+    );
+    await waitFor(() => expect(names()).toEqual(['Bread', 'Category: Fuel', 'Late']));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Late' }));
+    const bottom = await screen.findByRole('menuitem', { name: 'Move to bottom' });
+    expect(bottom.getAttribute('aria-disabled')).toBe('true');
+  });
+});
+
 describe('the form', () => {
   const fill = async () => {
     press('Add rule');
@@ -394,6 +521,57 @@ describe('the form', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(changes()).toMatchObject([{ method: 'POST', path: '/api/rules', body: wanted }]);
     expect(await screen.findByText('The rule is saved')).toBeTruthy();
+  });
+
+  it('shows a new rule in the list, with the focus on it, also when a search was left', async () => {
+    let stored = list;
+    openPage('/settings/rules', ({ method, path }) => {
+      if (path === '/api/rules/preview') return preview();
+      if (method === 'POST') stored = [...list, rule(63, { name: 'New one' })];
+      return method === 'POST' ? stored.at(-1) : stored;
+    });
+    await screen.findByText('Bread');
+    type('Search rules', 'late');
+    await fill();
+    press('Save');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(rowNames()).toEqual(['Bread', 'Category: Fuel', 'Late', 'New one']);
+    const table = screen.getByRole('grid', { name: 'Rules' });
+    await waitFor(() => expect(document.activeElement).toBe(table));
+    const active = table.querySelector('[data-active]');
+    expect(active?.textContent).toContain('New one');
+  });
+
+  it('shows a new rule also when its run was refused and the form is cancelled', async () => {
+    let stored = list;
+    openPage('/settings/rules', ({ method, path }) => {
+      if (method === 'GET') return stored;
+      if (path === '/api/rules/preview') return preview();
+      if (path === '/api/rules/apply') return refusal(422, 'broken', 'It could not run');
+      stored = [...list, rule(63, { name: 'New one' })];
+      return stored.at(-1);
+    });
+    await screen.findByText('Bread');
+    await fill();
+    fireEvent.click(screen.getByRole('switch', { name: 'Also change the transactions so far' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Save and change/ }));
+    await screen.findByText('It could not run');
+    press('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const table = screen.getByRole('grid', { name: 'Rules' });
+    await waitFor(() => expect(document.activeElement).toBe(table));
+    expect(table.querySelector('[data-active]')?.textContent).toContain('New one');
+  });
+
+  it('gives the focus back to the button when no rule was added', async () => {
+    await open();
+    await screen.findByText('Bread');
+    press('Add rule');
+    await screen.findByRole('dialog', { name: 'Add a rule' });
+    press('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const button = screen.getByRole('button', { name: 'Add rule' });
+    await waitFor(() => expect(document.activeElement).toBe(button));
   });
 
   it('changes what it found once the count is agreed to', async () => {

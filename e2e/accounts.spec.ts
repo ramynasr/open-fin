@@ -288,6 +288,9 @@ test('accounts keep the order given with the keyboard and by dragging', async ({
   }
   await page.mouse.up();
   await answer;
+  // A key pressed next scrolls the page, and does not move the account again.
+  await expect(page.getByRole('button', { name: 'Move Cash Back Card' })).not.toBeFocused();
+  await page.keyboard.press('Home');
 
   await page.reload();
   await expect(row(page, 'Everyday Chequing')).toBeVisible();

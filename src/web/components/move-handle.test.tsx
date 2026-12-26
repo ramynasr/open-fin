@@ -52,6 +52,54 @@ it('moves with the arrow keys, saves each step, and keeps the focus', () => {
   expect(onSave, 'nothing to move at the end').toHaveBeenCalledTimes(2);
 });
 
+it('goes to either end with Home and End, and saves that once', () => {
+  const onSave = open();
+  handle('two').focus();
+  fireEvent.keyDown(handle('two'), { key: 'End' });
+  expect(order()).toEqual(['one', 'three', 'two']);
+  expect(onSave).toHaveBeenCalledOnce();
+  fireEvent.keyDown(handle('two'), { key: 'Home' });
+  expect(order()).toEqual(['two', 'one', 'three']);
+  expect(document.activeElement).toBe(handle('two'));
+  expect(onSave).toHaveBeenCalledTimes(2);
+  fireEvent.keyDown(handle('two'), { key: 'Home' });
+  expect(onSave, 'it is there already').toHaveBeenCalledTimes(2);
+});
+
+it.each(['ctrlKey', 'metaKey', 'altKey', 'shiftKey'])(
+  'leaves a key with %s to the browser',
+  (held) => {
+    const onSave = open();
+    handle('two').focus();
+    for (const key of ['End', 'Home', 'ArrowUp', 'ArrowDown']) {
+      expect(fireEvent.keyDown(handle('two'), { key, [held]: true }), key).toBe(true);
+    }
+    expect(order()).toEqual(start);
+    expect(onSave).not.toHaveBeenCalled();
+  },
+);
+
+it('lets go after a drag, so that the next key scrolls the page, and holds on after a click', async () => {
+  const onSave = open();
+  pointAt('three');
+  // As a browser does it on the press.
+  handle('one').focus();
+  fireEvent.pointerDown(handle('one'), { button: 0 });
+  fireEvent.pointerMove(window);
+  fireEvent.pointerUp(window);
+  expect(onSave).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(document.body);
+
+  // The click that would come along with the drop does not count.
+  await new Promise((resolve) => setTimeout(resolve));
+  pointAt('two');
+  handle('two').focus();
+  fireEvent.pointerDown(handle('two'), { button: 0 });
+  fireEvent.pointerUp(window);
+  fireEvent.click(handle('two'));
+  expect(document.activeElement).toBe(handle('two'));
+});
+
 it('takes the place of the row under the pointer, and saves once it is dropped', () => {
   const onSave = open();
   pointAt('three');

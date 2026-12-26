@@ -72,6 +72,8 @@ export interface RuleDialogProps extends DialogProps {
   rule?: RuleItem;
   /** What a new rule starts with. */
   start?: Partial<RuleValues>;
+  /** A new rule is stored, and in the list. The form may still be open, when the run after that failed. */
+  onAdded?: (id: string) => void;
   finalFocus?: () => HTMLElement | null;
 }
 
@@ -79,7 +81,8 @@ export interface RuleDialogProps extends DialogProps {
  * Adds or edits a rule, and shows what it does to the transactions there are before anything is
  * saved. Give it another `key` each time it opens.
  */
-export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: RuleDialogProps) {
+export function RuleDialog(props: RuleDialogProps) {
+  const { open, onOpenChange, rule, start, onAdded, finalFocus } = props;
   const lookup = useLookup();
   /** What is stored of the form, or what a new rule starts with. */
   const [stored, setStored] = useState<RuleValues>(() =>
@@ -120,6 +123,7 @@ export function RuleDialog({ open, onOpenChange, rule, start, finalFocus }: Rule
           )
         : await send(api.rules.$post({ json: draft }));
       showSaved(client, saved);
+      if (!known) onAdded?.(saved.id);
       setKnown(saved);
       setStored(values);
       setSaved(true);
