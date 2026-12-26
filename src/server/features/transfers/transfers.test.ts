@@ -252,6 +252,19 @@ describe('linking two transactions', () => {
     expect(pairs()).toHaveLength(1);
   });
 
+  it('says that two amounts differ, and what to do about it', async () => {
+    const lineIds = [add(everyday, -4000), add(savings, 4567)];
+    const { error } = await call<{ error: { message: string } }>(
+      'POST',
+      'transfers',
+      { lineIds },
+      422,
+    );
+    expect(error.message).toBe(
+      'The two amounts differ. In one currency, the two sides of a transfer must match. Correct one of the amounts first.',
+    );
+  });
+
   it('links two currencies whatever the amounts are', async () => {
     await link(add(everyday, -1000), add(dollars, 731));
     expect(pairs()).toHaveLength(1);

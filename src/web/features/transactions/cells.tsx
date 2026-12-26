@@ -19,24 +19,38 @@ export const payeeText = ({
 }: Pick<TransactionRow, 'payeeName' | 'originalDescription'>): string =>
   payeeName ?? originalDescription ?? 'No payee';
 
-const iconText = 'inline-flex max-w-full items-center gap-1.5 align-middle';
-
-export function CategoryCell({ row, lookup }: CellProps) {
+/** The names of its category, or of those of its parts. */
+export function categoryText({ row, lookup }: CellProps): string {
   const nameOf = (id: string | null) =>
     id === null ? 'Uncategorised' : (lookup.categories.get(id)?.name ?? '');
   if (row.parts.length > 0) {
     const names = [...new Set(row.parts.map((part) => nameOf(part.categoryId)))];
+    return `Split: ${names.join(', ')}`;
+  }
+  return `${nameOf(row.categoryId)}${otherSideText({ row, lookup })}`;
+}
+
+/** What follows the category of a transfer: which way it goes, and the other account. */
+function otherSideText({ row, lookup }: CellProps): string {
+  const other = lookup.accounts.get(row.transfer?.accountId ?? '');
+  return other ? ` ${row.amount < 0 ? 'to' : 'from'} ${other.name}` : '';
+}
+
+const iconText = 'inline-flex max-w-full items-center gap-1.5 align-middle';
+
+export function CategoryCell({ row, lookup }: CellProps) {
+  const text = categoryText({ row, lookup });
+  if (row.parts.length > 0) {
     return (
-      <span className={iconText}>
+      <span className={iconText} title={text}>
         <Split aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        <span className="truncate">Split: {names.join(', ')}</span>
+        <span className="truncate">{text}</span>
       </span>
     );
   }
   const category = lookup.categories.get(row.categoryId ?? '');
-  if (!category) return <span className="text-muted-foreground">{nameOf(row.categoryId)}</span>;
+  if (!category) return <span className="text-muted-foreground">{text}</span>;
   const Icon = categoryIcon(category.icon);
-  const other = lookup.accounts.get(row.transfer?.accountId ?? '');
   return (
     <span className={iconText}>
       <Icon
@@ -46,16 +60,14 @@ export function CategoryCell({ row, lookup }: CellProps) {
       />
       <span className="truncate">
         {category.name}
-        {other && (
-          <span className="text-muted-foreground">
-            {row.amount < 0 ? ' to ' : ' from '}
-            {other.name}
-          </span>
-        )}
+        <span className="text-muted-foreground">{otherSideText({ row, lookup })}</span>
       </span>
     </span>
   );
 }
+
+export const tagsText = (tagIds: string[], lookup: Lookup): string =>
+  tagIds.flatMap((id) => lookup.tags.get(id)?.name ?? []).join(', ');
 
 export function TagsCell({ tagIds, lookup }: { tagIds: string[]; lookup: Lookup }) {
   return (
@@ -117,13 +129,16 @@ export const flagColours: Record<
   purple: ['Purple', seriesColor('violet')],
 };
 
+export const flagName = (flag: TransactionRow['flag']): string =>
+  flag ? `${flagColours[flag][0]} flag` : 'No flag';
+
 export function FlagMark({ flag }: { flag: TransactionRow['flag'] }) {
   if (!flag) return null;
-  const [label, colour] = flagColours[flag];
+  const [, colour] = flagColours[flag];
   return (
     <Flag
       role="img"
-      aria-label={`${label} flag`}
+      aria-label={flagName(flag)}
       className="inline size-4 shrink-0"
       style={{ color: colour, fill: colour }}
     />

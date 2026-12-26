@@ -1,9 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { CircleCheck, Ellipsis, FlagOff, Shapes, Tags, Trash2 } from 'lucide-react';
+import { CircleCheck, Ellipsis, Shapes, Tags, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { none } from '@/shared/filters';
-import { transactionFlags } from '@/shared/lists';
 import type { BulkChanges } from '@/shared/transactions';
 import { CategoryPicker } from '@/web/components/category-picker';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
@@ -15,9 +14,7 @@ import { Button } from '@/web/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/web/components/ui/dropdown-menu';
@@ -25,7 +22,7 @@ import { Textarea } from '@/web/components/ui/textarea';
 import { useIsHere } from '@/web/lib/use-is-here';
 import { useCreateTag, useIsCreatingTag } from '../tags/api';
 import { useLinkLines } from '../transfers/api';
-import { FlagMark, flagColours } from './cells';
+import { FlagItems } from './flag-items';
 import {
   countRows,
   deletionCheckQuery,
@@ -140,23 +137,7 @@ export function BulkBar({ selected, onDone }: BulkBarProps) {
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
-          <DropdownMenuGroup className="flex justify-between">
-            <DropdownMenuLabel className="sr-only">Flag</DropdownMenuLabel>
-            {[...transactionFlags, null].map((flag) => {
-              const name = flag ? `${flagColours[flag][0]} flag` : 'No flag';
-              return (
-                <DropdownMenuItem
-                  key={name}
-                  aria-label={name}
-                  title={name}
-                  className="p-1.5"
-                  onClick={() => apply({ flag })}
-                >
-                  {flag ? <FlagMark flag={flag} /> : <FlagOff aria-hidden />}
-                </DropdownMenuItem>
-              );
-            })}
-          </DropdownMenuGroup>
+          <FlagItems onChoose={(flag) => apply({ flag })} />
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={() => apply({ excludeFromPlan: true })}>
             Leave out of the plan

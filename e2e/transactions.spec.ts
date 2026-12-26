@@ -450,7 +450,12 @@ test('everything that matches is changed, also what is not loaded, and nothing e
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByText('Nothing matches')).toBeVisible();
   expect(counts(app.databasePath, "'left'", isOwn)).toEqual({});
-  await page.getByRole('button', { name: 'Undo' }).click();
+  // The message about the flags may still be there, with an Undo of its own.
+  await page
+    .locator('[data-sonner-toast]')
+    .filter({ hasText: '450 transactions deleted' })
+    .getByRole('button', { name: 'Undo' })
+    .click();
   await expect(totals(page)).toContainText('450 transactions');
   expect(others()).toEqual(before);
 });
@@ -590,4 +595,146 @@ test('in a low window the keyboard acts on no row under the bars at the bottom',
     await page.keyboard.press('Space');
     await expect(page.getByText(`${row} rows selected`)).toBeVisible();
   }
+});
+
+test('a payee changed in bulk is put back with Undo', async ({ page, app }) => {
+  const payee = `Thistle Dairy ${test.info().project.name}`;
+  const account = addRows(app.databasePath, payee, 3);
+  await page.goto(`/transactions?account=${account}`);
+  await selectRow(page, 0);
+  await selectRow(page, 1);
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Change payee' }).click();
+  const form = page.getByRole('dialog', { name: 'Change payee' });
+  await form.getByRole('combobox', { name: 'Payee' }).fill('Wrong Shop');
+  await page.keyboard.press('Escape');
+  await clickIn(page, 'Change payee');
+  await expect(page.getByText('2 transactions changed')).toBeVisible();
+  await expect(row(page, 'Wrong Shop')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(row(page, payee)).toHaveCount(3);
+  await expect(row(page, 'Wrong Shop')).toHaveCount(0);
+});
+
+test('with the oldest first, the balances run on into what is pending', async ({ page, app }) => {
+  test.skip(isPhone(), 'cards have no balance');
+  const account = changeDatabase(app.databasePath, (db) => {
+    const { id } = addAccount(db, { name: 'Juniper Account' });
+    setOpeningBalance(db, id, addMonths(today(), -3), 100_000);
+    const add = (months: number, status: 'pending' | 'cleared') =>
+      addTransaction(db, {
+        accountId: id,
+        amount: -1000,
+        date: addMonths(today(), months),
+        status,
+      });
+    add(-2, 'cleared');
+    add(-1, 'cleared');
+    add(0, 'pending');
+    return id;
+  });
+  await page.goto(`/transactions?account=${account}&order=asc`);
+  await page.getByRole('button', { name: 'Columns' }).click();
+  await page.getByRole('checkbox', { name: 'Balance' }).click();
+  await page.keyboard.press('Escape');
+  await expect(rows(page)).toHaveCount(3);
+  const lines = await page.getByRole('treegrid').getByRole('row').allInnerTexts();
+  const balances = lines.flatMap((line) => /\$9\d\d\.00/.exec(line) ?? []);
+  expect(balances.map(String)).toEqual(['$990.00', '$980.00', '$970.00']);
+  expect(lines.at(-2)?.trim()).toBe('Pending');
+});
+
+/** How light a strip of the screen is, from 0 to 255. */
+const lightness = async (
+  page: Page,
+  clip: { x: number; y: number; width: number; height: number },
+) => {
+  const image = (await page.screenshot({ clip })).toString('base64');
+  return page.evaluate(async (data) => {
+    const bytes = Uint8Array.from(atob(data), (letter) => letter.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+    if (!context) throw new Error('There is no canvas');
+    context.drawImage(bitmap, 0, 0);
+    const { data: pixels } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+    return pixels.reduce((sum, value) => sum + value, 0) / pixels.length;
+  }, image);
+};
+
+test('at 1280 by 800 only the list scrolls, and it shows that there are more columns', async ({
+  page,
+  app,
+}) => {
+  test.skip(isPhone(), 'cards have no columns');
+  const account = addRows(app.databasePath, 'Larkspur Garden Centre and Nursery Supplies', 30);
+  await page.goto(`/transactions?account=${account}`);
+  await expect(rows(page).first()).toBeVisible();
+  await expect(totals(page)).toContainText('30 transactions');
+  const top = async (name: string) =>
+    (await page.getByRole('button', { name, exact: true }).boundingBox())?.y;
+  expect(await top('Columns')).toBe(await top('Filters'));
+  const hidden = await page.evaluate(
+    () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
+  );
+  expect(hidden).toBe(0);
+  await expect(totals(page)).toBeInViewport({ ratio: 1 });
+  await expect(
+    rows(page)
+      .first()
+      .getByTitle(/^Larkspur/),
+  ).toHaveAttribute('title', 'Larkspur Garden Centre and Nursery Supplies');
+
+  const frame = page.getByRole('treegrid').locator('..');
+  const strip = async (side: 'left' | 'right') => {
+    const box = await frame.boundingBox();
+    if (!box) throw new Error('The list is not on screen');
+    // Between the texts of the first two rows.
+    const x = side === 'left' ? box.x : box.x + box.width - 6;
+    return lightness(page, { x, y: box.y + 36 + 32 + 2, width: 6, height: 5 });
+  };
+  const plain = await strip('right');
+  expect(await strip('left')).toBeCloseTo(plain, 0);
+
+  await page.getByRole('button', { name: 'Columns' }).click();
+  for (const name of ['Balance', 'Notes', 'Status', 'Flag']) {
+    await page.getByRole('checkbox', { name, exact: true }).click();
+  }
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('checkbox', { name: 'Notes' })).toHaveCount(0);
+  await expect.poll(() => strip('right')).toBeLessThan(plain - 10);
+  expect(await strip('left')).toBeCloseTo(plain, 0);
+  await frame.evaluate((element) => element.scrollTo({ left: element.scrollWidth }));
+  await expect.poll(() => strip('left')).toBeLessThan(plain - 10);
+  expect(await strip('right')).toBeCloseTo(plain, 0);
+});
+
+test('a flag is set in the form, and taken off in the table with the keyboard', async ({
+  page,
+  app,
+}) => {
+  const account = addRows(app.databasePath, `Sorrel Books ${test.info().project.name}`, 1);
+  const flags = () =>
+    counts(app.databasePath, "coalesce(t.flag, 'none')", `t.account_id = '${account}'`);
+  await page.goto(`/transactions?account=${account}`);
+  await row(page, 'Sorrel Books').getByText('Sorrel Books').click();
+  const form = page.getByRole('dialog', { name: 'Edit transaction' });
+  await form.getByRole('combobox', { name: 'Flag', exact: true }).click();
+  await page.getByRole('option', { name: 'Purple' }).click();
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form).toHaveCount(0);
+  expect(flags()).toEqual({ purple: 1 });
+  if (isPhone()) {
+    await expect(row(page, 'Sorrel Books').getByRole('img', { name: 'Purple flag' })).toBeVisible();
+    return;
+  }
+
+  await page.getByRole('button', { name: 'Columns' }).click();
+  await page.getByRole('checkbox', { name: 'Flag', exact: true }).click();
+  await page.keyboard.press('Escape');
+  const grid = page.getByRole('treegrid', { name: 'Transactions' });
+  await grid.focus();
+  await page.keyboard.press('f');
+  await page.getByRole('menuitem', { name: 'No flag' }).click();
+  await expect.poll(flags).toEqual({ none: 1 });
+  await expect(grid).toBeFocused();
 });

@@ -60,7 +60,8 @@ function readRows(db: Db, ids: Set<string>): { meant: Meant; count: number } {
   return { meant, count: live.length };
 }
 
-function readTarget(db: Db, target: BulkTarget): Selected {
+/** What an action is for, as it is now. */
+export function readTarget(db: Db, target: BulkTarget): Selected {
   let meant: Meant;
   let missing = 0;
   if (target.kind === 'rows') {
@@ -104,7 +105,7 @@ export function changeInBulk(
   target: BulkTarget,
   changes: BulkChanges,
   by: ChangedBy = 'manual',
-): Omit<BulkResult, 'changed'> & { changedIds: string[] } {
+): Omit<BulkResult, 'changed' | 'undo'> & { changedIds: string[] } {
   return db.transaction((tx) => {
     const { transactionIds, missing, splits } = readTarget(tx, target);
     const { addTagIds = [], removeTagIds = [], categoryId } = changes;

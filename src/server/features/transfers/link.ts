@@ -52,7 +52,10 @@ export function linkLines(db: Db, lineIds: Pair, by: ChangedBy): string[] {
       refuse('same_direction', 'One side of a transfer is money out and the other money in');
     }
     if (a.currency === b.currency && a.amount !== -b.amount) {
-      refuse('other_amount', 'The two sides of a transfer in one currency have the same amount');
+      refuse(
+        'other_amount',
+        'The two amounts differ. In one currency, the two sides of a transfer must match. Correct one of the amounts first.',
+      );
     }
 
     const [out, into] = a.amount < 0 ? [a, b] : [b, a];

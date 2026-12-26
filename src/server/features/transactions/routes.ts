@@ -6,9 +6,10 @@ import { idSchema } from '../../../shared/ids.ts';
 import { savedFilterCreate, savedFilterUpdate } from '../../../shared/saved-filters.ts';
 import {
   type BulkRestoration,
-  type BulkResult,
+  type BulkUndone,
   bulkDelete,
   bulkRestore,
+  bulkUndo,
   bulkUpdate,
   exportName,
   exportSelected,
@@ -23,7 +24,8 @@ import {
 import { emit, emitChanged } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
 import { listDeleted, purgeDeleted } from './bin.ts';
-import { changeInBulk, checkRemoval, removeInBulk } from './bulk.ts';
+import { checkRemoval, removeInBulk } from './bulk.ts';
+import { changeForUndo, undoChange } from './bulk-undo.ts';
 import { exportTarget, exportTransactions } from './export.ts';
 import { readSides } from './links.ts';
 import {
@@ -99,9 +101,12 @@ export const transactionsRoutes = new Hono()
   })
   .post('/bulk', validate('json', bulkUpdate), async (c) => {
     const { target, changes } = c.req.valid('json');
-    const { changedIds, ...counts } = changeInBulk(c.var.db, target, changes);
+    return c.json(await changeForUndo(c.var.db, target, changes));
+  })
+  .post('/bulk/undo', validate('json', bulkUndo), async (c) => {
+    const { changedIds, stayed } = undoChange(c.var.db, c.req.valid('json'));
     await emitChanged(c.var.db, changedIds);
-    return c.json<BulkResult>({ changed: changedIds.length, ...counts });
+    return c.json<BulkUndone>({ changed: changedIds.length, stayed });
   })
   .post('/bulk/delete', validate('json', bulkDelete), async (c) => {
     const deletion = removeInBulk(c.var.db, c.req.valid('json').target);

@@ -6,6 +6,7 @@ import { formatDate } from '@/web/lib/date-text';
 import {
   AmountCell,
   CategoryCell,
+  categoryText,
   FilesMark,
   FlagMark,
   PartText,
@@ -13,15 +14,25 @@ import {
   payeeText,
   ReviewedMark,
   TagsCell,
+  tagsText,
 } from './cells';
-import { EditableCategory, EditableReviewed, EditableTags, type EditRow } from './editable-cells';
+import {
+  EditableCategory,
+  EditableFlag,
+  EditableReviewed,
+  EditableTags,
+  type EditRow,
+} from './editable-cells';
 import { allNotes, type Lookup } from './lookup';
 import type { RegisterRow } from './part-rows';
+
+/** Text that the cell may cut short. Pointing at it shows all of it. */
+const CutText = ({ text }: { text: string | undefined }) => <span title={text}>{text}</span>;
 
 const accountColumn = ({ accounts }: Lookup): DataColumn<RegisterRow> => ({
   id: 'account',
   header: 'Account',
-  cell: (row) => accounts.get(row.accountId)?.name,
+  cell: (row) => <CutText text={accounts.get(row.accountId)?.name} />,
   width: 140,
 });
 
@@ -48,9 +59,17 @@ interface ColumnOptions {
 /** What the row of a part shows: what it has of its own. The rest is that of the row above it. */
 const partCells = (lookup: Lookup): Record<string, (row: RegisterRow) => ReactNode> => ({
   payee: (row) => <PartText row={row} />,
-  category: (row) => <CategoryCell row={row} lookup={lookup} />,
+  category: (row) => (
+    <span title={categoryText({ row, lookup })}>
+      <CategoryCell row={row} lookup={lookup} />
+    </span>
+  ),
   amount: (row) => <AmountCell row={row} />,
-  tags: ({ tagIds }) => <TagsCell tagIds={tagIds} lookup={lookup} />,
+  tags: ({ tagIds }) => (
+    <span title={tagsText(tagIds, lookup)}>
+      <TagsCell tagIds={tagIds} lookup={lookup} />
+    </span>
+  ),
 });
 
 export function registerColumns(options: ColumnOptions): DataColumn<RegisterRow>[] {
@@ -88,7 +107,10 @@ const wholeColumns = ({
     cell: (row) => (
       // A name that is cut short leaves the mark in sight.
       <span className="flex items-center gap-1.5">
-        <span className={cn('truncate', row.payeeName === null && 'text-muted-foreground')}>
+        <span
+          title={payeeText(row)}
+          className={cn('truncate', row.payeeName === null && 'text-muted-foreground')}
+        >
           {payeeText(row)}
         </span>
         <FilesMark files={row.files} />
@@ -119,7 +141,12 @@ const wholeColumns = ({
     cell: (row) => <EditableTags row={row} lookup={lookup} onEdit={onEdit} />,
     width: 120,
   },
-  { id: 'notes', header: 'Notes', cell: allNotes, defaultHidden: true },
+  {
+    id: 'notes',
+    header: 'Notes',
+    cell: (row) => <CutText text={allNotes(row)} />,
+    defaultHidden: true,
+  },
   {
     id: 'status',
     header: 'Status',
@@ -137,7 +164,7 @@ const wholeColumns = ({
   {
     id: 'flag',
     header: 'Flag',
-    cell: (row) => <FlagMark flag={row.flag} />,
+    cell: (row) => <EditableFlag row={row} onEdit={onEdit} />,
     align: 'center',
     defaultHidden: true,
     width: 60,

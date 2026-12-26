@@ -12,6 +12,7 @@ import {
   type BulkChanges,
   type BulkResult,
   type BulkTarget,
+  type BulkUndo,
   exportName,
   type RegisterFilter,
   type sortKeys,
@@ -160,7 +161,7 @@ function merge(row: TransactionRow, saved: Transaction): TransactionRow {
 /** What can be changed in the table itself. */
 export type RowChanges = Pick<
   TransactionUpdate,
-  'categoryId' | 'reviewed' | 'addTagIds' | 'removeTagIds'
+  'categoryId' | 'reviewed' | 'flag' | 'addTagIds' | 'removeTagIds'
 >;
 
 /** The row as it will be. */
@@ -174,11 +175,12 @@ function withChanges(
 
 /** What takes a change back. */
 const reverse = (
-  { categoryId, reviewed }: TransactionRow,
+  { categoryId, reviewed, flag }: TransactionRow,
   { addTagIds, removeTagIds, ...values }: RowChanges,
 ): RowChanges => ({
   ...('categoryId' in values && { categoryId }),
   ...('reviewed' in values && { reviewed }),
+  ...('flag' in values && { flag }),
   addTagIds: removeTagIds,
   removeTagIds: addTagIds,
 });
@@ -230,8 +232,8 @@ export const nameOf = ({
 export const undoTime = 10_000;
 
 /**
- * Undoes a deletion. `restore` gives what the owner should know about it, if anything. When it fails
- * it can be tried again, without a way through the bin.
+ * Undoes a deletion or a change. `restore` gives what the owner should know about it, if anything.
+ * When it fails it can be tried again, without a way through the bin.
  */
 async function undo(client: QueryClient, restore: () => Promise<string | false | undefined>) {
   try {
@@ -332,8 +334,21 @@ export function describeLeftSides(number: number): string | undefined {
     : `${number.toLocaleString('en-CA')} are sides of transfers; their other sides stay.`;
 }
 
-/** Says what happened to the rows that were selected, and why some stayed as they were. */
-function report({ changed, partly, skipped: { split, unchanged, missing } }: BulkResult) {
+/** Puts back what a change in bulk replaced, and gives what the owner should know about it, if anything. */
+async function putBack(change: BulkUndo) {
+  const { stayed } = await send(api.transactions.bulk.undo.$post({ json: change }));
+  if (stayed === 0) return undefined;
+  const [has, stays] = stayed === 1 ? ['has', 'stays as it is'] : ['have', 'stay as they are'];
+  return `${countRows(stayed)} ${has} changed again since, and ${stays}.`;
+}
+
+/**
+ * Says what happened to the rows that were selected, and why some stayed as they were, with a way back
+ * for as long as the message is there.
+ */
+function report(client: QueryClient, result: BulkResult) {
+  const { changed, partly, skipped, undo: change } = result;
+  const { split, unchanged, missing } = skipped;
   const notes = [
     partly > 0 && `${count(partly, 'split', 'splits')} changed only in the parts that match.`,
     split > 0 &&
@@ -341,8 +356,16 @@ function report({ changed, partly, skipped: { split, unchanged, missing } }: Bul
     unchanged > 0 && `${count(unchanged, 'was', 'were')} like that already.`,
     missing > 0 && `${count(missing, 'is', 'are')} no longer there.`,
   ];
+  // The button can still be pressed while the message goes away.
+  let isDone = false;
+  const onClick = () => {
+    if (isDone) return;
+    isDone = true;
+    void undo(client, () => putBack(change));
+  };
   toast(changed === 0 ? 'Nothing changed' : `${countRows(changed)} changed`, {
     description: notes.filter(Boolean).join(' '),
+    ...(changed > 0 && { duration: undoTime, action: { label: 'Undo', onClick } }),
   });
 }
 
@@ -360,7 +383,7 @@ function reportError(error: Error, { showsError }: BulkCallbacks) {
   if (!showsError?.()) toast.error(error.message);
 }
 
-/** Changes the selected rows. It is done once the list shows the result. */
+/** Changes the selected rows and offers to undo that. It is done once the list shows the result. */
 export function useBulkChange() {
   const client = useQueryClient();
   type Change = BulkCallbacks & { target: BulkTarget; changes: BulkChanges };
@@ -368,7 +391,7 @@ export function useBulkChange() {
     mutationFn: ({ target, changes }: Change) =>
       send(api.transactions.bulk.$post({ json: { target, changes } })),
     async onSuccess(result, { onSaved }) {
-      report(result);
+      report(client, result);
       onSaved?.();
       await refresh(client);
     },

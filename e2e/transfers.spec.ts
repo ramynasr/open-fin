@@ -382,6 +382,24 @@ test('the keyboard goes on from an emptied list', async ({ page, app }) => {
   await expect(next).toBeFocused();
 });
 
+test('two rows with different amounts are not linked, and the message says why', async ({
+  page,
+  app,
+  consoleErrors,
+}) => {
+  const { from, to, date, payeeId } = twoAccounts(app.databasePath, 'Heath');
+  changeDatabase(app.databasePath, (db) =>
+    addTransaction(db, { accountId: to.id, date, amount: 8100, payeeId }),
+  );
+  await page.goto(`/transactions?account=${from.id}.${to.id}`);
+  await page.getByRole('checkbox', { name: 'Select all loaded rows' }).click();
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Link as transfer' }).click();
+  await expect(page.getByText(/^The two amounts differ\./)).toBeVisible();
+  // The browser logs the refusal.
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 422')]);
+});
+
 test('deleting one side asks about the other', async ({ page, app }) => {
   const { from, to, date, payee, payeeId } = twoAccounts(app.databasePath, 'Orchard');
   changeDatabase(app.databasePath, (db) =>

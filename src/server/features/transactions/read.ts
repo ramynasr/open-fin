@@ -53,7 +53,8 @@ function sortKeys(
   switch (sort) {
     case 'date':
       return [
-        { value: sql<number>`(${transactions.status} = 'pending')`, descends: true },
+        // On top of what cleared, as in the balance after each row.
+        { value: sql<number>`(${transactions.status} = 'pending')`, descends },
         { value: date, descends },
         { value: id, descends },
       ];

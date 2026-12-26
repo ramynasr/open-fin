@@ -290,7 +290,8 @@ function newRow(
 }
 
 /**
- * Changes transactions or parts of a split. All updates go through here, because it also:
+ * Changes transactions or parts of a split. All updates go through here, except for `putBack`, because
+ * it also:
  *
  * - leaves fields the owner set by hand alone, unless the owner makes the change or
  *   `overwriteManual` is set, and records who chose the category. Tags add up, so a rule may still
@@ -398,6 +399,28 @@ export function updateEach(
     return [...changed];
   });
 }
+
+export interface PutBack {
+  id: string;
+  /** Written as they are: nothing follows from them, and nobody is said to have set them. */
+  values: Partial<Row>;
+  addTagIds: string[];
+  removeTagIds: string[];
+}
+
+/**
+ * Gives transactions and parts back what they had before a change, for whoever undoes one. It goes
+ * around the rules of `updateTransactions`, which would take the old values for a new choice. The caller
+ * makes sure that the values belong together, and that what they name still exists.
+ */
+export const putBack = (db: Db, list: PutBack[]) =>
+  writeChanges(
+    db,
+    list.map(({ id, values, addTagIds, removeTagIds }) => ({
+      ...{ id, touched: ['undo'], next: values },
+      ...{ addedTags: addTagIds, removedTags: removeTagIds },
+    })),
+  );
 
 export interface OccurrenceLink {
   transactionId: string;
@@ -575,7 +598,7 @@ const markedBy = (columns: string[], already: ManualField[] = []): ManualField[]
   );
 
 /** The tags of these transactions, for those that have any. */
-function readTags(db: Db, transactionIds: string[]): Map<string, string[]> {
+export function readTags(db: Db, transactionIds: string[]): Map<string, string[]> {
   const isWanted = inIds(transactionTags.transactionId, transactionIds);
   const tags = new Map<string, string[]>();
   for (const { transactionId, tagId } of db.select().from(transactionTags).where(isWanted).all()) {

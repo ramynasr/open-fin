@@ -1,13 +1,15 @@
 import { eq, isNull, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Db } from '../../../db/client.ts';
-import { payees, transactions as table, transfers } from '../../../db/schema/index.ts';
+import { categories, payees, transactions as table, transfers } from '../../../db/schema/index.ts';
 import { newId } from '../../../shared/ids.ts';
 import type {
   BulkChanges,
   BulkDeletion,
   BulkResult,
   BulkTarget,
+  BulkUndone,
+  ChangedLines,
   Transaction,
   TransactionPage,
 } from '../../../shared/transactions.ts';
@@ -23,6 +25,7 @@ import {
   testApp,
 } from '../../lib/testing.ts';
 import { updateTransactions } from '../../lib/transactions.ts';
+import { linkLines } from '../transfers/link.ts';
 import { changeInBulk } from './bulk.ts';
 
 let db: Db;
@@ -58,13 +61,18 @@ const matching = (filter: object = {}, rest: object = {}) => ({
   filter,
   ...rest,
 });
-const change = (target: object, changes: BulkChanges) =>
+const changeForUndo = (target: object, changes: BulkChanges) =>
   call<BulkResult>('POST', '/bulk', { target, changes });
+/** What the owner is told of a change, without what undoes it. */
+async function change(target: object, changes: BulkChanges): Promise<Omit<BulkResult, 'undo'>> {
+  const { undo: _, ...counts } = await changeForUndo(target, changes);
+  return counts;
+}
 const read = (id: string) => call<Transaction>('GET', `/${id}`);
 const result = (
   changed: number,
   { partly = 0, ...skipped }: Partial<BulkResult['skipped'] & { partly: number }> = {},
-): BulkResult => ({
+): Omit<BulkResult, 'undo'> => ({
   changed,
   partly,
   skipped: { split: 0, unchanged: 0, missing: 0, ...skipped },
@@ -511,6 +519,194 @@ it('adds no payee when there is nothing to give it to', async () => {
   expect(db.select().from(payees).all()).toEqual([]);
 });
 
+describe('undoing a change', () => {
+  const undo = (undo: BulkResult['undo'], status?: number) =>
+    call<BulkUndone>('POST', '/bulk/undo', undo, status);
+  /** Everything stored of these rows and their parts that a change can reach. */
+  const state = async (...ids: string[]) =>
+    Promise.all(
+      ids.map(async (id) => {
+        const { updatedAt: _, ...row } = stored(id) as typeof table.$inferSelect;
+        const { tagIds, parts } = await read(id);
+        const marks = parts.map((part) => stored(part.id)?.manualFields);
+        return { row, tagIds: tagIds.toSorted(), parts, marks };
+      }),
+    );
+
+  it('puts back what each row had, with who had set it, and is announced', async () => {
+    const shop = addPayee(db, 'Corner Shop').id;
+    const [one, two, other] = [
+      add({ payeeId: shop, notes: 'Milk', tagIds: [work], flag: 'red', categoryId: food }),
+      add({ notes: 'n'.repeat(2500), reviewed: true }),
+      add(),
+    ];
+    updateTransactions(db, [two], { categoryId: home }, 'rule');
+    const before = await state(one, two, other);
+    const { undo: lines } = await changeForUndo(rows(one, two), {
+      categoryId: addCategory(db, 'Between accounts', { kind: 'transfer' }).id,
+      payeeName: 'Tern Cafe',
+      notes: 'Ferry trip',
+      flag: 'blue',
+      reviewed: true,
+      addTagIds: [trip],
+      removeTagIds: [work],
+    });
+    expect(await read(two)).toMatchObject({ payeeName: 'Tern Cafe', excludeFromPlan: true });
+    const events = announcements();
+    expect(await undo(lines)).toEqual({ changed: 2, stayed: 0 });
+    expect(await state(one, two, other)).toEqual(before);
+    expect(events).toEqual([{ transactionIds: [one, two], source: 'manual' }]);
+  });
+
+  it('has nothing for rows that were like that already', async () => {
+    const [same, other] = [add({ flag: 'red' }), add()];
+    const { undo } = await changeForUndo(rows(same, other), { flag: 'red' });
+    expect(undo.lines.flatMap(({ ids }) => ids)).toEqual([other]);
+  });
+
+  it('puts back the parts of a split, and what was taken from the split for some of them', async () => {
+    const split = addSplit({ tagIds: [trip], excludeFromPlan: true });
+    const before = await state(split);
+    const { undo: lines } = await changeForUndo(matching({ categoryIds: [food] }), {
+      categoryId: home,
+      removeTagIds: [trip],
+      excludeFromPlan: false,
+    });
+    expect(await state(split)).not.toEqual(before);
+    expect(await undo(lines)).toEqual({ changed: 1, stayed: 0 });
+    expect(await state(split)).toEqual(before);
+  });
+
+  it('leaves alone what has changed again since, and other changes to the same row', async () => {
+    const [again, noted, gone] = [add(), add({ categoryId: food }), add()];
+    const { undo: lines } = await changeForUndo(rows(again, noted, gone), {
+      categoryId: home,
+      addTagIds: [trip],
+    });
+    await call('PATCH', `/${again}`, { categoryId: food });
+    await call('PATCH', `/${noted}`, { notes: 'Later', addTagIds: [work] });
+    updateTransactions(db, [gone], { deletedAt: new Date().toISOString() }, 'manual');
+    expect(await undo(lines)).toEqual({ changed: 1, stayed: 2 });
+    expect(await read(again)).toMatchObject({ categoryId: food, tagIds: [trip] });
+    expect(await read(noted)).toMatchObject({ categoryId: food, notes: 'Later', tagIds: [work] });
+    expect(stored(gone)?.categoryId).toBe(home);
+  });
+
+  it('takes a second change back before the first', async () => {
+    const id = add({ flag: 'red' });
+    const first = await changeForUndo(rows(id), { flag: 'blue' });
+    const second = await changeForUndo(rows(id), { flag: 'green' });
+    expect(await undo(first.undo)).toEqual({ changed: 0, stayed: 1 });
+    expect(await undo(second.undo)).toEqual({ changed: 1, stayed: 0 });
+    expect(await undo(first.undo)).toEqual({ changed: 1, stayed: 0 });
+    expect((await read(id)).flag).toBe('red');
+  });
+
+  it('gives a transaction that was split since no category, and none one that is gone', async () => {
+    const lost = addCategory(db, 'Lost').id;
+    const [split, plain] = [add({ categoryId: food }), add({ categoryId: lost })];
+    const { undo: lines } = await changeForUndo(rows(split, plain), { categoryId: null });
+    const parts = [{ amount: -400, categoryId: home }, { amount: -600 }];
+    await call('PATCH', `/${split}`, { parts, amountBefore: -1000, partsBefore: [] });
+    db.delete(categories).where(eq(categories.id, lost)).run();
+    expect(await undo(lines)).toEqual({ changed: 0, stayed: 2 });
+    expect([stored(split)?.categoryId, stored(plain)?.categoryId]).toEqual([null, null]);
+  });
+
+  it('leaves a row alone that became a transfer after it was left out of the plan', async () => {
+    const id = add({ categoryId: food });
+    const { undo: lines } = await changeForUndo(rows(id), { excludeFromPlan: true });
+    const between = addCategory(db, 'Between accounts', { kind: 'transfer' }).id;
+    await call('PATCH', `/${id}`, { categoryId: between });
+    expect(await undo(lines)).toEqual({ changed: 0, stayed: 1 });
+    expect(await read(id)).toMatchObject({ categoryId: between, excludeFromPlan: true });
+  });
+
+  it('leaves the whole split alone when a part that changed is gone', async () => {
+    const split = addSplit();
+    const { undo: lines } = await changeForUndo(matching({ categoryIds: [food] }), {
+      categoryId: home,
+    });
+    const [a, b, c] = (await read(split)).parts;
+    const parts = [
+      { id: a?.id, amount: -700 },
+      { id: c?.id, amount: -200 },
+    ];
+    const partsBefore = [a, b, c].map((part) => ({ id: part?.id, amount: part?.amount }));
+    await call('PATCH', `/${split}`, { parts, amountBefore: -900, partsBefore });
+    expect(await undo(lines)).toEqual({ changed: 0, stayed: 1 });
+    expect((await read(split)).parts.map(({ categoryId }) => categoryId)).toEqual([home, home]);
+  });
+
+  it('does nothing the second time, and does not say that anything has changed since', async () => {
+    const [plain, split] = [add({ tagIds: [work] }), addSplit()];
+    const { undo: lines } = await changeForUndo(rows(plain, split), {
+      flag: 'red',
+      addTagIds: [trip],
+      removeTagIds: [work],
+    });
+    expect(await undo(lines)).toEqual({ changed: 2, stayed: 0 });
+    const before = await state(plain, split);
+    const events = announcements();
+    expect(await undo(lines)).toEqual({ changed: 0, stayed: 0 });
+    expect(await state(plain, split)).toEqual(before);
+    expect(events).toEqual([]);
+  });
+
+  it('keeps the tags set by hand when the owner has changed them again since', async () => {
+    const [same, tagged] = [add(), add()];
+    const { undo: lines } = await changeForUndo(rows(same, tagged), { addTagIds: [trip] });
+    await call('PATCH', `/${tagged}`, { addTagIds: [work] });
+    expect(await undo(lines)).toEqual({ changed: 2, stayed: 0 });
+    expect((await read(tagged)).tagIds).toEqual([work]);
+    expect([same, tagged].map((id) => stored(id)?.manualFields)).toEqual([[], ['tags']]);
+  });
+
+  it('leaves rows alone that were linked as a transfer since, and not those linked before', async () => {
+    const savings = addAccount(db, { name: 'Savings' }).id;
+    addCategory(db, 'Transfers', { kind: 'transfer', systemKey: 'transfer' });
+    const pair = () => [add(), add({ accountId: savings, amount: 1000 })] as const;
+    const [before, since] = [pair(), pair()];
+    linkLines(db, [...before], 'manual');
+    const between = addCategory(db, 'Between accounts', { kind: 'transfer' }).id;
+    const former = stored(before[0])?.categoryId;
+    const { undo: lines } = await changeForUndo(rows(...before, ...since), { categoryId: between });
+    linkLines(db, [...since], 'manual');
+    expect(await undo(lines)).toEqual({ changed: 2, stayed: 2 });
+    const categoryOf = (id: string) => stored(id)?.categoryId;
+    expect(before.map(categoryOf)).toEqual([former, former]);
+    expect(since.map(categoryOf)).toEqual([between, between]);
+    expect(await read(since[0])).toMatchObject({ excludeFromPlan: true, excludeFromReports: true });
+  });
+
+  it('refuses what is not the answer to a change', async () => {
+    const [id, split] = [add(), addSplit()];
+    const { undo: ofRow } = await changeForUndo(rows(id), { flag: 'red' });
+    const [line] = ofRow.lines as [ChangedLines];
+    const refused = async (values: object) =>
+      call('POST', '/bulk/undo', { lines: [{ ...line, ...values }] }, 400);
+    await refused({ before: { ...line.before, amount: 1 }, after: { ...line.after, amount: 1 } });
+    // Without what the change left, nobody could tell whether it is still like that.
+    await refused({ after: {} });
+    await refused({ before: { ...line.before, notes: 'Milk' } });
+
+    // The parts take these from the split.
+    const part = (await read(split)).parts[0]?.id as string;
+    for (const [field, before, after] of [
+      ['payeeId', addPayee(db, 'Corner Shop').id, null],
+      ['flag', 'blue', null],
+      ['reviewed', true, false],
+    ] as const) {
+      const values = { ids: [part], before: { [field]: before }, after: { [field]: after } };
+      await refused({ ...values, parentId: split });
+      const asWhole = { lines: [{ ...line, ...values, parentId: null }] };
+      expect(await undo(asWhole)).toEqual({ changed: 0, stayed: 1 });
+      expect(stored(part)?.[field]).toBe(after);
+    }
+    expect(await undo(ofRow)).toEqual({ changed: 1, stayed: 0 });
+  });
+});
+
 describe('deleting', () => {
   it('and restoring are announced, each once', async () => {
     const [one, two] = [add(), add()];
@@ -623,12 +819,17 @@ it('changes 40,000 rows at once, and only those', { timeout: 180_000 }, async ()
 
   const changes = { categoryId: home, addTagIds: [trip], reviewed: true };
   const start = performance.now();
-  expect(await change(target, changes)).toEqual(result(count));
+  const { undo, ...counts } = await changeForUndo(target, changes);
+  expect(counts).toEqual(result(count));
   const took = performance.now() - start;
   const all = db.select().from(table).where(isNull(table.deletedAt)).all();
   expect(all.filter(isRight)).toHaveLength(count);
   expect(ledgerLines(db, { scope: 'all', tagIds: [trip] })).toHaveLength(count);
   expect((await read(others[1] as string)).categoryId).toBe(food);
+
+  expect(await call('POST', '/bulk/undo', undo)).toEqual({ changed: count, stayed: 0 });
+  expect(ledgerLines(db, { scope: 'all', tagIds: [trip] })).toHaveLength(0);
+  await change(target, changes);
 
   const { ids } = await call<BulkDeletion>('POST', '/bulk/delete', {
     target: matching({ tagIds: [trip] }),

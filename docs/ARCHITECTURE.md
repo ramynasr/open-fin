@@ -216,6 +216,13 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   counts the splits that changed only partly (`partly`).
 - The categories of a whole split picked by hand stay as they are, because its parts were given
   different ones on purpose; "all matching" and parts that are named do change them.
+- `POST /api/transactions/bulk` answers with `undo`: what each line had before and what it has since,
+  with lines that changed alike together. The browser keeps it for as long as the message with Undo is
+  there and sends it to `/bulk/undo`; nothing of it is stored. A transaction in which any of that has
+  changed again since stays as it is, with all of its parts, and so does one that was linked as a transfer
+  since. What counts as set by hand, and who chose the category, go back too, so a rule may change the
+  row again as before. A recurring bill that a transaction pays only because the change gave it another
+  payee is open again. The code is in `src/server/features/transactions/bulk-undo.ts`.
 - `changeInBulk` is for one change to many rows, picked or found by a filter. Rules do not go through
   it, because they give each row a change of its own; see Rules.
 - `toReview` finds the lines that are not reviewed or have no category. It is only in `LedgerFilter`;
@@ -239,7 +246,9 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
 undoing an import, explained under "Importing", and deleting for good from the bin. Use `createTransaction` (`createTransactions` for many),
 `updateTransactions` and `setParts` from `src/server/lib/transactions.ts`, and say who makes the
 change: `manual`, `rule` or `import`. For many rows that each change differently, `updateEach` does in
-one go what `updateTransactions` does for one change. They keep these rules:
+one go what `updateTransactions` does for one change. Only `putBack`, for undoing a bulk change, writes
+former values as they are and goes around the rules, because they would take them for a new choice; its
+caller checks them (`undoChange` in `src/server/features/transactions/bulk-undo.ts`). The others keep these rules:
 
 - `manual_fields` lists what the owner set by hand: payee, category, tags, notes, reviewed and each
   of the two exclusions. Changes by a rule or an import skip those fields, unless `overwriteManual`

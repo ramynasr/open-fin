@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Toaster, toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BulkResult, TransactionRow } from '@/shared/transactions';
+import type { BulkResult, BulkUndo, TransactionRow } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
 import { browserAhead, renderWithReference, testId } from '@/web/lib/testing';
 import { AccountTransactions } from './account-transactions';
@@ -85,7 +85,19 @@ const settle = (work: () => void) =>
   act(async () => {
     work();
   });
-const done = { changed: 1, partly: 0, skipped };
+/** What takes back a change to the first row. Only the server reads it. */
+const undo: BulkUndo = {
+  lines: [
+    {
+      ids: [testId(100)],
+      before: { flag: null },
+      after: { flag: 'red' },
+      ...{ parentId: null, transferId: null, paidOccurrenceId: null },
+      ...{ addedTagIds: [], removedTagIds: [], tagIds: [], marked: [] },
+    },
+  ],
+};
+const done: BulkResult = { changed: 1, partly: 0, skipped, undo };
 const bar = () => screen.queryByRole('button', { name: 'Clear selection' });
 
 describe('the bulk bar', () => {
@@ -115,7 +127,7 @@ describe('the bulk bar', () => {
 
   it('sends the ids of the rows picked, and says what was skipped and why', async () => {
     const skipped = { split: 1, unchanged: 1, missing: 0 };
-    const result: BulkResult = { changed: 1, partly: 0, skipped };
+    const result: BulkResult = { changed: 1, partly: 0, skipped, undo };
     const { changes } = await show(() => result);
     expect(bar()).toBeNull();
     for (const name of names) select(name);
@@ -277,6 +289,44 @@ describe('the bulk bar', () => {
       { excludeFromReports: true },
       { excludeFromReports: false },
     ]);
+  });
+
+  it('offers to put back what a change replaced, and says what stayed as it is', async () => {
+    const { sent, changes } = await show(({ path }) =>
+      path === 'transactions/bulk/undo' ? { changed: 1, stayed: 2 } : done,
+    );
+    select('Ferry');
+    await choose('Red flag');
+    await screen.findByText('1 transaction changed');
+    const before = sent.length;
+    press('Undo');
+    await screen.findByText('2 transactions have changed again since, and stay as they are.');
+    expect(changes().at(-1)).toMatchObject({ path: 'transactions/bulk/undo', body: undo });
+    // The list shows it.
+    await waitFor(() =>
+      expect(sent.slice(before).map(({ path }) => path)).toContain('transactions'),
+    );
+  });
+
+  it('undoes once when Undo is pressed twice', async () => {
+    const { changes } = await show(({ path }) =>
+      path === 'transactions/bulk/undo' ? { changed: 1, stayed: 0 } : done,
+    );
+    select('Ferry');
+    await choose('Red flag');
+    const button = await screen.findByRole('button', { name: 'Undo' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull());
+    expect(changes().filter(({ path }) => path === 'transactions/bulk/undo')).toHaveLength(1);
+  });
+
+  it('has nothing to undo when nothing changed', async () => {
+    await show(() => ({ ...done, changed: 0, undo: { lines: [] } }));
+    select('Ferry');
+    await choose('Red flag');
+    await screen.findByText('Nothing changed');
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
   });
 
   it('keeps what was selected while an action on all that matches was on its way', async () => {
@@ -517,7 +567,7 @@ describe('changes in the table', () => {
   it('show at once, and stay when the server agrees', async () => {
     const { waiting, answer } = held();
     const { list, changes } = await show(answer);
-    fireEvent.click(within(rowOf('Kiosk')).getByTitle('Change the category (C)'));
+    fireEvent.click(within(rowOf('Kiosk')).getByTitle(/Change the category \(C\)$/));
     fireEvent.click(await screen.findByRole('option', { name: 'Fuel' }));
     await within(rowOf('Kiosk')).findByText('Fuel');
     await waitFor(() => expect(waiting).toHaveLength(1));
@@ -646,6 +696,52 @@ describe('changes in the table', () => {
     await tick('Fuel');
     await waitFor(() => expect(changes()).toHaveLength(2));
     expect(changes()[1]?.body).toEqual({ categoryId: testId(14) });
+  });
+});
+
+describe('the flag of a row', () => {
+  const flagOf = (name: string) =>
+    screen.getByRole('button', { name: new RegExp(`^Change the flag: ${name}`) });
+  beforeEach(() =>
+    localStorage.setItem('openfin.columns.transactions', JSON.stringify({ flag: true })),
+  );
+
+  it('is set and taken off in its cell, and shows at once', async () => {
+    const { list, changes } = await show(({ body }) => {
+      const [first, ...others] = list.rows as [TransactionRow, ...TransactionRow[]];
+      const row = { ...first, ...(body as Partial<TransactionRow>) };
+      list.rows = [row, ...others];
+      return row;
+    });
+    fireEvent.click(flagOf('Ferry'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Blue flag' }));
+    await waitFor(() => expect(flagOf('Ferry').getAttribute('aria-label')).toMatch(/, blue flag$/));
+    await waitFor(() => expect(changes()).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    // With the key of the table, on its first row.
+    const table = screen.getByRole('treegrid');
+    fireEvent.focus(table);
+    fireEvent.keyDown(table, { key: 'f' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'No flag' }));
+    await waitFor(() => expect(changes()).toHaveLength(2));
+    expect(changes().map(({ method, path, body }) => [method, path, body])).toEqual([
+      ['PATCH', `transactions/${testId(100)}`, { flag: 'blue' }],
+      ['PATCH', `transactions/${testId(100)}`, { flag: null }],
+    ]);
+  });
+
+  it('is no Tab stop of its own, like the other cells of a row', async () => {
+    await show();
+    expect(flagOf('Ferry').tabIndex).toBe(-1);
+  });
+
+  it('goes back to what it was when the server refuses', async () => {
+    await show(() => refusal(500, 'internal', 'Something went wrong'));
+    fireEvent.click(flagOf('Kiosk'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Red flag' }));
+    await screen.findByText('Kiosk is not changed. Something went wrong');
+    expect(flagOf('Kiosk').getAttribute('aria-label')).toMatch(/, no flag$/);
   });
 });
 

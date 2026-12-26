@@ -147,6 +147,50 @@ it('groups pending rows and months by date, and drops the groups in another orde
   ]);
 });
 
+it('puts what is pending last when the oldest comes first, as the server does', async () => {
+  const [march, pending] = [
+    testRow(100, { payeeName: 'March' }),
+    testRow(101, { payeeName: 'Hold', status: 'pending', date: '2026-03-10' }),
+  ];
+  stubServer(({ path, query }) => {
+    if (path !== 'transactions') return noTotals;
+    const items = query.order === 'asc' ? [march, pending] : [pending, march];
+    return { items, nextCursor: null };
+  });
+  show();
+  await rowOf('Hold');
+  const lines = () => screen.getAllByRole('row').map(({ textContent }) => textContent);
+  const placeOf = (text: string) => lines().findIndex((line) => line?.startsWith(text));
+  expect(placeOf('Pending')).toBeLessThan(placeOf('March 2026'));
+  fireEvent.click(screen.getByRole('button', { name: 'Date' }));
+  await waitFor(() => expect(placeOf('Pending')).toBeGreaterThan(placeOf('March 2026')));
+});
+
+it('shows in full, on pointing at it, what a cell may cut short', async () => {
+  const notes = 'Bread for the long weekend';
+  localStorage.setItem('openfin.columns.transactions', JSON.stringify({ notes: true }));
+  serve({
+    items: [
+      testRow(100, { tagIds: [testId(30), testId(31)], notes }),
+      testRow(101, { ...partlyFound(101), payeeName: 'Split', tagIds: [testId(30), testId(31)] }),
+    ],
+  });
+  show();
+  const line = within(await rowOf('Harbour Bakery'));
+  for (const text of ['Harbour Bakery', 'Everyday', notes]) {
+    expect(line.getByTitle(text).textContent).toBe(text);
+  }
+  expect(line.getByRole('button', { name: /Cottage/ }).title).toBe(
+    'Cottage, Work\nChange the tags (T)',
+  );
+  expect(line.getByRole('button', { name: 'Groceries' }).title).toBe(
+    'Groceries\nChange the category (C)',
+  );
+  const split = within(await rowOf('Split'));
+  expect(split.getByTitle('Cottage, Work')).toBeTruthy();
+  expect(split.getByTitle('Split: Groceries, Fuel')).toBeTruthy();
+});
+
 it('says when only a part of a split is counted', async () => {
   const split = partlyFound(100);
   serve({
