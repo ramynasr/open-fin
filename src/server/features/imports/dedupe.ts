@@ -219,6 +219,18 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
     verdicts.set(row, { proposal: 'deleted', existing: null, notes, tombstone });
   };
   const open = () => sorted.filter((row) => !verdicts.has(row));
+  /**
+   * Whether the row is a purchase that was deleted for good, beside an equal one that has its id. Of one
+   * row alone nothing tells which of the two it is, so one that was added again has the ids of both. A
+   * file with both of them says that they are two, and only one is here.
+   */
+  const isOtherOfTwo = (row: Incoming, existing: Stored) => {
+    const isPosted = (one: Incoming) => !one.pending && hasPrint(one, existing);
+    if (!existing.formerIds?.length || !isPosted(row)) return false;
+    const [first] = [...verdicts].find(([, verdict]) => verdict.existing === existing) ?? [];
+    const isAlone = !stored.some((item) => item !== existing && hasPrint(row, item));
+    return !!first && isPosted(first) && first.key === row.key && isAlone;
+  };
 
   if (!known.idsUnstable) {
     const byId = new Map(stored.flatMap((item) => item.externalIds.map((id) => [id, item])));
@@ -248,6 +260,8 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
       else if (existing && isNotThis(row, existing) && contents.has(row.key))
         reused.set(row, () => claimed.has(existing) || settle(row, existing));
       else if (existing && !claimed.has(existing)) settle(row, existing);
+      else if (existing && isOtherOfTwo(row, existing))
+        verdicts.set(row, { proposal: 'deleted', existing: null, notes: [] });
       // A file can have a row both as pending and as posted. The bank's ids say that it is one.
       else if (existing) verdicts.set(row, { proposal: 'duplicate', existing, notes: [] });
       else if (tombstone && !hasPrint(row, tombstone) && contents.has(row.key))

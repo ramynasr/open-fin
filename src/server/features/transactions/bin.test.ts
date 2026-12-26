@@ -302,6 +302,53 @@ it('stays away by the id of the bank too, when files without ids added it again 
   expect(new Set(facts.map(({ rowId }) => rowId)).size).toBe(1);
 });
 
+describe('one of two equal purchases that was deleted for good', () => {
+  const file = (...ids: string[]) =>
+    statement(ids.map((id) => [id, '2026-03-03', '-5.00', 'CAFE']));
+  const says = async (...ids: string[]) => {
+    const { rowsOf } = importCalls(() => ({ app, accountId }));
+    return (await rowsOf((await upload(file(...ids))).id)).map(({ proposal }) => proposal).sort();
+  };
+  const addDeleted = async (...ids: string[]) => {
+    const { commit, decide } = importCalls(() => ({ app, accountId }));
+    const { id } = await upload(file(...ids));
+    await decide(id, { action: 'add', rows: { proposal: 'deleted', except: [] } });
+    await commit(id);
+  };
+  const purgeOne = async (place: number) => {
+    const id = all()[place]?.id ?? '';
+    await remove(id);
+    await purge(id);
+  };
+
+  it.each([
+    [0, 'K2'],
+    [1, 'K1'],
+  ])('is called deleted once the other is back, purchase %i', async (place, other) => {
+    const { id } = await importFile(file('K1', 'K2'));
+    await purgeOne(place);
+    await undo(id);
+    // Of one row alone nothing tells which of the two it is.
+    expect(await says(other)).toEqual(['deleted']);
+    await addDeleted(other);
+    expect(await says('K1', 'K2')).toEqual(['deleted', 'duplicate']);
+    expect(await says('K1', 'K2', 'K3')).toEqual(['deleted', 'duplicate', 'new']);
+    await importFile(file('K1', 'K2'));
+    expect(all()).toHaveLength(1);
+
+    // Whoever adds it after all has both, and each of them once.
+    await addDeleted('K1', 'K2');
+    expect(all()).toHaveLength(2);
+    expect(await says('K1', 'K2')).toEqual(['duplicate', 'duplicate']);
+    await importFile(file('K1', 'K2'));
+    expect(all()).toHaveLength(2);
+    // And without any of the two, both are deleted.
+    await purgeOne(1);
+    await purgeOne(0);
+    expect(await says('K1', 'K2')).toEqual(['deleted', 'deleted']);
+  });
+});
+
 describe('a purchase that two files know', () => {
   const ofBank = statement([['K1', '2026-03-03', '-5.00', 'CAFE LUNA']]);
   const list = 'Date,Description,Amount\n2026-03-03,Cafe Luna Toronto,-5.00\n';
