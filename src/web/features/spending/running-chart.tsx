@@ -64,7 +64,7 @@ export function RunningChart({ label, section, period, names, onSelect }: Runnin
       isZeroEmpty
       formatValue={format(true)}
       formatTick={format(false)}
-      onSelect={({ key }) => isOpen(key) && onSelect(key)}
+      onSelect={({ key }) => onSelect(key)}
       canSelect={({ key }, line) => line.key === 'current' && isOpen(key)}
       className="h-48"
     />

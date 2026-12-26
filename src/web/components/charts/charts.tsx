@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import {
   Bar,
   BarChart,
   CartesianGrid,
   Line,
   LineChart,
+  type MouseHandlerDataParam,
   Pie,
   PieChart,
   ReferenceLine,
@@ -202,6 +204,28 @@ const axes = (
  */
 const clickAnywhere = { throttledEvents: ['mousemove', 'touchmove', 'click'] } as const;
 
+/**
+ * What a press on a drawing does, wherever on a period it lands. The mouse shows a pointer only where
+ * that opens something.
+ */
+function usePeriodPress(
+  press: ((index: number) => void) | undefined,
+  opens: (at: number) => boolean,
+) {
+  const [isPointer, setIsPointer] = useState(true);
+  if (!press) return {};
+  const at = ({ activeTooltipIndex }: MouseHandlerDataParam) => Number(activeTooltipIndex ?? -1);
+  return {
+    ...clickAnywhere,
+    // Over the cursor that Recharts writes on the element itself.
+    className: isPointer ? 'cursor-pointer!' : undefined,
+    onMouseMove: (state: MouseHandlerDataParam) => setIsPointer(opens(at(state))),
+    onClick: (state: MouseHandlerDataParam) => {
+      if (opens(at(state))) press(at(state));
+    },
+  };
+}
+
 /** The line of a target. Its label is written like those of the axis. */
 function TargetLine({
   target,
@@ -262,12 +286,17 @@ export function BarSeries({
 }: BarSeriesProps) {
   const { label, formatValue, formatTick = formatValue } = props;
   const group = { key: 'value', label: 'Value', values: data.map(({ value }) => value) };
-  const select =
+  const press = usePeriodPress(
     onSelect &&
-    ((index: number) => {
+      ((index) => {
+        const bar = data[index];
+        if (bar) onSelect(bar);
+      }),
+    (index) => {
       const bar = data[index];
-      if (bar && canSelect(bar)) onSelect(bar);
-    });
+      return bar !== undefined && canSelect(bar);
+    },
+  );
   // Bars that stand for categories are told apart by colour, stored or not. They also get a legend,
   // because the axis drops names that do not fit.
   const ownColors = data.some((bar) => bar.color)
@@ -313,12 +342,8 @@ export function BarSeries({
           // The label of the target stands on its line, which may be the top of the chart.
           margin={{ top: target ? 20 : 5, right: 5, bottom: 5, left: 5 }}
           accessibilityLayer={false}
-          className={select && 'cursor-pointer'}
-          {...clickAnywhere}
           // The whole column answers, because a small bar is hard to hit.
-          onClick={({ activeTooltipIndex }) => {
-            if (activeTooltipIndex != null) select?.(Number(activeTooltipIndex));
-          }}
+          {...press}
         >
           {axes(
             { formatValue, formatTick },
@@ -379,13 +404,14 @@ export function StackedBars({
   const last = stacked ? other : comparison;
   const stacks = last ? [...shown, last] : shown;
   const colors = seriesColors(shown).set(last?.key ?? OTHER_KEY, neutralColor);
+  const rows = toTable(periods, stacks, formatValue, onSelect, canSelect);
   return (
     <ChartFrame
       {...props}
       isEmpty={isZero(stacks)}
       legend={stacks.map(({ key, label }) => ({ key, label, color: colors.get(key) ?? '' }))}
       headings={[heading, ...stacks.map(({ label }) => label)]}
-      rows={toTable(periods, stacks, formatValue, onSelect, canSelect)}
+      rows={rows}
       chart={
         <BarChart data={toChartData(periods, stacks)} stackOffset="sign" accessibilityLayer={false}>
           {axes(
@@ -405,10 +431,7 @@ export function StackedBars({
               maxBarSize={32}
               isAnimationActive={false}
               className={onSelect && 'cursor-pointer'}
-              onClick={(_, position) => {
-                const period = periods[position];
-                if (period) onSelect?.({ period, group });
-              }}
+              onClick={(_, position) => rows[position]?.cells[index]?.onSelect?.()}
             />
           ))}
         </BarChart>
@@ -435,7 +458,10 @@ export interface LineSeriesProps extends ChartProps {
   isZeroEmpty?: boolean;
   /** A figure in the table also says which line it is of. A click on the drawing is on none. */
   onSelect?: (period: ChartPeriod, line?: ChartGroup) => void;
-  /** Leaves out the button of a figure in the table with nothing behind it. */
+  /**
+   * Leaves out the button of a figure in the table with nothing behind it. A click on a period with no
+   * button at all does nothing.
+   */
   canSelect?: (period: ChartPeriod, line: ChartGroup) => boolean;
 }
 
@@ -457,30 +483,31 @@ export function LineSeries({
       ? { ...line, color: neutralColor, dashed: true }
       : { ...line, color: colors.get(line.key) ?? '', dashed: false },
   );
+  const rows = toTable(
+    periods,
+    all,
+    formatValue,
+    onSelect && (({ period, group }) => onSelect(period, group)),
+    canSelect && (({ period, group }) => canSelect(period, group)),
+  );
+  const press = usePeriodPress(
+    onSelect &&
+      ((index) => {
+        const period = periods[index];
+        if (period) onSelect(period);
+      }),
+    // Only what the table has a button for, on one of the lines.
+    (index) => rows[index]?.cells.some((cell) => cell.onSelect) ?? false,
+  );
   return (
     <ChartFrame
       {...props}
       isEmpty={isZeroEmpty ? isZero(all) : isBlank(all)}
       legend={all.length > 1 ? looks : []}
       headings={['Period', ...all.map(({ label }) => label)]}
-      rows={toTable(
-        periods,
-        all,
-        formatValue,
-        onSelect && (({ period, group }) => onSelect(period, group)),
-        canSelect && (({ period, group }) => canSelect(period, group)),
-      )}
+      rows={rows}
       chart={
-        <LineChart
-          data={toChartData(periods, all)}
-          accessibilityLayer={false}
-          className={onSelect && 'cursor-pointer'}
-          {...clickAnywhere}
-          onClick={({ activeTooltipIndex }) => {
-            const period = periods[Number(activeTooltipIndex ?? -1)];
-            if (period) onSelect?.(period);
-          }}
-        >
+        <LineChart data={toChartData(periods, all)} accessibilityLayer={false} {...press}>
           {axes({ formatValue, formatTick }, { isFlat: isZero(all) })}
           <ChartTooltip cursor={{ stroke: 'var(--input)' }} content={tooltipContent(formatValue)} />
           {looks.map(({ key, label, color, dashed, values }, index) => (

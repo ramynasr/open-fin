@@ -30,6 +30,7 @@ import {
 } from 'react';
 import { Button } from '@/web/components/ui/button';
 import { Checkbox } from '@/web/components/ui/checkbox';
+import { focusInstead } from '@/web/lib/final-focus';
 import {
   idRange,
   isSelected,
@@ -375,7 +376,7 @@ export function DataTable<T extends object>({
     // The bar took the button that was pressed along, and the focus with it.
     if (hadBar.current && document.activeElement === document.body) {
       const instead = emptyRef.current?.querySelector<HTMLElement>('a[href], button');
-      (gridRef.current ?? instead ?? emptyRef.current)?.focus({ preventScroll: true });
+      focusInstead(gridRef.current ?? instead ?? emptyRef.current, { preventScroll: true });
     }
     hadBar.current = false;
   }, [nothingSelected, isEmpty]);

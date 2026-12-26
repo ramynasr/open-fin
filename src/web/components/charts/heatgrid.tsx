@@ -1,7 +1,7 @@
 import { cn } from 'cn';
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef } from 'react';
 import type { ChartGroup, ChartPeriod } from '@/web/lib/chart-groups';
-import { gridMove } from '@/web/lib/grid-keys';
+import { useGridFocus } from '@/web/lib/use-grid-focus';
 import { type ChartProps, chartPlaceholder } from './chart-frame';
 import type { ChartSelection } from './charts';
 
@@ -67,8 +67,12 @@ export function Heatgrid({
 }: HeatgridProps) {
   const frame = useRef<HTMLDivElement>(null);
   const helpId = useId();
-  /** The cell that Tab stops at. It stays the same one when others come in front of it. */
-  const [active, setActive] = useState({ row: '', column: 0 });
+  const all = totals ? [...groups, totals] : groups;
+  const grid = useGridFocus(
+    all.map(({ key }) => key),
+    1 + periods.length + extraColumns.length,
+    ({ row, column }) => frame.current?.querySelectorAll('tbody tr')[row]?.children[column],
+  );
   const isEmpty = groups.length === 0 || periods.length === 0;
   const state = { label, status, onRetry, emptyText, className: cn('h-56', className), isEmpty };
   const placeholder = chartPlaceholder(state);
@@ -104,27 +108,9 @@ export function Heatgrid({
   );
 
   const isGrid = Boolean(onSelect || onSelectGroup);
-  const all = totals ? [...groups, totals] : groups;
-  const size = { rows: all.length, columns: 1 + periods.length + extraColumns.length };
-  const activeRow = all.findIndex(({ key }) => key === active.row);
-  const place = { row: Math.max(activeRow, 0), column: Math.min(active.column, size.columns - 1) };
   /** For the cell of a column, or the button in it. */
   const stopAt = (group: ChartGroup, column: number) =>
-    isGrid ? { tabIndex: all[place.row] === group && column === place.column ? 0 : -1 } : {};
-
-  function handleKeyDown(event: KeyboardEvent) {
-    const next = gridMove(event, place, size);
-    if (!next) return;
-    event.preventDefault();
-    const row = frame.current?.querySelectorAll('tbody tr')[next.row];
-    const cell = row?.children[next.column] as HTMLElement | undefined;
-    (cell?.querySelector('button') ?? cell)?.focus();
-  }
-  function handleFocus({ target }: { target: Element }) {
-    const cell = target.closest<HTMLTableCellElement>('td, th');
-    const group = all[(cell?.parentElement as HTMLTableRowElement | null)?.sectionRowIndex ?? -1];
-    if (cell && group) setActive({ row: group.key, column: cell.cellIndex });
-  }
+    isGrid ? grid.stopAt(all.indexOf(group), column) : {};
 
   const opens = (group: ChartGroup, isTotal = false) =>
     onSelectGroup && !isTotal && group.values.some((value) => value !== null);
@@ -212,8 +198,7 @@ export function Heatgrid({
         {...(isGrid && {
           role: 'grid',
           'aria-describedby': helpId,
-          onKeyDown: handleKeyDown,
-          onFocus: handleFocus,
+          onKeyDown: grid.handleKeyDown,
         })}
         className="w-full border-separate border-spacing-0"
       >

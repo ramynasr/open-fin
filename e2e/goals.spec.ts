@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import type { AccountList } from '../src/shared/accounts';
 import { addDays, formatDate, today } from '../src/shared/dates';
 import { formatMoney } from '../src/shared/money';
+import { holdFades, letGo } from './fade';
 import { expect, test } from './test';
 
 const savings = 'Rainy Day Savings';
@@ -149,4 +150,29 @@ test('a goal cannot set aside more than its account has left', async ({
     `${formatMoney(available, 'CAD')} set aside`,
   );
   expect((await readSavings(page, freshApp.url)).available).toBe(0);
+});
+
+test('the last entry of a goal is deleted, and the focus goes to the actions of the goal', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(`${freshApp.url}/goals`);
+  const form = await addGoal(page, 'Tree house', '500');
+  await form.getByRole('textbox', { name: 'Already saved' }).fill('20');
+  await form.getByRole('button', { name: 'Add goal' }).press('Enter');
+  await expect(form).toHaveCount(0);
+  await page.getByRole('link', { name: 'Tree house', exact: true }).press('Enter');
+  const entries = page.getByRole('grid', { name: 'Contributions and withdrawals' });
+  await expect(entries.locator('[data-row]')).toHaveCount(1);
+  await entries.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).press('Enter');
+  // The form and its question fade out together, and the question goes along with the form.
+  await holdFades(page);
+  await page.getByRole('button', { name: 'Delete entry' }).press('Enter');
+  await expect(page.locator('[role$=dialog][data-closed]')).toHaveCount(2);
+  await expect(entries).toHaveCount(0);
+  await letGo(page.locator('[role=dialog]'));
+  await expect(page.locator('[role$=dialog]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Actions for Tree house' })).toBeFocused();
 });

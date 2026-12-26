@@ -1,17 +1,10 @@
 import { cn } from 'cn';
-import {
-  type KeyboardEvent,
-  type ReactElement,
-  type ReactNode,
-  useId,
-  useRef,
-  useState,
-} from 'react';
+import { type ReactElement, type ReactNode, useId, useRef } from 'react';
 import type { TooltipContentProps } from 'recharts';
 import { ErrorState } from '@/web/components/states';
 import { ChartContainer } from '@/web/components/ui/chart';
 import { Skeleton } from '@/web/components/ui/skeleton';
-import { gridMove } from '@/web/lib/grid-keys';
+import { useGridFocus } from '@/web/lib/use-grid-focus';
 
 export interface ChartProps {
   /** Says what the chart shows, for example "Spending by month". */
@@ -88,6 +81,9 @@ export function chartPlaceholder({
  * hidden from screen readers, which get the table. Moving to the chart with Tab shows that table on
  * screen, so everything a click on the drawing opens can also be opened from the keyboard. The table is
  * one Tab stop, with the arrow keys between its figures.
+ *
+ * What a tap on the drawing opens can be narrower than a finger, such as one of 31 days or a thin part
+ * of a bar. Each has its button in the table, so a chart must never open what its table does not.
  */
 export function ChartFrame({
   label,
@@ -135,28 +131,13 @@ function FigureTable({
 }: Pick<ChartFrameProps, 'label' | 'headings' | 'rows'>) {
   const helpId = useId();
   const body = useRef<HTMLTableSectionElement>(null);
-  /** The figure that Tab stops at. It stays the same one when others come in front of it. */
-  const [active, setActive] = useState({ row: '', column: 0 });
   // Without anything to open there is nothing to move between, and the table itself is the stop.
   const isGrid = rows.some(({ cells }) => cells.some(({ onSelect }) => onSelect));
-  const size = { rows: rows.length, columns: rows[0]?.cells.length ?? 0 };
-  const place = {
-    row: Math.max(
-      rows.findIndex(({ key }) => key === active.row),
-      0,
-    ),
-    column: Math.min(active.column, size.columns - 1),
-  };
-
-  function handleKeyDown(event: KeyboardEvent) {
-    const next = gridMove(event, place, size);
-    if (!next) return;
-    event.preventDefault();
-    const cell = body.current?.querySelectorAll('tr')[next.row]?.querySelectorAll('td')[
-      next.column
-    ];
-    (cell?.querySelector('button') ?? cell)?.focus();
-  }
+  const { stopAt, handleKeyDown } = useGridFocus(
+    rows.map(({ key }) => key),
+    rows[0]?.cells.length ?? 0,
+    ({ row, column }) => body.current?.querySelectorAll('tr')[row]?.querySelectorAll('td')[column],
+  );
 
   return (
     <section
@@ -200,10 +181,7 @@ function FigureTable({
                 {row.label}
               </th>
               {row.cells.map(({ key, text, onSelect }, column) => {
-                const stop = {
-                  tabIndex: rowIndex === place.row && column === place.column ? 0 : -1,
-                  onFocus: () => setActive({ row: row.key, column }),
-                };
+                const stop = stopAt(rowIndex, column);
                 return (
                   <td
                     key={key}

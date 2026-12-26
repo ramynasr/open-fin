@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Flow, flowLayout } from './flow';
 
@@ -82,5 +82,38 @@ describe('the chart', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Pay/ }));
     expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ key: 'pay' }), 'from');
     expect(screen.queryByRole('button', { name: /^Left over/ })).toBeNull();
+  });
+
+  it('has one Tab stop for each list, which the arrow keys move and which is remembered', () => {
+    const onSelect = draw();
+    const figure = screen.getByRole('figure');
+    const stops = () =>
+      [...figure.querySelectorAll<HTMLElement>('button')]
+        .filter(({ tabIndex }) => tabIndex === 0)
+        .map(({ title, textContent }) => title || textContent?.split(' ')[0]);
+    const focused = () => document.activeElement?.textContent?.split(' ')[0];
+    const key = (name: string, more = {}) =>
+      fireEvent.keyDown(document.activeElement as Element, { key: name, ...more });
+    expect(stops()).toEqual(['Pay', 'Home']);
+    act(() => screen.getByRole('button', { name: /^Home/ }).focus());
+    key('ArrowUp');
+    expect(focused()).toBe('Home');
+    key('ArrowDown');
+    expect(focused()).toBe('Food');
+    key('End');
+    // The rest opens nothing.
+    expect(focused()).toBe('Fun');
+    key('ArrowDown');
+    expect(focused()).toBe('Fun');
+    key('Home');
+    expect(focused()).toBe('Home');
+    key('ArrowDown');
+    expect(key('ArrowUp', { altKey: true }), 'left to the browser').toBe(true);
+    expect(stops()).toEqual(['Pay', 'Food']);
+    const list = screen.getByRole('list', { name: 'Went to' });
+    const help = document.getElementById(list.getAttribute('aria-describedby') ?? '');
+    expect(help?.textContent).toMatch(/^The up and down arrow keys move between these/);
+    fireEvent.click(document.activeElement as Element);
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ key: 'food' }), 'to');
   });
 });

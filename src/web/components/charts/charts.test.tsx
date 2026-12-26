@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatMoney } from '@/shared/money';
 import { seriesColors } from '@/web/lib/chart-colors';
@@ -776,5 +777,98 @@ describe('Sparkline', () => {
   it('is an image with a name', () => {
     render(<Sparkline label="Rising since January" values={[1, 2]} />);
     expect(screen.getByRole('img', { name: 'Rising since January' })).toBeTruthy();
+  });
+});
+
+describe('what a tap on the drawing opens', () => {
+  // A mark can be too small for a finger, and only its button in the table makes up for that.
+  const props = { label: 'Money', formatValue };
+  const bars = periods.map((period, index) => ({ ...period, value: index + 1 }));
+  const slices = groups.map(({ key, label }, index) => ({ key, label, value: index + 1 }));
+  type Open = (...what: unknown[]) => void;
+  it.each<[string, number, string, (onSelect: Open) => ReactElement]>([
+    ['bars', 2, '', (onSelect) => <BarSeries {...props} data={bars} onSelect={onSelect} />],
+    [
+      'stacked bars',
+      5,
+      '.recharts-bar-rectangle',
+      (onSelect) => <StackedBars {...props} {...{ periods, groups, onSelect }} />,
+    ],
+    [
+      'lines',
+      5,
+      '',
+      (onSelect) => <LineSeries {...props} {...{ periods, onSelect }} lines={groups} />,
+    ],
+    [
+      'shares',
+      3,
+      '.recharts-pie-sector',
+      (onSelect) => (
+        <Donut {...props} {...{ slices, onSelect }} centerLabel="Total" centerValue="$6" />
+      ),
+    ],
+  ])('is in the table too: %s', (_, count, marks, draw) => {
+    giveSize();
+    const onSelect = vi.fn();
+    const { container } = render(draw(onSelect));
+    for (const button of screen.getAllByRole('button')) fireEvent.click(button);
+    expect(onSelect).toHaveBeenCalledTimes(count);
+    if (!marks) return;
+    const fromTable = [...onSelect.mock.calls];
+    onSelect.mockClear();
+    const drawn = [...container.querySelectorAll(marks)];
+    expect(drawn.length).toBeGreaterThan(0);
+    for (const mark of drawn) fireEvent.click(mark);
+    expect(onSelect).toHaveBeenCalledTimes(drawn.length);
+    for (const call of onSelect.mock.calls) expect(fromTable).toContainEqual(call);
+  });
+
+  // Only February has a button.
+  const canSelect = ({ key }: { key: string }) => key === '2025-02';
+  it.each<[string, (onSelect: Open) => ReactElement]>([
+    ['bars', (onSelect) => <BarSeries {...props} data={bars} {...{ onSelect, canSelect }} />],
+    [
+      'lines',
+      (onSelect) => (
+        <LineSeries {...props} {...{ periods, onSelect, canSelect }} lines={groups.slice(0, 1)} />
+      ),
+    ],
+  ])('is nothing where the table has no button: %s', async (_, draw) => {
+    giveSize();
+    const onSelect = vi.fn();
+    const { container } = render(draw(onSelect));
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    const drawing = container.querySelector('.recharts-wrapper') as HTMLElement;
+    const tap = async (clientX: number, period: string) => {
+      fireEvent.mouseMove(drawing, { clientX, clientY: 150 });
+      await waitFor(() =>
+        expect(container.querySelector('.recharts-tooltip-wrapper')?.textContent).toContain(period),
+      );
+      fireEvent.click(drawing, { clientX, clientY: 150 });
+      // The chart answers a click one frame later.
+      for (const _frame of [1, 2]) await new Promise((done) => requestAnimationFrame(done));
+    };
+    await tap(130, 'Jan');
+    expect(onSelect).not.toHaveBeenCalled();
+    await tap(560, 'Feb');
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect.mock.calls[0]?.[0]).toMatchObject({ key: '2025-02' });
+  });
+
+  it('is nothing where the table has no button: stacked bars', () => {
+    giveSize();
+    const onSelect = vi.fn();
+    const { container } = render(
+      <StackedBars
+        {...props}
+        {...{ periods, groups, onSelect }}
+        canSelect={({ period }) => canSelect(period)}
+      />,
+    );
+    const buttons = screen.getAllByRole('button').length;
+    for (const mark of container.querySelectorAll('.recharts-bar-rectangle')) fireEvent.click(mark);
+    expect(onSelect).toHaveBeenCalledTimes(buttons);
+    for (const [{ period }] of onSelect.mock.calls) expect(period.key).toBe('2025-02');
   });
 });

@@ -6,7 +6,7 @@ import { addDays, today } from '@/shared/dates';
 import type { DetectedSeries, Occurrence, RecurringList, Series } from '@/shared/recurring';
 import { App } from '@/web/app';
 import { formatDate } from '@/web/lib/date-text';
-import { browserAhead, testId, testReference } from '@/web/lib/testing';
+import { browserAhead, letMessagesGo, testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { refusal, type SentRequest, stubServer } from '../accounts/testing';
 import { testRow } from '../transactions/testing';
@@ -28,6 +28,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+letMessagesGo();
 
 const zero = { income: 0, bill: 0, subscription: 0, transfer: 0 };
 const pay = {

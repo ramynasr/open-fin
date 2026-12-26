@@ -202,6 +202,7 @@ test('the focus stays in the panel after a deletion or another date, and goes ba
   await expect(editor).toHaveCount(0);
   await expect(panel(page).getByText('Paper Canoe Rentals')).toHaveCount(0);
   await expect(title).toBeFocused();
+  await expect(panel(page).getByText('Nothing is known to come on this day.')).toBeVisible();
   // Enter does nothing to the list behind the panel.
   await page.keyboard.press('Enter');
   await expect(panel(page)).toHaveAccessibleName(formatDate(first));
@@ -209,11 +210,32 @@ test('the focus stays in the panel after a deletion or another date, and goes ba
   await expect(panel(page)).toHaveCount(0);
   await expect(list(page)).toBeFocused();
 
-  const drawing = section(page).locator('.recharts-surface').first();
-  const box = await drawing.boundingBox();
-  if (!box) throw new Error('The chart is not drawn');
-  await drawing.click({ position: { x: box.width / 2, y: box.height / 2 } });
-  await expect(panel(page)).toBeVisible();
+  const figure = section(page).getByRole('figure').first();
+  const plot = figure.locator('.recharts-cartesian-grid-horizontal');
+  /** Presses the drawing at a day: the days of the table are spread evenly from edge to edge. */
+  const pressDay = async (date: string, cursor: string) => {
+    const days = await figure.locator('tbody tr').allTextContents();
+    const index = days.findIndex((day) => day.startsWith(formatDate(date)));
+    await plot.scrollIntoViewIfNeeded();
+    const box = await plot.boundingBox();
+    if (!box || index < 0) throw new Error(`The chart does not have ${date}`);
+    const x = box.x + (box.width * index) / (days.length - 1);
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await expect(figure.locator('.recharts-tooltip-wrapper')).toContainText(formatDate(date));
+    const shown = () =>
+      page.evaluate(
+        ([left, top]) => getComputedStyle(document.elementFromPoint(left, top) as Element).cursor,
+        [x, y] as const,
+      );
+    await expect.poll(shown).toBe(cursor);
+    await page.mouse.click(x, y);
+  };
+  // Nothing is left on the first day, and there is nothing to open.
+  await pressDay(first, 'default');
+  await pressDay(second, 'pointer');
+  await expect(panel(page)).toHaveAccessibleName(formatDate(second));
+  await expect(panel(page).locator(':focus')).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(panel(page)).toHaveCount(0);
   await expect(section(page).getByText(/^At the end of each day/)).toBeFocused();

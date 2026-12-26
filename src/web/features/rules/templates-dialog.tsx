@@ -24,7 +24,7 @@ export function TemplatesDialog({
   rules: RuleItem[];
   /** They are stored, and in the list. Gets the topmost one. */
   onAdded: (id: string) => void;
-  finalFocus: () => HTMLElement | null | false;
+  finalFocus: () => HTMLElement | null;
 }) {
   const lookup = useLookup();
   const { data, error, isFetching, refetch } = useQuery({ ...templatesQuery, enabled: open });

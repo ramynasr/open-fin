@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { and, eq, isNull } from 'drizzle-orm';
 import { categories } from '../src/db/schema';
 import { addAccount, addTransaction } from '../src/server/lib/testing';
@@ -378,6 +378,28 @@ test('the day-by-day chart is one Tab stop, with the arrow keys between its days
   await page.getByRole('button', { name: 'Hide amounts' }).click();
   await expect(chart.getByRole('grid')).toContainText('••••');
   expect(await chart.ariaSnapshot()).not.toMatch(/\$\d/);
+});
+
+test('the flow has one Tab stop for each of its lists', async ({ page }) => {
+  await page.goto(`/spending?period=${lastMonth}&view=flow`);
+  const flow = page.getByRole('figure', { name: 'From income to spending by category, CAD' });
+  const [sources, uses] = ['Came from', 'Went to'].map((name) =>
+    flow.getByRole('list', { name }).getByRole('button'),
+  ) as [Locator, Locator];
+  await sources.first().focus();
+  await page.keyboard.press('Tab');
+  await expect(uses.first()).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(uses.last()).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(uses.nth(-2)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(flow.locator(':focus')).toHaveCount(0);
+  await page.keyboard.press('Shift+Tab');
+  await expect(uses.nth(-2), 'remembered').toBeFocused();
+  const name = await uses.nth(-2).locator('[title]').getAttribute('title');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(name ?? '');
 });
 
 test('a view is the same again from its URL, after a reload and with Back', async ({

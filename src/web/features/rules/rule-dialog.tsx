@@ -75,7 +75,7 @@ export interface RuleDialogProps extends DialogProps {
   start?: Partial<RuleValues>;
   /** A new rule is stored, and in the list. The form may still be open, when the run after that failed. */
   onAdded?: (id: string) => void;
-  finalFocus?: () => HTMLElement | null | false;
+  finalFocus?: () => HTMLElement | null;
 }
 
 /**

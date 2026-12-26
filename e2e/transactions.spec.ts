@@ -2,9 +2,10 @@ import type { Page } from '@playwright/test';
 import { setOpeningBalance } from '../src/server/lib/anchors';
 import { accountBalance } from '../src/server/lib/ledger';
 import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing';
-import { addMonths, today } from '../src/shared/dates';
+import { addDays, addMonths, today } from '../src/shared/dates';
 import { formatMoney } from '../src/shared/money';
-import { changeDatabase, expectNoSidewaysScroll, withDatabase } from './register';
+import { holdFades, letGo } from './fade';
+import { changeDatabase, expectNoSidewaysScroll, tabTo, withDatabase } from './register';
 import { expect, test } from './test';
 
 const rows = (page: Page) => page.locator('tr[data-row]');
@@ -192,6 +193,135 @@ test('what was deleted waits in the bin, to be restored or deleted for good', as
   await page.getByRole('combobox', { name: 'Search transactions' }).fill('marigold');
   await expect(row(page, 'Marigold Books')).toContainText('-$123.00');
   await expect(totals(page)).toContainText('1 transaction');
+});
+
+test('the bin is worked by key, and the focus stays with what is left', async ({
+  page,
+  freshApp,
+}) => {
+  test.skip(isPhone(), 'Its cards have no headings to stop at.');
+  changeDatabase(freshApp.databasePath, (db) => {
+    const accountId = addAccount(db, { name: 'Marigold Account' }).id;
+    // The last deleted comes first.
+    const names = ['Aster', 'Birch', 'Clover', 'Daisy', 'Elder', 'Fern', 'Gorse'];
+    for (const [index, name] of names.entries()) {
+      const deletedAt = `${addDays(today(), -index)}T12:00:00.000Z`;
+      addTransaction(db, { accountId, amount: -100, payeeId: addPayee(db, name).id, deletedAt });
+    }
+  });
+  await page.goto(`${freshApp.url}/transactions/deleted`);
+  await expect(rows(page)).toHaveCount(7);
+  const grid = page.getByRole('grid', { name: 'Deleted transactions' });
+  const focused = page.locator(':focus');
+  const press = async (...keys: string[]) => {
+    for (const key of keys) await page.keyboard.press(key);
+  };
+  const expectActive = (name: string) => expect(row(page, name)).toHaveAttribute('data-active');
+
+  const stops = [
+    page.getByRole('link', { name: 'All transactions' }),
+    page.getByRole('button', { name: 'Empty the bin…' }),
+    grid,
+    page.getByRole('checkbox', { name: 'Select all loaded rows' }),
+    ...['Date', 'Payee', 'Amount', 'Account', 'Deleted'].map((name) =>
+      grid.getByRole('button', { name, exact: true }),
+    ),
+  ];
+  await page.locator('main').focus();
+  for (const stop of stops) {
+    await press('Tab');
+    await expect(stop).toBeFocused();
+  }
+  await press('Tab');
+  await expect(page.locator('main').locator(':focus'), 'no row is a stop').toHaveCount(0);
+
+  await grid.focus();
+  await press('ArrowDown', 'ArrowDown');
+  await expectActive('Clover');
+  const question = page.getByRole('alertdialog', { name: 'Delete Clover for good?' });
+  const askAbout = async () => {
+    await press('m');
+    await expect(page.getByRole('menuitem', { name: 'Restore' })).toBeFocused();
+    await press('End', 'Enter');
+    await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  };
+  await askAbout();
+  await press('Escape');
+  await expect(question).toHaveCount(0);
+  await expect(grid).toBeFocused();
+  await expectActive('Clover');
+  await askAbout();
+  await press('Tab');
+  await expect(focused).toHaveText('Delete for good');
+  await press('Enter');
+  await expect(rows(page)).toHaveCount(6);
+  await expect(question).toHaveCount(0);
+  await expect(grid).toBeFocused();
+  // The keys go on from the rows in view.
+  await expectActive('Aster');
+
+  const restore = async () => {
+    await press('m');
+    await expect(page.getByRole('menuitem', { name: 'Restore' })).toBeFocused();
+    await press('Enter');
+  };
+  // The row can be gone before its menu has faded out, and takes that along.
+  const fades = await holdFades(page);
+  await restore();
+  await expect(rows(page)).toHaveCount(5);
+  await expect(page.locator('[role=menu]')).toHaveCount(0);
+  await expect(grid).toBeFocused();
+  await expectActive('Birch');
+  await fades.evaluate((style) => style.parentNode?.removeChild(style));
+
+  // Or after it, when the server takes its time. Then the next key shows a row, and does nothing to it.
+  let answer = () => {};
+  const isAnswered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const isChange = (url: URL) => url.pathname.startsWith('/api/transactions');
+  await page.route(isChange, async (route) => {
+    if (route.request().method() !== 'GET') await isAnswered;
+    await route.continue();
+  });
+  await restore();
+  await expect(page.locator('[role=menu]')).toHaveCount(0);
+  await expect(grid).toBeFocused();
+  await expect(rows(page)).toHaveCount(5);
+  answer();
+  await expect(rows(page)).toHaveCount(4);
+  await expect(grid).toBeFocused();
+  await expect(page.locator('tr[data-active]')).toHaveCount(0);
+  await press('Space');
+  await expectActive('Daisy');
+  await expect(row(page, 'Daisy')).toHaveAttribute('aria-selected', 'false');
+
+  // The buttons for a selection go along with its rows.
+  await press('Space', 'ArrowDown', 'Space');
+  await tabTo(page, page.getByRole('button', { name: 'Restore', exact: true }));
+  await press('Enter');
+  await expect(rows(page)).toHaveCount(2);
+  await expect(grid).toBeFocused();
+  await expectActive('Fern');
+  await press('Space');
+  const purge = page.getByRole('button', { name: 'Delete for good…', exact: true });
+  await tabTo(page, purge);
+  await press('Enter');
+  await expect(focused).toHaveText('Cancel');
+  await press('Escape');
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(purge).toBeFocused();
+  await press('Enter');
+  await expect(focused).toHaveText('Cancel');
+  await press('Tab', 'Enter');
+  await expect(rows(page)).toHaveCount(1);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(grid).toBeFocused();
+
+  // Without a table, what is around it has the focus.
+  await restore();
+  await expect(page.getByRole('heading', { name: 'The bin is empty' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'The bin' })).toBeFocused();
 });
 
 test('every row can be scrolled to, and few are drawn at once', async ({ page, app }) => {
@@ -740,23 +870,29 @@ test('at 1280 by 800 only the list scrolls, and it shows that there are more col
   expect(await strip('right')).toBeCloseTo(plain, 0);
 });
 
+const listHeight = async (page: Page) =>
+  (await page.getByRole('treegrid', { name: 'Transactions' }).locator('..').boundingBox())
+    ?.height ?? 0;
+/** How far the page scrolls. */
+const hiddenOf = (page: Page) =>
+  page.evaluate(
+    () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
+  );
+/** Three rows of chips at every width of these tests. */
+const manyFilters =
+  '/transactions?date=2020-01-01..2030-12-31&amount=1..99999999&direction=out&flagged=no&files=no&kind=expense&counts=expense&reports=yes';
+
 test('with several filters the list is as high as the rows of chips leave it room', async ({
   page,
 }) => {
   test.skip(isPhone(), 'Its list scrolls with the page.');
-  const frame = page.getByRole('treegrid', { name: 'Transactions' }).locator('..');
-  const height = async () => (await frame.boundingBox())?.height ?? 0;
-  const hidden = () =>
-    page.evaluate(
-      () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
-    );
+  const height = () => listHeight(page);
+  const hidden = () => hiddenOf(page);
   await page.goto('/transactions');
   await expect(rows(page).first()).toBeVisible();
   const usual = await height();
 
-  const filters =
-    'date=2020-01-01..2030-12-31&amount=1..99999999&direction=out&flagged=no&files=no&kind=expense&counts=expense&reports=yes';
-  await page.goto(`/transactions?${filters}`);
+  await page.goto(manyFilters);
   await expect(rows(page).first()).toBeVisible();
   await expect(totals(page)).toBeInViewport({ ratio: 1 });
   expect(await hidden()).toBe(0);
@@ -767,6 +903,53 @@ test('with several filters the list is as high as the rows of chips leave it roo
 
   await page.getByRole('button', { name: 'Clear all' }).click();
   await expect.poll(height).toBe(usual);
+});
+
+test('in a low window only the list scrolls, also under three rows of chips', async ({ page }) => {
+  test.skip(isPhone(), 'Its list scrolls with the page.');
+  // With this many chips, the page itself scrolls below a height of 587 px at 1280, and 665 at 800.
+  for (const size of [
+    { width: 1280, height: 600 },
+    { width: 800, height: 700 },
+  ]) {
+    await page.setViewportSize(size);
+    await page.goto(manyFilters);
+    await expect(rows(page).nth(2).getByRole('checkbox')).toBeInViewport({ ratio: 1 });
+    await expect(totals(page)).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => hiddenOf(page), `${size.width} by ${size.height}`).toBe(0);
+  }
+  // Where it would scroll anyway, the list is not made lower for it.
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await expect.poll(() => listHeight(page)).toBe(320);
+});
+
+test('the list follows what is above it, in a window that gets narrower and under a longer heading', async ({
+  page,
+}) => {
+  test.skip(isPhone(), 'Its list scrolls with the page.');
+  const [wide, narrow] = [
+    { width: 1280, height: 900 },
+    { width: 800, height: 900 },
+  ];
+  await page.setViewportSize(narrow);
+  await page.goto(manyFilters);
+  await expect(rows(page).first()).toBeVisible();
+  await expect.poll(() => hiddenOf(page)).toBe(0);
+  const height = await listHeight(page);
+  await page.setViewportSize(wide);
+  await page.reload();
+  await expect(rows(page).first()).toBeVisible();
+  await expect.poll(() => listHeight(page)).toBeGreaterThan(height);
+  // The sidebar folds in a moment, and the heading wraps for as long as that takes.
+  await page.setViewportSize(narrow);
+  await expect.poll(() => listHeight(page)).toBe(height);
+  await expect.poll(() => hiddenOf(page)).toBe(0);
+
+  // Nothing of the list is drawn again for this, as when a count in a button above it arrives late.
+  await page.locator('main header p').evaluate((text) => {
+    text.style.paddingBottom = '40px';
+  });
+  await expect.poll(() => listHeight(page)).toBe(height - 40);
 });
 
 test('a flag is set in the form, and taken off in the table with the keyboard', async ({
@@ -798,4 +981,65 @@ test('a flag is set in the form, and taken off in the table with the keyboard', 
   await page.getByRole('menuitem', { name: 'No flag' }).click();
   await expect.poll(flags).toEqual({ none: 1 });
   await expect(grid).toBeFocused();
+});
+
+test('the menus of a row leave the focus to the menu that was opened meanwhile', async ({
+  page,
+  app,
+}) => {
+  test.skip(isPhone(), 'The table with its keys is for wider windows.');
+  const account = addRows(app.databasePath, 'Thistle Books', 2);
+  await page.goto(`/transactions?account=${account}`);
+  await page.getByRole('button', { name: 'Columns' }).click();
+  await page.getByRole('checkbox', { name: 'Flag', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await holdFades(page);
+  const grid = page.getByRole('treegrid', { name: 'Transactions' });
+  const menu = page.locator('[role=menu]');
+  const button = (index: number, name: RegExp) =>
+    rows(page).nth(index).getByRole('button', { name });
+  for (const [name, other] of [
+    [/^Change the flag/, /^Actions for/],
+    [/^Actions for/, /^Change the flag/],
+  ] as const) {
+    await button(0, name).click();
+    await expect(page.locator('[role=menu]:focus-within')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await button(1, other).click();
+    // A menu opened with the mouse has the focus itself, and none of its items.
+    const next = page.locator('[role=menu][data-open]:focus-within');
+    await expect(next).toHaveCount(1);
+    await expect(menu, 'both are there').toHaveCount(2);
+    await letGo(page.locator('[role=menu][data-closed]'));
+    await expect(menu).toHaveCount(1);
+    await expect(next).toHaveCount(1);
+    // With nothing else opened, the keys of the table go on.
+    await page.keyboard.press('Escape');
+    await letGo(menu);
+    await expect(grid).toBeFocused();
+  }
+});
+
+test('the button of a menu in a row closes it too, and the keys go on from the row', async ({
+  page,
+  app,
+}) => {
+  test.skip(isPhone(), 'The table with its keys is for wider windows.');
+  const account = addRows(app.databasePath, 'Bramble Books', 2);
+  await page.goto(`/transactions?account=${account}`);
+  await page.getByRole('button', { name: 'Columns' }).click();
+  await page.getByRole('checkbox', { name: 'Flag', exact: true }).click();
+  await page.keyboard.press('Escape');
+  const menu = page.locator('[role=menu]');
+  for (const name of [/^Change the flag/, /^Actions for/]) {
+    const button = rows(page).first().getByRole('button', { name });
+    await button.click();
+    await expect(page.locator('[role=menu]:focus-within')).toHaveCount(1);
+    await button.click();
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByRole('treegrid', { name: 'Transactions' })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(rows(page).nth(1)).toHaveAttribute('data-active');
+    await expect(menu).toHaveCount(0);
+  }
 });

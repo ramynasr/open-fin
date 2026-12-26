@@ -108,146 +108,142 @@ export function EntryForm(props: EntryFormProps) {
   const isIn = way === 'contribute';
   const isPending = save.isPending || remove.isPending;
   return (
-    <>
-      <FormDialog
-        {...dialog}
-        title={
-          entry
-            ? `${kindTexts[entry.kind]}: ${goal.name}`
-            : isIn
-              ? `Contribute to ${goal.name}`
-              : `Withdraw from ${goal.name}`
-        }
-        description={
-          !entry &&
-          (isIn
-            ? 'Sets a part of an account aside. No money moves.'
-            : 'Frees money that was set aside. No money moves.')
-        }
-        onSubmit={submit}
-        submitLabel={entry ? 'Save' : isIn ? 'Set aside' : 'Withdraw'}
-        pending={isPending}
-        dirty={isDirty}
-        errors={[save.error, remove.error].flatMap((error) => error?.message ?? [])}
-        size="sm"
-        extraActions={
-          entry && (
-            <Button variant="destructive" disabled={isPending} onClick={() => setIsAsking(true)}>
-              Delete
-            </Button>
-          )
-        }
-      >
-        {!isIn && (
-          <Controller
-            control={control}
-            name="kind"
-            render={({ field: { value, onChange } }) => (
-              <Field
+    <FormDialog
+      {...dialog}
+      title={
+        entry
+          ? `${kindTexts[entry.kind]}: ${goal.name}`
+          : isIn
+            ? `Contribute to ${goal.name}`
+            : `Withdraw from ${goal.name}`
+      }
+      description={
+        !entry &&
+        (isIn
+          ? 'Sets a part of an account aside. No money moves.'
+          : 'Frees money that was set aside. No money moves.')
+      }
+      onSubmit={submit}
+      submitLabel={entry ? 'Save' : isIn ? 'Set aside' : 'Withdraw'}
+      pending={isPending}
+      dirty={isDirty}
+      errors={[save.error, remove.error].flatMap((error) => error?.message ?? [])}
+      size="sm"
+      extraActions={
+        entry && (
+          <Button variant="destructive" disabled={isPending} onClick={() => setIsAsking(true)}>
+            Delete
+          </Button>
+        )
+      }
+    >
+      {!isIn && (
+        <Controller
+          control={control}
+          name="kind"
+          render={({ field: { value, onChange } }) => (
+            <Field
+              label="What for"
+              hint={
+                value === 'withdraw_spent'
+                  ? 'It was spent on the goal, so it still counts as saved.'
+                  : 'It no longer counts as saved.'
+              }
+            >
+              <SegmentedControl
                 label="What for"
-                hint={
-                  value === 'withdraw_spent'
-                    ? 'It was spent on the goal, so it still counts as saved.'
-                    : 'It no longer counts as saved.'
-                }
-              >
-                <SegmentedControl
-                  label="What for"
-                  options={[
-                    { value: 'withdraw_spent', label: 'The goal' },
-                    { value: 'withdraw_released', label: 'Something else' },
-                  ]}
-                  value={value}
-                  onChange={onChange}
-                />
-              </Field>
-            )}
-          />
-        )}
-        <Controller
-          control={control}
-          name="amount"
-          render={({ field, fieldState }) => (
-            <Field
-              label="Amount"
-              error={fieldState.error?.message}
-              hint={
-                entry?.kind === 'opening' && 'Saved before the goal began. It moves with its start.'
-              }
-            >
-              {(props) => <MoneyInput signed={false} currency={currency} {...field} {...props} />}
-            </Field>
-          )}
-        />
-        <Controller
-          control={control}
-          name="accountId"
-          render={({ field, fieldState }) => (
-            <Field
-              label="Account"
-              error={fieldState.error?.message}
-              hint={
-                isIn
-                  ? account && (
-                      <>
-                        <Money amount={account.available} currency={currency} /> is not set aside
-                        yet.
-                      </>
-                    )
-                  : accountId && (
-                      <>
-                        <Money amount={held} currency={currency} /> is set aside there for this
-                        goal.
-                      </>
-                    )
-              }
-            >
-              <AccountPicker
-                {...field}
-                label="Account"
-                aria-invalid={fieldState.invalid}
-                includeHidden={!isIn}
-                offers={({ id, kind, currency: other }) =>
-                  isIn
-                    ? kind === 'cash' && other === currency
-                    : goal.accounts.some((used) => used.accountId === id && used.setAside > 0)
-                }
+                options={[
+                  { value: 'withdraw_spent', label: 'The goal' },
+                  { value: 'withdraw_released', label: 'Something else' },
+                ]}
+                value={value}
+                onChange={onChange}
               />
             </Field>
           )}
         />
-        {entry?.kind !== 'opening' && (
-          <Controller
-            control={control}
-            name="date"
-            render={({ field, fieldState }) => (
-              <Field label="Date" error={fieldState.error?.message}>
-                {(props) => <DatePicker min={goal.startDate} max={lastDay} {...field} {...props} />}
-              </Field>
-            )}
-          />
+      )}
+      <Controller
+        control={control}
+        name="amount"
+        render={({ field, fieldState }) => (
+          <Field
+            label="Amount"
+            error={fieldState.error?.message}
+            hint={
+              entry?.kind === 'opening' && 'Saved before the goal began. It moves with its start.'
+            }
+          >
+            {(props) => <MoneyInput signed={false} currency={currency} {...field} {...props} />}
+          </Field>
         )}
+      />
+      <Controller
+        control={control}
+        name="accountId"
+        render={({ field, fieldState }) => (
+          <Field
+            label="Account"
+            error={fieldState.error?.message}
+            hint={
+              isIn
+                ? account && (
+                    <>
+                      <Money amount={account.available} currency={currency} /> is not set aside yet.
+                    </>
+                  )
+                : accountId && (
+                    <>
+                      <Money amount={held} currency={currency} /> is set aside there for this goal.
+                    </>
+                  )
+            }
+          >
+            <AccountPicker
+              {...field}
+              label="Account"
+              aria-invalid={fieldState.invalid}
+              includeHidden={!isIn}
+              offers={({ id, kind, currency: other }) =>
+                isIn
+                  ? kind === 'cash' && other === currency
+                  : goal.accounts.some((used) => used.accountId === id && used.setAside > 0)
+              }
+            />
+          </Field>
+        )}
+      />
+      {entry?.kind !== 'opening' && (
         <Controller
           control={control}
-          name="transactionId"
-          render={({ field }) => (
-            <Field label="Goes with" hint="A transaction to remember it by, such as a transfer.">
-              <TransactionPicker {...field} currency={currency} linked={entry?.transaction} />
-            </Field>
-          )}
-        />
-        <Controller
-          control={control}
-          name="notes"
+          name="date"
           render={({ field, fieldState }) => (
-            <Field label="Notes" error={fieldState.error?.message}>
-              {(props) => (
-                <Input autoComplete="off" {...field} value={field.value ?? ''} {...props} />
-              )}
+            <Field label="Date" error={fieldState.error?.message}>
+              {(props) => <DatePicker min={goal.startDate} max={lastDay} {...field} {...props} />}
             </Field>
           )}
         />
-      </FormDialog>
+      )}
+      <Controller
+        control={control}
+        name="transactionId"
+        render={({ field }) => (
+          <Field label="Goes with" hint="A transaction to remember it by, such as a transfer.">
+            <TransactionPicker {...field} currency={currency} linked={entry?.transaction} />
+          </Field>
+        )}
+      />
+      <Controller
+        control={control}
+        name="notes"
+        render={({ field, fieldState }) => (
+          <Field label="Notes" error={fieldState.error?.message}>
+            {(props) => (
+              <Input autoComplete="off" {...field} value={field.value ?? ''} {...props} />
+            )}
+          </Field>
+        )}
+      />
       {entry && (
         <ConfirmDialog
           open={isAsking}
@@ -266,6 +262,6 @@ export function EntryForm(props: EntryFormProps) {
           }}
         />
       )}
-    </>
+    </FormDialog>
   );
 }

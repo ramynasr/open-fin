@@ -3,7 +3,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { today } from '@/shared/dates';
 import type { TransactionRow } from '@/shared/transactions';
 import { Toaster } from '@/web/components/ui/sonner';
-import { browserAhead, renderWithReference, testId, typeInto } from '@/web/lib/testing';
+import {
+  browserAhead,
+  letMessagesGo,
+  renderWithReference,
+  testId,
+  typeInto,
+} from '@/web/lib/testing';
 import { refusal, type SentRequest, stubServer, testRow } from './testing';
 import { TransactionDialog } from './transaction-dialog';
 
@@ -15,6 +21,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+letMessagesGo();
 
 function open(row?: TransactionRow, accountId?: string) {
   const onOpenChange = vi.fn();

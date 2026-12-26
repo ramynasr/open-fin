@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { focusInstead } from '@/web/lib/final-focus';
 
 /** For when nothing nearer is left to take the focus. */
 export const findPage = () => document.querySelector('main');
@@ -13,7 +14,7 @@ export function useKeptFocus(items: readonly unknown[], target: () => HTMLElemen
   const isInside = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a change of the items removes one
   useEffect(() => {
-    if (isInside.current && document.activeElement === document.body) target()?.focus();
+    if (isInside.current && document.activeElement === document.body) focusInstead(target());
   }, [items]);
   return {
     onFocus: () => {
