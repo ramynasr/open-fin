@@ -23,6 +23,7 @@ import {
   MergeDialog,
   nouns,
   type TargetPickerProps,
+  type ToldOfMany,
 } from './dialogs';
 import { ListSearch, NoMatches } from './list-search';
 import { isFocusFree, RowMenu, UsageLink } from './parts';
@@ -54,9 +55,10 @@ interface RecordListProps<T extends ListedRecord> {
   remove: (id: string, told: Usage) => Promise<unknown>;
   /**
    * Deletes records without transactions together, for lists that fill up by themselves. The owner was
-   * told that something uses those of `usedIds`: it has to refuse when that goes for another by now.
+   * told that something uses those of `usedIds`, and of so many in the bin: it has to refuse when that goes
+   * for another by now.
    */
-  removeMany?: (ids: string[], usedIds: string[]) => Promise<unknown>;
+  removeMany?: (ids: string[], told: ToldOfMany) => Promise<unknown>;
   merge: (fromIds: string[], toId: string) => Promise<unknown>;
   /** Offers the records it is given true for. */
   picker: (props: TargetPickerProps, offers: (record: { id: string }) => boolean) => ReactNode;

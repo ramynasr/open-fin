@@ -23,11 +23,10 @@ export const payeesDelete = z.strictObject({
   ids: z.array(idSchema).min(1),
   /** The owner was told that nothing uses them, so none goes when that is no longer so. */
   onlyUnused: z.boolean().default(false),
-  /**
-   * Those the owner was told are still used elsewhere. None goes when another one is by now. Without this,
-   * only one that a transaction in the bin has is refused.
-   */
+  /** Those the owner was told are still used elsewhere. None goes when another one is by now. */
   usedIds: z.array(idSchema).optional(),
+  /** As in `payeeDelete`, of all of them together. None goes when there are more. */
+  inBin: z.int().min(0).default(0),
 });
 export type PayeesDelete = z.infer<typeof payeesDelete>;
 

@@ -198,6 +198,14 @@ export function DeleteDialog(props: DeleteDialogProps) {
 export const comesBack = (count: number, noun: string) =>
   `${plural(count, 'transaction')} in the bin ${count === 1 ? 'comes' : 'come'} back without a ${noun} if you restore ${count === 1 ? 'it' : 'them'}.`;
 
+/** What the owner was told of the records in a selection. */
+export interface ToldOfMany {
+  /** Those that something else than a transaction uses, or one in the bin. */
+  usedIds: string[];
+  /** How many transactions in the bin have one of them. */
+  inBin: number;
+}
+
 interface DeleteManyDialogProps extends DialogProps {
   feature: Exclude<RecordFeature, 'categories'>;
   /** None of them has a transaction. */
@@ -210,7 +218,7 @@ interface DeleteManyDialogProps extends DialogProps {
   }[];
   /** They are all that nothing uses, and nobody chose them one by one. */
   isUnused: boolean;
-  remove: (ids: string[], usedIds: string[]) => Promise<unknown>;
+  remove: (ids: string[], told: ToldOfMany) => Promise<unknown>;
   /** The records are not as the dialog has them any more. */
   onRefused: () => void;
   onDeleted: (ids: string[]) => void;
@@ -246,7 +254,7 @@ export function DeleteManyDialog(props: DeleteManyDialogProps) {
       pending={change.isPending}
       errors={change.error ? [change.error.message] : []}
       submitDisabled={records.length === 0}
-      onSubmit={() => change.mutate(() => remove(ids, usedIds), { onError: onRefused })}
+      onSubmit={() => change.mutate(() => remove(ids, { usedIds, inBin }), { onError: onRefused })}
     >
       <p className="line-clamp-4 wrap-anywhere">{records.map(({ name }) => name).join(', ')}</p>
       {used > 0 && (

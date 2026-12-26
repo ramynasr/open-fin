@@ -126,7 +126,9 @@ it('deletes none when one that was not shown as used is in use by now', async ()
   expect(await list()).toHaveLength(3);
   expect(payeeOf()).toBe(binned);
   // Once the owner was told of both, they go.
-  expect((await call('POST', '/delete', { ids, usedIds: [ruled, binned] })).status).toBe(204);
+  expect((await call('POST', '/delete', { ids, usedIds: [ruled, binned], inBin: 1 })).status).toBe(
+    204,
+  );
   expect(await list()).toEqual([]);
   expect(payeeOf()).toBeNull();
 });
@@ -155,6 +157,7 @@ describe('a payee that only transactions in the bin have', () => {
     ['alone, by one that knew of fewer', 'DELETE', '?inBin=1'],
     ['in a selection', 'POST', '/delete', {}],
     ['in a selection that told of others', 'POST', '/delete', { usedIds: [] }],
+    ['in a selection that told of fewer', 'POST', '/delete', { inBin: 1 }],
     ['as unused', 'POST', '/delete', { onlyUnused: true }],
   ])('is not deleted %s before that was said', async (_, method, path, body?: object) => {
     const { status, body: answer } = await (body
@@ -169,6 +172,25 @@ describe('a payee that only transactions in the bin have', () => {
       ...{ transactions: 0, inBin: 2 },
     });
     expect((await call('DELETE', `/${payeeId}?inBin=2`)).status).toBe(204);
+    expect(await restored()).toEqual([null, null]);
+  });
+
+  it('is deleted with others only while no more are there than was said', async () => {
+    const other = addPayee(db, 'Other').id;
+    const both = { ids: [payeeId, other], usedIds: [payeeId, other] };
+    const { id } = spend(other);
+    updateTransactions(db, [id], { deletedAt }, 'manual');
+    expect(await call('POST', '/delete', { ...both, inBin: 2 })).toMatchObject({
+      status: 409,
+      body: {
+        error: {
+          code: 'in_use',
+          message:
+            '3 transactions in the bin would come back without a payee by now, so none is deleted',
+        },
+      },
+    });
+    expect((await call('POST', '/delete', { ...both, inBin: 3 })).status).toBe(204);
     expect(await restored()).toEqual([null, null]);
   });
 });

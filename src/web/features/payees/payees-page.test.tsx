@@ -367,8 +367,8 @@ describe('deleting several', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('names their transactions in the bin', async () => {
-    open({}, () => [...list, payee(43, 'Tyre Barn', { isUsed: true, inBin: 2 })]);
+  it('names their transactions in the bin, and says so when it deletes', async () => {
+    const changes = open({}, () => [...list, payee(43, 'Tyre Barn', { isUsed: true, inBin: 2 })]);
     await screen.findByText('Quiet Kiosk');
     select('Quiet Kiosk');
     select('Tyre Barn');
@@ -379,6 +379,8 @@ describe('deleting several', () => {
         '2 transactions in the bin come back without a payee if you restore them.',
       ),
     ).toBeTruthy();
+    fireEvent.click(question.getByRole('button', { name: 'Delete 2 payees' }));
+    await waitFor(() => expect(changes).toMatchObject([{ body: { inBin: 2 } }]));
   });
 
   it('takes all that nothing uses at once, whatever is searched for', async () => {

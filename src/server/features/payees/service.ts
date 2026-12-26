@@ -112,18 +112,30 @@ export function deletePayee(db: Db, id: string, toldInBin: number): string[] {
   });
 }
 
-/** Deletes payees that no transaction has, except in the bin. Returns the ids as `replacePayees`. */
-export function deletePayees(db: Db, { ids, onlyUnused, usedIds }: PayeesDelete): string[] {
+/**
+ * Deletes payees that no transaction has, except in the bin, and there no more of them than the owner was
+ * told of. Returns the ids as `replacePayees`.
+ */
+export function deletePayees(db: Db, request: PayeesDelete): string[] {
+  const { onlyUnused, usedIds } = request;
+  const ids = [...new Set(request.ids)];
   return db.transaction((tx) => {
     const counts = onlyUnused ? new Map() : countByPayee(tx);
     const told = new Set(onlyUnused ? [] : usedIds);
-    const uses = onlyUnused || usedIds ? usedPayees(tx) : countInBin(tx);
+    const uses = onlyUnused || usedIds ? usedPayees(tx) : new Set();
     const used = ids.find((id) => counts.has(id) || (uses.has(id) && !told.has(id)));
     if (used) {
       const why = counts.has(used) ? 'has transactions' : 'is in use';
       const message = `“${find(tx, used).name}” ${why} by now, so none is deleted`;
       fail(409, message, { code: 'in_use' });
     }
-    return replacePayees(tx, [...new Set(ids)]);
+    const binned = countInBin(tx);
+    const inBin = ids.reduce((sum, id) => sum + (binned.get(id) ?? 0), 0);
+    if (inBin > request.inBin) {
+      const which = inBin === 1 ? '1 transaction' : `${inBin} transactions`;
+      const message = `${which} in the bin would come back without a payee by now, so none is deleted`;
+      fail(409, message, { code: 'in_use' });
+    }
+    return replacePayees(tx, ids);
   });
 }
