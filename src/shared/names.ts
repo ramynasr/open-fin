@@ -20,6 +20,10 @@ export const foldName = (name: string): string =>
     .replaceAll(/(\p{Script=Latin})\p{M}+/gu, '$1')
     .toLowerCase();
 
+/** Whether one of two names is taken once the other is there, as the server refuses them. */
+export const isSameName = (one: string, other: string): boolean =>
+  foldName(one) === foldName(other);
+
 /**
  * Text to search in, or for: without case or accents, so that "epicerie" finds "ÉPICERIE". A Greek
  * sigma becomes another small letter at the end of a word, which part of a word does not show.
