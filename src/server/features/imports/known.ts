@@ -10,7 +10,7 @@ import { addDays } from '../../../shared/dates.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { readLinked } from '../transactions/links.ts';
 import { type Incoming, keyLength, matchDays, type Stored, type Tombstone } from './dedupe.ts';
-import { ownSource } from './own.ts';
+import { formerSource, ownSource } from './own.ts';
 
 /**
  * Further content keys of a transaction are kept with its external ids, under this source, so that
@@ -45,11 +45,12 @@ export function loadKnown(
 
   const known = transactionExternalIds;
   const hasKey = (column: SQLWrapper) => hasContent(column, keys);
-  // An id of the app itself is of one transaction in any account, and can be of one that is here.
+  // An id of the app itself is of one transaction in any account, and can be of one that is here. A content
+  // key names its own account, which one that moved since is not in.
   const isOwn = idSource === ownSource;
   const ofSource = (source: string, match: SQL) =>
     sql`${transactions.id} in (select ${known.transactionId} from ${known} where ${and(
-      isOwn ? undefined : inIds(known.accountId, accountIds),
+      isOwn || source === contentSource ? undefined : inIds(known.accountId, accountIds),
       eq(known.source, source),
       match,
     )})`;
@@ -80,6 +81,7 @@ export function loadKnown(
       payeeName: payees.name,
       hasIds: exists(sql`${known} where ${known.transactionId} = ${id}`),
       externalIds: listOf(sql`${known.accountId} || '|' || ${known.externalId}`, idSource),
+      formerIds: listOf(sql`${known.externalId}`, formerSource),
       fingerprints: listOf(sql`${known.externalId}`, contentSource),
       hasParts: exists(
         sql`${transactions} as part where part.parent_id = ${id} and part.deleted_at is null`,
@@ -93,6 +95,7 @@ export function loadKnown(
         or(
           and(inIds(accountId, accountIds), sql`${date} between ${from} and ${to}`),
           ofSource(idSource, inIds(known.externalId, externalIds)),
+          isOwn ? ofSource(formerSource, inIds(known.externalId, externalIds)) : undefined,
           ofSource(contentSource, hasKey(known.externalId)),
           hasKey(fingerprint),
           isOwn ? inIds(id, externalIds) : undefined,
@@ -123,17 +126,21 @@ export function loadKnown(
       externalIds: own.flatMap(({ accountId, source, externalId }) =>
         source === idSource && externalId ? [`${accountId}|${externalId}`] : [],
       ),
+      formerIds: own.flatMap(({ source, externalId }) =>
+        source === formerSource && externalId ? [externalId] : [],
+      ),
       fingerprints: own.flatMap(({ fingerprint }) => fingerprint ?? []),
     }),
   );
   // One that stayed in the bin while an import was undone goes on being known by what that had for it.
   const remembered = new Map(tombstones.map((item) => [item.id, item]));
   const stored = here.map((row): Stored => {
-    const { externalIds = [], fingerprints = [] } = remembered.get(row.id) ?? {};
+    const { externalIds = [], formerIds = [], fingerprints = [] } = remembered.get(row.id) ?? {};
     remembered.delete(row.id);
     return {
       ...row,
       externalIds: [...row.externalIds, ...externalIds],
+      formerIds: [...(row.formerIds ?? []), ...formerIds],
       fingerprints: [...row.fingerprints, ...fingerprints],
     };
   });

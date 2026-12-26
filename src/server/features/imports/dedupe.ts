@@ -35,6 +35,8 @@ export interface Stored {
   isLinked: boolean;
   /** `<account>|<id>`, of the source the rows come from. */
   externalIds: string[];
+  /** The ids that it had here before it was gone and added again; see `formerSource`. */
+  formerIds?: string[];
   fingerprints: string[];
 }
 
@@ -44,6 +46,7 @@ export interface Tombstone {
   id: string;
   /** `<account>|<id>`, of the source the rows come from. */
   externalIds: string[];
+  formerIds?: string[];
   fingerprints: string[];
 }
 
@@ -293,14 +296,18 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
  * one that is here is that one, whatever was changed since and whichever account it is in now. A row
  * says so when it differs, and then brings back nothing that was deleted: whoever adds it gets what
  * the row says. All other rows go the usual way, but never for a transaction that came with another
- * id of this kind: two that are alike are two.
+ * id of this kind: two that are alike are two. A former id is no such one, as the row can have come from any
+ * file.
  */
 export function compareOwn(rows: Incoming[], known: Known): Verdict[] {
   const plain = (id: string) => id.slice(id.indexOf('|') + 1);
   const byId = <T extends Stored | Tombstone>(items: T[]) =>
     Map.groupBy(
       items.flatMap((item) =>
-        [item.id, ...item.externalIds.map(plain)].map((id) => ({ id, item })),
+        [item.id, ...item.externalIds.map(plain), ...(item.formerIds ?? [])].map((id) => ({
+          id,
+          item,
+        })),
       ),
       ({ id }) => id,
     );

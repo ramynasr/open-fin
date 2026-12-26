@@ -34,7 +34,7 @@ import { routeKey } from './keys.ts';
 import { contentSource, hasContent, removedRow } from './known.ts';
 import { changesOf, clearedLater, withLedger } from './movements.ts';
 import { payeeFinder, splitPath } from './names.ts';
-import { ownSource } from './own.ts';
+import { formerSource, ownSource } from './own.ts';
 import { linkSides } from './own-transfers.ts';
 import {
   categorised,
@@ -202,8 +202,10 @@ function save(db: Db, batchId: string, { check, profileName, isByHand = false }:
     const { key, externalId, accountId } = row;
     const before = earlier.get(existing.id);
     if (!before || !key) continue;
-    const isFirstKey = existing.fingerprints.length === 0;
-    const content = hasKey(existing, key) ? null : nextOccurrence(key);
+    // One entered by hand can be known by an import that is undone, and has nothing of that itself.
+    const isFirstKey = existing.byHand || existing.fingerprints.length === 0;
+    const known = existing.fingerprints.find((fingerprint) => keyOf(fingerprint) === key);
+    const content = known ? isFirstKey && known : nextOccurrence(key);
     const details = {
       ...{ notes: row.draft?.notes, checkNumber: row.draft?.checkNumber },
       payeeId:
@@ -325,7 +327,7 @@ function inherit(db: Db, unburied: BatchChanges['unburied']) {
         { source, externalId },
         { source: contentSource, externalId: fingerprint },
         // The app's own export has it under the id that it had here.
-        { source: ownSource, externalId: rowId ?? id },
+        { source: formerSource, externalId: rowId ?? id },
       ].flatMap((one) =>
         one.source && one.externalId
           ? [{ transactionId, accountId, source: one.source, externalId: one.externalId }]
@@ -370,9 +372,6 @@ const readRows = (db: Db, matches: Match[]) =>
 export function inGroups<T>(rows: T[], write: (rows: T[]) => void) {
   for (let start = 0; start < rows.length; start += 500) write(rows.slice(start, start + 500));
 }
-
-const hasKey = ({ fingerprints }: Stored, key: string) =>
-  fingerprints.some((fingerprint) => keyOf(fingerprint) === key);
 
 /** Whether a row brings an id that can be kept: one to rely on, that no transaction has yet. */
 function newIds(db: Db, { mapping, idSource }: PreviewState, rows: ReviewedRow[]) {

@@ -20,6 +20,12 @@ import { parseDate } from './values.ts';
 /** Whose ids the rows have, in `transaction_external_ids`. */
 export const ownSource = 'open-fin';
 
+/**
+ * The ids that an earlier transaction of the same purchase had here, before it was gone for good and added
+ * again. They are apart, because an id of `ownSource` says that this very row came from an export.
+ */
+export const formerSource = 'open-fin:was';
+
 const names = exportColumns.map(([name]) => name);
 /** The columns that every export has. Later ones come after these. */
 const header = names.slice(0, names.indexOf('Transfer ID') + 1).join(',');

@@ -393,9 +393,10 @@ bin (`inBin`), which come back with their payee. A new place that keeps a payee'
 `usage.test.ts` has one test for each. `POST /api/payees/delete` deletes several, and refuses when
 one of them has a transaction. With `onlyUnused`, which the page sends when it says that nothing
 uses them, it refuses when anything does by now. Otherwise the page sends as `usedIds` the ones it
-showed as still used elsewhere, and it refuses when that goes for any other by now. `DELETE
-/api/payees/:id` takes as `inBin` how many transactions in the bin the owner was told of, and refuses
-when there are more. So none loses its payee before the page has said that it comes back without one.
+showed as still used elsewhere, and it refuses when that goes for any other by now. This request and
+`DELETE /api/payees/:id` take as `inBin` how many transactions in the bin the owner was told of, for a
+selection of all its payees together, and refuse when there are more. So none loses its payee before
+the page has said that it comes back without one.
 
 **Periods.** "Prior period" always comes from `comparePeriod`, or `compareRange` for the dates of a
 filter, which compare finished periods whole and the one in progress with the same days of its counterpart; see "Comparing periods".
@@ -1171,13 +1172,14 @@ the preview until someone chooses another one.
   whether it is saved, so no draft has `manualFields`.
 - A row that the owner deleted stays deleted. One that is gone for good leaves tombstones with the
   bank's ids and its content, one for each time the bank reported it. `import_tombstones.row_id` says
-  which are of one transaction, because together they hide one row of a file and no more. When the owner
-  adds it again after all, the new row takes over all those ids and content keys (`inherit` in
-  `commit.ts`), so every file that had the purchase goes on finding it, also when it is deleted again. A
-  transaction that is still in the bin can have tombstones too, for what an import that was undone had known it
-  by, and `loadKnown` counts them as its own. `bin-walk.test.ts` tries all of this in many orders. So undoing an
-  import does not remember again what a row that it added had been known by, when that row was deleted for
-  good since and a later import added it once more (`findHeirs` in `undo.ts`).
+  which are of one transaction, because together they hide one row of a file and no more. So undoing
+  an import does not remember again what a row that it added had been known by, when that row was
+  deleted for good since and a later import added it once more (`findHeirs` in `undo.ts`). When the
+  owner adds it again after all, the new row takes over all those ids and content keys (`inherit` in
+  `commit.ts`), and the id that the earlier one had here as an id of `formerSource`, so every file
+  that had the purchase goes on finding it, also when it is deleted again. A transaction that is
+  still in the bin can have tombstones too, for what an import that was undone had known it by, and
+  `loadKnown` counts them as its own. `bin-walk.test.ts` tries all of this in many orders.
 - `accounts.imported_through` is the last day that any import still in place covers: the end of the
   period in the file, or its last row. Rows more than a year ahead do not count. `readProgress`
   (`progress.ts`) turns it into the last day on which a new download still joins up, by how far back the

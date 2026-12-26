@@ -369,6 +369,93 @@ describe('a purchase that two files know', () => {
     for (const file of [list, ofBank])
       expect(await says(file)).toMatchObject({ new: 1, deleted: 0 });
   });
+
+  describe('and an own export has', () => {
+    const exported = async () => (await app.request('/api/transactions/export')).text();
+    const goAndComeBack = async () => {
+      await remove(idOf());
+      await purge(idOf());
+      await addAgain(list);
+    };
+    const ownSays = async (file: string) => (await upload(file, null)).proposed;
+
+    it('is here once when that is from before the import was undone', async () => {
+      const { id } = await importFile(list);
+      const file = await exported();
+      await undo(id);
+      await importFile(list);
+      await goAndComeBack();
+      expect(await ownSays(file)).toMatchObject({ new: 0, duplicate: 1 });
+      await importFile(file, null);
+      expect(all()).toHaveLength(1);
+      await remove(idOf());
+      expect(await ownSays(file)).toMatchObject({ new: 0, deleted: 1 });
+      await purge(idOf());
+      expect(await ownSays(file)).toMatchObject({ new: 0, deleted: 1 });
+    });
+
+    it('is here once when that is from another installation', async () => {
+      const here = { db, app, accountId };
+      use(testApp());
+      await importFile(list);
+      const file = await exported();
+      ({ db, app, accountId } = here);
+      await importFile(list);
+      await goAndComeBack();
+      expect((await upload(file)).proposed).toMatchObject({ new: 0, duplicate: 1 });
+    });
+
+    it.each([{ notes: 'Lunch' }, { amount: -600 }, { date: '2026-02-20' }])(
+      'is recognised by its id there, after a change to %o',
+      async (change) => {
+        await importFile(list);
+        expect((await call('PATCH', `/${idOf()}`, change)).status).toBeLessThan(300);
+        const file = await exported();
+        await goAndComeBack();
+        expect(await ownSays(file)).toMatchObject({ new: 0, duplicate: 1 });
+        await remove(idOf());
+        expect(await ownSays(file)).toMatchObject({ new: 0, deleted: 1 });
+        await purge(idOf());
+        expect(await ownSays(file)).toMatchObject({ new: 0, deleted: 1 });
+      },
+    );
+  });
+
+  it('is matched for good when it was entered by hand and came back from the bin meanwhile', async () => {
+    const id = add({ amount: -500, date: '2026-03-03' });
+    const { id: first } = await importFile(list);
+    await remove(id);
+    await undo(first);
+    await call('POST', '/bulk/restore', { ids: [id] });
+    const { id: second } = await importFile(list);
+    expect(await says(list)).toMatchObject({ match: 0, duplicate: 1 });
+    // Another purchase of the same amount, some days later.
+    const next = 'Date,Description,Amount\n2026-03-08,Alpha Mart,-5.00\n';
+    expect(await says(next)).toMatchObject({ match: 0, new: 1 });
+    await undo(second);
+    expect(all()).toMatchObject([{ id, deletedAt: null, fingerprint: null }]);
+  });
+
+  it.each([false, true])(
+    'is here once after it moved to another account, in the bin: %s',
+    async (isInBin) => {
+      const other = addAccount(db, { name: 'Other' }).id;
+      const move = async () =>
+        expect((await call('PATCH', `/${idOf()}`, { accountId: other })).status).toBeLessThan(300);
+      await importFile(ofBank);
+      await importFile(list);
+      await move();
+      await remove(idOf());
+      await purge(idOf());
+      await addAgain(ofBank);
+      await move();
+      if (isInBin) await remove(idOf());
+      const said = { new: 0, match: 0, deleted: isInBin ? 1 : 0, duplicate: isInBin ? 0 : 1 };
+      for (const file of [ofBank, list]) expect(await says(file)).toMatchObject(said);
+      await importFile(list);
+      expect(all()).toHaveLength(1);
+    },
+  );
 });
 
 it('stays away from an own export too, when it was entered by hand', async () => {
