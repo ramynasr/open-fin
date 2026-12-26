@@ -7,7 +7,7 @@ import { except } from 'hono/combine';
 import { compress } from 'hono/compress';
 import { etag } from 'hono/etag';
 
-export const isApi = (path: string) => path === '/api' || path.startsWith('/api/');
+const isApi = (path: string) => path === '/api' || path.startsWith('/api/');
 
 /** Gives a header to an answer that has none of that name. */
 function addHeader(c: Context, name: string, value: string) {

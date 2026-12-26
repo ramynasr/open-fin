@@ -5,8 +5,9 @@ import { currencySchema, defaultCurrency } from './money.ts';
 export const dataVersionHeader = 'Open-Fin-Data';
 
 /**
- * On every answer: up to which change of the records it is, as a word that only stands for itself.
- * After a request that changed something by itself comes a second one, for the state it left.
+ * On every answer but those that need no sign-in: up to which change of the records it is, as a word
+ * that only stands for itself. After a request that changed something by itself comes a second one, for
+ * the state it left.
  */
 export const changesHeader = 'Open-Fin-Changes';
 

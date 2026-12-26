@@ -53,12 +53,25 @@ it('claims no change for a request during which there was other work', async () 
   });
   const slow = tell(app, '/api/slow', { method: 'POST' });
   await started.promise;
-  await tell(app, '/api/tags', json('POST', { name: 'Other' }));
+  expect(await tell(app, '/api/tags', json('POST', { name: 'Other' }))).toHaveLength(1);
   other.resolve();
   const said = await slow;
   expect(said).toHaveLength(1);
   addTag(db, 'Later');
   expect(await tell(app, '/api/tags')).not.toEqual(said);
+});
+
+it('says nothing of it where nobody has to be signed in', async () => {
+  const { app } = testApp();
+  const next = 'right words';
+  const set = await app.request('/api/access/password', json('PUT', { next }));
+  const cookie = set.headers.getSetCookie()[0]?.split(';')[0] ?? '';
+  expect(await tell(app, '/api/tags', { headers: { cookie } })).toHaveLength(1);
+  for (const path of ['/api/health', '/api/access', '/api/tags']) {
+    expect(await tell(app, path), path).toBeUndefined();
+  }
+  const login = json('POST', { password: 'wrong words' });
+  expect(await tell(app, '/api/access/login', login)).toBeUndefined();
 });
 
 it('notices what another program writes, and another start of the server', async () => {

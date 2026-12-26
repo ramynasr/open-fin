@@ -90,7 +90,11 @@ export function useReplacements(client: QueryClient): number {
     };
     // A change made here has its own way to say what to ask for again. The rest is only marked, for the
     // next return to the page.
-    const onChange = () => void client.invalidateQueries({ refetchType: 'none' });
+    const onChange = () => {
+      // An answer on its way may be from before, and takes the mark away as it arrives.
+      if (client.isFetching() > 0) isBehind = true;
+      void client.invalidateQueries({ refetchType: 'none' });
+    };
     const look = async () => {
       if (document.hidden || isSignedOut()) return;
       const shown = state;
@@ -99,16 +103,15 @@ export function useReplacements(client: QueryClient): number {
       const found = response?.headers.get(changesHeader);
       // An answer that took long may be from before a change that is known by now.
       if (!found || !isBehind || state !== shown) return;
+      // The page shows a change before it is saved, and an answer from now would take that back.
+      if (client.isMutating() > 0) return;
       state = found;
-      isBehind = false;
-      void client.invalidateQueries(
-        {
-          predicate: ({ observers }) =>
-            observers.every(({ options }) => options.refetchOnWindowFocus !== false),
-        },
-        // What is on its way already is not asked for twice. It says itself if it is from before.
-        { cancelRefetch: false },
-      );
+      // A first answer on its way may be from before, and cannot be asked for anew until it is here.
+      isBehind = client.isFetching({ predicate: (query) => query.state.data === undefined }) > 0;
+      void client.invalidateQueries({
+        predicate: ({ observers }) =>
+          observers.every(({ options }) => options.refetchOnWindowFocus !== false),
+      });
     };
     listeners.add(onReplaced);
     changeListeners.add(onChange);

@@ -27,9 +27,11 @@ const unsure = 'unsure';
  * Says in every answer up to which change of the records it is, for a page to know whether what it
  * shows still holds. A page that made a change need not ask for everything again because of it, so its
  * answer names the state before and after, unless something else may have changed them meanwhile.
+ * Whoever is not signed in learns nothing of how much goes on.
  */
 export const tellChanges: MiddlewareHandler = async (c, next) => {
-  const { live } = c.var;
+  const { live, access } = c.var;
+  if (access.isOpen(c)) return next();
   const { state: before, lent } = live;
   await next();
   const { state: after } = live;

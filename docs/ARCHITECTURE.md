@@ -166,10 +166,12 @@ Requests for any other host name are refused, and so are changes sent by another
   and are kept for good; the page and the rest are asked for each time, and answered with a 304 when they are the same.
 - **The Content-Security-Policy** lets the page run only its own files and the script within `index.html`, which is
   known by its hash as the server starts. So nothing may use `eval` or come from another address. Zod would, and
-  `lib/zod-setup.ts` stops it before any schema is made. Every e2e test fails when the policy refuses something. A
-  handler that sends a policy of its own, as for an attached file, keeps it.
+  `lib/zod-setup.ts` stops it before any schema is made. An e2e test fails when the policy refuses something in any
+  tab of its `context`, but not in one from `browser.newContext()`. A handler that sends a policy of its own, as for an
+  attached file, keeps it.
 - **What changed.** Every answer names the state of the records in `Open-Fin-Changes`, from what SQLite counts itself,
-  so nothing has to report a change. The answer to a change names the state before and after.
+  so nothing has to report a change. The answer to a change names the state before and after. Answers that need no
+  sign-in leave it out.
 - Never add permissive CORS headers to the API. The browser's refusal to let other sites read
   responses or send JSON is part of what protects the records.
 - Feature routers are written as chained Hono calls so the typed client (`hc<AppType>`) works.
