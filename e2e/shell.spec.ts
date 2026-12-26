@@ -37,7 +37,8 @@ test('every settings page opens from the settings menu', async ({ page }) => {
   const menu = page.getByRole('navigation', { name: 'Settings' });
   for (const { label, to } of settingsNav) {
     await menu.getByRole('link', { name: label, exact: true }).click();
-    await expectPage(page, label, to);
+    // The page with the notices themselves is called "Notifications" already.
+    await expectPage(page, label === 'Notifications' ? 'Notification settings' : label, to);
   }
 });
 

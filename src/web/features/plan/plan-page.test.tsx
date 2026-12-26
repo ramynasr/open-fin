@@ -200,7 +200,7 @@ it('says so when more goes out than comes in, and when a month is over', async (
 
 it('goes back to this month from one that has no plan', async () => {
   let isBack = false;
-  const message = 'The plan goes from 2025-05 to 2027-05';
+  const message = 'The plan goes from May 2025 to May 2027';
   open(() => (isBack ? answerFor() : refusal(422, 'out_of_reach', message)), {
     path: '/plan?month=2020-01',
   });

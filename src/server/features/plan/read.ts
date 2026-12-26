@@ -7,7 +7,7 @@ import {
   plannedItems,
   planSettings,
 } from '../../../db/schema/index.ts';
-import { addPeriods, periodOf, periodRange, today } from '../../../shared/dates.ts';
+import { addPeriods, formatMonth, periodOf, periodRange, today } from '../../../shared/dates.ts';
 import type { Currency } from '../../../shared/money.ts';
 import {
   buildPlan,
@@ -42,7 +42,9 @@ export function reachOf(on: string) {
 export function checkReach(month: string, on: string) {
   const { first, last } = reachOf(on);
   if (month >= first && month <= last) return;
-  fail(422, `The plan goes from ${first} to ${last}`, { code: 'out_of_reach' });
+  fail(422, `The plan goes from ${formatMonth(first)} to ${formatMonth(last)}`, {
+    code: 'out_of_reach',
+  });
 }
 
 /** Every planned item, in order, with the months in which it is different. */

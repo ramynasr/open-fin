@@ -33,6 +33,17 @@ describe('app shell', () => {
     expect(current.map((link) => link.textContent)).toEqual(['Reports']);
   });
 
+  it('skips to the content without a page of its own for Back', async () => {
+    open('/reports');
+    const before = window.history.length;
+    const link = await screen.findByRole('link', { name: 'Skip to content' });
+    // False when the browser is not to follow the link itself.
+    expect(fireEvent.click(link)).toBe(false);
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+    expect(window.history.length).toBe(before);
+    expect(window.location.hash).toBe('');
+  });
+
   it('opens the first settings page from /settings', async () => {
     open('/settings');
     expect(await screen.findByRole('heading', { level: 1, name: 'Categories' })).toBeTruthy();

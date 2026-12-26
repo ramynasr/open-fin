@@ -29,8 +29,12 @@ const defaultPeriod = dateRangePresets['recent-3-months'];
 /** Give it the account as its `key`. */
 export function AccountPage({ accountId }: { accountId: string }) {
   const { range: asked } = useSearch({ from: '/accounts/$accountId' });
-  const spec = (asked && readDates(asked)) || defaultPeriod;
-  const { from, to } = resolveRange(spec, useToday());
+  const today = useToday();
+  const wanted = asked ? readDates(asked) : null;
+  // Since a day that is still to come is no period, and the server would refuse it.
+  const isAhead = wanted?.kind === 'since' && wanted.from > today;
+  const spec = wanted && !isAhead ? wanted : defaultPeriod;
+  const { from, to } = resolveRange(spec, today);
   const range = { to, ...(from && { from }) };
   const { data, error, refetch } = useQuery(accountQuery(accountId, range));
   // Stays on the page while another period loads, or when it cannot.

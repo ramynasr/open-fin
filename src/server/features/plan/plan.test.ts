@@ -165,7 +165,9 @@ describe('the plan of a month', () => {
     expect((await ok('GET', '/plan')).month).toBe('2026-05');
     for (const month of ['2025-05', '2027-05']) expect((await read(month)).month).toBe(month);
     for (const month of ['2025-04', '2027-06']) {
-      expect(refusal(await call('GET', `/plan?month=${month}`))).toEqual([422, 'out_of_reach']);
+      const answer = await call('GET', `/plan?month=${month}`);
+      expect(refusal(answer)).toEqual([422, 'out_of_reach']);
+      expect(answer.body.error.message).toBe('The plan goes from May 2025 to May 2027');
     }
     expect((await call('GET', '/plan?month=nonsense')).status).toBe(400);
   });

@@ -585,6 +585,10 @@ describe('the page of an account', () => {
     cleanup();
     open(() => detail, `${path}?range=soon`);
     expect(await screen.findByRole('button', { name: 'Period: Recent 3 months' })).toBeTruthy();
+    cleanup();
+    // It would begin after it ends, which is today.
+    open(() => detail, `${path}?range=2099-01-01..`);
+    expect(await screen.findByRole('button', { name: 'Period: Recent 3 months' })).toBeTruthy();
     expect(sent.length).toBeGreaterThan(0);
   });
 
