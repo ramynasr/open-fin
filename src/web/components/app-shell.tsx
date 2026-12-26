@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { LogOut, Menu, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { Button } from '@/web/components/ui/button';
 import {
   Sheet,
@@ -11,6 +11,7 @@ import {
   SheetTrigger,
 } from '@/web/components/ui/sheet';
 import { useHasPassword, useSignOut } from '@/web/features/access/api';
+import { isFocusFree } from '@/web/features/records/parts';
 import { mainNav } from '@/web/lib/nav';
 import { useFocusAfterSignIn } from '@/web/lib/sign-in';
 import { readStored, writeStored } from '@/web/lib/storage';
@@ -18,6 +19,7 @@ import { useMediaQuery } from '@/web/lib/use-media-query';
 import { PrivacyToggle, ThemeToggle, Toggle } from './display-toggles';
 import { FinMark } from './fin-mark';
 import { NoticeBell } from './notice-bell';
+import { PageChange } from './page-change';
 
 /** Below this width a full sidebar would leave tables no room for their figures. */
 const TABLET = '(width < 64rem)';
@@ -49,6 +51,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main id="content" tabIndex={-1} className="min-w-0 flex-1 outline-none">
         {children}
       </main>
+      <PageChange />
     </div>
   );
 }
@@ -105,19 +108,36 @@ function TopBar() {
   const hasPassword = useHasPassword();
   const signOut = useSignOut();
   const [open, setOpen] = useState(false);
+  const isPageChosen = useRef(false);
+  const handleOpenChange = (next: boolean) => {
+    isPageChosen.current = false;
+    setOpen(next);
+  };
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-sidebar px-2 md:hidden print:hidden">
-      <Sheet open={open} onOpenChange={setOpen}>
+      <Sheet open={open} onOpenChange={handleOpenChange}>
         <SheetTrigger
           render={<Button variant="ghost" className="size-11" aria-label="Open menu" />}
         >
           <Menu className="size-5" />
         </SheetTrigger>
-        <SheetContent side="left" className="gap-0 bg-sidebar px-3 py-4">
+        <SheetContent
+          side="left"
+          className="gap-0 bg-sidebar px-3 py-4"
+          // Back to the button, unless it was left for a page, which may have the focus by now.
+          finalFocus={() =>
+            !isPageChosen.current || (isFocusFree() && document.getElementById('content'))
+          }
+        >
           <SheetTitle className="sr-only">Menu</SheetTitle>
           <SheetDescription className="sr-only">Sections of Open Fin</SheetDescription>
           <Brand />
-          <MainNav onNavigate={() => setOpen(false)} />
+          <MainNav
+            onNavigate={() => {
+              isPageChosen.current = true;
+              setOpen(false);
+            }}
+          />
           {hasPassword && (
             <Button
               variant="ghost"

@@ -202,6 +202,7 @@ for (const [path, opener, title] of [
     await question.getByRole('button', { name: 'Keep editing' }).click();
     await expect(question).toHaveCount(0);
     await expect(name).toHaveValue('Half done');
+    await expect(name).toBeFocused();
     await expect(page).toHaveURL(new RegExp(`${path}$`));
 
     // Forward is an answer too: it stays.
@@ -210,6 +211,7 @@ for (const [path, opener, title] of [
     await page.goForward();
     await expect(question).toHaveCount(0);
     await expect(name).toHaveValue('Half done');
+    await expect(name).toBeFocused();
     await expect(page).toHaveURL(new RegExp(`${path}$`));
 
     await page.goBack();

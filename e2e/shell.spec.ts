@@ -180,3 +180,84 @@ test('on paper, no row of the categories is split over two pages', async ({ page
   );
   expect(new Set(breaks)).toEqual(new Set(['avoid']));
 });
+
+test.describe('another page', () => {
+  const announced = (page: Page) => page.locator('#content + [aria-live=polite]');
+  const heading = (page: Page, name: string) => page.getByRole('heading', { level: 1, name });
+  const main = (page: Page) => page.getByRole('main');
+
+  test('has the focus and is announced, also after Back', async ({ page }) => {
+    await page.goto('/accounts');
+    await expect(heading(page, 'Accounts')).toBeVisible();
+    await expect(announced(page), 'which the browser did itself').toHaveText('');
+    await expect(page.locator('body')).toBeFocused();
+
+    const menuButton = page.getByRole('button', { name: 'Open menu' });
+    const isPhone = await menuButton.isVisible();
+    if (isPhone) {
+      await menuButton.press('Enter');
+      await page.keyboard.press('Escape');
+      await expect(menuButton, 'nothing was chosen').toBeFocused();
+      await menuButton.press('Enter');
+    }
+    const menu = page.getByRole('navigation', { name: 'Main' });
+    await menu.getByRole('link', { name: 'Recurring' }).press('Enter');
+    await expect(heading(page, 'Recurring')).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(main(page)).toBeFocused();
+    await expect(announced(page)).toHaveText('Recurring');
+    await page.keyboard.press('Tab');
+    expect(await main(page).evaluate((it) => it.contains(document.activeElement))).toBe(true);
+
+    await page.goBack();
+    await expect(heading(page, 'Accounts')).toBeVisible();
+    await expect(main(page)).toBeFocused();
+    await expect(announced(page)).toHaveText('Accounts');
+    await page.goForward();
+    await expect(announced(page)).toHaveText('Recurring');
+  });
+
+  test('of a record is announced by the name of the record', async ({ page }) => {
+    await page.goto('/goals');
+    const link = main(page).getByRole('link').first();
+    await link.press('Enter');
+    await expect(page).toHaveURL(/\/goals\/.+/);
+    await expect(main(page)).toBeFocused();
+    const name = await page.getByRole('heading', { level: 1 }).textContent();
+    expect(name).not.toBe('Goal');
+    await expect(announced(page)).toHaveText(name ?? '');
+  });
+
+  test('of the settings leaves the keyboard after their menu', async ({ page }) => {
+    await page.goto('/settings/tags');
+    await expect(heading(page, 'Tags')).toBeVisible();
+    const menu = page.getByRole('navigation', { name: 'Settings' });
+    await menu.getByRole('link', { name: 'Payees' }).press('Enter');
+    await expect(announced(page)).toHaveText('Payees');
+    await page.keyboard.press('Tab');
+    const next = page.locator(':focus');
+    expect(await menu.evaluate((it) => it.contains(document.activeElement))).toBe(false);
+    expect(await main(page).evaluate((it) => it.contains(document.activeElement))).toBe(true);
+    await expect(next).toBeVisible();
+  });
+
+  test('is not what a filter, a period or a dialog makes', async ({ page }) => {
+    await page.goto('/accounts');
+    await expect(heading(page, 'Accounts')).toBeVisible();
+    await openFromMenu(page, 'Transactions');
+    await expect(main(page)).toBeFocused();
+    const search = page.getByRole('combobox', { name: 'Search transactions' });
+    await search.fill('coffee');
+    await expect(page).toHaveURL(/q=coffee/);
+    await expect(search).toBeFocused();
+    await expect(announced(page), 'as before').toHaveText('Transactions');
+
+    await page.goto('/settings/tags');
+    await page.getByRole('button', { name: 'Add tag' }).press('Enter');
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(announced(page)).toHaveText('');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Add tag' })).toBeFocused();
+  });
+});
