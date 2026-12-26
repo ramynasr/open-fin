@@ -195,9 +195,7 @@ test('charts open their figures by click and from the keyboard', async ({ page }
   await page.mouse.click(box.x + box.width - 2, box.y + box.height / 2);
   await expect(opened).toContainText('Dec');
   const stacks = page.getByRole('figure', { name: 'Spending by category' });
-  await stacks.getByRole('region').focus();
-  await page.keyboard.press('Tab');
-  await page.keyboard.press('Enter');
+  await stacks.locator('[tabindex="0"]').press('Enter');
   await expect(opened).toContainText('Home, Jan');
   await page.getByRole('button', { name: 'Groceries', exact: true }).click();
   await expect(opened).toContainText('Groceries, all year');

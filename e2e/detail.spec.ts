@@ -72,7 +72,7 @@ test('a category opens from a report, with twelve monthly bars and its top payee
   const average = Math.round(amounts.reduce((sum, amount) => sum + amount, 0) / 12);
   await expect(card(page, /^Average per month/)).toContainText(cad(average));
   await expect(chart(page).locator('.recharts-bar-rectangle')).toHaveCount(12);
-  await expect(chart(page).getByRole('cell')).toHaveText([...amounts, average].map(cad));
+  await expect(chart(page).getByRole('gridcell')).toHaveText([...amounts, average].map(cad));
 
   for (const payee of spentBy(own, ({ payeeId }) => [payeeId ?? 'none']).slice(0, 5)) {
     await expect(row(page, payee.key)).toContainText(cad(payee.amount));
@@ -119,7 +119,6 @@ test('the keyboard alone gets from a report to a month, the lines and the regist
 
   const month = addPeriods(lastMonth, -1);
   const before = inMonth(lines, month);
-  await chart(page).getByRole('region').focus();
   await chart(page).getByRole('row').nth(11).getByRole('button').press('Enter');
   const panel = page.getByRole('dialog');
   await expect(panel).toContainText(cad(spent(before)));

@@ -411,7 +411,7 @@ it('keeps currencies apart, each with its own chart and table', async () => {
   const usd = screen.getByRole('region', { name: 'US dollars' });
   expect(cad.textContent).toContain('$90.00');
   expect(within(usd).getByRole('figure', { name: 'Spending by category, USD' })).toBeTruthy();
-  expect(texts(within(usd).getByRole('grid'))).toEqual([
+  expect(texts(within(usd).getByRole('grid', { name: 'Spending by category, USD' }))).toEqual([
     'Car | US$7.00 | 100.0% | 1',
     'Total | US$7.00 | 1',
   ]);

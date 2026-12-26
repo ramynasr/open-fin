@@ -18,6 +18,7 @@ import { averageOfRow, fullPeriods, type PeriodSpan } from '@/shared/report-tabl
 import type { Drill, Figure, Report, ReportGroup } from '@/shared/reports';
 import { hiddenAmount, useAmountsHidden } from '@/web/components/money';
 import { formatDate } from '@/web/lib/date-text';
+import { type GridPlace, gridMove } from '@/web/lib/grid-keys';
 import { useMediaQuery } from '@/web/lib/use-media-query';
 import { LeftOutMark } from './left-out';
 import type { FigureProps } from './report-chart';
@@ -31,7 +32,6 @@ const widthOf = (cells: Cell[]) =>
   cells.reduce((width, { text }) => Math.max(width, text.length * 7.5 + 22), 84);
 /** The columns before the periods: name, total, average and trend. */
 const FIXED = 4;
-const PAGE_STEP = 10;
 
 /** One figure as text, and what pressing it opens. */
 interface Cell {
@@ -165,32 +165,20 @@ export function ReportMatrix({ report, section, onDrill }: FigureProps) {
     (cell.querySelector('button') ?? cell).focus();
   });
 
-  function moveTo(row: number, column: number) {
-    const nextRow = Math.min(Math.max(row, 0), all.length - 1);
-    const target = all[nextRow];
+  function moveTo({ row, column }: GridPlace) {
+    const target = all[row];
     if (!target) return;
-    setActive({ row: target.key, column: Math.min(Math.max(column, 0), columnCount - 1) });
-    if (nextRow < rows.length) virtualizer.scrollToIndex(nextRow);
+    setActive({ row: target.key, column });
+    if (row < rows.length) virtualizer.scrollToIndex(row);
     shouldFocus.current = true;
   }
 
   function handleKeyDown(event: KeyboardEvent) {
-    if (event.altKey || event.metaKey) return;
-    const [row, column] = [activeRow, activeColumn];
-    const moves: Record<string, [row: number, column: number]> = {
-      ArrowDown: [row + 1, column],
-      ArrowUp: [row - 1, column],
-      ArrowRight: [row, column + 1],
-      ArrowLeft: [row, column - 1],
-      PageDown: [row + PAGE_STEP, column],
-      PageUp: [row - PAGE_STEP, column],
-      Home: [event.ctrlKey ? 0 : row, 0],
-      End: [event.ctrlKey ? all.length - 1 : row, columnCount - 1],
-    };
-    const move = moves[event.key];
-    if (!move) return;
+    const place = { row: activeRow, column: activeColumn };
+    const next = gridMove(event, place, { rows: all.length, columns: columnCount });
+    if (!next) return;
     event.preventDefault();
-    moveTo(...move);
+    moveTo(next);
   }
 
   const toggle = useCallback((key: string) => {
