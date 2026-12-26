@@ -34,7 +34,7 @@ export function Rows({
   onChoose: (chosen: Shown) => void;
 }) {
   const { shown: preview, isPending: isChanging, decide: send } = changes;
-  const { proposed, lapsed } = preview;
+  const { proposed, lapsed, routes } = preview;
   const { rows, data, error, isPending, isCurrent, plan } = query;
   const decide = useCallback((decision: Decision) => send(decision, plan), [send, plan]);
   const { hasNextPage, isFetching, isFetchNextPageError } = query;
@@ -51,12 +51,13 @@ export function Rows({
   const proposal = chosen === 'all' ? null : chosen;
   const reference = useReference().data;
   const total = proposals.reduce((sum, name) => sum + proposed[name], 0);
+  const hasAccounts = routes.length > 1;
   const hasCategories = rows.some((row) => row.categoryId || row.newCategory);
-  const currencyOf = useCallback(
-    (row: ImportRow) =>
-      reference?.accounts.find((account) => account.id === row.accountId)?.currency,
+  const accountOf = useCallback(
+    (row: ImportRow) => reference?.accounts.find((account) => account.id === row.accountId),
     [reference],
   );
+  const currencyOf = useCallback((row: ImportRow) => accountOf(row)?.currency, [accountOf]);
   const columns = useMemo(() => {
     const categoryOf = ({ categoryId, newCategory }: ImportRow) =>
       newCategory
@@ -73,6 +74,19 @@ export function Rows({
             <Explanation row={row} currency={currencyOf(row)} />
           </>
         ),
+      },
+      {
+        id: 'account',
+        header: 'Account',
+        width: 130,
+        cell: (row) => {
+          const name = accountOf(row)?.name;
+          return (
+            <span className="block truncate" title={name}>
+              {name}
+            </span>
+          );
+        },
       },
       {
         id: 'category',
@@ -101,9 +115,9 @@ export function Rows({
       },
     ];
     return all
-      .filter(({ id }) => id !== 'category' || hasCategories)
+      .filter(({ id }) => (id !== 'category' || hasCategories) && (id !== 'account' || hasAccounts))
       .map((column) => ({ ...column, sortable: false }));
-  }, [reference, currencyOf, decide, hasCategories]);
+  }, [reference, accountOf, currencyOf, decide, hasAccounts, hasCategories]);
 
   const options = [
     { value: 'all' as const, label: `All ${total.toLocaleString('en-CA')}` },
@@ -189,6 +203,7 @@ export function Rows({
                 <span className="block truncate font-medium">{labelOf(row)}</span>
                 <span className="text-xs text-muted-foreground">
                   <DateText row={row} />
+                  {hasAccounts && accountOf(row) && ` · ${accountOf(row)?.name}`}
                 </span>
               </span>
               <Amount row={row} currency={currencyOf(row)} />

@@ -51,6 +51,7 @@ const preview: ImportPreview = {
     balancesLeftOut: [],
     reusedIds: 0,
     splitParts: 0,
+    rowsFarAhead: 0,
     notedRows: 0,
   },
   bank: null,
@@ -62,10 +63,13 @@ const preview: ImportPreview = {
     column(4, 'Kind', 'Achat', ['Achat', 'Dépôt', 'Frais']),
   ],
   routes: [{ key: '', name: null, currency: null, rows: 3, accountId: testId(1) }],
-  balances: [{ accountId: testId(1), date: '2026-03-16', balance: 507_873, kept: false }],
+  balances: [
+    { accountId: testId(1), date: '2026-03-16', balance: 507_873, kept: false, ledger: 607_873 },
+  ],
   sums: [{ currency: 'CAD', moneyIn: 0, moneyOut: -475 }],
   proposed: { new: 1, match: 1, duplicate: 1, deleted: 0, invalid: 0 },
   ...{ linesLeftOut: 1, hasInvestments: false, balanceDisagrees: false, importedBefore: null },
+  ...{ fileLines: 8, startAccountId: null },
 };
 const blocker = (
   about: ImportBlocker['about'],
@@ -183,7 +187,11 @@ describe('a waiting import', () => {
     const totals = screen.getByRole('region', { name: 'What will happen' });
     expect(totals.textContent).toMatch(/Added1.*\$4\.75 out.*Matched1.*Left out1/);
     expect(totals.textContent).toContain('Everyday held $5,078.73');
-    expect(screen.getByText(/1 line without a date was left out/)).toBeTruthy();
+    expect(totals.textContent).toContain(
+      'With these rows your records come to $6,078.73, a difference of $1,000.00. Its balance will follow the file.',
+    );
+    expect(totals.textContent).toContain('Nothing changes for these: 1 already here');
+    expect(screen.getByText(/^1 line that is no row was left out, such as a total/)).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Already here 1' })).toBeTruthy();
   }, 20_000);
 
@@ -277,6 +285,19 @@ describe('a waiting import', () => {
         categories: [{}, { path: 'Kites', categoryId: testId(14), create: false }, {}],
       }),
     );
+  });
+
+  it('does not promise to add a category that none of its rows needs', async () => {
+    const other = { rows: 1, categoryId: null, create: true, canCreate: true };
+    const categories = [
+      { ...other, path: 'Kites' },
+      { ...other, path: 'Boats', isUnused: true as const },
+    ];
+    open({ ...preview, categories });
+    const kites = await screen.findByRole('combobox', { name: /^Category for Kites/ });
+    expect(kites.textContent).toContain('Will be added');
+    const boats = screen.getByRole('combobox', { name: /^Category for Boats/ });
+    expect(boats.textContent).toContain('Its rows stay out');
   });
 
   it('of an export of this app has nothing to set up, and says which rows are split', async () => {
@@ -374,6 +395,70 @@ describe('a waiting import', () => {
     expect(await screen.findByText(/can be what is left to spend/)).toBeTruthy();
     expect(screen.getByText(/^1 row has the bank id of a transaction that differs/)).toBeTruthy();
     expect(await screen.findByText(/^It has the id of a transaction/)).toBeTruthy();
+  });
+
+  it('compares the balance of the file with the records, when there are any', async () => {
+    const [balance] = preview.balances;
+    if (!balance) expect.fail('no balance');
+    open({ ...preview, balances: [{ ...balance, ledger: 507_873 }] });
+    const totals = await screen.findByRole('region', { name: 'What will happen' });
+    expect(totals.textContent).toContain('With these rows your records come to the same.');
+    cleanup();
+    open({ ...preview, balances: [{ ...balance, ledger: null }] });
+    const first = await screen.findByRole('region', { name: 'What will happen' });
+    expect(first.textContent).toContain('says the file. Its balance will follow the file.');
+    cleanup();
+    open({ ...preview, balances: [{ ...balance, kept: true }] });
+    const kept = await screen.findByRole('region', { name: 'What will happen' });
+    expect(kept.textContent).toContain('$1,000.00. Your own balance for that day stays.');
+  });
+
+  it('says that a day is far ahead, for the row and for the file', async () => {
+    const items = [row(4, 'Grocer', { date: '2099-01-01', rowNotes: ['far_ahead'] })];
+    open({ ...preview, rowsFarAhead: 1 }, (request) =>
+      isRows(request) ? { items, nextCursor: null, plan: preview.plan } : undefined,
+    );
+    expect(await screen.findByText(/^1 row that comes in has a day more than a year/)).toBeTruthy();
+    expect(await screen.findByText(/^The day is more than a year from now\./)).toBeTruthy();
+  });
+
+  it('names the account of each row when the file has several', async () => {
+    open(preview);
+    const grid = { name: 'Rows of the file' };
+    const one = within(await screen.findByRole('grid', grid));
+    await one.findByText('Tiny Kettle');
+    expect(one.queryByRole('columnheader', { name: 'Account' })).toBeNull();
+    cleanup();
+    const routes = [
+      { key: '00-1', name: null, currency: 'CAD', rows: 2, accountId: testId(1) },
+      { key: '00-2', name: null, currency: 'USD', rows: 1, accountId: testId(3) },
+    ];
+    const items = [row(2, 'Tiny Kettle'), row(3, 'Harbour', { accountId: testId(3) })];
+    open({ ...preview, routes }, (request) =>
+      isRows(request) ? { items, nextCursor: null, plan: preview.plan } : undefined,
+    );
+    const two = within(await screen.findByRole('grid', grid));
+    await two.findByText('Harbour');
+    expect(two.getByRole('columnheader', { name: 'Account' })).toBeTruthy();
+    expect(two.getByRole('row', { name: /Tiny Kettle.*Everyday/ })).toBeTruthy();
+    expect(two.getByRole('row', { name: /Harbour.*Travel card/ })).toBeTruthy();
+  });
+
+  it('is thrown away to start again with the same account', async () => {
+    const changes = openPage(`/settings/import/${batch.id}`, ({ method, path }) => {
+      if (method === 'DELETE') return null;
+      if (path.endsWith('/rows')) return { items: rows, nextCursor: null, plan: 'plan 0' };
+      if (path.endsWith('/folder')) return noFolder;
+      if (path.endsWith(batch.id) || method === 'PUT') {
+        return { ...preview, startAccountId: testId(1) };
+      }
+      return { items: [], nextCursor: null };
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Throw away…' }));
+    await screen.findByRole('alertdialog', { name: 'Throw away march.csv?' });
+    press('Throw away');
+    expect(await screen.findByRole('combobox', { name: 'Account: Everyday' })).toBeTruthy();
+    await waitFor(() => expect(changes.at(-1)?.method).toBe('DELETE'));
   });
 
   it('says which splits are not whole', async () => {
@@ -565,6 +650,40 @@ describe('what the file does not say itself', () => {
       ...{ ...seen, answers: [{ about: 'sign', reason: 'unproven', account }] },
     });
     expect(card.queryByRole('button', { name: 'It went the other way' })).toBeNull();
+  });
+
+  it('shows the rows of an account that is chosen while another is not', async () => {
+    const routes = [
+      { key: 'A-1', name: null, currency: 'CAD', rows: 2, accountId: testId(1) },
+      { key: 'B-2', name: null, currency: 'CAD', rows: 1 },
+    ];
+    const of = (accountKey: string, line: number) => ({
+      ...blocker('sign', 'unproven', [line]),
+      account: { accountKey, currency: 'CAD' },
+    });
+    const blockers = [blocker('account', 'missing', []), of('A-1', 2), of('B-2', 3)];
+    open({ ...preview, routes, blockers }, settle);
+    const chosen = await question(/^Account A-1: /);
+    expect(await chosen.findByText('Tiny Kettle')).toBeTruthy();
+    expect(chosen.queryByText(/Choose where the rows go/)).toBeNull();
+    const agree = chosen.getByRole('button', { name: 'This is right' });
+    await waitFor(() => expect(agree.getAttribute('aria-disabled')).not.toBe('true'));
+    const waiting = await question(/^Account B-2: /);
+    expect(waiting.getByText(/Choose where the rows go/)).toBeTruthy();
+  });
+
+  it('says why a line at the top does not count as a row', async () => {
+    const skipping = { ...preview, mapping: { ...mapping, skipRows: 1 } };
+    open({ ...skipping, blockers: [blocker('rows', 'unread', [1, 2, 9])] }, (request) =>
+      request.query.has('proposal') ? { items: [], nextCursor: null, plan: 'plan 0' } : undefined,
+    );
+    const card = await question(/cannot be read/);
+    await card.findByText(/does not read as a row/);
+    expect(card.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Line 1, which is one of the lines to skip',
+      'Line 2, which is read as the names of the columns',
+      'Line 9, which does not read as a row',
+    ]);
   });
 
   it('is not settled by rows that are read another way by now', async () => {
@@ -765,7 +884,7 @@ describe('a change to how the file is read', () => {
     const lines = screen.getByRole('textbox', { name: 'Lines to skip at the top' });
     fireEvent.change(lines, { target: { value: '3x' } });
     fireEvent.blur(lines);
-    expect((await screen.findByRole('alert')).textContent).toBe('A number from 0 to 1000');
+    expect((await screen.findByRole('alert')).textContent).toMatch(/^A number from 0 to 7,/);
     expect(changes).toEqual([]);
     fireEvent.change(lines, { target: { value: '3' } });
     fireEvent.keyDown(lines, { key: 'Enter' });
@@ -978,6 +1097,20 @@ describe('a change to how the file is read', () => {
 });
 
 describe('the settings of a file', () => {
+  it('do not skip more lines than there are, and keep what was typed', async () => {
+    const changes = open(preview);
+    fireEvent.click(await screen.findByRole('button', { name: 'Change this' }));
+    const input = screen.getByRole('textbox', { name: 'Lines to skip at the top' });
+    fireEvent.change(input, { target: { value: '100' } });
+    fireEvent.blur(input);
+    expect(screen.getByText('A number from 0 to 7, as the file has 8 lines')).toBeTruthy();
+    expect((input as HTMLInputElement).value).toBe('100');
+    expect(changes).toEqual([]);
+    fireEvent.change(input, { target: { value: '7' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(body(changes)).toMatchObject({ mapping: { skipRows: 7 } }));
+  });
+
   it('hide amounts when the rest of the app does', () => {
     const none = () => {};
     const changes = { shown: preview, isPending: false, half: null, forget: none, read: none };
@@ -1006,6 +1139,7 @@ describe('undoing', () => {
       restored: 1,
       deletedAgain: 0,
       balances: 1,
+      way: null,
       blockedBy: [],
     },
   };
@@ -1037,6 +1171,33 @@ describe('undoing', () => {
     goalEntries = { withdrawals: 1, contributions: 2 };
     fireEvent.click(screen.getByRole('button', { name: 'Undo…' }));
     await screen.findByText(/^1 goal withdrawal and 2 goal contributions name a transaction/);
+  });
+
+  it.each([
+    [
+      { name: 'Wrong', isForgotten: false, nameBefore: 'Right' },
+      'The saved way “Wrong” to read a file will lose what this import taught it, and be called “Right” again.',
+    ],
+    [
+      { name: 'Right', isForgotten: false, nameBefore: null },
+      'The saved way “Right” to read a file will lose what this import taught it.',
+    ],
+    [
+      { name: 'Right', isForgotten: true, nameBefore: null },
+      'The saved way “Right” to read a file will be forgotten.',
+    ],
+    [
+      { name: null, isForgotten: true, nameBefore: null },
+      'The saved way to read files like this one will be forgotten.',
+    ],
+  ])('says what becomes of the saved way to read a file: %o', async (way, text) => {
+    const nothing = { ...plan, removed: 0, edited: 0, restored: 0, balances: 0 };
+    open(batch, ({ path, method }) =>
+      path.endsWith('/undo') && method === 'GET' ? { ...nothing, way } : undefined,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo…' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain(`No transaction will be removed. ${text}`);
   });
 
   it('names the refunds that would be expected again', async () => {
@@ -1132,6 +1293,32 @@ describe('the list of imports', () => {
     expect(await screen.findByText('Your imports could not load')).toBeTruthy();
   });
 
+  it('throws a waiting one away after asking, and stays on the page', async () => {
+    let items = [{ ...preview, id: testId(92), fileName: 'april.csv' }, batch] as unknown[];
+    const changes = openPage('/settings/import', ({ method, path }) => {
+      if (path.endsWith('/folder')) return noFolder;
+      if (path.endsWith('/profiles')) return { items: [] };
+      if (method === 'DELETE') items = [batch];
+      return method === 'DELETE' ? null : { items, nextCursor: null };
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Throw away april.csv' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Throw away april.csv?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Throw away' }));
+    await waitFor(() => expect(screen.queryByText('april.csv')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(changes).toEqual([{ method: 'DELETE', path: `/api/imports/${testId(92)}`, body: null }]);
+    const heading = screen.getByRole('heading', { name: 'Earlier imports' });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
+  it('shows the time next to the day, to order those of one day', async () => {
+    const createdAt = new Date(2026, 2, 20, 15, 5).toISOString();
+    openList({ items: [{ ...batch, createdAt }], nextCursor: null });
+    expect((await screen.findByText('Mar 20, 2026')).parentElement?.textContent).toMatch(
+      /^Mar 20, 2026\s*3:05\sp\.m\.$/,
+    );
+  });
+
   it('shows the day it is for the owner, not the one in the time', async () => {
     const createdAt = new Date(2026, 2, 20, 23, 30).toISOString();
     const early = new Date(2026, 2, 22, 0, 30).toISOString();
@@ -1177,6 +1364,42 @@ describe('the list of imports', () => {
     );
     expect(await screen.findByText('· Any account · CSV')).toBeTruthy();
     expect(screen.getByText('· Any account · OFX')).toBeTruthy();
+  });
+
+  it('tells saved ways without a name apart, also where one is forgotten', async () => {
+    const own = { name: 'Everyday', accountId: testId(1), updatedAt: batch.createdAt, mapping };
+    const savedAt = new Date(2026, 2, 20, 15, 5).toISOString();
+    const items = [
+      { ...own, id: testId(95), unnamed: { fileName: 'pending.csv', savedAt } },
+      { ...own, id: testId(96), unnamed: { fileName: 'rogers.csv', savedAt } },
+      {
+        ...{ ...own, id: testId(97), name: 'RBC', accountId: null },
+        unnamed: { fileName: 'rbc.csv', savedAt },
+      },
+      { ...own, id: testId(98), unnamed: { fileName: null, savedAt } },
+    ];
+    openPage('/settings/import', ({ path }) =>
+      path.endsWith('/folder')
+        ? noFolder
+        : { items: path.endsWith('/profiles') ? items : [], nextCursor: null },
+    );
+    const saved = 'CSV · saved on Mar 20, 2026, 3:05 p.m.';
+    const ways = [
+      `pending.csv · Everyday · ${saved}`,
+      `rogers.csv · Everyday · ${saved}`,
+      `rbc.csv · RBC · Any account · ${saved}`,
+      `Unnamed file · Everyday · ${saved}`,
+    ];
+    const plain = (text: string | null) => text?.replaceAll(/\s/g, ' ');
+    await screen.findByText('pending.csv');
+    const buttons = screen.getAllByRole('button', { name: /^Forget / });
+    expect(buttons.map((button) => plain(button.getAttribute('aria-label')))).toEqual(
+      ways.map((way) => `Forget ${way}`),
+    );
+    expect(buttons.map((button) => plain(button.closest('li')?.textContent ?? null))).toEqual(ways);
+    fireEvent.click(buttons[1] as HTMLElement);
+    const dialog = await screen.findByRole('alertdialog', { name: 'Forget “rogers.csv”?' });
+    expect(plain(dialog.textContent)).toContain(`Everyday · ${saved}`);
   });
 
   it('asks before it forgets a saved way, and says which one', async () => {

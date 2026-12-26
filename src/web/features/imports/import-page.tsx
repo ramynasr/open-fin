@@ -4,7 +4,6 @@ import { ArrowLeft, ArrowRight, SearchX } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react';
 import { filterToParams } from '@/shared/filters';
 import { type ImportPreview, importCommit, type SavedImport } from '@/shared/imports';
-import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { Field } from '@/web/components/field';
 import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
@@ -33,13 +32,13 @@ import {
   rulesQuery,
   useCatchUp,
   useCommit,
-  useDiscard,
   useRefresh,
   useRows,
 } from './queries';
 import { blockerId } from './question';
 import { Rows, type Shown } from './rows';
 import { Categories, halfId, Panel, Reading, Routes } from './setup';
+import { useThrowAway } from './throw-away';
 import { useUndo } from './undo';
 import { type Changes, useChanges } from './use-changes';
 
@@ -90,7 +89,7 @@ function Preview({
   error: Error | null;
   isFresh: boolean;
 }) {
-  const { id, routes, categories, firstDate, lastDate, proposed } = preview;
+  const { routes, categories, firstDate, lastDate, proposed, startAccountId } = preview;
   const navigate = useNavigate();
   const changes = useChanges(preview);
   useCatchUp(preview, isFresh, changes.catchUp);
@@ -98,10 +97,13 @@ function Preview({
   // Another account or mapping can leave no row of the kind that was chosen.
   const shownRows = chosen !== 'all' && proposed[chosen] === 0 ? 'all' : chosen;
   const rowsShown = useRows(preview, shownRows === 'all' ? null : shownRows);
-  const [isAsking, setIsAsking] = useState(false);
-  const discard = useDiscard(async () => {
-    await navigate({ to: '/settings/import' });
-    focusPage();
+  const { ask, dialog } = useThrowAway({
+    onDone: async () => {
+      // The next file is most likely for the same account.
+      const search = startAccountId ? { account: startAccountId } : {};
+      await navigate({ to: '/settings/import', search });
+      focusPage();
+    },
   });
   const rows = routes.reduce((sum, route) => sum + route.rows, 0);
   return (
@@ -113,7 +115,7 @@ function Preview({
       actions={
         <>
           <AllImports />
-          <Button variant="outline" onClick={() => setIsAsking(true)}>
+          <Button variant="outline" onClick={() => ask(preview)}>
             Throw away…
           </Button>
         </>
@@ -127,16 +129,7 @@ function Preview({
         <Rows changes={changes} query={rowsShown} chosen={shownRows} onChoose={setChosen} />
         <Commit preview={preview} changes={changes} rows={rowsShown} error={error} />
       </div>
-      <ConfirmDialog
-        open={isAsking}
-        onOpenChange={setIsAsking}
-        title={`Throw away ${nameOf(preview)}?`}
-        description="Nothing from it was saved. You can choose the file again later."
-        confirmLabel="Throw away"
-        destructive
-        pending={discard.isPending}
-        onConfirm={() => discard.mutate(id)}
-      />
+      {dialog}
     </PageShell>
   );
 }
@@ -161,7 +154,7 @@ function useSlowRules({ slowRuleIds }: { slowRuleIds: string[] }): string | null
 /** What the owner should know about the file as a whole. */
 function Remarks({ preview }: { preview: ImportPreview }) {
   const { importedBefore, linesLeftOut, hasInvestments, balanceDisagrees, newTags } = preview;
-  const { balancesLeftOut, reusedIds, splitParts } = preview;
+  const { balancesLeftOut, reusedIds, splitParts, rowsFarAhead } = preview;
   const accounts = useReference().data?.accounts;
   const { duplicate, deleted, match } = preview.proposed;
   const known = duplicate + deleted + match;
@@ -179,17 +172,17 @@ function Remarks({ preview }: { preview: ImportPreview }) {
         .join(' '),
     hasInvestments && 'The file also has investments. Open Fin does not import those.',
     linesLeftOut > 0 &&
-      `${plural(linesLeftOut, 'line')} without a date ${linesLeftOut === 1 ? 'was' : 'were'} left out, such as a total.`,
+      `${plural(linesLeftOut, 'line')} that ${linesLeftOut === 1 ? 'is no row was' : 'are no rows were'} left out, such as a total.`,
     balanceDisagrees &&
       'The balances in the file do not agree with its amounts, so they are not used.',
     ...balancesLeftOut.map(({ accountId, reason }) => {
       const name = accounts?.find(({ id }) => id === accountId)?.name;
-      return (
-        name && `The balance in the file ${balanceLabels[reason]}, so ${name} does not get it.`
-      );
+      return name && `${name} does not get the balance in the file. It ${balanceLabels[reason]}.`;
     }),
     reusedIds > 0 &&
       `${plural(reusedIds, 'row')} ${reusedIds === 1 ? 'has' : 'have'} the bank id of a transaction that differs, and ${reusedIds === 1 ? 'is' : 'are'} left out. Look at ${reusedIds === 1 ? 'it' : 'them'} below.`,
+    rowsFarAhead > 0 &&
+      `${plural(rowsFarAhead, 'row')} that ${rowsFarAhead === 1 ? 'comes in has' : 'come in have'} a day more than a year from now. Look at ${rowsFarAhead === 1 ? 'it' : 'them'} below.`,
     splitParts > 0 &&
       `The file has only some parts of ${plural(splitParts, 'split')}, so ${splitParts === 1 ? 'its amount is' : 'their amounts are'} not all of what was paid. Export the days without a filter to get them whole.`,
     slow,
@@ -272,6 +265,7 @@ function Commit({
         </Total>
         <Total label="Left out" count={leftOut}>
           Nothing changes for these
+          {Object.values(others).some(Boolean) && `: ${describeCounts(others)}`}
           {inOtherAccounts > 0 && `. ${plural(inOtherAccounts, 'row')} of an account you leave out`}
         </Total>
         {invalid > 0 && (
@@ -280,14 +274,27 @@ function Commit({
           </Total>
         )}
       </dl>
-      {balances.map(({ accountId, date, balance, kept }) => {
+      {balances.map(({ accountId, date, balance, kept, ledger }) => {
         const account = accounts?.find((item) => item.id === accountId);
         if (!account) return null;
         return (
           <p key={`${accountId} ${date}`}>
             {account.name} held <Money amount={balance} currency={account.currency} /> on{' '}
             {formatDate(date)}, says the file.{' '}
-            {kept ? 'Your own balance for that day stays.' : 'Its balance will follow that.'}
+            {ledger === balance && 'With these rows your records come to the same. '}
+            {ledger !== null && ledger !== balance && (
+              <>
+                With these rows your records come to{' '}
+                <Money amount={ledger} currency={account.currency} />, a difference of{' '}
+                <Money
+                  amount={Math.abs(balance - ledger)}
+                  currency={account.currency}
+                  className="font-medium"
+                />
+                .{' '}
+              </>
+            )}
+            {kept ? 'Your own balance for that day stays.' : 'Its balance will follow the file.'}
           </p>
         );
       })}

@@ -137,5 +137,16 @@ function describeUndo(plan: UndoPlan, choice: Edited): string {
     plan.deletedAgain > 0 && `${plural(plan.deletedAgain, 'transaction')} will be deleted again.`,
     plan.balances > 0 && `${plural(plan.balances, 'balance')} from the file will be removed.`,
   ];
-  return effects.filter(Boolean).join(' ') || 'No transaction will be removed.';
+  const said = effects.filter(Boolean).join(' ') || 'No transaction will be removed.';
+  return plan.way ? `${said} ${describeWay(plan.way)}` : said;
+}
+
+/** What undoing takes from the saved way to read a file that the import taught something. */
+function describeWay({ name, isForgotten, nameBefore }: NonNullable<UndoPlan['way']>): string {
+  const which = name
+    ? `The saved way “${name}” to read a file`
+    : 'The saved way to read files like this one';
+  if (isForgotten) return `${which} will be forgotten.`;
+  const renamed = nameBefore ? `, and be called “${nameBefore}” again` : '';
+  return `${which} will lose what this import taught it${renamed}.`;
 }
